@@ -31,12 +31,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
-      # The GUI crate needs extra system libraries on Linux; the `gui` job covers it.
-      - run: cargo clippy --workspace --exclude low-gui --all-targets -- -D warnings
-      - run: cargo test --workspace --exclude low-gui
+      # The app's window needs extra system libraries on Linux; the `app` job covers it.
+      # Its UI code is plain egui and is tested here without a window.
+      - run: cargo clippy --workspace --exclude low-app --all-targets -- -D warnings
+      - run: cargo test --workspace --exclude low-app
+      - run: cargo clippy -p low-app --no-default-features --all-targets -- -D warnings
+      - run: cargo test -p low-app --no-default-features
 
-  gui:
-    name: GUI build (${{ matrix.os }})
+  app:
+    name: app build (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -48,6 +51,7 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev
       - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy -p low-app -- -D warnings
       - run: cargo clippy -p low --features gui -- -D warnings
 
   msrv:
@@ -56,7 +60,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install 1.96 --profile minimal
-      - run: cargo +1.96 check --workspace --exclude low-gui
+      - run: cargo +1.96 check --workspace --exclude low-app
+      - run: cargo +1.96 check -p low-app --no-default-features
 
   deny:
     name: licences and advisories
@@ -71,5 +76,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release -p low
-      - run: ls -l target/release/low | awk '{print "low binary:", $5, "bytes"}' >> "$GITHUB_STEP_SUMMARY"
+      - name: Linux GUI libraries
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev
+      - run: cargo build --release -p low -p low-app
+      - run: |
+          ls -l target/release/low | awk '{print "low binary:", $5, "bytes"}' >> "$GITHUB_STEP_SUMMARY"
+          ls -l target/release/low-app | awk '{print "low-app binary:", $5, "bytes"}' >> "$GITHUB_STEP_SUMMARY"
