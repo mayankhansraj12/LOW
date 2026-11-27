@@ -5,6 +5,7 @@ mod cli;
 mod doctor;
 mod local_cmd;
 mod print;
+mod tui_cmd;
 mod wiring;
 
 use clap::Parser;
@@ -56,12 +57,7 @@ async fn run(cli: Cli, paths: Paths) -> anyhow::Result<ExitCode> {
     }
     match cli.command {
         Some(Cmd::Doctor) => doctor::run(&paths, &cfg).await,
-        Some(Cmd::Tui) | None => {
-            eprintln!(
-                "The terminal interface is being built. Try `low -p \"hello\"` or `low doctor`."
-            );
-            Ok(ExitCode::SUCCESS)
-        }
+        Some(Cmd::Tui) | None => tui_cmd::run(&cli, &cfg, &paths).await,
         Some(Cmd::Gui) => {
             eprintln!("The graphical interface is being built.");
             Ok(ExitCode::from(2))
