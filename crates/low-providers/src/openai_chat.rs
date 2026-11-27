@@ -577,10 +577,10 @@ impl ChatStreamState {
             .unwrap_or("");
         let idx = match self.tools.get(&tool_index) {
             Some(&i) => {
-                if let Acc::Tool { name, .. } = &mut self.blocks[i] {
-                    if name.is_empty() {
-                        name.push_str(name_part);
-                    }
+                if let Acc::Tool { name, .. } = &mut self.blocks[i]
+                    && name.is_empty()
+                {
+                    name.push_str(name_part);
                 }
                 i
             }

@@ -92,10 +92,10 @@ impl Paths {
 
     /// Show a path with `~` for the home directory (for display only).
     pub fn pretty(path: &Path) -> String {
-        if let Some(home) = std::env::home_dir() {
-            if let Ok(rest) = path.strip_prefix(&home) {
-                return format!("~/{}", rest.display());
-            }
+        if let Some(home) = std::env::home_dir()
+            && let Ok(rest) = path.strip_prefix(&home)
+        {
+            return format!("~/{}", rest.display());
         }
         path.display().to_string()
     }

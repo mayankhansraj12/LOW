@@ -23,10 +23,10 @@ pub fn discover(candidates: &[&Path]) -> Option<PathBuf> {
             return Some(c.to_path_buf());
         }
     }
-    if let Some(p) = std::env::var_os("LLAMA_SERVER").map(PathBuf::from) {
-        if p.is_file() {
-            return Some(p);
-        }
+    if let Some(p) = std::env::var_os("LLAMA_SERVER").map(PathBuf::from)
+        && p.is_file()
+    {
+        return Some(p);
     }
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path)
