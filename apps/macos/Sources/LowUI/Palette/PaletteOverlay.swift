@@ -57,8 +57,11 @@ struct PaletteOverlay: ViewModifier {
             }
             .onChange(of: keymap) { _, new in keys.keymap = new }
             .onChange(of: app.palette == nil) { _, closed in
-                if closed { keys.restoreFocus() } else { keys.saveFocus() }
+                if closed { keys.restoreFocus() } else { keys.saveFocus(fromKey: false) }
             }
+            // States and titles change while the palette is open.
+            .onChange(of: app.sessionsByProject) { app.refreshPalette() }
+            .onChange(of: app.projects) { app.refreshPalette() }
             .onReceive(
                 NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)
             ) { _ in keys.cancel() }
@@ -177,6 +180,7 @@ struct PaletteOverlay: ViewModifier {
         case .pass:
             return false
         case .togglePalette:
+            if app.palette == nil { saveFocus(fromKey: true) }
             app.togglePalette(handOff: handOff ?? { _ in })
             return true
         case .begin(let backwards):
@@ -213,9 +217,16 @@ struct PaletteOverlay: ViewModifier {
         switcher = nil
     }
 
-    /// The palette opened: remember what had focus (7.2).
-    func saveFocus() {
-        focusBeforePalette = window?.firstResponder
+    /// The palette opened: remember what had focus (7.2). For a text field being edited,
+    /// that is the field, not the window's shared editor; opened otherwise than by its key
+    /// (a menu), the field may already be the palette's own input, so none is taken.
+    func saveFocus(fromKey: Bool) {
+        guard focusBeforePalette == nil, let responder = window?.firstResponder else { return }
+        guard let editor = responder as? NSTextView, editor.isFieldEditor else {
+            focusBeforePalette = responder
+            return
+        }
+        if fromKey, let field = editor.delegate as? NSResponder { focusBeforePalette = field }
     }
 
     /// The palette closed: focus goes back to what opened it (7.2).

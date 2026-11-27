@@ -204,7 +204,7 @@ extension PaletteModel {
         -> PaletteGroup
     {
         let listed = c.commands.filter { $0.name.hasPrefix("/") }
-        let query = slashMode ? String(q.dropFirst()) : q
+        let query = slashMode ? q.dropFirst().trimmingCharacters(in: .whitespaces) : q
         let text: (CommandInfo) -> String = { slashMode ? String($0.name.dropFirst()) : $0.name }
         return PaletteGroup(
             .commands,

@@ -76,6 +76,17 @@ extension AppModel {
         palette?.close()
     }
 
+    /// Bring the open palette's sessions and projects up to date with the sidebar's lists,
+    /// whose states and titles change while it is open.
+    public func refreshPalette() {
+        guard let palette else { return }
+        let fresh = paletteCatalog()
+        var catalog = palette.catalog
+        catalog.sessions = fresh.sessions
+        catalog.projects = fresh.projects
+        palette.catalog = catalog
+    }
+
     /// Carry out a choice that needs only the host: open a session, run a slash command in
     /// the session on screen (one that needs an argument is put in its composer), set its
     /// mode or effort, switch the theme. False for the rest, which the window carries out:

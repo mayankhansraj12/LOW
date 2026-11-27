@@ -159,11 +159,14 @@ struct PaletteResultsTests {
 
     @Test("'/co': commands only, the slash part of the name")
     func commandsOnly() async throws {
-        let groups = PaletteModel.results(for: "/co", in: try await PaletteFixture.catalog())
+        let catalog = try await PaletteFixture.catalog()
+        let groups = PaletteModel.results(for: "/co", in: catalog)
         #expect(groups.map(\.title) == ["Commands"])
         #expect(groups[0].items.map(\.title) == ["/context", "/compact"])
         #expect(groups[0].items.map(\.target) == [.command("/context"), .command("/compact")])
         #expect(groups[0].items[0].matched == [0, 1, 2])
+        // A space after `/` changes nothing.
+        #expect(PaletteModel.results(for: "/ co", in: catalog) == groups)
     }
 
     @Test("'/' alone lists five commands, and never the '# <note>' form")

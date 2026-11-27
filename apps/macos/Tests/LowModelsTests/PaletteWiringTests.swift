@@ -109,4 +109,22 @@ struct PaletteWiringTests {
                 "type": "set_mode", "data": ["mode": "plan"],
             ])
     }
+
+    @Test("the open palette follows the sidebar's states and titles, keeping its choices")
+    func refresh() async throws {
+        let (_, app) = try await playing("chat_basic")
+        app.openPalette { _ in }
+        let palette = try #require(app.palette)
+        palette.catalog.options[.theme] = PaletteOption.themes(["low-dark", "sunset"])
+        palette.query = "bench"
+        #expect(palette.current?.status == .idle)
+        app.apply([
+            .app(.status(id: "20261126-1702-p8w2mz", status: .running)),
+            .app(.titled(id: "20261126-1702-p8w2mz", title: "Bench many0")),
+        ])
+        app.refreshPalette()
+        #expect(palette.current?.status == .running)
+        #expect(palette.current?.title == "Bench many0")
+        #expect(palette.catalog.choices(.theme).map(\.value) == ["low-dark", "sunset"])
+    }
 }
