@@ -2,6 +2,7 @@
 //! state and slash commands. Frontends (TUI, GUI) only translate input and draw.
 
 pub mod app;
+pub mod format;
 pub mod markdown;
 pub mod prefs;
 pub mod slash;
