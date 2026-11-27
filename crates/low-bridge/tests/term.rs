@@ -406,7 +406,9 @@ async fn frames_stay_at_25_a_second_while_streaming_and_stop_when_idle() {
         "2000 deltas over {took:?}: {} frames, at most {most} in one second",
         times.len()
     );
-    assert!(most <= 25, "{most} frames in one second");
+    // The host draws at least 40 ms apart; these are arrival times, so one frame of slack
+    // for a delivery that came late next to one that did not.
+    assert!(most <= 26, "{most} frames in one second");
     assert!(
         times.len() >= 10,
         "the stream shows: {} frames",
