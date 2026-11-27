@@ -88,6 +88,9 @@ fn host(m: &mut AppModel, e: AppEvent) -> Vec<Effect> {
                     meta.title = title.clone();
                 }
             }
+            if let Some(row) = m.open.iter_mut().find(|o| o.id == id) {
+                row.title = Some(title);
+            }
             Vec::new()
         }
         AppEvent::SessionsChanged { project } => vec![Effect::LoadSessions(project)],
@@ -110,6 +113,7 @@ fn select(m: &mut AppModel, project: ProjectId, id: SessionId) -> Vec<Effect> {
             project: project.clone(),
             model: String::new(),
             live: false,
+            title: None,
         });
     }
     m.active = Some(id.clone());
@@ -454,6 +458,7 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
                     project: project.clone(),
                     model,
                     live: true,
+                    title: None,
                 }),
             }
             m.statuses.entry(id.clone()).or_default();
@@ -832,6 +837,14 @@ mod tests {
         assert_eq!(m.active, Some(sid("new1")));
         assert_eq!(m.starting, None);
         assert_eq!(m.title(&sid("new1")), "New session");
+        host(
+            &mut m,
+            AppEvent::Titled {
+                id: sid("new1"),
+                title: "fix the build".into(),
+            },
+        );
+        assert_eq!(m.title(&sid("new1")), "fix the build");
         // Unsaved open sessions are listed first in their project.
         let side = m.sidebar();
         assert_eq!(side[1].sessions[0].id, sid("new1"));

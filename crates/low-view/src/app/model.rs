@@ -24,6 +24,8 @@ pub struct OpenRow {
     /// An engine runs for it. Sessions restored from the last run start without one and
     /// are resumed when shown, so starting the app never starts every model.
     pub live: bool,
+    /// Its title as soon as the first message is sent (before the saved list has it).
+    pub title: Option<String>,
 }
 
 /// A short message in a corner of the window.
@@ -144,6 +146,7 @@ impl AppModel {
                     project: r.project.clone(),
                     model: String::new(),
                     live: false,
+                    title: None,
                 });
             }
         }
@@ -210,13 +213,19 @@ impl AppModel {
 
     /// A session's title for display.
     pub fn title(&self, id: &SessionId) -> String {
-        self.sessions
-            .values()
-            .flatten()
-            .find(|m| &m.id == id)
-            .map(|m| m.title.trim().to_string())
+        let live = self.open_row(id).and_then(|o| o.title.as_deref());
+        let saved = || {
+            self.sessions
+                .values()
+                .flatten()
+                .find(|m| &m.id == id)
+                .map(|m| m.title.as_str())
+        };
+        live.map(str::trim)
             .filter(|t| !t.is_empty())
-            .unwrap_or_else(|| "New session".to_string())
+            .or_else(|| saved().map(str::trim).filter(|t| !t.is_empty()))
+            .unwrap_or("New session")
+            .to_string()
     }
 
     /// "project › session" for the header.
