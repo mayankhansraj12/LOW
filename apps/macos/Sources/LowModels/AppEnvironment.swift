@@ -1,0 +1,175 @@
+import Foundation
+import LowClient
+import LowProtocol
+import Observation
+
+// Side effects go through `AppEnvironment`, never straight to AppKit or UserDefaults, so
+// models stay testable: tests pass the fakes at the bottom of this file and check what was
+// called. The app passes live implementations (Sources/LowApp/LiveEnvironment.swift).
+
+/// A notification the app posts: a background session finished, failed or needs the user.
+public struct UserNote: Sendable, Hashable {
+    public var id: String
+    public var title: String
+    public var body: String
+    /// Clicking it selects this session.
+    public var session: SessionID?
+
+    public init(id: String, title: String, body: String, session: SessionID? = nil) {
+        self.id = id
+        self.title = title
+        self.body = body
+        self.session = session
+    }
+}
+
+@MainActor public protocol Notifier: AnyObject, Sendable {
+    func post(_ note: UserNote)
+    /// The Dock badge; 0 clears it.
+    func setBadge(_ count: Int)
+}
+
+@MainActor public protocol Clipboard: AnyObject, Sendable {
+    func copy(_ text: String)
+    func text() -> String?
+}
+
+@MainActor public protocol FolderPicker: AnyObject, Sendable {
+    /// Ask the user for a folder; `nil` when they cancel.
+    func pickFolder(prompt: String) async -> URL?
+}
+
+@MainActor public protocol URLOpener: AnyObject, Sendable {
+    func open(_ url: URL)
+}
+
+/// Layout state that outlives the app: sidebar width, open sessions, drafts.
+@MainActor public protocol Defaults: AnyObject, Sendable {
+    func data(forKey key: String) -> Data?
+    func set(_ data: Data?, forKey key: String)
+}
+
+extension Defaults {
+    public func value<T: Decodable>(_ type: T.Type, forKey key: String) -> T? {
+        data(forKey: key).flatMap { try? JSONDecoder().decode(type, from: $0) }
+    }
+
+    public func setValue<T: Encodable>(_ value: T?, forKey key: String) {
+        set(value.flatMap { try? JSONEncoder().encode($0) }, forKey: key)
+    }
+}
+
+/// The time, for anything that shows or compares it.
+public protocol WallClock: Sendable {
+    func now() -> Date
+}
+
+/// What the host said in `hello`, shared by every model.
+@MainActor @Observable public final class HostInfo {
+    public private(set) var hello: Hello?
+    /// The theme in effect; `/theme` and Settings change it.
+    public var theme: Theme
+    public var showThinking: Bool
+
+    public init(hello: Hello? = nil) {
+        self.hello = hello
+        theme = hello?.theme ?? .lowDark
+        showThinking = hello?.showThinking ?? false
+    }
+
+    public func update(_ hello: Hello) {
+        self.hello = hello
+        theme = hello.theme
+        showThinking = hello.showThinking
+    }
+
+    public var commands: [CommandInfo] { hello?.commands ?? [] }
+    public var keymap: [KeyBinding] { hello?.keymap ?? [] }
+    public var lowMemory: Bool { hello?.lowMemory ?? false }
+    /// How many cells to attach with.
+    public var window: Int { lowMemory ? 100 : 200 }
+}
+
+public struct AppEnvironment: Sendable {
+    public var notifier: any Notifier
+    public var clipboard: any Clipboard
+    public var folders: any FolderPicker
+    public var urls: any URLOpener
+    public var defaults: any Defaults
+    public var clock: any WallClock
+    public var info: HostInfo
+
+    public init(
+        notifier: any Notifier, clipboard: any Clipboard, folders: any FolderPicker,
+        urls: any URLOpener, defaults: any Defaults, clock: any WallClock, info: HostInfo
+    ) {
+        self.notifier = notifier
+        self.clipboard = clipboard
+        self.folders = folders
+        self.urls = urls
+        self.defaults = defaults
+        self.clock = clock
+        self.info = info
+    }
+
+    /// Fakes for tests and previews.
+    @MainActor public static func testing(
+        hello: Hello? = nil, folder: URL? = nil, now: Date = Date(timeIntervalSince1970: 0)
+    ) -> AppEnvironment {
+        AppEnvironment(
+            notifier: RecordingNotifier(), clipboard: MemoryClipboard(),
+            folders: FixedFolderPicker(folder), urls: RecordingURLOpener(),
+            defaults: MemoryDefaults(), clock: FixedClock(now), info: HostInfo(hello: hello))
+    }
+}
+
+// MARK: - Fakes
+
+@MainActor public final class RecordingNotifier: Notifier {
+    public private(set) var posted: [UserNote] = []
+    public private(set) var badge = 0
+    public init() {}
+    public func post(_ note: UserNote) { posted.append(note) }
+    public func setBadge(_ count: Int) { badge = count }
+}
+
+@MainActor public final class MemoryClipboard: Clipboard {
+    public var contents: String?
+    public init(_ contents: String? = nil) { self.contents = contents }
+    public func copy(_ text: String) { contents = text }
+    public func text() -> String? { contents }
+}
+
+@MainActor public final class FixedFolderPicker: FolderPicker {
+    public var folder: URL?
+    public private(set) var asked = 0
+    public init(_ folder: URL? = nil) { self.folder = folder }
+    public func pickFolder(prompt: String) async -> URL? {
+        asked += 1
+        return folder
+    }
+}
+
+@MainActor public final class RecordingURLOpener: URLOpener {
+    public private(set) var opened: [URL] = []
+    public init() {}
+    public func open(_ url: URL) { opened.append(url) }
+}
+
+@MainActor public final class MemoryDefaults: Defaults {
+    public private(set) var store: [String: Data] = [:]
+    public init() {}
+    public func data(forKey key: String) -> Data? { store[key] }
+    public func set(_ data: Data?, forKey key: String) { store[key] = data }
+}
+
+public struct SystemClock: WallClock {
+    public init() {}
+    public func now() -> Date { Date() }
+}
+
+public struct FixedClock: WallClock {
+    public var date: Date
+    public init(_ date: Date) { self.date = date }
+    public func now() -> Date { date }
+}

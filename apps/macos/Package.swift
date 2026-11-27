@@ -17,6 +17,8 @@ let package = Package(
         .target(name: "LowProtocol"),
         // The LowClient seam, the host connection, FakeHost and FixturePlayer. Foundation only.
         .target(name: "LowClient", dependencies: ["LowProtocol"]),
+        // @MainActor @Observable models. Foundation and Observation; no SwiftUI or AppKit.
+        .target(name: "LowModels", dependencies: ["LowProtocol", "LowClient"]),
         // Replays a fixture on stdin and stdout, for the transport tests.
         .executableTarget(name: "LowFakeHost", dependencies: ["LowClient", "LowProtocol"]),
 
@@ -24,6 +26,10 @@ let package = Package(
         .testTarget(
             name: "LowClientTests",
             dependencies: ["LowClient", "LowProtocol", "LowFakeHost"]
+        ),
+        .testTarget(
+            name: "LowModelsTests",
+            dependencies: ["LowModels", "LowClient", "LowProtocol"]
         ),
     ]
 )
