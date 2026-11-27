@@ -2,14 +2,18 @@
 
 use crate::cli::LocalCmd;
 use anyhow::bail;
+use low_core::config::edit::{self, Added};
 use low_core::config::{Config, Paths};
 use low_core::local::{self, FitOverrides};
-use low_local::fit::Verdict;
+use low_local::fit::{self, FitPlan, Verdict};
+use low_local::hf::{self, Candidate, Hub, Progress};
 use low_local::shape::{KvType, LayerKind, ModelShape};
 use low_local::{MIB, gguf, human_bytes};
 use low_types::ServerEvent;
-use std::io::Write;
+use std::io::{IsTerminal, Write};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Instant;
 
 fn parse_kv(kv: Option<&str>) -> anyhow::Result<Option<KvType>> {
     match kv {
@@ -88,6 +92,29 @@ pub async fn run(cmd: LocalCmd, paths: &Paths, cfg: &Config) -> anyhow::Result<E
             }
             Ok(ExitCode::SUCCESS)
         }
+        LocalCmd::Pull {
+            repo,
+            rev,
+            list,
+            yes,
+            id,
+            no_register,
+        } => {
+            pull(
+                paths,
+                cfg,
+                PullArgs {
+                    repo,
+                    rev,
+                    list,
+                    yes,
+                    id,
+                    no_register,
+                },
+            )
+            .await
+        }
+        LocalCmd::List => list_models(paths, cfg),
         LocalCmd::Ps => {
             let list = local::manager(paths).list();
             if list.is_empty() {
@@ -235,4 +262,460 @@ fn print_plan(p: &local::Prepared) {
         "command",
         format!("{} {}", p.probe.path.display(), args.join(" ")),
     );
+}
+
+struct PullArgs {
+    repo: String,
+    rev: Option<String>,
+    list: bool,
+    yes: bool,
+    id: Option<String>,
+    no_register: bool,
+}
+
+/// How the candidates of one repo would run here.
+struct Assessment {
+    shape: ModelShape,
+    machine: String,
+    plans: Vec<FitPlan>,
+    /// Smallest context worth recommending (an agent's tools and prompt alone take ~8K).
+    min_ctx: u32,
+}
+
+async fn assess(
+    cfg: &Config,
+    hub: &Hub,
+    repo: &str,
+    rev: &str,
+    cands: &[&Candidate],
+) -> anyhow::Result<Assessment> {
+    // Every quantisation of a model shares its architecture, so the header of the smallest
+    // single-file model (a few MB, read with a ranged request) speaks for all of them.
+    let probe = cands
+        .iter()
+        .find(|c| c.files.len() == 1)
+        .unwrap_or(&cands[0]);
+    let (meta, (free_mib, machine)) = tokio::join!(
+        hub.header(repo, rev, probe.first()),
+        local::machine_budget(cfg)
+    );
+    let shape = ModelShape::from_meta(&meta?);
+    let prefs = local::base_prefs(cfg);
+    let ratio = shape.gpu_weights_bytes as f64 / shape.file_size.max(1) as f64;
+    let plans = cands
+        .iter()
+        .map(|c| {
+            let mut s = shape.clone();
+            s.file_size = c.size();
+            s.gpu_weights_bytes = (c.size() as f64 * ratio) as u64;
+            fit::plan(&s, free_mib, &prefs)
+        })
+        .collect();
+    let min_ctx = 32_768.min(fit::default_target(&shape, None));
+    Ok(Assessment {
+        shape,
+        machine,
+        plans,
+        min_ctx,
+    })
+}
+
+/// The largest file that runs comfortably with a useful context, then with little margin,
+/// then at any context. Files with MTP heads (extra weights for speculative decoding, which
+/// LOW does not set up yet) are passed over when a plain file exists.
+fn recommend(cands: &[&Candidate], a: &Assessment) -> Option<usize> {
+    let mtp = |c: &Candidate| c.first().name().to_ascii_lowercase().contains("mtp");
+    let any_plain = cands.iter().any(|c| !mtp(c));
+    let pool: Vec<usize> = (0..cands.len())
+        .filter(|&i| !(any_plain && mtp(cands[i])))
+        .collect();
+    let tiers: [&dyn Fn(&FitPlan) -> bool; 4] = [
+        &|p| p.verdict == Verdict::Fits && p.n_ctx >= a.min_ctx,
+        &|p| p.verdict == Verdict::Tight && p.n_ctx >= a.min_ctx,
+        &|p| p.verdict == Verdict::Fits,
+        &|p| p.verdict == Verdict::Tight,
+    ];
+    tiers.iter().find_map(|t| {
+        pool.iter()
+            .copied()
+            .filter(|&i| t(&a.plans[i]))
+            .max_by_key(|&i| cands[i].size())
+    })
+}
+
+fn ctx_k(n: u32) -> String {
+    if n >= 1024 {
+        format!("{}K", n / 1024)
+    } else {
+        n.to_string()
+    }
+}
+
+fn fit_cell(p: &FitPlan) -> String {
+    let kv = if p.ctk == KvType::F16 {
+        String::new()
+    } else {
+        format!(" · {} KV", p.ctk.as_str())
+    };
+    match p.verdict {
+        Verdict::Fits => format!("fits · {} context{kv}", ctx_k(p.n_ctx)),
+        Verdict::Tight => format!("tight · {} context{kv}", ctx_k(p.n_ctx)),
+        Verdict::NoFit => format!("too big (needs ~{:.0} MiB)", p.est.gpu_mib),
+    }
+}
+
+fn ask_choice(rec: Option<usize>, n: usize) -> anyhow::Result<Option<usize>> {
+    match rec {
+        Some(r) => eprint!("download #{}? [Y/n, or another number] ", r + 1),
+        None => eprint!("download which? [1-{n}, or n] "),
+    }
+    std::io::stderr().flush()?;
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    let t = line.trim().to_ascii_lowercase();
+    match t.as_str() {
+        "" | "y" | "yes" if rec.is_some() => Ok(rec),
+        "" | "n" | "no" | "q" => Ok(None),
+        s => match s.trim_start_matches('#').parse::<usize>() {
+            Ok(k) if (1..=n).contains(&k) => Ok(Some(k - 1)),
+            _ => bail!("`{s}` is not one of the choices"),
+        },
+    }
+}
+
+/// `x-00001-of-00003.gguf` registers as `x`.
+fn model_id_for(c: &Candidate) -> String {
+    let name = c.first().name();
+    let base = match hf::split_part(name) {
+        Some((prefix, _, n)) if n > 1 => format!("{prefix}.gguf"),
+        _ => name.to_string(),
+    };
+    local::id_from_path(Path::new(&base))
+}
+
+fn short_duration(secs: f64) -> String {
+    let s = secs.round() as u64;
+    match s {
+        0..60 => format!("{s}s"),
+        60..3600 => format!("{}m{:02}s", s / 60, s % 60),
+        _ => format!("{}h{:02}m", s / 3600, (s % 3600) / 60),
+    }
+}
+
+/// A one-line progress bar on stderr (or a line every 10% when stderr is not a terminal).
+struct Bar {
+    label: String,
+    tty: bool,
+    start: Instant,
+    base: Option<u64>,
+    last_pct: u64,
+}
+
+impl Bar {
+    fn new(label: String) -> Self {
+        Self {
+            label,
+            tty: std::io::stderr().is_terminal(),
+            start: Instant::now(),
+            base: None,
+            last_pct: 0,
+        }
+    }
+
+    fn update(&mut self, p: Progress) {
+        match p {
+            Progress::Checking { bytes } => {
+                eprintln!("  checking the {} downloaded earlier…", human_bytes(bytes));
+            }
+            Progress::Bytes { done, total } => {
+                let base = *self.base.get_or_insert(done);
+                let secs = self.start.elapsed().as_secs_f64();
+                let rate = if secs > 0.5 {
+                    done.saturating_sub(base) as f64 / secs
+                } else {
+                    0.0
+                };
+                let pct = (done * 100).checked_div(total).unwrap_or(0);
+                if self.tty {
+                    let eta = if rate > 0.0 && total > done {
+                        format!("  {} left", short_duration((total - done) as f64 / rate))
+                    } else {
+                        String::new()
+                    };
+                    eprint!(
+                        "\r\x1b[2K  {}  {} / {}  {pct}%  {}/s{eta}",
+                        self.label,
+                        human_bytes(done),
+                        human_bytes(total),
+                        human_bytes(rate as u64)
+                    );
+                    let _ = std::io::stderr().flush();
+                } else if pct >= self.last_pct + 10 || (done == total && pct != self.last_pct) {
+                    eprintln!("  {}  {pct}%", self.label);
+                    self.last_pct = pct;
+                }
+            }
+        }
+    }
+
+    fn finish(&self) {
+        if self.tty && self.base.is_some() {
+            eprintln!();
+        }
+    }
+}
+
+async fn pull(paths: &Paths, cfg: &Config, args: PullArgs) -> anyhow::Result<ExitCode> {
+    let spec = hf::parse_spec(&args.repo)?;
+    let rev = args
+        .rev
+        .clone()
+        .or(spec.rev.clone())
+        .unwrap_or_else(|| "main".into());
+    let hub = Hub::from_env();
+    let listing = hub.list(&spec.repo, &rev).await?;
+    let commit = listing.commit.clone().unwrap_or_else(|| rev.clone());
+    let all = hf::candidates(&listing.files);
+    if all.is_empty() {
+        bail!(
+            "{} has no GGUF model files; LOW runs GGUF models (look for a repo ending in -GGUF)",
+            spec.repo
+        );
+    }
+    let cands: Vec<&Candidate> = match spec.select.as_deref() {
+        Some(sel) => {
+            let m = hf::select(&all, sel);
+            if m.is_empty() {
+                let names: Vec<&str> = all.iter().map(|c| c.first().name()).collect();
+                bail!(
+                    "nothing in {} matches `{sel}`; it has {}",
+                    spec.repo,
+                    names.join(", ")
+                );
+            }
+            m
+        }
+        None => all.iter().collect(),
+    };
+
+    println!("{} @ {}", spec.repo, &commit[..commit.len().min(7)]);
+    let status = std::io::stderr().is_terminal();
+    if status {
+        eprint!("reading the model header to see how it fits this machine…");
+    }
+    let assessed = assess(cfg, &hub, &spec.repo, &commit, &cands).await;
+    if status {
+        eprint!("\r\x1b[2K");
+    }
+    let assessed = match assessed {
+        Ok(a) => Some(a),
+        Err(e) => {
+            eprintln!("note: could not judge the fit ({e}); showing sizes only");
+            None
+        }
+    };
+    if let Some(a) = &assessed {
+        let name = a.shape.name.clone().unwrap_or_else(|| a.shape.arch.clone());
+        row("model", format!("{name} · {}", a.shape.summary()));
+        row(
+            "this machine",
+            format!(
+                "{} ({} MiB kept free)",
+                a.machine, cfg.local.gpu_headroom_mib
+            ),
+        );
+    }
+    let rec = assessed.as_ref().and_then(|a| recommend(&cands, a));
+    let width = cands
+        .iter()
+        .map(|c| c.label().len())
+        .max()
+        .unwrap_or(4)
+        .max(4);
+    println!();
+    println!("      {:<width$}  {:>9}  on this machine", "file", "size");
+    for (i, c) in cands.iter().enumerate() {
+        let mark = if rec == Some(i) { '*' } else { ' ' };
+        let fit = assessed
+            .as_ref()
+            .map(|a| fit_cell(&a.plans[i]))
+            .unwrap_or_else(|| "?".into());
+        println!(
+            "  {mark}{:>2} {:<width$}  {:>9}  {fit}",
+            i + 1,
+            c.label(),
+            human_bytes(c.size())
+        );
+    }
+    if rec.is_some() {
+        println!("  (* recommended: the largest that runs well here)");
+    }
+    println!();
+    if args.list {
+        return Ok(ExitCode::SUCCESS);
+    }
+
+    let interactive = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+    let choice = if cands.len() == 1 {
+        Some(0)
+    } else if args.yes {
+        match rec {
+            Some(r) => Some(r),
+            None => bail!("none of these files is likely to run on this machine"),
+        }
+    } else if interactive {
+        ask_choice(rec, cands.len())?
+    } else {
+        bail!(
+            "{} has {} model files; pick one with `low local pull {}:<QUANT>`, or pass --yes \
+             to take the recommended one",
+            spec.repo,
+            cands.len(),
+            spec.repo
+        );
+    };
+    let Some(i) = choice else {
+        println!("nothing downloaded");
+        return Ok(ExitCode::SUCCESS);
+    };
+    let cand = cands[i];
+    if let Some(a) = &assessed
+        && a.plans[i].verdict == Verdict::NoFit
+    {
+        eprintln!(
+            "warning: {} is probably too big for this machine",
+            cand.label()
+        );
+    }
+
+    let (owner, name) = spec.repo.split_once('/').unwrap_or((&spec.repo, ""));
+    let root = paths.models_dir().join(owner).join(name);
+    let mut first: Option<PathBuf> = None;
+    let parts = cand.files.len();
+    for (k, f) in cand.files.iter().enumerate() {
+        let label = if parts > 1 {
+            format!("{} ({}/{parts})", f.name(), k + 1)
+        } else {
+            f.name().to_string()
+        };
+        let mut bar = Bar::new(label);
+        let got = hub
+            .download(&spec.repo, &commit, f, &root, &mut |p| bar.update(p))
+            .await;
+        bar.finish();
+        let got = got?;
+        if got.reused {
+            println!("  {} was already downloaded", f.name());
+        }
+        first.get_or_insert(got.path);
+    }
+    let path = first.expect("a candidate has at least one file");
+    println!("saved {}", Paths::pretty(&path));
+    if args.no_register {
+        println!("  run:   low local run {}", path.display());
+        return Ok(ExitCode::SUCCESS);
+    }
+    let id = args.id.clone().unwrap_or_else(|| model_id_for(cand));
+    let source = format!(
+        "{}/{}/blob/{}/{}",
+        hub.endpoint(),
+        spec.repo,
+        commit,
+        cand.first().path
+    );
+    match edit::add_local_model(paths, &id, &path, Some(&source)) {
+        Ok(added) => {
+            let id = match added {
+                Added::New(id) => {
+                    println!(
+                        "added local/{id} to {}",
+                        Paths::pretty(&paths.config_file())
+                    );
+                    id
+                }
+                Added::Existing(id) => {
+                    println!("already configured as local/{id}");
+                    id
+                }
+            };
+            println!("  chat:  low -m local/{id}");
+            println!("  plan:  low local plan {id}");
+        }
+        Err(e) => {
+            eprintln!(
+                "could not add the model to config.toml ({e}); add this by hand:\n\n{}",
+                edit::local_model_block(&id, &path, Some(&source))
+            );
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn scan_models(dir: &Path, depth: usize, out: &mut Vec<(PathBuf, u64)>) {
+    if depth > 4 {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        let Ok(ft) = e.file_type() else { continue };
+        if ft.is_dir() {
+            scan_models(&p, depth + 1, out);
+            continue;
+        }
+        let n = p.to_string_lossy().to_string();
+        let later_part = hf::split_part(&n).is_some_and(|(_, k, _)| k > 1);
+        if (n.ends_with(".gguf") || n.ends_with(".gguf.part"))
+            && !later_part
+            && let Ok(md) = e.metadata()
+        {
+            out.push((p, md.len()));
+        }
+    }
+}
+
+fn list_models(paths: &Paths, cfg: &Config) -> anyhow::Result<ExitCode> {
+    if cfg.local.models.is_empty() {
+        println!("no local models configured");
+    } else {
+        println!("configured in {}:", Paths::pretty(&paths.config_file()));
+    }
+    let width = cfg
+        .local
+        .models
+        .iter()
+        .map(|m| m.id.len())
+        .max()
+        .unwrap_or(0);
+    for m in &cfg.local.models {
+        let size = std::fs::metadata(&m.path)
+            .map(|md| human_bytes(md.len()))
+            .unwrap_or_else(|_| "missing".into());
+        println!("  {:<width$}  {size:>9}  {}", m.id, Paths::pretty(&m.path));
+    }
+    let mut found = Vec::new();
+    scan_models(&paths.models_dir(), 0, &mut found);
+    found.sort();
+    let extra: Vec<&(PathBuf, u64)> = found
+        .iter()
+        .filter(|(p, _)| !cfg.local.models.iter().any(|m| &m.path == p))
+        .collect();
+    if !extra.is_empty() {
+        println!("\nother files in {}:", Paths::pretty(&paths.models_dir()));
+        for (p, len) in extra {
+            let rel = p.strip_prefix(paths.models_dir()).unwrap_or(p);
+            let note = if p.to_string_lossy().ends_with(".part") {
+                "  (partial: run the same `low local pull` to resume)"
+            } else {
+                ""
+            };
+            println!("  {:>9}  {}{note}", human_bytes(*len), rel.display());
+        }
+    }
+    if cfg.local.models.is_empty() && found.is_empty() {
+        println!("  get one with `low local pull <owner/name>` (a Hugging Face GGUF repo)");
+    }
+    Ok(ExitCode::SUCCESS)
 }

@@ -125,6 +125,41 @@ pub fn find_binary(cfg: &Config, model: &ResolvedModel) -> Result<PathBuf, Local
     })
 }
 
+/// GPU memory LOW can plan with on this machine (llama-server's own device list when a
+/// binary is known) and a short description, e.g. `12123 MiB free on Apple M5`.
+pub async fn machine_budget(cfg: &Config) -> (u64, String) {
+    let mut hw = low_local::hw::probe();
+    let configured: Vec<&Path> = cfg.local.server_binary.as_deref().into_iter().collect();
+    if let Some(bin) = binary::discover(&configured)
+        && let Ok(p) = binary::probe(&bin).await
+    {
+        hw = low_local::hw::with_devices(hw, p.devices);
+    }
+    let gpu = hw
+        .gpus
+        .iter()
+        .filter(|g| g.backend != low_local::hw::Backend::Cpu)
+        .max_by_key(|g| g.free_mib);
+    match gpu {
+        Some(g) => (g.free_mib, format!("{} MiB free on {}", g.free_mib, g.name)),
+        None => {
+            let m = hw.ram_available / low_local::MIB;
+            (m, format!("{m} MiB of free RAM (no GPU found)"))
+        }
+    }
+}
+
+/// Fit preferences for a model without per-model settings.
+pub fn base_prefs(cfg: &Config) -> FitPrefs {
+    FitPrefs {
+        want_ctx: None,
+        kv: None,
+        read_tps: None,
+        headroom_mib: cfg.local.gpu_headroom_mib,
+        flash_attn: true,
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct FitOverrides {
     pub ctx: Option<u32>,

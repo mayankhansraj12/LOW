@@ -175,4 +175,32 @@ pub enum LocalCmd {
     },
     /// List running models.
     Ps,
+    /// Download a GGUF model from Hugging Face and add it to config.toml.
+    #[command(after_help = "Examples:\n  \
+        low local pull prism-ml/Ternary-Bonsai-2.5-27B-GGUF\n  \
+        low local pull org/Model-GGUF:Q4_K_M\n  \
+        low local pull https://huggingface.co/org/Model-GGUF/blob/main/Model-Q8_0.gguf\n\n\
+        Set HF_TOKEN for gated or private models, and HF_ENDPOINT to use a mirror.")]
+    Pull {
+        /// `owner/name`, `owner/name:QUANT`, `owner/name:FILE`, or a huggingface.co link.
+        repo: String,
+        /// Branch, tag or commit (default: main).
+        #[arg(long)]
+        rev: Option<String>,
+        /// Only show the files and how each would run on this machine.
+        #[arg(long)]
+        list: bool,
+        /// Take the recommended file without asking.
+        #[arg(short = 'y', long)]
+        yes: bool,
+        /// Id to register the model under (default: from the file name).
+        #[arg(long)]
+        id: Option<String>,
+        /// Download only; leave config.toml alone.
+        #[arg(long)]
+        no_register: bool,
+    },
+    /// List configured and downloaded models.
+    #[command(visible_alias = "ls")]
+    List,
 }
