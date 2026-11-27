@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LOW mockups</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="low.css">
+<style>
+.ix { max-width: 960px; margin: 0 auto; padding: 32px 24px 0; }
+.ix h1 { margin: 0 0 8px; font: 600 20px/28px var(--font-ui); color: var(--text-strong); }
+.ix p { margin: 0 0 12px; max-width: 720px; font: 400 14px/22px var(--font-ui); color: var(--text-muted); }
+.ix p b { color: var(--text); font-weight: 600; }
+.ix-list { margin: 24px 0; }
+.ix-row { display: grid; grid-template-columns: 200px 1fr auto; gap: 16px; align-items: center; min-height: 56px; padding: 8px 12px; }
+.ix-row + .ix-row { border-top: 1px solid var(--border-subtle); }
+.ix-row b { font: 600 14px/20px var(--font-ui); color: var(--text-strong); }
+.ix-row span { font-size: 12px; line-height: 16px; color: var(--text-muted); }
+.ix-row nav { display: flex; gap: 6px; }
+</style>
+</head>
+<body>
+<div class="anchors"><i id="dark"></i><i id="light"></i><i id="high-contrast"></i><i id="mono"></i></div>
+<div class="mock-bar">
+  <b>LOW mockups</b>
+  <nav aria-label="Theme of this page">
+    <a href="#dark">low-dark</a><a href="#light">low-light</a><a href="#high-contrast">high-contrast</a><a href="#mono">mono</a>
+  </nav>
+</div>
+<main class="ix">
+  <h1>LOW: interface mockups</h1>
+  <p>Static pictures of the key screens, drawn with the tokens in <b>../tokens.toml</b> and the measurements in
+  <b>../ui-spec.md</b>. They are references for the people building the apps and for review. They are not
+  shipped code: plain HTML and CSS, no scripts, no external files.</p>
+  <p>Every page has four themes. The links below open a page in one of them; inside a page, the bar at the top
+  switches. A theme is chosen by the part of the address after <b>#</b> (none or <b>#dark</b>, <b>#light</b>,
+  <b>#high-contrast</b>, <b>#mono</b>). The pages are drawn at fixed sizes for a wide screen and do not reflow.</p>
+
+  <div class="card ix-list">
+    <div class="ix-row"><b>Workspace</b>
+      <span>A session waiting for approval: sidebar with every session state, transcript with tool rows and an approval card, composer, chat status line, inspector on Changes.</span>
+      <nav><a class="btn sm" href="workspace.html">dark</a><a class="btn sm" href="workspace.html#light">light</a><a class="btn sm ghost" href="workspace.html#high-contrast">contrast</a><a class="btn sm ghost" href="workspace.html#mono">mono</a></nav></div>
+    <div class="ix-row"><b>Terminal view</b>
+      <span>The same session with the terminal view on. Only the chat area becomes the terminal program's screen; sidebar, header and inspector stay.</span>
+      <nav><a class="btn sm" href="terminal.html">dark</a><a class="btn sm" href="terminal.html#light">light</a><a class="btn sm ghost" href="terminal.html#high-contrast">contrast</a><a class="btn sm ghost" href="terminal.html#mono">mono</a></nav></div>
+    <div class="ix-row"><b>Onboarding</b>
+      <span>First run: welcome, where the model runs (this computer with a download, a cloud key, a server you run), and the first project.</span>
+      <nav><a class="btn sm" href="onboarding.html">dark</a><a class="btn sm" href="onboarding.html#light">light</a><a class="btn sm ghost" href="onboarding.html#high-contrast">contrast</a><a class="btn sm ghost" href="onboarding.html#mono">mono</a></nav></div>
+    <div class="ix-row"><b>Settings: providers</b>
+      <span>The settings page with its navigation, on the Providers section: keys and where they come from, servers, defaults.</span>
+      <nav><a class="btn sm" href="settings-providers.html">dark</a><a class="btn sm" href="settings-providers.html#light">light</a><a class="btn sm ghost" href="settings-providers.html#high-contrast">contrast</a><a class="btn sm ghost" href="settings-providers.html#mono">mono</a></nav></div>
+    <div class="ix-row"><b>Model manager</b>
+      <span>Installed models with the memory-fit display, the catalog with a fit verdict per file, running servers and downloads in every state.</span>
+      <nav><a class="btn sm" href="models.html">dark</a><a class="btn sm" href="models.html#light">light</a><a class="btn sm ghost" href="models.html#high-contrast">contrast</a><a class="btn sm ghost" href="models.html#mono">mono</a></nav></div>
+    <div class="ix-row"><b>Command palette</b>
+      <span>The palette over the workspace, with a query and grouped results.</span>
+      <nav><a class="btn sm" href="palette.html">dark</a><a class="btn sm" href="palette.html#light">light</a><a class="btn sm ghost" href="palette.html#high-contrast">contrast</a><a class="btn sm ghost" href="palette.html#mono">mono</a></nav></div>
+  </div>
+
+  <p><b>Files.</b> <code>tokens.css</code> is generated from <code>../tokens.toml</code> and must not be edited by hand.
+  <code>low.css</code> holds the component styles shared by the pages; a page's own layout rules sit in its
+  <code>&lt;style&gt;</code> block. Icons are inline SVG drawn from the path data in <code>../tokens.toml</code>.
+  The grey strip with three rings at the top of each window stands for the platform's title bar and window controls.</p>
+</main>
+</body>
+</html>
