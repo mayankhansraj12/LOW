@@ -4,7 +4,10 @@
 //! - [`binary`]: find and probe `llama-server` (upstream or forks)
 
 pub mod binary;
+pub mod fit;
+pub mod gguf;
 pub mod hw;
+pub mod shape;
 
 pub const MIB: u64 = 1024 * 1024;
 pub const GIB: u64 = 1024 * MIB;
