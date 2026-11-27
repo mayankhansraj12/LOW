@@ -15,6 +15,8 @@ low-providers.workspace = true
 low-tui.workspace = true
 # The terminal view draws low-tui's own cell buffer (`TestBackend`); no terminal is involved.
 ratatui = { version = "0.30", default-features = false }
+# `models.overview`: the hardware probe, local GGUF headers and the fit planner.
+low-local.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 futures-util.workspace = true

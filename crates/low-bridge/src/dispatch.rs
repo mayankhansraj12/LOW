@@ -48,6 +48,7 @@ use crate::wire::{
 };
 use crate::{BridgeConfig, changes, jobs, settings, term};
 use low_core::host::{Host, HostError};
+use low_core::models::Machine;
 use low_core::secrets::{self, Keys};
 use low_types::{AppEvent, Op, OpenSession, Project, ProjectId, SessionId, SessionStatus};
 use low_view::slash::{self, UiCommand};
@@ -144,6 +145,8 @@ pub(crate) struct Ctx {
     pub host: Host,
     /// API keys, in the keychain the host's jobs read (`HostConfig::key_store`).
     pub keys: Keys,
+    /// The GPU budget to judge fits with instead of probing (`HostConfig::machine`).
+    pub machine: Option<Machine>,
     /// Where replies and notifications go.
     pub out: Out,
     /// The attached sessions.
@@ -183,12 +186,14 @@ impl Ctx {
         // The same keychain the host's jobs use; `Host::start` takes the config.
         let store = host.key_store.clone().or_else(secrets::default_store);
         let keys = Keys::with_store(&host.paths, store);
+        let machine = host.machine.clone();
         let (host, host_events) = Host::start(host);
         let views = Arc::new(Views::default());
         let events = stdio::forward(host_events, out.clone(), views.clone());
         Arc::new(Ctx {
             host,
             keys,
+            machine,
             out,
             views,
             events,

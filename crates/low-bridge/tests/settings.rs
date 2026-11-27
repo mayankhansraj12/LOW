@@ -1,9 +1,11 @@
-//! Settings, preferences, themes and rules end to end (package R2): the real host on a
-//! `tokio::io::duplex` in a temporary home. config.toml edited in place with its comments,
-//! a file that does not parse, custom themes with their palettes, `ui.toml` shared with
-//! the terminal interface, and the rule checker.
+//! Settings, preferences, themes, rules and the model overview end to end (package R2):
+//! the real host on a `tokio::io::duplex` in a temporary home. config.toml edited in place
+//! with its comments, a file that does not parse, custom themes with their palettes,
+//! `ui.toml` shared with the terminal interface, the rule checker, and what
+//! `models.overview` says about the machine, the models and the servers.
 
 mod common;
+mod fake_hub;
 
 use common::{Client, Home};
 use low_bridge::BridgeConfig;
@@ -284,5 +286,125 @@ async fn rules_check_gives_the_parsers_answer() {
         assert_eq!(r["ok"], false, "{bad}");
         assert!(r["error"].as_str().unwrap().contains(says), "{bad}: {r}");
     }
+    c.shutdown().await;
+}
+
+fn server_record(home: &Home, id: &str, pid: u32) {
+    let record = json!({
+        "model_id": id, "pid": pid, "port": 41231, "api_key": "not-a-key",
+        "base_url": "http://127.0.0.1:41231", "model_path": "/models/m.gguf",
+        "spec_hash": "0123456789abcdef", "log": "/logs/m.log",
+        "started_unix": 1795773240u64, "n_ctx": 32768
+    });
+    let dir = home.paths.servers_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{id}.json")), record.to_string()).unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn models_overview_describes_the_machine_the_models_and_the_servers() {
+    let home = Home::new("settings-overview");
+    let tiny = home.folder("models").join("tiny.gguf");
+    std::fs::write(&tiny, fake_hub::model("Tiny", 32768, 400_000)).unwrap();
+    // The server binary LOW would use: any file will do, it is not run with a budget given.
+    let binary = std::env::current_exe().unwrap();
+    let source = "https://huggingface.co/ibm-granite/granite-4.2-3b-GGUF/blob/5f0e2d1/granite-4.2-3b-Q4_K_M.gguf";
+    home.write(
+        "home/config/config.toml",
+        &format!(
+            "[local]\nserver_binary = {binary:?}\n\n\
+             [[local.models]]\nid = \"tiny\"\npath = {tiny:?}\n\n\
+             [[local.models]]\nid = \"granite-4.2-3b-q4_k_m\"\npath = \"/nowhere/granite-4.2-3b-Q4_K_M.gguf\"\nsource = \"{source}\"\n",
+            binary = binary.display().to_string(),
+            tiny = tiny.display().to_string(),
+        ),
+    );
+    // One server this host started (its child), one it did not, one that is gone.
+    let mut child = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .unwrap();
+    server_record(&home, "tiny", child.id());
+    server_record(&home, "other", std::process::id());
+    server_record(&home, "gone", 999_999);
+    let mut c = host(&home);
+    let o = c.ok("models.overview", json!({})).await;
+
+    let m = &o["machine"];
+    assert_eq!(m["os"], std::env::consts::OS);
+    assert_eq!(m["arch"], std::env::consts::ARCH);
+    assert!(m["cpu_threads"].as_u64() >= Some(1) && m["ram_total_mb"].as_u64() > Some(0));
+    assert_eq!(m["budget_mb"], 5461 - 1024);
+    assert_eq!(m["server_binary"], binary.display().to_string().as_str());
+    assert!(m["gpus"].is_array());
+
+    let installed = o["installed"].as_array().unwrap();
+    assert_eq!(installed.len(), 2, "{o}");
+    assert_eq!(
+        installed[0],
+        json!({
+            "id": "tiny", "model": "local/tiny", "path": tiny.display().to_string(),
+            "bytes": std::fs::metadata(&tiny).unwrap().len(), "fit": "fits", "ctx": 32768
+        })
+    );
+    // Its file is gone: nothing to judge.
+    assert_eq!(installed[1]["fit"], "unknown");
+    assert_eq!(installed[1]["bytes"], 0);
+    assert!(installed[1].get("ctx").is_none());
+    assert_eq!(installed[1]["source"], source);
+
+    let running: Vec<(String, bool)> = o["running"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["model"].as_str().unwrap().to_string(),
+                r["owned"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        running,
+        [("other".to_string(), false), ("tiny".to_string(), true)]
+    );
+    let tiny_server = &o["running"][1];
+    assert_eq!(
+        (
+            tiny_server["port"].as_u64(),
+            tiny_server["ctx"].as_u64(),
+            tiny_server["started"].as_u64()
+        ),
+        (Some(41231), Some(32768), Some(1795773240))
+    );
+    assert_eq!(tiny_server["pid"], child.id());
+
+    // Every catalog model, smallest first, with the quick fit guess for 4437 MiB.
+    let catalog = o["catalog"].as_array().unwrap();
+    assert_eq!(catalog.len(), low_core::catalog::models().len());
+    let fit = |id: &str| -> (Value, Value) {
+        let e = catalog.iter().find(|e| e["id"] == id).unwrap();
+        (e["fit"].clone(), e["installed"].clone())
+    };
+    assert_eq!(fit("granite-4.2-3b"), (json!("fits"), json!(true)));
+    assert_eq!(fit("bonsai-2-9b"), (json!("fits"), json!(false)));
+    assert_eq!(fit("qwen3.5-4b"), (json!("tight"), json!(false)));
+    assert_eq!(fit("granite-4.2-8b"), (json!("no_fit"), json!(false)));
+    let sizes: Vec<f64> = catalog
+        .iter()
+        .map(|e| e["smallest_gb"].as_f64().unwrap())
+        .collect();
+    assert!(sizes.windows(2).all(|w| w[0] <= w[1]));
+    assert_eq!(
+        catalog[0],
+        json!({
+            "id": "granite-4.2-3b", "name": "IBM Granite 4.2 3B", "about": "dense 3B, thinking on request",
+            "license": "Apache-2.0", "repo": "ibm-granite/granite-4.2-3b-GGUF", "smallest_gb": 1.5,
+            "fit": "fits", "installed": true
+        })
+    );
+    let _ = child.kill();
+    let _ = child.wait();
     c.shutdown().await;
 }

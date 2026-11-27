@@ -10,6 +10,9 @@
 //!   palette, so the app can draw a custom theme exactly as the other apps do.
 //! - Keys go through [`low_core::secrets::Keys`] with the host's keychain; `keys.status`
 //!   says where each provider's key comes from, never what it is.
+//! - `models.overview` is in [`overview`].
+
+mod overview;
 
 use crate::dispatch::{Ctx, Reply, wire_theme};
 use crate::wire::{
@@ -30,6 +33,7 @@ pub(crate) async fn handle(ctx: &Arc<Ctx>, req: &Request) -> Option<Reply> {
     use Request as R;
     let c = ctx.clone();
     Some(match req {
+        R::ModelsOverview(_) => overview::overview(ctx).await,
         R::SettingsGet(_) => blocking(move || settings_get(&c)).await,
         R::SettingsSet(p) => {
             let p = p.clone();
