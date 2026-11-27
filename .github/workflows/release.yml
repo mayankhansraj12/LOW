@@ -22,19 +22,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # `full` has the graphical interface; `lite` is terminal-only and smaller.
-          - { os: macos-latest, target: aarch64-apple-darwin, variant: full }
+          # `app` is the desktop app (`low-app`) with the `low` command beside it; `lite` is
+          # the `low` command alone (terminal only) and smaller.
+          - { os: macos-latest, target: aarch64-apple-darwin, variant: app }
           - { os: macos-latest, target: aarch64-apple-darwin, variant: lite }
-          - { os: macos-latest, target: x86_64-apple-darwin, variant: full }
+          - { os: macos-latest, target: x86_64-apple-darwin, variant: app }
           - { os: macos-latest, target: x86_64-apple-darwin, variant: lite }
           # Ubuntu 22.04 keeps the glibc requirement low.
-          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, variant: full }
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, variant: app }
           - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, variant: lite }
-          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, variant: full }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, variant: app }
           - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, variant: lite }
           # Fully static, for any Linux (terminal only).
           - { os: ubuntu-22.04, target: x86_64-unknown-linux-musl, variant: lite }
-          - { os: windows-latest, target: x86_64-pc-windows-msvc, variant: full }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, variant: app }
           - { os: windows-latest, target: x86_64-pc-windows-msvc, variant: lite }
     runs-on: ${{ matrix.os }}
     steps:
@@ -47,7 +48,7 @@ jobs:
           rustup target add ${{ matrix.target }}
 
       - name: Linux GUI libraries
-        if: runner.os == 'Linux' && matrix.variant == 'full'
+        if: runner.os == 'Linux' && matrix.variant == 'app'
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev
 
       - name: musl tools
@@ -61,18 +62,22 @@ jobs:
       - name: Build
         shell: bash
         run: |
-          features=""
-          if [ "${{ matrix.variant }}" = "full" ]; then features="--features gui"; fi
-          cargo build --release --locked -p low --target ${{ matrix.target }} $features
+          if [ "${{ matrix.variant }}" = "app" ]; then
+            # `low` keeps its own window too, for `low gui` and `/gui` in the terminal.
+            cargo build --release --locked -p low -p low-app --features low/gui --target ${{ matrix.target }}
+          else
+            cargo build --release --locked -p low --target ${{ matrix.target }}
+          fi
 
       - name: Smoke test
         # The x86_64 macOS build is cross-compiled on an arm64 runner.
         if: matrix.target != 'x86_64-apple-darwin'
         shell: bash
         run: |
-          exe="target/${{ matrix.target }}/release/low"
-          "$exe" --version
-          "$exe" local catalog > /dev/null
+          bin="target/${{ matrix.target }}/release"
+          "$bin/low" --version
+          "$bin/low" local catalog > /dev/null
+          if [ "${{ matrix.variant }}" = "app" ]; then "$bin/low-app" --version; fi
 
       - name: Package
         id: package
@@ -82,10 +87,12 @@ jobs:
           name="low"
           if [ "${{ matrix.variant }}" = "lite" ]; then name="low-lite"; fi
           stage="$name-${GITHUB_REF_NAME//\//-}-${{ matrix.target }}"
-          exe="target/${{ matrix.target }}/release/low"
-          if [ "$RUNNER_OS" = "Windows" ]; then exe="$exe.exe"; fi
+          bin="target/${{ matrix.target }}/release"
+          ext=""
+          if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
           mkdir -p dist "$stage"
-          cp "$exe" README.md LICENSE-MIT LICENSE-APACHE CHANGELOG.md "$stage/"
+          cp "$bin/low$ext" README.md LICENSE-MIT LICENSE-APACHE CHANGELOG.md "$stage/"
+          if [ "${{ matrix.variant }}" = "app" ]; then cp "$bin/low-app$ext" "$stage/"; fi
           if [ "$RUNNER_OS" = "Windows" ]; then
             7z a "dist/$stage.zip" "$stage" > /dev/null
           else
@@ -237,9 +244,10 @@ jobs:
           cat > notes.md <<'EOF'
           What changed: see CHANGELOG.md.
 
-          Which download: `low-…` includes the graphical interface; `low-lite-…` is
-          terminal-only and smaller. The `x86_64-unknown-linux-musl` build is static and runs
-          on any Linux.
+          Which download: `low-…` is the desktop app (`low-app`, for Windows, Linux and
+          macOS 11 to 13) with the `low` command beside it; `low-lite-…` is the `low` command
+          alone, for the terminal, and smaller. The `x86_64-unknown-linux-musl` build is static
+          and runs on any Linux.
 
           On a Mac with macOS 14 or later, `LOW-…-macos-universal.dmg` is the app: open it
           and drag LOW to Applications. If macOS says Apple could not verify that LOW is
