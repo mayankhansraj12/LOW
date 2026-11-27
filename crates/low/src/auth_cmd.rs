@@ -96,7 +96,7 @@ pub fn run(cmd: AuthCmd, paths: &Paths, cfg: &Config) -> anyhow::Result<ExitCode
                 println!("  {id:<14} {state}");
             }
             let file = Paths::pretty(&paths.config.join("credentials.toml"));
-            match secrets::default_store() {
+            match secrets::default_store().filter(|s| s.available()) {
                 Some(store) => println!(
                     "\nSaved keys go to {} (LOW_KEYCHAIN=off keeps them in {file} instead).",
                     store.name()

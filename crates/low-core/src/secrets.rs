@@ -55,15 +55,26 @@ pub enum KeySource {
     File,
 }
 
-/// A keychain that failed: locked, missing (no Secret Service running), or refusing.
+/// Why the keychain could not be used.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{0}")]
-pub struct KeyStoreError(pub String);
+pub enum KeyStoreError {
+    /// There is none here (no Secret Service running, or an unsupported system); keys go
+    /// to the credentials file as if no keychain had been asked for.
+    #[error("{0}")]
+    Unavailable(String),
+    /// It is there but failed: locked, access denied, or another error.
+    #[error("{0}")]
+    Failed(String),
+}
 
 /// Somewhere to keep keys besides the environment and the credentials file.
 pub trait KeyStore: Send + Sync {
     /// For messages, e.g. "the macOS Keychain".
     fn name(&self) -> &str;
+    /// Whether there is a keychain to use (this may connect to the keychain service).
+    fn available(&self) -> bool {
+        true
+    }
     /// The key saved for `provider`; `Ok(None)` when there is none.
     fn get(&self, provider: &str) -> Result<Option<String>, KeyStoreError>;
     fn set(&self, provider: &str, key: &str) -> Result<(), KeyStoreError>;
@@ -86,10 +97,12 @@ impl OsKeychain {
 
 /// Only the message: some keyring errors carry the stored bytes, which must not leak.
 fn keychain_error(e: keyring::Error) -> KeyStoreError {
-    KeyStoreError(match e {
-        keyring::Error::NoDefaultStore => "no system keychain is available".into(),
-        other => other.to_string(),
-    })
+    match e {
+        keyring::Error::NoDefaultStore => {
+            KeyStoreError::Unavailable("no system keychain is available".into())
+        }
+        other => KeyStoreError::Failed(other.to_string()),
+    }
 }
 
 impl KeyStore for OsKeychain {
@@ -101,6 +114,10 @@ impl KeyStore for OsKeychain {
         } else {
             "the system keyring"
         }
+    }
+
+    fn available(&self) -> bool {
+        keyring::Entry::store_status().is_ok()
     }
 
     fn get(&self, provider: &str) -> Result<Option<String>, KeyStoreError> {
@@ -130,7 +147,7 @@ impl KeyStore for OsKeychain {
 #[derive(Default)]
 pub struct MemoryKeyStore {
     keys: Mutex<BTreeMap<String, String>>,
-    broken: bool,
+    fail: Option<KeyStoreError>,
 }
 
 impl MemoryKeyStore {
@@ -138,10 +155,18 @@ impl MemoryKeyStore {
         Self::default()
     }
 
-    /// A keychain that fails every call, like a locked or missing one.
+    /// A keychain that fails every call, like a locked one.
     pub fn broken() -> Self {
         Self {
-            broken: true,
+            fail: Some(KeyStoreError::Failed("the test keychain is locked".into())),
+            ..Self::default()
+        }
+    }
+
+    /// No keychain at all, like Linux without a Secret Service.
+    pub fn unavailable() -> Self {
+        Self {
+            fail: Some(KeyStoreError::Unavailable("no test keychain".into())),
             ..Self::default()
         }
     }
@@ -152,10 +177,9 @@ impl MemoryKeyStore {
     }
 
     fn check(&self) -> Result<(), KeyStoreError> {
-        if self.broken {
-            Err(KeyStoreError("the test keychain is locked".into()))
-        } else {
-            Ok(())
+        match &self.fail {
+            Some(e) => Err(e.clone()),
+            None => Ok(()),
         }
     }
 }
@@ -163,6 +187,10 @@ impl MemoryKeyStore {
 impl KeyStore for MemoryKeyStore {
     fn name(&self) -> &str {
         "the test keychain"
+    }
+
+    fn available(&self) -> bool {
+        !matches!(self.fail, Some(KeyStoreError::Unavailable(_)))
     }
 
     fn get(&self, provider: &str) -> Result<Option<String>, KeyStoreError> {
@@ -371,6 +399,7 @@ impl Keys {
                     let _ = remove_from_file(&self.paths, provider_id);
                     return Ok(Saved::Keychain(store.name().to_string()));
                 }
+                Err(KeyStoreError::Unavailable(_)) => {}
                 Err(e) => keychain_error = Some(e.to_string()),
             }
         }
@@ -389,12 +418,14 @@ impl Keys {
     /// there was one.
     pub fn remove(&self, provider_id: &str) -> std::io::Result<bool> {
         let from_keychain = match &self.store {
-            Some(store) => store.delete(provider_id).map_err(|e| {
-                std::io::Error::other(format!(
+            Some(store) => match store.delete(provider_id) {
+                Ok(removed) => Ok(removed),
+                Err(KeyStoreError::Unavailable(_)) => Ok(false),
+                Err(e) => Err(std::io::Error::other(format!(
                     "could not remove the key from {}: {e}",
                     store.name()
-                ))
-            }),
+                ))),
+            },
             None => Ok(false),
         };
         let from_file = remove_from_file(&self.paths, provider_id)?;
@@ -574,6 +605,32 @@ mod tests {
         // Removing reports the keychain error, but still clears the file.
         assert!(keys.remove("anthropic").is_err());
         assert!(!read_credentials(&paths).contains_key("anthropic"));
+        let _ = std::fs::remove_dir_all(paths.config.parent().unwrap());
+    }
+
+    #[test]
+    fn a_missing_keychain_is_like_none() {
+        let paths = paths("missing");
+        let store = Arc::new(MemoryKeyStore::unavailable());
+        assert!(!store.available() && MemoryKeyStore::broken().available());
+        let keys = Keys::with_store(&paths, Some(store)).with_env(no_env);
+        let saved = keys.save("openrouter", "sk-or-1").unwrap();
+        assert!(
+            matches!(
+                saved,
+                Saved::File {
+                    keychain_error: None,
+                    ..
+                }
+            ),
+            "{saved:?}"
+        );
+        let (k, src) = keys
+            .lookup("openrouter", ProviderType::Openrouter, None)
+            .unwrap();
+        assert_eq!((k.expose(), src), ("sk-or-1", KeySource::File));
+        assert!(keys.remove("openrouter").unwrap());
+        assert!(!keys.remove("openrouter").unwrap());
         let _ = std::fs::remove_dir_all(paths.config.parent().unwrap());
     }
 
