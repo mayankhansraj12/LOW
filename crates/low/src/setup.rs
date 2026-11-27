@@ -10,7 +10,7 @@ use low_core::config::{self, Config, Frontend, Paths, ProviderType, edit};
 use low_core::local;
 use low_core::secrets::{self, KeySource, Keys};
 use low_core::setup::{self as logic, Endpoints, FetchError};
-use low_local::{gguf, human_mem};
+use low_local::human_mem;
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -201,12 +201,7 @@ async fn setup_local(paths: &Paths, cfg: &Config, free_mib: u64) -> anyhow::Resu
             if !p.is_empty() {
                 let path = expand_home(&p);
                 if path.is_file() {
-                    edit::set_string(
-                        paths,
-                        Some("local"),
-                        "server_binary",
-                        &path.to_string_lossy(),
-                    )?;
+                    logic::set_server_binary(paths, &path)?;
                     println!("saved local.server_binary");
                     have_server = true;
                 } else {
@@ -266,14 +261,7 @@ async fn setup_local(paths: &Paths, cfg: &Config, free_mib: u64) -> anyhow::Resu
         }
         LocalPick::File => {
             let p = ask("Path to the .gguf file", None)?;
-            let path = expand_home(&p);
-            if let Err(e) = gguf::read_meta(&path) {
-                bail!("{} is not a readable GGUF file: {e}", path.display());
-            }
-            let path = std::fs::canonicalize(&path).unwrap_or(path);
-            match edit::add_local_model(paths, &local::id_from_path(&path), &path, None)? {
-                edit::Added::New(id) | edit::Added::Existing(id) => Some(id),
-            }
+            Some(logic::add_local_file(paths, &expand_home(&p))?)
         }
     };
     let Some(id) = id else {

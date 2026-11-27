@@ -7,10 +7,14 @@
 //! never appear in errors.
 
 use crate::catalog::{self, CatalogModel};
+use crate::config::edit::Added;
 use crate::config::{self, Config, Paths, ProviderConfig, ProviderType, edit};
+use crate::local;
 use crate::secrets::{self, Keys, Saved};
+use anyhow::bail;
 use low_types::{KeyCheck, KeyCheckResult, ListedModel, ModelList, Pricing};
 use serde_json::Value;
+use std::path::Path;
 use std::time::Duration;
 
 /// Where the built-in providers' APIs live.
@@ -312,6 +316,9 @@ fn configured_headers(pc: Option<&ProviderConfig>) -> Vec<(&str, String)> {
     .unwrap_or_default()
 }
 
+/// Where a configured server without a `base_url` is looked for (as when chatting).
+const DEFAULT_SERVER: &str = "http://127.0.0.1:8080/v1";
+
 fn base_or<'a>(pc: Option<&'a ProviderConfig>, default: &'a str) -> &'a str {
     pc.and_then(|p| p.base_url.as_deref()).unwrap_or(default)
 }
@@ -339,9 +346,7 @@ pub async fn check_key(
             .await
             .map(|_| Vec::new()),
         ProviderType::OpenaiCompatible | ProviderType::LlamaServer => {
-            let Some(base) = pc.and_then(|p| p.base_url.as_deref()) else {
-                return Err(format!("[providers.{provider}] has no base_url"));
-            };
+            let base = base_or(pc, DEFAULT_SERVER);
             let mut headers = configured_headers(pc);
             headers.extend(bearer(key));
             get_json(&format!("{}/models", trimmed(base)), &headers)
@@ -487,9 +492,7 @@ pub async fn list_models(
             Ok(plain_list(provider, None, ids))
         }
         ProviderType::OpenaiCompatible | ProviderType::LlamaServer => {
-            let Some(base) = pc.and_then(|p| p.base_url.as_deref()) else {
-                return Err(format!("[providers.{provider}] has no base_url"));
-            };
+            let base = base_or(pc, DEFAULT_SERVER);
             let mut headers = configured_headers(pc);
             if let Some(k) = &key {
                 headers.extend(bearer(k.expose()));
@@ -499,6 +502,32 @@ pub async fn list_models(
                 .map_err(|e| format!("{provider}: {e}"))?;
             Ok(plain_list(provider, None, model_ids(&v)))
         }
+    }
+}
+
+/// Use the llama-server at `binary` for local models (`local.server_binary`).
+pub fn set_server_binary(paths: &Paths, binary: &Path) -> anyhow::Result<()> {
+    if !binary.is_file() {
+        bail!("{} is not a file", binary.display());
+    }
+    edit::set_string(
+        paths,
+        Some("local"),
+        "server_binary",
+        &binary.to_string_lossy(),
+    )?;
+    Ok(())
+}
+
+/// Add a GGUF file already on this computer as `local/<id>` (after reading its header),
+/// and return the id. A file configured before keeps its id.
+pub fn add_local_file(paths: &Paths, file: &Path) -> anyhow::Result<String> {
+    if let Err(e) = low_local::gguf::read_meta(file) {
+        bail!("{} is not a readable GGUF file: {e}", file.display());
+    }
+    let file = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    match edit::add_local_model(paths, &local::id_from_path(&file), &file, None)? {
+        Added::New(id) | Added::Existing(id) => Ok(id),
     }
 }
 
@@ -738,6 +767,28 @@ mod tests {
         assert_eq!(pc.base_url.as_deref(), Some("http://h:1234/v1"));
         assert_eq!(cfg.default_model.as_deref(), Some("lab/m"));
         assert!(add_compatible_provider(&paths, &keys, "openai", "http://x", None).is_err());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn adds_a_gguf_file_and_a_server_binary() {
+        let home = std::env::temp_dir().join(format!("low-setup-file-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let paths = Paths::from_env(|k| (k == "LOW_HOME").then(|| home.clone()), None);
+        let file = home.join("My Model-Q4_K.gguf");
+        std::fs::write(&file, crate::testserver::model_bytes(0)).unwrap();
+        assert_eq!(add_local_file(&paths, &file).unwrap(), "my-model-q4_k");
+        assert_eq!(add_local_file(&paths, &file).unwrap(), "my-model-q4_k");
+        let junk = home.join("junk.gguf");
+        std::fs::write(&junk, b"not a model").unwrap();
+        let e = add_local_file(&paths, &junk).unwrap_err();
+        assert!(e.to_string().contains("not a readable GGUF"), "{e}");
+        assert!(set_server_binary(&paths, &home.join("missing")).is_err());
+        set_server_binary(&paths, &file).unwrap();
+        let cfg = config::load_user(&paths).unwrap();
+        assert_eq!(cfg.local.models.len(), 1);
+        assert!(cfg.local.server_binary.is_some());
         let _ = std::fs::remove_dir_all(&home);
     }
 }
