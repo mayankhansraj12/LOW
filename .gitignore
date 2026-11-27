@@ -1,0 +1,17 @@
+# Build output
+/target/
+/dist/
+
+# Model files and partial downloads never belong in the repo
+*.gguf
+*.part
+
+# Personal project settings
+.low/settings.local.toml
+LOW.local.md
+
+# OS / editor noise
+.DS_Store
+*.swp
+.idea/
+.vscode/
