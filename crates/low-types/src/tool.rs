@@ -1,3 +1,4 @@
+use crate::ToolCallId;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -44,6 +45,13 @@ pub struct ToolSummary {
     /// Path of the spill file holding the full output, if it was capped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spilled: Option<String>,
+}
+
+/// How one tool call went, kept with the answer that made it ([`crate::Shown::tools`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CallSummary {
+    pub call: ToolCallId,
+    pub summary: ToolSummary,
 }
 
 /// A tool call's title, as transcripts and status lines show it: `read src/lib.rs:1-150`,

@@ -5,9 +5,9 @@
 //! `--output-format stream-json` and (later) a socket protocol.
 
 use crate::{
-    BlockKind, CheckpointId, ItemId, Message, ModelRef, QueueId, ReasoningControl, ReasoningLevel,
-    RequestId, SessionId, SessionStats, StopReason, Timings, ToolCall, ToolCallId, ToolKind,
-    ToolSummary, TurnStats, Usage,
+    BlockKind, CallSummary, CheckpointId, ItemId, Message, ModelRef, QueueId, ReasoningControl,
+    ReasoningLevel, RequestId, SessionId, SessionStats, StopReason, Timings, ToolCall, ToolCallId,
+    ToolKind, ToolSummary, TurnStats, Usage,
 };
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -257,11 +257,16 @@ pub struct Shown {
     /// chips.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
+    /// An answer's tool calls that finished, each as [`Event::ToolFinished`] summed it up,
+    /// so a transcript rebuilt later shows them as they were shown live. The session log
+    /// keeps these in records of their own, after the answer's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<CallSummary>,
 }
 
 impl Shown {
     pub fn is_empty(&self) -> bool {
-        self.text.is_none() && self.attachments.is_empty()
+        self.text.is_none() && self.attachments.is_empty() && self.tools.is_empty()
     }
 }
 

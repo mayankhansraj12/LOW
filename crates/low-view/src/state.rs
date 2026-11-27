@@ -227,9 +227,15 @@ impl AppState {
                         ContentBlock::ToolUse {
                             id, name, input, ..
                         } => {
+                            // As it was shown live, when the session log kept that; titled
+                            // the way the engine titles a call otherwise.
+                            let kept = item.shown.tools.iter().find(|t| t.call == *id);
                             let mut c = Cell::new(CellKind::Tool, "");
-                            // As the engine titles the call it runs.
-                            c.title = low_types::tool_title(name, input);
+                            c.title = kept.map_or_else(
+                                || low_types::tool_title(name, input),
+                                |t| t.summary.title.clone(),
+                            );
+                            c.summary = kept.map(|t| t.summary.clone());
                             c.call = Some(id.clone());
                             self.push(c);
                         }
@@ -865,6 +871,30 @@ mod tests {
     }
 
     #[test]
+    fn replayed_calls_have_the_summaries_they_had_live() {
+        // With the summaries the log kept: exactly as they were shown.
+        let (mut answer, results) = answer_with_calls();
+        let mut sn = snap();
+        let kept = ToolSummary {
+            ok: true,
+            title: "read src/lib.rs:40-52".into(),
+            detail: Some("13 of 212 lines".into()),
+            tokens: 180,
+            elapsed_ms: 4,
+            spilled: None,
+        };
+        answer.shown.tools = vec![low_types::CallSummary {
+            call: "r1".into(),
+            summary: kept.clone(),
+        }];
+        sn.items = vec![answer, results];
+        let s = AppState::new(&sn, false);
+        assert_eq!(s.cells[1].summary, Some(kept));
+        assert_eq!(s.cells[1].text, "    40\tfn a() {}");
+        assert!(s.cells.iter().all(|c| !c.streaming));
+    }
+
+    #[test]
     fn a_users_shell_command_is_busy_until_it_ends() {
         let mut s = AppState::new(&snap(), false);
         let started = |call: &str| Event::ToolStarted {
@@ -1026,6 +1056,7 @@ mod tests {
         m.shown = low_types::Shown {
             text: Some(typed.into()),
             attachments: chips.clone(),
+            ..Default::default()
         };
         // Live, and rebuilt from a snapshot.
         let mut s = AppState::new(&snap(), false);

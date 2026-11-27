@@ -35,9 +35,9 @@ struct TranscriptTests {
         let bench = try #require(model.transcript.cell(at: 8))
         #expect(bench.isCut)
         #expect(bench.text.utf8.count == toolTextTail)
-        // Replayed from the session log: the summary keeps only `ok` and `title`.
+        // Replayed from the session log, with the summary it had live.
         #expect(bench.summary?.ok == true)
-        #expect(bench.summary?.detail == nil)
+        #expect(bench.summary?.detail == "exit 0 · 106 lines")
         try await model.transcript.loadEarlier(limit: 3)
         try await model.transcript.loadEarlier(limit: 3)
         #expect(model.transcript.cells.map(\.index) == Array(1...9))

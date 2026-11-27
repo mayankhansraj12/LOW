@@ -859,6 +859,7 @@ impl Engine {
             Shown {
                 text: Some(text.to_string()),
                 attachments,
+                ..Default::default()
             }
         };
         Mentioned {
@@ -1629,6 +1630,8 @@ impl Engine {
                 streamed.message
             };
             let item = self.ctx.push_assistant(message);
+            // The answer whose calls run next: their summaries are kept with it.
+            let answer = item.id;
             self.emit(Event::ItemCommitted(item));
             let meter = self.ctx.meter();
             self.emit(Event::Context(meter));
@@ -1661,7 +1664,7 @@ impl Engine {
                     continue;
                 }
                 let sig = format!("{}:{}", call.name, call.input);
-                let block = self.run_tool_call(call, &cancel, &mut stats).await;
+                let block = self.run_tool_call(call, answer, &cancel, &mut stats).await;
                 self.log_changes();
                 if cancel.is_cancelled() {
                     interrupted = true;
@@ -1746,9 +1749,11 @@ impl Engine {
         }
     }
 
+    /// Run one call of the answer `answer`, from its permission check to its result.
     async fn run_tool_call(
         &mut self,
         mut call: ToolCall,
+        answer: low_types::ItemId,
         cancel: &CancellationToken,
         stats: &mut TurnStats,
     ) -> ContentBlock {
@@ -1785,17 +1790,31 @@ impl Engine {
                       detail: Option<String>,
                       tokens: u32,
                       spilled: Option<String>| {
+            let summary = ToolSummary {
+                ok,
+                title: title.clone(),
+                detail,
+                tokens,
+                elapsed_ms: started.elapsed().as_millis() as u64,
+                spilled,
+            };
             this.emit(Event::ToolFinished {
                 call: call.id.clone(),
-                summary: ToolSummary {
-                    ok,
-                    title: title.clone(),
-                    detail,
-                    tokens,
-                    elapsed_ms: started.elapsed().as_millis() as u64,
-                    spilled,
-                },
+                summary: summary.clone(),
             });
+            // Kept with the answer, so a transcript rebuilt later shows it as it was shown.
+            this.log(crate::session::Record::Tool {
+                item: answer,
+                call: call.id.clone(),
+                summary: summary.clone(),
+            });
+            this.ctx.note_tool(
+                answer,
+                low_types::CallSummary {
+                    call: call.id.clone(),
+                    summary,
+                },
+            );
             text
         };
 
@@ -2832,6 +2851,101 @@ mod tests {
         let view = low_view::AppState::new(&resumed, false);
         assert_eq!(view.cells[0].text, typed);
         assert_eq!(view.cells[0].attachments, chips);
+    }
+
+    /// The tool cells a frontend shows: (title, summary, streaming).
+    fn tool_rows(view: &low_view::AppState) -> Vec<(String, Option<ToolSummary>, bool)> {
+        view.cells
+            .iter()
+            .filter(|c| c.kind == low_view::state::CellKind::Tool)
+            .map(|c| (c.title.clone(), c.summary.clone(), c.streaming))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn resumed_and_reattached_transcripts_show_tool_calls_as_they_were_shown_live() {
+        let dir = tmp("replay");
+        std::fs::write(dir.join("notes.txt"), "one\ntwo\nthree\nfour\n").unwrap();
+        let todos = json!({"todos": [
+            {"text": "Read the notes", "status": "in_progress"},
+            {"text": "Sum them up", "status": "pending"},
+        ]});
+        let mock = Arc::new(MockProvider::new([
+            calls(&[
+                ("t1", "todo", todos),
+                (
+                    "r1",
+                    "read",
+                    json!({"path": "notes.txt", "offset": 2, "limit": 2}),
+                ),
+            ]),
+            MockReply::tool("b1", "bash", json!({"command": "echo summed"})),
+            MockReply::text("Two lines read."),
+        ]));
+        let cfg = config(mock, dir.clone(), false, PermissionMode::Ask);
+        let paths = cfg.paths.clone();
+        let handle = spawn(cfg);
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage {
+            text: "read the notes".into(),
+        });
+        let events = run_until_finished(&mut rx, &handle, |_| None).await;
+        let live = tool_rows(&view_of(&snap, &events));
+        let titles: Vec<&str> = live.iter().map(|r| r.0.as_str()).collect();
+        assert_eq!(
+            titles,
+            ["todo (2 items)", "read notes.txt:2-3", "bash echo summed"]
+        );
+        assert!(live.iter().all(|r| r.1.is_some() && !r.2), "{live:?}");
+        assert_eq!(
+            live[1].1.as_ref().unwrap().detail.as_deref(),
+            Some("2 of 4 lines")
+        );
+
+        // Attached again, the engine's transcript shows them the same way.
+        let (again, _rx2) = handle.attach().await.unwrap();
+        assert_eq!(tool_rows(&low_view::AppState::new(&again, false)), live);
+        handle.send(Op::Shutdown);
+
+        // So does a session resumed from its log.
+        let log = paths
+            .sessions_dir()
+            .join(project_key(&dir))
+            .join(format!("{}.jsonl", snap.session.id.0));
+        let resume = |log: &std::path::Path| {
+            let mut cfg = config(
+                Arc::new(MockProvider::new([])),
+                dir.clone(),
+                false,
+                PermissionMode::Ask,
+            );
+            cfg.resume = Some(crate::session::load(log).unwrap());
+            spawn(cfg)
+        };
+        let (resumed, _rx3) = resume(&log).attach().await.unwrap();
+        assert_eq!(tool_rows(&low_view::AppState::new(&resumed, false)), live);
+
+        // A log from before summaries were kept still loads: the same titles, and what the
+        // results say (whether each call worked).
+        let old = dir.join("old.jsonl");
+        let lines: Vec<String> = std::fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .filter(|l| !l.starts_with(r#"{"t":"tool""#))
+            .map(str::to_string)
+            .collect();
+        assert!(lines.len() < std::fs::read_to_string(&log).unwrap().lines().count());
+        std::fs::write(&old, lines.join("\n") + "\n").unwrap();
+        let loaded = crate::session::load(&old).unwrap();
+        assert!(loaded.items.iter().all(|i| i.shown.tools.is_empty()));
+        let (from_old, _rx4) = resume(&old).attach().await.unwrap();
+        let rows = tool_rows(&low_view::AppState::new(&from_old, false));
+        for (row, was) in rows.iter().zip(&live) {
+            assert_eq!(row.0, was.0);
+            let summary = row.1.as_ref().unwrap();
+            assert!(summary.ok && summary.title == was.0 && summary.detail.is_none());
+        }
+        assert_eq!(rows.len(), live.len());
     }
 
     #[tokio::test]

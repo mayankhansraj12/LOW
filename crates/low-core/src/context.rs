@@ -13,8 +13,9 @@ use crate::tools::ToolOutput;
 use low_providers::ChatRequest;
 use low_providers::tokens::{self, Calibrator};
 use low_types::{
-    Categories, ContentBlock, ContextMeter, EpochReason, ItemId, Message, Origin, ReasoningConfig,
-    ResultPart, Role, Sampling, Shown, TokenCount, ToolSpec, TranscriptItem, Usage,
+    CallSummary, Categories, ContentBlock, ContextMeter, EpochReason, ItemId, Message, Origin,
+    ReasoningConfig, ResultPart, Role, Sampling, Shown, TokenCount, ToolSpec, TranscriptItem,
+    Usage,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -313,6 +314,14 @@ impl ContextEngine {
 
     pub fn push_assistant(&mut self, msg: Message) -> TranscriptItem {
         self.push(Origin::Assistant, msg)
+    }
+
+    /// Keep how a tool call went with the answer `item` that made it (what frontends show;
+    /// the model reads nothing new).
+    pub fn note_tool(&mut self, item: ItemId, call: CallSummary) {
+        if let Some(it) = self.items.iter_mut().rev().find(|i| i.id == item) {
+            it.shown.tools.push(call);
+        }
     }
 
     pub fn push_tool_results(&mut self, mut blocks: Vec<ContentBlock>) -> TranscriptItem {

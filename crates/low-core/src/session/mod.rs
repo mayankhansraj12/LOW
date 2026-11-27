@@ -8,8 +8,8 @@ pub mod index;
 pub mod lock;
 
 use low_types::{
-    EpochReason, ItemId, Origin, SessionId, SessionInfo, SessionStats, Todo, TranscriptItem,
-    TurnStats,
+    CallSummary, EpochReason, ItemId, Origin, SessionId, SessionInfo, SessionStats, Todo,
+    ToolSummary, TranscriptItem, TurnStats,
 };
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Write};
@@ -71,6 +71,13 @@ pub enum Record {
     },
     Title {
         title: String,
+    },
+    /// A tool call of the answer `item` finished, summed up as frontends showed it, so a
+    /// resumed transcript shows it the same way. Older readers skip this record.
+    Tool {
+        item: ItemId,
+        call: String,
+        summary: ToolSummary,
     },
 }
 
@@ -237,6 +244,15 @@ pub fn load(path: &Path) -> std::io::Result<LoadedSession> {
             Record::Title { title } => {
                 if let Some(i) = s.info.as_mut() {
                     i.title = Some(title);
+                }
+            }
+            Record::Tool {
+                item,
+                call,
+                summary,
+            } => {
+                if let Some(it) = s.items.iter_mut().rev().find(|i| i.id == item) {
+                    it.shown.tools.push(CallSummary { call, summary });
                 }
             }
         }
@@ -484,6 +500,84 @@ mod tests {
     }
 
     #[test]
+    fn tool_summaries_join_the_answer_that_made_the_call() {
+        let dir = std::env::temp_dir().join(format!("low-sess-tools-{}", std::process::id()));
+        let path = dir.join("s3.jsonl");
+        let _ = std::fs::remove_file(&path);
+        let summary = |title: &str, tokens| ToolSummary {
+            ok: true,
+            title: title.into(),
+            detail: Some("7 lines".into()),
+            tokens,
+            elapsed_ms: 12,
+            spilled: None,
+        };
+        let tool = |item, title: &str, tokens| Record::Tool {
+            item: ItemId(item),
+            call: "call_0".into(),
+            summary: summary(title, tokens),
+        };
+        let s = serde_json::to_string(&tool(2, "read a.rs", 40)).unwrap();
+        assert_eq!(
+            s,
+            r#"{"t":"tool","item":2,"call":"call_0","summary":{"ok":true,"title":"read a.rs","detail":"7 lines","tokens":40,"elapsed_ms":12}}"#
+        );
+        let mut log = SessionLog::open(&path).unwrap();
+        for (id, origin) in [(1, Origin::User), (2, Origin::Assistant)] {
+            log.write(&Record::Item {
+                item: item(id, origin, "x"),
+            });
+        }
+        log.write(&tool(2, "read a.rs", 40));
+        log.write(&Record::Item {
+            item: item(3, Origin::User, "again"),
+        });
+        log.write(&Record::Checkpoint {
+            item: ItemId(3),
+            changes: 0,
+        });
+        log.write(&Record::Item {
+            item: item(4, Origin::Assistant, "y"),
+        });
+        // The same call id in a later answer (servers without ids number calls per answer).
+        log.write(&tool(4, "read b.rs", 50));
+        drop(log);
+        // A record from a newer version: skipped, as older readers skip `tool`.
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        f.write_all(b"{\"t\":\"from_the_future\",\"x\":1}\n")
+            .unwrap();
+        drop(f);
+
+        let s = load(&path).unwrap();
+        assert_eq!(s.items.len(), 4);
+        let titles = |i: usize| -> Vec<String> {
+            s.items[i]
+                .shown
+                .tools
+                .iter()
+                .map(|t| format!("{} {}", t.call, t.summary.title))
+                .collect()
+        };
+        assert_eq!(titles(1), ["call_0 read a.rs"]);
+        assert_eq!(titles(3), ["call_0 read b.rs"]);
+        assert!(s.items[0].shown.is_empty() && s.items[2].shown.is_empty());
+
+        // A rewind takes an answer's summaries with it.
+        let mut log = SessionLog::open(&path).unwrap();
+        log.write(&Record::Rewind {
+            to: ItemId(3),
+            files: false,
+        });
+        drop(log);
+        let s = load(&path).unwrap();
+        assert_eq!(s.items.len(), 2);
+        assert_eq!(s.items[1].shown.tools[0].summary, summary("read a.rs", 40));
+    }
+
+    #[test]
     fn messages_keep_how_they_are_shown_and_older_items_load_without_it() {
         // An item as older versions wrote it: no `shown`.
         let old = r#"{"t":"item","item":{"id":3,"epoch":0,"turn":1,"origin":"user","message":{"role":"user","content":[{"type":"text","text":"Fix @a.rs\n\n<file path=\"a.rs\">\n     1\tfn a() {}\n</file>"}]},"tokens":{"n":20,"exact":false}}}"#;
@@ -504,6 +598,7 @@ mod tests {
                 range: Some([1, 1]),
                 lines: 1,
             }],
+            ..Default::default()
         };
         let rec = Record::Item { item: mentioned };
         let s = serde_json::to_string(&rec).unwrap();
