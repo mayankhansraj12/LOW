@@ -738,12 +738,13 @@ Input (`term.input`):
 | `scroll` | Lines to scroll the transcript: positive up, negative down. The terminal interface scrolls three lines a step (as Ctrl+Up and Ctrl+Down); smaller amounts add up. |
 
 While a session's terminal view is open, its `session.update`s leave out cell patches
-(`cells` is `[]`, no `truncate`); the rest (`status`, `pending`, `todos`, `changes`) keeps
-coming, so the sidebar and the inspector stay live, and an approval or question answered
-in the terminal leaves `pending` at once. After `term.close`, or when the terminal program ends
-(`term.exit`, section 16), one update brings the cells up to date. A session attached while
-its terminal view is open does the same. If the session closes, its terminal view ends:
-the grid keeps its last picture and `term.input` answers `not_attached`.
+(`cells` is `[]`, no `truncate`); the rest (`status`, `pending`, `todos`, `changes`,
+`rewind_preview`) keeps coming, so the sidebar and the inspector stay live, and an
+approval or question answered in the terminal leaves `pending` at once. After
+`term.close`, or when the terminal program ends (`term.exit`, section 16), one update
+brings the cells up to date. A session attached while its terminal view is open does the
+same. If the session closes, its terminal view ends: the grid keeps its last picture and
+`term.input` answers `not_attached`.
 
 ## 11. Jobs
 
