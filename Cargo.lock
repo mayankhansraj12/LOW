@@ -2623,7 +2623,10 @@ name = "low-bridge"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
+ "futures-util",
  "low-core",
+ "low-providers",
  "low-types",
  "low-view",
  "serde",
