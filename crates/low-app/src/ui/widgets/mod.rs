@@ -9,14 +9,19 @@
 //! reached by Tab unless disabled, shows the focus ring when focus arrived by keyboard, and
 //! activates with Space and Enter.
 
+pub mod banner;
 pub mod button;
 pub mod card;
 pub mod chip;
+pub mod dialog;
+pub mod diff;
 pub mod disclosure;
+pub mod empty;
 pub mod field;
 pub mod fitbar;
 pub mod icon_button;
 pub mod picker;
+pub mod popover;
 pub mod progress;
 pub mod rows;
 pub mod scroll;
@@ -24,24 +29,30 @@ pub mod segmented;
 pub mod skeleton;
 pub mod status;
 pub mod tabs;
+pub mod toast;
 pub mod toggle;
 pub mod tooltip;
 pub mod vlist;
 
+pub use banner::{Banner, BannerKind};
 pub use button::Button;
 pub use card::Card;
 pub use chip::{Badge, Chip, KeyCap, Keycap, Keys};
+pub use dialog::{Dialog, DialogAction, DialogOutcome};
 pub use disclosure::Disclosure;
+pub use empty::EmptyState;
 pub use field::{NumberField, ShortcutField, TextField};
 pub use fitbar::{FitBar, FitChip, MemoryParts};
 pub use icon_button::IconButton;
 pub use picker::{Menu, MenuEntry, MenuItem, Picker};
+pub use popover::Popover;
 pub use progress::ProgressBar;
 pub use rows::{FileRow, ListRow, NavRow, ProjectRow, SessionRow, SettingsRow, ShowMoreRow};
 pub use segmented::{Segment, Segmented};
 pub use skeleton::Skeleton;
 pub use status::{SessionState, Spinner, StatusGlyph, ToolState};
 pub use tabs::{Tab, Tabs};
+pub use toast::{Toast, ToastKind};
 pub use toggle::{Checkbox, Radio, RadioCard, RadioGroup, Toggle};
 pub use vlist::VList;
 
