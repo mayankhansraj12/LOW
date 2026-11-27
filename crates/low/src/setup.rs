@@ -1,18 +1,19 @@
-//! `low setup`: a first-run guide. It picks where models run, saves API keys to the
-//! private credentials file, and writes `default_model` (and the interface) to config.toml.
+//! `low setup`: a first-run guide. It picks where models run, saves API keys (to the OS
+//! keychain, or the private credentials file), and writes `default_model` (and the
+//! interface) to config.toml. The questions live here; the checks and lists behind them
+//! are in `low_core::setup`, shared with the app.
 
 use crate::auth_cmd::read_hidden;
 use crate::local_cmd::{self, PullArgs};
 use anyhow::bail;
-use low_core::catalog::{self, CatalogModel};
 use low_core::config::{self, Config, Frontend, Paths, ProviderType, edit};
 use low_core::local;
-use low_core::secrets::{self, KeySource};
+use low_core::secrets::{self, KeySource, Keys};
+use low_core::setup::{self as logic, Endpoints, FetchError};
 use low_local::{gguf, human_mem};
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::Duration;
 
 pub fn ask(prompt: &str, default: Option<&str>) -> anyhow::Result<String> {
     match default {
@@ -125,16 +126,6 @@ fn expand_home(p: &str) -> PathBuf {
     }
 }
 
-fn install_command() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "brew install llama.cpp"
-    } else if cfg!(windows) {
-        "winget install llama.cpp"
-    } else {
-        "brew install llama.cpp, or a release from github.com/ggml-org/llama.cpp/releases"
-    }
-}
-
 fn install_hint() -> &'static str {
     if cfg!(target_os = "macos") {
         "Install it with Homebrew:  brew install llama.cpp"
@@ -144,32 +135,6 @@ fn install_hint() -> &'static str {
         "Install it with Homebrew (brew install llama.cpp), your package manager, or a release \
          from github.com/ggml-org/llama.cpp/releases"
     }
-}
-
-async fn get_json(url: &str, headers: &[(&str, String)]) -> Result<serde_json::Value, u16> {
-    let client = low_providers::http::client(Duration::from_secs(10));
-    let mut rb = client.get(url).timeout(Duration::from_secs(20));
-    for (k, v) in headers {
-        rb = rb.header(*k, v);
-    }
-    let resp = rb.send().await.map_err(|_| 0u16)?;
-    let status = resp.status().as_u16();
-    if !(200..300).contains(&status) {
-        return Err(status);
-    }
-    resp.json().await.map_err(|_| 0)
-}
-
-/// `data[].id` of an OpenAI-style model list.
-fn model_ids(v: &serde_json::Value) -> Vec<String> {
-    v.get("data")
-        .and_then(|d| d.as_array())
-        .map(|a| {
-            a.iter()
-                .filter_map(|m| m.get("id")?.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 /// Make sure a key exists for `provider`, asking for one if needed. Returns it.
@@ -209,16 +174,6 @@ fn ensure_key(
         println!("note: the system keychain could not be used ({e})");
     }
     Ok(Some(key))
-}
-
-/// The suggested default: the largest catalog model that leaves ~40% of memory for
-/// context and the rest of the machine (speed matters more than size on small machines).
-fn default_pick(fitting: &[&CatalogModel], budget_mib: u64) -> Option<usize> {
-    let room = budget_mib as f64 * 0.6 * 1024.0 * 1024.0 / 1e9;
-    fitting
-        .iter()
-        .rposition(|m| m.smallest_gb <= room)
-        .or((!fitting.is_empty()).then_some(0))
 }
 
 enum LocalPick {
@@ -263,10 +218,8 @@ async fn setup_local(paths: &Paths, cfg: &Config, free_mib: u64) -> anyhow::Resu
     let cfg = config::load_user(paths)?;
 
     let budget = free_mib.saturating_sub(cfg.local.gpu_headroom_mib);
-    let fitting: Vec<&CatalogModel> = catalog::models()
-        .iter()
-        .filter(|m| m.likely_fits(budget))
-        .collect();
+    let suggested = logic::local_suggestions(budget);
+    let fitting = &suggested.fitting;
     let mut options = Vec::new();
     let mut picks = Vec::new();
     for m in &cfg.local.models {
@@ -274,7 +227,7 @@ async fn setup_local(paths: &Paths, cfg: &Config, free_mib: u64) -> anyhow::Resu
         picks.push(LocalPick::Existing(m.id.clone()));
     }
     let width = fitting.iter().map(|m| m.id.len()).max().unwrap_or(0);
-    for m in &fitting {
+    for m in fitting {
         options.push(format!(
             "{:<width$}  {} · {} · from {:.1} GB",
             m.id, m.name, m.about, m.smallest_gb
@@ -286,14 +239,14 @@ async fn setup_local(paths: &Paths, cfg: &Config, free_mib: u64) -> anyhow::Resu
     options.push("a .gguf file already on this computer".into());
     picks.push(LocalPick::File);
     let default = if cfg.local.models.is_empty() {
-        default_pick(&fitting, budget).unwrap_or(0)
+        suggested.default.unwrap_or(0)
     } else {
         0
     };
-    if fitting.len() < catalog::models().len() {
+    if suggested.too_big > 0 {
         println!(
             "\n({} larger suggested models are left out: they need more memory than this machine has)",
-            catalog::models().len() - fitting.len()
+            suggested.too_big
         );
     }
     let i = choose("Which model?", &options, default)?;
@@ -340,13 +293,13 @@ async fn setup_local(paths: &Paths, cfg: &Config, free_mib: u64) -> anyhow::Resu
     } else {
         println!(
             "Before starting it, install llama.cpp: {}",
-            install_command()
+            logic::install_command()
         );
     }
     Ok(Some(format!("local/{id}")))
 }
 
-async fn setup_anthropic(paths: &Paths) -> anyhow::Result<Option<String>> {
+async fn setup_anthropic(paths: &Paths, ep: &Endpoints) -> anyhow::Result<Option<String>> {
     let Some(key) = ensure_key(
         paths,
         "anthropic",
@@ -357,44 +310,27 @@ async fn setup_anthropic(paths: &Paths) -> anyhow::Result<Option<String>> {
         return Ok(None);
     };
     // Listing models is free, and tells a mistyped key apart from a working one.
-    match get_json(
-        "https://api.anthropic.com/v1/models",
-        &[
-            ("x-api-key", key),
-            (
-                "anthropic-version",
-                low_providers::anthropic::API_VERSION.into(),
-            ),
-        ],
-    )
-    .await
-    {
+    match logic::anthropic_models(&ep.anthropic, &key).await {
         Ok(_) => println!("the key works"),
-        Err(401 | 403) => {
+        Err(FetchError::Rejected(_)) => {
             println!("warning: Anthropic rejected this key; check it with `low auth set anthropic`")
         }
         Err(_) => println!("could not check the key right now (offline?); continuing"),
     }
-    let models = low_providers::anthropic::models();
-    let options: Vec<String> = models
+    let table = logic::anthropic_table("anthropic");
+    let options: Vec<String> = table
+        .models
         .iter()
-        .map(|m| match &m.pricing {
-            Some(p) => format!(
-                "{:<18} ${} in / ${} out per million tokens",
-                m.id, p.input, p.output
-            ),
+        .map(|m| match &m.detail {
+            Some(price) => format!("{:<18} {price}", m.id),
             None => m.id.clone(),
         })
         .collect();
-    let default = models
-        .iter()
-        .position(|m| m.id == low_providers::anthropic::DEFAULT_MODEL)
-        .unwrap_or(0);
-    let i = choose("Which Claude model?", &options, default)?;
-    Ok(Some(format!("anthropic/{}", models[i].id)))
+    let i = choose("Which Claude model?", &options, table.default.unwrap_or(0))?;
+    Ok(Some(format!("anthropic/{}", table.models[i].id)))
 }
 
-async fn setup_openai(paths: &Paths) -> anyhow::Result<Option<String>> {
+async fn setup_openai(paths: &Paths, ep: &Endpoints) -> anyhow::Result<Option<String>> {
     let Some(key) = ensure_key(
         paths,
         "openai",
@@ -404,47 +340,22 @@ async fn setup_openai(paths: &Paths) -> anyhow::Result<Option<String>> {
     else {
         return Ok(None);
     };
-    let mut ids = match get_json(
-        "https://api.openai.com/v1/models",
-        &[("authorization", format!("Bearer {key}"))],
-    )
-    .await
-    {
-        Ok(v) => {
+    let ids = match logic::openai_models(&ep.openai, &key).await {
+        Ok(ids) => {
             println!("the key works");
-            model_ids(&v)
+            ids
         }
-        Err(401 | 403) => {
+        Err(FetchError::Rejected(_)) => {
             println!("warning: OpenAI rejected this key; check it with `low auth set openai`");
             Vec::new()
         }
         Err(_) => Vec::new(),
     };
-    // Chat models only.
-    let skip = [
-        "audio",
-        "realtime",
-        "tts",
-        "transcribe",
-        "whisper",
-        "embedding",
-        "moderation",
-        "image",
-        "dall-e",
-        "search",
-        "davinci",
-        "babbage",
-        "instruct",
-    ];
-    ids.retain(|id| {
-        (id.starts_with("gpt-") || id.starts_with('o')) && !skip.iter().any(|s| id.contains(s))
-    });
-    ids.sort();
-    ids.reverse();
+    let ids = logic::chat_models(ids);
     Ok(pick_id("model", &ids)?.map(|m| format!("openai/{m}")))
 }
 
-async fn setup_openrouter(paths: &Paths) -> anyhow::Result<Option<String>> {
+async fn setup_openrouter(paths: &Paths, ep: &Endpoints) -> anyhow::Result<Option<String>> {
     if ensure_key(
         paths,
         "openrouter",
@@ -455,31 +366,20 @@ async fn setup_openrouter(paths: &Paths) -> anyhow::Result<Option<String>> {
     {
         return Ok(None);
     }
-    let mut ids = get_json("https://openrouter.ai/api/v1/models", &[])
+    let ids = logic::openrouter_models(&ep.openrouter)
         .await
-        .map(|v| model_ids(&v))
         .unwrap_or_default();
-    ids.sort();
     Ok(pick_id("model", &ids)?.map(|m| format!("openrouter/{m}")))
 }
 
-async fn setup_ollama() -> anyhow::Result<Option<String>> {
-    let Ok(v) = get_json("http://127.0.0.1:11434/api/tags", &[]).await else {
+async fn setup_ollama(ep: &Endpoints) -> anyhow::Result<Option<String>> {
+    let Ok(ids) = logic::ollama_models(&ep.ollama).await else {
         println!("\nOllama is not answering on 127.0.0.1:11434.");
         println!(
             "Start it (`ollama serve`), get a model (`ollama pull <model>`), then run `low setup` again."
         );
         return Ok(None);
     };
-    let ids: Vec<String> = v
-        .get("models")
-        .and_then(|m| m.as_array())
-        .map(|a| {
-            a.iter()
-                .filter_map(|m| m.get("name")?.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
     if ids.is_empty() {
         println!(
             "\nOllama has no models yet: get one with `ollama pull <model>`, then run setup again."
@@ -496,49 +396,20 @@ async fn setup_custom(paths: &Paths) -> anyhow::Result<Option<String>> {
     )?;
     let url = url.trim_end_matches('/').to_string();
     let id = ask("A short name for this server", Some("custom"))?.to_ascii_lowercase();
-    if id.is_empty()
-        || !id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        || secrets::builtin_kind(&id).is_some()
-        || id == "local"
-    {
-        bail!(
-            "`{id}` cannot be used as a name (letters, digits, - and _; not a built-in provider)"
-        );
+    if let Err(e) = logic::check_provider_id(&id) {
+        bail!("{e}");
     }
     let key = read_hidden("API key, if it needs one (input hidden; Enter for none): ")?;
-    let auth: Vec<(&str, String)> = if key.is_empty() {
-        Vec::new()
-    } else {
-        vec![("authorization", format!("Bearer {key}"))]
-    };
-    let mut base = url.clone();
-    let mut ids = Vec::new();
-    let tries = if url.ends_with("/v1") {
-        vec![url.clone()]
-    } else {
-        vec![format!("{url}/v1"), url.clone()]
-    };
-    for b in tries {
-        if let Ok(v) = get_json(&format!("{b}/models"), &auth).await {
-            base = b;
-            ids = model_ids(&v);
-            break;
-        }
-    }
+    let (base, ids) = logic::compatible_models(&url, Some(&key))
+        .await
+        .unwrap_or_else(|| (url.clone(), Vec::new()));
     if ids.is_empty() {
         println!("(could not list the server's models; type the model id)");
     }
     let Some(model) = pick_id("model", &ids)? else {
         return Ok(None);
     };
-    let table = format!("providers.{id}");
-    edit::set_string(paths, Some(&table), "type", "openai-compatible")?;
-    edit::set_string(paths, Some(&table), "base_url", &base)?;
-    if !key.is_empty() {
-        secrets::store(paths, &id, &key)?;
-    }
+    logic::add_compatible_provider(paths, &Keys::new(paths), &id, &base, Some(&key))?;
     Ok(Some(format!("{id}/{model}")))
 }
 
@@ -572,19 +443,20 @@ pub async fn run(paths: &Paths) -> anyhow::Result<ExitCode> {
         "Another OpenAI-compatible server (LM Studio, vLLM, llama-server...)",
     ]
     .map(String::from);
+    let ep = Endpoints::default();
     let model = match choose("Where should LOW run models?", &options, 0)? {
         0 => setup_local(paths, &cfg, free_mib).await?,
-        1 => setup_anthropic(paths).await?,
-        2 => setup_openai(paths).await?,
-        3 => setup_openrouter(paths).await?,
-        4 => setup_ollama().await?,
+        1 => setup_anthropic(paths, &ep).await?,
+        2 => setup_openai(paths, &ep).await?,
+        3 => setup_openrouter(paths, &ep).await?,
+        4 => setup_ollama(&ep).await?,
         _ => setup_custom(paths).await?,
     };
     let Some(model) = model else {
         println!("\nNo default model was set. Run `low setup` again any time.");
         return Ok(ExitCode::SUCCESS);
     };
-    edit::set_string(paths, None, "default_model", &model)?;
+    logic::set_default_model(paths, &model)?;
     println!("\nDefault model: {model}");
 
     if cfg!(feature = "gui") {
@@ -607,37 +479,4 @@ pub async fn run(paths: &Paths) -> anyhow::Result<ExitCode> {
     println!("  one-off:  low -p \"what does this project do?\"");
     println!("  check:    low doctor");
     Ok(ExitCode::SUCCESS)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn default_pick_leaves_room_for_context() {
-        let all: Vec<&CatalogModel> = catalog::models().iter().collect();
-        let fits = |budget: u64| -> Vec<&CatalogModel> {
-            all.iter()
-                .copied()
-                .filter(|m| m.likely_fits(budget))
-                .collect()
-        };
-        // 16 GB Apple Silicon: ~11 GB for models.
-        let f = fits(11_099);
-        assert_eq!(f[default_pick(&f, 11_099).unwrap()].id, "bonsai-2.5-27b");
-        // 8 GB machine.
-        let f = fits(4_700);
-        assert_eq!(f[default_pick(&f, 4_700).unwrap()].id, "bonsai-2-9b");
-        // 32 GB.
-        let f = fits(21_000);
-        assert_eq!(f[default_pick(&f, 21_000).unwrap()].id, "gpt-oss-20b");
-        assert_eq!(default_pick(&[], 1000), None);
-    }
-
-    #[test]
-    fn reads_model_lists() {
-        let v: serde_json::Value =
-            serde_json::from_str(r#"{"data":[{"id":"a"},{"id":"b"},{"x":1}]}"#).unwrap();
-        assert_eq!(model_ids(&v), ["a", "b"]);
-    }
 }

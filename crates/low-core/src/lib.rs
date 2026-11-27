@@ -14,5 +14,8 @@ pub mod project;
 pub mod prompt;
 pub mod secrets;
 pub mod session;
+pub mod setup;
+#[cfg(test)]
+mod testserver;
 pub mod tools;
 pub mod wiring;

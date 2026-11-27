@@ -35,7 +35,7 @@ shlex = "2.0.1"
 keyring = { version = "4.2.0", default-features = false, features = ["v1"] }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }
 
 [target."cfg(unix)".dependencies]
 libc = "0.2.191"
