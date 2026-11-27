@@ -71,9 +71,8 @@ enum Launch {
 /// The client the app runs on.
 @MainActor func makeClient(_ options: LaunchOptions) -> any LowClient {
     guard options.demo else {
-        // Package S1 replaces this with the supervised `low host --stdio` connection.
-        return UnavailableHost(
-            reason: "the host connection is not built yet; start LOW with --demo")
+        // `low host --stdio`, found by HostLocator, restarted by its supervisor if it exits.
+        return HostConnection()
     }
     do {
         let fixture: Fixture
