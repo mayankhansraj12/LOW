@@ -1,0 +1,111 @@
+import Foundation
+import LowProtocol
+
+/// What the Model tab shows (ui-spec 6.1.5): the model the session runs on, and the
+/// session's totals.
+public struct ModelFacts: Equatable, Sendable {
+    /// The model's name without its provider: "granite-4.2-3b".
+    public var name: String
+    /// The provider, for the quiet chip: "local", "anthropic".
+    public var provider: String
+    /// "Effort: medium"; `nil` for a level this client does not know.
+    public var effort: String?
+    /// The model runs on this computer.
+    public var isLocal: Bool
+    /// A local model's state chip: "Ready" or "Loading". `nil` before the server is known.
+    public var state: String?
+    /// A local model: "port 41231 · 32.8K context". A cloud model: the window LOW uses,
+    /// "200K context".
+    public var detail: String?
+    /// A local model's last speeds: "Reads 413 tok/s", "Writes 46.7 tok/s".
+    public var speeds: [String]
+    /// A cloud model: the session's cost, "$0.042".
+    public var cost: String?
+    /// The "This session" card: turns, requests, tokens, time, cost and folder.
+    public var session: [ContextFacts.Fact]
+    /// The session's id, shown in the mono font with a copy button.
+    public var sessionID: String
+    /// What "Copy resume command" copies.
+    public var resumeCommand: String
+
+    public init(status: Status, session id: SessionID, cwd: String) {
+        typealias W = InspectorWords
+        let ref = ModelRef(status.model)
+        name = ref?.model ?? status.model
+        provider = ref?.provider ?? ""
+        effort = ModelFacts.effort(status.reasoning)
+        isLocal = ModelFacts.isLocal(status)
+        let stats = status.stats
+        if isLocal {
+            state = status.server.map { $0.ready ? "Ready" : "Loading" }
+            detail = status.server.map { "port \($0.port) · \(W.tokens($0.ctx)) context" }
+            var speeds: [String] = []
+            if let read = stats.lastReadTps { speeds.append("Reads \(W.speed(read))") }
+            if let gen = stats.lastGenTps { speeds.append("Writes \(W.speed(gen))") }
+            self.speeds = speeds
+            cost = nil
+        } else {
+            state = nil
+            detail = status.meter.window > 0 ? "\(W.tokens(status.meter.window)) context" : nil
+            speeds = []
+            cost = W.money(stats.costUsd)
+        }
+        let usage = stats.usage
+        var rows = [
+            ContextFacts.Fact("Turns", W.count(stats.turns)),
+            ContextFacts.Fact("Requests", W.count(stats.requests)),
+            ContextFacts.Fact(
+                "Tokens read",
+                "\(W.tokens(usage.input + usage.cacheRead)) · \(W.tokens(usage.cacheRead)) from cache"
+            ),
+            ContextFacts.Fact("Tokens written", W.tokens(usage.output)),
+            ContextFacts.Fact("Time reading", W.took(ms: ModelFacts.ms(stats.readMs))),
+            ContextFacts.Fact("Time writing", W.took(ms: ModelFacts.ms(stats.genMs))),
+            ContextFacts.Fact("Time in tools", W.took(ms: stats.toolMs)),
+        ]
+        if let cost { rows.append(ContextFacts.Fact("Cost", cost)) }
+        if !cwd.isEmpty { rows.append(ContextFacts.Fact("Folder", cwd)) }
+        session = rows
+        sessionID = id.rawValue
+        resumeCommand = "low --resume \(id.rawValue)"
+    }
+
+    /// The model runs on this computer: a local server is behind the session, or the model
+    /// is one of `local/`.
+    public static func isLocal(_ status: Status) -> Bool {
+        status.server != nil || ModelRef(status.model)?.provider == "local"
+    }
+
+    /// The effort as the effort picker names it (5.17), "Effort: extra high"; `nil` is the
+    /// provider's default.
+    public static func effort(_ level: ReasoningLevel?) -> String? {
+        let word: String? =
+            switch level {
+            case nil: "default"
+            case .off: "off"
+            case .low: "low"
+            case .medium: "medium"
+            case .high: "high"
+            case .xhigh: "extra high"
+            case .max: "max"
+            case .unknown: nil
+            }
+        return word.map { "Effort: \($0)" }
+    }
+
+    /// Where a cloud model's key comes from, as Settings › Providers words it (6.4).
+    public static func key(_ status: KeyStatus) -> String? {
+        switch status.source {
+        case .keychain: "Key in the keychain"
+        case .env:
+            status.env.map { "Key from \($0) in your environment" } ?? "Key from your environment"
+        case .file: "Key in credentials.toml"
+        case .missing: "No key"
+        case .unknown: nil
+        }
+    }
+
+    private static func ms(_ v: Double) -> Int {
+        v.isFinite ? Int(min(max(v, 0), 1e15).rounded()) : 0
+    }
+}
