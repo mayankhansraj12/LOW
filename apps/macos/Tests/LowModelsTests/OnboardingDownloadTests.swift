@@ -79,8 +79,12 @@ struct OnboardingDownloadTests {
         #expect(d.actions.isEmpty)
 
         var failed = d
-        failed.update(job(.failed, message: "The file did not match its checksum"))
+        failed.update(
+            job(
+                .failed, done: 1_700_000_000, total: 3_400_000_000,
+                message: "The file did not match its checksum"))
         #expect(failed.facts == "The file did not match its checksum")
+        #expect(failed.fraction == 0.5, "the bar shows the part kept")
         #expect(failed.detail == "The part already downloaded is kept.")
         #expect(failed.actions == [.retry, .remove])
 

@@ -87,6 +87,10 @@ extension OnboardingModel {
         public internal(set) var note: String?
         /// Measured over this run of the job.
         public internal(set) var bytesPerSecond: Int?
+        /// Bytes fetched and the file's size (0 while unknown), as the job last said; a
+        /// failed download keeps them, for its bar.
+        public internal(set) var done = 0
+        public internal(set) var total = 0
         /// "Pause" or "Cancel" was pressed and the job has not stopped yet.
         var stopping: DownloadAction?
         private var sample: Sample?
@@ -114,6 +118,8 @@ extension OnboardingModel {
             }
             self.phase = phase
             note = job.note
+            done = job.done
+            total = job.total
             if let name = Download.fileName(in: job.note) { file = name }
             if case .pull(let pulled) = job.result {
                 file = URL(fileURLWithPath: pulled.path).lastPathComponent
@@ -139,13 +145,15 @@ extension OnboardingModel {
             return String(first[..<end.upperBound])
         }
 
-        /// The fraction done, while the size is known.
+        /// The fraction done, while the size is known; a failed download's bar shows what
+        /// was kept.
         public var fraction: Double? {
             switch phase {
             case .downloading(let done, let total), .paused(let done, let total):
                 total > 0 ? min(1, Double(done) / Double(total)) : nil
             case .verifying, .finished: 1
-            case .failed, .cancelled: nil
+            case .failed: total > 0 ? min(1, Double(done) / Double(total)) : nil
+            case .cancelled: nil
             }
         }
 
