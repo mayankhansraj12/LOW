@@ -5,6 +5,7 @@
 //! `low-app` program and its self-test.
 
 pub mod session_ui;
+pub mod setup;
 pub mod spinner;
 pub mod term;
 

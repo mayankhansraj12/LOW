@@ -2594,6 +2594,7 @@ dependencies = [
  "egui",
  "egui_kittest",
  "low-core",
+ "low-local",
  "low-providers",
  "low-tui",
  "low-types",

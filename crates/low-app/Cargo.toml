@@ -23,6 +23,7 @@ low-types.workspace = true
 low-view.workspace = true
 low-core.workspace = true
 low-providers.workspace = true
+low-local.workspace = true
 low-tui.workspace = true
 egui = { version = "0.37", default-features = false, features = ["default_fonts"] }
 # The terminal view draws low-tui's own cell buffer (`TestBackend`); no terminal is involved.
@@ -44,3 +45,4 @@ eframe = { version = "0.37", optional = true, default-features = false, features
 
 [dev-dependencies]
 egui_kittest = "0.37"
+tokio = { workspace = true, features = ["macros"] }
