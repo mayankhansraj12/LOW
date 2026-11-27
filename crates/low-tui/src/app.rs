@@ -3,9 +3,8 @@
 use crate::composer::Composer;
 use crate::render::RenderCache;
 use crate::style::Palette;
-use crate::{TuiExit, UiPrefs};
+use crate::{OpSender, TuiExit, UiPrefs};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use low_core::engine::EngineHandle;
 use low_types::{Decision, Level, Op, Pending, Snapshot};
 use low_view::AppState;
 use low_view::slash::{self, UiCommand};
@@ -83,7 +82,7 @@ impl App {
         self.composer.insert_str(text);
     }
 
-    pub fn on_key(&mut self, key: KeyEvent, h: &EngineHandle) {
+    pub fn on_key(&mut self, key: KeyEvent, h: &dyn OpSender) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
 
@@ -238,7 +237,7 @@ impl App {
         }
     }
 
-    fn submit(&mut self, h: &EngineHandle) {
+    fn submit(&mut self, h: &dyn OpSender) {
         if self.composer.is_empty() {
             return;
         }

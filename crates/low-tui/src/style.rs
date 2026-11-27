@@ -39,6 +39,10 @@ impl Palette {
         self.theme = theme;
     }
 
+    pub fn set_truecolor(&mut self, truecolor: bool) {
+        self.truecolor = truecolor;
+    }
+
     pub fn color(&self, rgb: Rgb) -> Color {
         if self.truecolor {
             Color::Rgb(rgb.0, rgb.1, rgb.2)

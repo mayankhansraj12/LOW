@@ -1,22 +1,48 @@
 //! LOW's terminal interface.
 //!
-//! Draws only when something changed (zero CPU when idle), redraws at most ~25 times a
-//! second while streaming, and restores the terminal on exit or panic.
+//! [`TuiSession`] is the interface without a terminal: it takes engine events and keys and
+//! draws into any ratatui [`Frame`], so the desktop app can show the same interface in a
+//! window. [`run`] drives one in a real terminal: it draws only when something changed (zero
+//! CPU when idle), redraws at most ~25 times a second while streaming, and restores the
+//! terminal on exit or panic.
 
 mod app;
 mod composer;
 mod render;
 mod style;
 
-use crossterm::event::{Event as TermEvent, EventStream, KeyEventKind};
+use crossterm::event::{Event as TermEvent, EventStream};
 use futures_util::StreamExt;
 use low_core::engine::EngineHandle;
-use low_view::Theme;
+use low_types::{Event, Op, Snapshot};
+use low_view::{AppState, Theme};
+use ratatui::Frame;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+/// The key types [`TuiSession::on_key`] takes, so an embedder needs no crossterm of its own.
+pub use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 pub use low_view::UiPrefs;
 
+/// Where the interface sends engine operations: an [`EngineHandle`], or any `Fn(Op)` (an
+/// embedder's own sink, or a recorder in tests).
+pub trait OpSender {
+    fn send(&self, op: Op);
+}
+
+impl OpSender for EngineHandle {
+    fn send(&self, op: Op) {
+        EngineHandle::send(self, op);
+    }
+}
+
+impl<F: Fn(Op)> OpSender for F {
+    fn send(&self, op: Op) {
+        self(op);
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct TuiOptions {
     pub theme: Theme,
     pub themes_dir: PathBuf,
@@ -33,14 +59,85 @@ pub enum TuiExit {
     SwitchToGui,
 }
 
+/// One session's terminal interface, with no terminal attached.
+///
+/// Feed it the engine's events with [`apply`](Self::apply) and the user's keys with
+/// [`on_key`](Self::on_key) and [`on_paste`](Self::on_paste); draw it with
+/// [`draw`](Self::draw) whenever one of those (or [`tick`](Self::tick)) changed something,
+/// and stop when [`exit`](Self::exit) says so.
+pub struct TuiSession {
+    app: app::App,
+}
+
+impl TuiSession {
+    pub fn new(snapshot: &Snapshot, opts: TuiOptions) -> Self {
+        let pal = style::Palette::new(opts.theme.clone());
+        Self {
+            app: app::App::new(snapshot, pal, &opts),
+        }
+    }
+
+    /// An event from the engine.
+    pub fn apply(&mut self, event: &Event) {
+        self.app.state.apply(event);
+    }
+
+    /// A key press (releases are ignored). Operations for the engine go to `ops`.
+    pub fn on_key(&mut self, key: KeyEvent, ops: &dyn OpSender) {
+        if key.kind != KeyEventKind::Release {
+            self.app.on_key(key, ops);
+        }
+    }
+
+    /// Pasted text, inserted into the message box as typed.
+    pub fn on_paste(&mut self, text: &str) {
+        self.app.on_paste(text);
+    }
+
+    /// Draw the whole interface into the frame.
+    pub fn draw(&mut self, frame: &mut Frame) {
+        render::draw(frame, &mut self.app);
+    }
+
+    /// Set once the user quit, or asked to switch to the graphical interface.
+    pub fn exit(&self) -> Option<TuiExit> {
+        self.app.exit
+    }
+
+    /// Advance the activity spinner. Call it every 100 ms or so while
+    /// [`state`](Self::state)`().busy`; returns whether there is something new to draw.
+    pub fn tick(&mut self) -> bool {
+        if self.app.state.busy {
+            self.app.spinner += 1;
+        }
+        self.app.state.busy
+    }
+
+    /// The transcript and session state the interface shows.
+    pub fn state(&self) -> &AppState {
+        &self.app.state
+    }
+
+    /// The current theme (`/theme` changes it).
+    pub fn theme(&self) -> &Theme {
+        &self.app.pal.theme
+    }
+
+    /// Use 24-bit colours (`true`) or the nearest of 256 (`false`). By default this follows
+    /// the terminal's environment; an embedder that draws its own cells wants `true`.
+    pub fn set_truecolor(&mut self, truecolor: bool) {
+        self.app.pal.set_truecolor(truecolor);
+        self.app.cache.clear();
+    }
+}
+
 pub async fn run(handle: EngineHandle, opts: TuiOptions) -> anyhow::Result<TuiExit> {
     let Some((snapshot, mut rx)) = handle.attach().await else {
         anyhow::bail!("the engine is not running");
     };
     let mut terminal = ratatui::init();
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableBracketedPaste);
-    let pal = style::Palette::new(opts.theme.clone());
-    let mut app = app::App::new(&snapshot, pal, &opts);
+    let mut session = TuiSession::new(&snapshot, opts);
     let mut events = EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -50,23 +147,23 @@ pub async fn run(handle: EngineHandle, opts: TuiOptions) -> anyhow::Result<TuiEx
 
     let result: anyhow::Result<TuiExit> = loop {
         if dirty && last_draw.elapsed() >= min_frame {
-            if let Err(e) = terminal.draw(|f| render::draw(f, &mut app)) {
+            if let Err(e) = terminal.draw(|f| session.draw(f)) {
                 break Err(e.into());
             }
             last_draw = Instant::now();
             dirty = false;
         }
-        if let Some(exit) = app.exit {
+        if let Some(exit) = session.exit() {
             break Ok(exit);
         }
         tokio::select! {
             ev = events.next() => match ev {
                 Some(Ok(TermEvent::Key(k))) if k.kind != KeyEventKind::Release => {
-                    app.on_key(k, &handle);
+                    session.on_key(k, &handle);
                     dirty = true;
                 }
                 Some(Ok(TermEvent::Paste(text))) => {
-                    app.on_paste(&text);
+                    session.on_paste(&text);
                     dirty = true;
                 }
                 Some(Ok(TermEvent::Resize(_, _))) => dirty = true,
@@ -76,18 +173,17 @@ pub async fn run(handle: EngineHandle, opts: TuiOptions) -> anyhow::Result<TuiEx
             },
             ev = rx.recv() => match ev {
                 Some(ev) => {
-                    app.state.apply(&ev);
+                    session.apply(&ev);
                     // Drain whatever else is queued before drawing.
                     while let Ok(more) = rx.try_recv() {
-                        app.state.apply(&more);
+                        session.apply(&more);
                     }
                     dirty = true;
                 }
                 None => break Ok(TuiExit::Quit),
             },
-            _ = tick.tick(), if app.state.busy || dirty => {
-                if app.state.busy {
-                    app.spinner += 1;
+            _ = tick.tick(), if session.state().busy || dirty => {
+                if session.tick() {
                     dirty = true;
                 }
             }
@@ -103,11 +199,12 @@ pub async fn run(handle: EngineHandle, opts: TuiOptions) -> anyhow::Result<TuiEx
 mod tests {
     use super::*;
     use low_types::{
-        BlockKind, ContentBlock, ContextMeter, Event, ItemId, Message, ModelRef, Origin,
-        PermissionMode, Role, SessionId, SessionInfo, SessionStats, Snapshot, StopReason,
-        TokenCount, ToolSummary, TranscriptItem, TurnStats,
+        BlockKind, ContentBlock, ContextMeter, ItemId, Message, ModelRef, Origin, PermissionMode,
+        Role, SessionId, SessionInfo, SessionStats, StopReason, TokenCount, ToolSummary,
+        TranscriptItem, TurnStats,
     };
     use ratatui::{Terminal, backend::TestBackend};
+    use std::cell::RefCell;
 
     fn snapshot() -> Snapshot {
         Snapshot {
@@ -138,6 +235,17 @@ mod tests {
         }
     }
 
+    fn options() -> TuiOptions {
+        TuiOptions {
+            theme: low_view::theme::low_dark(),
+            themes_dir: std::env::temp_dir(),
+            prefs: UiPrefs::default(),
+            prefs_file: std::env::temp_dir().join("low-ui-test.toml"),
+            auto_allowed: false,
+            gui_available: false,
+        }
+    }
+
     fn screen(term: &Terminal<TestBackend>) -> String {
         let buf = term.backend().buffer();
         let mut out = String::new();
@@ -150,17 +258,27 @@ mod tests {
         out
     }
 
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    fn ctrl(c: char) -> KeyEvent {
+        KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
+    }
+
+    /// Records what the interface sends to the engine.
+    #[derive(Default)]
+    struct Sent(RefCell<Vec<Op>>);
+
+    impl OpSender for Sent {
+        fn send(&self, op: Op) {
+            self.0.borrow_mut().push(op);
+        }
+    }
+
     #[test]
     fn draws_a_conversation() {
-        let opts = TuiOptions {
-            theme: low_view::theme::low_dark(),
-            themes_dir: std::env::temp_dir(),
-            prefs: UiPrefs::default(),
-            prefs_file: std::env::temp_dir().join("low-ui-test.toml"),
-            auto_allowed: false,
-            gui_available: false,
-        };
-        let mut app = app::App::new(&snapshot(), style::Palette::new(opts.theme.clone()), &opts);
+        let mut tui = TuiSession::new(&snapshot(), options());
         let item = |origin, m| TranscriptItem {
             id: ItemId(1),
             epoch: 0,
@@ -169,17 +287,17 @@ mod tests {
             message: m,
             tokens: TokenCount::default(),
         };
-        app.state.apply(&Event::ItemCommitted(item(
+        tui.apply(&Event::ItemCommitted(item(
             Origin::User,
             Message::user_text("list the rust files"),
         )));
-        app.state.apply(&Event::TurnStarted { turn: 1 });
-        app.state.apply(&Event::ToolStarted {
+        tui.apply(&Event::TurnStarted { turn: 1 });
+        tui.apply(&Event::ToolStarted {
             call: "c1".into(),
             name: "glob".into(),
             title: "glob *.rs".into(),
         });
-        app.state.apply(&Event::ToolFinished {
+        tui.apply(&Event::ToolFinished {
             call: "c1".into(),
             summary: ToolSummary {
                 ok: true,
@@ -189,15 +307,15 @@ mod tests {
                 ..Default::default()
             },
         });
-        app.state.apply(&Event::BlockStart {
+        tui.apply(&Event::BlockStart {
             index: 0,
             kind: BlockKind::Text,
         });
-        app.state.apply(&Event::TextDelta {
+        tui.apply(&Event::TextDelta {
             index: 0,
             text: "Found **3** files:\n\n- main.rs\n- lib.rs".into(),
         });
-        app.state.apply(&Event::ItemCommitted(item(
+        tui.apply(&Event::ItemCommitted(item(
             Origin::Assistant,
             Message::new(
                 Role::Assistant,
@@ -206,13 +324,13 @@ mod tests {
                 }],
             ),
         )));
-        app.state.apply(&Event::TurnFinished {
+        tui.apply(&Event::TurnFinished {
             reason: StopReason::EndTurn,
             stats: TurnStats::default(),
         });
 
         let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
-        term.draw(|f| render::draw(f, &mut app)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
         let s = screen(&term);
         assert!(s.contains(" LOW "), "{s}");
         assert!(s.contains("local/bonsai"), "{s}");
@@ -224,5 +342,108 @@ mod tests {
         assert!(s.contains("• main.rs"), "{s}");
         assert!(s.contains("18.2K/65.5K"), "{s}");
         assert!(s.contains("cached 17.9K"), "{s}");
+    }
+
+    #[test]
+    fn keys_reach_the_sender() {
+        let mut tui = TuiSession::new(&snapshot(), options());
+        let sent = Sent::default();
+        for c in "hi there".chars() {
+            tui.on_key(key(KeyCode::Char(c)), &sent);
+        }
+        // Releases are not presses.
+        let mut release = key(KeyCode::Enter);
+        release.kind = KeyEventKind::Release;
+        tui.on_key(release, &sent);
+        assert!(sent.0.borrow().is_empty());
+        tui.on_key(key(KeyCode::Enter), &sent);
+        tui.on_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT), &sent);
+        let ops = sent.0.borrow();
+        assert!(
+            matches!(&ops[..], [Op::UserMessage { text }, Op::SetMode { .. }] if text == "hi there"),
+            "{ops:?}"
+        );
+    }
+
+    #[test]
+    fn a_closure_is_a_sender_and_pastes_are_typed() {
+        let mut tui = TuiSession::new(&snapshot(), options());
+        let sent = RefCell::new(Vec::new());
+        let record = |op: Op| sent.borrow_mut().push(op);
+        tui.on_paste("two\nlines");
+        tui.on_key(key(KeyCode::Enter), &record);
+        assert!(
+            matches!(&sent.borrow()[..], [Op::UserMessage { text }] if text == "two\nlines"),
+            "{:?}",
+            sent.borrow()
+        );
+    }
+
+    #[test]
+    fn reports_how_it_should_end() {
+        let none = |_: Op| {};
+        let mut tui = TuiSession::new(&snapshot(), options());
+        assert_eq!(tui.exit(), None);
+        tui.on_key(ctrl('d'), &none);
+        assert_eq!(tui.exit(), Some(TuiExit::Quit));
+
+        let mut opts = options();
+        opts.gui_available = true;
+        let mut tui = TuiSession::new(&snapshot(), opts);
+        tui.on_paste("/gui");
+        tui.on_key(key(KeyCode::Enter), &none);
+        assert_eq!(tui.exit(), Some(TuiExit::SwitchToGui));
+    }
+
+    #[test]
+    fn ticks_only_while_busy() {
+        let mut tui = TuiSession::new(&snapshot(), options());
+        assert!(!tui.tick());
+        tui.apply(&Event::TurnStarted { turn: 1 });
+        assert!(tui.state().busy);
+        assert!(tui.tick());
+    }
+
+    #[test]
+    fn truecolor_uses_the_theme_colours_exactly() {
+        let mut tui = TuiSession::new(&snapshot(), options());
+        tui.set_truecolor(true);
+        let mut term = Terminal::new(TestBackend::new(40, 10)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        let bg = tui.theme().colors.background;
+        let cell = &term.backend().buffer()[(39, 1)];
+        assert_eq!(cell.bg, ratatui::style::Color::Rgb(bg.0, bg.1, bg.2));
+    }
+
+    #[test]
+    fn small_screens_do_not_panic() {
+        let mut tui = TuiSession::new(&snapshot(), options());
+        tui.apply(&Event::ApprovalRequested(low_types::ApprovalRequest {
+            id: low_types::RequestId(1),
+            call: low_types::ToolCall {
+                id: "c1".into(),
+                name: "bash".into(),
+                input: Default::default(),
+            },
+            title: "bash ls".into(),
+            kind: low_types::ToolKind::Execute,
+            preview: Some("ls".into()),
+            preview_kind: low_types::PreviewKind::Command,
+            risk: Vec::new(),
+            suggested_rule: None,
+        }));
+        for (w, h) in [
+            (1, 1),
+            (4, 2),
+            (10, 5),
+            (12, 6),
+            (20, 8),
+            (24, 10),
+            (80, 8),
+            (20, 40),
+        ] {
+            let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+            term.draw(|f| tui.draw(f)).unwrap();
+        }
     }
 }
