@@ -25,6 +25,8 @@ low-core.workspace = true
 low-providers.workspace = true
 low-tui.workspace = true
 egui = { version = "0.37", default-features = false, features = ["default_fonts"] }
+# The terminal view draws low-tui's own cell buffer (`TestBackend`); no terminal is involved.
+ratatui = { version = "0.30", default-features = false }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "sync", "time"] }
 anyhow.workspace = true
 sysinfo = { workspace = true, optional = true }

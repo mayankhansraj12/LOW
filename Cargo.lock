@@ -2471,6 +2471,7 @@ dependencies = [
  "low-tui",
  "low-types",
  "low-view",
+ "ratatui",
  "sysinfo",
  "tokio",
 ]
