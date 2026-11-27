@@ -17,3 +17,7 @@ LOW.local.md
 *.swp
 .idea/
 .vscode/
+
+# Agent worktrees (local only)
+.claude/worktrees/
+.claude/settings.local.json
