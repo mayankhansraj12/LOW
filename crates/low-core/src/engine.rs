@@ -1992,10 +1992,8 @@ impl Engine {
                 not_run("denied")
             }
             Permit::NoUser(_) => {
-                self.notice(
-                        Level::Warn,
-                        format!("`{command}` was not run: it needs an approval, and no one is here to give it"),
-                    );
+                let why = "it needs an approval, and no one is here to give it";
+                self.notice(Level::Warn, format!("`{command}` was not run: {why}"));
                 not_run("needs permission")
             }
             Permit::Denied(_) => not_run("denied"),
