@@ -120,16 +120,23 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
                         reexec_gui(&snapshot.session.id.0, owned.as_deref());
                     }
                     gui_used = true;
-                    let opts = low_gui::GuiOptions {
+                    let opts = low_app::GuiOptions {
                         theme: load_theme(&prefs),
                         themes_dir: paths.themes_dir(),
                         prefs,
                         prefs_file: prefs_path.clone(),
                         auto_allowed: cli.dangerously_auto,
+                        can_switch_to_tui: terminal,
                     };
-                    match low_gui::run(handle.clone(), rt.handle().clone(), snapshot, rx, opts) {
-                        Ok(low_gui::GuiExit::Closed) => break Ok(()),
-                        Ok(low_gui::GuiExit::SwitchToTui) => {
+                    match low_app::run_single(
+                        handle.clone(),
+                        rt.handle().clone(),
+                        snapshot,
+                        rx,
+                        opts,
+                    ) {
+                        Ok(low_app::GuiExit::Closed) => break Ok(()),
+                        Ok(low_app::GuiExit::SwitchToTui) => {
                             if !terminal {
                                 eprintln!(
                                     "low: started without a terminal, so the session ends here; resume it with `low -c`"

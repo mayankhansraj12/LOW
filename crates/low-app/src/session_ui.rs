@@ -1,22 +1,32 @@
-//! LOW's graphical interface (egui).
+//! One session in a window: transcript, composer, context panel and approvals.
 //!
-//! The GUI is another client of the same engine as the TUI: it renders the shared
-//! [`low_view::AppState`] and sends the same [`low_types::Op`]s. It repaints only when
-//! events arrive (or ~8 times a second while a turn runs), so it idles at ~0% CPU.
+//! Plain egui: it runs inside the app's window, and without any window in tests. It sends
+//! [`Op`]s through an [`OpSink`] (an engine handle in the app, a recorder in tests) and
+//! repaints only when events arrive or, during a turn, a few times a second for the timer.
 
-use eframe::egui;
+use crate::spinner::Spinner;
 use egui::{Color32, FontId, RichText, Stroke, text::LayoutJob};
 use low_core::engine::EngineHandle;
 use low_types::{
-    Decision, Event, Level, Op, Pending, PermissionMode, PreviewKind, ReasoningLevel, TodoStatus,
+    Decision, Event, Level, Op, Pending, PermissionMode, PreviewKind, ReasoningLevel, Snapshot,
+    TodoStatus,
 };
 use low_view::markdown::{BlockKind, MdBlock};
 use low_view::slash::{self, UiCommand};
 use low_view::{AppState, CellKind, Phase, Rgb, Theme, UiPrefs};
-use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+/// Where a session's operations go.
+pub trait OpSink: Send {
+    fn send(&self, op: Op);
+}
+
+impl OpSink for EngineHandle {
+    fn send(&self, op: Op) {
+        EngineHandle::send(self, op);
+    }
+}
 
 pub struct GuiOptions {
     pub theme: Theme,
@@ -24,6 +34,8 @@ pub struct GuiOptions {
     pub prefs: UiPrefs,
     pub prefs_file: PathBuf,
     pub auto_allowed: bool,
+    /// Offer "Terminal ↩" (only when a terminal started us).
+    pub can_switch_to_tui: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,7 +48,7 @@ fn c(rgb: Rgb) -> Color32 {
     Color32::from_rgb(rgb.0, rgb.1, rgb.2)
 }
 
-fn apply_theme(ctx: &egui::Context, t: &Theme) {
+pub fn apply_theme(ctx: &egui::Context, t: &Theme) {
     let k = &t.colors;
     let mut v = if t.dark {
         egui::Visuals::dark()
@@ -61,65 +73,9 @@ fn apply_theme(ctx: &egui::Context, t: &Theme) {
     ctx.set_visuals(v);
 }
 
-/// Start the window and block until it closes. Must run on the main thread.
-pub fn run(
-    handle: EngineHandle,
-    rt: tokio::runtime::Handle,
-    snapshot: low_types::Snapshot,
-    mut rx: tokio::sync::mpsc::UnboundedReceiver<Event>,
-    opts: GuiOptions,
-) -> anyhow::Result<GuiExit> {
-    let exit = Arc::new(Mutex::new(GuiExit::Closed));
-    let exit_out = exit.clone();
-    let title = format!("LOW · {}", snapshot.model);
-    let native = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(title)
-            .with_inner_size([1040.0, 740.0])
-            .with_min_inner_size([520.0, 360.0]),
-        ..Default::default()
-    };
-    eframe::run_native(
-        "LOW",
-        native,
-        Box::new(move |cc| {
-            let queue: Arc<Mutex<VecDeque<Event>>> = Arc::new(Mutex::new(VecDeque::new()));
-            let q = queue.clone();
-            let ctx = cc.egui_ctx.clone();
-            rt.spawn(async move {
-                while let Some(ev) = rx.recv().await {
-                    q.lock().unwrap().push_back(ev);
-                    ctx.request_repaint();
-                }
-            });
-            apply_theme(&cc.egui_ctx, &opts.theme);
-            Ok(Box::new(GuiApp {
-                state: AppState::new(&snapshot, opts.prefs.show_thinking),
-                handle,
-                queue,
-                input: String::new(),
-                themes: low_view::theme::available(&opts.themes_dir),
-                applied: opts.theme.name.clone(),
-                theme: opts.theme,
-                themes_dir: opts.themes_dir,
-                prefs: opts.prefs,
-                prefs_file: opts.prefs_file,
-                exit,
-                auto_allowed: opts.auto_allowed,
-                side: true,
-                feedback: String::new(),
-            }))
-        }),
-    )
-    .map_err(|e| anyhow::anyhow!("cannot open the window: {e}"))?;
-    let result = *exit_out.lock().unwrap();
-    Ok(result)
-}
-
-struct GuiApp {
-    state: AppState,
-    handle: EngineHandle,
-    queue: Arc<Mutex<VecDeque<Event>>>,
+pub struct SessionUi {
+    pub state: AppState,
+    sink: Box<dyn OpSink>,
     input: String,
     theme: Theme,
     themes: Vec<String>,
@@ -127,10 +83,20 @@ struct GuiApp {
     themes_dir: PathBuf,
     prefs: UiPrefs,
     prefs_file: PathBuf,
-    exit: Arc<Mutex<GuiExit>>,
+    exit: Option<GuiExit>,
     auto_allowed: bool,
+    can_switch_to_tui: bool,
     side: bool,
     feedback: String,
+}
+
+/// Give a drop-down an accessible name (screen readers, and the UI tests find it by name).
+fn name_combo(resp: &egui::Response, name: &str, value: &str) {
+    resp.widget_info(|| {
+        let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, name);
+        info.current_text_value = Some(value.to_string());
+        info
+    });
 }
 
 fn fmt_k(n: u32) -> String {
@@ -141,13 +107,73 @@ fn fmt_k(n: u32) -> String {
     }
 }
 
-impl GuiApp {
+impl SessionUi {
+    pub fn new(snapshot: &Snapshot, sink: Box<dyn OpSink>, opts: GuiOptions) -> Self {
+        Self {
+            state: AppState::new(snapshot, opts.prefs.show_thinking),
+            sink,
+            input: String::new(),
+            themes: low_view::theme::available(&opts.themes_dir),
+            applied: String::new(),
+            theme: opts.theme,
+            themes_dir: opts.themes_dir,
+            prefs: opts.prefs,
+            prefs_file: opts.prefs_file,
+            exit: None,
+            auto_allowed: opts.auto_allowed,
+            can_switch_to_tui: opts.can_switch_to_tui,
+            side: true,
+            feedback: String::new(),
+        }
+    }
+
+    pub fn apply(&mut self, event: &Event) {
+        self.state.apply(event);
+    }
+
+    /// Send text as if typed in the composer and submitted.
+    pub fn send_user_text(&mut self, text: &str) {
+        self.sink.send(Op::UserMessage {
+            text: text.to_string(),
+        });
+    }
+
+    /// Set once the user asked to close the window or switch to the terminal.
+    pub fn exit(&self) -> Option<GuiExit> {
+        self.exit
+    }
+
+    /// Draw one frame.
+    pub fn show(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        if self.applied != self.theme.name {
+            apply_theme(&ctx, &self.theme);
+            self.applied = self.theme.name.clone();
+        }
+        if self.state.busy {
+            // The elapsed-time label; slower while a local model reads (that can take minutes).
+            let ms = if matches!(self.state.phase, Phase::Reading) {
+                250
+            } else {
+                125
+            };
+            ctx.request_repaint_after(Duration::from_millis(ms));
+        }
+        self.top_bar(ui);
+        self.bottom(ui);
+        if self.side {
+            self.side_panel(ui);
+        }
+        self.center(ui);
+        self.modals(&ctx);
+    }
+
     fn col(&self, rgb: Rgb) -> Color32 {
         c(rgb)
     }
 
-    fn close(&self, ctx: &egui::Context, how: GuiExit) {
-        *self.exit.lock().unwrap() = how;
+    fn close(&mut self, ctx: &egui::Context, how: GuiExit) {
+        self.exit = Some(how);
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
@@ -157,7 +183,7 @@ impl GuiApp {
             return;
         }
         if let Some(Pending::Ask(q)) = self.state.pending.front().cloned() {
-            self.handle.send(Op::AskAnswer {
+            self.sink.send(Op::AskAnswer {
                 request: q.id,
                 answer: text.trim().to_string(),
             });
@@ -165,7 +191,7 @@ impl GuiApp {
             return;
         }
         match slash::parse(&text) {
-            Some(UiCommand::Op(op)) => self.handle.send(op),
+            Some(UiCommand::Op(op)) => self.sink.send(op),
             Some(UiCommand::Help) => self.side = true,
             Some(UiCommand::Quit) => self.close(ctx, GuiExit::Closed),
             Some(UiCommand::ToggleThinking) => {
@@ -173,10 +199,19 @@ impl GuiApp {
                 self.prefs.show_thinking = self.state.show_thinking;
                 self.prefs.save(&self.prefs_file);
             }
-            Some(UiCommand::SwitchUi) => self.close(ctx, GuiExit::SwitchToTui),
+            Some(UiCommand::SwitchUi) if self.can_switch_to_tui => {
+                self.close(ctx, GuiExit::SwitchToTui)
+            }
+            Some(UiCommand::SwitchUi) => self.state.note(
+                Level::Info,
+                format!(
+                    "to continue in a terminal, run: low --resume {}",
+                    self.state.session.id
+                ),
+            ),
             Some(UiCommand::Rewind(n)) => {
                 if let Some((id, old)) = self.state.user_turn_back(n) {
-                    self.handle.send(Op::Rewind {
+                    self.sink.send(Op::Rewind {
                         to: id,
                         conversation: true,
                         files: true,
@@ -199,7 +234,7 @@ impl GuiApp {
                         "queued: it will be sent when the current turn finishes",
                     );
                 }
-                self.handle.send(Op::UserMessage { text });
+                self.sink.send(Op::UserMessage { text });
             }
         }
     }
@@ -226,10 +261,11 @@ impl GuiApp {
                 ui.label(RichText::new(&self.state.model));
                 ui.label(RichText::new(&self.state.session.cwd).color(muted));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .button("Terminal ↩")
-                        .on_hover_text("Continue this session in the terminal interface")
-                        .clicked()
+                    if self.can_switch_to_tui
+                        && ui
+                            .button("Terminal ↩")
+                            .on_hover_text("Continue this session in the terminal interface")
+                            .clicked()
                     {
                         self.close(ctx, GuiExit::SwitchToTui);
                     }
@@ -237,13 +273,14 @@ impl GuiApp {
                         self.side = !self.side;
                     }
                     let mut theme = self.theme.name.clone();
-                    egui::ComboBox::from_id_salt("theme")
+                    let r = egui::ComboBox::from_id_salt("theme")
                         .selected_text(format!("theme: {theme}"))
                         .show_ui(ui, |ui| {
                             for t in &self.themes.clone() {
                                 ui.selectable_value(&mut theme, t.clone(), t);
                             }
                         });
+                    name_combo(&r.response, "Theme", &theme);
                     if theme != self.theme.name {
                         self.set_theme(&theme);
                     }
@@ -251,7 +288,7 @@ impl GuiApp {
                     let label = effort
                         .map(|e| e.to_string())
                         .unwrap_or_else(|| "default".into());
-                    egui::ComboBox::from_id_salt("effort")
+                    let r = egui::ComboBox::from_id_salt("effort")
                         .selected_text(format!("effort: {label}"))
                         .show_ui(ui, |ui| {
                             ui.selectable_value(&mut effort, None, "default");
@@ -259,11 +296,12 @@ impl GuiApp {
                                 ui.selectable_value(&mut effort, Some(l), l.as_str());
                             }
                         });
+                    name_combo(&r.response, "Reasoning effort", &label);
                     if effort != self.state.reasoning {
-                        self.handle.send(Op::SetReasoning { level: effort });
+                        self.sink.send(Op::SetReasoning { level: effort });
                     }
                     let mut mode = self.state.mode;
-                    egui::ComboBox::from_id_salt("mode")
+                    let r = egui::ComboBox::from_id_salt("mode")
                         .selected_text(format!("mode: {mode}"))
                         .show_ui(ui, |ui| {
                             let mut modes = vec![
@@ -278,8 +316,9 @@ impl GuiApp {
                                 ui.selectable_value(&mut mode, m, m.as_str());
                             }
                         });
+                    name_combo(&r.response, "Permission mode", mode.as_str());
                     if mode != self.state.mode {
-                        self.handle.send(Op::SetMode { mode });
+                        self.sink.send(Op::SetMode { mode });
                     }
                 });
             });
@@ -322,7 +361,12 @@ impl GuiApp {
             };
             ui.horizontal(|ui| {
                 if st.busy {
-                    ui.spinner();
+                    let fps = if matches!(st.phase, Phase::Reading) {
+                        4.0
+                    } else {
+                        8.0
+                    };
+                    ui.add(Spinner::new().fps(fps));
                 }
                 ui.label(RichText::new(activity).color(muted).size(12.0));
             });
@@ -353,7 +397,7 @@ impl GuiApp {
                         self.submit(ctx);
                     }
                     if self.state.busy && ui.button("Stop").clicked() {
-                        self.handle.send(Op::Interrupt);
+                        self.sink.send(Op::Interrupt);
                     }
                 });
             });
@@ -468,12 +512,12 @@ impl GuiApp {
                             }
                             ui.horizontal(|ui| {
                                 if ui.button("Report").clicked() {
-                                    self.handle.send(Op::Command {
+                                    self.sink.send(Op::Command {
                                         command: low_types::Command::ContextReport,
                                     });
                                 }
                                 if ui.button("Compact").clicked() {
-                                    self.handle.send(Op::Command {
+                                    self.sink.send(Op::Command {
                                         command: low_types::Command::Compact,
                                     });
                                 }
@@ -824,14 +868,14 @@ impl GuiApp {
                         );
                     });
                 if let Some(d) = decision {
-                    self.handle.send(Op::Approval {
+                    self.sink.send(Op::Approval {
                         request: r.id,
                         decision: d,
                     });
                     self.state.pending.pop_front();
                     self.feedback.clear();
                 } else if stop {
-                    self.handle.send(Op::Interrupt);
+                    self.sink.send(Op::Interrupt);
                     self.state.pending.pop_front();
                 }
             }
@@ -854,7 +898,7 @@ impl GuiApp {
                         );
                     });
                 if let Some(a) = answer {
-                    self.handle.send(Op::AskAnswer {
+                    self.sink.send(Op::AskAnswer {
                         request: q.id,
                         answer: a,
                     });
@@ -862,29 +906,5 @@ impl GuiApp {
                 }
             }
         }
-    }
-}
-
-impl eframe::App for GuiApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
-        let events: Vec<Event> = self.queue.lock().unwrap().drain(..).collect();
-        for e in &events {
-            self.state.apply(e);
-        }
-        if self.applied != self.theme.name {
-            apply_theme(&ctx, &self.theme);
-            self.applied = self.theme.name.clone();
-        }
-        if self.state.busy {
-            ctx.request_repaint_after(Duration::from_millis(120));
-        }
-        self.top_bar(ui);
-        self.bottom(ui);
-        if self.side {
-            self.side_panel(ui);
-        }
-        self.center(ui);
-        self.modals(&ctx);
     }
 }

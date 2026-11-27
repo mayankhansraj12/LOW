@@ -1,0 +1,43 @@
+[package]
+name = "low-app"
+description = "The LOW desktop app: an AI agent harness that runs well on low-end machines."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "low-app"
+path = "src/main.rs"
+required-features = ["native"]
+
+[features]
+default = ["native"]
+# The window (eframe and a renderer). Without it the crate is plain egui UI code, which is
+# what the tests use: no display and no window-system libraries needed.
+native = ["dep:eframe", "dep:sysinfo"]
+
+[dependencies]
+low-types.workspace = true
+low-view.workspace = true
+low-core.workspace = true
+low-providers.workspace = true
+egui = { version = "0.37", default-features = false, features = ["default_fonts"] }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "sync", "time"] }
+anyhow.workspace = true
+sysinfo = { workspace = true, optional = true }
+
+# Metal through wgpu on macOS, with OpenGL kept for comparison and as a fallback.
+[target.'cfg(target_os = "macos")'.dependencies]
+eframe = { version = "0.37", optional = true, default-features = false, features = ["accesskit", "system_fonts", "default_fonts", "clipboard", "links", "wgpu", "glow"] }
+
+# OpenGL 2.0+ / GLES2 for old GPUs, with wgpu as the fallback where GL is missing (VMs, RDP).
+[target.'cfg(windows)'.dependencies]
+eframe = { version = "0.37", optional = true, default-features = false, features = ["accesskit", "system_fonts", "default_fonts", "clipboard", "links", "glow", "wgpu"] }
+
+[target.'cfg(all(not(target_os = "macos"), not(windows)))'.dependencies]
+eframe = { version = "0.37", optional = true, default-features = false, features = ["accesskit", "system_fonts", "default_fonts", "clipboard", "links", "glow", "x11", "wayland"] }
+
+[dev-dependencies]
+egui_kittest = "0.37"
