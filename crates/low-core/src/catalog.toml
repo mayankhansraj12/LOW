@@ -1,0 +1,110 @@
+# Models LOW suggests in `low setup` and `low local catalog`.
+#
+# Every entry is an official release from the model's maker (or a conversion by ggml-org,
+# the llama.cpp project), is not gated, has a permissive license, and ships a chat template
+# with tool calls. `low local pull <id>` reads the model's header and picks the file that
+# fits the machine; `smallest_gb` (the smallest quantised file) only filters the menu.
+
+[[model]]
+id = "granite-4.2-3b"
+repo = "ibm-granite/granite-4.2-3b-GGUF"
+name = "IBM Granite 4.2 3B"
+about = "dense 3B, thinking on request"
+license = "Apache-2.0"
+smallest_gb = 1.5
+
+[[model]]
+id = "bonsai-2-9b"
+repo = "prism-ml/Ternary-Bonsai-2-9B-gguf"
+name = "PrismML Ternary Bonsai 2 9B"
+about = "9B with ternary weights, hybrid attention"
+license = "Apache-2.0"
+smallest_gb = 2.0
+
+[[model]]
+id = "qwen3.5-4b"
+repo = "ggml-org/Qwen3.5-4B-GGUF"
+name = "Qwen3.5 4B"
+about = "4B, hybrid attention"
+license = "Apache-2.0"
+smallest_gb = 3.0
+
+[[model]]
+id = "granite-4.2-8b"
+repo = "ibm-granite/granite-4.2-8b-GGUF"
+name = "IBM Granite 4.2 8B"
+about = "dense 8B, thinking on request"
+license = "Apache-2.0"
+smallest_gb = 3.4
+
+[[model]]
+id = "gemma-4-e4b"
+repo = "ggml-org/gemma-4-E4B-it-GGUF"
+name = "Gemma 4 E4B"
+about = "4B-class, sliding-window attention"
+license = "Apache-2.0"
+smallest_gb = 4.6
+
+[[model]]
+id = "ministral-3-8b"
+repo = "mistralai/Ministral-3-8B-Instruct-2512-GGUF"
+name = "Ministral 3 8B Instruct"
+about = "dense 8B"
+license = "Apache-2.0"
+smallest_gb = 5.2
+
+[[model]]
+id = "bonsai-2.5-27b"
+repo = "prism-ml/Ternary-Bonsai-2.5-27B-GGUF"
+name = "PrismML Ternary Bonsai 2.5 27B"
+about = "27B with ternary weights, hybrid attention, reasoning levels"
+license = "Apache-2.0"
+smallest_gb = 6.0
+
+[[model]]
+id = "gemma-4-12b"
+repo = "ggml-org/gemma-4-12B-it-GGUF"
+name = "Gemma 4 12B"
+about = "12B, sliding-window attention"
+license = "Apache-2.0"
+smallest_gb = 7.2
+
+[[model]]
+id = "gpt-oss-20b"
+repo = "ggml-org/gpt-oss-20b-GGUF"
+name = "gpt-oss 20B"
+about = "21B mixture of experts (3.6B active), reasoning levels"
+license = "Apache-2.0"
+smallest_gb = 12.1
+
+[[model]]
+id = "gemma-4-26b-a4b"
+repo = "ggml-org/gemma-4-26B-A4B-it-GGUF"
+name = "Gemma 4 26B A4B"
+about = "26B mixture of experts (4B active)"
+license = "Apache-2.0"
+smallest_gb = 14.6
+
+[[model]]
+id = "qwen3.8-27b"
+repo = "ggml-org/Qwen3.8-27B-GGUF"
+name = "Qwen3.8 27B"
+about = "dense 27B, hybrid attention, reasoning levels"
+license = "Apache-2.0"
+smallest_gb = 19.4
+
+[[model]]
+id = "qwen3.6-35b-a3b"
+repo = "ggml-org/Qwen3.6-35B-A3B-GGUF"
+name = "Qwen3.6 35B A3B"
+about = "35B mixture of experts (3B active), hybrid attention"
+license = "Apache-2.0"
+smallest_gb = 20.5
+
+[[model]]
+id = "gpt-oss-120b"
+repo = "ggml-org/gpt-oss-120b-GGUF"
+name = "gpt-oss 120B"
+about = "117B mixture of experts (5.1B active), reasoning levels"
+license = "Apache-2.0"
+smallest_gb = 63.4

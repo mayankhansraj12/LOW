@@ -1,6 +1,7 @@
 //! LOW core: configuration, secrets, the agent engine, context management,
 //! tools, permissions and sessions.
 
+pub mod catalog;
 pub mod config;
 pub mod context;
 pub mod engine;

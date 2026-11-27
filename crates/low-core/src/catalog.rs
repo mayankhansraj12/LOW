@@ -1,0 +1,72 @@
+//! The built-in list of suggested local models (`catalog.toml`).
+
+use serde::Deserialize;
+use std::sync::OnceLock;
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct CatalogModel {
+    pub id: String,
+    /// Hugging Face repo, `owner/name`.
+    pub repo: String,
+    pub name: String,
+    pub about: String,
+    pub license: String,
+    /// Smallest quantised file, in GB (10^9 bytes).
+    pub smallest_gb: f64,
+}
+
+impl CatalogModel {
+    /// A quick guess before reading the model header: the smallest file plus room for a
+    /// modest context fits in `budget_mib`.
+    pub fn likely_fits(&self, budget_mib: u64) -> bool {
+        let need_mib = self.smallest_gb * 1e9 / (1024.0 * 1024.0) + 1536.0;
+        need_mib <= budget_mib as f64
+    }
+}
+
+#[derive(Deserialize)]
+struct File {
+    model: Vec<CatalogModel>,
+}
+
+/// Suggested models, smallest first.
+pub fn models() -> &'static [CatalogModel] {
+    static MODELS: OnceLock<Vec<CatalogModel>> = OnceLock::new();
+    MODELS.get_or_init(|| {
+        let mut m = toml::from_str::<File>(include_str!("catalog.toml"))
+            .expect("catalog.toml is valid")
+            .model;
+        m.sort_by(|a, b| a.smallest_gb.total_cmp(&b.smallest_gb));
+        m
+    })
+}
+
+pub fn find(id: &str) -> Option<&'static CatalogModel> {
+    models().iter().find(|m| m.id.eq_ignore_ascii_case(id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalog_parses_with_unique_ids_and_valid_repos() {
+        let m = models();
+        assert!(m.len() >= 10);
+        let mut ids: Vec<&str> = m.iter().map(|x| x.id.as_str()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), m.len(), "duplicate ids");
+        for x in m {
+            assert!(low_local::hf::validate_repo(&x.repo).is_ok(), "{}", x.repo);
+            assert!(!x.id.contains('/'), "{}", x.id);
+        }
+        assert!(m.windows(2).all(|w| w[0].smallest_gb <= w[1].smallest_gb));
+        assert_eq!(
+            find("Bonsai-2.5-27B").unwrap().repo,
+            "prism-ml/Ternary-Bonsai-2.5-27B-GGUF"
+        );
+        assert!(find("bonsai-2.5-27b").unwrap().likely_fits(12_123));
+        assert!(!find("gpt-oss-120b").unwrap().likely_fits(12_123));
+    }
+}
