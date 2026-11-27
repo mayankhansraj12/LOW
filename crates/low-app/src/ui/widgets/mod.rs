@@ -7,7 +7,7 @@
 //!
 //! Every interactive component has an accessible role and name (ui-spec.md 8.3), is
 //! reached by Tab unless disabled, shows the focus ring when focus arrived by keyboard, and
-//! activates with Space and Enter.
+//! activates with Space and Enter. `gallery` shows every component in every state.
 
 pub mod banner;
 pub mod button;
@@ -19,6 +19,7 @@ pub mod disclosure;
 pub mod empty;
 pub mod field;
 pub mod fitbar;
+pub mod gallery;
 pub mod icon_button;
 pub mod picker;
 pub mod popover;
