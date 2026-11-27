@@ -8,6 +8,7 @@ pub mod engine;
 pub mod local;
 pub mod memory;
 pub mod permissions;
+pub mod project;
 pub mod prompt;
 pub mod secrets;
 pub mod session;
