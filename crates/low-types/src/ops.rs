@@ -121,9 +121,17 @@ pub struct AskRequest {
 pub enum Command {
     Compact,
     Clear,
-    Pin { text: String },
-    Unpin { id: u32 },
+    Pin {
+        text: String,
+    },
+    Unpin {
+        id: u32,
+    },
     MemoryReload,
+    /// Append a line to the project's `LOW.md` (the `# note` shortcut).
+    Remember {
+        text: String,
+    },
     ContextReport,
     Stats,
 }

@@ -150,6 +150,8 @@ struct Engine {
     session_dir: PathBuf,
     reasoning: Option<ReasoningLevel>,
     denials: u32,
+    /// Notes re-injected verbatim into every new epoch.
+    pins: Vec<String>,
 }
 
 pub fn spawn(cfg: EngineConfig) -> EngineHandle {
@@ -245,6 +247,7 @@ impl Engine {
             session_dir,
             reasoning,
             denials: 0,
+            pins: Vec::new(),
         }
     }
 
@@ -401,9 +404,111 @@ impl Engine {
         }
     }
 
+    fn pins_block(&self) -> String {
+        if self.pins.is_empty() {
+            return String::new();
+        }
+        let mut s = String::from("Pinned notes from the user (keep them in mind):\n");
+        for (i, p) in self.pins.iter().enumerate() {
+            s.push_str(&format!("{}. {p}\n", i + 1));
+        }
+        s
+    }
+
+    /// Rebuild the system prompt from the memory files on disk.
+    fn rebuild_system(&self) -> String {
+        let local = self.cfg.kind.is_local();
+        let profile = if local { Profile::Lean } else { Profile::Full };
+        let budget = if local {
+            self.cfg.config.memory.budget_local
+        } else {
+            self.cfg.config.memory.budget_cloud
+        };
+        let memory = crate::memory::load(
+            &self.cfg.paths.global_memory(),
+            &self.cfg.cwd,
+            &self.cfg.config.memory,
+            budget,
+        );
+        let env = crate::prompt::PromptEnv::detect(&self.cfg.cwd);
+        crate::prompt::build(
+            profile,
+            &env,
+            &crate::memory::render(&memory, &self.cfg.cwd),
+            self.cfg.system_extra.as_deref(),
+        )
+    }
+
+    /// Attach `@path` / `@path:a-b` mentions as numbered file excerpts.
+    async fn expand_mentions(&mut self, text: &str) -> String {
+        let mut attachments = String::new();
+        let mut seen = std::collections::HashSet::new();
+        for word in text.split_whitespace() {
+            let Some(raw) = word.strip_prefix('@') else {
+                continue;
+            };
+            let raw = raw.trim_end_matches([',', '.', ';', ':', '!', '?', ')', '"', '\'']);
+            if raw.is_empty() || !seen.insert(raw.to_string()) {
+                continue;
+            }
+            let (path, range) = match raw.rsplit_once(':') {
+                Some((p, r))
+                    if r.contains('-') && r.chars().all(|c| c.is_ascii_digit() || c == '-') =>
+                {
+                    (p, Some(r))
+                }
+                _ => (raw, None),
+            };
+            let full = tools::resolve(&self.cfg.cwd, path);
+            if !full.is_file() {
+                continue;
+            }
+            let read = tools::Read;
+            let mut input = json!({ "path": path });
+            if let Some(r) = range
+                && let Some((a, b)) = r.split_once('-')
+                && let (Ok(a), Ok(b)) = (a.parse::<u64>(), b.parse::<u64>())
+                && b >= a
+            {
+                input = json!({ "path": path, "offset": a, "limit": b - a + 1 });
+            }
+            if let Verdict::Deny { reason } = self.perms.check(&read, &input) {
+                self.notice(Level::Warn, format!("not attaching @{raw}: {reason}"));
+                continue;
+            }
+            let cx = ToolCx {
+                cwd: self.cfg.cwd.clone(),
+                roots: self.perms.roots().to_vec(),
+                spill_dir: self.session_dir.join("spill"),
+                snapshot_dir: self.session_dir.join("snapshots"),
+                state: self.tool_state.clone(),
+                cancel: CancellationToken::new(),
+                read_lines: self.ctx.policy.read_lines(),
+                list_limit: self.ctx.policy.list_limit(),
+                call_id: format!("mention:{raw}"),
+                live: None,
+            };
+            match read.run(input, &cx).await {
+                Ok(out) => {
+                    attachments.push_str(&format!(
+                        "\n\n<file path=\"{path}\">\n{}\n</file>",
+                        out.text.trim_end()
+                    ));
+                    self.notice(
+                        Level::Info,
+                        format!("attached @{raw} ({})", out.detail.unwrap_or_default()),
+                    );
+                }
+                Err(e) => self.notice(Level::Warn, format!("cannot attach @{raw}: {e}")),
+            }
+        }
+        format!("{text}{attachments}")
+    }
+
     fn carry_over_text(&self) -> String {
         // Used when an epoch changes without a model summary: keep the recent exchange verbatim.
-        let mut s = String::from("(Context restarted. Recent conversation, verbatim:)\n");
+        let mut s = self.pins_block();
+        s.push_str("(Context restarted. Recent conversation, verbatim:)\n");
         for it in self
             .ctx
             .epoch_items()
@@ -437,7 +542,10 @@ impl Engine {
                 }
             }
             Command::Clear => {
-                let e = self.ctx.start_epoch(EpochReason::Clear, None);
+                let pins = self.pins_block();
+                let e = self
+                    .ctx
+                    .start_epoch(EpochReason::Clear, (!pins.is_empty()).then_some(pins));
                 self.tool_state.lock().unwrap().reads.clear();
                 self.emit(Event::EpochStarted {
                     epoch: e,
@@ -481,19 +589,75 @@ impl Engine {
                 });
             }
             Command::Pin { text } => {
-                self.ctx.queue_reminder(format!(
-                    "Pinned by the user (keep this in mind for the rest of the session):\n{text}"
-                ));
+                self.pins.push(text.clone());
+                self.ctx.queue_reminder(format!("The user pinned this note (keep it in mind for the rest of the session):\n{text}"));
+                let n = self.pins.len();
                 self.notice(
                     Level::Info,
-                    "pinned; it will be sent with your next message",
+                    format!(
+                        "pin {n} saved; it goes with your next message and survives compaction"
+                    ),
                 );
             }
-            Command::Unpin { .. } => self.notice(Level::Info, "unpinning is not available yet"),
-            Command::MemoryReload => self.notice(
-                Level::Info,
-                "memory reload is not available yet; start a new session",
-            ),
+            Command::Unpin { id } => {
+                let i = id as usize;
+                if i >= 1 && i <= self.pins.len() {
+                    let removed = self.pins.remove(i - 1);
+                    self.ctx.queue_reminder(format!(
+                        "The user removed this pinned note; ignore it from now on: {removed}"
+                    ));
+                    self.notice(Level::Info, format!("removed pin {id}"));
+                } else {
+                    self.notice(
+                        Level::Warn,
+                        format!("there is no pin {id} ({} pinned)", self.pins.len()),
+                    );
+                }
+            }
+            Command::MemoryReload => {
+                let system = self.rebuild_system();
+                if *system == *self.ctx.epoch().system {
+                    self.notice(Level::Info, "memory files are unchanged");
+                    return;
+                }
+                let secs = self.ctx.meter().full_reread_secs;
+                let tools = self.ctx.epoch().tools.to_vec();
+                let extra = self.ctx.epoch().extra.clone();
+                let carry = (!self.ctx.epoch_items().is_empty()).then(|| self.carry_over_text());
+                self.ctx.replace_system(system, tools, extra);
+                if carry.is_some() {
+                    let e = self.ctx.start_epoch(EpochReason::MemoryReload, carry);
+                    self.emit(Event::EpochStarted {
+                        epoch: e,
+                        reason: EpochReason::MemoryReload,
+                    });
+                }
+                self.notice(
+                    Level::Info,
+                    format!("memory reloaded (the context restarts; ~{secs:.0}s to re-read)"),
+                );
+            }
+            Command::Remember { text } => {
+                let path = self.cfg.cwd.join("LOW.md");
+                let existing = std::fs::read_to_string(&path).unwrap_or_default();
+                let mut body = existing.clone();
+                if !body.is_empty() && !body.ends_with('\n') {
+                    body.push('\n');
+                }
+                body.push_str(&format!("- {text}\n"));
+                match std::fs::write(&path, body) {
+                    Ok(()) => {
+                        self.ctx.queue_reminder(format!(
+                            "The user added this to the project's LOW.md; follow it: {text}"
+                        ));
+                        self.notice(
+                            Level::Info,
+                            format!("added to {}", tools::display(&path, &self.cfg.cwd)),
+                        );
+                    }
+                    Err(e) => self.notice(Level::Error, format!("cannot write LOW.md: {e}")),
+                }
+            }
         }
     }
 
@@ -548,6 +712,13 @@ impl Engine {
             .map(|i| (i.tokens.n, i))
             .collect();
         biggest.sort_by_key(|b| std::cmp::Reverse(b.0));
+        if !self.pins.is_empty() {
+            s.push_str("pins:\n");
+            for (i, p) in self.pins.iter().enumerate() {
+                let short: String = p.chars().take(70).collect();
+                s.push_str(&format!("  {}. {short}\n", i + 1));
+            }
+        }
         s.push_str("largest items:\n");
         for (n, it) in biggest.into_iter().take(8) {
             let preview: String = match it.message.content.first() {
@@ -629,7 +800,8 @@ impl Engine {
         let last = self.ctx.items().last().map(|i| i.id.0).unwrap_or(0);
         let todos = crate::tools::todo_render(&self.todos);
         let text = format!(
-            "<summary epoch=\"{}\" covers=\"items {covers}-{last}\">\n{}\n</summary>\n{}\nThe earlier conversation was compacted into the summary above; continue from it.",
+            "{}<summary epoch=\"{}\" covers=\"items {covers}-{last}\">\n{}\n</summary>\n{}\nThe earlier conversation was compacted into the summary above; continue from it.",
+            self.pins_block(),
             self.ctx.epoch().id,
             summary.trim(),
             if todos.is_empty() {
@@ -788,6 +960,7 @@ impl Engine {
             self.notice(Level::Warn, format!("automatic compaction failed: {e}"));
         }
 
+        let text = self.expand_mentions(&text).await;
         let item = self.ctx.push_user(text);
         let turn = self.ctx.turn;
         self.emit(Event::ItemCommitted(item));
@@ -1557,5 +1730,86 @@ mod tests {
             }
         }
         assert!(saw_epoch);
+    }
+
+    #[tokio::test]
+    async fn mentions_attach_files_and_pins_survive_compaction() {
+        let dir = tmp("mentions");
+        std::fs::write(
+            dir.join("main.rs"),
+            "fn main() {\n    println!(\"hi\");\n}\n",
+        )
+        .unwrap();
+        let mock = Arc::new(MockProvider::new([
+            MockReply::tool(
+                "e1",
+                "edit",
+                json!({"path": "main.rs", "old": "hi", "new": "hello"}),
+            ),
+            MockReply::text("changed"),
+            MockReply::text(
+                "## Goal\nKeep the greeting change and the pinned rule in mind afterwards.",
+            ),
+            MockReply::text("ok"),
+        ]));
+        let handle = spawn(config(
+            mock.clone(),
+            dir.clone(),
+            true,
+            PermissionMode::AcceptEdits,
+        ));
+        let (_s, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::Command {
+            command: Command::Pin {
+                text: "Never touch Cargo.lock".into(),
+            },
+        });
+        handle.send(Op::UserMessage {
+            text: "change the greeting in @main.rs:1-3".into(),
+        });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        // The edit worked without a separate read: the mention marked the file as read.
+        assert!(
+            std::fs::read_to_string(dir.join("main.rs"))
+                .unwrap()
+                .contains("hello")
+        );
+        {
+            let reqs = mock.requests.lock().unwrap();
+            let first = serde_json::to_string(&*reqs[0].messages).unwrap();
+            assert!(first.contains("<file path=\\\"main.rs\\\">"), "{first}");
+            assert!(first.contains("Never touch Cargo.lock"));
+        }
+        handle.send(Op::Command {
+            command: Command::Compact,
+        });
+        handle.send(Op::UserMessage {
+            text: "continue".into(),
+        });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        let reqs = mock.requests.lock().unwrap();
+        let after = serde_json::to_string(&*reqs.last().unwrap().messages).unwrap();
+        assert!(after.contains("Pinned notes from the user"), "{after}");
+        assert!(after.contains("Never touch Cargo.lock"));
+        assert!(after.contains("<summary epoch="));
+    }
+
+    #[tokio::test]
+    async fn remember_appends_to_low_md() {
+        let dir = tmp("remember");
+        let mock = Arc::new(MockProvider::new([MockReply::text("noted")]));
+        let handle = spawn(config(mock, dir.clone(), true, PermissionMode::Ask));
+        let (_s, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::Command {
+            command: Command::Remember {
+                text: "run cargo fmt before committing".into(),
+            },
+        });
+        handle.send(Op::UserMessage { text: "ok".into() });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        assert_eq!(
+            std::fs::read_to_string(dir.join("LOW.md")).unwrap(),
+            "- run cargo fmt before committing\n"
+        );
     }
 }

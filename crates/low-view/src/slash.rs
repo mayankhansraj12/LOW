@@ -66,6 +66,17 @@ pub fn completions(prefix: &str) -> Vec<&'static (&'static str, &'static str, &'
 /// Parse a composer line. `None` when it is not a slash command.
 pub fn parse(input: &str) -> Option<UiCommand> {
     let line = input.trim();
+    // `# note` appends to the project's LOW.md.
+    if let Some(note) = line.strip_prefix("# ")
+        && !note.contains('\n')
+        && !note.trim().is_empty()
+    {
+        return Some(UiCommand::Op(Op::Command {
+            command: Command::Remember {
+                text: note.trim().to_string(),
+            },
+        }));
+    }
     if !line.starts_with('/') || line.starts_with("//") {
         return None;
     }
@@ -128,6 +139,20 @@ pub fn parse(input: &str) -> Option<UiCommand> {
                 })
             }
         }
+        "/unpin" => match arg.parse::<u32>() {
+            Ok(id) => op(Op::Command {
+                command: Command::Unpin { id },
+            }),
+            Err(_) => Some(UiCommand::Note(
+                "usage: /unpin <number> (numbers are listed in /context)".into(),
+            )),
+        },
+        "/memory" => match arg {
+            "reload" | "" => op(Op::Command {
+                command: Command::MemoryReload,
+            }),
+            _ => Some(UiCommand::Note("usage: /memory reload".into())),
+        },
         "/theme" => Some(UiCommand::Theme((!arg.is_empty()).then(|| arg.to_string()))),
         "/thinking" => Some(UiCommand::ToggleThinking),
         "/gui" | "/tui" => Some(UiCommand::SwitchUi),
@@ -163,5 +188,14 @@ mod tests {
         );
         assert!(matches!(parse("/frob"), Some(UiCommand::Note(_))));
         assert_eq!(completions("/co").len(), 2);
+        assert_eq!(
+            parse("# always run cargo fmt"),
+            Some(UiCommand::Op(Op::Command {
+                command: Command::Remember {
+                    text: "always run cargo fmt".into()
+                }
+            }))
+        );
+        assert_eq!(parse("#notaheading"), None);
     }
 }
