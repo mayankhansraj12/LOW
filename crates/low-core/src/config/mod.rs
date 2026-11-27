@@ -2,6 +2,7 @@
 
 pub mod edit;
 pub mod paths;
+pub mod project;
 pub mod schema;
 
 pub use paths::Paths;

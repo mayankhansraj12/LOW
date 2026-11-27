@@ -663,6 +663,7 @@ impl Host {
         let local = target.kind.is_local();
         let mut opts = SessionOptions::new(project.path.clone());
         opts.auto_allowed = self.inner.auto_allowed;
+        opts.trusted = Some(project.trusted);
         let ec = wiring::engine_config(&opts, &cfg, &self.inner.paths, &target, resume)
             .map_err(|e| HostError::Open(format!("{e:#}")))?;
         let engine = engine::spawn(ec);
@@ -1310,6 +1311,135 @@ mod tests {
                 said(Failed, "mock script exhausted"),
             ]
         );
+        host.shutdown().await;
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A host whose sessions each get the next of `scripts`, in the order they open.
+    fn scripted(
+        tag: &str,
+        scripts: Vec<Vec<MockReply>>,
+    ) -> (PathBuf, Host, mpsc::UnboundedReceiver<AppEvent>) {
+        let scripts = Arc::new(Mutex::new(std::collections::VecDeque::from(scripts)));
+        host_with(tag, move || {
+            let mut t = mock_target("");
+            let next = scripts.lock().unwrap().pop_front().unwrap_or_default();
+            t.provider = Arc::new(MockProvider::new(next));
+            t
+        })
+    }
+
+    /// One turn of an open session, answering every approval with `decision`: its events.
+    async fn turn(s: &SessionHandle, text: &str, decision: low_types::Decision) -> Vec<Event> {
+        let (_snap, mut events) = s.engine.attach().await.unwrap();
+        s.engine.send(Op::UserMessage { text: text.into() });
+        let mut seen = Vec::new();
+        loop {
+            let e = tokio::time::timeout(Duration::from_secs(5), events.recv())
+                .await
+                .expect("timed out")
+                .expect("the engine stopped");
+            if let Event::ApprovalRequested(r) = &e {
+                s.engine.send(Op::Approval {
+                    request: r.id,
+                    decision: decision.clone(),
+                });
+            }
+            let done = matches!(e, Event::TurnFinished { .. });
+            seen.push(e);
+            if done {
+                return seen;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn allowing_for_the_project_saves_the_rule_which_only_a_trusted_project_reads() {
+        use low_types::Decision;
+        use serde_json::json;
+        let read = |id: &str, file: &str| MockReply::tool(id, "read", json!({ "path": file }));
+        let edit = |id: &str, file: &str, old: &str, new: &str| {
+            MockReply::tool(id, "edit", json!({ "path": file, "old": old, "new": new }))
+        };
+        // A first session edits a.txt, approved "for this project", then b.txt; a second
+        // session edits c.txt.
+        let first = || {
+            vec![
+                read("r1", "a.txt"),
+                edit("e1", "a.txt", "a0", "a1"),
+                read("r2", "b.txt"),
+                edit("e2", "b.txt", "b0", "b1"),
+                MockReply::text("done"),
+            ]
+        };
+        let second = || {
+            vec![
+                read("r3", "c.txt"),
+                edit("e3", "c.txt", "c0", "c1"),
+                MockReply::text("done"),
+            ]
+        };
+        let (home, host, _rx) =
+            scripted("project-rules", vec![first(), second(), first(), second()]);
+        let asked = |events: &[Event]| {
+            events
+                .iter()
+                .filter(|e| matches!(e, Event::ApprovalRequested(_)))
+                .count()
+        };
+        let said = |events: &[Event], words: &str| {
+            events.iter().any(
+                |e| matches!(e, Event::Notice { level: Level::Info, text } if text.contains(words)),
+            )
+        };
+        let theirs = "# Rules for this repository.\n[permissions]\nallow = [\n  \"bash(cargo test*)\", # the tests are safe\n]\n";
+        for trusted in [true, false] {
+            let dir = home.join(if trusted { "trusted" } else { "untrusted" });
+            std::fs::create_dir_all(dir.join(".low")).unwrap();
+            for n in ["a", "b", "c"] {
+                std::fs::write(dir.join(format!("{n}.txt")), format!("{n}0\n")).unwrap();
+            }
+            let file = dir.join(".low").join("settings.toml");
+            std::fs::write(&file, theirs).unwrap();
+            let p = host.add_project(&dir).unwrap();
+            let flags = ProjectFlags {
+                trusted: Some(trusted),
+                ..Default::default()
+            };
+            host.set_project_flags(&p.id, flags).unwrap();
+            let open = || {
+                host.open(OpenSession::New {
+                    project: p.id.clone(),
+                    model: None,
+                })
+            };
+
+            // The rule goes into the file, next to the project's own, comments and all; it
+            // is allowed at once, so b.txt is not asked about.
+            let s = open().await.unwrap();
+            let events = turn(&s, "change a and b", Decision::AllowProject).await;
+            assert_eq!(asked(&events), 1, "trusted: {trusted}");
+            assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "b1\n");
+            assert_eq!(
+                std::fs::read_to_string(&file).unwrap(),
+                "# Rules for this repository.\n[permissions]\nallow = [\n  \"bash(cargo test*)\", # the tests are safe\n  \"edit(*)\",\n]\n"
+            );
+            assert!(said(&events, "saved `edit(*)` to .low/settings.toml"));
+            assert_eq!(said(&events, "once you trust this project"), !trusted);
+            host.close(&s.id);
+
+            // The next session reads it only in the trusted project; elsewhere it asks again
+            // (and is told no here).
+            let s = open().await.unwrap();
+            let events = turn(&s, "change c", Decision::Deny { feedback: None }).await;
+            let c = std::fs::read_to_string(dir.join("c.txt")).unwrap();
+            if trusted {
+                assert_eq!((asked(&events), c.as_str()), (0, "c1\n"));
+            } else {
+                assert_eq!((asked(&events), c.as_str()), (1, "c0\n"));
+            }
+            host.close(&s.id);
+        }
         host.shutdown().await;
         let _ = std::fs::remove_dir_all(&home);
     }

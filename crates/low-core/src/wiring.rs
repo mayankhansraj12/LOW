@@ -292,6 +292,9 @@ pub struct SessionOptions {
     pub system_extra: Option<String>,
     /// No one is there to approve: asks become denials.
     pub headless: bool,
+    /// The project is trusted, so its own rules (`.low/settings.toml`) apply. `None`: as
+    /// the project list says, so the terminal and the app agree.
+    pub trusted: Option<bool>,
 }
 
 impl SessionOptions {
@@ -306,6 +309,7 @@ impl SessionOptions {
             max_steps: 50,
             system_extra: None,
             headless: false,
+            trusted: None,
         }
     }
 }
@@ -318,6 +322,15 @@ pub fn engine_config(
     resume: Option<crate::session::LoadedSession>,
 ) -> anyhow::Result<EngineConfig> {
     let mut config = cfg.clone();
+    let trusted = opts
+        .trusted
+        .unwrap_or_else(|| crate::project::Projects::load(paths).trusted(&opts.cwd));
+    if trusted {
+        let rules = crate::config::project::load(&opts.cwd)?.permissions;
+        config.permissions.allow.extend(rules.allow);
+        config.permissions.ask.extend(rules.ask);
+        config.permissions.deny.extend(rules.deny);
+    }
     config.permissions.allow.extend(opts.allow.iter().cloned());
     let mode = opts.mode.unwrap_or(config.permissions.default_mode);
     if mode == PermissionMode::Auto && !opts.auto_allowed {
@@ -339,6 +352,7 @@ pub fn engine_config(
         reasoning: opts.reasoning.or(cfg.default_effort),
         mode,
         auto_allowed: opts.auto_allowed,
+        trusted,
         cwd: opts.cwd.clone(),
         config,
         paths: paths.clone(),
@@ -390,5 +404,82 @@ mod tests {
         };
         let ec = engine_config(&opts, &cfg, &paths, &mock_target(), None).unwrap();
         assert_eq!(ec.reasoning, Some(ReasoningLevel::Low), "--effort wins");
+    }
+
+    #[test]
+    fn a_projects_own_rules_apply_only_when_it_is_trusted() {
+        let home = std::env::temp_dir().join(format!("low-wiring-trust-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let dir = home.join("proj");
+        std::fs::create_dir_all(dir.join(".low")).unwrap();
+        std::fs::write(
+            dir.join(".low/settings.toml"),
+            "[permissions]\nallow = [\"bash(make*)\"]\nask = [\"bash(git *)\"]\ndeny = [\"bash(git push*)\"]\n",
+        )
+        .unwrap();
+        let h = home.clone();
+        let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+        let mut cfg = Config::default();
+        cfg.permissions.allow.push("bash(cargo test*)".into());
+        let build = |opts: &SessionOptions| engine_config(opts, &cfg, &paths, &mock_target(), None);
+        let rules = |ec: &EngineConfig| {
+            let p = &ec.config.permissions;
+            (p.allow.clone(), p.ask.clone(), p.deny.clone())
+        };
+
+        // Told by the caller (the app's host).
+        let mut opts = SessionOptions::new(dir.clone());
+        opts.trusted = Some(false);
+        let ec = build(&opts).unwrap();
+        assert!(!ec.trusted);
+        let mine: (Vec<String>, Vec<String>, Vec<String>) =
+            (vec!["bash(cargo test*)".into()], Vec::new(), Vec::new());
+        assert_eq!(rules(&ec), mine);
+        opts.trusted = Some(true);
+        opts.allow = vec!["bash(ls*)".into()];
+        let ec = build(&opts).unwrap();
+        assert!(ec.trusted);
+        assert_eq!(
+            rules(&ec),
+            (
+                vec![
+                    "bash(cargo test*)".to_string(),
+                    "bash(make*)".into(),
+                    "bash(ls*)".into()
+                ],
+                vec!["bash(git *)".to_string()],
+                vec!["bash(git push*)".to_string()]
+            )
+        );
+
+        // Not told (the terminal): the project list decides, and a folder not in it is not
+        // trusted.
+        let opts = SessionOptions::new(dir.clone());
+        assert!(!build(&opts).unwrap().trusted);
+        let mut projects = crate::project::Projects::load(&paths);
+        let p = projects.add(&dir).unwrap();
+        let trust = |on| low_types::ProjectFlags {
+            trusted: Some(on),
+            ..Default::default()
+        };
+        projects.update(&p.id, &trust(true)).unwrap();
+        projects.save().unwrap();
+        let ec = build(&opts).unwrap();
+        assert!(ec.trusted);
+        assert!(
+            ec.config
+                .permissions
+                .deny
+                .contains(&"bash(git push*)".into())
+        );
+
+        // A trusted project whose file does not parse does not start, and says which file.
+        std::fs::write(dir.join(".low/settings.toml"), "[permissions\n").unwrap();
+        let e = build(&opts).err().unwrap().to_string();
+        assert!(e.contains("settings.toml"), "{e}");
+        projects.update(&p.id, &trust(false)).unwrap();
+        projects.save().unwrap();
+        assert_eq!(rules(&build(&opts).unwrap()), mine, "not read at all");
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

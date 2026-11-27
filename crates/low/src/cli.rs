@@ -247,6 +247,7 @@ impl Cli {
             max_steps: self.max_steps,
             system_extra: self.system.clone(),
             headless,
+            trusted: None,
         }
     }
 }

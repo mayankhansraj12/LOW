@@ -75,7 +75,9 @@ pub enum Decision {
     AllowOnce,
     /// Allow matching calls for the rest of the session.
     AllowSession,
-    /// Persist an allow rule in the project settings.
+    /// Allow matching calls for the rest of the session, and save the request's
+    /// `suggested_rule` in the project's `.low/settings.toml`, which later sessions read
+    /// when the project is trusted. Without a suggested rule nothing is saved.
     AllowProject,
     Deny {
         #[serde(default, skip_serializing_if = "Option::is_none")]

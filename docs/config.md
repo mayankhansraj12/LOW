@@ -204,6 +204,29 @@ wins over allow. Some things are never allowed whatever the rules say: reading o
 `~/.ssh`, `~/.aws`, `~/.gnupg`, the keychain and similar credential stores. Touching a
 `.env` file asks unless an allow rule names it.
 
+### Rules for one project: `.low/settings.toml`
+
+A project can keep its own rules in `.low/settings.toml` inside its folder, for example to
+share them with everyone who works on the repository:
+
+```toml
+[permissions]
+allow = ["bash(cargo test*)", "edit(src/**)"]
+ask = ["bash(git *)"]
+deny = ["bash(git push*)"]
+```
+
+LOW reads them only for a project you trust (the "Trusted" toggle in the app's Settings,
+under Projects; the terminal `low` follows the same list). In any other folder they are
+ignored, since anyone could have written them. They add to the rules in config.toml, with
+the same order: deny wins over ask, and ask over allow. A trusted project whose file does
+not parse does not start a session until the file is fixed.
+
+Choosing "Always allow, for this project" when LOW asks adds the rule to this file
+(creating it if needed) and keeps the file's comments. The rule is allowed for the rest of
+the session at once; in a project you have not trusted yet it applies to later sessions
+once you trust it.
+
 ## `[memory]`
 
 ```toml

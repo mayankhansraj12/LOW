@@ -67,6 +67,12 @@ impl Projects {
         self.list.iter().find(|p| &p.id == id)
     }
 
+    /// Whether the folder `dir` is a project the user trusts (one not listed is not).
+    pub fn trusted(&self, dir: &Path) -> bool {
+        let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        self.list.iter().any(|p| p.path == dir && p.trusted)
+    }
+
     /// Add a folder (or find it if it is already there) and mark it opened now.
     pub fn add(&mut self, path: &Path) -> std::io::Result<Project> {
         let path = std::fs::canonicalize(path)?;
@@ -246,6 +252,15 @@ mod tests {
         assert_eq!(now.name, "alpha", "the folder's name again");
         assert!(now.pinned && now.trusted, "fields left out stay");
         assert!(p.update(&ProjectId("missing".into()), &flags).is_none());
+        // Trust is looked up by folder, however the path is written.
+        assert!(p.trusted(&a) && p.trusted(&a.join("..").join("alpha")));
+        assert!(!p.trusted(&home) && !p.trusted(&home.join("beta")));
+        let distrust = ProjectFlags {
+            trusted: Some(false),
+            ..Default::default()
+        };
+        p.update(&pa.id, &distrust).unwrap();
+        assert!(!p.trusted(&a));
         let _ = std::fs::remove_dir_all(&home);
     }
 

@@ -38,6 +38,8 @@ pub struct EngineConfig {
     pub reasoning: Option<ReasoningLevel>,
     pub mode: PermissionMode,
     pub auto_allowed: bool,
+    /// The project is trusted: its `.low/settings.toml` rules are in `config`.
+    pub trusted: bool,
     pub cwd: PathBuf,
     pub config: Config,
     pub paths: Paths,
@@ -2010,7 +2012,10 @@ impl Engine {
             .retain(|p| !matches!(p, Pending::Approval(a) if a.id == id));
         match decision {
             Some(Decision::AllowOnce) => Permit::Allow,
-            Some(Decision::AllowSession) | Some(Decision::AllowProject) => {
+            Some(d @ (Decision::AllowSession | Decision::AllowProject)) => {
+                if d == Decision::AllowProject {
+                    self.allow_for_project(suggested.as_deref());
+                }
                 let rule = suggested.and_then(|s| Rule::parse(&s)).unwrap_or(Rule {
                     tool: call.name.clone(),
                     pattern: None,
@@ -2020,6 +2025,41 @@ impl Engine {
             }
             Some(Decision::Deny { feedback }) => Permit::Denied(feedback),
             None => Permit::Interrupted,
+        }
+    }
+
+    /// "Always allow, for this project": save the request's rule in the project's
+    /// `.low/settings.toml`. The caller allows it for this session either way, because the
+    /// project's rules were read when the session started, and only if it is trusted.
+    fn allow_for_project(&mut self, rule: Option<&str>) {
+        let file = crate::config::project::settings_file(&self.cfg.cwd);
+        let shown = tools::display(&file, &self.cfg.cwd);
+        let Some(rule) = rule else {
+            self.notice(
+                Level::Warn,
+                format!(
+                    "this request has no rule to save to {shown}; it is allowed for this session only"
+                ),
+            );
+            return;
+        };
+        match crate::config::project::allow(&self.cfg.cwd, rule) {
+            Ok(_) if self.cfg.trusted => self.notice(
+                Level::Info,
+                format!("saved `{rule}` to {shown}: this project allows it from now on"),
+            ),
+            Ok(_) => self.notice(
+                Level::Info,
+                format!(
+                    "saved `{rule}` to {shown}; it is allowed for this session, and for later ones once you trust this project"
+                ),
+            ),
+            Err(e) => self.notice(
+                Level::Warn,
+                format!(
+                    "could not save `{rule}` to {shown} ({e}); it is allowed for this session only"
+                ),
+            ),
         }
     }
 
@@ -2212,6 +2252,7 @@ mod tests {
             reasoning: None,
             mode,
             auto_allowed: false,
+            trusted: false,
             cwd,
             config: Config::default(),
             paths: Paths::from_env(
@@ -2760,6 +2801,40 @@ mod tests {
         );
         assert_eq!(with(anthropic, "anthropic", "claude-unknown-9", None), None);
         assert_eq!(with(ProviderKind::Mock, "mock", "m", None), None);
+    }
+
+    #[tokio::test]
+    async fn allowing_for_the_project_without_a_rule_saves_nothing() {
+        let dir = tmp("no-rule");
+        let outside = tmp("no-rule-outside");
+        std::fs::write(outside.join("far.txt"), "far away\n").unwrap();
+        let far = outside.join("far.txt").display().to_string();
+        let mock = Arc::new(MockProvider::new([
+            MockReply::tool("r1", "read", json!({ "path": far })),
+            MockReply::text("done"),
+        ]));
+        let handle = spawn(config(mock, dir.clone(), false, PermissionMode::Ask));
+        let (_s, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage {
+            text: "read it".into(),
+        });
+        let events = run_until_finished(&mut rx, &handle, |r| {
+            assert_eq!(r.suggested_rule, None, "nothing to save");
+            Some(Decision::AllowProject)
+        })
+        .await;
+        assert!(
+            events
+                .iter()
+                .any(|e| warning(e).is_some_and(|t| t.contains("no rule to save"))),
+            "{events:?}"
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Event::ToolFinished { summary, .. } if summary.ok))
+        );
+        assert!(!dir.join(".low").exists());
     }
 
     #[tokio::test]
