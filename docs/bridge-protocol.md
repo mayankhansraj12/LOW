@@ -1,0 +1,941 @@
+# The LOW host protocol, version 1
+
+How the macOS app (`LOW.app`, Swift) talks to the engine (`low host --stdio`, Rust). The
+app starts the bundled `low` binary as a helper process and exchanges JSON messages with
+it, one per line, in JSON-RPC 2.0 shapes. The host runs the sessions, the markdown parser
+and the terminal interface; the app draws what the host sends and owns everything about
+presentation (selection, focus, drafts, scroll position, windows).
+
+The contract has four parts that must agree, and tests on both sides check that they do:
+
+| Part | Where |
+|---|---|
+| This document | `docs/bridge-protocol.md` |
+| Recorded conversations | `tests/fixtures/bridge/*.jsonl` (section 14) |
+| Rust types | `crates/low-bridge/src/wire.rs`, checked by `crates/low-bridge/tests/wire_fixtures.rs` |
+| Swift types | `apps/macos/Sources/LowProtocol/`, checked by `apps/macos/Tests/LowProtocolTests` |
+
+Version 1 is frozen: section 15 says how it may change, and section 16 lists proposals.
+
+Contents: 1 Transport · 2 Messages · 3 Errors · 4 Conventions · 5 Lifecycle · 6 Method
+summary · 7 Methods · 8 Notifications · 9 The session view · 10 The terminal view · 11 Jobs
+· 12 Models, settings, themes, keys · 13 Engine types · 14 Fixtures · 15 Rule for change ·
+16 Proposed · 17 Type names.
+
+## 1. Transport
+
+- The app starts `low host --stdio` (in the bundle: `Contents/Helpers/low`) with three
+  pipes. The client writes requests to the host's stdin; the host writes replies and
+  notifications to its stdout.
+- Every message is one JSON object in UTF-8 on one line, ended by `\n`. JSON escaping keeps
+  newlines out of the line. Empty lines are ignored.
+- Lines can be long: an attach reply with 200 cells is a few hundred KB. Readers accept
+  lines of at least 16 MB.
+- stdout carries nothing but protocol lines. The host logs to stderr; the app keeps the last
+  50 lines for the "the host stopped" banner.
+- When stdin reaches end of file the host shuts down (section 5) and exits. A crashed app
+  therefore leaves no host behind.
+
+## 2. Messages
+
+```
+request       {"id":7,"method":"session.send","params":{...}}         client to host
+reply         {"id":7,"result":{...}}                                  host to client
+              {"id":7,"error":{"code":-32000,"kind":"locked","message":"..."}}
+notification  {"method":"session.update","params":{...}}               host to client
+```
+
+- `id` is a non-negative integer chosen by the client, unique among its requests still
+  waiting for a reply (a counter is fine).
+- Requests always carry `params`, `{}` when the method takes none. A request without
+  `params` is read as if it had `{}`.
+- A reply has exactly one of `result` and `error`. `result` is always present on success:
+  `{}` when there is nothing to return.
+- Replies can arrive in any order, and notifications can arrive between a request and its
+  reply. Match replies by `id`.
+- Only the host sends notifications; the host never sends requests.
+- A `jsonrpc` member is accepted and ignored. Neither side sends it.
+- A line the host cannot read as a request with an `id` and a `method` is logged to stderr
+  and dropped: there is no id to answer.
+
+## 3. Errors
+
+```json
+{"id":5,"error":{"code":-32000,"kind":"locked","message":"this session is open in another LOW process (terminal, pid 4242); close it there first"}}
+```
+
+Clients switch on `kind` and show `message` as it is (it is written for people). `code`
+follows JSON-RPC: -32601 for `unknown_method`, -32602 for `bad_params`, -32000 for the rest.
+
+| `kind` | When |
+|---|---|
+| `bad_params` | The params do not match the method (a missing field, a wrong type, an unknown variant), or a value is out of range. |
+| `unknown_method` | No such method in this protocol. |
+| `unknown_project` | No project has this id. |
+| `unknown_session` | No open session has this id (open it first, or it was closed). |
+| `not_attached` | The method needs `session.attach` (or `term.open`) first. |
+| `locked` | The session is open in another LOW process, e.g. `low` in a terminal. |
+| `open_failed` | The session could not start: no model configured, a missing API key, a local server that failed to load, an unreadable session log. |
+| `io` | Reading or writing a file failed. |
+| `cancelled` | The request was still running when the host shut down. |
+| `unsupported` | The host does not implement this yet, or the client speaks another protocol version. |
+
+A kind a client does not know (from a newer host) is treated as a generic failure.
+
+## 4. Conventions
+
+**Fields.**
+
+- A field that is not optional is always present, including `false`, `0`, `""` and `[]`.
+  The exceptions are the style bits `s` of a span and `a` of a terminal run, left out when 0.
+- An optional field is left out when it has no value. The host never writes `null` in its
+  own types.
+- Types the host passes through from the engine (section 13: `Op`, `AppEvent`,
+  `OpenSession` and the leaf types of `Status`) keep the engine's serde shapes. Two of them
+  write `null`: `OpenSession` `new.model` and `Op` `set_reasoning.level`. Clients write
+  them the same way.
+- Unknown fields are ignored by both sides.
+
+**Values.**
+
+- Counts, sizes, ids and times are integers. Floating-point fields are written with a
+  fraction by the host (`0.0`, `412.5`); clients may write whole numbers for them.
+- Times are Unix seconds, or Unix milliseconds when the field name ends in `_ms`
+  (`phase_since_ms`). Durations end in `_ms` or `_secs` and say so.
+- Paths are strings. Paths inside a project are relative to it, with `/`.
+- String enums are snake_case, except permission modes, which are kebab-case
+  (`accept-edits`) because the engine and config.toml spell them that way.
+- Tagged unions name their variant in one member: `type` (engine types, `PendingView`),
+  `op` (`CellPatch`), `kind` (`Block`, `JobSpec`, `JobResult`). The rest of the variant's
+  fields sit beside it, except in engine types, which nest them under `data`.
+
+**Ids.** Session ids are strings such as `20261127-0915-k3f9aq`. Project ids are 12 hex
+digits of a hash of the folder's path. Item ids (transcript items), request ids (pending
+approvals and questions) and job ids are integers.
+
+**Values a client does not know.** A newer host may send an enum value, a union variant or
+a notification this client does not know. Clients decode it as "unknown" and ignore it
+(the Swift types have an `unknown` case for exactly this), so one new value never breaks a
+whole message. The host answers anything it does not know with `bad_params` or
+`unknown_method`.
+
+## 5. Lifecycle
+
+1. **Start.** The app starts the host and sends `hello` before anything else. The reply
+   carries what the app needs before it draws: whether config.toml exists (onboarding when
+   it does not), the paths, the theme, the slash commands and the key map. A host that
+   speaks another protocol version answers `unsupported`.
+2. **Projects and sessions.** `projects.list`, then `sessions.list` per project, fill the
+   sidebar. `app.event` keeps it current: status dots, titles, "re-list this project".
+3. **Showing a session.** `session.open` (resume a saved one, or start a new one), then
+   `session.attach`, then `session.seen`. Leaving it: `session.detach`; its engine keeps
+   running and its status keeps arriving as `app.event`. The app keeps the three most recent
+   session models so going back is instant (it attaches again for the latest state).
+4. **Time limits.** A request that has no reply after 10 s fails on the client.
+   `session.open` gets 180 s, because a local model may be loading.
+5. **Hidden window.** `ui.visible {visible:false}` when the window is minimised or
+   covered: the host stops `session.update` and `term.frame` (even mid-turn) and resumes
+   with one catch-up update per attached session on `ui.visible {visible:true}`.
+6. **Quitting.** `shutdown`: the host closes every session, stops the local servers it
+   started (unless `keep_alive = "always"`), answers requests still running with
+   `cancelled`, then replies to `shutdown` and exits. End of stdin does the same without the
+   reply.
+7. **Host crash.** The app marks its sessions disconnected, shows the stderr tail, and
+   starts a new host, at most three times a minute. It says `hello` again and re-opens
+   (`resume`) and re-attaches the sessions it was showing. Stale session locks are detected
+   by pid, so resuming works.
+
+## 6. Method summary
+
+Timeouts are 10 s unless noted. "Host" says which package implements the method in
+`crates/low-bridge`; until then the host answers `unsupported`.
+
+| Method | Params | Result | Host |
+|---|---|---|---|
+| `hello` | `{protocol, client}` | `Hello` | R1 |
+| `shutdown` | `{}` | `{}` | P0 |
+| `ui.visible` | `{visible}` | `{}` | R1 |
+| `projects.list` | `{}` | `{projects}` | R1 |
+| `projects.add` | `{path}` | `Project` | R1 |
+| `projects.remove` | `{id}` | `{}` | R1 |
+| `projects.update` | `{id, name?, pinned?, trusted?}` | `Project` | R4 |
+| `sessions.list` | `{project, archived?}` | `{sessions}` | R1 |
+| `sessions.rename` | `{project, id, title}` | `{}` | R4 |
+| `sessions.archive` | `{project, id, archived}` | `{}` | R4 |
+| `session.open` (180 s) | `OpenSession` | `{id, project, model}` | R1 |
+| `session.close` | `{id}` | `{}` | R1 |
+| `session.attach` | `{id, window}` | `SessionState` | R1 |
+| `session.detach` | `{id}` | `{}` | R1 |
+| `session.cells` | `{id, before, limit}` | `{cells}` | R1 |
+| `session.cell_text` | `{id, index}` | `{text}` | R1 |
+| `session.send` | `{id, text}` | `{action, arg?}` | R1 |
+| `session.op` | `{id, op}` | `{}` | R1 |
+| `session.seen` | `{id}` | `{}` | R1 (R4 adds `Host::mark_seen`) |
+| `session.diff` | `{id, path}` | `{path, lines}` | R4 |
+| `complete.files` | `{id, query, limit}` | `{items}` | R1 |
+| `term.open` | `{id, cols, rows}` | `TermFrame` | R3 |
+| `term.input` | `{id, key}`, `{id, text}`, `{id, paste}` or `{id, scroll}` | `{}` | R3 |
+| `term.resize` | `{id, cols, rows}` | `{}` | R3 |
+| `term.close` | `{id}` | `{}` | R3 |
+| `jobs.start` | `{spec}` | `{job}` | R2 |
+| `jobs.cancel` | `{job}` | `{}` | R2 |
+| `jobs.list` | `{}` | `{jobs}` | R2 |
+| `models.overview` | `{}` | `ModelsOverview` | R2 |
+| `settings.get` | `{}` | `Settings` | R2 |
+| `settings.set` | `{key, value}` | `{}` | R2 |
+| `prefs.set` | `{theme?, show_thinking?}` | `{}` | R2 |
+| `themes.list` | `{}` | `{names}` | R2 |
+| `themes.get` | `{name}` | `Theme` | R2 |
+| `keys.status` | `{}` | `{keys}` | R2 |
+| `keys.set` | `{provider, key}` | `{}` | R2 |
+| `keys.remove` | `{provider}` | `{}` | R2 |
+| `rules.check` | `{rule}` | `{ok, error?}` | R2 |
+
+| Notification | Params | Sent |
+|---|---|---|
+| `app.event` | `AppEvent` (section 13) | Sidebar-level changes. Background status changes at most 4 a second. |
+| `session.update` | `SessionUpdate` | Changes to an attached session, at most 30 a second. |
+| `term.frame` | `TermFrame` | Changed rows of an open terminal view, at most 25 a second. |
+| `job.event` | `Job` | The whole job, each time it changes; progress at most 4 a second. |
+
+## 7. Methods
+
+Examples are lines from the fixtures, shortened with `…`.
+
+### 7.1 Host
+
+**`hello`** must come first.
+
+```json
+{"id":1,"method":"hello","params":{"protocol":1,"client":{"name":"LOW.app","version":"0.1.0"}}}
+{"id":1,"result":{"protocol":1,"version":"0.1.0","has_config":true,"default_model":"local/granite-4.2-3b","auto_allowed":false,"low_memory":false,"total_ram_mb":16384,"paths":{"config":"/Users/demo/.config/low","data":"/Users/demo/.local/share/low","state":"/Users/demo/.local/state/low","cache":"/Users/demo/.cache/low"},"theme":{"name":"low-dark","dark":true,"terminal_default":false,"colors":{"background":"#15171b",…}},"show_thinking":false,"commands":[{"name":"/help","args":"","about":"keys and commands"},…],"keymap":[{"action":"interrupt","chord":"esc"},…]}}
+```
+
+| `Hello` field | Type | Meaning |
+|---|---|---|
+| `protocol` | int | The host's protocol version (1). |
+| `version` | string | The host's LOW version. |
+| `has_config` | bool | config.toml exists. When false the app starts onboarding. |
+| `default_model` | string? | `provider/model` from config.toml. |
+| `auto_allowed` | bool | The `auto` permission mode may be chosen. |
+| `low_memory` | bool | 8 GB or less: attach with a 100-cell window, no highlighting, no animations. |
+| `total_ram_mb` | int | |
+| `paths` | `{config, data, state, cache}` | Where LOW keeps its files (`LOW_HOME` moves all four). |
+| `theme` | `Theme` | The theme in effect: `ui.toml`, then config.toml, then `low-dark` (section 12). |
+| `show_thinking` | bool | Whether reasoning is shown, as the user last chose. |
+| `commands` | `[{name, args, about}]` | Slash commands for help and `/` completion, e.g. `{"name":"/mode","args":"plan\|ask\|accept-edits\|auto","about":"…"}`. `args` is `""` when there are none. |
+| `keymap` | `[{action, chord}]` | Default keys. A chord is modifiers and a key joined by `+`: modifiers `cmd`, `ctrl`, `alt`, `shift`; keys are one lowercase character or a name (`enter`, `esc`, `tab`, `space`, `backspace`, `delete`, `up`, `down`, `left`, `right`, `home`, `end`, `page_up`, `page_down`, `f1` to `f35`). |
+
+**`shutdown`** `{}` → `{}`. See section 5; the host exits after the reply.
+
+**`ui.visible`** `{"visible":false}` → `{}`. See section 5.
+
+### 7.2 Projects and saved sessions
+
+A `Project`:
+
+```json
+{"id":"5c1e0a9f3b7d","path":"/Users/demo/code/parsekit","name":"parsekit","last_opened":1795770900,"pinned":true,"trusted":true}
+```
+
+`last_opened` is Unix seconds. `trusted` means the project's own settings may allow tools
+without asking.
+
+**`projects.list`** `{}` → `{"projects":[Project]}`, pinned first, then the most recently
+opened.
+
+**`projects.add`** `{"path":"/Users/demo/code/website"}` → `Project`. Adding a folder that
+is already listed returns it. `io` when the path does not exist or is not a folder. Sends
+`app.event` `projects_changed`.
+
+**`projects.remove`** `{"id":…}` → `{}`. Removing an unknown project is not an error. The
+folder and its sessions are left on disk. Sends `projects_changed`.
+
+**`projects.update`** `{"id":…, "name":?, "pinned":?, "trusted":?}` → the updated
+`Project`. Fields left out stay as they are. `unknown_project`. Sends `projects_changed`.
+
+A `SessionRow` (a saved session as the sidebar lists it):
+
+```json
+{"id":"20261126-1702-p8w2mz","title":"Add a benchmark for many0","model":"anthropic/claude-sonnet-5","turns":4,"updated":1795712580,"cost_usd":0.0812,"status":"needs_approval"}
+```
+
+`turns` counts the user's messages; `updated` is Unix seconds of the last write; `status`
+is a `SessionStatus` (section 13), `idle` for sessions that are not open.
+
+**`sessions.list`** `{"project":…, "archived":?}` → `{"sessions":[SessionRow]}`, newest
+first. `archived: true` lists the archived sessions instead of the others.
+`unknown_project`.
+
+**`sessions.rename`** `{"project":…, "id":…, "title":"…"}` → `{}`. Sends `titled`.
+
+**`sessions.archive`** `{"project":…, "id":…, "archived":true}` → `{}`. Archived sessions
+leave the normal list; `archived: false` brings one back. Sends `sessions_changed`.
+
+### 7.3 Open sessions
+
+**`session.open`** takes the engine's `OpenSession` (section 13):
+
+```json
+{"id":2,"method":"session.open","params":{"new":{"project":"5c1e0a9f3b7d","model":null}}}
+{"id":4,"method":"session.open","params":{"resume":{"project":"5c1e0a9f3b7d","id":"20261127-0915-k3f9aq"}}}
+```
+
+and returns `{"id":…, "project":…, "model":"local/granite-4.2-3b"}`. `new` uses the default
+model unless one is named. Resuming a session that is already open returns it. While a
+local model loads, the session's status is `starting` (`app.event`); `session_opened`
+follows. Errors: `unknown_project`, `locked`, `open_failed`, `io`. Timeout 180 s.
+
+**`session.close`** `{"id":…}` → `{}`. Stops the session's engine. Closing a session that is
+not open is not an error. Sends `session_closed` and `sessions_changed`.
+
+**`session.attach`** `{"id":…, "window":200}` → `SessionState` (section 9) with the last
+`window` cells. Attaching again starts over: a new state and a new run of `seq` numbers.
+`unknown_session`.
+
+**`session.detach`** `{"id":…}` → `{}`. Updates stop; the engine keeps running. Detaching a
+session that is not attached is not an error.
+
+**`session.cells`** `{"id":…, "before":6, "limit":100}` → `{"cells":[Cell]}`: the cells
+with an index below `before`, at most `limit`, ascending. Fewer than `limit` (and the first
+one at index 0) means the start was reached. `limit` is 1 to 500, else `bad_params`.
+`not_attached`.
+
+**`session.cell_text`** `{"id":…, "index":7}` → `{"text":"…"}`: the cell's full text. Tool
+output up to the host's 64 KB cap (longer output was saved to the file named in
+`summary.spilled`); for assistant cells, the markdown source. `bad_params` for an index
+that does not exist. `not_attached`.
+
+**`session.send`** `{"id":…, "text":"…"}` → `{"action":…, "arg":?}`. The host parses what
+the user typed. A plain message, `# note` (append a line to the project's `LOW.md`) and the
+commands the engine runs (`/plan`, `/mode`, `/effort`, `/compact`, `/clear`, `/pin`,
+`/unpin`, `/memory`, `/context`, `/stats`) come back as `sent`; their effects arrive as
+`session.update`. A message sent while a turn runs waits for it. The other actions are for
+the app to carry out:
+
+| `action` | `arg` | The app |
+|---|---|---|
+| `sent` | | Clears the draft. |
+| `help` | | Shows the commands from `Hello.commands` and the keys. |
+| `theme` | the name, or left out | Switches theme (`themes.get`, `prefs.set`), or opens the picker. |
+| `toggle_thinking` | | Shows or hides reasoning cells. |
+| `rewind` | turns, e.g. `"2"` | Finds the user cell that many turns back and sends `Op` `rewind` with its `item`, after confirming. |
+| `note` | the text | Shows it, e.g. `unknown command /frob (type /help)`. |
+| `quit` | | Closes the session's window or tab. |
+| `switch_ui` | | Switches between the rich view and the terminal view (`/tui`, `/gui`). |
+
+**`session.op`** `{"id":…, "op":Op}` → `{}`. The engine's `Op` (section 13) passed through:
+approvals, answers, interrupt, mode, model, reasoning, commands, rewind. `suspend` and
+`shutdown` are refused with `bad_params` (use `session.close`), as is an op this engine does
+not know.
+
+```json
+{"id":6,"method":"session.op","params":{"id":"20261127-0931-r7c2xd","op":{"type":"approval","data":{"request":1,"decision":{"type":"allow_once"}}}}}
+```
+
+**`session.seen`** `{"id":…}` → `{}`. The user has seen the session: a `finished` status goes
+back to `idle` (sent as `app.event`).
+
+**`session.diff`** `{"id":…, "path":"src/parse.rs"}` → `{"path":…, "lines":[DiffLine]}`: the
+change from before the session first touched the file to now (section 9.7). `bad_params`
+when the session did not change that file.
+
+**`complete.files`** `{"id":…, "query":"src/pa", "limit":20}` →
+`{"items":[{"path":"src/parse.rs","dir":false},{"path":"src/parser/","dir":true}]}`: files
+and folders of the session's project for `@` completion. Ignored files are left out,
+folders end in `/`, path-prefix matches come before subsequence matches.
+
+### 7.4 Terminal view
+
+**`term.open`** `{"id":…, "cols":80, "rows":24}` → a full `TermFrame` (section 10).
+Opening again replaces the view. `unknown_session`.
+
+**`term.input`** sends what the user did, as one of four members beside `id`:
+
+```json
+{"id":"…","key":{"code":"char","ch":"t","mods":["ctrl"]}}
+{"id":"…","text":"é"}
+{"id":"…","paste":"fn main() {}"}
+{"id":"…","scroll":3}
+```
+
+→ `{}`. Changed rows follow as `term.frame`. `not_attached` when no terminal view is open.
+
+**`term.resize`** `{"id":…, "cols":100, "rows":30}` → `{}`; a full frame follows.
+
+**`term.close`** `{"id":…}` → `{}`.
+
+### 7.5 Jobs, models, settings, keys
+
+See sections 11 and 12 for the types.
+
+**`jobs.start`** `{"spec":JobSpec}` → `{"job":Job}` (usually `queued`). `job.event`
+follows. `bad_params` for a spec this host does not know.
+
+**`jobs.cancel`** `{"job":2}` → `{}`. A `cancelled` `job.event` follows. Cancelling a job
+that has finished is not an error.
+
+**`jobs.list`** `{}` → `{"jobs":[Job]}`: running jobs, then unfinished downloads that can be
+started again (cancelled, failed, or cut off when the app quit).
+
+**`models.overview`** `{}` → `ModelsOverview`.
+
+**`settings.get`** `{}` → `Settings`.
+
+**`settings.set`** `{"key":"permissions.default_mode","value":"accept-edits"}` → `{}`. Sets
+one key of config.toml in place, keeping comments and layout, and reloads the
+configuration. `key` is a dotted path (`default_model`, `ui.theme`, `context.warn_pct`);
+`value` is a string, a number, a boolean or an array of them. `bad_params` when the file
+would not parse afterwards (an unknown key, a wrong type); `io` when it cannot be written.
+
+**`prefs.set`** `{"theme":"low-light"}` or `{"show_thinking":true}` → `{}`. Preferences
+shared with the terminal interface (`<state>/ui.toml`). Fields left out stay as they are.
+`bad_params` for an unknown theme.
+
+**`themes.list`** `{}` → `{"names":["low-dark","low-light","high-contrast","mono","sunset"]}`:
+built-in themes first, then the custom ones in `<config>/themes/`.
+
+**`themes.get`** `{"name":"low-light"}` → `Theme`. `bad_params` for an unknown theme (the
+message lists the built-in ones).
+
+**`keys.status`** `{}` → `{"keys":[KeyStatus]}`: where each provider's API key comes
+from. Never the key itself.
+
+**`keys.set`** `{"provider":"openrouter","key":"…"}` → `{}`. Stores the key in the keychain
+(or `credentials.toml`, mode 0600). The key is never logged, echoed or written to
+config.toml. `io` when it cannot be stored.
+
+**`keys.remove`** `{"provider":"work-proxy"}` → `{}`.
+
+**`rules.check`** `{"rule":"bash(cargo test*)"}` → `{"ok":true}`, or
+``{"ok":false,"error":"missing `)` at the end of `bash(cargo test`"}``. Checks a permission
+rule without saving it.
+
+## 8. Notifications
+
+**`app.event`** carries the engine's `AppEvent` (section 13):
+
+```json
+{"method":"app.event","params":{"type":"status","data":{"id":"20261127-0915-k3f9aq","status":"finished"}}}
+```
+
+It never carries job progress: the host sends that as `job.event`. Status changes of
+sessions that are not attached are limited to 4 a second.
+
+**`session.update`**, **`term.frame`** and **`job.event`**: sections 9, 10 and 11.
+
+## 9. The session view
+
+The host runs the same session state as the terminal interface (`low-view`), parses
+markdown, and sends what changed. The client keeps a window of cells and applies patches.
+
+### 9.1 State and updates
+
+`session.attach` returns a `SessionState`:
+
+| Field | Type | |
+|---|---|---|
+| `id` | string | |
+| `seq` | int | The last update folded into this state. |
+| `title` | string? | |
+| `cwd` | string | The project folder. |
+| `total_cells` | int | Cells in the whole session; indices run from 0 to `total_cells - 1`. |
+| `cells` | `[Cell]` | The last `window` cells, ascending by index. |
+| `status` | `Status` | |
+| `pending` | `[PendingView]` | Approvals and questions waiting, oldest first. |
+| `todos` | `[Todo]` | The model's plan. |
+| `changes` | `[ChangedFile]` | Files the session changed. |
+
+Then `session.update` notifications, each a `SessionUpdate`:
+
+```json
+{"method":"session.update","params":{"id":"20261127-0915-k3f9aq","seq":5,"cells":[{"op":"meta","index":3,"version":6,"streaming":false,"elapsed_ms":880},{"op":"put","cell":{…}}],"status":{…}}}
+```
+
+| Field | Type | |
+|---|---|---|
+| `id` | string | |
+| `seq` | int | One more than the previous update of this attach. |
+| `truncate` | int? | Drop every cell whose index is this or more (a rewind). |
+| `cells` | `[CellPatch]` | Applied in order. |
+| `status` | `Status`? | The whole status, when anything in it changed. |
+| `pending` | `[PendingView]`? | The whole list, when it changed. |
+| `todos` | `[Todo]`? | The whole list, when it changed. |
+| `changes` | `[ChangedFile]`? | The whole list, when it changed. |
+
+Rules:
+
+- The attach reply is written before the first update of that attach; updates continue
+  from `state.seq + 1`. An update that arrives while the client waits for an attach reply
+  is applied after it, if its `seq` is newer.
+- Apply `truncate` first, then `cells` in order, then replace whichever of `status`,
+  `pending`, `todos` and `changes` are present.
+- An update with `seq` at or below the current one is stale: drop it. One that skips a
+  number, or carries a patch the client does not know, means the client missed something:
+  it attaches again.
+- An update holds the net change since the previous one. Several events for one cell
+  usually arrive as one patch, but clients must accept any sequence of patches.
+
+### 9.2 Cells
+
+| `Cell` field | Type | |
+|---|---|---|
+| `index` | int | Position in the session, from 0. Stable: only `truncate` removes cells. |
+| `version` | int | Changes with every change to the cell; renderers cache by it. |
+| `kind` | `user`, `assistant`, `thinking`, `tool`, `notice`, `report`, `divider` | |
+| `level` | `info`, `warn`, `error`? | Notice cells only. |
+| `title` | string | Tool cells: e.g. `bash cargo test`. Report cells: e.g. `Context`. Otherwise `""`. |
+| `text` | string | See below. |
+| `text_len` | int | Length in bytes of the cell's full text on the host. |
+| `blocks` | `[Block]` | Assistant cells: the parsed markdown. Otherwise `[]`. |
+| `streaming` | bool | The cell is still growing. |
+| `item` | int? | User cells: the transcript item, for `Op` `rewind`. |
+| `summary` | `ToolSummary`? | Tool cells, once the call finished. |
+| `elapsed_ms` | int? | How long the cell streamed ("thought for 4 s"), once it stopped; left out when not known (cells replayed from a session log). |
+
+What `text` holds:
+
+| Kind | `text` |
+|---|---|
+| `user` | The message. |
+| `assistant` | `""`: the content is in `blocks`, the markdown source via `session.cell_text`. |
+| `thinking` | The reasoning, growing by `append`. |
+| `tool` | The last 4096 bytes of output (see `append`); all of it via `session.cell_text`. |
+| `notice` | The notice. |
+| `report` | Preformatted text (aligned columns): show it in a monospaced font. |
+| `divider` | A short label: `rewound`, `context compacted · epoch 4`, `model changed`. |
+
+A cell whose `text_len` is larger than the length of its `text` was cut.
+
+### 9.3 Patches
+
+Every patch names a cell by `index` and carries its new `version`. A patch for a cell the
+client does not hold (older than its window) is ignored.
+
+| `op` | Fields | Effect |
+|---|---|---|
+| `put` | `cell` | A new cell (its index is the next one) or a replacement of an existing one. |
+| `append` | `index, version, text` | Append to `text`; `text_len` grows by the length of `text`. In tool cells, then drop bytes from the front until `text` is at most 4096 bytes, then up to the next UTF-8 character boundary. |
+| `blocks` | `index, version, from, blocks, text_len, streaming` | Keep `blocks[0..from]` and replace the rest with `blocks`. Streaming markdown is re-parsed only from the last block boundary outside a code fence, so this is usually the last block or two. |
+| `meta` | `index, version, streaming, summary?, elapsed_ms?` | Set `streaming`; set `summary` and `elapsed_ms` when present, keep them when left out. |
+
+A typical turn: `put` of the user cell; `put` of a thinking cell, `append`s, `meta` with
+`streaming: false` and `elapsed_ms`; `put` of an assistant cell and `blocks` patches; for
+each tool call `put` (streaming), `append`s of output, `meta` with its `summary`.
+
+### 9.4 Markdown
+
+A `Block` names its kind in `kind`, with that kind's fields beside it:
+
+| `kind` | Fields | |
+|---|---|---|
+| `p` | | Paragraph. |
+| `h` | `level` (1 to 6) | Heading. |
+| `code` | `lang` (`""` when the fence names none) | Code. Its spans are the code, lines separated by `\n`, no trailing newline. Without highlighting there is one span. |
+| `item` | `depth` (0 at the top), `marker` (`•` or `3.`) | List item; a task list item starts with `[ ] ` or `[x] `. |
+| `quote` | | Quoted paragraph. |
+| `rule` | | Horizontal rule; `spans` is `[]`. |
+| `row` | `header` (bool), `cells` (`[[Span]]`, one list per column) | Table row; `spans` is `[]`. |
+
+and `spans`, a list of `Span`:
+
+```json
+{"t":"the parsekit docs","s":8,"href":"https://docs.rs/parsekit"}
+```
+
+| `Span` field | | |
+|---|---|---|
+| `t` | string | The text. |
+| `s` | int, left out when 0 | Style bits: 1 bold, 2 italic, 4 code, 8 link, 16 strikethrough. |
+| `c` | string? | Syntax class in highlighted code: `keyword`, `string`, `comment`, `number`, `type`, `func`, `punct`. The app maps classes to theme colours. |
+| `href` | string? | Link target. |
+
+Highlighting runs only on finished code blocks of up to 400 lines, and never in low-memory
+mode; until it lands, code spans have no `c`.
+
+### 9.5 Status
+
+Sent whole whenever any part changes.
+
+| `Status` field | Type | |
+|---|---|---|
+| `busy` | bool | A turn is running; a message sent now waits for it. |
+| `phase` | `idle`, `reading`, `thinking`, `writing`, `tool`, `waiting` | `waiting`: for an approval or an answer. |
+| `phase_label` | string? | `tool`: the tool's title. |
+| `phase_since_ms` | int | Unix ms when the phase began. The app counts elapsed time itself; the host sends nothing per second. |
+| `reading` | `ReadProgressInfo`? | A local model reading the prompt. |
+| `mode` | `PermissionMode` | |
+| `model` | string | `provider/model`. |
+| `reasoning` | `ReasoningLevel`? | Left out: the provider's default. |
+| `meter` | `ContextMeter` | The context window, by category. |
+| `stats` | `SessionStats` | Totals for the session. |
+| `last_turn` | `TurnStats`? | The last finished turn. |
+| `server` | `ServerStatus`? | The local server behind the session. |
+
+The leaf types are the engine's (section 13).
+
+### 9.6 Pending approvals and questions
+
+`pending` lists what waits for the user, oldest first. Each entry names its kind in `type`:
+
+```json
+{"type":"approval","id":1,"title":"edit src/parse.rs","kind":"edit","preview_kind":"diff","preview":[{"k":"hunk","t":"@@ -42,6 +42,4 @@ …"},{"k":"del","t":"        return Err(Error::LeadingZero);","o":44},…],"risk":[],"suggested_rule":"edit(src/**)"}
+{"type":"ask","id":2,"question":"Run the whole test suite, or only the parser tests?","options":["All tests","Only parser tests"]}
+```
+
+| `approval` field | | |
+|---|---|---|
+| `id` | int | Answer with `Op` `approval` and this `request`. |
+| `title` | string | e.g. `edit src/lib.rs`, `bash cargo test`. |
+| `kind` | `ToolKind` | `read_only`, `edit`, `execute`, `network`, `meta`. |
+| `preview_kind` | `diff`, `command`, `text` | |
+| `preview` | `[DiffLine]` | A diff for edits; the command or text as `ctx` lines otherwise. |
+| `risk` | `[string]` | Why this call is risky, e.g. `changes the git history`. |
+| `suggested_rule` | string? | The rule "always" would add, e.g. `bash(cargo test*)`. |
+
+An `ask` has `id` (answer with `Op` `ask_answer`), `question` and `options` (suggested
+answers; the user may type another).
+
+The answers, as `session.op`:
+
+| Button | `op` |
+|---|---|
+| Allow once | `{"type":"approval","data":{"request":1,"decision":{"type":"allow_once"}}}` |
+| Always, for this session | `{"type":"approval","data":{"request":3,"decision":{"type":"allow_session"}}}` |
+| Always, for this project | `{"type":"approval","data":{"request":3,"decision":{"type":"allow_project"}}}` |
+| Deny | `{"type":"approval","data":{"request":4,"decision":{"type":"deny","data":{}}}}` |
+| Deny with feedback | `{"type":"approval","data":{"request":4,"decision":{"type":"deny","data":{"feedback":"Don't commit; I'll review the change first."}}}}` |
+| Stop | `{"type":"interrupt"}` |
+| Answer | `{"type":"ask_answer","data":{"request":2,"answer":"All tests"}}` |
+
+### 9.7 Changes and diffs
+
+`changes` lists the files the session changed, measured from each file's content before
+the session first changed it:
+
+```json
+{"path":"benches/many0.rs","created":true,"added":31,"removed":0,"edits":1}
+```
+
+`created`: the file did not exist before, so reverting it deletes it. `edits`: tool calls
+that changed it. `session.diff` returns the change as `DiffLine`s:
+
+| `DiffLine` field | | |
+|---|---|---|
+| `k` | `ctx`, `add`, `del`, `hunk`, `meta` | `hunk`: the whole `@@ … @@` header. `meta`: file headers and notes such as `\ No newline at end of file`. |
+| `t` | string | The line without its `+`, `-` or space prefix. |
+| `o` | int? | Line number in the old file (`ctx`, `del`). |
+| `n` | int? | Line number in the new file (`ctx`, `add`). |
+
+### 9.8 Windows and paging
+
+The client attaches with a window (200 cells; 100 in low-memory mode) and holds a
+contiguous run of cells ending at the newest. "Show earlier" calls `session.cells` with
+`before` set to the first index held. A `truncate` below the first index held empties the
+client's cells; the next cells arrive as `put`s.
+
+### 9.9 How often the host sends
+
+- One view task per attached session folds engine events in and sends at most one update
+  every 33 ms while something changes, and one every 250 ms when only reading progress
+  changed. With no events there is no timer and no update.
+- The host reserves a slot in its writer before it builds an update, so a slow client gets
+  the latest state once rather than a backlog.
+- Sessions that are not attached cost the client nothing: only their status, as
+  `app.event`, at most 4 changes a second.
+- Nothing is sent per second; the app counts elapsed time from `phase_since_ms`.
+
+## 10. The terminal view
+
+The host draws the terminal interface (`TuiSession`) for a session into an off-screen grid
+and sends the rows that changed since the last frame, at most 25 frames a second.
+
+```json
+{"method":"term.frame","params":{"id":"20261127-0915-k3f9aq","seq":2,"cols":80,"rows":24,"cursor":[5,21],"full":false,"lines":[{"y":21,"runs":[{"x":0,"t":"│","fg":"#30353f"},{"x":2,"t":">","fg":"#5fbfa6","a":1},{"x":4,"t":"h","fg":"#d8dbe2"},{"x":79,"t":"│","fg":"#30353f"}]}]}}
+```
+
+| `TermFrame` field | | |
+|---|---|---|
+| `id` | string | |
+| `seq` | int | One more than the previous frame of this view (`term.open`'s frame is 1). |
+| `cols`, `rows` | int | The grid's size in cells. |
+| `cursor` | `[x, y]`? | The cursor's cell, from the top left; left out when hidden. |
+| `full` | bool | Clear the grid first; rows not listed are blank. `term.open` and the frame after a resize are full. |
+| `lines` | `[{y, runs}]` | Changed rows. In a row, runs go left to right without overlapping; columns no run covers are blank. |
+
+A run (`TermRun`) is cells with one style:
+
+| Field | | |
+|---|---|---|
+| `x` | int | Its first column. |
+| `t` | string | Its text. Every grapheme takes one column, except that a two-column grapheme (`漢`) is always a run of its own, so columns cannot drift. |
+| `fg`, `bg` | `#rrggbb`? | Left out: the theme's text and background colours. The host resolves named and indexed colours. |
+| `a` | int, left out when 0 | Attribute bits: 1 bold, 2 dim, 4 italic, 8 underline, 16 reverse. |
+
+Input (`term.input`):
+
+| Member | |
+|---|---|
+| `key` | `{code, ch?, n?, mods}`. `code`: `char`, `enter`, `tab`, `back_tab`, `backspace`, `esc`, `up`, `down`, `left`, `right`, `home`, `end`, `page_up`, `page_down`, `delete`, `insert`, `f`. `ch`: for `char`, exactly one Unicode scalar. `n`: for `f`, 1 to 35. `mods`: any of `shift`, `ctrl`, `alt` (Cmd chords belong to the app and are not sent). Shift+Tab is `back_tab` with `shift`; Shift+Enter is sent as `enter` with `alt`, the terminal interface's new-line key. |
+| `text` | Text from the input method (dead keys, IME). One character is typed as a key. |
+| `paste` | Text inserted at once. |
+| `scroll` | Lines to scroll the transcript: positive up, negative down. |
+
+While a session shows its terminal view, the host may pause its `session.update`s; they
+resume with one catch-up update after `term.close`.
+
+## 11. Jobs
+
+Background work: downloads, key checks, model lists. A `JobSpec` names its kind in `kind`:
+
+```json
+{"kind":"pull","spec":"granite-4.2-3b"}
+{"kind":"pull","spec":"ibm-granite/granite-4.2-8b-GGUF","file":"Q4_K_M"}
+{"kind":"validate_key","provider":"anthropic","key":"…"}
+{"kind":"list_models","provider":"ollama"}
+```
+
+| `kind` | Fields | |
+|---|---|---|
+| `pull` | `spec`, `file`? | Download a GGUF model and add it to config.toml. `spec`: a catalog id, `owner/repo`, `owner/repo:QUANT` or a huggingface.co link. `file`: one of the repo's files (name, path or quantisation); left out: the one that fits this machine. |
+| `validate_key` | `provider`, `key`? | Ask a provider whether an API key works, without spending tokens. The client sends `key`; specs from the host never include it. |
+| `list_models` | `provider` | The models a provider offers (`anthropic`, `openai`, `openrouter`, `ollama`, `local`, one from `[providers]`), or an OpenAI-compatible server at an address. |
+
+`job.event` sends the whole `Job` each time it changes; replace it by `id`.
+
+```json
+{"method":"job.event","params":{"id":1,"spec":{"kind":"pull","spec":"granite-4.2-3b"},"title":"Download granite-4.2-3b","state":"running","done":536870912,"total":2034219520,"note":"granite-4.2-3b-Q4_K_M.gguf, 18.4 MB/s","started":1795773000,"updated":1795773031}}
+```
+
+| `Job` field | | |
+|---|---|---|
+| `id` | int | From 1. |
+| `spec` | `JobSpec` | Without the key. |
+| `title` | string | e.g. `Download granite-4.2-3b`. |
+| `state` | `queued`, `running`, `done`, `failed`, `cancelled` | A cancelled or failed download resumes when its spec is started again. |
+| `done`, `total` | int | Progress in bytes for downloads; `total` is 0 until known. `done` never goes down within a job. |
+| `note` | string? | What it is doing now. |
+| `message` | string? | How it ended, for people. |
+| `result` | `JobResult`? | What a `done` job produced. |
+| `started`, `updated` | int | Unix seconds. |
+
+A `JobResult` names its kind in `kind`, like the spec:
+
+| `kind` | Fields |
+|---|---|
+| `pull` | `model`? (`local/<id>`, once in config.toml), `path`, `bytes`, `fetched` (bytes this run fetched; fewer after a resume), `source` (the file's Hugging Face page at its commit) |
+| `validate_key` | `provider`, `check` (`works`, `rejected` (HTTP 401 or 403), `unknown` (offline or another answer)), `models` (`[string]`, models the key can use when the check listed them) |
+| `list_models` | `provider`, `base_url`? (for an address: the URL that answered), `models` (`[{id, name?, detail?}]`), `default`? (an index into `models`) |
+
+## 12. Models, settings, themes, keys
+
+**`ModelsOverview`**: `{machine, installed, running, catalog}`.
+
+| `machine` field | | |
+|---|---|---|
+| `os`, `os_version`, `arch`, `cpu` | string | e.g. `macos`, `macOS 27.0.1`, `aarch64`, `Apple M2`. |
+| `cpu_threads` | int | |
+| `ram_total_mb`, `ram_available_mb` | int | |
+| `apple_silicon` | bool | |
+| `gpus` | `[{name, backend, total_mb, free_mb, unified}]` | `backend`: `metal`, `cuda`, `vulkan`, `rocm`, `sycl`, `cpu` or `other`. `unified`: shares memory with the CPU. |
+| `budget_mb` | int | Memory a local model may use, after the headroom left for the system. |
+| `server_binary` | string? | The llama-server LOW would start, if one was found. |
+
+| `installed` entry | | |
+|---|---|---|
+| `id` | string | The id in config.toml, e.g. `granite-4.2-3b`. |
+| `model` | string | The model to choose, e.g. `local/granite-4.2-3b`. |
+| `path`, `bytes`, `source`? | | The file, its size, where it came from. |
+| `fit` | `fits`, `tight`, `no_fit`, `unknown` | Whether it fits this machine. |
+| `ctx` | int? | The context the fit planner would choose. |
+
+`running` entries: `{model, pid, port, ctx?, started, owned}`; `owned`: started by this
+host, so it stops at shutdown unless `keep_alive = "always"`.
+
+`catalog` entries: `{id, name, about, license, repo, smallest_gb, fit, installed}` for the
+official, ungated, permissively licensed models LOW suggests, smallest first. `fit` is
+`unknown` until the model's header was read.
+
+**`Settings`**: `{file, exists, config, error?}`. `config` is the whole configuration as
+JSON with the defaults filled in, with the same keys as config.toml (see
+`docs/config.md`). When the file does not parse, `error` says why and `config` holds the
+defaults.
+
+**`Theme`**: `{name, dark, terminal_default, colors}`; `colors` has `background`,
+`surface`, `border`, `text`, `text_muted`, `accent`, `user`, `assistant`, `thinking`,
+`tool`, `success`, `warning`, `error`, `selection`, `code`, `diff_add`, `diff_del`,
+`meter_ok`, `meter_warn` and `meter_crit`, each `#rrggbb`. `terminal_default` (the `mono`
+theme): use the system's own text and background colours. The fields are those of
+`low_view::Theme` (`docs/themes.md`).
+
+**`KeyStatus`**: `{provider, source, env?}`; `source` is `env` (`env` names the variable),
+`keychain`, `file` (`credentials.toml`) or `missing`.
+
+## 13. Engine types
+
+Passed through from the engine (`low-types`) with their serde shapes: enums are
+`{"type": …, "data": {…}}`, and a variant without fields has no `data`.
+
+**`Op`** (for `session.op`):
+
+| `type` | `data` |
+|---|---|
+| `user_message` | `{text}` (`session.send` is the usual way; this skips slash commands) |
+| `interrupt` | |
+| `approval` | `{request, decision}`; `decision` is `{"type":"allow_once"}`, `allow_session`, `allow_project`, or `{"type":"deny","data":{"feedback"?}}` |
+| `ask_answer` | `{request, answer}` |
+| `set_mode` | `{mode}` (`PermissionMode`) |
+| `set_model` | `{model: {provider, model}}` |
+| `set_reasoning` | `{level}`: a `ReasoningLevel`, or `null` for the provider's default |
+| `command` | `{command}`: `{"type":"compact"}`, `clear`, `{"type":"pin","data":{"text"}}`, `{"type":"unpin","data":{"id"}}`, `memory_reload`, `{"type":"remember","data":{"text"}}`, `context_report`, `stats` |
+| `rewind` | `{to, conversation, files}`: `to` is a user cell's `item`; rewind the conversation, the files, or both |
+
+**`AppEvent`** (for `app.event`):
+
+| `type` | `data` | |
+|---|---|---|
+| `session_opened` | `{id, project, model}` | |
+| `open_failed` | `{project, error}` | Also the error of the `session.open` that failed. |
+| `session_closed` | `{id}` | |
+| `status` | `{id, status}` | A `SessionStatus`. |
+| `titled` | `{id, title}` | |
+| `sessions_changed` | `{project}` | Re-list this project's sessions. |
+| `projects_changed` | | Re-list the projects. |
+| `notice` | `{level, text}` | Host-wide, for a toast. |
+
+**`OpenSession`**: `{"new":{"project":…,"model":…|null}}` or
+`{"resume":{"project":…,"id":…}}`.
+
+Enums:
+
+| Type | Values |
+|---|---|
+| `SessionStatus` | `idle`, `starting` (resolving the model or starting a server), `running`, `needs_approval`, `asked`, `failed` (the last turn ended with an error), `finished` (a turn finished while the session was not on screen; until `session.seen`) |
+| `PermissionMode` | `plan`, `ask`, `accept-edits`, `auto` |
+| `ReasoningLevel` | `off`, `low`, `medium`, `high`, `xhigh`, `max` |
+| `ToolKind` | `read_only`, `edit`, `execute`, `network`, `meta` |
+| `PreviewKind` | `diff`, `command`, `text` |
+| `Level` | `info`, `warn`, `error` |
+| `TodoStatus` | `pending`, `in_progress`, `done` |
+
+Structs (optional fields marked `?`):
+
+| Type | Fields |
+|---|---|
+| `Todo` | `text`, `status` |
+| `ToolSummary` | `ok`, `title` (e.g. `read src/lib.rs:1-150`), `detail`? (e.g. `212 lines, 60 shown`), `tokens` (added to the context), `elapsed_ms`, `spilled`? (where the full output was saved when capped) |
+| `ContextMeter` | `window`, `used`, `reserved_output`, `free`, `by` (`Categories`), `cached_prefix`, `read_tps` (float), `full_reread_secs` (float: what re-reading the context costs locally), `warn_at`, `compact_at`, `epoch` |
+| `Categories` | `system`, `tools`, `memory`, `pins`, `user`, `assistant`, `thinking`, `tool_results`, `images` |
+| `SessionStats` | `turns`, `requests`, `usage`, `read_ms` (float), `gen_ms` (float), `tool_ms`, `cost_usd` (float), `last_read_tps`? (float), `last_gen_tps`? (float) |
+| `TurnStats` | `usage`, `timings`?, `read_ms` (float), `gen_ms` (float), `wall_ms`, `tool_ms`, `requests`, `cost_usd`? (float) |
+| `Usage` | `input` (read fresh), `cache_read`, `cache_write`, `output`, `reasoning`? |
+| `Timings` | `prompt_n`, `prompt_ms` (float), `predicted_n`, `predicted_ms` (float), `cache_n`, `ttft_ms`? (float) |
+| `ReadProgressInfo` | `processed`, `total`, `cached`, `tok_per_s` (float) |
+| `ServerStatus` | `model`, `port`, `ctx`, `ready` |
+
+## 14. Fixtures
+
+`tests/fixtures/bridge/*.jsonl` are recorded conversations, written by hand to the
+canonical encoding the host writes. Every line is one message:
+
+```json
+{"dir":"c2h","note":"Allow once: the engine's own Op, passed through unchanged.","msg":{"id":6,"method":"session.op","params":{…}}}
+{"dir":"h2c","msg":{"id":6,"result":{}}}
+```
+
+- `dir`: `c2h` (client to host: a request) or `h2c` (host to client: a reply or a
+  notification).
+- `msg`: the message exactly as it goes on the wire.
+- `note` (optional): for people; players ignore it.
+- `invalid` (optional, `true`): a request the host must reject (an unknown method, params
+  of the wrong shape). Tests check that it does not decode.
+
+Ids are numbered per file. Every request gets exactly one reply in the same file; replies
+may come out of order (`errors.jsonl` shows it).
+
+| File | Covers |
+|---|---|
+| `hello.jsonl` | `hello`, `ui.visible`, `shutdown` |
+| `sidebar.jsonl` | Projects and saved sessions (list, add, update, remove, rename, archive), open and close, every `app.event` but `open_failed` |
+| `chat_basic.jsonl` | The demo: hello, the sidebar, resume and attach, a streamed answer (reading progress, reasoning with `append` and `elapsed_ms`, markdown `blocks` from a tail), status events, `seen`, `detach` |
+| `chat_tools_approval.jsonl` | A new session, `@` completion, tool calls with streamed output, an edit approval with a diff, a question, an "always" approval, a denial with feedback, todos, changes, highlighted code, links, `cell_text`, `diff` |
+| `composer.jsonl` | Every `session.send` action and every `Op` and `Command`, with the cells and status they cause: dividers, reports, notices, interrupt, rewind |
+| `paging.jsonl` | A 3-cell window of 9, two pages of older cells, a cut tool output, a table, `/rewind` and a rewind that truncates |
+| `jobs_pull.jsonl` | Onboarding on an 8 GB machine: `models.overview`, a download with progress, a cancelled and a failed download, a key check, a model list, `jobs.list` |
+| `term_basic.jsonl` | `term.open` with wide glyphs, every input form, partial and full frames, resize, close |
+| `settings.jsonl` | `settings.get` and `.set`, `prefs.set`, themes, keys, `rules.check` |
+| `errors.jsonl` | Every error kind, an unknown method, bad params, a protocol mismatch, `cancelled` at shutdown, out-of-order replies |
+
+Who reads them:
+
+- `crates/low-bridge/tests/wire_fixtures.rs`: every line decodes into the Rust types and
+  encodes back to the same JSON value; every method and notification appears somewhere.
+- `apps/macos/Tests/LowProtocolTests`: the same with the Swift types, compared as JSON
+  trees, so a field or value Swift does not model fails.
+- `FixturePlayer` (Swift) scripts a `FakeHost` from a fixture for model tests and for
+  `LowApp --demo`; `LowFakeHost` replays one on stdio for the transport tests. Both answer
+  a request with the first unused reply recorded for its method, preferring one whose
+  recorded params equal the request's, and emit the notifications recorded around it.
+- Package R1's golden test runs a scripted mock session through the real host and must
+  reproduce the fixtures, with ids and times normalised (`LOW_BLESS=1` rewrites them). If
+  the host cannot, the fixture and this document change together, through the lead.
+
+Writing fixtures: floats with a fraction (`0.0`), `f32` values with at most six significant
+digits, optional fields left out, `params` and `result` always present, no `null` outside
+the engine's types. Run both round-trip tests after any change.
+
+## 15. Rule for change
+
+- These are frozen and change only through the lead: this document, the fixtures,
+  `crates/low-bridge/src/wire.rs`, `apps/macos/Sources/LowProtocol/`, `LowClient.swift`,
+  `SessionModel.swift`, `SessionScreen.swift` and `Package.swift`.
+- Additive changes keep version 1: a new optional field (left out means the old behaviour)
+  on both sides, a new method, a new notification, or a new enum value or union variant
+  (clients decode unknown ones as unknown and ignore them).
+- Anything else raises `PROTOCOL` (`wire::PROTOCOL` in Rust, `protocolVersion` in Swift):
+  removing or renaming a field, a value or a method, changing a type or a meaning, making an
+  optional field required.
+- A change updates the document, the fixtures, the Rust types and the Swift types in one
+  commit, and both round-trip tests pass. A package that needs something new adds it as an
+  optional field and describes it in section 16 until the lead merges it.
+
+## 16. Proposed
+
+Not part of version 1. Listed so the shapes can be agreed before anyone builds on them.
+
+| Proposal | Shape | Why, and status |
+|---|---|---|
+| Revert a changed file | `Op` `{"type":"revert_file","data":{"path":"src/a.rs"}}` | The Changes tab's Revert (S5). The engine work (agent d) uses this shape. The Swift `Op` already has `revertFile(path:)`; until the engine has it the host answers `bad_params`. |
+| `!command` | `Op` `command` `{"type":"run_shell","data":{"command":"ls"}}` | The composer's `!` (S4), once the engine has `Command::RunShell`. |
+| Open progress | `app.event` `{"type":"opening","data":{"project":…,"label":"loading granite-4.2-3b (2.0 GB)"}}` | Shown while `session.open` waits for a local model. |
+| Models to choose | `models.list {}` → `{"models":[{"model":"local/granite-4.2-3b","name":"IBM Granite 4.2 3B","local":true}]}` | The composer's model picker (S4) without starting jobs. |
+| Server detail | `ServerStatus.memory_mb`?, `server.log {model, lines}` → `{"lines":[string]}` | The inspector's Model tab: memory bar and log tail (S5). |
+| Stop a server, delete a model | `models.stop {model}` → `{}`, `models.delete {id}` → `{}` | The model manager's Running and Installed tabs (S7). |
+| Large diffs | `Diff.truncated`? (bool) | Cap `session.diff` for huge files. |
+| External requests | notification `host.external` `{kind, …}` | Requests arriving on `app.sock` (`low app PATH`, `/app` hand-off). |
+| Key map edits | `keymap.set {action, chord}` → `{}` | The Keybindings settings page (S6). |
+
+## 17. Type names
+
+The JSON is the contract; the type names differ a little per language.
+
+| Wire | Rust (`low_bridge::wire`) | Swift (`LowProtocol`) |
+|---|---|---|
+| a method | `methods::SessionAttach` (`impl Method`), `Request::SessionAttach(AttachParams)` | `RPC.SessionAttach` (`RPCMethod`) |
+| a notification | `Notification` | `HostNotification` (Foundation has `Notification`) |
+| an error | `RpcError`, `ErrorKind` | `RPCError`, `ErrorKind` |
+| the raw line | `Envelope` | `Inbound` (parse), `RequestLine` (write) |
+| `{}` | `Empty` | `Empty` |
+| `hello`'s result | `Hello` | `Hello` |
+| a pending entry | `PendingView::Approval { .. }` | `PendingView.approval(PendingView.Approval)` |
+| a block | `Block { kind: BlockKind, spans }` | `Block` with `kind: BlockKind` |
+| span style, run attributes | `u8` bits (`style::BOLD`, `attr::BOLD`) | `SpanStyle`, `TermAttr` (option sets) |
+| the cursor | `Option<[u16; 2]>` | `TermCursor?` |
+| term input | `TermInputParams { id, input: TermInput }` (flattened) | `TermInputParams` with `input: TermInput` |
+| ids | `SessionId`, `ProjectId`, `ItemId`, `RequestId` (from `low-types`), `JobId` | `SessionID`, `ProjectID`, `ItemID`, `RequestID`, `JobID` |
+| `SessionMeta` + `status` | `SessionRow { meta: SessionMeta, status }` (flattened) | `SessionRow` |
+| a cell, its patches | `Cell`, `CellPatch` | `Cell`, `CellPatch` (`CellModel` in LowModels is the observable copy) |
+
+In Swift every string enum has an `unknown` case and every tagged union an `unknown`
+variant, for values from a newer host. `HostEvent` (in `LowClient.swift`) wraps the
+notifications for the app and adds `disconnected(reason:stderrTail:)` and `reconnected`.
