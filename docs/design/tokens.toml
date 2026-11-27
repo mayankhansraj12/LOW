@@ -449,6 +449,50 @@ menu_max_w = 320
 tooltip_max_w = 280
 completion_max_w = 480
 completion_rows = 8
+popover_max_w = 480
+switcher_w = 420
+new_session_w = 520
+drawer_margin = 56
+settings_window_macos = [780, 560]
+theme_card = [148, 92]
+column_pad_narrow_below = 560
+inspector_icon_tabs_below = 340
+diff_one_number_below = 420
+approval_wrap_below = 520
+onboarding_stack_below = 720
+
+# How much of long content is shown before the user asks for more (ui-spec.md, 7.7).
+[limits]
+transcript_window = 200
+transcript_page = 100
+kept_sessions = 3
+user_message_lines = 12
+user_message_head = 10
+code_block_lines = 40
+code_block_head = 24
+highlight_max_lines = 400
+tool_output_lines = 12
+tool_live_lines = 6
+tool_failed_lines = 12
+tool_output_bytes = 65536
+diff_lines = 400
+diff_head = 200
+diff_max_bytes = 1048576
+approval_diff_lines = 18
+approval_text_lines = 12
+reasoning_live_lines = 8
+sessions_per_project = 5
+sessions_more = 10
+follow_threshold = 24
+mentions_per_drop = 10
+composer_history = 50
+palette_sessions = 5
+palette_actions = 8
+palette_commands = 5
+palette_projects = 3
+palette_settings = 3
+switcher_sessions = 9
+toast_lines = 3
 
 # -----------------------------------------------------------------------------------------
 # Elevation and motion
@@ -481,11 +525,15 @@ exit = [0.55, 0.055, 0.675, 0.19]
 
 [low_memory]            # what low-memory mode changes (ui-spec.md, section 10)
 transcript_window = 100
+transcript_page = 50
+kept_sessions = 1
 stream_fps = 20
+spinner_fps = 4
 shadows = false
 transitions = false
 highlight = false
-kept_sessions = 1
+skeletons = false
+sleep_after_min = 3
 
 # -----------------------------------------------------------------------------------------
 # Icons: a 16 x 16 grid. `stroke` paths are drawn 1.5 wide with no fill, `fill` paths are
