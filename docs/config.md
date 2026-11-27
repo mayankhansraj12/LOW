@@ -43,8 +43,8 @@ default_effort = "medium"   # how hard new sessions' models think: off, low, med
 ```
 
 Leave `default_effort` out to let each model decide. It matters only for models whose
-reasoning can be set; a level the model lacks becomes the nearest one below it. `--effort`
-overrides it for one run, and `/effort` changes it within a session.
+reasoning can be set; a level the model lacks becomes the nearest one below it, or its
+lowest. `--effort` overrides it for one run, and `/effort` changes it within a session.
 
 ## `[ui]`
 
@@ -90,8 +90,9 @@ background_only = true    # use the system's notifications only while LOW is in 
 sound = false             # play a sound with each notification
 ```
 
-Low-memory mode keeps fewer messages in memory and turns off code highlighting and
-animations. The app never notifies you about the session you are looking at.
+Low-memory mode leaves room for a local model: the app keeps fewer messages of each
+session and fewer sessions ready, draws less often, and turns off code colours, shadows
+and animations. The app never notifies you about the session you are looking at.
 
 ## `[local]` and `[[local.models]]`
 
