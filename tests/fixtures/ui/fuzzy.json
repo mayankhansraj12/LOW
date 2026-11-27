@@ -65,7 +65,7 @@
       "expected": ["plan", "/plan", "planning", "Plan strip"]
     },
     {
-      "about": "Slash commands as the palette's '/' mode matches them, the slash included.",
+      "about": "Slash commands with their slash: a matched '/' scores nothing, and the letter after it continues the run.",
       "query": "/co",
       "candidates": ["/help", "/mode", "/context", "/compact", "/clear", "/memory"],
       "expected": ["/context", "/compact"]
