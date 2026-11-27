@@ -1,0 +1,1561 @@
+//! The engine: one actor task that owns a session and runs the agent loop.
+//!
+//! Frontends (TUI, GUI, headless) send [`Op`]s and receive [`Event`]s; on attach they get a
+//! [`Snapshot`]. All state lives here, so switching frontends never loses anything.
+
+use crate::config::{Config, Paths, SamplingProfiles, ThinkingProfile};
+use crate::context::{ContextEngine, ContextPolicy, Preflight};
+use crate::permissions::{Permissions, Rule, Verdict};
+use crate::tools::{self, Profile, Tool, ToolCx, ToolError, ToolState};
+use futures_util::StreamExt;
+use low_providers::{CancellationToken, ChatRequest, Provider, ProviderError};
+use low_types::{
+    ApprovalRequest, AskRequest, Command, ContentBlock, Decision, EpochReason, Event, Level,
+    LiveTurn, Message, ModelRef, Op, Pending, PermissionMode, PreviewKind, ProviderKind,
+    ReadProgressInfo, ReasoningConfig, ReasoningLevel, RequestId, ResultPart, Role, Sampling,
+    ServerStatus, SessionId, SessionInfo, SessionStats, Snapshot, StopReason, StreamEvent, Timings,
+    Todo, ToolCall, ToolSummary, TurnStats, Usage,
+};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::sync::{mpsc, oneshot};
+
+pub struct EngineConfig {
+    pub provider: Arc<dyn Provider>,
+    /// Model id sent to the provider.
+    pub model: String,
+    pub model_ref: ModelRef,
+    pub kind: ProviderKind,
+    /// Context window the server/model provides.
+    pub window: u32,
+    pub max_output: u32,
+    pub thinking: Option<ThinkingProfile>,
+    pub sampling: SamplingProfiles,
+    pub reasoning: Option<ReasoningLevel>,
+    pub mode: PermissionMode,
+    pub auto_allowed: bool,
+    pub cwd: PathBuf,
+    pub config: Config,
+    pub paths: Paths,
+    /// No human present: anything that would ask is denied with an explanation.
+    pub headless: bool,
+    pub max_steps: u32,
+    pub read_tps: Option<f32>,
+    pub strict_history: bool,
+    pub system_extra: Option<String>,
+    pub server: Option<ServerStatus>,
+}
+
+type AttachReply = oneshot::Sender<(Snapshot, mpsc::UnboundedReceiver<Event>)>;
+
+#[derive(Clone)]
+pub struct EngineHandle {
+    ops: mpsc::UnboundedSender<Op>,
+    attach: mpsc::UnboundedSender<AttachReply>,
+}
+
+impl EngineHandle {
+    pub fn send(&self, op: Op) {
+        let _ = self.ops.send(op);
+    }
+
+    /// Current state plus a stream of everything that happens from now on.
+    pub async fn attach(&self) -> Option<(Snapshot, mpsc::UnboundedReceiver<Event>)> {
+        let (tx, rx) = oneshot::channel();
+        self.attach.send(tx).ok()?;
+        rx.await.ok()
+    }
+}
+
+pub fn new_session_id() -> SessionId {
+    let now = jiff::ZonedDateTime::now();
+    let suffix: String = (0..6)
+        .map(|_| fastrand::alphanumeric().to_ascii_lowercase())
+        .collect();
+    SessionId(format!("{}-{suffix}", now.strftime("%Y%m%d-%H%M")))
+}
+
+/// Directory key for a project, e.g. `-Users-me-code-app`.
+pub fn project_key(cwd: &std::path::Path) -> String {
+    cwd.display()
+        .to_string()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect()
+}
+
+/// llama.cpp `chat_template_kwargs` for a reasoning level.
+pub fn template_kwargs(
+    thinking: Option<&ThinkingProfile>,
+    level: Option<ReasoningLevel>,
+) -> Option<serde_json::Map<String, Value>> {
+    if let Some(p) = thinking {
+        return p.kwargs(level).map(|m| m.into_iter().collect());
+    }
+    let mut m = serde_json::Map::new();
+    match level? {
+        ReasoningLevel::Off => m.insert("enable_thinking".into(), json!(false)),
+        l => m.insert("reasoning_effort".into(), json!(l.as_str())),
+    };
+    Some(m)
+}
+
+const COMPACT_INSTRUCTION: &str = "The conversation history is about to be cleared to free context. \
+Write a summary that lets you continue the work without it. Use exactly these sections:\n\
+## Goal\n## User instructions (verbatim)\n## State: done / in progress / next\n## Decisions and reasons\n\
+## Files changed (path: what)\n## Facts from files read (path:lines: fact)\n## Commands that mattered and their outcome\n\
+## Open problems\nBe specific and brief. Do not call any tools.";
+
+enum TurnEnd {
+    Interrupted { partial: String },
+    Overflow(String),
+    Error(String),
+    Shutdown,
+}
+
+struct Streamed {
+    message: Message,
+    stop: StopReason,
+    usage: Usage,
+    timings: Option<Timings>,
+}
+
+struct Engine {
+    cfg: EngineConfig,
+    ctx: ContextEngine,
+    tools: Vec<Arc<dyn Tool>>,
+    perms: Permissions,
+    tool_state: Arc<Mutex<ToolState>>,
+    subscribers: Vec<mpsc::UnboundedSender<Event>>,
+    ops: mpsc::UnboundedReceiver<Op>,
+    attach_rx: mpsc::UnboundedReceiver<AttachReply>,
+    queued: VecDeque<Op>,
+    next_request: u64,
+    stats: SessionStats,
+    todos: Vec<Todo>,
+    live: Option<LiveTurn>,
+    pending: Vec<Pending>,
+    busy: bool,
+    shutdown: bool,
+    info: SessionInfo,
+    session_dir: PathBuf,
+    reasoning: Option<ReasoningLevel>,
+    denials: u32,
+}
+
+pub fn spawn(cfg: EngineConfig) -> EngineHandle {
+    let (ops_tx, ops_rx) = mpsc::unbounded_channel();
+    let (att_tx, att_rx) = mpsc::unbounded_channel();
+    let engine = Engine::new(cfg, ops_rx, att_rx);
+    tokio::spawn(engine.run());
+    EngineHandle {
+        ops: ops_tx,
+        attach: att_tx,
+    }
+}
+
+impl Engine {
+    fn new(
+        cfg: EngineConfig,
+        ops: mpsc::UnboundedReceiver<Op>,
+        attach_rx: mpsc::UnboundedReceiver<AttachReply>,
+    ) -> Self {
+        let local = cfg.kind.is_local();
+        let profile = if local { Profile::Lean } else { Profile::Full };
+        let read_tps = cfg.read_tps.unwrap_or(if local { 100.0 } else { 20_000.0 });
+        let policy = ContextPolicy::new(
+            local,
+            cfg.window,
+            cfg.max_output,
+            read_tps,
+            &cfg.config.context,
+            cfg.strict_history,
+        );
+        let id = new_session_id();
+        let session_dir = cfg
+            .paths
+            .sessions_dir()
+            .join(project_key(&cfg.cwd))
+            .join(&id.0);
+        let mem_budget = if local {
+            cfg.config.memory.budget_local
+        } else {
+            cfg.config.memory.budget_cloud
+        };
+        let memory = crate::memory::load(
+            &cfg.paths.global_memory(),
+            &cfg.cwd,
+            &cfg.config.memory,
+            mem_budget,
+        );
+        let env = crate::prompt::PromptEnv::detect(&cfg.cwd);
+        let system = crate::prompt::build(
+            profile,
+            &env,
+            &crate::memory::render(&memory, &cfg.cwd),
+            cfg.system_extra.as_deref(),
+        );
+        let tools = tools::registry();
+        let specs = tools::specs(&tools, profile);
+        let reasoning = cfg.reasoning;
+        let extra = Self::extra_for(&cfg, reasoning);
+        let ctx = ContextEngine::new(policy, system, specs, extra, session_dir.join("spill"));
+        let mut perms = Permissions::new(
+            &cfg.config.permissions,
+            cfg.mode,
+            &cfg.cwd,
+            cfg.auto_allowed,
+        );
+        perms.add_readable(&session_dir);
+        let info = SessionInfo {
+            id,
+            cwd: cfg.cwd.display().to_string(),
+            title: None,
+            created: jiff::ZonedDateTime::now()
+                .strftime("%Y-%m-%d %H:%M")
+                .to_string(),
+        };
+        Self {
+            cfg,
+            ctx,
+            tools,
+            perms,
+            tool_state: Arc::new(Mutex::new(ToolState::default())),
+            subscribers: Vec::new(),
+            ops,
+            attach_rx,
+            queued: VecDeque::new(),
+            next_request: 1,
+            stats: SessionStats::default(),
+            todos: Vec::new(),
+            live: None,
+            pending: Vec::new(),
+            busy: false,
+            shutdown: false,
+            info,
+            session_dir,
+            reasoning,
+            denials: 0,
+        }
+    }
+
+    fn extra_for(
+        cfg: &EngineConfig,
+        level: Option<ReasoningLevel>,
+    ) -> serde_json::Map<String, Value> {
+        let mut m = serde_json::Map::new();
+        if cfg.kind == ProviderKind::LlamaServer
+            && let Some(kw) = template_kwargs(cfg.thinking.as_ref(), level)
+        {
+            m.insert("chat_template_kwargs".into(), Value::Object(kw));
+        }
+        m
+    }
+
+    fn sampling(&self) -> Option<Sampling> {
+        if self.reasoning == Some(ReasoningLevel::Off) {
+            self.cfg.sampling.plain.clone()
+        } else {
+            self.cfg.sampling.thinking.clone()
+        }
+    }
+
+    fn emit(&mut self, e: Event) {
+        self.subscribers.retain(|s| s.send(e.clone()).is_ok());
+    }
+
+    fn notice(&mut self, level: Level, text: impl Into<String>) {
+        self.emit(Event::Notice {
+            level,
+            text: text.into(),
+        });
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            session: self.info.clone(),
+            items: self.ctx.items().to_vec(),
+            live: self.live.clone(),
+            pending: self.pending.clone(),
+            meter: self.ctx.meter(),
+            todos: self.todos.clone(),
+            mode: self.perms.mode,
+            model: self.cfg.model_ref.clone(),
+            reasoning: self.reasoning,
+            stats: self.stats.clone(),
+            server: self.cfg.server.clone(),
+            busy: self.busy,
+        }
+    }
+
+    fn handle_attach(&mut self, tx: AttachReply) {
+        let (etx, erx) = mpsc::unbounded_channel();
+        if tx.send((self.snapshot(), erx)).is_ok() {
+            self.subscribers.push(etx);
+        }
+    }
+
+    async fn run(mut self) {
+        while !self.shutdown {
+            let op = match self.queued.pop_front() {
+                Some(op) => op,
+                None => tokio::select! {
+                    op = self.ops.recv() => match op {
+                        Some(op) => op,
+                        None => break,
+                    },
+                    Some(tx) = self.attach_rx.recv() => {
+                        self.handle_attach(tx);
+                        continue;
+                    }
+                },
+            };
+            self.handle_op(op).await;
+        }
+    }
+
+    /// Ops that arrive while a turn runs: mode changes apply now, the rest wait.
+    fn defer(&mut self, op: Op) {
+        match op {
+            Op::SetMode { mode } => self.apply_mode(mode),
+            Op::Interrupt | Op::Approval { .. } | Op::AskAnswer { .. } => {}
+            other => self.queued.push_back(other),
+        }
+    }
+
+    fn apply_mode(&mut self, mode: PermissionMode) {
+        if mode == PermissionMode::Auto && !self.cfg.auto_allowed {
+            self.notice(
+                Level::Warn,
+                "auto mode needs --dangerously-auto (there is no OS sandbox yet)",
+            );
+            return;
+        }
+        if self.perms.mode == mode {
+            return;
+        }
+        self.perms.mode = mode;
+        self.ctx
+            .queue_reminder(format!("The permission mode is now `{mode}`."));
+        self.emit(Event::ModeChanged { mode });
+    }
+
+    async fn handle_op(&mut self, op: Op) {
+        match op {
+            Op::UserMessage { text } => self.run_turn(text).await,
+            Op::SetMode { mode } => self.apply_mode(mode),
+            Op::SetReasoning { level } => {
+                if level == self.reasoning {
+                    return;
+                }
+                self.reasoning = level;
+                if self.cfg.kind == ProviderKind::LlamaServer {
+                    // Template kwargs change the rendered prompt: a new epoch, priced.
+                    let secs = self.ctx.meter().full_reread_secs;
+                    let extra = Self::extra_for(&self.cfg, level);
+                    let system = self.ctx.epoch().system.to_string();
+                    let tools = self.ctx.epoch().tools.to_vec();
+                    self.ctx.replace_system(system, tools, extra);
+                    if self.ctx.epoch_items().is_empty() {
+                        // Nothing sent yet: no cost.
+                    } else {
+                        let summary = self.carry_over_text();
+                        let e = self
+                            .ctx
+                            .start_epoch(EpochReason::ReasoningChange, Some(summary));
+                        self.emit(Event::EpochStarted {
+                            epoch: e,
+                            reason: EpochReason::ReasoningChange,
+                        });
+                        self.notice(
+                            Level::Info,
+                            format!(
+                                "Reasoning changed: the conversation will be re-read (~{secs:.0}s)."
+                            ),
+                        );
+                    }
+                }
+                self.emit(Event::ReasoningChanged { level });
+            }
+            Op::SetModel { model } => {
+                self.notice(Level::Warn, format!("switching to {model} inside a session is not supported yet; start a new session with --model"));
+            }
+            Op::Command { command } => self.command(command).await,
+            Op::Rewind {
+                to,
+                conversation,
+                files,
+            } => self.rewind(to, conversation, files),
+            Op::Suspend => self.emit(Event::Suspended),
+            Op::Shutdown => self.shutdown = true,
+            Op::Interrupt | Op::Approval { .. } | Op::AskAnswer { .. } => {}
+        }
+    }
+
+    fn carry_over_text(&self) -> String {
+        // Used when an epoch changes without a model summary: keep the recent exchange verbatim.
+        let mut s = String::from("(Context restarted. Recent conversation, verbatim:)\n");
+        for it in self
+            .ctx
+            .epoch_items()
+            .iter()
+            .rev()
+            .take(6)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+        {
+            let who = if it.message.role == Role::Assistant {
+                "assistant"
+            } else {
+                "user"
+            };
+            let text = it.message.text();
+            if !text.trim().is_empty() {
+                let clipped: String = text.chars().take(2000).collect();
+                s.push_str(&format!("[{who}] {clipped}\n"));
+            }
+        }
+        s
+    }
+
+    async fn command(&mut self, command: Command) {
+        match command {
+            Command::Compact => {
+                let cancel = CancellationToken::new();
+                if let Err(e) = self.compact(&cancel).await {
+                    self.notice(Level::Error, format!("compaction failed: {e}"));
+                }
+            }
+            Command::Clear => {
+                let e = self.ctx.start_epoch(EpochReason::Clear, None);
+                self.tool_state.lock().unwrap().reads.clear();
+                self.emit(Event::EpochStarted {
+                    epoch: e,
+                    reason: EpochReason::Clear,
+                });
+                let meter = self.ctx.meter();
+                self.emit(Event::Context(meter));
+            }
+            Command::ContextReport => {
+                let body = self.context_report();
+                self.emit(Event::Report {
+                    title: "Context".into(),
+                    body,
+                });
+            }
+            Command::Stats => {
+                let s = &self.stats;
+                let mut body = format!(
+                    "turns {} · requests {} · prompt tokens {} ({} cached) · output tokens {}\nreading {:.1}s · writing {:.1}s · tools {:.1}s",
+                    s.turns,
+                    s.requests,
+                    s.usage.prompt_total(),
+                    s.usage.cache_read,
+                    s.usage.output,
+                    s.read_ms / 1000.0,
+                    s.gen_ms / 1000.0,
+                    s.tool_ms as f64 / 1000.0
+                );
+                if let Some(r) = s.last_read_tps {
+                    body.push_str(&format!("\nlast reading speed {r:.0} tok/s"));
+                }
+                if let Some(g) = s.last_gen_tps {
+                    body.push_str(&format!(" · writing speed {g:.1} tok/s"));
+                }
+                if s.cost_usd > 0.0 {
+                    body.push_str(&format!("\ncost ${:.4}", s.cost_usd));
+                }
+                self.emit(Event::Report {
+                    title: "Stats".into(),
+                    body,
+                });
+            }
+            Command::Pin { text } => {
+                self.ctx.queue_reminder(format!(
+                    "Pinned by the user (keep this in mind for the rest of the session):\n{text}"
+                ));
+                self.notice(
+                    Level::Info,
+                    "pinned; it will be sent with your next message",
+                );
+            }
+            Command::Unpin { .. } => self.notice(Level::Info, "unpinning is not available yet"),
+            Command::MemoryReload => self.notice(
+                Level::Info,
+                "memory reload is not available yet; start a new session",
+            ),
+        }
+    }
+
+    fn context_report(&self) -> String {
+        let m = self.ctx.meter();
+        let pct = |n: u32| {
+            if m.window == 0 {
+                0.0
+            } else {
+                n as f32 * 100.0 / m.window as f32
+            }
+        };
+        let mut s = format!(
+            "{} of {} tokens used ({:.0}%) · {} reserved for output · epoch {}\n",
+            m.used,
+            m.window,
+            m.percent(),
+            m.reserved_output,
+            m.epoch
+        );
+        let by = &m.by;
+        for (name, n) in [
+            ("system prompt", by.system),
+            ("tool definitions", by.tools),
+            ("memory / summary", by.memory),
+            ("pins", by.pins),
+            ("your messages", by.user),
+            ("assistant replies", by.assistant),
+            ("assistant reasoning", by.thinking),
+            ("tool results", by.tool_results),
+        ] {
+            if n > 0 {
+                s.push_str(&format!("  {name:<20} {n:>7}  {:>5.1}%\n", pct(n)));
+            }
+        }
+        if self.ctx.policy.local {
+            s.push_str(&format!(
+                "cached on the server: {} tokens · reading speed {:.0} tok/s · re-reading everything would take ~{:.0}s\n",
+                m.cached_prefix, m.read_tps, m.full_reread_secs
+            ));
+        }
+        s.push_str(&format!(
+            "warn at {} · auto-compact at {} · per-result cap {} tokens\n",
+            m.warn_at,
+            m.compact_at,
+            self.ctx.result_cap()
+        ));
+        let mut biggest: Vec<_> = self
+            .ctx
+            .epoch_items()
+            .iter()
+            .map(|i| (i.tokens.n, i))
+            .collect();
+        biggest.sort_by_key(|b| std::cmp::Reverse(b.0));
+        s.push_str("largest items:\n");
+        for (n, it) in biggest.into_iter().take(8) {
+            let preview: String = match it.message.content.first() {
+                Some(ContentBlock::ToolResult { content, .. }) => {
+                    low_types::result_text(content).chars().take(60).collect()
+                }
+                _ => it.message.text().chars().take(60).collect(),
+            };
+            s.push_str(&format!(
+                "  {} {:?} {n} tok: {}\n",
+                it.id,
+                it.origin,
+                preview.replace('\n', " ")
+            ));
+        }
+        s
+    }
+
+    fn rewind(&mut self, to: low_types::ItemId, conversation: bool, files: bool) {
+        if files {
+            // Restore files changed after the checkpoint, newest first.
+            let changes = std::mem::take(&mut self.tool_state.lock().unwrap().changes);
+            let mut restored = 0;
+            for ch in changes.iter().rev() {
+                let ok = match &ch.pre {
+                    Some(hash) => {
+                        std::fs::copy(self.session_dir.join("snapshots").join(hash), &ch.path)
+                            .is_ok()
+                    }
+                    None => std::fs::remove_file(&ch.path).is_ok(),
+                };
+                restored += ok as u32;
+            }
+            self.notice(Level::Info, format!("restored {restored} file change(s)"));
+        }
+        if conversation && self.ctx.rewind_to(to) {
+            self.tool_state.lock().unwrap().reads.clear();
+            self.emit(Event::Rewound { to });
+            let meter = self.ctx.meter();
+            self.emit(Event::Context(meter));
+        }
+    }
+
+    async fn compact(&mut self, cancel: &CancellationToken) -> Result<(), String> {
+        if self.ctx.epoch_items().is_empty() {
+            return Ok(());
+        }
+        let before = self.ctx.meter();
+        self.notice(
+            Level::Info,
+            format!(
+                "Compacting {} tokens (summary first, then ~{:.0}s to re-read the result).",
+                before.used,
+                (2_500.0 / before.read_tps.max(1.0))
+            ),
+        );
+        let mut req = self.ctx.build_request(
+            &self.cfg.model,
+            4096,
+            self.sampling(),
+            ReasoningConfig {
+                level: self.reasoning,
+            },
+        );
+        let mut msgs = req.messages.to_vec();
+        msgs.push(Message::user_text(COMPACT_INSTRUCTION));
+        req.messages = Arc::from(msgs);
+        let streamed = match self.stream_once(req, cancel).await {
+            Ok(s) => s,
+            Err(TurnEnd::Interrupted { .. }) => return Err("interrupted".into()),
+            Err(TurnEnd::Overflow(m)) | Err(TurnEnd::Error(m)) => return Err(m),
+            Err(TurnEnd::Shutdown) => return Err("shutting down".into()),
+        };
+        let summary = streamed.message.text();
+        if summary.trim().len() < 40 {
+            return Err("the model returned an empty summary".into());
+        }
+        let covers = self.ctx.epoch_items().first().map(|i| i.id.0).unwrap_or(0);
+        let last = self.ctx.items().last().map(|i| i.id.0).unwrap_or(0);
+        let todos = crate::tools::todo_render(&self.todos);
+        let text = format!(
+            "<summary epoch=\"{}\" covers=\"items {covers}-{last}\">\n{}\n</summary>\n{}\nThe earlier conversation was compacted into the summary above; continue from it.",
+            self.ctx.epoch().id,
+            summary.trim(),
+            if todos.is_empty() {
+                String::new()
+            } else {
+                format!("\nCurrent todo list:\n{todos}\n")
+            }
+        );
+        let e = self.ctx.start_epoch(EpochReason::Compaction, Some(text));
+        self.tool_state.lock().unwrap().reads.clear();
+        self.emit(Event::EpochStarted {
+            epoch: e,
+            reason: EpochReason::Compaction,
+        });
+        let after = self.ctx.meter();
+        self.notice(
+            Level::Info,
+            format!("Compacted {} → {} tokens.", before.used, after.used),
+        );
+        self.emit(Event::Context(after));
+        Ok(())
+    }
+
+    async fn stream_once(
+        &mut self,
+        req: ChatRequest,
+        cancel: &CancellationToken,
+    ) -> Result<Streamed, TurnEnd> {
+        let mut attempt = 0u32;
+        let mut stream = loop {
+            let started = tokio::select! {
+                r = self.cfg.provider.stream(req.clone(), cancel.clone()) => r,
+                op = self.ops.recv() => {
+                    match op {
+                        Some(Op::Interrupt) => cancel.cancel(),
+                        Some(Op::Shutdown) | None => { cancel.cancel(); self.shutdown = true; return Err(TurnEnd::Shutdown); }
+                        Some(other) => self.defer(other),
+                    }
+                    if cancel.is_cancelled() {
+                        return Err(TurnEnd::Interrupted { partial: String::new() });
+                    }
+                    continue;
+                }
+            };
+            match started {
+                Ok(s) => break s,
+                Err(ProviderError::Cancelled) => {
+                    return Err(TurnEnd::Interrupted {
+                        partial: String::new(),
+                    });
+                }
+                Err(ProviderError::ContextOverflow(m)) => return Err(TurnEnd::Overflow(m)),
+                Err(e) if e.retryable() && attempt < 3 => {
+                    attempt += 1;
+                    let wait = e.retry_after_secs().unwrap_or(1 << attempt).min(30);
+                    self.notice(
+                        Level::Warn,
+                        format!("{e}; retrying in {wait}s ({attempt}/3)"),
+                    );
+                    tokio::select! {
+                        _ = tokio::time::sleep(Duration::from_secs(wait)) => {}
+                        _ = cancel.cancelled() => return Err(TurnEnd::Interrupted { partial: String::new() }),
+                    }
+                }
+                Err(e) => return Err(TurnEnd::Error(e.to_string())),
+            }
+        };
+        self.stats.requests += 1;
+        let mut blocks: BTreeMap<u32, ContentBlock> = BTreeMap::new();
+        let mut live = LiveTurn {
+            turn: self.ctx.turn,
+            ..Default::default()
+        };
+        loop {
+            tokio::select! {
+                ev = stream.next() => match ev {
+                    Some(Ok(ev)) => match ev {
+                        StreamEvent::Started { .. } => {}
+                        StreamEvent::ReadProgress { processed, total, cached, ms } => {
+                            let tok_per_s = if ms > 0.0 { processed.saturating_sub(cached) as f32 / (ms as f32 / 1000.0) } else { 0.0 };
+                            let info = ReadProgressInfo { processed, total, cached, tok_per_s };
+                            live.reading = Some(info.clone());
+                            self.live = Some(live.clone());
+                            self.emit(Event::ReadProgress(info));
+                        }
+                        StreamEvent::BlockStart { index, kind } => {
+                            live.reading = None;
+                            self.emit(Event::BlockStart { index, kind });
+                        }
+                        StreamEvent::TextDelta { index, text } => {
+                            live.text.push_str(&text);
+                            self.live = Some(live.clone());
+                            self.emit(Event::TextDelta { index, text });
+                        }
+                        StreamEvent::ThinkingDelta { index, text } => {
+                            live.thinking.push_str(&text);
+                            self.emit(Event::ThinkingDelta { index, text });
+                        }
+                        StreamEvent::ToolInputDelta { index, json } => {
+                            live.tool_input.push_str(&json);
+                            self.emit(Event::ToolInputDelta { index, json });
+                        }
+                        StreamEvent::BlockStop { index, block } => {
+                            blocks.insert(index, block);
+                        }
+                        StreamEvent::Finished { stop, usage, timings, notes } => {
+                            for n in notes {
+                                self.notice(Level::Info, n.text);
+                            }
+                            self.live = None;
+                            let message = Message::new(Role::Assistant, blocks.into_values().collect());
+                            return Ok(Streamed { message, stop, usage, timings });
+                        }
+                    },
+                    Some(Err(ProviderError::Cancelled)) => {
+                        self.live = None;
+                        return Err(TurnEnd::Interrupted { partial: live.text });
+                    }
+                    Some(Err(ProviderError::ContextOverflow(m))) => {
+                        self.live = None;
+                        return Err(TurnEnd::Overflow(m));
+                    }
+                    Some(Err(e)) => {
+                        self.live = None;
+                        return Err(TurnEnd::Error(e.to_string()));
+                    }
+                    None => {
+                        self.live = None;
+                        return Err(TurnEnd::Error("the stream ended unexpectedly".into()));
+                    }
+                },
+                op = self.ops.recv() => match op {
+                    Some(Op::Interrupt) => cancel.cancel(),
+                    Some(Op::Shutdown) | None => { cancel.cancel(); self.shutdown = true; return Err(TurnEnd::Shutdown); }
+                    Some(other) => self.defer(other),
+                },
+                Some(tx) = self.attach_rx.recv() => self.handle_attach(tx),
+            }
+        }
+    }
+
+    async fn run_turn(&mut self, text: String) {
+        self.busy = true;
+        if self.info.title.is_none() {
+            self.info.title = Some(text.lines().next().unwrap_or("").chars().take(60).collect());
+        }
+        let started = Instant::now();
+        let cancel = CancellationToken::new();
+        let mut stats = TurnStats::default();
+
+        // Compact between turns when the context is nearly full.
+        if self.cfg.config.context.auto_compact
+            && matches!(self.ctx.preflight(), Preflight::MustCompact { .. })
+            && let Err(e) = self.compact(&cancel).await
+        {
+            self.notice(Level::Warn, format!("automatic compaction failed: {e}"));
+        }
+
+        let item = self.ctx.push_user(text);
+        let turn = self.ctx.turn;
+        self.emit(Event::ItemCommitted(item));
+        self.emit(Event::TurnStarted { turn });
+
+        let mut recent: VecDeque<String> = VecDeque::new();
+        let mut overflow_retried = false;
+        let reason;
+        let mut step = 0;
+        loop {
+            if step >= self.cfg.max_steps {
+                self.notice(
+                    Level::Warn,
+                    format!("stopped after {} steps", self.cfg.max_steps),
+                );
+                reason = StopReason::Other {
+                    detail: "max_steps".into(),
+                };
+                break;
+            }
+            step += 1;
+            let req = self.ctx.build_request(
+                &self.cfg.model,
+                self.cfg.max_output,
+                self.sampling(),
+                ReasoningConfig {
+                    level: self.reasoning,
+                },
+            );
+            let included = self.ctx.epoch_items().len();
+            let streamed = match self.stream_once(req, &cancel).await {
+                Ok(s) => s,
+                Err(TurnEnd::Interrupted { partial }) => {
+                    let text = if partial.trim().is_empty() {
+                        "(interrupted)".to_string()
+                    } else {
+                        format!("{partial}\n(interrupted)")
+                    };
+                    let item = self.ctx.push_assistant(Message::assistant_text(text));
+                    self.emit(Event::ItemCommitted(item));
+                    reason = StopReason::Interrupted;
+                    break;
+                }
+                Err(TurnEnd::Overflow(m)) if !overflow_retried => {
+                    overflow_retried = true;
+                    self.notice(Level::Warn, format!("context full ({m}); compacting"));
+                    if let Err(e) = self.compact(&cancel).await {
+                        self.notice(Level::Error, format!("compaction failed: {e}"));
+                        reason = StopReason::ContextOverflow;
+                        break;
+                    }
+                    continue;
+                }
+                Err(TurnEnd::Overflow(m)) => {
+                    self.notice(Level::Error, format!("context window exceeded: {m}"));
+                    reason = StopReason::ContextOverflow;
+                    break;
+                }
+                Err(TurnEnd::Error(e)) => {
+                    self.notice(Level::Error, e.clone());
+                    reason = StopReason::Other { detail: e };
+                    break;
+                }
+                Err(TurnEnd::Shutdown) => return,
+            };
+
+            self.ctx.observe_usage(&streamed.usage, included);
+            stats.usage.add(&streamed.usage);
+            stats.requests += 1;
+            if let Some(t) = &streamed.timings {
+                stats.read_ms += t.prompt_ms;
+                stats.gen_ms += t.predicted_ms;
+                if let Some(tps) = t.read_tps().filter(|_| t.prompt_n >= 256) {
+                    self.ctx.set_read_tps(tps);
+                }
+            }
+            stats.timings = streamed.timings.clone();
+            self.emit(Event::Usage {
+                usage: streamed.usage.clone(),
+                timings: streamed.timings.clone(),
+            });
+
+            let has_tools = streamed.message.has_tool_uses();
+            let empty = streamed.message.content.is_empty();
+            let calls: Vec<ToolCall> = streamed
+                .message
+                .tool_uses()
+                .map(|(id, name, input)| ToolCall {
+                    id: id.to_string(),
+                    name: name.to_string(),
+                    input: input.clone(),
+                })
+                .collect();
+            let message = if empty {
+                Message::assistant_text("(no response)")
+            } else {
+                streamed.message
+            };
+            let item = self.ctx.push_assistant(message);
+            self.emit(Event::ItemCommitted(item));
+            let meter = self.ctx.meter();
+            self.emit(Event::Context(meter));
+
+            if let StopReason::Refusal { .. } = &streamed.stop {
+                self.notice(Level::Warn, "the model declined this request");
+                reason = streamed.stop;
+                break;
+            }
+            if !has_tools {
+                if streamed.stop == StopReason::MaxTokens {
+                    self.notice(
+                        Level::Warn,
+                        "the reply hit the output limit and was cut off",
+                    );
+                }
+                reason = streamed.stop;
+                break;
+            }
+
+            let mut results = Vec::with_capacity(calls.len());
+            let mut interrupted = false;
+            for call in calls {
+                if interrupted || cancel.is_cancelled() {
+                    interrupted = true;
+                    results.push(error_result(
+                        &call.id,
+                        "Interrupted by the user before this ran.",
+                    ));
+                    continue;
+                }
+                let sig = format!("{}:{}", call.name, call.input);
+                let block = self.run_tool_call(call, &cancel, &mut stats).await;
+                if cancel.is_cancelled() {
+                    interrupted = true;
+                }
+                recent.push_back(sig);
+                if recent.len() > 3 {
+                    recent.pop_front();
+                }
+                results.push(block);
+            }
+            let looping = recent.len() == 3 && recent.iter().all(|s| s == &recent[0]);
+            if looping {
+                self.ctx.queue_reminder(
+                    "You have made the same tool call three times in a row. Stop repeating it: change approach or answer with what you know.",
+                );
+            }
+            let item = self.ctx.push_tool_results(results);
+            self.emit(Event::ItemCommitted(item));
+            if interrupted {
+                reason = StopReason::Interrupted;
+                break;
+            }
+            if self.shutdown {
+                return;
+            }
+        }
+
+        stats.wall_ms = started.elapsed().as_millis() as u64;
+        self.stats.absorb(&stats);
+        self.busy = false;
+        let meter = self.ctx.meter();
+        self.emit(Event::Context(meter));
+        self.emit(Event::TurnFinished { reason, stats });
+    }
+
+    fn request_id(&mut self) -> RequestId {
+        let id = RequestId(self.next_request);
+        self.next_request += 1;
+        id
+    }
+
+    async fn wait_decision(
+        &mut self,
+        id: RequestId,
+        cancel: &CancellationToken,
+    ) -> Option<Decision> {
+        loop {
+            tokio::select! {
+                op = self.ops.recv() => match op {
+                    Some(Op::Approval { request, decision }) if request == id => return Some(decision),
+                    Some(Op::Interrupt) => { cancel.cancel(); return None; }
+                    Some(Op::Shutdown) | None => { cancel.cancel(); self.shutdown = true; return None; }
+                    Some(other) => self.defer(other),
+                },
+                Some(tx) = self.attach_rx.recv() => self.handle_attach(tx),
+            }
+        }
+    }
+
+    async fn wait_answer(&mut self, id: RequestId, cancel: &CancellationToken) -> Option<String> {
+        loop {
+            tokio::select! {
+                op = self.ops.recv() => match op {
+                    Some(Op::AskAnswer { request, answer }) if request == id => return Some(answer),
+                    Some(Op::Interrupt) => { cancel.cancel(); return None; }
+                    Some(Op::Shutdown) | None => { cancel.cancel(); self.shutdown = true; return None; }
+                    Some(other) => self.defer(other),
+                },
+                Some(tx) = self.attach_rx.recv() => self.handle_attach(tx),
+            }
+        }
+    }
+
+    async fn run_tool_call(
+        &mut self,
+        mut call: ToolCall,
+        cancel: &CancellationToken,
+        stats: &mut TurnStats,
+    ) -> ContentBlock {
+        if let Value::String(raw) = &call.input
+            && let Some(fixed) = tools::repair_json(raw)
+        {
+            call.input = fixed;
+        }
+        let Some(tool) = self.tools.iter().find(|t| t.name() == call.name).cloned() else {
+            let names: Vec<&str> = self.tools.iter().map(|t| t.name()).collect();
+            return error_result(
+                &call.id,
+                &format!(
+                    "Unknown tool `{}`. Available tools: {}.",
+                    call.name,
+                    names.join(", ")
+                ),
+            );
+        };
+        if !call.input.is_object() {
+            return error_result(&call.id, "Tool arguments must be a JSON object.");
+        }
+        let title = tool.title(&call.input);
+        self.emit(Event::ToolStarted {
+            call: call.id.clone(),
+            name: call.name.clone(),
+            title: title.clone(),
+        });
+        let started = Instant::now();
+
+        let finish = |this: &mut Self,
+                      ok: bool,
+                      text: String,
+                      detail: Option<String>,
+                      tokens: u32,
+                      spilled: Option<String>| {
+            this.emit(Event::ToolFinished {
+                call: call.id.clone(),
+                summary: ToolSummary {
+                    ok,
+                    title: title.clone(),
+                    detail,
+                    tokens,
+                    elapsed_ms: started.elapsed().as_millis() as u64,
+                    spilled,
+                },
+            });
+            text
+        };
+
+        // Tools that need the user.
+        match call.name.as_str() {
+            "ask" => {
+                let question = call
+                    .input
+                    .get("question")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let options: Vec<String> = call
+                    .input
+                    .get("options")
+                    .and_then(Value::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|v| v.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if self.cfg.headless {
+                    finish(self, false, String::new(), Some("no user".into()), 0, None);
+                    return error_result(
+                        &call.id,
+                        "No user is available in this session; decide yourself and continue.",
+                    );
+                }
+                let id = self.request_id();
+                let req = AskRequest {
+                    id,
+                    question,
+                    options,
+                };
+                self.pending.push(Pending::Ask(req.clone()));
+                self.emit(Event::AskRequested(req));
+                let answer = self.wait_answer(id, cancel).await;
+                self.pending
+                    .retain(|p| !matches!(p, Pending::Ask(a) if a.id == id));
+                return match answer {
+                    Some(a) => {
+                        finish(self, true, String::new(), Some("answered".into()), 0, None);
+                        ok_result(&call.id, &format!("The user answered: {a}"))
+                    }
+                    None => {
+                        finish(
+                            self,
+                            false,
+                            String::new(),
+                            Some("interrupted".into()),
+                            0,
+                            None,
+                        );
+                        error_result(&call.id, "The user interrupted instead of answering.")
+                    }
+                };
+            }
+            "exit_plan" => {
+                if self.perms.mode != PermissionMode::Plan {
+                    finish(self, false, String::new(), None, 0, None);
+                    return error_result(
+                        &call.id,
+                        "Not in plan mode; just continue with the task.",
+                    );
+                }
+                let plan = call
+                    .input
+                    .get("plan")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                if self.cfg.headless {
+                    finish(self, false, String::new(), None, 0, None);
+                    return error_result(&call.id, "No user is available to approve the plan.");
+                }
+                let id = self.request_id();
+                let req = ApprovalRequest {
+                    id,
+                    call: call.clone(),
+                    kind: low_types::ToolKind::Meta,
+                    title: "Plan ready: approve it?".into(),
+                    preview: Some(plan),
+                    preview_kind: PreviewKind::Text,
+                    risk: Vec::new(),
+                    suggested_rule: None,
+                };
+                self.pending.push(Pending::Approval(req.clone()));
+                self.emit(Event::ApprovalRequested(req));
+                let d = self.wait_decision(id, cancel).await;
+                self.pending
+                    .retain(|p| !matches!(p, Pending::Approval(a) if a.id == id));
+                return match d {
+                    Some(Decision::AllowSession) | Some(Decision::AllowProject) => {
+                        self.apply_mode(PermissionMode::AcceptEdits);
+                        finish(self, true, String::new(), Some("approved".into()), 0, None);
+                        ok_result(
+                            &call.id,
+                            "The user approved the plan. Edits are now allowed; carry it out.",
+                        )
+                    }
+                    Some(Decision::AllowOnce) => {
+                        self.apply_mode(PermissionMode::Ask);
+                        finish(self, true, String::new(), Some("approved".into()), 0, None);
+                        ok_result(
+                            &call.id,
+                            "The user approved the plan. Carry it out; edits will be confirmed one by one.",
+                        )
+                    }
+                    Some(Decision::Deny { feedback }) => {
+                        finish(
+                            self,
+                            false,
+                            String::new(),
+                            Some("keep planning".into()),
+                            0,
+                            None,
+                        );
+                        error_result(
+                            &call.id,
+                            &format!(
+                                "The user wants you to keep planning.{}",
+                                feedback
+                                    .map(|f| format!(" Feedback: {f}"))
+                                    .unwrap_or_default()
+                            ),
+                        )
+                    }
+                    None => {
+                        finish(
+                            self,
+                            false,
+                            String::new(),
+                            Some("interrupted".into()),
+                            0,
+                            None,
+                        );
+                        error_result(&call.id, "Interrupted.")
+                    }
+                };
+            }
+            _ => {}
+        }
+
+        let cx = ToolCx {
+            cwd: self.cfg.cwd.clone(),
+            roots: self.perms.roots().to_vec(),
+            spill_dir: self.session_dir.join("spill"),
+            snapshot_dir: self.session_dir.join("snapshots"),
+            state: self.tool_state.clone(),
+            cancel: cancel.child_token(),
+            read_lines: self.ctx.policy.read_lines(),
+            list_limit: self.ctx.policy.list_limit(),
+            call_id: call.id.clone(),
+            live: None,
+        };
+
+        match self.perms.check(tool.as_ref(), &call.input) {
+            Verdict::Allow => {}
+            Verdict::Deny { reason } => {
+                finish(self, false, String::new(), Some("denied".into()), 0, None);
+                return error_result(&call.id, &format!("Permission denied: {reason}"));
+            }
+            Verdict::Ask { risk, suggested } => {
+                if self.cfg.headless {
+                    self.denials += 1;
+                    let hint = suggested
+                        .map(|r| format!(" or --allow '{r}'"))
+                        .unwrap_or_default();
+                    finish(
+                        self,
+                        false,
+                        String::new(),
+                        Some("needs permission".into()),
+                        0,
+                        None,
+                    );
+                    return error_result(
+                        &call.id,
+                        &format!(
+                            "Permission needed for `{title}`; this headless run can't ask (rerun with --mode accept-edits{hint})."
+                        ),
+                    );
+                }
+                let id = self.request_id();
+                let (preview_kind, preview) = match tool.preview(&call.input, &cx) {
+                    Some((k, p)) => (k, Some(p)),
+                    None => (PreviewKind::Text, None),
+                };
+                let req = ApprovalRequest {
+                    id,
+                    call: call.clone(),
+                    kind: tool.kind(),
+                    title: title.clone(),
+                    preview,
+                    preview_kind,
+                    risk,
+                    suggested_rule: suggested.clone(),
+                };
+                self.pending.push(Pending::Approval(req.clone()));
+                self.emit(Event::ApprovalRequested(req));
+                let d = self.wait_decision(id, cancel).await;
+                self.pending
+                    .retain(|p| !matches!(p, Pending::Approval(a) if a.id == id));
+                match d {
+                    Some(Decision::AllowOnce) => {}
+                    Some(Decision::AllowSession) | Some(Decision::AllowProject) => {
+                        let rule = suggested.and_then(|s| Rule::parse(&s)).unwrap_or(Rule {
+                            tool: call.name.clone(),
+                            pattern: None,
+                        });
+                        self.perms.grant_session(rule);
+                    }
+                    Some(Decision::Deny { feedback }) => {
+                        finish(self, false, String::new(), Some("denied".into()), 0, None);
+                        let fb = feedback
+                            .map(|f| format!(" The user said: {f}"))
+                            .unwrap_or_default();
+                        return error_result(&call.id, &format!("The user denied `{title}`.{fb}"));
+                    }
+                    None => {
+                        finish(
+                            self,
+                            false,
+                            String::new(),
+                            Some("interrupted".into()),
+                            0,
+                            None,
+                        );
+                        return error_result(&call.id, "Interrupted by the user.");
+                    }
+                }
+            }
+        }
+
+        // Run, forwarding live output and watching for interrupts.
+        let (live_tx, mut live_rx) = mpsc::unbounded_channel::<String>();
+        let cx = ToolCx {
+            live: Some(live_tx),
+            ..cx
+        };
+        let input = call.input.clone();
+        let fut = tool.run(input, &cx);
+        tokio::pin!(fut);
+        let result = loop {
+            tokio::select! {
+                r = &mut fut => break r,
+                Some(chunk) = live_rx.recv() => {
+                    self.emit(Event::ToolOutput { call: call.id.clone(), chunk });
+                }
+                op = self.ops.recv() => match op {
+                    Some(Op::Interrupt) => cx.cancel.cancel(),
+                    Some(Op::Shutdown) | None => { cx.cancel.cancel(); cancel.cancel(); self.shutdown = true; }
+                    Some(other) => self.defer(other),
+                },
+                Some(tx) = self.attach_rx.recv() => self.handle_attach(tx),
+            }
+        };
+        if cx.cancel.is_cancelled() {
+            cancel.cancel();
+        }
+        stats.tool_ms += started.elapsed().as_millis() as u64;
+        match result {
+            Ok(out) => {
+                if let Some(t) = &out.todos {
+                    self.todos = t.clone();
+                    self.emit(Event::Todos { todos: t.clone() });
+                }
+                let admitted = self.ctx.admit(&call.name, &call.id, &out);
+                let spilled = admitted.spilled.as_ref().map(|p| p.display().to_string());
+                finish(
+                    self,
+                    !out.is_error,
+                    String::new(),
+                    out.detail.clone(),
+                    admitted.tokens,
+                    spilled,
+                );
+                admitted.block
+            }
+            Err(ToolError::Cancelled) => {
+                finish(
+                    self,
+                    false,
+                    String::new(),
+                    Some("interrupted".into()),
+                    0,
+                    None,
+                );
+                error_result(&call.id, "Interrupted by the user.")
+            }
+            Err(e) => {
+                finish(self, false, String::new(), Some("error".into()), 0, None);
+                error_result(&call.id, &e.to_string())
+            }
+        }
+    }
+}
+
+fn ok_result(id: &str, text: &str) -> ContentBlock {
+    ContentBlock::ToolResult {
+        tool_use_id: id.to_string(),
+        content: vec![ResultPart::text(text)],
+        is_error: false,
+    }
+}
+
+fn error_result(id: &str, text: &str) -> ContentBlock {
+    ContentBlock::ToolResult {
+        tool_use_id: id.to_string(),
+        content: vec![ResultPart::text(text)],
+        is_error: true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use low_providers::mock::{MockProvider, MockReply};
+
+    fn config(
+        provider: Arc<dyn Provider>,
+        cwd: PathBuf,
+        headless: bool,
+        mode: PermissionMode,
+    ) -> EngineConfig {
+        let home = cwd.join(".lowhome");
+        EngineConfig {
+            provider,
+            model: "mock-model".into(),
+            model_ref: ModelRef::new("mock", "mock-model"),
+            kind: ProviderKind::Mock,
+            window: 32_768,
+            max_output: 1024,
+            thinking: None,
+            sampling: SamplingProfiles::default(),
+            reasoning: None,
+            mode,
+            auto_allowed: false,
+            cwd,
+            config: Config::default(),
+            paths: Paths::from_env(
+                |k| {
+                    if k == "LOW_HOME" {
+                        Some(home.clone())
+                    } else {
+                        None
+                    }
+                },
+                None,
+            ),
+            headless,
+            max_steps: 10,
+            read_tps: Some(1000.0),
+            strict_history: false,
+            system_extra: None,
+            server: None,
+        }
+    }
+
+    async fn run_until_finished(
+        rx: &mut mpsc::UnboundedReceiver<Event>,
+        handle: &EngineHandle,
+        mut approve: impl FnMut(&ApprovalRequest) -> Option<Decision>,
+    ) -> Vec<Event> {
+        let mut seen = Vec::new();
+        while let Some(e) = rx.recv().await {
+            if let Event::ApprovalRequested(r) = &e
+                && let Some(d) = approve(r)
+            {
+                handle.send(Op::Approval {
+                    request: r.id,
+                    decision: d,
+                });
+            }
+            let done = matches!(e, Event::TurnFinished { .. });
+            seen.push(e);
+            if done {
+                break;
+            }
+        }
+        seen
+    }
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "low-engine-{name}-{}-{}",
+            std::process::id(),
+            fastrand::u32(..)
+        ));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[tokio::test]
+    async fn tool_loop_reads_a_file_and_answers() {
+        let dir = tmp("loop");
+        std::fs::write(dir.join("notes.txt"), "the secret is 42\n").unwrap();
+        let mock = Arc::new(MockProvider::new([
+            MockReply::tool("c1", "read", json!({"path": "notes.txt"})),
+            MockReply::text("The secret is 42."),
+        ]));
+        let handle = spawn(config(mock.clone(), dir.clone(), true, PermissionMode::Ask));
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage {
+            text: "what is the secret?".into(),
+        });
+        let events = run_until_finished(&mut rx, &handle, |_| None).await;
+        assert!(events.iter().any(|e| matches!(e, Event::ToolFinished { summary, .. } if summary.ok && summary.title == "read notes.txt")));
+        assert!(matches!(
+            events.last(),
+            Some(Event::TurnFinished {
+                reason: StopReason::EndTurn,
+                ..
+            })
+        ));
+        // The second request carried the tool result and kept the first request as a prefix.
+        let reqs = mock.requests.lock().unwrap();
+        assert_eq!(reqs.len(), 2);
+        let first = serde_json::to_string(&*reqs[0].messages).unwrap();
+        let second = serde_json::to_string(&*reqs[1].messages).unwrap();
+        assert!(second.starts_with(first.trim_end_matches(']')));
+        assert!(second.contains("the secret is 42"));
+    }
+
+    #[tokio::test]
+    async fn headless_denies_edits_in_ask_mode_and_approvals_work_interactively() {
+        let dir = tmp("perm");
+        std::fs::write(dir.join("a.txt"), "old\n").unwrap();
+        let replies = || {
+            [
+                MockReply::tool("r1", "read", json!({"path": "a.txt"})),
+                MockReply::tool(
+                    "e1",
+                    "edit",
+                    json!({"path": "a.txt", "old": "old", "new": "new"}),
+                ),
+                MockReply::text("done"),
+            ]
+        };
+        let mock = Arc::new(MockProvider::new(replies()));
+        let handle = spawn(config(mock.clone(), dir.clone(), true, PermissionMode::Ask));
+        let (_s, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage {
+            text: "change it".into(),
+        });
+        let events = run_until_finished(&mut rx, &handle, |_| None).await;
+        assert!(events.iter().any(|e| matches!(e, Event::ToolFinished { summary, .. } if !summary.ok && summary.detail.as_deref() == Some("needs permission"))));
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "old\n");
+
+        let mock = Arc::new(MockProvider::new(replies()));
+        let handle = spawn(config(mock, dir.clone(), false, PermissionMode::Ask));
+        let (_s, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage {
+            text: "change it".into(),
+        });
+        let events = run_until_finished(&mut rx, &handle, |_| Some(Decision::AllowOnce)).await;
+        assert!(events.iter().any(|e| matches!(e, Event::ApprovalRequested(r) if r.preview.as_deref().is_some_and(|p| p.contains("+new")))));
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "new\n");
+    }
+
+    #[tokio::test]
+    async fn unknown_tools_and_bad_arguments_become_error_results() {
+        let dir = tmp("bad");
+        let mock = Arc::new(MockProvider::new([
+            MockReply::tool("x1", "frobnicate", json!({})),
+            MockReply::tool("x2", "read", json!({"nope": 1})),
+            MockReply::text("ok"),
+        ]));
+        let handle = spawn(config(mock.clone(), dir, true, PermissionMode::Ask));
+        let (_s, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage { text: "go".into() });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        let reqs = mock.requests.lock().unwrap();
+        let last = serde_json::to_string(&*reqs[2].messages).unwrap();
+        assert!(last.contains("Unknown tool `frobnicate`"));
+        assert!(last.contains("invalid arguments"));
+    }
+
+    #[tokio::test]
+    async fn context_report_and_compaction() {
+        let dir = tmp("compact");
+        let mock = Arc::new(MockProvider::new([
+            MockReply::text("first answer"),
+            MockReply::text(
+                "## Goal\nTest compaction thoroughly with enough words in this summary.",
+            ),
+        ]));
+        let handle = spawn(config(mock.clone(), dir, true, PermissionMode::Ask));
+        let (_s, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage {
+            text: "hello".into(),
+        });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        handle.send(Op::Command {
+            command: Command::Compact,
+        });
+        handle.send(Op::Command {
+            command: Command::ContextReport,
+        });
+        let mut saw_epoch = false;
+        while let Some(e) = rx.recv().await {
+            match e {
+                Event::EpochStarted {
+                    reason: EpochReason::Compaction,
+                    ..
+                } => saw_epoch = true,
+                Event::Report { body, .. } => {
+                    assert!(body.contains("tokens used"));
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert!(saw_epoch);
+    }
+}

@@ -17,7 +17,7 @@ pub use fetch::Fetch;
 pub use fs::{Glob, Read, Write};
 pub use grep::Grep;
 pub use meta::{Ask, ExitPlan};
-pub use todo::TodoTool;
+pub use todo::{TodoTool, render as todo_render};
 
 use async_trait::async_trait;
 use low_types::{PreviewKind, Todo, ToolKind, ToolSpec};

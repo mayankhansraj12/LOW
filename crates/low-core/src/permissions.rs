@@ -584,7 +584,7 @@ pub fn classify(cmd: &str, workspace: &Path) -> Classification {
             "mkfs" | "dd" | "shutdown" | "reboot" | "halt" | "diskutil" | "fdisk" | "parted" => {
                 risks.push(format!("`{prog}` can damage the system"))
             }
-            "chmod" | "chown" if words.iter().any(|w| *w == "-R") => {
+            "chmod" | "chown" if words.contains(&"-R") => {
                 risks.push(format!("recursive {prog}"))
             }
             "git" if words.get(1) == Some(&"push") && words.iter().any(|w| *w == "--force" || *w == "-f") => {
