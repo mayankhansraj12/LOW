@@ -5,6 +5,7 @@
 
 pub mod fonts;
 pub mod header;
+pub mod icons;
 pub mod onboarding;
 pub mod sidebar;
 pub mod theme;
