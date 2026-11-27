@@ -9,4 +9,5 @@ pub mod memory;
 pub mod permissions;
 pub mod prompt;
 pub mod secrets;
+pub mod session;
 pub mod tools;

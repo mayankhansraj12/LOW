@@ -1,0 +1,380 @@
+//! Sessions on disk: one append-only JSONL file per session, flushed per record.
+//!
+//! `<state>/sessions/<project-key>/<id>.jsonl` holds the log; `<id>/` beside it holds spill
+//! files and file snapshots (for rewind). Nothing is ever rewritten: a rewind is a record.
+
+use low_types::{
+    EpochReason, ItemId, Origin, SessionId, SessionInfo, SessionStats, Todo, TranscriptItem,
+    TurnStats,
+};
+use serde::{Deserialize, Serialize};
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum Record {
+    Session {
+        v: u32,
+        id: SessionId,
+        cwd: String,
+        created: String,
+        model: String,
+        low: String,
+    },
+    Resume {
+        at: String,
+        model: String,
+    },
+    Item {
+        item: TranscriptItem,
+    },
+    Epoch {
+        id: u32,
+        reason: EpochReason,
+        first: ItemId,
+    },
+    Turn {
+        stats: TurnStats,
+    },
+    Todos {
+        todos: Vec<Todo>,
+    },
+    Pins {
+        pins: Vec<String>,
+    },
+    Change {
+        path: PathBuf,
+        pre: Option<String>,
+        call_id: String,
+    },
+    Checkpoint {
+        item: ItemId,
+        changes: usize,
+    },
+    Rewind {
+        to: ItemId,
+        files: bool,
+    },
+    Title {
+        title: String,
+    },
+}
+
+pub struct SessionLog {
+    file: std::fs::File,
+    pub path: PathBuf,
+}
+
+impl SessionLog {
+    pub fn open(path: &Path) -> std::io::Result<Self> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        }
+        Ok(Self {
+            file,
+            path: path.to_path_buf(),
+        })
+    }
+
+    pub fn write(&mut self, r: &Record) {
+        if let Ok(mut line) = serde_json::to_string(r) {
+            line.push('\n');
+            if let Err(e) = self
+                .file
+                .write_all(line.as_bytes())
+                .and_then(|_| self.file.flush())
+            {
+                tracing::warn!("cannot write session log: {e}");
+            }
+        }
+    }
+}
+
+/// A session rebuilt from its log.
+#[derive(Clone, Debug, Default)]
+pub struct LoadedSession {
+    pub info: Option<SessionInfo>,
+    pub model: String,
+    pub items: Vec<TranscriptItem>,
+    /// Index of the current epoch's first item.
+    pub epoch_first: usize,
+    pub epoch_id: u32,
+    pub todos: Vec<Todo>,
+    pub pins: Vec<String>,
+    pub changes: Vec<(PathBuf, Option<String>, String)>,
+    pub checkpoints: Vec<(ItemId, usize)>,
+    pub stats: SessionStats,
+    pub path: PathBuf,
+}
+
+impl LoadedSession {
+    pub fn title(&self) -> String {
+        self.info
+            .as_ref()
+            .and_then(|i| i.title.clone())
+            .or_else(|| {
+                self.items
+                    .iter()
+                    .find(|i| i.origin == Origin::User)
+                    .map(|i| {
+                        i.message
+                            .content
+                            .iter()
+                            .find_map(|b| match b {
+                                low_types::ContentBlock::Text { text } => Some(
+                                    text.lines().next().unwrap_or("").chars().take(60).collect(),
+                                ),
+                                _ => None,
+                            })
+                            .unwrap_or_default()
+                    })
+            })
+            .unwrap_or_else(|| "(untitled)".into())
+    }
+}
+
+/// Read a log, tolerating a truncated last line (crash mid-write).
+pub fn load(path: &Path) -> std::io::Result<LoadedSession> {
+    let f = std::fs::File::open(path)?;
+    let mut s = LoadedSession {
+        path: path.to_path_buf(),
+        ..Default::default()
+    };
+    for line in std::io::BufReader::new(f).lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Ok(rec) = serde_json::from_str::<Record>(&line) else {
+            continue;
+        };
+        match rec {
+            Record::Session {
+                id,
+                cwd,
+                created,
+                model,
+                ..
+            } => {
+                s.info = Some(SessionInfo {
+                    id,
+                    cwd,
+                    title: None,
+                    created,
+                });
+                s.model = model;
+            }
+            Record::Resume { model, .. } => s.model = model,
+            Record::Item { item } => s.items.push(item),
+            Record::Epoch { id, first, .. } => {
+                s.epoch_id = id;
+                s.epoch_first = s
+                    .items
+                    .iter()
+                    .position(|i| i.id == first)
+                    .unwrap_or(s.items.len());
+            }
+            Record::Turn { stats } => s.stats.absorb(&stats),
+            Record::Todos { todos } => s.todos = todos,
+            Record::Pins { pins } => s.pins = pins,
+            Record::Change { path, pre, call_id } => s.changes.push((path, pre, call_id)),
+            Record::Checkpoint { item, changes } => s.checkpoints.push((item, changes)),
+            Record::Rewind { to, files } => {
+                if let Some(pos) = s.items.iter().position(|i| i.id == to) {
+                    s.items.truncate(pos);
+                    s.epoch_first = s.epoch_first.min(s.items.len());
+                }
+                if let Some(cp) = s.checkpoints.iter().position(|c| c.0 == to) {
+                    if files {
+                        s.changes.truncate(s.checkpoints[cp].1);
+                    }
+                    s.checkpoints.truncate(cp);
+                }
+            }
+            Record::Title { title } => {
+                if let Some(i) = s.info.as_mut() {
+                    i.title = Some(title);
+                }
+            }
+        }
+    }
+    Ok(s)
+}
+
+#[derive(Clone, Debug)]
+pub struct SessionSummary {
+    pub id: String,
+    pub path: PathBuf,
+    pub modified: std::time::SystemTime,
+    pub title: String,
+    pub turns: u32,
+}
+
+/// Sessions for a project directory, newest first.
+pub fn list(project_dir: &Path) -> Vec<SessionSummary> {
+    let Ok(rd) = std::fs::read_dir(project_dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<SessionSummary> = rd
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "jsonl"))
+        .filter_map(|e| {
+            let path = e.path();
+            let modified = e.metadata().ok()?.modified().ok()?;
+            let loaded = load(&path).ok()?;
+            Some(SessionSummary {
+                id: path.file_stem()?.to_string_lossy().into_owned(),
+                title: loaded.title(),
+                turns: loaded
+                    .items
+                    .iter()
+                    .filter(|i| i.origin == Origin::User)
+                    .count() as u32,
+                path,
+                modified,
+            })
+        })
+        .collect();
+    out.sort_by_key(|s| std::cmp::Reverse(s.modified));
+    out
+}
+
+/// Markdown transcript for sharing.
+pub fn export_markdown(s: &LoadedSession) -> String {
+    let mut md = format!("# {}\n\n", s.title());
+    if let Some(i) = &s.info {
+        md.push_str(&format!(
+            "_Session {} · {} · {} · model {}_\n\n",
+            i.id, i.created, i.cwd, s.model
+        ));
+    }
+    for it in &s.items {
+        match it.origin {
+            Origin::User | Origin::Mention => {
+                let text = it.message.content.iter().find_map(|b| match b {
+                    low_types::ContentBlock::Text { text } => Some(text.clone()),
+                    _ => None,
+                });
+                if let Some(t) = text {
+                    md.push_str(&format!("## You\n\n{}\n\n", t.trim()));
+                }
+            }
+            Origin::Assistant => {
+                let t = it.message.text();
+                let tools: Vec<String> = it
+                    .message
+                    .tool_uses()
+                    .map(|(_, n, input)| format!("`{n}` {}", input))
+                    .collect();
+                if !t.trim().is_empty() {
+                    md.push_str(&format!("## LOW\n\n{}\n\n", t.trim()));
+                }
+                for tool in tools {
+                    md.push_str(&format!("> tool: {tool}\n\n"));
+                }
+            }
+            Origin::Summary => md.push_str("---\n_Earlier conversation compacted._\n\n"),
+            _ => {}
+        }
+    }
+    md
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use low_types::{Message, TokenCount};
+
+    fn item(id: u64, origin: Origin, text: &str) -> TranscriptItem {
+        let m = if origin == Origin::Assistant {
+            Message::assistant_text(text)
+        } else {
+            Message::user_text(text)
+        };
+        TranscriptItem {
+            id: ItemId(id),
+            epoch: 0,
+            turn: id as u32,
+            origin,
+            message: m,
+            tokens: TokenCount::default(),
+        }
+    }
+
+    #[test]
+    fn round_trip_rewind_and_truncated_tail() {
+        let dir = std::env::temp_dir().join(format!("low-sess-{}", std::process::id()));
+        let path = dir.join("s1.jsonl");
+        let _ = std::fs::remove_file(&path);
+        let mut log = SessionLog::open(&path).unwrap();
+        log.write(&Record::Session {
+            v: 1,
+            id: SessionId("s1".into()),
+            cwd: "/p".into(),
+            created: "now".into(),
+            model: "local/m".into(),
+            low: "0.1.0".into(),
+        });
+        log.write(&Record::Item {
+            item: item(1, Origin::User, "first question"),
+        });
+        log.write(&Record::Checkpoint {
+            item: ItemId(1),
+            changes: 0,
+        });
+        log.write(&Record::Item {
+            item: item(2, Origin::Assistant, "answer one"),
+        });
+        log.write(&Record::Item {
+            item: item(3, Origin::User, "second question"),
+        });
+        log.write(&Record::Checkpoint {
+            item: ItemId(3),
+            changes: 0,
+        });
+        log.write(&Record::Change {
+            path: "/p/a.rs".into(),
+            pre: Some("abc".into()),
+            call_id: "c1".into(),
+        });
+        log.write(&Record::Item {
+            item: item(4, Origin::Assistant, "answer two"),
+        });
+        log.write(&Record::Rewind {
+            to: ItemId(3),
+            files: true,
+        });
+        log.write(&Record::Pins {
+            pins: vec!["keep it short".into()],
+        });
+        drop(log);
+        // Simulate a crash in the middle of a write.
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        f.write_all(b"{\"t\":\"item\",\"item\":{\"id\":5,").unwrap();
+
+        let s = load(&path).unwrap();
+        assert_eq!(s.items.len(), 2);
+        assert_eq!(s.title(), "first question");
+        assert!(s.changes.is_empty());
+        assert_eq!(s.checkpoints.len(), 1);
+        assert_eq!(s.pins, vec!["keep it short".to_string()]);
+        let md = export_markdown(&s);
+        assert!(md.contains("## You\n\nfirst question"));
+        assert!(md.contains("## LOW\n\nanswer one"));
+        let listed = list(&dir);
+        assert!(listed.iter().any(|x| x.id == "s1" && x.turns == 1));
+    }
+}
