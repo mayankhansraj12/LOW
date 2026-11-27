@@ -241,11 +241,14 @@ struct ContextPrompt: View {
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: Tokens.Space.sp8) {
                     Spacer(minLength: 0)
+                    // Clearing takes the conversation out of the model's context: as for
+                    // anything that destroys, Cancel is the default (5.11).
                     LowButton("Cancel", size: .small) { model.cancelContextPrompt() }
+                        .keyboardShortcut(command == .clear ? .defaultAction : nil)
                     LowButton(command.action, variant: .primary, size: .small) {
                         Task { await model.confirmContextPrompt() }
                     }
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(command == .compact ? .defaultAction : nil)
                 }
             }
         }
