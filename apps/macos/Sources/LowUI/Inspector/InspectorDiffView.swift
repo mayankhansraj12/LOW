@@ -104,6 +104,8 @@ struct InspectorDiffView: View, Equatable {
                 let to = min(max(at + (next ? 1 : -1), 0), hunks.count - 1)
                 current = to
                 proxy.scrollTo(hunks[to], anchor: .top)
+                // The hunk with keyboard focus is the one "Comment to the agent" names.
+                onHunk(rows.rows.first { $0.id == hunks[to] }?.text)
                 return .handled
             }
         }

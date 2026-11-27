@@ -280,8 +280,9 @@ public enum DiffLoad: Equatable, Sendable {
         saveMarks()
     }
 
-    /// The reference "Comment to the agent" puts into the composer: `@src/lexer.rs:40-47`
-    /// for the lines of a hunk in the file as it is now, just `@src/lexer.rs` without one.
+    /// The reference "Comment to the agent" puts into the composer: the lines of a hunk in
+    /// the file as it is now, `@src/lexer.rs:40-49` for `@@ -40,8 +40,10 @@`, or just
+    /// `@src/lexer.rs` without one.
     public static func reference(path: String, hunk: String? = nil) -> String {
         guard let hunk, let range = newRange(hunk) else { return "@\(path)" }
         return range.count > 1
