@@ -20,7 +20,8 @@ const FLAGS_WANTED: &[&str] = &[
 ];
 
 fn line(label: &str, value: impl AsRef<str>) {
-    println!("  {label:<14}{}", value.as_ref());
+    // Long labels (model ids) still get a gap before the value.
+    println!("  {label:<13} {}", value.as_ref());
 }
 
 fn exists(p: &Path) -> &'static str {
