@@ -276,6 +276,24 @@ impl Host {
             .unwrap_or_default()
     }
 
+    /// The user has seen the session: [`SessionStatus::Finished`] goes back to `Idle`, sent
+    /// as [`AppEvent::Status`]. Other statuses, and sessions that are not open, stay.
+    pub fn mark_seen(&self, id: &SessionId) {
+        let cleared = match self.inner.slots.lock().unwrap().get_mut(id) {
+            Some(slot) if slot.status == SessionStatus::Finished => {
+                slot.status = SessionStatus::Idle;
+                true
+            }
+            _ => false,
+        };
+        if cleared {
+            self.emit(AppEvent::Status {
+                id: id.clone(),
+                status: SessionStatus::Idle,
+            });
+        }
+    }
+
     pub fn engine(&self, id: &SessionId) -> Option<EngineHandle> {
         self.inner
             .slots
@@ -636,6 +654,65 @@ mod tests {
         let (snap, _rx) = again.engine.attach().await.unwrap();
         assert_eq!(snap.session.id, sa.id);
         assert!(!snap.items.is_empty(), "history restored");
+        host.shutdown().await;
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[tokio::test]
+    async fn seeing_a_session_clears_finished_only() {
+        let (home, host, mut rx) = host("seen");
+        let dir = home.join("proj");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = host.add_project(&dir).unwrap();
+        let s = host
+            .open(OpenSession::New {
+                project: p.id.clone(),
+                model: None,
+            })
+            .await
+            .unwrap();
+        s.engine.send(Op::UserMessage { text: "hi".into() });
+        wait_for(&mut rx, |e| {
+            matches!(
+                e,
+                AppEvent::Status {
+                    status: SessionStatus::Finished,
+                    ..
+                }
+            )
+        })
+        .await;
+        wait_for(&mut rx, |e| matches!(e, AppEvent::SessionsChanged { .. })).await;
+
+        host.mark_seen(&s.id);
+        assert_eq!(host.status(&s.id), SessionStatus::Idle);
+        assert_eq!(
+            rx.try_recv().ok(),
+            Some(AppEvent::Status {
+                id: s.id.clone(),
+                status: SessionStatus::Idle
+            })
+        );
+        host.mark_seen(&s.id);
+        assert!(rx.try_recv().is_err(), "nothing to clear");
+
+        // The mock has no second reply, so this turn fails; seeing it keeps the failure.
+        s.engine.send(Op::UserMessage {
+            text: "again".into(),
+        });
+        wait_for(&mut rx, |e| {
+            matches!(
+                e,
+                AppEvent::Status {
+                    status: SessionStatus::Failed,
+                    ..
+                }
+            )
+        })
+        .await;
+        host.mark_seen(&s.id);
+        assert_eq!(host.status(&s.id), SessionStatus::Failed);
+        host.mark_seen(&SessionId("not-open".into()));
         host.shutdown().await;
         let _ = std::fs::remove_dir_all(&home);
     }
