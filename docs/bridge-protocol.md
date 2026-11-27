@@ -558,7 +558,10 @@ What `text` holds:
 A cell whose `text_len` is larger than the length of its `text` was cut.
 
 The cells of an attach (a resumed session, or one attached again) are rebuilt from its
-transcript and look as they did live: a tool cell has the title and the summary it had.
+transcript and look as they did live: a tool cell has the title and the summary it had. In a
+session attached while an answer's calls run, the call that runs (or waits for its approval)
+is a tool cell with `streaming`, and the answer's later calls get their cells when they
+start.
 
 ### 9.3 Patches
 

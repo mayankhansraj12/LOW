@@ -1782,6 +1782,12 @@ impl Engine {
             name: call.name.clone(),
             title: title.clone(),
         });
+        // A frontend attaching now sees which call runs (those after it have not started).
+        self.live = Some(LiveTurn {
+            turn: self.ctx.turn,
+            tool: Some(call.id.clone()),
+            ..Default::default()
+        });
         let started = Instant::now();
 
         let finish = |this: &mut Self,
@@ -1798,6 +1804,7 @@ impl Engine {
                 elapsed_ms: started.elapsed().as_millis() as u64,
                 spilled,
             };
+            this.live = None;
             this.emit(Event::ToolFinished {
                 call: call.id.clone(),
                 summary: summary.clone(),
@@ -2946,6 +2953,55 @@ mod tests {
             assert!(summary.ok && summary.title == was.0 && summary.detail.is_none());
         }
         assert_eq!(rows.len(), live.len());
+    }
+
+    #[tokio::test]
+    async fn attaching_while_a_call_waits_shows_the_calls_as_they_run_live() {
+        let dir = tmp("midstep");
+        let mock = Arc::new(MockProvider::new([
+            calls(&[
+                ("b1", "bash", json!({"command": "touch one.txt"})),
+                ("b2", "bash", json!({"command": "touch two.txt"})),
+            ]),
+            MockReply::text("Both made."),
+        ]));
+        let handle = spawn(config(mock, dir.clone(), false, PermissionMode::Ask));
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage {
+            text: "make two files".into(),
+        });
+        let mut events = until(&mut rx, |e| matches!(e, Event::ApprovalRequested(_))).await;
+        // Attached while the first call waits: it streams, waiting; the second has no cell.
+        let (during, mut rx2) = handle.attach().await.unwrap();
+        let mut attached = low_view::AppState::new(&during, false);
+        let shown_live = view_of(&snap, &events);
+        assert_eq!(tool_rows(&attached), tool_rows(&shown_live));
+        assert_eq!(
+            tool_rows(&attached),
+            [("bash touch one.txt".to_string(), None, true)]
+        );
+        assert_eq!(attached.phase, low_view::state::Phase::Waiting);
+        assert_eq!(attached.pending.len(), 1);
+        // From there on both views follow the same events to the same cells.
+        let Some(Event::ApprovalRequested(first)) = events.last().cloned() else {
+            unreachable!()
+        };
+        handle.send(Op::Approval {
+            request: first.id,
+            decision: Decision::AllowOnce,
+        });
+        events.extend(run_until_finished(&mut rx, &handle, |_| Some(Decision::AllowOnce)).await);
+        while let Some(e) = rx2.recv().await {
+            let done = matches!(e, Event::TurnFinished { .. });
+            attached.apply(&e);
+            if done {
+                break;
+            }
+        }
+        let live = tool_rows(&view_of(&snap, &events));
+        assert_eq!(tool_rows(&attached), live);
+        assert_eq!(live.len(), 2);
+        assert!(dir.join("one.txt").exists() && dir.join("two.txt").exists());
     }
 
     #[tokio::test]

@@ -445,6 +445,10 @@ pub struct LiveTurn {
     /// `thinking` stay empty meanwhile: the summary is not an answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compaction: Option<Compaction>,
+    /// The tool call that runs, or waits for the user, now. The answer's calls after it
+    /// have not started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<ToolCallId>,
 }
 
 /// What the session changed in one file, measured from a baseline: the file's content before

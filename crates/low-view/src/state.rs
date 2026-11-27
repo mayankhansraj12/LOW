@@ -201,7 +201,39 @@ impl AppState {
             }
             None => {}
         }
+        if snap.busy {
+            s.calls_in_flight(snap.live.as_ref().and_then(|l| l.tool.as_deref()));
+        }
         s
+    }
+
+    /// A snapshot taken while an answer's calls run: of its calls that have not finished,
+    /// `running` streams as it does live, and those after it have not started, so they get
+    /// their cells when they start. (Calls that finished have their summary or result.)
+    fn calls_in_flight(&mut self, running: Option<&str>) {
+        let turn = self
+            .cells
+            .iter()
+            .rposition(|c| c.kind == CellKind::User)
+            .map_or(0, |i| i + 1);
+        let mut i = turn;
+        while i < self.cells.len() {
+            let c = &self.cells[i];
+            if c.kind != CellKind::Tool || c.summary.is_some() {
+                i += 1;
+            } else if running.is_some() && c.call.as_deref() == running {
+                self.cells[i].streaming = true;
+                let phase = if self.pending.is_empty() {
+                    Phase::Tool(self.cells[i].title.clone())
+                } else {
+                    Phase::Waiting
+                };
+                self.set_phase(phase);
+                i += 1;
+            } else {
+                self.cells.remove(i);
+            }
+        }
     }
 
     fn replay_item(&mut self, item: &low_types::TranscriptItem) {
@@ -892,6 +924,65 @@ mod tests {
         assert_eq!(s.cells[1].summary, Some(kept));
         assert_eq!(s.cells[1].text, "    40\tfn a() {}");
         assert!(s.cells.iter().all(|c| !c.streaming));
+    }
+
+    #[test]
+    fn a_snapshot_taken_while_calls_run_shows_only_the_calls_that_started() {
+        let (mut answer, _) = answer_with_calls();
+        answer.shown.tools = vec![low_types::CallSummary {
+            call: "t1".into(),
+            summary: ToolSummary {
+                ok: true,
+                title: "todo (2 items)".into(),
+                detail: Some("0/2 done".into()),
+                ..Default::default()
+            },
+        }];
+        let mut sn = snap();
+        sn.busy = true;
+        sn.items = vec![item(Origin::User, Message::user_text("go")), answer];
+        // The plan is done, the read runs: it streams, and the phase is the tool.
+        sn.live = Some(low_types::LiveTurn {
+            tool: Some("r1".into()),
+            ..Default::default()
+        });
+        let s = AppState::new(&sn, false);
+        let rows: Vec<(&str, bool)> = s.cells[1..]
+            .iter()
+            .map(|c| (c.title.as_str(), c.streaming))
+            .collect();
+        assert_eq!(
+            rows,
+            [("todo (2 items)", false), ("read src/lib.rs:40-52", true)]
+        );
+        assert_eq!(s.phase, Phase::Tool("read src/lib.rs:40-52".into()));
+
+        // Earlier in the answer: the plan runs, the read has not started, so it has no cell
+        // until it starts, as live.
+        let (answer, _) = answer_with_calls();
+        sn.items[1] = answer;
+        sn.live = Some(low_types::LiveTurn {
+            tool: Some("t1".into()),
+            ..Default::default()
+        });
+        let mut s = AppState::new(&sn, false);
+        assert_eq!(s.cells.len(), 2);
+        assert!(s.cells[1].streaming && s.cells[1].call.as_deref() == Some("t1"));
+        s.apply(&Event::ToolFinished {
+            call: "t1".into(),
+            summary: ToolSummary {
+                ok: true,
+                title: "todo (2 items)".into(),
+                ..Default::default()
+            },
+        });
+        s.apply(&Event::ToolStarted {
+            call: "r1".into(),
+            name: "read".into(),
+            title: "read src/lib.rs:40-52".into(),
+        });
+        let calls: Vec<Option<&str>> = s.cells.iter().map(|c| c.call.as_deref()).collect();
+        assert_eq!(calls, [None, Some("t1"), Some("r1")]);
     }
 
     #[test]
