@@ -897,3 +897,918 @@ memory. The egui app writes these to `<state>/app.toml`, at most once a second; 
 app keeps them in `UserDefaults`. Theme, text size, density and the reasoning default are
 preferences shared with the terminal program (`<state>/ui.toml` and `[ui]` in
 `config.toml`), not window state.
+
+## 5. Components
+
+Sizes are comfortable [compact]. Colours are roles from section 3. Each component lists
+its anatomy, its states and its keys. `mockups/low.css` carries the same values as CSS and
+is the visual reference.
+
+### 5.1 Rules for every component
+
+**States.** A component has the states below unless its own section says otherwise.
+
+| State | Meaning | Drawn as |
+|---|---|---|
+| default | At rest. | As specified. |
+| hover | The pointer is over it. | The `hover` layer over its fill, or as specified. The pointer stays an arrow; only links get the hand. |
+| pressed | The pointer is down on it, or Space is held. | The `pressed` layer. |
+| focused | It has keyboard focus. | The focus ring (3.6). Buttons, rows and other non-text controls show the ring only when focus arrived by keyboard; text fields show it whenever focused. In scrolling lists the ring is drawn 1 pt inside the row, so it is never clipped. |
+| disabled | It exists but cannot be used now. | `text_disabled` text and icon, no fill, `border_subtle` outline; no hover; skipped by Tab. If there is a reason, a tooltip states it ("Stop the turn first"). |
+| loading | It started something that has not finished. | Its leading icon becomes the still `spinner` glyph, or the glyph is added before the label; the control keeps its width and is not clickable. |
+| error | Its value is invalid or its action failed. | `error` outline and a line of help text below. |
+| selected | It is the current choice in a group. | The `selected` layer, or as specified. |
+
+An action that cannot apply is hidden (Auto mode when it is not allowed); an action that
+applies but cannot run now is disabled with its reason.
+
+**Targets.** Every pointer target is at least 24 x 24, and targets are at least 4 apart.
+
+**Text that does not fit.** One-line labels end in an ellipsis. Paths are cut in the
+middle so the file name stays (`src/…/lexer.rs`). A cut label has a tooltip with the full
+text. Numbers are never cut.
+
+**Activation.** Space and Enter activate the focused control. In a dialog Enter runs the
+default button and Esc cancels.
+
+**Names.** Every interactive element has an accessible name (section 8). An icon without a
+label always has a name and a tooltip showing the name and its shortcut.
+
+### 5.2 Button
+
+Anatomy: optional icon 16, label, optional keycap; 6 between them; centred.
+
+| Size | Height | Side padding | Text |
+|---|---|---|---|
+| small | 24 | 8 | `small` at weight 500 |
+| medium (default) | 28 [24] | 12 | `ui_medium` |
+| large | 32 [28] | 16 | `ui_medium` |
+
+Radius `r.sm`. In a dialog's action row a button is at least 72 wide.
+
+| Variant | Default | Hover | Pressed | Disabled |
+|---|---|---|---|---|
+| secondary (the default) | fill `surface`, 1 pt `border`, text `text` | outline `border_strong`, `hover` layer | `pressed` layer | no fill, outline `border_subtle`, text `text_disabled` |
+| primary | fill `accent`, text `on_accent` at weight 600 | fill `accent_hover` | fill `accent_pressed` | fill `surface`, outline `border_subtle`, text `text_disabled` |
+| ghost | no fill, no outline, text `text` | `hover` layer | `pressed` layer | text `text_disabled` |
+| danger | ghost with text `error` | `error_soft` layer | `error_soft` and `pressed` layers | text `text_disabled` |
+| danger, solid (dialogs only) | fill `error`, text `on_error` at weight 600 | `hover` layer | `pressed` layer | as primary |
+
+Focused: the focus ring. Loading: the `spinner` glyph before the label, text
+`text_muted`, not clickable. A button with a menu ends in `chevron_down` at 12.
+
+Keys: Space or Enter activates.
+
+### 5.3 Icon button
+
+A square of `control` (28 [24]); small variant 24. Radius `r.sm`. Icon 16 (14 in the
+small variant), `text_muted`.
+
+| State | Drawn as |
+|---|---|
+| hover | `hover` layer, icon `text` |
+| pressed, or toggled on | `selected` layer, icon `text` |
+| focused | focus ring |
+| disabled | icon `text_disabled` |
+
+It always has a tooltip with its name and shortcut. A toggle icon button (sidebar,
+inspector) reports its pressed state to assistive technology.
+
+### 5.4 Segmented control
+
+A row of two to four choices of which one is on. Used for the Rich | Terminal switch and
+the model manager's views.
+
+- Container: height `control`, padding 2, gap 2, radius `r.sm`, fill `surface`, 1 pt
+  `border_subtle`.
+- Segment: height `control` − 6, side padding 8, radius `r.xs`, optional icon 14, label in
+  `small` at weight 500, `text_muted`. A count after the label is `micro`, `text_muted`.
+- Selected segment: fill `overlay`, 1 pt `border` outline, text `text_strong`.
+- Hover on an unselected segment: text `text`. Disabled segment: `text_disabled`.
+- The focus ring goes around the whole control.
+
+Keys: it is one Tab stop. Left and Right move the selection and apply it at once; Home and
+End go to the ends. Assistive technology sees a radio group.
+
+### 5.5 Picker and menu
+
+**Picker, inline** (composer): height `control`, padding 0 6 0 8, radius `r.sm`, no
+outline; optional icon 14 in `text_muted`, label in `small` at weight 500 and `text`, then
+`chevron_down` at 12 in `text_muted`; 4 between parts; at most 220 wide, label cut with an
+ellipsis. Hover or open: `hover` layer.
+
+**Picker, outlined** (forms): fill `surface`, 1 pt `border`, height `control` or `input`,
+padding 0 8 0 10, label in `ui`; width set by the form (220 by default). Hover: outline
+`border_strong`.
+
+**Menu.** Opens below the picker's left edge, 4 away; above when there is no room, and
+always above for pickers in the composer. Width: the anchor's width or more, 180 to 320.
+Padding 4, radius `r.lg`, fill `overlay`, 1 pt `border`, `overlay` shadow.
+
+| Part | Spec |
+|---|---|
+| Item | Height `row`, side padding 8, radius `r.sm`, 8 between parts: a 12 `check` glyph column in `accent` (shown on the current value, empty otherwise) or an icon 16; label `ui`; at the right a keycap, or a value in `small` `text_muted`. |
+| Item with description | Height 44: label, and below it a line in `small` `text_muted`. |
+| Group head | Height 24, side padding 8, `micro`, `text_muted`. |
+| Separator | 1 pt `border_subtle`, 4 above and below. |
+| Filter field | A small search field at the top, when the menu has more than 12 items. |
+| Highlight (pointer or arrow keys) | `hover` layer. |
+| Disabled item | `text_disabled`, with a reason at the right when there is one. |
+| Destructive item | Label `error`; last in the menu, after a separator. |
+
+Menus are flat: no submenus. A context menu is the same menu opened at the pointer.
+
+Keys: Space, Enter or Down on the picker opens the menu with the current value
+highlighted. Up and Down move (wrapping), Home and End jump, typing letters jumps to the
+next item starting with them, Enter or Space chooses and closes, Esc closes without
+choosing and returns focus to the picker, Tab closes and moves on.
+
+### 5.6 Text field
+
+Height `input` (32 [28]); small variant `control`. Side padding 10. Radius `r.sm`. Fill
+`surface`, 1 pt `border`. Text `ui` in `text`; placeholder `text_muted`. An icon 14 may
+lead (6 before the text); an icon button 24 may trail (clear, show).
+
+| State | Drawn as |
+|---|---|
+| hover | outline `border_strong` |
+| focused | outline `accent`, plus the focus ring |
+| error | outline `error`; below, 6 away: `error` icon 14 and help text in `small` `error` |
+| disabled | no fill, text `text_disabled` |
+| read-only | no fill, outline `border_subtle`; text can be selected and copied |
+
+A label sits above (`small` at weight 500, `text`, 6 away); help text sits below (`small`,
+`text_muted`, 6 away). A multi-line field is at least 3 lines of 18 with 8 above and
+below.
+
+Kinds:
+
+- **Search**: `search` icon, small height. Esc clears it; Esc again leaves it.
+- **Secret** (API keys): the value is drawn as dots (`SecureField` on macOS,
+  `TextEdit::password(true)` in egui). An `eye` icon button shows it while pressed-on.
+  The value is never logged, never placed in a tooltip, and cannot be copied while hidden.
+- **Number**: a unit in `text_muted` after the value (tokens, %, MiB, s). Up and Down
+  change it by 1, with Shift by 10. Out of range is the error state with the range in the
+  help text.
+- **Shortcut capture** (Settings › Keybindings): shows the current chord as keycaps.
+  Enter or a click starts capture: outline `accent`, text "Press keys". The next chord is
+  taken; Esc cancels; Backspace clears. A chord already in use is the error state with
+  "Used by Toggle sidebar" and a "Replace" button.
+
+Keys: the platform's own editing keys. In a one-line field Enter runs the form's default
+action and Esc restores the value it had when focus arrived.
+
+### 5.7 Toggle, checkbox, radio, radio card
+
+| Control | Off | On | Other states |
+|---|---|---|---|
+| Toggle, 32 x 18, radius 9 | 1 pt `border_strong`, a 12 knob in `text_muted` 2 from the left | fill `accent`, knob `on_accent` 2 from the right | hover: knob `text`, or fill `accent_hover`; disabled: outline `border_subtle`, knob `text_disabled` |
+| Checkbox, 16 x 16, `r.xs` | 1 pt `border_strong` | fill `accent`, `check` glyph in `on_accent`; mixed: `dash` glyph | hover: outline `text_muted`; disabled: outline `border_subtle` |
+| Radio, 16 circle | 1 pt `border_strong` | 1 pt `accent`, a 10 dot of `accent` inside | as checkbox |
+
+A label follows at 8, in `ui`. Clicking the label, or anywhere in a settings row, changes
+the control. Each shows the focus ring. Keys: Space changes a toggle or checkbox; in a
+radio group the arrow keys move and select, and the group is one Tab stop.
+
+**Radio card.** A choice with an explanation. Radius `r.md`, fill `surface`, 1 pt
+`border`, padding 12, 10 between parts: icon 16, then a title in `ui_strong` and
+`text_strong` over a description in `small` `text_muted`, then a radio at the right.
+Hover: outline `border_strong`. Selected: outline `accent` and the `accent_soft` layer.
+The whole card is the target; cards in a group behave as a radio group.
+
+### 5.8 Chip, badge, keycap
+
+**Chip.** Height 20, side padding 6, radius `r.xs`, 4 between glyph and label, `small`.
+
+| Variant | Drawn as | Used for |
+|---|---|---|
+| neutral | fill `surface`, 1 pt `border_subtle`, text `text` | file chips (label in `code_small`), plain facts |
+| quiet | no fill, 1 pt `border`, text `text_muted` | licences, "Environment", "Default" |
+| ok, warn, err, accent | no outline, fill `success_soft` / `warning_soft` / `error_soft` / `accent_soft`, text `text`, a 12 glyph in the role colour | fit verdicts, risks, "Suggested", "Recommended", "Running" |
+
+A chip that can be clicked (a file chip, a preset) has hover (`hover` layer, outline
+`border_strong`), selected (outline `accent`, `accent_soft` layer) and the focus ring.
+Preset chips in forms are 28 high.
+
+**Badge.** A count or a short state beside a label. Height 16, at least 16 wide, side
+padding 5, radius `r.pill`, `micro`. Neutral: `selected` layer as fill, `text_muted`.
+Accent and warning: `accent_soft` or `warning_soft`, `text`. Above 99 it reads "99+".
+
+**Keycap.** Height 18, at least 18 wide, side padding 4, radius `r.xs`, 1 pt `border`,
+fill `background`, `micro` in `text_muted`. On a primary button: no fill, outline and text
+in the button's text colour at 75 % opacity. On macOS a chord is one keycap ("⌘K"); on the
+other platforms each key is its own keycap, 2 apart ("Ctrl" "K").
+
+### 5.9 Status glyphs and the spinner
+
+A session is in exactly one of nine states. Each has a glyph, a colour role and a word.
+The word is what a row's second line starts with and what a screen reader says.
+
+| State | Glyph (`[glyphs]`) | Colour | Word | When | From |
+|---|---|---|---|---|---|
+| idle | none (the column stays empty) | n/a | Idle | Open or saved, waiting for the user. | `SessionStatus::Idle` |
+| starting | `half_ring` | `accent` | Starting | Resolving the model or loading a local server. | `Starting` |
+| running | `ring_dot` | `accent` | Working | A turn is in progress. | `Running` |
+| needs approval | `diamond_filled` | `warning` | Needs approval | A tool waits for the user's decision. | `NeedsApproval` |
+| asked | `diamond_dot` | `warning` | Asked a question | The model asked the user something. | `Asked` |
+| failed | `cross` | `error` | Failed | The last turn ended with an error. | `Failed` |
+| finished | `dot` | `accent` | Finished | A turn ended while the session was not on screen. Cleared when it is viewed. | `Finished` |
+| queued | `clock` | `text_muted` | Queued | Waiting for a local model another session is using. | proposed `Queued` (11.4) |
+| disconnected | `dash` | `text_disabled` | Disconnected | The engine process is down. | host state |
+
+The glyph is 12 x 12, centred in a column 16 wide. Glyphs in the sidebar are still
+pictures: they do not spin or pulse.
+
+The same glyphs mark tool results: `check` in `success` (done), `cross` in `error`
+(failed), `diamond_filled` in `warning` (waiting for approval), `dash` in `text_muted`
+(denied or stopped), and the spinner (running).
+
+**Spinner.** The `spinner` glyph: three quarters of a ring, 1.5 stroke. Sizes: 12 in rows
+and chips, 14 in the chat status line, 16 in buttons and large states. Colour: `accent` in
+the status line, otherwise the colour of the text beside it. Only the status line's
+spinner rotates, in steps (3.8). Its role is a progress indicator named "Working".
+
+### 5.10 Progress bar and memory-fit bar
+
+**Progress bar.** Height 4 (thin: 2), radius `r.pill`, track `border`, fill `accent`. It
+shows a known fraction only; its filled width is rounded to whole points, so it repaints
+only when a point is gained. When the fraction is unknown there is no bar: show the
+spinner glyph and words. Paused: fill `text_muted`. Failed: fill `error`. In the
+high-contrast profile the track has no fill and a 1 pt `border` outline. The line of facts
+beside or below it is `small`, `text_muted`, tabular: "2.1 of 3.4 GB · 14 MB/s · about
+4 min left".
+
+**Memory-fit bar.** What a local model takes of this machine's memory budget.
+
+```
+Memory                                                        7.9 of 10.6 GB
+[==== weights =====================|== KV cache ====|=c=|                  ]
+ # Weights 5.4 GB   # KV cache 2.1 GB   # Compute 0.4 GB   # Free 2.7 GB
+```
+
+- Label row: "Memory" in `small` at weight 500; the total at the right, tabular.
+- Bar: height 8, radius 4, track `border`. The full width is the budget (GPU memory free
+  minus the headroom). Segments in this order, 1 pt apart: weights in `accent`, KV cache
+  in `user`, compute buffers in `tool`. What is left of the track is free memory.
+- Legend, 8 below: for each part an 8 x 8 square (radius 2) in its colour, the name in
+  `small` `text_muted`, the value in `small` at weight 500, tabular. "Free" has a
+  `border`-coloured square.
+- A plan for a model that is not running uses the thin form: height 4, segments at 60 %
+  opacity, no legend, and one line of text ("would use 3.1 of 10.6 GB at 64K context").
+- Over budget: the bar is full, its last 8 pt are `error`, and the text says by how much
+  ("needs 11.2 GB, 0.6 GB more than this computer has for models").
+- In `mono` the segments differ only by their order and the gaps; the legend carries the
+  meaning. In the high-contrast profile the track is an outline.
+
+**Fit chip.** The verdict of the fit planner as a chip: "Fits" (ok, `check`), "Tight"
+(warn, `alert`), "Too big" (err, `cross`). While a file's header is being read: quiet chip
+with the spinner glyph, "Checking". With no network: quiet chip, "Unknown".
+
+### 5.11 Tooltip, popover, dialog
+
+**Tooltip.** Padding 4 x 8, radius `r.sm`, fill `overlay`, 1 pt `border`, `overlay`
+shadow, text `small`; keycaps may follow the text at 6. At most 280 wide, then it wraps.
+It opens after the pointer rests 600 ms, or 600 ms after keyboard focus arrives; below its
+target, centred, flipped when there is no room. It closes when the pointer or focus
+leaves, on any key, and on Esc. It never contains anything to click.
+
+**Popover.** A small floating panel tied to a control: 320 wide (480 at most), padding 12,
+radius `r.lg`, fill `overlay`, 1 pt `border`, `overlay` shadow. Focus moves into it; Esc
+or a click outside closes it and returns focus to its control. Used for the context
+breakdown, the compaction and revert confirmations, and the "always allow" choice.
+
+**Dialog.** 440 wide, padding 20, radius `r.xl`, fill `overlay`, 1 pt `border`, `modal`
+shadow, over `scrim`. Title in `heading`; text in `ui` `text_muted`; then content; then
+actions at the bottom right, 8 apart, the main action last. Focus stays inside it; it
+starts on the first field, or on the default button. Enter runs the default button; Esc
+cancels. When the main action destroys something (revert all, remove a model file), it is
+a solid danger button, the default button is Cancel, and a click on the scrim does
+nothing.
+
+### 5.12 Tabs
+
+Bar: height `tab_bar` (36 [30]; `header` height when it is the top band of the inspector
+in the egui app), side padding 12, 16 between tabs, a `border_subtle` line at the bottom.
+Tab: label in `ui_medium` `text_muted`, an optional badge 6 after it. Selected: label
+`text_strong` and a 2 pt `accent` line under the tab, on the bar's bottom line. Hover:
+label `text`. Focus ring around the label.
+
+Keys: the bar is one Tab stop; Left and Right select the neighbouring tab and show its
+panel at once; Home and End jump. Roles: tab list, tab, tab panel.
+
+### 5.13 Rows
+
+All rows: radius `r.sm`, `hover` layer on hover, `selected` layer when selected, focus
+ring inside the row.
+
+**Session row** (sidebar). Height `session_row` (48 [28]). Padding 6 8 6 6.
+
+```
+[glyph 16] Title of the session, cut with an ellipsis…        2m
+           Second line: state or model · turns
+```
+
+- Line 1: title in `ui` `text`; at the right, 8 away, the time of last activity in `micro`
+  `text_muted` (now, 2m, 18m, 2h, 1d, 3d, then a date such as "12 Nov").
+- Line 2, 2 below: `small`, `text_muted`, cut with an ellipsis. Its text depends on the
+  state:
+
+| State | Line 2 | Colour |
+|---|---|---|
+| idle | model name · n turns | `text_muted` |
+| starting | Starting model name | `text_muted` |
+| running | Working · model name; with the proposed detail (11.4): the phase, e.g. "Reading 4.1K of 8.1K" | `text_muted` |
+| needs approval | Needs approval; with detail: "Needs approval · edit tests/parser.rs" | `warning` |
+| asked | Asked a question | `warning` |
+| failed | Failed; with detail: "Failed · model ran out of memory" | `error` |
+| finished | Finished; with detail: "Finished · 6 files changed" | `text_muted` |
+| queued | Queued for model name | `text_muted` |
+| disconnected | Disconnected | `text_disabled` |
+
+- Selected: title in `ui_medium` `text_strong`. Finished (unread): title in `ui_strong`
+  `text_strong`.
+- Hover or keyboard focus: the time gives way to a small `more` icon button.
+- Compact density: one line (glyph, title, time); line 2 moves to the tooltip.
+- Times are recomputed whenever the sidebar is drawn for another reason, and when the
+  window gains focus. No timer runs for them.
+
+Keys: Up and Down move in the list across projects; Enter opens; Delete (Backspace on
+macOS) archives, with an "Undo" toast; the menu key or Shift+F10 opens the context menu
+(7.5).
+
+**Project row** (sidebar). Height `project_row`. Padding 0 4. `chevron_down` (open) or
+`chevron_right` (closed) at 12, 4, then the folder's name in `small_strong` `text_muted`.
+At the right, when closed: a warning badge with the number of its sessions that need the
+user, else a neutral badge with the number of sessions. Hover: a small `plus` icon button
+("New session in api-server") and a small `more` button appear at the right. A project
+whose folder is missing shows the `alert` icon in `warning` before its name.
+
+Keys: Enter or Space opens and closes it; Right opens, Left closes.
+
+Under a project, at most 5 sessions show at first; then a row "Show 7 more" (height `row`,
+left padding 30, `small` `text_muted`) reveals 10 more each time.
+
+**Navigation row** (sidebar foot, settings navigation). Height `row`, side padding 8, icon
+16, 8, label in `ui`; `text_muted`. Hover: `text`. Selected: `selected` layer,
+`text_strong`. A keycap or badge may sit at the right.
+
+**File row** (inspector, Changes). Height 32, padding 0 8 0 12, 8 between parts: a kind
+mark 16 x 16 with radius `r.xs` ("M" in `warning` on `warning_soft` for a changed file,
+"A" in `success` on `success_soft` for a created one; `micro`, mono, weight 600); the path
+in `code_small` with the folders in `text_muted` and the name in `text`, cut in the middle;
+the line counts in `code_small` at weight 500 (`+18` in `diff_add`, `−4` in `diff_del`).
+Hover: a small `undo` icon button ("Revert this file") appears before the counts. A
+reviewed file shows a `check` glyph in `text_muted` after the counts.
+
+**Settings row.** In a card, rows separated by `border_subtle`. At least 48 high, padding
+8 x 12. Left: a label in `ui_medium` `text`, and 2 below it a description in `small`
+`text_muted`. Right: one control. A row with a toggle is one target.
+
+**List row** (model lists, provider lists, found folders). At least 40 high, padding
+6 x 12, 10 between parts, separated by `border_subtle` inside a card. With a radio or
+checkbox at the left, the whole row is its target.
+
+### 5.14 Disclosure
+
+A row that opens to show more below it: reasoning, tool output, grouped steps, reports,
+the server log, projects. The row has a chevron at 12 (`chevron_right` closed,
+`chevron_down` open; the glyph is swapped, not rotated). The content appears at once
+(opacity only, `base_ms`). The open state of each is remembered while its session stays in
+memory.
+
+Keys: Enter or Space toggles; Right opens; Left closes.
+
+### 5.15 Toast and banner
+
+**Toast.** Something happened elsewhere and the user may want to act. Width 360, padding
+10 10 10 12, radius `r.lg`, fill `overlay`, 1 pt `border`, `overlay` shadow. An icon 16
+(`info` in `text_muted`, `check` in `success`, `alert` in `warning`, `error` in `error`),
+then a title in `ui_strong` `text_strong` over at most three lines in `small`
+`text_muted`, then at most one small ghost button, then a small `close` icon button.
+Toasts stack at the bottom right, 8 apart, newest lowest, three at most (a fourth removes
+the oldest). One stays 5 s, longer while the pointer is on it; an error stays until
+closed. Toasts never take keyboard focus; their action is also offered in the command
+palette for as long as the toast is shown.
+
+**Banner.** A condition that lasts and affects what the user can do. A strip at least 36
+high, padding 6 x 12, text in `ui`: icon 16, one or two lines of text, at the right up to
+two small buttons and, when it can be dismissed, a small `close` button. A `border_subtle`
+line below.
+
+| Kind | Fill | Icon |
+|---|---|---|
+| neutral | `surface` | `info` in `text_muted` |
+| warning | `warning_soft` over `background` | `alert` in `warning` |
+| error | `error_soft` over `background` | `error` in `error` |
+
+App banners span the window under the title bar. Session banners span the chat area under
+the header, and stay there in the terminal view too. One of each at most is shown; an
+error outranks a warning, which outranks a neutral banner; the rest wait.
+
+### 5.16 Skeleton and empty state
+
+**Skeleton.** A still placeholder for content that is on its way: rectangles with radius
+`r.xs` filled with the `hover` layer, shaped like the lines they stand for (12 high; 60 %,
+85 % and 40 % of the width). No shimmer. It appears only if loading has taken 150 ms. It
+is used in four places: the transcript while a session attaches (three blocks), the
+sidebar while the session index loads (four rows), the file list of a rewind preview
+(three rows), and model lists while the machine is probed. In low-memory mode the word
+"Loading" replaces it.
+
+**Empty state.** Centred in its region: an optional icon 20 in `text_muted`; a title in
+`subheading` `text_strong`; one or two lines in `ui` `text_muted`, at most 360 wide; up to
+two buttons, at most one primary. 8 between icon and title, 4 between title and text, 16
+before the buttons. Section 6.12 lists every empty state and its words.
+
+### 5.17 Composer
+
+Where the user writes. It is the bottom of the chat area, as wide as the transcript column.
+
+```
+     +- plan strip  28 ------------------------------------------------------+
+     | (o) Update the parser test's expectation              Plan - 3 of 5 > |
++----+-----------------------------------------------------------------------+----+
+| Reply, or type / for commands and @ for files                                   |  text
+|                                                                                 |
+| [+] [Ask v] [bonsai-2.5-27b v] [Effort: medium v]                 [stop] [send] |  controls
++---------------------------------------------------------------------------------+
+```
+
+**Box.** Radius `r.xl`, fill `surface`, 1 pt `border`; while its text has focus the
+outline is `border_strong`. Inside, top to bottom: `composer_pad` (12 [8]); the text; 8
+[6]; the control row, `control` high, 8 [6] from the sides and from the bottom.
+
+**Text.** `body` type in `text`, side padding 14. One line at rest, growing to 10 lines,
+then scrolling. The placeholder (`text_muted`) says what Enter will do:
+
+| Situation | Placeholder |
+|---|---|
+| New session | Ask LOW to explain, change or run something |
+| After the first turn | Reply, or type / for commands and @ for files |
+| A turn is running | Add a message: it is sent when this turn ends |
+| A question is waiting | Type your answer |
+| Plan mode | Describe what to plan. Nothing is changed in this mode. |
+| No model, engine down, or session locked | The reason, e.g. "Set up a model to start"; the box is disabled |
+
+**Control row**, left to right:
+
+1. **Add** icon button (`plus`). Menu: "Mention a file  @", "Command  /", "Remember a note
+   in LOW.md  #". Each inserts its character and opens the completion popup.
+2. **Mode picker.** `shield` icon and the permission mode. The label's colour tells how
+   much LOW may do unasked: "Plan" in `accent`, "Ask" in `text`, "Accept edits" in
+   `warning`, "Auto" in `error`. Menu items carry a description:
+
+   | Item | Description | Sends |
+   |---|---|---|
+   | Plan | Read-only. LOW proposes, you decide. | `Op::SetMode { plan }` |
+   | Ask | Edits and commands ask first. | `ask` |
+   | Accept edits | Edits inside the project run. Commands still ask. | `accept-edits` |
+   | Auto | Everything runs except high-risk actions. | `auto`; listed only when `auto_allowed` |
+
+   The menu's last line, in `small` `text_muted`: "Shift+Tab cycles".
+3. **Model picker.** An icon for where the model runs (`chip` on this computer, `cloud`,
+   or `server`) and the model's name without its provider. Menu groups: "On this computer"
+   (each installed model, with "Ready", "Stopped" or its fit chip at the right), "Cloud",
+   "Servers"; then a separator and "Manage models". Choosing another model in a session
+   that has no turns reopens the session with it. In a session with turns, each item has
+   the description "Starts a new session", and does that, until the engine supports
+   changing the model in place; then it changes it, and a divider "model changed" appears.
+4. **Effort picker.** "Effort: medium". Menu: Default, Off, Low, Medium, High, Extra high,
+   Max (`Op::SetReasoning`). Below the items, a line in `small` `text_muted` states the
+   price, because a change starts a new context epoch: for a local model "The model
+   re-reads the conversation: about 2.5 min"; for a cloud model "The provider's cache is
+   rebuilt on the next request". The picker is hidden for a model that has no reasoning
+   control, when that is known (11.4).
+5. At the right: **Stop** and **Send**, each 28 x 28 [24] with radius `r.sm`.
+
+   | Situation | Shown |
+   |---|---|
+   | Idle, no text | Send, disabled: fill is the `hover` layer, `arrow_up` in `text_disabled` |
+   | Idle, text | Send: fill `accent`, `arrow_up` in `on_accent`; hover `accent_hover`; pressed `accent_pressed` |
+   | Turn running, no text | Stop only: fill `overlay`, 1 pt `border_strong` inside, `stop` icon in `text` |
+   | Turn running, text | Stop, then Send (its tooltip reads "Send when this turn ends") |
+
+**Reading line.** While a local model reads the prompt, a progress bar 2 pt high lies on
+the box's top edge, 12 in from each side: track `border`, fill `accent`, value
+`processed / total`. It changes at most 4 times a second.
+
+**Queued messages.** A message sent during a turn waits in the engine. Until the engine
+takes it, it is listed above the plan strip: a row 28 high with radius `r.md`, a 1 pt
+dashed `border` outline, the `clock` glyph in `text_muted`, the message's first line, and
+"Queued" in `small` `text_muted` at the right. Three rows at most, then "2 more queued".
+The row goes away when the message appears in the transcript.
+
+**Special first characters.** `/` at the start opens command completion. `@` at the start
+or after a space opens file completion. A line starting with `# ` is a note for `LOW.md`:
+the status line reads "Enter saves this line to LOW.md", and Send's name is "Remember".
+
+**Dropping files** on the chat area outlines the box with a 2 pt dashed `accent` line and
+shows "Drop to mention 2 files" in the status line (7.4).
+
+**Keys.**
+
+| Key | Does |
+|---|---|
+| Enter | Send. With "Send with Mod+Enter" on (Settings › General), Enter adds a line and Mod+Enter sends. |
+| Shift+Enter, Alt+Enter, Ctrl+J | New line. |
+| Up, in an empty box | Bring back the previous message of this project (up to 50); Up and Down then walk the history. |
+| Shift+Tab | Next permission mode: Ask, Accept edits, Plan, (Auto), Ask. |
+| Esc | Close the completion popup. Else, if the box is empty and a turn runs, stop the turn. Never clears text. |
+| Tab | Accept a completion; else move focus on. |
+| Mod+L, or `/` typed while focus is outside any text field | Focus the composer. |
+
+**Completion popup.** Opens above the box, 6 away, aligned to its left edge; width
+min(480, column); padding 4; radius `r.lg`; fill `overlay`; 1 pt `border`; `overlay`
+shadow.
+
+- Item: height `row`, side padding 8, 8 between parts, radius `r.sm`.
+  Commands: the name in `code_small` at weight 500, its arguments in `code_small`
+  `text_muted`, the description in `small` `text_muted` at the right.
+  Files: `file` or `folder` icon 14, the path in `code_small` with folders in
+  `text_muted`, cut in the middle.
+- The current item has the `selected` layer; the pointer moves the selection.
+- At most 8 items, then the list scrolls. No match: one disabled item, "No commands
+  match" or "No files match".
+- Foot: 24 high, a `border_subtle` line above, `micro` `text_muted`: "arrows move ·
+  Enter or Tab inserts · Esc closes", with keycaps.
+- Keys: Up and Down move (wrapping); Enter or Tab inserts the item and a space; Esc closes
+  and keeps the text; typing filters.
+- Matching: commands by prefix first, then by subsequence; files by the shared fuzzy
+  scorer, best 50. File queries wait 80 ms after the last keystroke.
+
+**Plan strip.** Shown when the session has to-dos. Height 28, 12 in from the box's sides,
+attached to its top: 1 pt `border_subtle` on the top and sides, radius `r.md` on the top
+corners, fill `background`, side padding 10. Left: the glyph and text (`small` at weight
+500, `text`) of the step in progress, else of the first pending step, else `check` and
+"All 5 steps done". Right: "Plan · 3 of 5" in `small` `text_muted`, and `chevron_right`.
+The whole strip is a button that opens the inspector on Plan.
+
+### 5.18 Chat status line and context meter
+
+One line under the composer, `status_line` high, as wide as the column, side padding 6,
+`small` type. Left: what the session is doing. Right: speeds, cost, and the context meter.
+
+**Left side.**
+
+| Phase | Glyph | Text (`text`) | Then, in `text_muted` |
+|---|---|---|---|
+| Idle, nothing sent yet | none | n/a | Enter to send · Shift+Enter for a new line · / for commands · @ for files |
+| Idle, after a turn | none | n/a | Last turn 0:42 · read 8.1K tok, 7.9K from cache · wrote 412 tok |
+| Loading a local model | spinner | Loading bonsai-2.5-27b | · needs 7.9 of 10.6 GB |
+| Reading (local) | spinner, 4 steps a second | Reading 4.1K of 8.1K tok | · 128 tok/s · about 31 s left |
+| Reading (cloud) | spinner | Waiting for the model | · 0:03 |
+| Thinking | spinner | Thinking | · 0:09 |
+| Writing | spinner | Writing | · 0:12 · 12.4 tok/s |
+| Running a tool | spinner | Running cargo test parser | · 0:03 |
+| Waiting for approval | `diamond_filled`, `warning` | Waiting for your approval | · 0:42 this turn |
+| Waiting for an answer | `diamond_dot`, `warning` | Waiting for your answer | |
+| Queued for a local model | `clock`, `text_muted` | Queued for bonsai-2.5-27b | · behind "Fix flaky parser test" · will re-read 18K tok, about 2.5 min |
+
+While a turn runs and is not waiting for the user, the left side ends with the keycap Esc
+and "stops". The spinner is 14, in `accent`. Times count from `phase_since`; the label
+changes once a second.
+
+**Right side.** For a local model with known speeds: "read 118 tok/s · wrote 12.4 tok/s".
+For a cloud model with a cost: the session's cost, "$0.042". Then the meter. Speeds and
+cost are `text_muted`, tabular, and are the first thing dropped when space is short.
+
+**Context meter.** A button, 20 high, side padding 6, radius `r.xs`:
+
+- A bar 56 x 6 with radius 3: track `border`; fill up to `used / window` in `meter_ok`,
+  `meter_warn` once `used >= warn_at`, `meter_crit` once `used >= compact_at`; two 1 pt
+  marks in `text_disabled` at `warn_at` and `compact_at`.
+- A label in `small` `text_muted`, tabular.
+
+| State | Label | Extra cue |
+|---|---|---|
+| ok | 18.2K / 64K · re-read ~2.5 min | n/a |
+| warning | 46.1K / 64K · compacts at 57.6K | `alert` glyph 12 in `warning` before the bar; label in `text` |
+| critical | 58.2K / 64K · compacting next turn (or "compact now" when automatic compaction is off) | `alert` glyph in `error`; label in `text` |
+
+"re-read ~2.5 min" is `full_reread_secs`: how long this model would take to read the whole
+context again. It is shown for local models whose reading speed is known, and it is what a
+compaction, a change of effort, or losing the model to another session costs.
+
+Hover: `hover` layer. Click or Enter opens the **context popover** (320 wide):
+
+```
+Context                                              epoch 2
+[=========|                                   :      :     ]
+18.2K of 64K tokens · 28 %
+
+Tool results          9.1K  ==========
+Replies               3.9K  ====
+Tool definitions      2.2K  ==
+System prompt         1.6K  ==
+Memory and summary    0.9K  =
+Your messages         0.5K  =
+
+Cached on the server 17.9K · reads 118 tok/s
+Re-reading everything: about 2.5 min
+45.8K free, 8K of it kept for the reply
+
+[Compact…]  [Open the Context tab]
+```
+
+Rows are the non-zero categories of `ContextMeter.by`, largest first: name in `small`,
+tokens tabular, and a bar 4 high in `border_strong` whose length is its share of the
+largest. Facts are `small` `text_muted`. "Compact…" asks first (6.1.5).
+
+### 5.19 Message blocks
+
+The transcript is a column of blocks, `block_gap` (12 [8]) apart; a user message has
+`turn_gap` (24 [16]) above it. Each block is one `Cell`.
+
+**User message.** A bubble at the right edge of the column, at most 85 % of its width.
+Padding 9 x 14, radius `r.xl`, fill `user_bubble`, text in `body` and `text`, shown as
+typed with line breaks kept. `@path` mentions are drawn as file chips, and text between
+backticks in the mono font. More than 12 lines: the first 10, then a small ghost button
+"Show all 48 lines".
+
+On hover or keyboard focus, small icon buttons appear to the left of the bubble, level
+with its first line: `copy` ("Copy message") and `undo` ("Rewind to here"). In a compact
+window, where the bubble may fill the column, they sit on a small `overlay` capsule over
+the bubble's top right corner. A message that cannot be rewound to (no checkpoint) has no
+`undo` button.
+
+**Assistant message.** The full column, no bubble, no avatar, no name. Markdown, in `body`
+type and the `assistant` colour:
+
+| Element | Drawn as |
+|---|---|
+| Paragraph | `body`; 10 between paragraphs and other elements of one message. |
+| Heading | `#`: `heading`; `##`: `subheading`; deeper: `body_strong`. All in `text_strong`, 16 above (none when first), 6 below. |
+| Bold, italic, strike-through | Weight 600 and `text_strong`; italic; a line through. |
+| Link | `accent`; underlined on hover and focus; a tooltip shows the address; a click opens it in the browser. |
+| Inline code | `code` type and colour on a fill of `surface` (the `hover` layer when already on `surface`), radius `r.xs`, padding 1 x 4. |
+| List | 20 of indent per level; the marker in `text_muted`; 4 between items. |
+| Quote | A 2 pt `border_strong` line at the left, 12 of padding, text in `text_muted`, italic. |
+| Rule | A `border_subtle` line with 12 above and below. |
+| Table | 1 pt `border_subtle` grid; header row in `body_strong` on `surface`; cells padded 6 x 10; wider than the column: it scrolls sideways. |
+| Code block | 5.22 |
+| Image | Not drawn; its link is shown. |
+
+While a reply streams, a still block caret ends its last line (3.8). The last block of a
+finished turn is followed by a line 24 high: a small `copy` icon button ("Copy reply",
+which copies the reply's markdown) and, for the latest turn, its cost in `small`
+`text_muted`: "0:42 · read 8.1K tok, 7.9K from cache · wrote 412 tok", plus "· $0.012"
+for a cloud model. The line's height is always there, so nothing shifts on hover; for
+earlier turns the button shows on hover or focus.
+
+**Reasoning.** A disclosure row `tool_row` high: the `thought` icon and a label in `ui`,
+both in `thinking`, then a chevron. Label: "Thinking · 96 words" while it streams (the
+count changes at most 4 times a second); afterwards "Thought for 14 s" when the duration
+is known, else "Thought · 96 words". Open: the text below in 13 / 20 italic `thinking`,
+behind a 2 pt `border_subtle` line, 14 from it; while streaming, its last 8 lines.
+"Show reasoning" (Ctrl+T, Settings › Appearance) decides whether rows start open.
+
+**Notice.** A line from LOW itself, in `small`: information in `text_muted` with no icon;
+a warning in `text` after an `alert` icon 14 in `warning`. An **error** is a block: fill
+`error_soft`, radius `r.md`, padding 10 x 12, the `error` icon in `error`, the text in
+`ui` and `text`, and under it small buttons where an action exists ("Copy details", "Open
+model manager", "Open Providers", "Try again").
+
+**Divider.** A label in `micro` `text_muted` between two `border_subtle` lines: "context
+compacted · epoch 2", "context cleared", "rewound", "model changed", "reasoning level
+changed · context restarted", "earlier conversation compacted".
+
+**Report.** The answer to `/context` or `/stats`: a card (radius `r.md`, fill `surface`,
+1 pt `border_subtle`) with a disclosure header 32 high (title in `ui_strong`) and the
+text in `code_small`, padded 10 x 12, scrolling sideways. It starts open and closes when
+the next user message is sent.
+
+**Earlier messages.** When the session has more cells than are loaded, the transcript
+starts with a centred ghost button: "Show 100 earlier messages", and "1,240 in all" in
+`small` `text_muted`.
+
+### 5.20 Tool rows and cards
+
+One row per tool call, quiet by default.
+
+```
+[v] read   tests/parser.rs:1-150                 150 of 212 lines · 1.4K tok        >
+[x] bash   cargo test parser                     exit 101 · 3.2 s                   v
+```
+
+**Row.** Height `tool_row`. A glyph column 16 wide (5.9); 8; the verb in `code_small` at
+weight 600 and the `tool` colour; 8; the argument in `code_small` and `text`, on one line,
+cut with an ellipsis (paths in the middle); 8; details in `small` `text_muted`; and, when
+there is output to show, a chevron 12 in `text_disabled` at the right edge. The verb is
+the first word of the cell's title and the argument is the rest. Details come from the
+tool's summary, joined by " · ": its `detail`, its tokens when above 0 ("1.4K tok"), its
+time when 1 s or more ("3.2 s"), and "capped" when the output was cut. The row is a
+button: hover shows the `hover` layer (extended 6 beyond the column on both sides), and a
+click or Enter opens it.
+
+| State | Glyph | Details |
+|---|---|---|
+| running | spinner (still) | the time so far, "0:03" |
+| waiting for approval | `diamond_filled`, `warning` | "waiting for approval" in `warning` |
+| done | `check`, `success` | as above |
+| failed | `cross`, `error` | in `error`, e.g. "exit 101 · 3.2 s" |
+| denied or stopped | `dash`, `text_muted` | "denied" or "stopped" |
+
+A tool row is waiting for approval when its cell is still streaming and the session's
+first pending item is an approval.
+
+**Card** (the open form). Radius `r.md`, fill `surface`, 1 pt `border_subtle`.
+
+- Header: the same row, 32 high, padding 0 10 0 6, with `chevron_down`.
+- Body: the output in `code_small` and `text_muted`, padding 8 12 10 30 so it starts under
+  the verb; at most 12 lines high, then it scrolls. For `edit` and `write`, when the
+  output is a diff, the body is a diff view (5.23).
+- Foot, when the output is longer than what is loaded or was capped: 28 high, a
+  `border_subtle` line above, `small` `text_muted`, left padding 30: "212 lines · the last
+  60 shown" and a link "Show all" (loads up to 64 KB); or "Capped to save context. Full
+  output: spill/0003-bash.txt" with a small ghost "Copy path".
+
+What opens by itself:
+
+- A running tool that prints output shows its card with the last 6 lines.
+- When it ends well, the card closes to a row, unless the user opened it.
+- When it fails, the card stays open with the last 12 lines.
+- `edit` and `write` stay closed; their details show the counts ("+18 −4").
+- Ctrl+O opens or closes the most recent tool.
+
+**Group.** Reading is frequent and dull, so read-only steps fold together. A run of two or
+more tool cells in a row whose verbs are all `read`, `glob`, `grep` or `fetch`, each
+finished without error, is drawn as one row:
+
+```
+[v] explored   4 files, 2 searches               6.3K tok · 51 s to read            >
+```
+
+- Verb "explored". Argument: counts by kind: files (`read`, distinct paths), searches
+  (`glob`, `grep`), pages (`fetch`); zero counts are left out.
+- Details: the sum of the steps' tokens, and for a local model with a known reading speed
+  the time those tokens take to read ("51 s to read").
+- While its newest step still runs: the spinner glyph, that step's title as the argument,
+  and "step 3" as details. The row never changes height while it grows.
+- A read-only step that fails is not folded: it ends the group and gets its own row.
+- Open: the steps are listed under the row, indented 24, each a normal tool row.
+
+Settings › Appearance › "Tool steps" chooses "Grouped" (default), "Each on its own row",
+or "Open" (every card open).
+
+### 5.21 Approval, plan and question cards
+
+These are the blocks that wait for the user. They are part of the transcript, always its
+last block, never a window. Other sessions stay usable while one waits.
+
+**Approval card.** Radius `r.lg`, fill `surface`, 1 pt `border_strong`.
+
+```
++--------------------------------------------------------------------------------+
+| (shield) Allow edit to tests/parser.rs?                                 +1 -1  |  40
++--------------------------------------------------------------------------------+
+| (!) Outside the project folder                                                 |  risk, if any
++--------------------------------------------------------------------------------+
+|  @@ -118,7 +118,7 @@ fn tokens_after_comment() {                               |
+|  118 118      let toks = lex("a // note\nb");                                  |  preview
+|  120     -        kinds(&toks), vec![Ident, Comment, Ident, Newline]           |
+|      120 +        kinds(&toks), vec![Ident, Comment, Newline, Ident]           |
++--------------------------------------------------------------------------------+
+| [Allow once  Mod+Enter] [Always allow edit(tests/*) v] [Deny…]    [Stop turn Esc] |  48
++--------------------------------------------------------------------------------+
+```
+
+- **Header**, 40 high, side padding 12: the `shield` icon in `warning`; the question in
+  `subheading` and `text_strong`, with the path or command in the mono font; at the right
+  the line counts for an edit, and a warning badge "2 more waiting" when the queue is
+  longer. The question is built from the request's title: `edit X` gives "Allow edit to
+  X?", `write X` "Allow writing X?", `bash …` "Allow this command?", `fetch …` "Allow
+  fetching from host?", anything else "Allow title?".
+- **Risk**, one strip per entry of `risk`: fill `warning_soft`, padding 8 x 12, an `alert`
+  icon 14 in `warning`, the text in `small` and `text`.
+- **Preview**, by `preview_kind`. Diff: a diff view with two number columns, at most 18
+  lines (324) high, then it scrolls. Command: the command in `code` type and colour after
+  a `$` in `text_muted`, wrapping, padded 10 x 12, and under it the folder it runs in, in
+  `small` `text_muted`. Text: `body` text, at most 12 lines, then it scrolls.
+- **Actions**, 48 high, side padding 12, 8 apart:
+
+  | Button | Kind | Sends |
+  |---|---|---|
+  | Allow once | primary | `Decision::AllowOnce` |
+  | Always allow `rule` | secondary with a menu; the rule (`suggested_rule`) in the mono font. Menu: "For this session" (`AllowSession`), "For this project · saved to .low/settings.toml" (`AllowProject`, when project rules are available). Without a suggested rule the button reads "Allow for this session" and has no menu. | as chosen |
+  | Deny… | secondary | opens the deny form |
+  | Stop turn | ghost danger, at the right | `Op::Interrupt` |
+
+- **Deny form**, in place of the actions: a text field that fills the row ("What should
+  LOW do instead? Optional."), then "Deny" (secondary, the default) and "Cancel" (ghost).
+  "Deny" sends `Decision::Deny { feedback }`.
+- After a click the buttons are disabled and the clicked one shows the spinner glyph until
+  the engine answers; then the card is gone and the tool row above it carries on.
+- Narrower than 520: "Stop turn" moves to a second row.
+
+Keys:
+
+| Key | Where | Does |
+|---|---|---|
+| Mod+Enter | anywhere in the window, when this session is shown and no dialog is open | Allow once |
+| Mod+Shift+Enter | same | Always allow, for this session |
+| Mod+Backspace | same | Open the deny form |
+| Y, A, N | when the card has focus | Allow once; always allow for this session; open the deny form (N again denies without a note) |
+| Esc | when the card has focus, or the composer is empty | Stop the turn |
+| Tab | in the card | Move through its buttons |
+
+When an approval arrives in the session on screen: if the composer is empty, focus moves
+to the card (a focus ring around the whole card) and the transcript scrolls so the whole
+card shows. If the user is typing, focus stays put and the "Jump to latest" pill reads
+"Approval needed" (5.25).
+
+**Plan card.** When the model leaves plan mode it asks to have its plan approved (a
+request of kind `Meta`). Same shell as the approval card, with the `plan` icon in
+`accent`, the title "Plan ready", and the plan drawn as markdown, at most half the
+transcript's height, then scrolling. Actions: "Approve and allow edits" (primary,
+`AllowSession`; Mod+Enter), "Approve, ask before each edit" (secondary, `AllowOnce`;
+Mod+Shift+Enter), "Keep planning…" (secondary; opens the deny form with "What should
+change?"; Mod+Backspace), and "Stop turn".
+
+**Question card.** When the model asks the user something. Same shell, with the `question`
+icon in `accent` and the title "LOW asks". The question in `body` type. Each option is a
+secondary button across the card, 32 high, left-aligned, with a keycap 1 to 9 before its
+label, 6 apart. Under them, in `small` `text_muted`: "Or type an answer below." An answer
+is a click, the option's digit (when the card has focus or the composer is empty), or text
+sent from the composer; each sends `Op::AskAnswer`.
+
+### 5.22 Code block and file chip
+
+**Code block.** Radius `r.md`, fill `surface`, 1 pt `border_subtle`.
+
+- Bar, 28 high, padding 0 4 0 12, a `border_subtle` line below: the language in `micro`
+  `text_muted` (nothing when unknown), and a small `copy` icon button at the right. After
+  a copy it shows the `check` glyph for 1.2 s and its tooltip reads "Copied".
+- Body: `code` type and colour with the syntax classes of 3.3, padding 10 x 12. Lines do
+  not wrap; the body scrolls sideways. With "Wrap code" on (Settings › Appearance) lines
+  wrap with a hanging indent of two characters.
+- More than 40 lines: the first 24, then a foot 28 high with a ghost "Show all 132 lines".
+- Colouring is applied once the block is complete, for blocks of at most 400 lines, and
+  not in low-memory mode. Until then the text is plain `code` colour.
+- With focus on the block and no selection, Mod+C copies all of it.
+
+**File chip.** A neutral chip with the `file` icon at 12 and the path, with an optional
+line range, in `code_small`: `src/lexer.rs:40-52`. A click opens the file's diff in the
+inspector when the session changed that file, else opens the file with the system's
+default application. Its context menu: Open, Show in the file manager, Copy path, Mention
+in the composer.
+
+### 5.23 Diff view
+
+One component for the approval preview, edit tool cards and the Changes tab.
+
+```
+ old  new
+  41   41      pub fn peek(&mut self) -> Option<&Token> {
+  43       -           let tok = self.next()?;
+       43  +           let tok = self.scan()?;
+```
+
+- Type `code_small` (12 / 18); each line is 18 high.
+- Columns: old line number and new line number, each 32 wide, right-aligned, 6 before the
+  next column, in `text_disabled`; a marker column 16 wide, centred, "+" in `diff_add` or
+  "−" in `diff_del`; then the code in `code`.
+- A view narrower than 420 has one number column, 36 wide: the new number, or the old one
+  on removed lines.
+- Added lines are filled with `diff_add_bg`, removed lines with `diff_del_bg`, across the
+  whole width.
+- Hunk header: 24 high, side padding 12, the `hover` layer as fill, text in `text_muted`,
+  cut with an ellipsis: `@@ -40,8 +40,10 @@ impl Lexer {`.
+- The `---` and `+++` lines are not shown; the path is in the surrounding header. "No
+  newline at end of file" is shown in `text_muted`, italic.
+- Line numbers are computed from the hunk headers.
+- Lines do not wrap. The code column scrolls sideways as one; numbers and markers stay.
+- More than 400 lines: the first 200, then "Show all 1,240 lines". A binary file: "Binary
+  file changed". Larger than 1 MB: "Too large to show (2.4 MB)".
+- Copying a selection copies the code without numbers and markers.
+- Keys, with focus in the view: Up and Down scroll a line, Page Up and Page Down a page,
+  Left and Right sideways, N and P jump to the next and previous hunk.
+
+### 5.24 To-do list
+
+The agent's plan, read-only. Each item is a row at least `row` high, padding 5 x 12: a
+glyph 12, level with the first line, 8, the text in `ui`.
+
+| Status | Glyph | Text |
+|---|---|---|
+| pending | `todo_pending` in `text_muted` | `text` |
+| in progress | `todo_progress` in `accent` | `text` at weight 500 |
+| done | `check` in `success` | `text_muted` |
+
+Done items are not struck through. Above the list: "3 of 5 done" in `small` `text_muted`
+and a progress bar.
+
+### 5.25 "Jump to latest"
+
+A pill that appears when the transcript is not at its end (7.6): 28 high, padding
+0 12 0 8, radius `r.pill`, fill `overlay`, 1 pt `border`, `overlay` shadow; the
+`arrow_down` icon at 14 and a label in `small` at weight 500. It is centred in the chat
+area, 12 above the plan strip or composer.
+
+| Situation | Before the label | Label |
+|---|---|---|
+| The user scrolled up | n/a | Jump to latest |
+| New content arrived since | `dot` glyph in `accent` | Jump to latest |
+| An approval waits below | `diamond_filled` in `warning` | Approval needed |
+| A question waits below | `diamond_dot` in `warning` | Question waiting |
+
+A click, Enter on it, End, or Mod+Down scrolls to the end and follows again.
