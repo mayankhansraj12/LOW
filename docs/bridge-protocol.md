@@ -263,7 +263,9 @@ A `SessionRow` (a saved session as the sidebar lists it):
 ```
 
 `turns` counts the user's messages; `updated` is Unix seconds of the last write; `status`
-is a `SessionStatus` (section 13), `idle` for sessions that are not open.
+is a `SessionStatus` (section 13), `idle` for sessions that are not open. `detail`
+(optional) is an open session's words for its status, as its last `status` event carried
+them (section 8).
 
 **`sessions.list`** `{"project":…, "archived":?}` → `{"sessions":[SessionRow]}`, newest
 first. `archived: true` lists the archived sessions instead of the others.

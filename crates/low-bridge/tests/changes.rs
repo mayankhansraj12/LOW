@@ -119,7 +119,7 @@ async fn an_agents_edits_show_in_changes_as_they_happen() {
         ],
     );
     c.hello().await;
-    let (_, id) = c.new_session(&dir).await;
+    let (project, id) = c.new_session(&dir).await;
     let mut m = c.attach(&id, 200).await;
     assert!(m.state.changes.is_empty());
     accept_edits(&mut c, &id).await;
@@ -153,6 +153,12 @@ async fn an_agents_edits_show_in_changes_as_they_happen() {
     // Attaching again starts from the engine's own list, which says the same.
     let again = c.attach(&id, 200).await;
     assert_eq!(again.state.changes, m.state.changes);
+
+    // The sidebar row says what the last turn did.
+    let list = c.ok("sessions.list", json!({"project": project})).await;
+    let row = &list["sessions"][0];
+    assert_eq!(row["status"], "finished", "{row}");
+    assert_eq!(row["detail"], "1 file changed", "{row}");
     c.shutdown().await;
 }
 

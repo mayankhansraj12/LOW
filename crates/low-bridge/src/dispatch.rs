@@ -464,6 +464,7 @@ impl Ctx {
             .into_iter()
             .map(|meta| SessionRow {
                 status: self.host.status(&meta.id),
+                detail: self.host.detail(&meta.id),
                 meta,
             })
             .collect();

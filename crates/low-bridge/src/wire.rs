@@ -517,6 +517,9 @@ pub struct SessionRow {
     #[serde(flatten)]
     pub meta: SessionMeta,
     pub status: SessionStatus,
+    /// An open session's words for its status, as `app.event` `status` last sent them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
