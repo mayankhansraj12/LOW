@@ -32,8 +32,10 @@ public struct SessionScreen: View {
         .navigationTitle(model.title ?? "LOW")
         .inspector(isPresented: $showInspector) {
             InspectorView(model: model.inspector)
-                .inspectorColumnWidth(min: 240, ideal: 300, max: 480)
+                .inspectorColumnWidth(min: 300, ideal: 360, max: 640)
         }
+        // On the screen, not in the inspector: a rewind can start with the inspector closed.
+        .rewindDialog(model.inspector)
         .toolbar {
             ToolbarItem {
                 Picker("View", selection: $model.viewMode) {

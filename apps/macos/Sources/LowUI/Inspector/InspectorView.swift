@@ -70,7 +70,6 @@ public struct InspectorView: View {
             shown?.disappeared()
             shown = nil
         }
-        .rewindDialog(model)
     }
 
     private func show(_ model: InspectorModel) {

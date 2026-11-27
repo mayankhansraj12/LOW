@@ -105,9 +105,8 @@ public struct RewindDialog: View {
 }
 
 extension View {
-    /// Presents a session's rewind dialog (6.10) as a sheet while it is open. The inspector
-    /// attaches it; a screen that shows the session without the inspector can attach it
-    /// instead.
+    /// Presents a session's rewind dialog (6.10) as a sheet while it is open. The session
+    /// screen attaches it, so it shows whether or not the inspector is open.
     public func rewindDialog(_ model: InspectorModel) -> some View {
         lowSheet(
             isPresented: Binding(
