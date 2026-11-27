@@ -62,6 +62,7 @@ public struct SessionListRow: View {
     let menu: [MenuEntry]
     let action: () -> Void
     @State private var isHovered = false
+    @FocusState private var focus: RowPart?
     @Environment(\.look) private var look
     @Environment(\.previewInteraction) private var forced
 
@@ -111,24 +112,35 @@ public struct SessionListRow: View {
 
     public var body: some View {
         let compact = look.density == .compact
-        let showMore = (isHovered || forced.contains(.hover)) && !menu.isEmpty
-        ZStack(alignment: .trailing) {
+        // The `more` button shows on hover and on keyboard focus, on the row or on itself.
+        let showMore =
+            (isHovered || focus != nil || forced.contains(.hover) || forced.contains(.focused))
+            && !menu.isEmpty
+        ZStack(alignment: compact ? .trailing : .topTrailing) {
             Button(action: action) {
                 Interactive(isSelected: isSelected) { state in
-                    content(compact: compact, hidesTime: showMore || state.isFocused)
-                        .rowChrome(state)
+                    content(compact: compact, hidesTime: showMore).rowChrome(state)
                 }
             }
             .buttonStyle(PressReporting())
             .focusEffectDisabled()
-            .help(compact ? line2 : "")
+            .focused($focus, equals: .row)
+            .help(compact ? "\(title)\n\(line2)" : title)
             .accessibility(
                 SessionListRow.descriptor(
                     title: title, state: state, detail: detail, project: project, time: time,
                     isSelected: isSelected))
             if showMore {
+                // In the time's place: at the row's right padding, centred on line 1.
                 IconButton(.more, name: A11y.moreActions, size: .small, menu: menu)
-                    .padding(.trailing, Tokens.Space.sp4)
+                    .focused($focus, equals: .action)
+                    .padding(.trailing, Tokens.Space.sp8)
+                    .padding(
+                        .top,
+                        compact
+                            ? 0
+                            : Tokens.Space.sp6 + look.lineHeight(.ui) / 2
+                                - IconButton.side(.small, look: look) / 2)
             }
         }
         .onHover { isHovered = $0 }
@@ -167,6 +179,14 @@ public struct SessionListRow: View {
     }
 }
 
+/// The parts of a row that take keyboard focus: the row, and an action that shows on hover
+/// and on focus (7.3).
+enum RowPart: Hashable {
+    case row
+    case action
+    case secondAction
+}
+
 // MARK: - Project row
 
 /// A project heading in the sidebar (5.13): `project_row` high, padding 0 4; the chevron at
@@ -184,6 +204,7 @@ public struct ProjectListRow: View {
     let menu: [MenuEntry]
     let onNewSession: () -> Void
     @State private var isHovered = false
+    @FocusState private var focus: RowPart?
     @Environment(\.look) private var look
     @Environment(\.previewInteraction) private var forced
 
@@ -216,7 +237,9 @@ public struct ProjectListRow: View {
     }
 
     public var body: some View {
-        let hovering = isHovered || forced.contains(.hover)
+        // The buttons show on hover and on keyboard focus, on the row or on themselves.
+        let hovering =
+            isHovered || focus != nil || forced.contains(.hover) || forced.contains(.focused)
         ZStack(alignment: .trailing) {
             Button {
                 isOpen.toggle()
@@ -227,6 +250,7 @@ public struct ProjectListRow: View {
             }
             .buttonStyle(PressReporting())
             .focusEffectDisabled()
+            .focused($focus, equals: .row)
             .onKeyPress(.rightArrow) {
                 isOpen = true
                 return .handled
@@ -237,15 +261,18 @@ public struct ProjectListRow: View {
             }
             .accessibility(ProjectListRow.descriptor(name: name, isOpen: isOpen, needYou: needYou))
             if hovering {
+                // Within the row's side padding of 4; targets 4 apart (5.1).
                 HStack(spacing: Tokens.Space.sp4) {
                     IconButton(.plus, name: ProjectListRow.newSessionName(name), size: .small) {
                         onNewSession()
                     }
+                    .focused($focus, equals: .action)
                     if !menu.isEmpty {
                         IconButton(.more, name: A11y.moreActions, size: .small, menu: menu)
+                            .focused($focus, equals: .secondAction)
                     }
                 }
-                .padding(.trailing, Tokens.Space.sp2)
+                .padding(.trailing, Tokens.Space.sp4)
             }
         }
         .onHover { isHovered = $0 }
@@ -416,6 +443,7 @@ public struct FileRow: View {
     let onRevert: () -> Void
     let action: () -> Void
     @State private var isHovered = false
+    @FocusState private var focus: RowPart?
     @Environment(\.look) private var look
     @Environment(\.previewInteraction) private var forced
 
@@ -465,20 +493,22 @@ public struct FileRow: View {
 
     public var body: some View {
         let hovering = isHovered || forced.contains(.hover)
+        let rowFocused = focus == .row || forced.contains(.focused)
         HStack(spacing: Tokens.Space.sp8) {
             Button(action: action) {
-                Interactive(isSelected: isSelected) { _ in
-                    HStack(spacing: Tokens.Space.sp8) {
-                        kindMark
-                        pathText.frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .contentShape(Rectangle())
+                HStack(spacing: Tokens.Space.sp8) {
+                    kindMark
+                    pathText.frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .contentShape(Rectangle())
             }
             .buttonStyle(PressReporting())
             .focusEffectDisabled()
-            if hovering {
+            .focused($focus, equals: .row)
+            // The revert button shows on hover and on keyboard focus (7.3).
+            if hovering || focus != nil {
                 IconButton(.undo, name: A11y.revertThisFile, size: .small, action: onRevert)
+                    .focused($focus, equals: .action)
             }
             HStack(spacing: Tokens.Space.sp6) {
                 ForEach(FileRow.counts(added: added, removed: removed), id: \.0) { text, role in
@@ -494,7 +524,7 @@ public struct FileRow: View {
         .padding(.trailing, Tokens.Space.sp8)
         .frame(height: look.scaled(32))
         .rowChrome(
-            ControlState(isHovered: hovering, isSelected: isSelected)
+            ControlState(isHovered: hovering, isFocused: rowFocused, isSelected: isSelected)
         )
         .onHover { isHovered = $0 }
         .help(path)

@@ -73,7 +73,6 @@ public struct SecretField: View {
                         shown ? .eyeOff : .eye, name: SecretField.eyeName(shown: shown),
                         isOn: $shown, size: .small
                     )
-                    .padding(.trailing, -6)
                 }
             }
             .onHover { isHovered = $0 }

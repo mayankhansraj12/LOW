@@ -310,7 +310,6 @@ public struct SearchField: View {
                     .accessibility(SearchField.descriptor(name, value: text))
                 if !text.isEmpty {
                     IconButton(.close, name: "Clear", size: .small) { text = "" }
-                        .padding(.trailing, -6)
                 }
             }
         }

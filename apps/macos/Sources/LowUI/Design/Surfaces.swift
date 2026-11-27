@@ -157,6 +157,27 @@ private struct FocusRing: ViewModifier {
     }
 }
 
+extension View {
+    /// Disables a control that applies but cannot run now, and states why in its tooltip
+    /// (5.1: "Stop the turn first"). An action that cannot apply is hidden instead.
+    public func disabled(_ isDisabled: Bool, reason: String?) -> some View {
+        modifier(DisabledReason(isDisabled: isDisabled, reason: reason))
+    }
+}
+
+private struct DisabledReason: ViewModifier {
+    let isDisabled: Bool
+    let reason: String?
+
+    func body(content: Content) -> some View {
+        if isDisabled, let reason {
+            content.disabled(true).help(reason)
+        } else {
+            content.disabled(isDisabled)
+        }
+    }
+}
+
 /// The two levels of floating surfaces (3.7).
 public enum Elevation: Hashable, Sendable {
     /// Menus, popovers, the completion popup, tooltips, toasts, the "Jump to latest" pill.
