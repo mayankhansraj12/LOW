@@ -145,9 +145,9 @@ mod tests {
         let r = reply(&b, &mut rx, line).await;
         assert_eq!(r.result, Some(json!({"projects": []})));
 
-        // A method whose package has not landed yet.
+        // Package R2's jobs: nothing running, nothing to resume.
         let r = reply(&b, &mut rx, r#"{"id":4,"method":"jobs.list","params":{}}"#).await;
-        assert_eq!(r.error.unwrap().kind, ErrorKind::Unsupported);
+        assert_eq!(r.result, Some(json!({"jobs": []})));
 
         // Not a request: dropped without a reply.
         b.handle("not json").await;
