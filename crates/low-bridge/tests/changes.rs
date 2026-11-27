@@ -1,0 +1,211 @@
+//! Package R4 end to end: the real server on a `tokio::io::duplex`, `MockProvider` as the
+//! model. `session.diff` numbers its lines and shows created, binary and deleted files.
+
+mod common;
+
+use common::{Client, Home, Mirror};
+use low_bridge::BridgeConfig;
+use low_bridge::wire::{DiffKind, DiffLine};
+use low_core::host::HostConfig;
+use low_core::wiring::{ModelRequest, Target};
+use low_providers::mock::{MockProvider, MockReply};
+use low_types::ProviderKind;
+use serde_json::{Value, json};
+use std::sync::Arc;
+use std::time::Duration;
+
+/// A host whose sessions all take their answers from `replies`, in order.
+fn start(home: &Home, replies: Vec<MockReply>) -> Client {
+    let provider = Arc::new(MockProvider::new(replies));
+    let mut host = HostConfig::new(home.paths.clone());
+    host.targets = Some(Arc::new(move |_: &ModelRequest| {
+        Ok(Target {
+            provider: provider.clone(),
+            model: "demo".into(),
+            kind: ProviderKind::Mock,
+            label: "mock/demo".into(),
+            thinking: None,
+            sampling: Default::default(),
+            window: 32_768,
+            read_tps: None,
+            server: None,
+            owned_server: None,
+            pricing: None,
+        })
+    }));
+    Client::start_cfg(BridgeConfig { host, mock: None }, 1 << 20)
+}
+
+fn tool(id: &str, name: &str, input: Value) -> MockReply {
+    MockReply::tool(id, name, input)
+}
+
+fn line(k: DiffKind, t: &str, o: Option<u32>, n: Option<u32>) -> DiffLine {
+    DiffLine {
+        k,
+        t: t.into(),
+        o,
+        n,
+    }
+}
+
+/// Edits go ahead without asking (the approval flow has tests of its own).
+async fn accept_edits(c: &mut Client, id: &str) {
+    let op = json!({"type": "set_mode", "data": {"mode": "accept-edits"}});
+    c.ok("session.op", json!({"id": id, "op": op})).await;
+}
+
+async fn send(c: &mut Client, id: &str, text: &str) {
+    let r = c.ok("session.send", json!({"id": id, "text": text})).await;
+    assert_eq!(r["action"], "sent");
+}
+
+fn idle_with(m: &Mirror, files: usize) -> bool {
+    !m.state.status.busy && m.state.changes.len() == files
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn session_diff_numbers_lines_and_shows_created_binary_and_deleted_files() {
+    let home = Home::new("changes-diff");
+    let dir = home.folder("proj");
+    let twelve: String = (1..=12).map(|i| format!("l{i}\n")).collect();
+    std::fs::write(dir.join("x.txt"), &twelve).unwrap();
+    std::fs::write(dir.join("README.md"), "untouched\n").unwrap();
+    let mut c = start(
+        &home,
+        vec![
+            tool("c1", "read", json!({"path": "x.txt"})),
+            tool(
+                "c2",
+                "edit",
+                json!({"path": "x.txt", "old": "\nl2\n", "new": "\nL2\n"}),
+            ),
+            tool(
+                "c3",
+                "edit",
+                json!({"path": "x.txt", "old": "\nl11\n", "new": "\nL11\n"}),
+            ),
+            tool("c4", "write", json!({"path": "n.txt", "content": "hi\n"})),
+            tool(
+                "c5",
+                "write",
+                json!({"path": "bin.dat", "content": "PNG\u{0}\u{1}"}),
+            ),
+            MockReply::text("Done."),
+        ],
+    );
+    c.hello().await;
+    let (_, id) = c.new_session(&dir).await;
+    let mut m = c.attach(&id, 200).await;
+    accept_edits(&mut c, &id).await;
+    send(&mut c, &id, "Change some files.").await;
+    c.follow(&mut m, |m| idle_with(m, 3)).await;
+    c.ok("session.detach", json!({"id": id})).await;
+
+    // Two hunks of three lines of context, numbered from their headers.
+    let d = c
+        .ok("session.diff", json!({"id": id, "path": "x.txt"}))
+        .await;
+    assert_eq!(d["path"], "x.txt");
+    let lines: Vec<DiffLine> = serde_json::from_value(d["lines"].clone()).unwrap();
+    use DiffKind::{Add, Ctx, Del, Hunk, Meta};
+    let ctx = |t: &str, i: u32| line(Ctx, t, Some(i), Some(i));
+    assert_eq!(
+        lines,
+        [
+            line(Meta, "--- a/x.txt", None, None),
+            line(Meta, "+++ b/x.txt", None, None),
+            line(Hunk, "@@ -1,5 +1,5 @@", None, None),
+            ctx("l1", 1),
+            line(Del, "l2", Some(2), None),
+            line(Add, "L2", None, Some(2)),
+            ctx("l3", 3),
+            ctx("l4", 4),
+            ctx("l5", 5),
+            line(Hunk, "@@ -8,5 +8,5 @@", None, None),
+            ctx("l8", 8),
+            ctx("l9", 9),
+            ctx("l10", 10),
+            line(Del, "l11", Some(11), None),
+            line(Add, "L11", None, Some(11)),
+            ctx("l12", 12),
+        ]
+    );
+
+    // A file the session created has no old side; any spelling of its path will do, and
+    // the answer names it as `changes` does.
+    let d = c
+        .ok("session.diff", json!({"id": id, "path": "./n.txt"}))
+        .await;
+    assert_eq!(d["path"], "n.txt");
+    let lines: Vec<DiffLine> = serde_json::from_value(d["lines"].clone()).unwrap();
+    assert_eq!(
+        lines,
+        [
+            line(Meta, "--- /dev/null", None, None),
+            line(Meta, "+++ b/n.txt", None, None),
+            line(Hunk, "@@ -0,0 +1 @@", None, None),
+            line(Add, "hi", None, Some(1)),
+        ]
+    );
+    let absolute = dir.join("n.txt");
+    let d = c
+        .ok(
+            "session.diff",
+            json!({"id": id, "path": absolute.to_str().unwrap()}),
+        )
+        .await;
+    assert_eq!(d["path"], "n.txt");
+
+    // A binary file is one note.
+    let d = c
+        .ok("session.diff", json!({"id": id, "path": "bin.dat"}))
+        .await;
+    assert_eq!(
+        d["lines"],
+        json!([{"k": "meta", "t": "Binary files /dev/null and b/bin.dat differ"}])
+    );
+
+    // Deleted since: no new side. A created file deleted again has nothing left to show.
+    std::fs::remove_file(dir.join("x.txt")).unwrap();
+    std::fs::remove_file(dir.join("n.txt")).unwrap();
+    let d = c
+        .ok("session.diff", json!({"id": id, "path": "x.txt"}))
+        .await;
+    let lines: Vec<DiffLine> = serde_json::from_value(d["lines"].clone()).unwrap();
+    assert_eq!(lines[1], line(Meta, "+++ /dev/null", None, None));
+    assert_eq!(lines[2], line(Hunk, "@@ -1,12 +0,0 @@", None, None));
+    assert_eq!(lines.len(), 3 + 12);
+    for (i, l) in lines[3..].iter().enumerate() {
+        let n = i as u32 + 1;
+        assert_eq!(*l, line(Del, &format!("l{n}"), Some(n), None));
+    }
+    let d = c
+        .ok("session.diff", json!({"id": id, "path": "n.txt"}))
+        .await;
+    assert_eq!(d["lines"], json!([]));
+
+    // A file the session did not change, and a session that is not open.
+    let mut m = c.attach(&id, 200).await;
+    let (kind, message) = c
+        .fails("session.diff", json!({"id": id, "path": "README.md"}))
+        .await;
+    assert_eq!(kind, "bad_params");
+    assert!(message.contains("did not change README.md"), "{message}");
+    let (kind, _) = c
+        .fails(
+            "session.diff",
+            json!({"id": "20250101-0000-zzzzzz", "path": "x.txt"}),
+        )
+        .await;
+    assert_eq!(kind, "unknown_session");
+    // Refused before the engine was asked: nothing was added to the transcript.
+    let cells = m.state.total_cells;
+    for g in c.drain(Duration::from_millis(300)).await {
+        if g.method() == Some("session.update") {
+            m.apply(&serde_json::from_value(g.msg["params"].clone()).unwrap());
+        }
+    }
+    assert_eq!(m.state.total_cells, cells);
+    c.shutdown().await;
+}

@@ -337,8 +337,11 @@ not know.
 back to `idle` (sent as `app.event`).
 
 **`session.diff`** `{"id":…, "path":"src/parse.rs"}` → `{"path":…, "lines":[DiffLine]}`: the
-change from before the session first touched the file to now (section 9.7). `bad_params`
-when the session did not change that file.
+change from before the session first touched the file to now (section 9.7). `path` is the
+file as `changes` lists it; another spelling of the same file (`./src/parse.rs`, an
+absolute path) is accepted, and the result names it as `changes` does. The session must be
+open; it need not be attached. Errors: `unknown_session`, `bad_params` when the session did
+not change that file (or reverted it), `io` when the file's saved copy cannot be read.
 
 **`complete.files`** `{"id":…, "query":"src/pa", "limit":20}` →
 `{"items":[{"path":"src/parse.rs","dir":false},{"path":"src/parser/","dir":true}]}`: files
@@ -633,6 +636,12 @@ that changed it. `session.diff` returns the change as `DiffLine`s:
 | `t` | string | The line without its `+`, `-` or space prefix. |
 | `o` | int? | Line number in the old file (`ctx`, `del`). |
 | `n` | int? | Line number in the new file (`ctx`, `add`). |
+
+The lines are a unified diff with three lines of context, as git writes one: first the
+`meta` lines `--- a/src/parse.rs` and `+++ b/src/parse.rs`, with `/dev/null` for a side
+where the file does not exist (a file the session created, or one deleted since), then the
+hunks. A binary file (a NUL byte in its first 8000 bytes) is one `meta` line, `Binary files
+a/img.png and b/img.png differ`. A file whose content is back to what it was has no lines.
 
 ### 9.8 Windows and paging
 

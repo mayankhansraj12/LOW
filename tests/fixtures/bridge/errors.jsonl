@@ -19,8 +19,8 @@
 {"dir":"h2c","msg":{"id":9,"error":{"code":-32000,"kind":"not_attached","message":"session 20261127-0915-k3f9aq is not attached"}}}
 {"dir":"c2h","msg":{"id":10,"method":"projects.add","params":{"path":"/Users/demo/code/missing"}}}
 {"dir":"h2c","msg":{"id":10,"error":{"code":-32000,"kind":"io","message":"/Users/demo/code/missing: No such file or directory (os error 2)"}}}
-{"dir":"c2h","note":"A method this host does not implement yet.","msg":{"id":11,"method":"session.diff","params":{"id":"20261127-0915-k3f9aq","path":"src/parse.rs"}}}
-{"dir":"h2c","msg":{"id":11,"error":{"code":-32000,"kind":"unsupported","message":"`session.diff` is not supported by this host yet"}}}
+{"dir":"c2h","note":"A diff needs the session open, not only saved.","msg":{"id":11,"method":"session.diff","params":{"id":"20261127-0915-k3f9aq","path":"src/parse.rs"}}}
+{"dir":"h2c","msg":{"id":11,"error":{"code":-32000,"kind":"unknown_session","message":"no open session 20261127-0915-k3f9aq"}}}
 {"dir":"c2h","note":"Loading a large local model takes a while (session.open allows 180 s).","msg":{"id":12,"method":"session.open","params":{"new":{"project":"5c1e0a9f3b7d","model":"local/bonsai-2.5-27b"}}}}
 {"dir":"c2h","msg":{"id":13,"method":"projects.list","params":{}}}
 {"dir":"h2c","note":"Replies come in any order: match them by id.","msg":{"id":13,"result":{"projects":[{"id":"5c1e0a9f3b7d","path":"/Users/demo/code/parsekit","name":"parsekit","last_opened":1795770900,"pinned":true,"trusted":true},{"id":"9a2f61c04e88","path":"/Users/demo/notes","name":"notes","last_opened":1795684800,"pinned":false,"trusted":false}]}}}
