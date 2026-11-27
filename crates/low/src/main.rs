@@ -4,6 +4,7 @@ mod agent_print;
 mod auth_cmd;
 mod cli;
 mod doctor;
+mod host_cmd;
 mod interactive;
 mod local_cmd;
 mod print;
@@ -18,7 +19,12 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let paths = Paths::resolve();
-    init_logging(&paths);
+    if matches!(cli.command, Some(Cmd::Host { .. })) {
+        // stdout belongs to the protocol; the app reads the log from stderr.
+        host_cmd::init_logging();
+    } else {
+        init_logging(&paths);
+    }
     // Saved API keys live in the OS keychain (LOW_KEYCHAIN=off keeps them in a file).
     low_core::secrets::use_os_keychain();
     let rt = match tokio::runtime::Builder::new_multi_thread()
@@ -33,6 +39,18 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    if let Some(Cmd::Host { stdio, mock }) = &cli.command {
+        let result = host_cmd::run(&rt, paths, *stdio, mock.as_deref(), cli.dangerously_auto);
+        // A read of stdin may still be waiting after `shutdown`: do not wait for it.
+        rt.shutdown_background();
+        return match result {
+            Ok(code) => code,
+            Err(e) => {
+                eprintln!("low: {e:#}");
+                ExitCode::from(1)
+            }
+        };
+    }
     let interactive_cmd =
         cli.print.is_none() && matches!(cli.command, None | Some(Cmd::Tui) | Some(Cmd::Gui));
     if interactive_cmd {
@@ -84,7 +102,9 @@ async fn run(mut cli: Cli, paths: Paths) -> anyhow::Result<ExitCode> {
     match cli.command {
         Some(Cmd::Setup) => setup::run(&paths).await,
         Some(Cmd::Doctor) => doctor::run(&paths, &cfg).await,
-        Some(Cmd::Tui) | Some(Cmd::Gui) | None => unreachable!("handled in main"),
+        Some(Cmd::Tui) | Some(Cmd::Gui) | Some(Cmd::Host { .. }) | None => {
+            unreachable!("handled in main")
+        }
         Some(Cmd::Auth { cmd }) => auth_cmd::run(cmd, &paths, &cfg),
         Some(Cmd::Sessions) => sessions_cmd::list(&paths),
         Some(Cmd::Export { id, format }) => sessions_cmd::export(&paths, &id, format),

@@ -22,6 +22,7 @@ low-core = { path = "crates/low-core", version = "0.1.0" }
 low-view = { path = "crates/low-view", version = "0.1.0" }
 low-tui = { path = "crates/low-tui", version = "0.1.0" }
 low-app = { path = "crates/low-app", version = "0.1.0", default-features = false }
+low-bridge = { path = "crates/low-bridge", version = "0.1.0" }
 
 # Async
 tokio = { version = "1.54", default-features = false }

@@ -137,6 +137,16 @@ pub enum Cmd {
         #[command(subcommand)]
         cmd: LocalCmd,
     },
+    /// Serve the app protocol (JSON lines) for the macOS app.
+    #[command(hide = true)]
+    Host {
+        /// On stdin and stdout.
+        #[arg(long)]
+        stdio: bool,
+        /// Answer with the scripted model replies in FILE instead of real models.
+        #[arg(long, value_name = "FILE")]
+        mock: Option<std::path::PathBuf>,
+    },
 }
 
 #[derive(Clone, Debug, Subcommand)]
