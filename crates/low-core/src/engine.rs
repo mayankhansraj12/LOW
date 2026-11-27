@@ -11,10 +11,10 @@ use futures_util::StreamExt;
 use low_providers::{CancellationToken, ChatRequest, Provider, ProviderError};
 use low_types::{
     ApprovalRequest, AskRequest, Command, ContentBlock, Decision, EpochReason, Event, Level,
-    LiveTurn, Message, ModelRef, Op, Pending, PermissionMode, PreviewKind, ProviderKind,
-    ReadProgressInfo, ReasoningConfig, ReasoningLevel, RequestId, ResultPart, Role, Sampling,
-    ServerStatus, SessionId, SessionInfo, SessionStats, Snapshot, StopReason, StreamEvent, Timings,
-    Todo, ToolCall, ToolSummary, TurnStats, Usage,
+    LiveTurn, Message, ModelRef, Op, Pending, PermissionMode, PreviewKind, ProviderKind, QueueId,
+    QueuedMessage, ReadProgressInfo, ReasoningConfig, ReasoningLevel, RequestId, ResultPart, Role,
+    Sampling, ServerStatus, SessionId, SessionInfo, SessionStats, Snapshot, StopReason,
+    StreamEvent, Timings, Todo, ToolCall, ToolSummary, TurnStats, Usage,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
@@ -142,7 +142,10 @@ struct Engine {
     subscribers: Vec<mpsc::UnboundedSender<Event>>,
     ops: mpsc::UnboundedReceiver<Op>,
     attach_rx: mpsc::UnboundedReceiver<AttachReply>,
-    queued: VecDeque<Op>,
+    /// Ops that wait for the running turn to end, in the order they came; the user
+    /// messages among them are listed for frontends by their id.
+    queued: VecDeque<(QueueId, Op)>,
+    next_queued: u64,
     next_request: u64,
     stats: SessionStats,
     todos: Vec<Todo>,
@@ -305,6 +308,7 @@ impl Engine {
             ops,
             attach_rx,
             queued: VecDeque::new(),
+            next_queued: 1,
             next_request: 1,
             stats: SessionStats::default(),
             todos: Vec::new(),
@@ -494,6 +498,7 @@ impl Engine {
             todos: self.todos.clone(),
             changes: self.change_summaries(),
             pins: self.pin_list(),
+            queued: self.queued_messages(),
             mode: self.perms.mode,
             model: self.cfg.model_ref.clone(),
             reasoning: self.reasoning,
@@ -520,7 +525,14 @@ impl Engine {
     async fn run(mut self) {
         while !self.shutdown {
             let op = match self.queued.pop_front() {
-                Some(op) => op,
+                Some((_, op)) => {
+                    if let Op::UserMessage { .. } = op {
+                        // Taken: it leaves the list as its turn starts.
+                        let messages = self.queued_messages();
+                        self.emit(Event::Queued { messages });
+                    }
+                    op
+                }
                 None => tokio::select! {
                     op = self.ops.recv() => match op {
                         Some(op) => op,
@@ -536,16 +548,58 @@ impl Engine {
         }
     }
 
-    /// Ops that arrive while a turn runs: mode changes, renames and questions about files are
-    /// answered now, the rest wait.
+    /// Ops that arrive while a turn runs: mode changes, renames, taking back a queued
+    /// message and questions about files are answered now, the rest wait.
     fn defer(&mut self, op: Op) {
         match op {
             Op::SetMode { mode } => self.apply_mode(mode),
             Op::SetTitle { title } => self.set_title(title),
             Op::FileDiff { path } => self.file_diff(&path),
             Op::RewindPreview { to } => self.rewind_preview(to),
+            Op::Unqueue { id } => self.unqueue(id),
             Op::Interrupt | Op::Approval { .. } | Op::AskAnswer { .. } => {}
-            other => self.queued.push_back(other),
+            other => {
+                let message = matches!(other, Op::UserMessage { .. });
+                self.queued.push_back((QueueId(self.next_queued), other));
+                self.next_queued += 1;
+                if message {
+                    let messages = self.queued_messages();
+                    self.emit(Event::Queued { messages });
+                }
+            }
+        }
+    }
+
+    /// The user messages among the ops that wait, oldest first.
+    fn queued_messages(&self) -> Vec<QueuedMessage> {
+        self.queued
+            .iter()
+            .filter_map(|(id, op)| match op {
+                Op::UserMessage { text } => Some(QueuedMessage {
+                    id: *id,
+                    text: text.clone(),
+                }),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// `Op::Unqueue`: drop a message that still waits; one already taken stays sent.
+    fn unqueue(&mut self, id: QueueId) {
+        let waiting = self
+            .queued
+            .iter()
+            .position(|(q, op)| *q == id && matches!(op, Op::UserMessage { .. }));
+        match waiting {
+            Some(i) => {
+                self.queued.remove(i);
+                let messages = self.queued_messages();
+                self.emit(Event::Queued { messages });
+            }
+            None => self.notice(
+                Level::Warn,
+                "that message is no longer waiting: it was sent already",
+            ),
         }
     }
 
@@ -623,6 +677,7 @@ impl Engine {
             Op::RevertFile { path } => self.revert_file(&path),
             Op::FileDiff { path } => self.file_diff(&path),
             Op::RewindPreview { to } => self.rewind_preview(to),
+            Op::Unqueue { id } => self.unqueue(id),
             Op::Suspend => self.emit(Event::Suspended),
             Op::Shutdown => self.shutdown = true,
             Op::Interrupt | Op::Approval { .. } | Op::AskAnswer { .. } => {}
@@ -2423,6 +2478,117 @@ mod tests {
             resumed.attach().await.unwrap().0.pins,
             [pin(1, "Keep the public API stable")]
         );
+    }
+
+    #[tokio::test]
+    async fn a_queued_message_is_taken_back_exactly_and_never_once_sent() {
+        let dir = tmp("unqueue");
+        let ask = |id: &str, q: &str| MockReply::tool(id, "ask", json!({ "question": q }));
+        let mock = Arc::new(MockProvider::new([
+            ask("q1", "first?"),
+            MockReply::text("first done"),
+            ask("q2", "second?"),
+            MockReply::text("alpha done"),
+            MockReply::text("charlie done"),
+        ]));
+        let handle = spawn(config(mock.clone(), dir, false, PermissionMode::Ask));
+        let (_s, mut rx) = handle.attach().await.unwrap();
+        let asked = |e: &Event| matches!(e, Event::AskRequested(_));
+        let question = |events: &[Event]| match events.last() {
+            Some(Event::AskRequested(a)) => a.id,
+            other => panic!("no question: {other:?}"),
+        };
+        let listed = |e: &Event| matches!(e, Event::Queued { .. });
+        let list = |events: &[Event]| match events.last() {
+            Some(Event::Queued { messages }) => messages.clone(),
+            other => panic!("no queue: {other:?}"),
+        };
+        let texts = |l: &[QueuedMessage]| l.iter().map(|m| m.text.clone()).collect::<Vec<_>>();
+
+        // Sent while the turn waits for an answer: each one queues, with its own id.
+        handle.send(Op::UserMessage {
+            text: "first".into(),
+        });
+        let q1 = question(&until(&mut rx, asked).await);
+        for text in ["alpha-message", "bravo-message", "charlie-message"] {
+            handle.send(Op::UserMessage { text: text.into() });
+        }
+        let mut lists = Vec::new();
+        for _ in 0..3 {
+            lists.push(list(&until(&mut rx, listed).await));
+        }
+        assert_eq!(texts(&lists[0]), ["alpha-message"]);
+        let all = lists[2].clone();
+        assert_eq!(
+            texts(&all),
+            ["alpha-message", "bravo-message", "charlie-message"]
+        );
+        assert!(all[0].id < all[1].id && all[1].id < all[2].id);
+        assert_eq!(handle.attach().await.unwrap().0.queued, all);
+
+        // Taking back the middle one leaves the others as they were; an id that is not
+        // waiting changes nothing.
+        handle.send(Op::Unqueue { id: all[1].id });
+        assert_eq!(
+            list(&until(&mut rx, listed).await),
+            [all[0].clone(), all[2].clone()]
+        );
+        handle.send(Op::Unqueue { id: QueueId(99) });
+        let events = until(&mut rx, |e| warning(e).is_some()).await;
+        assert!(!events.iter().any(listed), "{events:?}");
+
+        // The turn ends and the engine takes the first message: from then on it stays sent.
+        handle.send(Op::AskAnswer {
+            request: q1,
+            answer: "yes".into(),
+        });
+        let events = until(&mut rx, asked).await;
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Event::Queued { messages } if texts(messages) == ["charlie-message"])),
+            "{events:?}"
+        );
+        let q2 = question(&events);
+        handle.send(Op::Unqueue { id: all[0].id });
+        let events = until(&mut rx, |e| warning(e).is_some()).await;
+        assert!(
+            warning(events.last().unwrap())
+                .unwrap()
+                .contains("sent already")
+        );
+        assert!(!events.iter().any(listed), "{events:?}");
+        assert_eq!(
+            texts(&handle.attach().await.unwrap().0.queued),
+            ["charlie-message"]
+        );
+
+        handle.send(Op::AskAnswer {
+            request: q2,
+            answer: "yes".into(),
+        });
+        let events = until(
+            &mut rx,
+            |e| matches!(e, Event::Queued { messages } if messages.is_empty()),
+        )
+        .await;
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Event::TurnFinished { .. }))
+        );
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        assert!(handle.attach().await.unwrap().0.queued.is_empty());
+
+        // The model saw the first message, then alpha, then charlie, and never bravo.
+        let reqs = mock.requests.lock().unwrap();
+        let sent = serde_json::to_string(&*reqs.last().unwrap().messages).unwrap();
+        let at = |t: &str| {
+            sent.find(t)
+                .unwrap_or_else(|| panic!("{t} not sent: {sent}"))
+        };
+        assert!(at("first") < at("alpha-message") && at("alpha-message") < at("charlie-message"));
+        assert!(!sent.contains("bravo-message"), "{sent}");
     }
 
     #[tokio::test]

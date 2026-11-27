@@ -5,9 +5,9 @@
 //! `--output-format stream-json` and (later) a socket protocol.
 
 use crate::{
-    BlockKind, CheckpointId, ItemId, Message, ModelRef, ReasoningLevel, RequestId, SessionId,
-    SessionStats, StopReason, Timings, ToolCall, ToolCallId, ToolKind, ToolSummary, TurnStats,
-    Usage,
+    BlockKind, CheckpointId, ItemId, Message, ModelRef, QueueId, ReasoningLevel, RequestId,
+    SessionId, SessionStats, StopReason, Timings, ToolCall, ToolCallId, ToolKind, ToolSummary,
+    TurnStats, Usage,
 };
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -150,6 +150,12 @@ pub enum Command {
 pub enum Op {
     UserMessage {
         text: String,
+    },
+    /// Take back a message that waits for the running turn to end ([`Snapshot::queued`]),
+    /// so it is never sent. A message the engine has taken already is not touched; a notice
+    /// says so. Answered at once, also while a turn runs.
+    Unqueue {
+        id: QueueId,
     },
     Interrupt,
     Approval {
@@ -405,6 +411,14 @@ pub enum Pending {
     Ask(AskRequest),
 }
 
+/// A message sent while a turn ran, waiting for the engine to take it when the turn ends.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueuedMessage {
+    /// The same for as long as it waits; [`Op::Unqueue`] takes it back by this.
+    pub id: QueueId,
+    pub text: String,
+}
+
 /// A note the user pinned ([`Command::Pin`]): it stays in front of the model for the rest
 /// of the session, across compactions. Numbered from 1 in the order pinned;
 /// [`Command::Unpin`] takes the number, and the pins after it move up one.
@@ -431,6 +445,9 @@ pub struct Snapshot {
     /// The pinned notes, by number.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pins: Vec<Pin>,
+    /// Messages sent while the turn ran, waiting for it to end, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queued: Vec<QueuedMessage>,
     pub mode: PermissionMode,
     pub model: ModelRef,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -494,6 +511,11 @@ pub enum Event {
     /// The pinned notes, whole, after one was pinned or unpinned.
     Pins {
         pins: Vec<Pin>,
+    },
+    /// The messages waiting to be sent, whole, whenever that changes: one was queued, taken
+    /// back ([`Op::Unqueue`]), or taken by the engine (its turn starts next).
+    Queued {
+        messages: Vec<QueuedMessage>,
     },
     ModeChanged {
         mode: PermissionMode,
@@ -652,6 +674,7 @@ mod tests {
             todos: Vec::new(),
             changes: Vec::new(),
             pins: Vec::new(),
+            queued: Vec::new(),
             mode: PermissionMode::Ask,
             model: ModelRef::new("local", "m"),
             reasoning: None,
@@ -688,6 +711,7 @@ mod tests {
             todos: Vec::new(),
             changes: Vec::new(),
             pins: Vec::new(),
+            queued: Vec::new(),
             mode: PermissionMode::Ask,
             model: ModelRef::new("local", "m"),
             reasoning: None,
@@ -723,6 +747,37 @@ mod tests {
             r#"{"type":"pins","data":{"pins":[{"id":1,"text":"Always run cargo fmt before finishing"}]}}"#
         );
         assert_eq!(serde_json::from_str::<Event>(&s).unwrap(), e);
+    }
+
+    #[test]
+    fn queued_messages_round_trip_and_old_snapshots_load() {
+        let mut snap = snapshot();
+        let s = serde_json::to_string(&snap).unwrap();
+        assert!(!s.contains("\"queued\""), "{s}");
+        let queued = QueuedMessage {
+            id: QueueId(3),
+            text: "Then update the changelog".into(),
+        };
+        snap.queued.push(queued.clone());
+        let s = serde_json::to_string(&snap).unwrap();
+        assert!(
+            s.contains(r#""queued":[{"id":3,"text":"Then update the changelog"}]"#),
+            "{s}"
+        );
+        assert_eq!(serde_json::from_str::<Snapshot>(&s).unwrap(), snap);
+        let e = Event::Queued {
+            messages: vec![queued],
+        };
+        let s = serde_json::to_string(&e).unwrap();
+        assert_eq!(
+            s,
+            r#"{"type":"queued","data":{"messages":[{"id":3,"text":"Then update the changelog"}]}}"#
+        );
+        assert_eq!(serde_json::from_str::<Event>(&s).unwrap(), e);
+        let op = Op::Unqueue { id: QueueId(3) };
+        let s = serde_json::to_string(&op).unwrap();
+        assert_eq!(s, r#"{"type":"unqueue","data":{"id":3}}"#);
+        assert_eq!(serde_json::from_str::<Op>(&s).unwrap(), op);
     }
 
     #[test]

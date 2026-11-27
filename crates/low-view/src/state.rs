@@ -3,8 +3,8 @@
 use crate::markdown::{self, MdBlock};
 use low_types::{
     BlockKind, ContentBlock, ContextMeter, EpochReason, Event, FileChangeSummary, Level, Origin,
-    Pending, PermissionMode, Pin, ReadProgressInfo, ReasoningLevel, SessionInfo, SessionStats,
-    Snapshot, Timings, Todo, ToolSummary, TurnStats, result_text,
+    Pending, PermissionMode, Pin, QueuedMessage, ReadProgressInfo, ReasoningLevel, SessionInfo,
+    SessionStats, Snapshot, Timings, Todo, ToolSummary, TurnStats, result_text,
 };
 use std::collections::VecDeque;
 use std::time::Instant;
@@ -89,6 +89,9 @@ pub struct AppState {
     pub rewind_preview: Option<(low_types::ItemId, Vec<FileChangeSummary>)>,
     /// The pinned notes, numbered from 1 (`Command::Unpin` takes the number).
     pub pins: Vec<Pin>,
+    /// Messages sent during the turn that wait for it to end, oldest first; `Op::Unqueue`
+    /// takes one back.
+    pub queued: Vec<QueuedMessage>,
     pub pending: VecDeque<Pending>,
     pub stats: SessionStats,
     pub last_turn: Option<TurnStats>,
@@ -152,6 +155,7 @@ impl AppState {
             diff: None,
             rewind_preview: None,
             pins: snap.pins.clone(),
+            queued: snap.queued.clone(),
             pending: snap.pending.iter().cloned().collect(),
             stats: snap.stats.clone(),
             last_turn: None,
@@ -456,6 +460,7 @@ impl AppState {
             Event::Context(m) => self.meter = m.clone(),
             Event::Todos { todos } => self.todos = todos.clone(),
             Event::Pins { pins } => self.pins = pins.clone(),
+            Event::Queued { messages } => self.queued = messages.clone(),
             Event::ModeChanged { mode } => self.mode = *mode,
             Event::ModelChanged { model } => self.model = model.to_string(),
             Event::ReasoningChanged { level } => self.reasoning = *level,
@@ -611,6 +616,7 @@ mod tests {
             todos: Vec::new(),
             changes: Vec::new(),
             pins: Vec::new(),
+            queued: Vec::new(),
             mode: PermissionMode::Ask,
             model: ModelRef::new("local", "m"),
             reasoning: None,
@@ -844,5 +850,26 @@ mod tests {
             pins: vec![pin(1, "Keep the API stable")],
         });
         assert_eq!(s.pins, vec![pin(1, "Keep the API stable")]);
+    }
+
+    #[test]
+    fn queued_messages_come_from_the_snapshot_and_follow_their_event() {
+        let queued = |id, text: &str| QueuedMessage {
+            id: low_types::QueueId(id),
+            text: text.into(),
+        };
+        let mut sn = snap();
+        sn.busy = true;
+        sn.queued = vec![queued(1, "then run the tests")];
+        let mut s = AppState::new(&sn, false);
+        assert_eq!(s.queued, sn.queued);
+        s.apply(&Event::Queued {
+            messages: vec![queued(1, "then run the tests"), queued(2, "and commit")],
+        });
+        assert_eq!(s.queued.len(), 2);
+        s.apply(&Event::Queued {
+            messages: vec![queued(2, "and commit")],
+        });
+        assert_eq!(s.queued, vec![queued(2, "and commit")]);
     }
 }

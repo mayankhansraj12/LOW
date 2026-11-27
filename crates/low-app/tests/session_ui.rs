@@ -36,6 +36,7 @@ fn snapshot(busy: bool) -> Snapshot {
         todos: Vec::new(),
         changes: Vec::new(),
         pins: Vec::new(),
+        queued: Vec::new(),
         mode: PermissionMode::Ask,
         model: ModelRef::new("mock", "demo"),
         reasoning: None,
