@@ -1,7 +1,7 @@
 //! First-run setup: where models run, then a project folder, then the first session.
 
 use super::action::ApiKey;
-use low_types::ProjectId;
+use low_types::{JobId, ProjectId};
 use std::path::PathBuf;
 
 /// The onboarding pages, in order.
@@ -98,25 +98,32 @@ impl Check {
     }
 }
 
-/// A provider's models, after a key test.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ModelList {
-    pub models: Vec<String>,
-    /// The suggested model, when the provider has one.
-    pub default: Option<String>,
-    /// The provider accepted the key (false: it could not be asked).
-    pub verified: bool,
-    pub note: Option<String>,
+/// What a background job of the host was started for, so its result reaches the page that
+/// asked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JobPurpose {
+    /// Check a cloud API key (it lists the models when the provider allows).
+    KeyCheck(CloudProvider),
+    /// The cloud provider's model list, when the key check gave none.
+    CloudModels(CloudProvider),
+    /// The models of a server the user runs, by the address typed.
+    ServerModels { url: String },
+    /// Download a catalog model.
+    Download { model: String },
 }
 
-/// A server's address as it answered, and its models.
+/// A catalog model that suits this computer.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct ServerModels {
-    pub base_url: String,
-    pub models: Vec<String>,
+pub struct Suggestion {
+    /// The catalog id, which a download takes.
+    pub id: String,
+    pub name: String,
+    pub about: String,
+    /// The smallest download, in GB.
+    pub size_gb: f64,
 }
 
-/// Local models already set up, and the llama-server LOW would use.
+/// Local models already set up, llama-server, and what this computer could run.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LocalInfo {
     /// Ids from `[[local.models]]`.
@@ -125,6 +132,27 @@ pub struct LocalInfo {
     pub server: Option<String>,
     /// How to install llama.cpp on this system.
     pub install_hint: String,
+    /// What the computer has for models, e.g. "Apple M5, 10.6 GB free for models".
+    pub machine: String,
+    /// Catalog models likely to fit, smallest first.
+    pub suggestions: Vec<Suggestion>,
+    /// The one to suggest, as an index into `suggestions`.
+    pub suggested: Option<usize>,
+    /// How many catalog models were left out as too big.
+    pub too_big: usize,
+}
+
+/// A model download in progress.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Download {
+    /// The catalog id.
+    pub model: String,
+    /// The host's job, once started.
+    pub job: Option<JobId>,
+    pub done: u64,
+    pub total: u64,
+    /// The file being fetched.
+    pub note: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -133,7 +161,11 @@ pub struct CloudForm {
     pub key: ApiKey,
     /// Where a key already saved for this provider comes from, e.g. `$ANTHROPIC_API_KEY`.
     pub saved_key: Option<String>,
+    /// The model to choose first once the models are listed, when the provider has one.
+    pub suggested: Option<String>,
     pub check: Check,
+    /// The model list is being fetched after the key check.
+    pub listing: bool,
     pub models: Vec<String>,
     pub model: Option<String>,
 }
@@ -226,6 +258,7 @@ pub struct LocalForm {
     pub model: Option<String>,
     /// A model file is being registered.
     pub adding: bool,
+    pub download: Option<Download>,
     pub error: Option<String>,
 }
 
@@ -303,6 +336,9 @@ pub enum OnboardingAction {
     LocalModel(String),
     /// Choose a `.gguf` file and register it.
     AddModelFile,
+    /// Download a suggested catalog model, by id.
+    Download(String),
+    CancelDownload,
     PickFolder,
     ChooseProject(ProjectId),
     /// Open the first session in the chosen folder.

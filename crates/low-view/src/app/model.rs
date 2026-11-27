@@ -2,8 +2,10 @@
 
 use super::action::{AppAction, Effect};
 use super::layout::{Layout, OpenRef, STATE_VERSION, SavedState};
-use super::onboarding::{Onboarding, Step};
-use low_types::{Level, OpenSession, Project, ProjectId, SessionId, SessionMeta, SessionStatus};
+use super::onboarding::{JobPurpose, Onboarding, Step};
+use low_types::{
+    JobEvent, JobId, Level, OpenSession, Project, ProjectId, SessionId, SessionMeta, SessionStatus,
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
 
@@ -98,6 +100,10 @@ pub struct AppModel {
     /// Opens in flight, so a second click does not start a second engine.
     pub(crate) opening: Vec<OpenSession>,
     pub(crate) after_add: Option<AfterAdd>,
+    /// Host jobs started from here, and what for.
+    pub(crate) jobs: HashMap<JobId, JobPurpose>,
+    /// Jobs that finished before the app heard they had started (results kept briefly).
+    pub(crate) early: HashMap<JobId, JobEvent>,
     next_toast: u64,
 }
 
@@ -130,6 +136,8 @@ impl AppModel {
             now: 0.0,
             opening: Vec::new(),
             after_add: None,
+            jobs: HashMap::new(),
+            early: HashMap::new(),
             next_toast: 1,
         }
     }

@@ -1,7 +1,9 @@
 //! What goes into the reducer ([`AppAction`]) and what comes out ([`Effect`]).
 
-use super::onboarding::{CloudProvider, LocalInfo, ModelList, OnboardingAction, ServerModels};
-use low_types::{AppEvent, OpenSession, Project, ProjectId, SessionId, SessionMeta};
+use super::onboarding::{CloudProvider, JobPurpose, LocalInfo, OnboardingAction};
+use low_types::{
+    AppEvent, JobId, JobSpec, OpenSession, Project, ProjectId, SessionId, SessionMeta,
+};
 use std::fmt;
 use std::path::PathBuf;
 
@@ -102,18 +104,22 @@ pub enum Outcome {
     FolderPicked(Option<PathBuf>),
     ModelFilePicked(Option<PathBuf>),
     Local(LocalInfo),
-    /// Where an existing key for the provider comes from (`None` = there is none).
+    /// Where an existing key for the provider comes from (`None` = there is none), and the
+    /// model it suggests first.
     KeyFound {
         provider: CloudProvider,
         source: Option<String>,
+        suggested: Option<String>,
     },
-    KeyTested {
-        provider: CloudProvider,
-        result: Result<ModelList, String>,
+    /// The host started a job; its progress arrives as `AppEvent::Job`.
+    JobStarted {
+        id: JobId,
+        purpose: JobPurpose,
     },
-    ServerTested {
-        url: String,
-        result: Result<ServerModels, String>,
+    /// A job could not be started (e.g. there is no key to check).
+    JobFailed {
+        purpose: JobPurpose,
+        error: String,
     },
     /// A model file was registered under this id.
     LocalAdded(Result<String, String>),
@@ -140,26 +146,31 @@ pub enum Effect {
     LoadSessions(ProjectId),
     PickFolder,
     PickModelFile,
-    /// The local models in config.toml and whether llama-server is installed.
+    /// The local models in config.toml, whether llama-server is installed, and catalog
+    /// models that suit this computer.
     LoadLocal,
     FindKey(CloudProvider),
-    /// Check a key and list the provider's models (`None`: use the key already saved).
-    TestKey {
+    /// Start a host job that checks a key (`None`: the key already saved), answered with
+    /// `Outcome::JobStarted` or `Outcome::JobFailed`.
+    CheckKey {
         provider: CloudProvider,
         key: Option<ApiKey>,
     },
-    TestServer {
-        url: String,
-        key: Option<ApiKey>,
+    /// Start a host job, answered with `Outcome::JobStarted`.
+    StartJob {
+        spec: JobSpec,
+        purpose: JobPurpose,
     },
+    CancelJob(JobId),
     StoreKey {
         provider: String,
         key: ApiKey,
     },
-    /// Add an OpenAI-compatible server as `[providers.<name>]`.
+    /// Add an OpenAI-compatible server as `[providers.<name>]`, with its key if it needs one.
     AddProvider {
         name: String,
         base_url: String,
+        key: Option<ApiKey>,
     },
     AddLocalModel(PathBuf),
     SetDefaultModel(String),
