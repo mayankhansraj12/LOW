@@ -1812,3 +1812,987 @@ area, 12 above the plan strip or composer.
 | A question waits below | `diamond_dot` in `warning` | Question waiting |
 
 A click, Enter on it, End, or Mod+Down scrolls to the end and follows again.
+
+## 6. Screens
+
+Each screen lists its layout, its content, its states and what the user can do. Mockups:
+`mockups/workspace.html`, `terminal.html`, `onboarding.html`, `settings-providers.html`,
+`models.html`, `palette.html`.
+
+### 6.1 Workspace
+
+The `workspace` route: sidebar, header, chat area, inspector (4.1).
+
+#### 6.1.1 Sidebar
+
+```
++----------------------------+
+| [+ New session       Mod+N]|  8 padding; button `control` high, full width
+| [(search) Search sessions ]|  8 below; small search field
+|                            |
+| v api-server               |  project row 28
+|  <> Fix flaky parser test  |  session rows 48
+|     Needs approval · edit… |
+|  (c) Add retry to the fetch|
+|     Queued for bonsai-2.5… |
+|  .  Upgrade dependencies   |
+|     Finished · 6 files …   |
+|     Show 7 more            |
+| v notes-site               |
+|  x  Draft the 0.4 changelog|
+| > dotfiles             (3) |
+|            (list scrolls)  |
++----------------------------+
+| (chip) bonsai-2.5-27b      |  local model row, two lines
+|        Ready · 7.9 of 10.6…|
+|        granite-4.2-8b  62% |  download row, 2 pt bar
+| (chip) Local models        |  navigation rows 28
+| (set)  Settings      Mod+, |
++----------------------------+
+```
+
+**Top.** "New session" is a secondary button, left-aligned, with the `plus` icon and its
+keycap at the right. It starts a session in the project of the selected session, or in the
+most recently used project; with no project it opens the folder chooser. Mod+Shift+N
+opens a menu of projects first. Below it, the search field.
+
+**List.** Padding 8. Projects in this order: pinned first, then by last use. Under each,
+its sessions by last activity, newest first; archived sessions are left out. Rows are
+specified in 5.13, states in 5.9. A project heading and its sessions are 2 apart; a
+project starts 10 below the previous project's last row.
+
+**Search.** Typing filters sessions by title with the fuzzy scorer; the matching letters
+are drawn in `text_strong`. Projects with no match are hidden; matching projects are shown
+open. Esc clears. No match: the text "No sessions match 'xyz'" in `small` `text_muted`.
+A small `filter` icon button at the field's right opens a menu: "Group by project"
+(default) or "Most recent first" (one flat list), and "Show archived".
+
+**Foot.** A `border_subtle` line above, padding 8, 2 between rows.
+
+- **Local model row**, shown when a local model is configured: the `chip` icon, the name
+  in `ui_medium`, and a second line in `small` `text_muted`. It opens the model manager on
+  Running.
+
+  | State | Second line |
+  |---|---|
+  | running | Ready · 7.9 of 10.6 GB, plus "· 1 waiting" when sessions queue for it |
+  | loading | Loading (with the `half_ring` glyph) |
+  | stopped | Stopped · starts when a session needs it |
+  | failed | Could not load, in `error` |
+  | llama.cpp missing | llama.cpp not found, in `warning` |
+  | several running | 2 models running · 9.1 of 10.6 GB |
+
+- **Download rows**, one per active download, two at most, then "1 more download": the
+  model's name and "62 % · 4 min" in `small` `text_muted`, and a thin progress bar. Each
+  opens the model manager on Downloads.
+- **Navigation rows**: "Local models" (`chip`) and "Settings" (`settings`, with its
+  keycap). The row of the open route is selected.
+
+**States of the whole sidebar.**
+
+| State | Shown |
+|---|---|
+| Session index loading | Four skeleton rows under each known project. |
+| No projects | "No projects yet" in `small` `text_muted`, and a ghost button "Add a project". |
+| A project with no sessions | Under its heading: "No sessions yet", `small` `text_muted`, left padding 30. |
+| A project's folder is missing | The heading has the `alert` icon; its sessions are `text_disabled`. |
+| Engine down | Every session shows the `dash` glyph; "New session" is disabled. |
+
+A folder dropped on the sidebar becomes a project (7.4).
+
+#### 6.1.2 Header
+
+```
+[=]  api-server  >  Fix flaky parser test            [ Rich | Terminal ]  +18 -4  [|=]  [...]
+```
+
+Height `header`, side padding 8, 8 between groups, 4 between the controls at the right.
+
+| Part | Spec | Does |
+|---|---|---|
+| Sidebar toggle | Icon button `sidebar`; pressed look while the sidebar is open. | Mod+B |
+| Project | `ui`, `text_muted`. | Click: a menu with "New session here", "Show in the file manager", "Copy path". |
+| Separator | `chevron_right` at 12, `text_disabled`. | |
+| Session title | `ui_strong`, `text_strong`, cut with an ellipsis; "New session" until the session has a title. | Double click, or Enter with focus on it: rename in place (a small field; Enter saves, Esc cancels). |
+| View switch | Segmented control: "Rich" (`chat`), "Terminal" (`terminal`). | F2 (6.2) |
+| Changes chip | Shown when the session has changed files: `+18` in `diff_add` and `−4` in `diff_del`, `code_small` at weight 500, in a ghost button `control` high. | Opens the inspector on Changes; closes it when it is already there. Mod+Shift+D |
+| Inspector toggle | Icon button `inspector`; pressed look while open. | Mod+Alt+B |
+| More | Icon button `more`. | Menu: Rename, Copy resume command (`low --resume <id>`), Export…, Archive, and after a separator Delete… |
+
+With no session selected the header holds only the sidebar toggle and the word LOW.
+
+#### 6.1.3 Transcript
+
+The scrolling part of the chat area. The column has 16 above its first block and 16 below
+its last. Blocks are those of 5.19 to 5.21, in the order of the session's cells.
+
+- The apps hold a window of the session: the last 200 cells (100 in low-memory mode) and
+  any earlier pages the user loaded (5.19, "Earlier messages").
+- While a session attaches, after 150 ms: three skeleton blocks.
+- Following and "Jump to latest": 7.6.
+- A session with no messages shows the new-session state (6.12).
+- Text in a block can be selected with the pointer and copied. A selection does not cross
+  blocks; "Copy message" and "Copy reply" cover the whole.
+- With keyboard focus in the transcript: Up and Down move between blocks (the focused
+  block has the focus ring); Enter or Space runs its main action (open a tool row, focus
+  an approval card's first button); Page Up, Page Down, Home and End scroll; Alt+Up and
+  Alt+Down jump to the previous and next user message.
+
+#### 6.1.4 Dock
+
+Below the transcript, in the same column, bottom-up: 8 of space; the chat status line
+(5.18); the composer (5.17); the plan strip when there are to-dos; queued messages when
+there are any. The "Jump to latest" pill floats 12 above the dock.
+
+#### 6.1.5 Inspector
+
+Four tabs: **Changes** (badge: number of changed files), **Plan** (badge: "3/5"),
+**Context**, **Model**. Mod+Alt+1 to 4 select them. The inspector's width and tab are
+remembered.
+
+**Changes.** What this session did to files, measured from each file's content before the
+session first touched it.
+
+```
++------------------------------------------+
+| 2 files changed  +42 -4      [Revert all…]|  36
+| [M] src/lexer.rs                 +18 -4   |  file rows 32; six at most, then the list scrolls
+| [A] tests/lexer_peek.rs          +24      |
++------------------------------------------+
+| src/lexer.rs             (c) (cp) (^) (<) |  file header 36, fill `surface`
++------------------------------------------+
+| @@ -40,8 +40,10 @@ impl Lexer {           |
+|  41      pub fn peek(&mut self) -> …      |  diff view, one number column, fills the rest
+|  43 -        let tok = self.next()?;      |
+|  43 +        let tok = self.scan()?;      |
++------------------------------------------+
+| [ ] Mark as reviewed       0 of 2 reviewed|  40
++------------------------------------------+
+```
+
+- Summary row: "2 files changed" in `small` at weight 500, the totals in `code_small`, and
+  at the right a small ghost button "Revert all…".
+- File rows (5.13). Selecting one asks the engine for its diff (`Op::FileDiff`) and shows
+  it below. The first file is selected when the tab opens. While the diff is on its way,
+  after 150 ms: skeleton lines. If it fails: "Could not load the diff." and "Try again".
+- File header: the path in `code_small` at weight 500, cut in the middle; then small icon
+  buttons: `chat` "Comment to the agent", `copy` "Copy path", `external` "Open the file",
+  `undo` "Revert this file".
+- Diff view (5.23) on `surface`.
+- Foot: a checkbox "Mark as reviewed" for the shown file and, at the right, "0 of 2
+  reviewed" in `small` `text_muted`. The mark is the user's own note; it is kept with the
+  window state and cleared when the file changes again.
+- When a shown file changes again, the diff is asked for again and stays scrolled where it
+  was if that line still exists.
+- Empty: the `diff` icon, "No changes yet", "Files this session edits appear here."
+
+Reverting and commenting are described in 6.9.
+
+**Plan.** "3 of 5 done" and a progress bar (padding 12), then the to-do list (5.24). In
+plan mode, a neutral line under the list: "Plan mode: nothing is changed until you approve
+a plan." Empty: the `plan` icon, "No plan yet", "When LOW makes a to-do list for a task,
+it appears here."
+
+**Context.** What fills the model's window, and what reading it costs.
+
+```
+Context                                         epoch 2
+[==========|                             :       :     ]     bar 8 high
+18.2K of 64K tokens · 28 %
+Warns at 70 % · compacts at 90 %
+
+Tool results          9.1K  ============
+Replies               3.9K  =====
+Tool definitions      2.2K  ===
+System prompt         1.6K  ==
+Memory and summary    0.9K  =
+Your messages         0.5K  =
+
+Cached on the server            17.9K
+Reading speed                   118 tok/s
+Re-reading everything           about 2.5 min
+Free                            45.8K
+Kept for the reply              8K
+
+Pins
+ 1  Always run cargo fmt before finishing        [x]
+
+[Compact…]  [Clear…]  [Reload memory files]  [Full report]
+```
+
+- The bar is the context meter at full width, 8 high, with its two marks. Categories and
+  facts as in the context popover (5.18); facts are rows with the label in `small`
+  `text_muted` and the value at the right, tabular. Reading facts are shown for local
+  models only.
+- Pins: each pinned note with its number and a small `close` icon button ("Unpin"), which
+  sends `Command::Unpin`. Until the list of pins is available to the apps (11.4), this
+  section reads "Pinned notes are listed in the full report."
+- "Compact…" opens a popover: "Compact the conversation? LOW writes a summary and carries
+  on from it. Re-reading everything now would take about 2.5 min; after compacting it
+  takes less." Buttons "Cancel" and "Compact" (`Command::Compact`). The price is the
+  meter's `full_reread_secs`; for cloud models the sentence about time is left out.
+- "Clear…" opens a popover: "Start fresh in this session? The conversation leaves the
+  model's context. Files are not touched." "Cancel", "Clear" (`Command::Clear`).
+- "Reload memory files" sends `Command::MemoryReload`. "Full report" sends
+  `Command::ContextReport`; the report arrives as a block in the transcript.
+- While a turn runs these commands wait for it to end; the buttons show that in their
+  tooltip.
+
+**Model.** What the session runs on.
+
+- Card "Model": the name in `ui_strong`; a quiet chip with the provider; the effort. For a
+  local model: a state chip ("Ready", "Loading", "Stopped", "Could not load"); a line in
+  `small` `text_muted`, "port 51234 · 64K context · q8_0 KV cache"; the memory-fit bar
+  (5.10); "Reads 118 tok/s" and "Writes 12.4 tok/s"; "1 other session is waiting for this
+  model" when that is so; buttons "Open the model manager" and a ghost "Stop model". For a
+  cloud model: where the key comes from ("Key in the keychain"), the window LOW uses, and
+  the session's cost.
+- Disclosure "Server log" (local models): the last 50 lines in `code_small` `text_muted`
+  on a `surface` card at most 240 high, and a ghost button "Open the log file".
+- Card "This session": rows of label and value: turns; requests; tokens read, with how
+  many came from cache; tokens written; time spent reading, writing and in tools; cost
+  (cloud); started; folder; session id (mono, with a small `copy` button). A ghost button
+  "Copy resume command".
+
+### 6.2 Terminal view
+
+LOW's terminal program is a complete interface of its own. The terminal view puts that
+real interface, the same code, inside the chat area for people who prefer it. It is a way
+of looking at one session, chosen per session.
+
+```
++--------------+------------------------------------------------+----------------------+
+| SIDEBAR      | [=] api-server > Fix flaky…  [Rich|TERMINAL] … | Changes Plan Context |
+| (unchanged)  +------------------------------------------------+----------------------+
+|              |  8 padding                                     | INSPECTOR            |
+|              |   LOW  local/bonsai-2.5-27b · ~/code/…    ask  | (unchanged, live)    |
+|              |  › The parser test tokens_after_comment fails… |                      |
+|              |    ▸ read tests/parser.rs:1-150                |                      |
+|              |      └ ✓ 150 of 212 lines · 1432 tok           |                      |
+|              |  ┌ Allow edit tests/parser.rs? ─────────────┐  |                      |
+|              |  │ [y] yes  [a] always  [n] no  [esc] stop  │  |                      |
+|              |  └──────────────────────────────────────────┘  |                      |
+|              |  ┌ message ─────────────────────────────────┐  |                      |
+|              |  └──────────────────────────────────────────┘  |                      |
+|              |   ctx ███░░░░░░░░░ 18.2K/64.0K 28% · cached…   |                      |
++--------------+------------------------------------------------+----------------------+
+```
+
+**What it replaces.** The chat area: transcript, queued messages, plan strip, composer,
+chat status line and the "Jump to latest" pill. The terminal program draws its own
+versions of all of these.
+
+**What stays, unchanged and live.** The sidebar with its states; the header with the
+title, the view switch, the changes chip and the inspector toggle; the inspector and all
+four tabs, fed by the same session; session and app banners; toasts and notifications; the
+command palette; every other route. Nothing outside the chat area ever looks like a
+terminal.
+
+**The switch.**
+
+- The segmented control in the header: "Rich" and "Terminal". The selected segment is the
+  current view. Tooltip: "Terminal view" with the keycap F2.
+- F2 toggles, from anywhere in the window.
+- The palette: "Switch to the terminal view" / "Switch to the rich view".
+- Typing `/gui` in the terminal view returns to the rich view. Quitting the terminal
+  program there (`/quit`, Ctrl+D, Ctrl+C on an empty prompt) also returns to the rich
+  view; it never closes the session or the app.
+- Settings › General › "Default view" sets the view new sessions start in (rich by
+  default). `low-app --terminal` makes Terminal the default for that run. Neither hides
+  the panes.
+- The switch is immediate (no transition), works in the middle of a turn, and loses
+  nothing: both views are fed by one engine session. The view of each session is
+  remembered. Text typed but not sent is carried across.
+
+**The grid.**
+
+- It fills the chat area below the header, 8 in from each side, on `background`.
+- Font: the `term` token, 13 pt monospace (Hack in egui, SF Mono on macOS), times the text
+  size setting. A cell is the font's advance wide and its row height tall. Columns and rows
+  are what fits: `floor((width − 16) / cell width)` by `floor((height − 16) / cell
+  height)`. A 814 x 888 area holds 100 x 54.
+- Resizing the area re-flows the terminal program at the new size, at most 10 times a
+  second while a drag lasts.
+- Colours: the terminal program draws with the same theme. Cells with default colours use
+  `text` on `background`; selection is `selection`.
+- Cursor: a filled block in `text` when the grid has keyboard focus, an outline when it
+  does not. There is no focus ring around the grid; the cursor is the indicator.
+- It is redrawn only when the session, its size or the input changed, at most 25 times a
+  second, and at most 8 times a second for the terminal program's own spinner.
+
+**Input.**
+
+- With focus in the grid, every key goes to the terminal program, except the app's global
+  keys (marked G in 7.1), which the app takes first. On macOS every Cmd chord stays with
+  the app. So Enter, Esc, Tab, Shift+Tab, Ctrl+T, Ctrl+O, Ctrl+C, Ctrl+D and the arrows
+  mean what they mean in a terminal.
+- Approvals and questions are answered in the terminal program's own prompt (`y`, `a`,
+  `n`, `esc`, a digit). The rich view's approval keys do not apply here.
+- Text from an input method appears at the cursor while it is composed, underlined, and
+  is sent when committed.
+- Pointer: the wheel scrolls the terminal program's transcript, 3 lines a notch. A drag
+  selects cells in reading order. Mod+C copies when there is a selection (without one, on
+  Windows and Linux, Ctrl+C goes to the terminal program). Mod+V pastes as one paste.
+  The context menu: Copy, Paste, Select all, Switch to the rich view.
+- Files dropped on the grid are pasted as `@path` mentions.
+
+**States.** Attaching: an empty grid. Engine down: the grid keeps its last picture and the
+session banner explains (6.11). A window too small for 20 x 5 cells shows the rich view's
+empty frame with the words "Make the window larger for the terminal view".
+
+**Limits, stated in Settings next to "Default view".** Screen readers get the grid as one
+block of text and are not told about changes; the rich view is the accessible one. Input
+methods, wide characters and selection work but are simpler than in a terminal emulator.
+
+### 6.3 Onboarding
+
+Shown on the first launch without a config, in the main window, with no sidebar. Three
+steps: Welcome, Model, Project.
+
+```
++--------------------------------------------------------------------------------+
+| (logo) LOW            (1) Welcome -- (2) Model -- (3) Project     Skip for now |  44
++--------------------------------------------------------------------------------+
+|                      Where should the model run?                               |  32 above
+|                      You can change this later in Settings.                    |
+|                      [On this computer] [Cloud API key] [A server I run]       |  column 640
+|                      ( detail of the chosen path )                             |
++--------------------------------------------------------------------------------+
+|                                                          [Back]  [Continue]    |  56
++--------------------------------------------------------------------------------+
+```
+
+- **Top band**, 44 high, a `border_subtle` line below: the mark and "LOW" at the left;
+  the stepper centred; a ghost button "Skip for now" at the right.
+- **Stepper**: per step a circle 18 across and a label in `small` at weight 500, joined by
+  lines 24 long. Done: `check` in `accent`, outlined in `accent`. Current: filled `accent`,
+  number in `on_accent`, label `text_strong`. Later: outlined in `border_strong`,
+  `text_muted`. Done steps can be clicked to go back.
+- **Column**, 640 wide, centred, starting 32 below the band; 12 between its blocks, 16 in
+  forms. The title is `title` type; one line of `ui` `text_muted` under it.
+- **Bottom band**, 56 high, a line above: "Back" (secondary) and the main button (primary,
+  large), right-aligned to the column. Enter presses the main button; Esc goes back.
+
+**Step 1, Welcome.** The block is centred vertically: the mark at 40 in `accent`;
+"Welcome to LOW"; two lines in `body` `text_muted` ("An agent that reads, edits and runs
+code in your project. Built for ordinary computers."); a card of three rows, each an icon
+and a sentence (`laptop` "Runs models on this computer, or in the cloud with your own
+key"; `shield` "Asks before it edits files or runs commands"; `eye_off` "No telemetry.
+Requests go only to the providers you set up."); a large primary button "Get started".
+No bottom band.
+
+**Step 2, Model.** Three radio cards in one row, equal widths, 12 apart, each with an icon,
+a title and one line: "On this computer" (private, free, slower), "Cloud API key" (Claude,
+OpenAI, OpenRouter), "A server I already run" (Ollama, LM Studio, llama-server). A line
+that does not fit wraps and all three cards grow together. Under them, the detail of the
+chosen card.
+
+*On this computer.*
+
+1. A card with two rows. First: `chip`, "This computer: 16 GB memory, Apple M5, about
+   10.6 GB usable for models". Second: the state of llama.cpp: `check` in `success`,
+   "llama.cpp found: version b6123" and its path in the mono font, and a ghost "Check
+   again"; or, when it is missing, the `alert` icon in `warning`, "llama.cpp was not
+   found. Local models need its llama-server program.", and the buttons "How to install",
+   "Locate…", "Check again".
+2. A card listing models as radio rows 48 high: the name in `ui_medium` over a description
+   in `small` `text_muted`; the file size (a column 56 wide, right-aligned, tabular); the
+   fit chip (72); the context it would get (72, `small` `text_muted`). The model LOW would
+   pick has an accent chip "Suggested" and is selected. Models that do not fit are listed
+   last, cannot be selected, and say why: "Needs 14.6 GB; this computer has 10.6 GB for
+   models." The last row, 40 high: "Other: a Hugging Face repository or a .gguf file",
+   with a chevron; it opens a field and a "Choose a file…" button in place.
+3. Once a model is chosen and "Continue" is pressed, or at once with the "Download"
+   button in the row, a card for the download: the file name in the mono font, "Pause" and
+   "Cancel" (small), a progress bar, "2.1 of 3.4 GB · 14 MB/s · about 4 min left", and
+   "You can continue while it downloads."
+
+| State | Shown |
+|---|---|
+| Looking at the machine | Skeleton rows in both cards; "Looking at this computer". |
+| No connection | A warning banner in the column: "No connection. Models cannot be downloaded now." Fit chips read "Unknown". |
+| Nothing fits | In place of the list: "No suggested model fits in 3.1 GB. A cloud key or a server on another machine will work." |
+| Download paused, verifying, failed, finished | As the download rows of 6.5. |
+
+*Cloud API key.*
+
+1. A card of radio rows: Anthropic, OpenAI, OpenRouter.
+2. "API key": a secret field with an `eye` button; help: "Stored in the system keychain.
+   Never written to config.toml." If the provider's environment variable is set, the
+   field is replaced by "Using ANTHROPIC_API_KEY from your environment" and a ghost
+   "Use a different key".
+3. A "Test" button and its result beside it: nothing yet; the spinner glyph and "Testing";
+   `check` in `success` and "Key works · 14 models"; or the `error` icon and the
+   provider's answer in `error` ("401: the key was rejected").
+4. "Model": an outlined picker 320 wide with the provider's models, enabled after a test
+   that passed.
+5. A line "Where do I get a key?" with the `external` icon; it opens the provider's site.
+
+"Continue" is enabled once a key has passed its test.
+
+*A server I already run.*
+
+1. Preset chips, 28 high: "Ollama 127.0.0.1:11434", "LM Studio 127.0.0.1:1234",
+   "llama-server 127.0.0.1:8080", "Custom". A preset fills the address.
+2. "Server address" field; "API key" field with the placeholder "Only if the server needs
+   one".
+3. A "Detect" button and its result: "Ollama · 4 models"; or in `error`, "Nothing answers
+   at this address"; or "It answers, but lists no models: type the model's name".
+4. A card of the server's models as radio rows; or a text field for the name.
+5. "Context window", a number field in tokens, with help "Used when the server does not
+   report it."
+
+**Step 3, Project.** Title "Open a project"; "LOW works inside one folder at a time."
+
+1. A drop area: a card 96 high with a 1 pt dashed `border_strong` outline, the `folder`
+   icon, a primary button "Choose a folder…", and "or drop a folder here".
+2. When the terminal program was used before: a card "Found from the terminal", rows 40
+   high with a checkbox, the folder's name, its path in `code_small` `text_muted`, and
+   "last used 2 days ago" at the right.
+3. "How much should LOW ask before acting?": three radio cards, stacked 8 apart: "Ask
+   first" (edits and commands ask before they run; chip "Recommended"; selected), "Accept
+   edits" (file edits inside the project run without asking; commands still ask), "Plan
+   only" (read-only: LOW proposes and you decide).
+
+The main button is "Start", enabled once a folder is chosen or ticked.
+
+**Finishing.** LOW writes the config, stores the key, adds the projects, and opens the
+workspace with a new session in the first project. If the download is still running, a
+neutral session banner says "granite-4.2-8b is downloading (62 %). Your first message is
+sent when it is ready.", and the composer accepts text. "Skip for now" opens the
+workspace with a neutral app banner "No model is set up." and a button "Set up a model";
+the composer is disabled until one is.
+
+Below 720 of width the three choice cards stack.
+
+### 6.4 Settings
+
+```
++----------------------+---------------------------------------------------------+
+| < Back to sessions Esc| Providers                                               |
+| [(search) Search…   ] | Where models come from. Keys are kept in the system…    |
+|  General              | +-----------------------------------------------------+ |
+|  Appearance           | | Anthropic                     [Test][Replace][Remove]| |
+|  Providers        <   | | (v) Key in the keychain · last tested today          | |
+|  Local models         | +-----------------------------------------------------+ |
+|  Permissions          | | OpenAI                                    [Add key]  | |
+|  Keybindings          | +-----------------------------------------------------+ |
+|  Context              | [+ Add an OpenAI-compatible server]                     |
+|  Projects             |                                                         |
+|  Advanced             | Defaults                                                |
+|  About                | | Default model               [anthropic/claude-… v] |  |
++----------------------+---------------------------------------------------------+
+   220, fill `sidebar`       padding 32, column at most 680
+```
+
+- **Navigation**: 220 wide, padding 8, rows 28 with an icon: General (`settings`),
+  Appearance (`contrast`), Providers (`key`), Local models (`chip`), Permissions
+  (`shield`), Keybindings (`keyboard`), Context (`context`), Projects (`folder`), Advanced
+  (`terminal`), About (`info`). Above them, in the egui app, "Back to sessions" with
+  `chevron_left` and the keycap Esc; then a small search field. Search filters by the
+  words of sections and rows: sections without a match are `text_disabled`, and matching
+  rows get the `accent_soft` layer for as long as the query stands.
+- **Content**: padding 32; a column of at most 680; 16 between blocks. A section starts
+  with its name in `title` type and one or two lines in `ui` `text_muted` (at most 560
+  wide). Settings are settings rows (5.13) in cards; a group of cards has a `subheading`
+  title.
+- **Saving.** Every change applies at once and is written in place, keeping the user's
+  comments. There is no Save button. If the write fails, an error banner at the top of the
+  content says why and the control returns to its old value.
+- On macOS this is the native Settings window (9), 780 x 560 at least, with the same
+  navigation and content and no "Back" row.
+
+**General.**
+
+| Row | Control | Stored as |
+|---|---|---|
+| Default view | Segmented: Rich, Terminal. Help: the terminal view's limits (6.2). | `[app] default_view` |
+| When LOW starts | Picker: "Reopen the last sessions", "Start with a new session". | `[app] on_start` |
+| Send with | Segmented: Enter, Mod+Enter. | `[app] send_key` |
+| Notify when a session finishes / needs approval or asks / fails / a download finishes | Four toggles, all on. | `[app.notify]` |
+| Only when LOW is in the background | Toggle, on. | `[app.notify] background_only` |
+| Play a sound | Toggle, off. | `[app.notify] sound` |
+| The `low` command | "Installed at /usr/local/bin/low", or a button "Install…". | n/a |
+| Check for updates | Picker: Never, Weekly; and a button "Check now". Help: "LOW makes no network requests of its own unless you turn this on." | `[app] check_updates` |
+
+**Appearance.**
+
+| Row | Control | Stored as |
+|---|---|---|
+| Theme | A grid of theme cards, 148 x 92, each a still preview drawn in that theme's own colours (a `background` field, a `surface` bar, two lines of `text`, an `accent` dot), its name below. The built-in four, then themes from the themes folder. Selected: a 2 pt `accent` outline. A ghost button "Open the themes folder". With `NO_COLOR` set: a neutral banner "NO_COLOR is set: the mono theme is used." | `ui.toml` `theme` |
+| Follow the system's light or dark setting | Toggle, off. On: two pickers, "Light theme" and "Dark theme". | `[ui] follow_system`, `theme_light`, `theme_dark` |
+| Density | Segmented: Comfortable, Compact. | `[app] density` |
+| Text size | Segmented with six steps: 85 %, 92 %, 100 %, 110 %, 125 %, 150 %. | `[app] text_scale` |
+| Wide transcript | Toggle, off: the column is 960 instead of 760. | `[app] wide_transcript` |
+| Show reasoning | Toggle. | `ui.toml` `show_thinking` |
+| Tool steps | Picker: Grouped, Each on its own row, Open. | `[app] tool_steps` |
+| Wrap code | Toggle, off. | `[app] wrap_code` |
+| Reduce motion | macOS: follows the system, shown as a fact. Elsewhere: toggle. | `[app] reduce_motion` |
+| Low-memory mode | Picker: Automatic, On, Off. Help: what it turns off (10.3), and the current state: "On: this computer has 8 GB of memory." | `[app] low_memory` |
+
+**Providers.** As in `mockups/settings-providers.html`.
+
+- A card with one row per provider, 52 high: the name in `ui_medium`; a status line in
+  `small` with a glyph; actions at the right as small buttons.
+
+  | Provider state | Status line | Actions |
+  |---|---|---|
+  | Key stored | `check` in `success`, "Key in the keychain · last tested today" | Test, Replace, Remove (ghost danger) |
+  | Key from the environment | "Key from OPENROUTER_API_KEY in your environment", and a quiet chip "Environment" | Test |
+  | No key | "No key" | Add key |
+  | Editing a key | The row grows: a secret field with `eye`, "Save and test" (primary, small), "Cancel" (ghost), the help line, and the test's state at the right | n/a |
+  | Local server found | `dot` in `success`, "127.0.0.1:11434 · running · 4 models" | Refresh |
+  | Custom server | Its address; a quiet chip "OpenAI-compatible"; when it does not answer, the `error` icon and "not reachable" in `error` | Edit, Retry, Remove |
+
+- A secondary button with `plus`: "Add an OpenAI-compatible server". It adds an open row
+  with fields for a name, the address, an optional key, and models with their context
+  windows.
+- "Defaults": "Default model" (used for new sessions) and "Default effort" (how hard the
+  model thinks, when it can be set), each with an outlined picker 220 wide.
+- A line in `small` `text_muted`: "Saved to config.toml in place; your comments are
+  kept.", and a ghost button "Open config.toml".
+
+**Local models.**
+
+| Row | Control | Stored as |
+|---|---|---|
+| llama-server program | The path, read-only, with its state under it ("version b6123", or "not found" in `warning`); a button "Locate…". | `local.server_binary` |
+| Keep models loaded | Picker: "Until LOW quits", "Always". | `local.keep_alive` |
+| Port | Picker: Automatic, Fixed; with Fixed, a number field. | `local.port` |
+| Memory kept free for the system | Number field, MiB. | `local.gpu_headroom_mib` |
+| Models folder | The path, and "Open". | n/a |
+| Hugging Face token | A fact: "HF_TOKEN is set in your environment", or "Not set. Only gated repositories need it." | n/a |
+
+A secondary button: "Open the model manager".
+
+**Permissions.**
+
+- "Default mode": three radio cards (Plan, Ask, Accept edits) with the descriptions of the
+  mode picker (5.17). Under them: "Auto mode exists only when LOW is started with
+  `--dangerously-auto`." Stored as `permissions.default_mode`.
+- "Rules": three cards, "Allow", "Ask first", "Deny". Each lists its rules as rows 32
+  high, the rule in `code_small`, a small `trash` icon button at the right; the last row
+  is a field (mono, placeholder `bash(cargo test*)`) and an "Add" button. A rule that does
+  not parse leaves the field in its error state with the parser's message. Above the
+  cards, in `small` `text_muted`: "A rule is tool(pattern). * matches anything. Deny wins
+  over ask, and ask wins over allow." Stored as `permissions.allow`, `ask`, `deny`.
+- "Folders LOW may also write to": rows of paths with a remove button, and "Add a
+  folder…". Stored as `permissions.add_dirs`.
+- "Always protected", a card with no controls: "~/.ssh, ~/.aws, ~/.gnupg, the keychain and
+  similar stores cannot be read or written, whatever the rules say. A .env file always
+  asks unless a rule names it."
+
+**Keybindings.** A search field; then a table grouped as in 7.1 (General, Session,
+Composer, Approvals): the action's name, its shortcut in a capture field (5.6), and a
+small `undo` icon button ("Reset") on rows that differ from the default. A ghost danger
+button "Reset all…" at the end. Stored as `[keys]`, and shared with the terminal program
+where the action exists there.
+
+**Context.**
+
+| Row | Control | Stored as |
+|---|---|---|
+| Compact automatically | Toggle, on. Off: LOW only suggests it. | `context.auto_compact` |
+| Warn at | Number, %. | `context.warn_pct` |
+| Compact at, local models | Number, %. | `context.compact_pct_local` |
+| Compact at, cloud models | Number, %. | `context.compact_pct_cloud` |
+| Longest tool result, local models | Number, seconds of reading. Help: "Output is cut to what the model reads in this time, between 600 and 4,000 tokens. The rest is saved to a file the model can page through." | `context.max_read_secs_per_result` |
+| Longest tool result, cloud models | Number, tokens. | `context.cloud_result_cap` |
+| Largest window for cloud models | Number, tokens. | `context.cloud_max_tokens` |
+| Memory files | Editable list of file names. | `memory.files` |
+| Memory budget, local / cloud | Two numbers, tokens. | `memory.budget_local`, `budget_cloud` |
+
+**Projects.** A card of rows, one per project: the `folder` icon, the name (double click
+to rename), the path in `code_small` `text_muted`; toggles "Trusted" (the project's own
+rules and commands apply) and "Pinned"; a `more` menu with "Show in the file manager" and
+"Remove from LOW" ("The folder and its files are not touched."). A missing folder shows
+the `alert` icon and a "Locate…" button. Below: "Add a project…".
+
+**Advanced.**
+
+| Row | Control |
+|---|---|
+| Renderer (egui app) | Picker: Automatic, OpenGL, wgpu. "Takes effect when LOW restarts." |
+| Files | Rows with an "Open" button: config.toml, the themes folder, sessions and logs. The credentials file is named but never opened or shown. |
+| Engine | "Running", and a button "Restart the engine". |
+| Fall back to another Claude model after a refusal | Toggle (`anthropic.fallbacks`). |
+| Diagnostics | "Copy diagnostics": what `low doctor` prints. |
+| Setup | "Run setup again": opens onboarding. |
+
+**About.** The mark and LOW, the version, "MIT or Apache-2.0"; links that open in the
+browser (Documentation, Source, Report a problem); "No telemetry. Requests go only to the
+providers you set up, and to Hugging Face when you download a model."; a disclosure with
+the licences of bundled components.
+
+### 6.5 Model manager
+
+The `models` route (4.2). The sidebar stays; the page takes the rest.
+
+```
++--------------+---------------------------------------------------------------------+
+| SIDEBAR      | [=] Local models           [Installed 2|Catalog|Downloads 1|Running 1]|  44
+|              +---------------------------------------------------------------------+
+|              |   (chip) This computer  16 GB memory · Apple M5 · 10.6 GB…  [Check]  |  column 880
+|              |   +---------------------------------------------------------------+ |
+|              |   | bonsai-2.5-27b  (Running) (Default)   [Stop][Benchmark][Details]| |
+|              |   | Ternary-Bonsai-2.5-27B-Q2_0.gguf · 7.7 GB on disk · port 51234… | |
+|              |   | Memory                                          7.9 of 10.6 GB | |
+|              |   | [====== weights ======|== KV ==|c|                           ] | |
+|              |   | Reads 118 tok/s     Writes 12.4 tok/s     Sessions 2 · 1 waiting| |
+|              |   +---------------------------------------------------------------+ |
++--------------+---------------------------------------------------------------------+
+```
+
+- **Page head**, `header` high: the sidebar toggle, "Local models" in `subheading`, and at
+  the right a segmented control with the four views and their counts.
+- **Body**: padding 24, one column of at most 880, 16 between blocks.
+- **Machine card**, on every view: `chip`, "This computer" in `ui_medium` `text_strong`,
+  then "16 GB memory · Apple M5 · 10.6 GB usable for models · llama.cpp b6123" in `ui`
+  `text_muted`, and a small ghost button "Check again" with `refresh`. While probing: the
+  spinner glyph and "Looking at this computer". llama.cpp missing: the card becomes a
+  warning banner with "How to install", "Locate…", "Check again".
+
+**Installed.** Downloads in progress first, as download rows in a card. Then one card per
+installed model (padding 16, 12 between its parts):
+
+- Title row: the model's id in `subheading`; chips: "Running" (ok, `ring_dot`), "Loading"
+  (accent, `half_ring`), "Could not load" (err); "Default" (quiet); for a stopped model its
+  fit chip. At the right, small buttons:
+
+  | State | Buttons |
+  |---|---|
+  | running | Stop · Benchmark · Details (with a chevron; goes to Running) |
+  | stopped | Run (primary, `play`) · Benchmark · Make default (ghost) · Remove… (ghost danger) |
+  | loading | Cancel |
+  | failed | Try again · Details |
+
+- Meta line in `small` `text_muted`: the file, its size on disk, and for a running model
+  the port, the context and the KV cache type; for a stopped one what it would use:
+  "would use 3.1 of 10.6 GB at 64K context".
+- Running: the memory-fit bar (5.10). Stopped: the thin plan bar.
+- Running: under a `border_subtle` line, three facts side by side, each a label in `micro`
+  `text_muted` over a value in `ui_medium`: "Reads 118 tok/s", "Writes 12.4 tok/s",
+  "Sessions 2 · 1 waiting".
+
+"Stop" on a model that sessions are using asks first, in a popover: "2 sessions use this
+model. A running turn is interrupted." "Remove…" opens a dialog: "Remove granite-4.2-3b?
+The 1.9 GB file is deleted from this computer." with a solid danger button. "Benchmark"
+measures reading and writing speed; the button shows the spinner glyph meanwhile, and the
+facts update.
+
+At the end: secondary buttons "Add from Hugging Face…" and "Add a .gguf file…", and "Files
+are kept in ~/.local/share/low/models." in `small` `text_muted`. Empty: the `chip` icon,
+"No local models yet", "Pick one from the catalog. LOW chooses the file that fits this
+computer.", a primary "Browse the catalog" and a secondary "Add a .gguf file…".
+
+**Catalog.** A card listing the suggested models, smallest first. Each row is 48 high:
+
+| Column | Width | Content |
+|---|---|---|
+| Disclosure | 16 | chevron |
+| Name | fills | the name in `ui_medium`, over what it is in `small` `text_muted` |
+| Licence | 80 | quiet chip |
+| Size | 84, right-aligned | "from 3.0 GB", tabular |
+| Fit | 76 | fit chip, from the quick estimate; after the row was opened, from the real files |
+| Action | 104, right-aligned | "Download" (small secondary: the recommended file); or `check` and "Installed"; or the spinner glyph and "Downloading" |
+
+Opening a row reads the repository's file list (meanwhile: the spinner glyph and "Reading
+the file list") and shows it in an inset table (40 in from the left, 12 from the right
+and bottom; 1 pt `border_subtle`; radius `r.sm`; fill `background`): a head row and file
+rows 28 high with a radio (a `check` when installed), the file in `code_small`, its size,
+and how it would run: a glyph and "Fits · 64K context · q8_0 KV". The file LOW recommends
+has an accent chip "Recommended". The table's foot: a small primary button "Download
+6.0 GB" for the selected file and, in `small` `text_muted`, why the recommended file is
+recommended.
+
+Models whose smallest file cannot fit are folded into a last row, 40 high: "5 larger
+models are hidden: they need more memory than this computer has.", a "Too big" chip, and
+a ghost "Show". Shown, their Download button is disabled with the reason in its tooltip.
+
+"Add from Hugging Face…" opens a dialog with one field ("Repository or file address") and
+"Look up"; the answer is the same file table, then "Download". "Add a .gguf file…" opens
+the file chooser, then a dialog with the file's plan (thin fit bar, verdict) and "Add".
+
+**Downloads.** A card of rows; 74 high with a bar, 60 without. Left: the file name in
+`code_small` at weight 500 and the percentage; the progress bar; a line of facts. Right, a
+column 128 wide with small buttons.
+
+| State | Bar and facts | Buttons |
+|---|---|---|
+| downloading | `accent`; "2.1 of 3.4 GB · 14 MB/s · about 4 min left" | Pause · Cancel |
+| paused | `text_muted`; "Paused at 1.2 of 4.6 GB" | Resume · Cancel |
+| waiting for a connection | `text_muted`; `clock`, "Waiting for a connection" | Cancel |
+| verifying | full; the spinner glyph, "Checking SHA-256" | n/a |
+| failed | `error`; the `error` icon, the reason, "The part already downloaded is kept." | Retry · Remove |
+| finished | none; `check` in `success`, "Finished · 3.4 GB · added as local/granite-4.2-8b" | Start a session (ghost) |
+
+Finished rows stay until LOW quits or "Clear finished" is pressed. Empty: "No downloads",
+"Models you download from the catalog appear here."
+
+**Running.** For each running model: its card as in Installed; then "Sessions using this
+model", a card of rows 40 high with the session's status glyph, its title, its project in
+`text_muted`, and at the right, in `small` `text_muted`, "Has the model · waiting for
+approval" or "Waiting · will re-read 18K tokens, about 2.5 min" (a row opens its session);
+then "Server log", a card with the last 50 lines in `code_small` `text_muted`, at most 240
+high, and a ghost "Open the log file". Empty: "No model is running", "A local model starts
+when a session needs it.", and a secondary "Show installed models".
+
+Keys: Mod+Shift+M opens the route; Left and Right on the view switch; Esc returns to the
+workspace.
+
+### 6.6 Command palette
+
+Mod+K, or Mod+Shift+P. A modal (4.3): 600 wide, at most 440 high, 96 below the top of the
+window's content, radius `r.xl`, fill `overlay`, 1 pt `border`, `modal` shadow, over
+`scrim`.
+
+```
++----------------------------------------------------------+
+| (search) com|                                       Esc  |  48, `body` type
++----------------------------------------------------------+
+| Sessions                                                 |  group head 24
+| (chat) Speed up zsh completion   dotfiles · finished     |  rows 36
+| Actions                                                  |
+| (ctx)  Compact the conversation        /compact  [enter] |  selected
+| (copy) Copy the resume command                           |
+| Commands                                                 |
+| (term) /compact   summarise the conversation to free…    |
++----------------------------------------------------------+
+| [^][v] to move   [enter] to run   Esc to close    > / …  |  28
++----------------------------------------------------------+
+```
+
+- **Input**, 48 high, side padding 14: the `search` icon, the query in `body` type, the
+  keycap Esc at the right.
+- **Results**, padding 4. A group head is 24 high (`micro`, `text_muted`). A row is
+  `palette_row` high, side padding 10, radius `r.sm`: an icon 16 in `text_muted`; the
+  title in `ui`, with the matched letters in `accent` at weight 600; a subtitle in `small`
+  `text_muted`; at the right the action's shortcut as keycaps, or a command's name in
+  `code_small`. The current row has the `selected` layer and an `enter` keycap.
+- **Foot**, 28 high, `micro` `text_muted`: keycaps with "to move", "to run", "to close",
+  and at the right "Type > for actions, / for commands".
+
+**What it finds.**
+
+| Group | Items | Limit |
+|---|---|---|
+| Sessions | Every session by title; the subtitle is its project and state. Opens it. | 5 |
+| Actions | Everything in the keyboard map (7.1), plus: change model, set effort, set mode, switch theme, change density, text size, add a project, compact, clear, rewind the last turn, copy the last reply, copy the resume command, rename, archive, check for updates, restart the engine, and each settings section. | 8 |
+| Commands | The slash commands, run in the current session. | 5 |
+| Projects | By name. Starts a session there. | 3 |
+| Settings | Single settings by their label. Opens the section with the row highlighted. | 3 |
+
+With an empty query: "Recent" (the five sessions used before this one) and "Suggested"
+(a session that needs the user, if any, first; then New session, the view switch, Changes,
+Local models, Settings). A query starting with `>` shows actions only; with `/`, commands
+only. Groups appear in the order above and are left out when empty; inside a group,
+results are ranked by the fuzzy scorer. No result: one row, "Nothing matches 'xyz'".
+
+An action that needs a choice continues in the palette: "Change model" replaces the list
+with the models, and a chip in the input names the step ("Model"). Backspace in an empty
+input goes back a step. Moving through themes previews each one.
+
+Keys: Up, Down, Page Up, Page Down move; Enter runs the current row and closes; Esc
+closes; the shortcut that opened it closes it.
+
+**Session switcher.** Ctrl+Tab, held: a list 420 wide, centred like the palette, of the
+nine most recently used sessions (status glyph, title, project). Each further Tab moves
+down, Shift+Tab up; releasing Ctrl opens the current one. A quick Ctrl+Tab, released
+within 150 ms, goes straight to the previous session and draws nothing.
+
+### 6.7 Notifications
+
+Something happened in a session the user is not looking at.
+
+| Event | Operating-system notification | In the app |
+|---|---|---|
+| A session needs approval | "Approval needed" / "Fix flaky parser test (api-server): edit tests/parser.rs" | Warning toast with "Show"; sidebar glyph and line; badge |
+| A session asked a question | "LOW has a question" / the session, and the question's first 80 characters | The same |
+| A session finished | "Finished" / "Upgrade dependencies (api-server) · 6 files changed · 4 min" | Sidebar: unread |
+| A session failed | "Session failed" / the session, and the error's first line | Error toast with "Show"; sidebar |
+| A download finished | "Model ready" / "granite-4.2-8b (3.4 GB) is installed." | Success toast with "Start a session" |
+| A download failed | "Download failed" / the file and the reason | Error toast with "Show" |
+
+Rules:
+
+1. Never for the session that is on screen in the focused window.
+2. With "Only when LOW is in the background" on (the default), the operating system is
+   used only when LOW is not the front application; otherwise the toast is used.
+3. Once per change of state. A later notification for the same session replaces the
+   earlier one. Viewing the session withdraws it.
+4. A click brings LOW to the front and opens the session, with focus on the approval card
+   or question if there is one. Notifications carry no buttons: nothing is approved
+   without seeing it.
+5. The count of sessions that need the user is shown on the Dock icon (macOS); in the egui
+   app it prefixes the window title, "(2) LOW", and the taskbar entry asks for attention
+   once.
+6. The operating system's permission is asked the first time a notification would be
+   sent, not at launch. If it was refused, Settings › General shows "Notifications are
+   turned off for LOW in the system's settings" and a button that opens them.
+7. No sound unless the user turned it on.
+
+Toasts (5.15) are also used for: "Copied", "Session archived" with "Undo", "Reverted
+src/lexer.rs", "Rewound · 3 files restored", "Engine restarted", and the result of "Check
+now".
+
+### 6.8 Approvals, step by step
+
+1. The model calls a tool that needs permission. Its tool row appears with the warning
+   glyph and "waiting for approval"; the approval card (5.21) appears under it as the last
+   block; the status line reads "Waiting for your approval"; the session's sidebar row
+   shows "Needs approval".
+2. If the session is on screen, focus moves to the card unless the user is typing (5.21).
+   If it is not, a notification is sent (6.7).
+3. The user decides: a button, or a key. The card disappears; the tool row carries on
+   (running, then done or failed), or shows "denied".
+4. If further tools need permission, the next card appears. Several requests never show
+   at once: the header of the current card counts the rest.
+
+Details:
+
+- LOW waits as long as it takes. On a shared local model, after 20 s the model may be
+  lent to a queued session; this session's status line then reads "Waiting for your
+  approval · the model is serving another session".
+- A message sent while a card waits is queued (5.17).
+- Changing the mode while a card waits affects later calls, not this one.
+- A denial may carry a note for the model; it is the fastest way to redirect it.
+- In the terminal view the same request is answered in the terminal program (6.2).
+- When the engine is down the buttons are disabled, and the card stays.
+
+### 6.9 Reviewing and reverting changes
+
+Changes are written when a tool runs: after approval in Ask mode, at once in Accept edits.
+The diff is seen in three places:
+
+1. **Before**, in the approval card (Ask mode): the proposed edit.
+2. **In passing**, in the tool row: the counts, and the edit's diff when the row is opened.
+3. **In total**, in the inspector's Changes tab: each file compared with its content
+   before the session first changed it. The header chip gives the totals and opens it.
+
+**Reviewing.** Select a file, read its diff, tick "Mark as reviewed". The mark is cleared
+if the file changes again.
+
+**Commenting.** "Comment to the agent" puts `@src/lexer.rs:40-47` into the composer (the
+hunk under the pointer or with keyboard focus; just the path when there is none), moves
+focus there, and leaves the sentence to the user.
+
+**Reverting one file.** The `undo` button in the file header or on the file's row opens a
+popover: "Revert src/lexer.rs? It goes back to its content before this session. LOW tells
+the model." with "Cancel" and "Revert". For a file the session created: "Delete
+tests/lexer_peek.rs? This session created it." and "Delete file" (danger). It sends
+`Op::RevertFile`. During a turn the popover adds "It is reverted when the current turn
+ends.", and the row shows "revert queued" until then. Afterwards the row is gone and a
+toast confirms.
+
+**Reverting everything.** "Revert all…" opens a dialog listing the files and what happens
+to each ("restored", "deleted"), with "Cancel" (default) and a solid danger "Revert 2
+files". It sends one `Op::RevertFile` per file.
+
+Version 1 has no per-hunk revert, no staging and no commit; they are listed in 13.
+
+### 6.10 Rewind
+
+Going back to an earlier message, undoing what came after.
+
+**Where from.** The `undo` button beside a user message; that message's context menu;
+`/rewind [n]`; the palette's "Rewind the last turn".
+
+```
++----------------------------------------------------------+
+| Rewind to this message?                                  |
+| "The parser test tokens_after_comment fails about one…"  |
+|                                                          |
+| (o) Conversation and files                               |
+| ( ) Conversation only                                    |
+| ( ) Files only                                           |
+|                                                          |
+| Files that will change                                   |
+|  [M] src/lexer.rs            restored          -18 +4    |
+|  [A] tests/lexer_peek.rs     deleted                     |
+|                                                          |
+| Messages after this one leave the conversation. What     |
+| came before stays in the model's cache, so nothing is    |
+| read again. This cannot be undone.                       |
+|                                    [Cancel]  [Rewind]    |
++----------------------------------------------------------+
+```
+
+- A dialog (5.11). Under the title, the message's first line in `ui` `text_muted`.
+- Three radios, sending `Op::Rewind` with `conversation` and `files` set accordingly.
+- "Files that will change": the answer to `Op::RewindPreview`, as file rows with what
+  happens to each. While it is on its way, after 150 ms: three skeleton rows. None: "No
+  files change." With "Conversation only" the list is `text_disabled` and headed "Files
+  stay as they are".
+- The main button is a solid danger "Rewind" when files change, a primary "Rewind" when
+  they do not. "Cancel" is the default.
+- During a turn the main button is disabled, with "Stop the turn first" and a ghost "Stop
+  turn" beside it.
+
+**Afterwards.** The transcript ends before that message; a divider "rewound" follows; the
+message's text is put in the composer, unless a draft is there (then a toast offers
+"Insert the old message"); a toast reads "Rewound · 2 files restored"; the Changes tab
+shows the new list.
+
+### 6.11 When things go wrong
+
+An error says what happened, what LOW did about it, and what the user can do, in words.
+Details can always be copied.
+
+| Condition | Where | Words | Actions |
+|---|---|---|---|
+| The engine stopped | Error app banner | "LOW's engine stopped. Restarting (attempt 2 of 3)." | n/a |
+| It came back | Toast | "Engine restarted. Your sessions were resumed." | n/a |
+| It stopped three times in a minute | The chat area and pages are replaced by an error state: `error` icon, "The engine keeps stopping", "Your sessions are saved. They resume when it runs again.", and the last 50 lines it printed, in a code block at most 240 high | as left | Try again (primary) · Copy details · Open the logs folder |
+| A local model could not be loaded | Error session banner, and an error block in the transcript with the log's last lines in a disclosure | "bonsai-2.5-27b could not be loaded." | Try again · Open the model manager · Use another model |
+| Not enough memory, known before loading | Error block with the thin fit bar | "Not enough memory for bonsai-2.5-27b. It needs 11.2 GB; 10.6 GB is available." Then one row per remedy, each with a small button: "Use a 32K context (needs 8.9 GB)", "Use a q8_0 KV cache (needs 9.6 GB)", "Pick a smaller file", "Close other applications, then try again". | Use 32K · Use q8_0 · Open the catalog · Try again |
+| The model stopped during a session | Error block | "The model stopped (exit code 137). The system may have run out of memory. It will re-read 18K tokens, about 2.5 min, when it starts again." | Restart the model · Open the model manager |
+| No connection to a cloud provider | Warning session banner; an error notice for the turn | "No connection to api.anthropic.com." | Try again · Use a local model |
+| A key was rejected | Error session banner | "Anthropic rejected the key (401)." | Open Providers |
+| The provider is busy | Notice; the status line reads "Waiting to retry · 0:08" | "The provider is busy. Trying again in 8 s (2 of 5)." | Stop |
+| llama.cpp is missing | Warning session banner | "llama.cpp was not found. Local models need it." | How to install · Locate… |
+| The context is full and automatic compaction is off | Warning session banner; the meter is critical | "The context is full. Compact it to continue." | Compact… |
+| The session is open in another program | Empty state in the chat area | "This session is open elsewhere", "It is in use by low in a terminal (process 4242)." | Try again |
+| The project's folder is gone | Warning session banner; the composer is disabled | "The folder ~/code/api-server was not found." | Locate… · Remove the project |
+| config.toml cannot be read | Error app banner; LOW runs on defaults | "config.toml has an error on line 14: expected a string." | Open config.toml · Reload |
+| A download failed | Its row (6.5) and a toast | The reason: "Connection lost", "Not enough disk space: needs 3.4 GB, 1.1 GB free", "The file did not match its checksum" | Retry · Remove |
+| A turn stopped at the step limit | Notice | "Stopped after 50 steps." | Continue (sends "continue") |
+
+While the engine is down: session rows show the `dash` glyph, "New session" and the
+composer are disabled, drafts are kept, and approval cards keep their place with disabled
+buttons.
+
+### 6.12 First run and empty states
+
+| Place | When | Icon | Title | Text | Buttons |
+|---|---|---|---|---|---|
+| Window | First launch, no config | n/a | n/a | Onboarding (6.3) | n/a |
+| Chat area | No projects | `folder` | Open a project folder | LOW works inside a folder: it reads, edits and runs code there. You can also drop a folder on this window. | Add a project… (primary) |
+| Chat area | A project, no session selected | `chat` | Start a session in api-server | n/a | New session (primary) |
+| Transcript | A new session | n/a | see below | | |
+| Sidebar | No projects | n/a | n/a | No projects yet | Add a project (ghost) |
+| Sidebar | Search finds nothing | n/a | n/a | No sessions match 'xyz' | n/a |
+| Inspector, Changes | No changes | `diff` | No changes yet | Files this session edits appear here. | n/a |
+| Inspector, Plan | No to-dos | `plan` | No plan yet | When LOW makes a to-do list for a task, it appears here. | n/a |
+| Model manager, Installed | No models | `chip` | No local models yet | Pick one from the catalog. LOW chooses the file that fits this computer. | Browse the catalog (primary) · Add a .gguf file… |
+| Model manager, Downloads | None | `download` | No downloads | Models you download from the catalog appear here. | n/a |
+| Model manager, Running | None | `chip` | No model is running | A local model starts when a session needs it. | Show installed models |
+| Palette | No result | n/a | n/a | Nothing matches 'xyz' | n/a |
+
+**A new session.** Centred in the transcript, in a block 520 wide:
+
+- "What should we do in api-server?" in `title` type.
+- One line in `ui` `text_muted` about the model: "bonsai-2.5-27b on this computer · 64K
+  context · reads about 118 tok/s"; for a cloud model, "claude-opus-5-5 · Anthropic".
+  When a local model is not loaded yet: "The model loads when you send your first
+  message."
+- A card of three rows 40 high, each an icon and a sentence; a click puts the sentence in
+  the composer and does not send it: `file` "Explain how this project is organised";
+  `check` "Find and fix a failing test"; `plan` "Plan a change without touching files"
+  (also switches to Plan mode).
+- A line in `small` `text_muted`: "@ mentions a file · / lists commands · # remembers a
+  note".
+- In the very first session only, one more line: "LOW asks before it edits files or runs
+  commands. The mode picker changes that."
+
+After onboarding was skipped: a neutral app banner, "No model is set up.", with "Set up a
+model".
