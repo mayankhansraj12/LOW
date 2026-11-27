@@ -420,6 +420,11 @@ pub struct Theme {
     /// Use the system's own text and background colours (the `mono` theme).
     pub terminal_default: bool,
     pub colors: ThemeColors,
+    /// Proposed (protocol section 16, UI spec D3): every colour the app draws with, the
+    /// base roles, the derived roles and the layers, resolved by the host the way
+    /// `low_view::Palette::resolve` does, so custom themes look the same in every app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub palette: Option<low_view::Palette>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

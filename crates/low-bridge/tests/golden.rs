@@ -14,7 +14,9 @@
 //!
 //! Covered whole: `hello.jsonl`, `chat_basic.jsonl`, `errors.jsonl`, `sidebar.jsonl`,
 //! `chat_tools_approval.jsonl`, `composer.jsonl`, `paging.jsonl` and `term_basic.jsonl`.
-//! The jobs and settings fixtures belong to package R2.
+//! The jobs and settings fixtures belong to package R2. Proposed fields (protocol section
+//! 16) are not in the fixtures yet and are left out of the comparison: the themes'
+//! `palette`.
 //!
 //! `LOW_BLESS=1` writes what the host said, in the fixture's ids, to
 //! `<target>/tmp/golden/<name>.jsonl`, to review or adopt by hand.
@@ -194,6 +196,8 @@ fn without_numbers(s: &str) -> String {
 fn normalise(v: &mut Value) {
     match v {
         Value::Object(o) => {
+            // Proposed, not in the fixtures yet.
+            o.remove("palette");
             for (k, x) in o.iter_mut() {
                 match k.as_str() {
                     "phase_since_ms" | "last_opened" | "updated" | "started" | "elapsed_ms"

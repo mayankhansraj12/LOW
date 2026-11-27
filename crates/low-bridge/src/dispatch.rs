@@ -744,7 +744,7 @@ fn total_ram_mb() -> u64 {
     })
 }
 
-/// A `low_view` theme as the wire carries it.
+/// A `low_view` theme as the wire carries it, with its resolved palette (proposed, D3).
 pub(crate) fn wire_theme(t: &low_view::Theme) -> wire::Theme {
     let c = &t.colors;
     wire::Theme {
@@ -773,6 +773,7 @@ pub(crate) fn wire_theme(t: &low_view::Theme) -> wire::Theme {
             meter_warn: c.meter_warn.hex(),
             meter_crit: c.meter_crit.hex(),
         },
+        palette: Some(low_view::Palette::resolve(t)),
     }
 }
 
