@@ -1,0 +1,246 @@
+import Foundation
+
+/// The protocol version this client speaks.
+public let protocolVersion = 1
+
+public struct ClientInfo: Codable, Hashable, Sendable {
+    public var name: String
+    public var version: String
+
+    public init(name: String, version: String) {
+        self.name = name
+        self.version = version
+    }
+}
+
+public struct HelloParams: Codable, Hashable, Sendable {
+    public var `protocol`: Int
+    public var client: ClientInfo
+
+    public init(protocol: Int = protocolVersion, client: ClientInfo) {
+        self.protocol = `protocol`
+        self.client = client
+    }
+}
+
+/// What the app needs before it draws anything.
+public struct Hello: Codable, Hashable, Sendable {
+    public var `protocol`: Int
+    /// The host's LOW version.
+    public var version: String
+    /// config.toml exists; when false the app starts onboarding.
+    public var hasConfig: Bool
+    public var defaultModel: String?
+    /// `auto` permission mode may be chosen.
+    public var autoAllowed: Bool
+    /// 8 GB or less: a 100-cell window, no highlighting, no animations.
+    public var lowMemory: Bool
+    public var totalRamMb: Int
+    public var paths: HostPaths
+    /// The theme in effect.
+    public var theme: Theme
+    public var showThinking: Bool
+    /// Slash commands for help and `/` completion.
+    public var commands: [CommandInfo]
+    public var keymap: [KeyBinding]
+
+    public init(
+        protocol: Int = protocolVersion, version: String, hasConfig: Bool,
+        defaultModel: String? = nil, autoAllowed: Bool = false, lowMemory: Bool = false,
+        totalRamMb: Int, paths: HostPaths, theme: Theme, showThinking: Bool = false,
+        commands: [CommandInfo] = [], keymap: [KeyBinding] = []
+    ) {
+        self.protocol = `protocol`
+        self.version = version
+        self.hasConfig = hasConfig
+        self.defaultModel = defaultModel
+        self.autoAllowed = autoAllowed
+        self.lowMemory = lowMemory
+        self.totalRamMb = totalRamMb
+        self.paths = paths
+        self.theme = theme
+        self.showThinking = showThinking
+        self.commands = commands
+        self.keymap = keymap
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case `protocol`
+        case version
+        case hasConfig = "has_config"
+        case defaultModel = "default_model"
+        case autoAllowed = "auto_allowed"
+        case lowMemory = "low_memory"
+        case totalRamMb = "total_ram_mb"
+        case paths
+        case theme
+        case showThinking = "show_thinking"
+        case commands
+        case keymap
+    }
+}
+
+public struct HostPaths: Codable, Hashable, Sendable {
+    public var config: String
+    public var data: String
+    public var state: String
+    public var cache: String
+
+    public init(config: String, data: String, state: String, cache: String) {
+        self.config = config
+        self.data = data
+        self.state = state
+        self.cache = cache
+    }
+}
+
+/// A theme's colours as `#rrggbb`.
+public struct Theme: Codable, Hashable, Sendable {
+    public var name: String
+    public var dark: Bool
+    /// Use the system's own text and background colours (the `mono` theme).
+    public var terminalDefault: Bool
+    public var colors: ThemeColors
+
+    public init(name: String, dark: Bool, terminalDefault: Bool = false, colors: ThemeColors) {
+        self.name = name
+        self.dark = dark
+        self.terminalDefault = terminalDefault
+        self.colors = colors
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case dark
+        case terminalDefault = "terminal_default"
+        case colors
+    }
+
+    /// The built-in `low-dark` theme, for previews and before `hello` answers.
+    public static let lowDark = Theme(
+        name: "low-dark", dark: true,
+        colors: ThemeColors(
+            background: "#15171b", surface: "#1d2026", border: "#30353f", text: "#d8dbe2",
+            textMuted: "#8a92a0", accent: "#5fbfa6", user: "#8fb8ff", assistant: "#d8dbe2",
+            thinking: "#7d8597", tool: "#c9a86a", success: "#6fcf8f", warning: "#e6b450",
+            error: "#ef6b73", selection: "#2b3a4a", code: "#b8c4d6", diffAdd: "#6fcf8f",
+            diffDel: "#ef6b73", meterOk: "#5fbfa6", meterWarn: "#e6b450", meterCrit: "#ef6b73"))
+}
+
+public struct ThemeColors: Codable, Hashable, Sendable {
+    public var background: String
+    public var surface: String
+    public var border: String
+    public var text: String
+    public var textMuted: String
+    public var accent: String
+    public var user: String
+    public var assistant: String
+    public var thinking: String
+    public var tool: String
+    public var success: String
+    public var warning: String
+    public var error: String
+    public var selection: String
+    public var code: String
+    public var diffAdd: String
+    public var diffDel: String
+    public var meterOk: String
+    public var meterWarn: String
+    public var meterCrit: String
+
+    public init(
+        background: String, surface: String, border: String, text: String, textMuted: String,
+        accent: String, user: String, assistant: String, thinking: String, tool: String,
+        success: String, warning: String, error: String, selection: String, code: String,
+        diffAdd: String, diffDel: String, meterOk: String, meterWarn: String, meterCrit: String
+    ) {
+        self.background = background
+        self.surface = surface
+        self.border = border
+        self.text = text
+        self.textMuted = textMuted
+        self.accent = accent
+        self.user = user
+        self.assistant = assistant
+        self.thinking = thinking
+        self.tool = tool
+        self.success = success
+        self.warning = warning
+        self.error = error
+        self.selection = selection
+        self.code = code
+        self.diffAdd = diffAdd
+        self.diffDel = diffDel
+        self.meterOk = meterOk
+        self.meterWarn = meterWarn
+        self.meterCrit = meterCrit
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case background
+        case surface
+        case border
+        case text
+        case textMuted = "text_muted"
+        case accent
+        case user
+        case assistant
+        case thinking
+        case tool
+        case success
+        case warning
+        case error
+        case selection
+        case code
+        case diffAdd = "diff_add"
+        case diffDel = "diff_del"
+        case meterOk = "meter_ok"
+        case meterWarn = "meter_warn"
+        case meterCrit = "meter_crit"
+    }
+}
+
+public struct CommandInfo: Codable, Hashable, Sendable {
+    /// e.g. `/mode`, or `# <note>`.
+    public var name: String
+    /// e.g. `plan|ask|accept-edits|auto`; empty when there are none.
+    public var args: String
+    public var about: String
+
+    public init(name: String, args: String = "", about: String) {
+        self.name = name
+        self.args = args
+        self.about = about
+    }
+}
+
+public struct KeyBinding: Codable, Hashable, Sendable {
+    /// e.g. `interrupt`, `toggle_thinking`, `palette`.
+    public var action: String
+    /// e.g. `ctrl+t`, `shift+tab`, `cmd+k`, `f2`.
+    public var chord: String
+
+    public init(action: String, chord: String) {
+        self.action = action
+        self.chord = chord
+    }
+}
+
+public struct VisibleParams: Codable, Hashable, Sendable {
+    public var visible: Bool
+    public init(visible: Bool) { self.visible = visible }
+}
+
+/// `{}`: a method without params, or with nothing to return.
+public struct Empty: Codable, Hashable, Sendable {
+    public init() {}
+
+    public init(from decoder: any Decoder) throws {
+        _ = try decoder.container(keyedBy: AnyKey.self)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        _ = encoder.container(keyedBy: AnyKey.self)
+    }
+}

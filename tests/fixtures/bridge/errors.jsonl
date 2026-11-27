@@ -4,8 +4,8 @@
 {"dir":"h2c","msg":{"id":2,"error":{"code":-32601,"kind":"unknown_method","message":"unknown method `session.frobnicate`"}}}
 {"dir":"c2h","invalid":true,"note":"Params that do not match the method: `id` is missing.","msg":{"id":3,"method":"session.attach","params":{"window":200}}}
 {"dir":"h2c","msg":{"id":3,"error":{"code":-32602,"kind":"bad_params","message":"session.attach: missing field `id`"}}}
-{"dir":"c2h","note":"Well-formed but refused: suspend and shutdown are not for clients (use session.close).","msg":{"id":4,"method":"session.op","params":{"id":"20261127-0915-k3f9aq","op":{"type":"suspend"}}}}
-{"dir":"h2c","msg":{"id":4,"error":{"code":-32602,"kind":"bad_params","message":"session.op: `suspend` is not allowed; use session.close"}}}
+{"dir":"c2h","note":"Well-formed but refused: a value out of range is bad_params too.","msg":{"id":4,"method":"session.cells","params":{"id":"20261127-0915-k3f9aq","before":10,"limit":0}}}
+{"dir":"h2c","msg":{"id":4,"error":{"code":-32602,"kind":"bad_params","message":"session.cells: limit must be 1 to 500"}}}
 {"dir":"c2h","note":"The session is open in a terminal.","msg":{"id":5,"method":"session.open","params":{"resume":{"project":"5c1e0a9f3b7d","id":"20261126-1702-p8w2mz"}}}}
 {"dir":"h2c","msg":{"id":5,"error":{"code":-32000,"kind":"locked","message":"this session is open in another LOW process (terminal, pid 4242); close it there first"}}}
 {"dir":"c2h","msg":{"id":6,"method":"session.open","params":{"new":{"project":"000000000000","model":null}}}}

@@ -1,0 +1,783 @@
+import Foundation
+
+// Types the host passes through from the engine (`low-types`) unchanged. Their JSON is
+// what serde writes for them, including the `{"type": ..., "data": ...}` enums and the
+// two places that write `null` (`OpenSession.new` without a model, `Op.setReasoning(nil)`).
+
+public enum PermissionMode: String, WireEnum {
+    /// Read-only: edits and commands are refused with an explanation.
+    case plan
+    /// Edits and commands ask first (the default).
+    case ask
+    /// Edits inside the project are allowed; commands still ask.
+    case acceptEdits = "accept-edits"
+    /// Everything but high-risk actions; only when `Hello.autoAllowed`.
+    case auto
+    case unknown
+}
+
+public enum ReasoningLevel: String, WireEnum {
+    case off
+    case low
+    case medium
+    case high
+    case xhigh
+    case max
+    case unknown
+}
+
+public enum ToolKind: String, WireEnum {
+    case readOnly = "read_only"
+    case edit
+    case execute
+    case network
+    case meta
+    case unknown
+}
+
+public enum PreviewKind: String, WireEnum {
+    case diff
+    case command
+    case text
+    case unknown
+}
+
+public enum Level: String, WireEnum {
+    case info
+    case warn
+    case error
+    case unknown
+}
+
+/// What a session is doing, for the sidebar's status dots.
+public enum SessionStatus: String, WireEnum {
+    case idle
+    /// Resolving the model or starting a local server.
+    case starting
+    case running
+    case needsApproval = "needs_approval"
+    case asked
+    /// The last turn ended with an error.
+    case failed
+    /// A turn finished while the session was not on screen (until `session.seen`).
+    case finished
+    case unknown
+
+    public var needsUser: Bool { self == .needsApproval || self == .asked }
+    public var isActive: Bool { [.starting, .running, .needsApproval, .asked].contains(self) }
+}
+
+public enum TodoStatus: String, WireEnum {
+    case pending
+    case inProgress = "in_progress"
+    case done
+    case unknown
+}
+
+/// `provider/model`, as an object.
+public struct ModelRef: Codable, Hashable, Sendable, CustomStringConvertible {
+    public var provider: String
+    public var model: String
+
+    public init(provider: String, model: String) {
+        self.provider = provider
+        self.model = model
+    }
+
+    /// Split `provider/model` at the first `/`.
+    public init?(_ text: String) {
+        guard let slash = text.firstIndex(of: "/"), slash != text.startIndex,
+            text.index(after: slash) != text.endIndex
+        else { return nil }
+        provider = String(text[..<slash])
+        model = String(text[text.index(after: slash)...])
+    }
+
+    public var description: String { "\(provider)/\(model)" }
+}
+
+public struct Project: Codable, Hashable, Sendable, Identifiable {
+    public var id: ProjectID
+    public var path: String
+    public var name: String
+    /// Unix seconds.
+    public var lastOpened: Int
+    public var pinned: Bool
+    public var trusted: Bool
+
+    public init(
+        id: ProjectID, path: String, name: String, lastOpened: Int, pinned: Bool = false,
+        trusted: Bool = false
+    ) {
+        self.id = id
+        self.path = path
+        self.name = name
+        self.lastOpened = lastOpened
+        self.pinned = pinned
+        self.trusted = trusted
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case path
+        case name
+        case lastOpened = "last_opened"
+        case pinned
+        case trusted
+    }
+}
+
+/// A saved session as the sidebar lists it.
+public struct SessionRow: Codable, Hashable, Sendable, Identifiable {
+    public var id: SessionID
+    public var title: String
+    /// `provider/model`.
+    public var model: String
+    /// Messages the user sent.
+    public var turns: Int
+    /// Unix seconds of the last write.
+    public var updated: Int
+    public var costUsd: Double
+    public var status: SessionStatus
+
+    public init(
+        id: SessionID, title: String, model: String, turns: Int, updated: Int,
+        costUsd: Double = 0, status: SessionStatus = .idle
+    ) {
+        self.id = id
+        self.title = title
+        self.model = model
+        self.turns = turns
+        self.updated = updated
+        self.costUsd = costUsd
+        self.status = status
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case model
+        case turns
+        case updated
+        case costUsd = "cost_usd"
+        case status
+    }
+}
+
+/// Where the context window's tokens go.
+public struct Categories: Codable, Hashable, Sendable {
+    public var system = 0
+    public var tools = 0
+    public var memory = 0
+    public var pins = 0
+    public var user = 0
+    public var assistant = 0
+    public var thinking = 0
+    public var toolResults = 0
+    public var images = 0
+
+    public init() {}
+
+    public var total: Int {
+        system + tools + memory + pins + user + assistant + thinking + toolResults + images
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case system
+        case tools
+        case memory
+        case pins
+        case user
+        case assistant
+        case thinking
+        case toolResults = "tool_results"
+        case images
+    }
+}
+
+public struct ContextMeter: Codable, Hashable, Sendable {
+    /// The effective window: the server's context locally, the capped model window otherwise.
+    public var window = 0
+    public var used = 0
+    public var reservedOutput = 0
+    public var free = 0
+    public var by = Categories()
+    /// Tokens the next request will read from cache.
+    public var cachedPrefix = 0
+    /// Measured or assumed prompt-reading speed.
+    public var readTps = 0.0
+    /// Seconds to read the whole context again (what a compaction costs locally).
+    public var fullRereadSecs = 0.0
+    public var warnAt = 0
+    public var compactAt = 0
+    public var epoch = 0
+
+    public init() {}
+
+    public var percent: Double { window == 0 ? 0 : Double(used) * 100 / Double(window) }
+
+    enum CodingKeys: String, CodingKey {
+        case window
+        case used
+        case reservedOutput = "reserved_output"
+        case free
+        case by
+        case cachedPrefix = "cached_prefix"
+        case readTps = "read_tps"
+        case fullRereadSecs = "full_reread_secs"
+        case warnAt = "warn_at"
+        case compactAt = "compact_at"
+        case epoch
+    }
+}
+
+public struct Usage: Codable, Hashable, Sendable {
+    /// Prompt tokens read fresh (not from a cache).
+    public var input = 0
+    public var cacheRead = 0
+    public var cacheWrite = 0
+    public var output = 0
+    public var reasoning: Int?
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case input
+        case cacheRead = "cache_read"
+        case cacheWrite = "cache_write"
+        case output
+        case reasoning
+    }
+}
+
+/// Server-side timings of one request.
+public struct Timings: Codable, Hashable, Sendable {
+    public var promptN = 0
+    public var promptMs = 0.0
+    public var predictedN = 0
+    public var predictedMs = 0.0
+    public var cacheN = 0
+    public var ttftMs: Double?
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case promptN = "prompt_n"
+        case promptMs = "prompt_ms"
+        case predictedN = "predicted_n"
+        case predictedMs = "predicted_ms"
+        case cacheN = "cache_n"
+        case ttftMs = "ttft_ms"
+    }
+}
+
+/// Totals for one user turn.
+public struct TurnStats: Codable, Hashable, Sendable {
+    public var usage = Usage()
+    public var timings: Timings?
+    public var readMs = 0.0
+    public var genMs = 0.0
+    public var wallMs = 0
+    public var toolMs = 0
+    public var requests = 0
+    public var costUsd: Double?
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case usage
+        case timings
+        case readMs = "read_ms"
+        case genMs = "gen_ms"
+        case wallMs = "wall_ms"
+        case toolMs = "tool_ms"
+        case requests
+        case costUsd = "cost_usd"
+    }
+}
+
+public struct SessionStats: Codable, Hashable, Sendable {
+    public var turns = 0
+    public var requests = 0
+    public var usage = Usage()
+    public var readMs = 0.0
+    public var genMs = 0.0
+    public var toolMs = 0
+    public var costUsd = 0.0
+    public var lastReadTps: Double?
+    public var lastGenTps: Double?
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case turns
+        case requests
+        case usage
+        case readMs = "read_ms"
+        case genMs = "gen_ms"
+        case toolMs = "tool_ms"
+        case costUsd = "cost_usd"
+        case lastReadTps = "last_read_tps"
+        case lastGenTps = "last_gen_tps"
+    }
+}
+
+/// A local model reading the prompt.
+public struct ReadProgressInfo: Codable, Hashable, Sendable {
+    public var processed = 0
+    public var total = 0
+    public var cached = 0
+    public var tokPerS = 0.0
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case processed
+        case total
+        case cached
+        case tokPerS = "tok_per_s"
+    }
+}
+
+/// The local server behind a session.
+public struct ServerStatus: Codable, Hashable, Sendable {
+    public var model: String
+    public var port: Int
+    public var ctx: Int
+    public var ready: Bool
+
+    public init(model: String, port: Int, ctx: Int, ready: Bool) {
+        self.model = model
+        self.port = port
+        self.ctx = ctx
+        self.ready = ready
+    }
+}
+
+/// One line about a finished tool call.
+public struct ToolSummary: Codable, Hashable, Sendable {
+    public var ok: Bool
+    /// e.g. `read src/lib.rs:1-150`.
+    public var title: String
+    /// e.g. `212 lines, 60 shown`.
+    public var detail: String?
+    /// Tokens the result added to the context.
+    public var tokens: Int
+    public var elapsedMs: Int
+    /// Where the full output was saved when it was capped.
+    public var spilled: String?
+
+    public init(
+        ok: Bool, title: String, detail: String? = nil, tokens: Int = 0, elapsedMs: Int = 0,
+        spilled: String? = nil
+    ) {
+        self.ok = ok
+        self.title = title
+        self.detail = detail
+        self.tokens = tokens
+        self.elapsedMs = elapsedMs
+        self.spilled = spilled
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case ok
+        case title
+        case detail
+        case tokens
+        case elapsedMs = "elapsed_ms"
+        case spilled
+    }
+}
+
+public struct Todo: Codable, Hashable, Sendable {
+    public var text: String
+    public var status: TodoStatus
+
+    public init(text: String, status: TodoStatus) {
+        self.text = text
+        self.status = status
+    }
+}
+
+// MARK: - Tagged unions with the engine's shapes
+
+/// The keys of `{"type": ..., "data": ...}`.
+enum TypeData: String, CodingKey {
+    case type
+    case data
+}
+
+/// `session.open` params: `{"new":{"project":..,"model":null}}` or
+/// `{"resume":{"project":..,"id":..}}`.
+public enum OpenSession: Codable, Hashable, Sendable {
+    /// A new session, with the default model unless one is named.
+    case new(project: ProjectID, model: String? = nil)
+    case resume(project: ProjectID, id: SessionID)
+
+    public var project: ProjectID {
+        switch self {
+        case .new(let p, _), .resume(let p, _): p
+        }
+    }
+
+    enum Keys: String, CodingKey {
+        case new
+        case resume
+    }
+
+    enum Fields: String, CodingKey {
+        case project
+        case model
+        case id
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        if c.contains(.new) {
+            let f = try c.nestedContainer(keyedBy: Fields.self, forKey: .new)
+            self = .new(
+                project: try f.decode(ProjectID.self, forKey: .project),
+                model: try f.decodeIfPresent(String.self, forKey: .model))
+        } else {
+            let f = try c.nestedContainer(keyedBy: Fields.self, forKey: .resume)
+            self = .resume(
+                project: try f.decode(ProjectID.self, forKey: .project),
+                id: try f.decode(SessionID.self, forKey: .id))
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .new(let project, let model):
+            var f = c.nestedContainer(keyedBy: Fields.self, forKey: .new)
+            try f.encode(project, forKey: .project)
+            // serde writes `null` here.
+            try f.encode(model, forKey: .model)
+        case .resume(let project, let id):
+            var f = c.nestedContainer(keyedBy: Fields.self, forKey: .resume)
+            try f.encode(project, forKey: .project)
+            try f.encode(id, forKey: .id)
+        }
+    }
+}
+
+/// The answer to an approval.
+public enum Decision: Codable, Hashable, Sendable {
+    case allowOnce
+    /// Allow matching calls for the rest of the session.
+    case allowSession
+    /// Save an allow rule in the project's settings.
+    case allowProject
+    case deny(feedback: String? = nil)
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: TypeData.self)
+        let type = try c.decode(String.self, forKey: .type)
+        switch type {
+        case "allow_once": self = .allowOnce
+        case "allow_session": self = .allowSession
+        case "allow_project": self = .allowProject
+        case "deny":
+            let d = try c.nestedContainer(keyedBy: AnyKey.self, forKey: .data)
+            self = .deny(feedback: try d.decodeIfPresent(String.self, forKey: AnyKey("feedback")))
+        default:
+            throw DecodingError.dataCorruptedError(
+                forKey: .type, in: c, debugDescription: "unknown decision `\(type)`")
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: TypeData.self)
+        switch self {
+        case .allowOnce: try c.encode("allow_once", forKey: .type)
+        case .allowSession: try c.encode("allow_session", forKey: .type)
+        case .allowProject: try c.encode("allow_project", forKey: .type)
+        case .deny(let feedback):
+            try c.encode("deny", forKey: .type)
+            var d = c.nestedContainer(keyedBy: AnyKey.self, forKey: .data)
+            try d.encodeIfPresent(feedback, forKey: AnyKey("feedback"))
+        }
+    }
+}
+
+/// Engine commands, sent as `Op.command`.
+public enum Command: Codable, Hashable, Sendable {
+    case compact
+    case clear
+    case pin(text: String)
+    case unpin(id: Int)
+    case memoryReload
+    /// Append a line to the project's `LOW.md` (the `# note` shortcut).
+    case remember(text: String)
+    case contextReport
+    case stats
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: TypeData.self)
+        let type = try c.decode(String.self, forKey: .type)
+        func data() throws -> KeyedDecodingContainer<AnyKey> {
+            try c.nestedContainer(keyedBy: AnyKey.self, forKey: .data)
+        }
+        switch type {
+        case "compact": self = .compact
+        case "clear": self = .clear
+        case "pin": self = .pin(text: try data().decode(String.self, forKey: AnyKey("text")))
+        case "unpin": self = .unpin(id: try data().decode(Int.self, forKey: AnyKey("id")))
+        case "memory_reload": self = .memoryReload
+        case "remember":
+            self = .remember(text: try data().decode(String.self, forKey: AnyKey("text")))
+        case "context_report": self = .contextReport
+        case "stats": self = .stats
+        default:
+            throw DecodingError.dataCorruptedError(
+                forKey: .type, in: c, debugDescription: "unknown command `\(type)`")
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: TypeData.self)
+        switch self {
+        case .compact: try c.encode("compact", forKey: .type)
+        case .clear: try c.encode("clear", forKey: .type)
+        case .pin(let text):
+            try c.encode("pin", forKey: .type)
+            var d = c.nestedContainer(keyedBy: AnyKey.self, forKey: .data)
+            try d.encode(text, forKey: AnyKey("text"))
+        case .unpin(let id):
+            try c.encode("unpin", forKey: .type)
+            var d = c.nestedContainer(keyedBy: AnyKey.self, forKey: .data)
+            try d.encode(id, forKey: AnyKey("id"))
+        case .memoryReload: try c.encode("memory_reload", forKey: .type)
+        case .remember(let text):
+            try c.encode("remember", forKey: .type)
+            var d = c.nestedContainer(keyedBy: AnyKey.self, forKey: .data)
+            try d.encode(text, forKey: AnyKey("text"))
+        case .contextReport: try c.encode("context_report", forKey: .type)
+        case .stats: try c.encode("stats", forKey: .type)
+        }
+    }
+}
+
+/// An engine operation for `session.op`, e.g. `{"type":"interrupt"}`.
+public enum Op: Codable, Hashable, Sendable {
+    /// `session.send` is the usual way to send a message; this skips slash commands.
+    case userMessage(text: String)
+    case interrupt
+    case approval(request: RequestID, decision: Decision)
+    case askAnswer(request: RequestID, answer: String)
+    case setMode(PermissionMode)
+    case setModel(ModelRef)
+    /// `nil`: the provider's default.
+    case setReasoning(ReasoningLevel?)
+    case command(Command)
+    /// Go back to a user cell's item: the conversation, the files, or both.
+    case rewind(to: ItemID, conversation: Bool, files: Bool)
+    /// Restore a changed file. Accepted once the engine has `Op::RevertFile`; until then
+    /// the host answers `bad_params`.
+    case revertFile(path: String)
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: TypeData.self)
+        let type = try c.decode(String.self, forKey: .type)
+        func data() throws -> KeyedDecodingContainer<AnyKey> {
+            try c.nestedContainer(keyedBy: AnyKey.self, forKey: .data)
+        }
+        switch type {
+        case "user_message":
+            self = .userMessage(text: try data().decode(String.self, forKey: AnyKey("text")))
+        case "interrupt":
+            self = .interrupt
+        case "approval":
+            let d = try data()
+            self = .approval(
+                request: try d.decode(RequestID.self, forKey: AnyKey("request")),
+                decision: try d.decode(Decision.self, forKey: AnyKey("decision")))
+        case "ask_answer":
+            let d = try data()
+            self = .askAnswer(
+                request: try d.decode(RequestID.self, forKey: AnyKey("request")),
+                answer: try d.decode(String.self, forKey: AnyKey("answer")))
+        case "set_mode":
+            self = .setMode(try data().decode(PermissionMode.self, forKey: AnyKey("mode")))
+        case "set_model":
+            self = .setModel(try data().decode(ModelRef.self, forKey: AnyKey("model")))
+        case "set_reasoning":
+            self = .setReasoning(
+                try data().decodeIfPresent(ReasoningLevel.self, forKey: AnyKey("level")))
+        case "command":
+            self = .command(try data().decode(Command.self, forKey: AnyKey("command")))
+        case "rewind":
+            let d = try data()
+            self = .rewind(
+                to: try d.decode(ItemID.self, forKey: AnyKey("to")),
+                conversation: try d.decode(Bool.self, forKey: AnyKey("conversation")),
+                files: try d.decode(Bool.self, forKey: AnyKey("files")))
+        case "revert_file":
+            self = .revertFile(path: try data().decode(String.self, forKey: AnyKey("path")))
+        default:
+            throw DecodingError.dataCorruptedError(
+                forKey: .type, in: c, debugDescription: "unknown op `\(type)`")
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: TypeData.self)
+        func data() -> KeyedEncodingContainer<AnyKey> {
+            c.nestedContainer(keyedBy: AnyKey.self, forKey: .data)
+        }
+        switch self {
+        case .userMessage(let text):
+            try c.encode("user_message", forKey: .type)
+            var d = data()
+            try d.encode(text, forKey: AnyKey("text"))
+        case .interrupt:
+            try c.encode("interrupt", forKey: .type)
+        case .approval(let request, let decision):
+            try c.encode("approval", forKey: .type)
+            var d = data()
+            try d.encode(request, forKey: AnyKey("request"))
+            try d.encode(decision, forKey: AnyKey("decision"))
+        case .askAnswer(let request, let answer):
+            try c.encode("ask_answer", forKey: .type)
+            var d = data()
+            try d.encode(request, forKey: AnyKey("request"))
+            try d.encode(answer, forKey: AnyKey("answer"))
+        case .setMode(let mode):
+            try c.encode("set_mode", forKey: .type)
+            var d = data()
+            try d.encode(mode, forKey: AnyKey("mode"))
+        case .setModel(let model):
+            try c.encode("set_model", forKey: .type)
+            var d = data()
+            try d.encode(model, forKey: AnyKey("model"))
+        case .setReasoning(let level):
+            try c.encode("set_reasoning", forKey: .type)
+            var d = data()
+            // serde writes `null` for the provider's default.
+            try d.encode(level, forKey: AnyKey("level"))
+        case .command(let command):
+            try c.encode("command", forKey: .type)
+            var d = data()
+            try d.encode(command, forKey: AnyKey("command"))
+        case .rewind(let to, let conversation, let files):
+            try c.encode("rewind", forKey: .type)
+            var d = data()
+            try d.encode(to, forKey: AnyKey("to"))
+            try d.encode(conversation, forKey: AnyKey("conversation"))
+            try d.encode(files, forKey: AnyKey("files"))
+        case .revertFile(let path):
+            try c.encode("revert_file", forKey: .type)
+            var d = data()
+            try d.encode(path, forKey: AnyKey("path"))
+        }
+    }
+}
+
+/// Sidebar-level events from the host (`app.event`).
+public enum AppEvent: Codable, Hashable, Sendable {
+    case sessionOpened(id: SessionID, project: ProjectID, model: String)
+    case openFailed(project: ProjectID, error: String)
+    case sessionClosed(id: SessionID)
+    case status(id: SessionID, status: SessionStatus)
+    case titled(id: SessionID, title: String)
+    /// Re-list this project's sessions.
+    case sessionsChanged(project: ProjectID)
+    /// Re-list the projects.
+    case projectsChanged
+    case notice(level: Level, text: String)
+    /// An event this client does not know (from a newer host). Ignore it.
+    case unknown(type: String)
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: TypeData.self)
+        let type = try c.decode(String.self, forKey: .type)
+        func data() throws -> KeyedDecodingContainer<AnyKey> {
+            try c.nestedContainer(keyedBy: AnyKey.self, forKey: .data)
+        }
+        switch type {
+        case "session_opened":
+            let d = try data()
+            self = .sessionOpened(
+                id: try d.decode(SessionID.self, forKey: AnyKey("id")),
+                project: try d.decode(ProjectID.self, forKey: AnyKey("project")),
+                model: try d.decode(String.self, forKey: AnyKey("model")))
+        case "open_failed":
+            let d = try data()
+            self = .openFailed(
+                project: try d.decode(ProjectID.self, forKey: AnyKey("project")),
+                error: try d.decode(String.self, forKey: AnyKey("error")))
+        case "session_closed":
+            self = .sessionClosed(id: try data().decode(SessionID.self, forKey: AnyKey("id")))
+        case "status":
+            let d = try data()
+            self = .status(
+                id: try d.decode(SessionID.self, forKey: AnyKey("id")),
+                status: try d.decode(SessionStatus.self, forKey: AnyKey("status")))
+        case "titled":
+            let d = try data()
+            self = .titled(
+                id: try d.decode(SessionID.self, forKey: AnyKey("id")),
+                title: try d.decode(String.self, forKey: AnyKey("title")))
+        case "sessions_changed":
+            self = .sessionsChanged(
+                project: try data().decode(ProjectID.self, forKey: AnyKey("project")))
+        case "projects_changed":
+            self = .projectsChanged
+        case "notice":
+            let d = try data()
+            self = .notice(
+                level: try d.decode(Level.self, forKey: AnyKey("level")),
+                text: try d.decode(String.self, forKey: AnyKey("text")))
+        default:
+            self = .unknown(type: type)
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: TypeData.self)
+        func data() -> KeyedEncodingContainer<AnyKey> {
+            c.nestedContainer(keyedBy: AnyKey.self, forKey: .data)
+        }
+        switch self {
+        case .sessionOpened(let id, let project, let model):
+            try c.encode("session_opened", forKey: .type)
+            var d = data()
+            try d.encode(id, forKey: AnyKey("id"))
+            try d.encode(project, forKey: AnyKey("project"))
+            try d.encode(model, forKey: AnyKey("model"))
+        case .openFailed(let project, let error):
+            try c.encode("open_failed", forKey: .type)
+            var d = data()
+            try d.encode(project, forKey: AnyKey("project"))
+            try d.encode(error, forKey: AnyKey("error"))
+        case .sessionClosed(let id):
+            try c.encode("session_closed", forKey: .type)
+            var d = data()
+            try d.encode(id, forKey: AnyKey("id"))
+        case .status(let id, let status):
+            try c.encode("status", forKey: .type)
+            var d = data()
+            try d.encode(id, forKey: AnyKey("id"))
+            try d.encode(status, forKey: AnyKey("status"))
+        case .titled(let id, let title):
+            try c.encode("titled", forKey: .type)
+            var d = data()
+            try d.encode(id, forKey: AnyKey("id"))
+            try d.encode(title, forKey: AnyKey("title"))
+        case .sessionsChanged(let project):
+            try c.encode("sessions_changed", forKey: .type)
+            var d = data()
+            try d.encode(project, forKey: AnyKey("project"))
+        case .projectsChanged:
+            try c.encode("projects_changed", forKey: .type)
+        case .notice(let level, let text):
+            try c.encode("notice", forKey: .type)
+            var d = data()
+            try d.encode(level, forKey: AnyKey("level"))
+            try d.encode(text, forKey: AnyKey("text"))
+        case .unknown(let type):
+            try c.encode(type, forKey: .type)
+        }
+    }
+}

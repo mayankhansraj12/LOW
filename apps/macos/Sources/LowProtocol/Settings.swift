@@ -1,0 +1,124 @@
+import Foundation
+
+/// `settings.get`.
+public struct Settings: Codable, Hashable, Sendable {
+    /// The config.toml path.
+    public var file: String
+    public var exists: Bool
+    /// The whole configuration as JSON with the defaults filled in (config.toml's keys).
+    public var config: JSONValue
+    /// The file does not parse; `config` then holds the defaults.
+    public var error: String?
+
+    public init(file: String, exists: Bool, config: JSONValue, error: String? = nil) {
+        self.file = file
+        self.exists = exists
+        self.config = config
+        self.error = error
+    }
+
+    /// The value at a dotted path such as `ui.theme`.
+    public func value(_ path: String) -> JSONValue? {
+        path.split(separator: ".").reduce(Optional(config)) { node, key in node?[String(key)] }
+    }
+}
+
+/// `settings.set`: one key of config.toml, set in place.
+public struct SettingSet: Codable, Hashable, Sendable {
+    /// Dotted path, e.g. `default_model`, `ui.theme`, `permissions.default_mode`.
+    public var key: String
+    /// A string, number, boolean, or an array of them.
+    public var value: JSONValue
+
+    public init(key: String, value: JSONValue) {
+        self.key = key
+        self.value = value
+    }
+}
+
+/// `prefs.set`: preferences shared with the terminal interface. Left out: unchanged.
+public struct PrefsParams: Codable, Hashable, Sendable {
+    public var theme: String?
+    public var showThinking: Bool?
+
+    public init(theme: String? = nil, showThinking: Bool? = nil) {
+        self.theme = theme
+        self.showThinking = showThinking
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case theme
+        case showThinking = "show_thinking"
+    }
+}
+
+public struct ThemeList: Codable, Hashable, Sendable {
+    /// Built-in themes first, then custom ones.
+    public var names: [String]
+    public init(names: [String]) { self.names = names }
+}
+
+public struct NameParams: Codable, Hashable, Sendable {
+    public var name: String
+    public init(name: String) { self.name = name }
+}
+
+public enum KeySource: String, WireEnum {
+    case env
+    case keychain
+    /// `credentials.toml`.
+    case file
+    case missing
+    case unknown
+}
+
+public struct KeyStatus: Codable, Hashable, Sendable, Identifiable {
+    public var provider: String
+    public var source: KeySource
+    /// `env`: the variable that holds it.
+    public var env: String?
+
+    public var id: String { provider }
+
+    public init(provider: String, source: KeySource, env: String? = nil) {
+        self.provider = provider
+        self.source = source
+        self.env = env
+    }
+}
+
+public struct KeyList: Codable, Hashable, Sendable {
+    public var keys: [KeyStatus]
+    public init(keys: [KeyStatus]) { self.keys = keys }
+}
+
+/// `keys.set`. The key is never logged or echoed.
+public struct KeySet: Codable, Hashable, Sendable {
+    public var provider: String
+    public var key: String
+
+    public init(provider: String, key: String) {
+        self.provider = provider
+        self.key = key
+    }
+}
+
+public struct ProviderRef: Codable, Hashable, Sendable {
+    public var provider: String
+    public init(provider: String) { self.provider = provider }
+}
+
+public struct RuleParams: Codable, Hashable, Sendable {
+    public var rule: String
+    public init(rule: String) { self.rule = rule }
+}
+
+public struct RuleCheck: Codable, Hashable, Sendable {
+    public var ok: Bool
+    public var error: String?
+
+    public init(ok: Bool, error: String? = nil) {
+        self.ok = ok
+        self.error = error
+    }
+}

@@ -1,0 +1,147 @@
+import Foundation
+import LowProtocol
+import Testing
+
+private func json<T: Encodable>(_ value: T) throws -> String {
+    let e = Wire.encoder()
+    e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    return String(decoding: try e.encode(value), as: UTF8.self)
+}
+
+private func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T {
+    try Wire.decode(type, from: Data(text.utf8))
+}
+
+@Suite("Wire details")
+struct WireTests {
+    @Test("ops are written exactly as the engine's serde writes them")
+    func opShapes() throws {
+        #expect(try json(Op.interrupt) == #"{"type":"interrupt"}"#)
+        #expect(
+            try json(Op.setReasoning(nil)) == #"{"data":{"level":null},"type":"set_reasoning"}"#)
+        #expect(
+            try json(Op.approval(request: 7, decision: .deny()))
+                == #"{"data":{"decision":{"data":{},"type":"deny"},"request":7},"type":"approval"}"#
+        )
+        #expect(
+            try json(Op.approval(request: 7, decision: .allowOnce))
+                == #"{"data":{"decision":{"type":"allow_once"},"request":7},"type":"approval"}"#)
+        #expect(
+            try json(Op.revertFile(path: "src/a.rs"))
+                == #"{"data":{"path":"src\/a.rs"},"type":"revert_file"}"#
+                .replacingOccurrences(of: "\\/", with: "/"))
+        #expect(
+            try json(Op.command(.unpin(id: 2)))
+                == #"{"data":{"command":{"data":{"id":2},"type":"unpin"}},"type":"command"}"#)
+        #expect(
+            try json(Op.setMode(.acceptEdits))
+                == #"{"data":{"mode":"accept-edits"},"type":"set_mode"}"#)
+    }
+
+    @Test("a new session without a model writes model: null")
+    func openSessionShapes() throws {
+        #expect(
+            try json(OpenSession.new(project: "p1"))
+                == #"{"new":{"model":null,"project":"p1"}}"#)
+        #expect(
+            try json(OpenSession.resume(project: "p1", id: "s1"))
+                == #"{"resume":{"id":"s1","project":"p1"}}"#)
+        #expect(OpenSession.new(project: "p1").project == "p1")
+    }
+
+    @Test("style bits are left out when empty")
+    func compactSpans() throws {
+        #expect(try json(Span("plain")) == #"{"t":"plain"}"#)
+        #expect(try json(Span("b", [.bold, .code])) == #"{"s":5,"t":"b"}"#)
+        #expect(try decode(Span.self, #"{"t":"x","s":3}"#).s == [.bold, .italic])
+        #expect(try json(TermRun(x: 2, "hi")) == #"{"t":"hi","x":2}"#)
+        #expect(try json(TermCursor(x: 4, y: 21)) == "[4,21]")
+    }
+
+    @Test("values a newer host may send decode as unknown instead of failing")
+    func lenientDecoding() throws {
+        #expect(try decode(CellKind.self, #""hologram""#) == .unknown)
+        #expect(try decode(SessionStatus.self, #""paused""#) == .unknown)
+        #expect(try decode(PermissionMode.self, #""accept-edits""#) == .acceptEdits)
+        #expect(
+            try decode(AppEvent.self, #"{"type":"job","data":{"id":1}}"#) == .unknown(type: "job"))
+        let patch = try decode(CellPatch.self, #"{"op":"splice","index":3}"#)
+        #expect(patch == .unknown(op: "splice"))
+        let block = try decode(Block.self, #"{"kind":"math","spans":[{"t":"x²"}]}"#)
+        #expect(block.kind == .unknown("math"))
+        let n = try decode(HostNotification.self, #"{"method":"host.external","params":{}}"#)
+        #expect(n == .unknown(method: "host.external"))
+        // An unknown field is ignored.
+        let cell = try decode(
+            Cell.self,
+            #"{"index":0,"version":1,"kind":"user","title":"","text":"hi","text_len":2,"blocks":[],"streaming":false,"later":true}"#
+        )
+        #expect(cell.text == "hi")
+    }
+
+    @Test("replies and notifications are told apart in one parse")
+    func inbound() throws {
+        let ok = Data(#"{"id":3,"result":{"text":"full output"}}"#.utf8)
+        guard case .result(let id) = try Inbound.parse(ok) else {
+            Issue.record("not a result")
+            return
+        }
+        #expect(id == 3)
+        #expect(try Inbound.result(CellText.self, from: ok).text == "full output")
+
+        let empty = Data(#"{"id":4,"result":{}}"#.utf8)
+        _ = try Inbound.result(Empty.self, from: empty)
+
+        let failed = Data(
+            #"{"id":5,"error":{"code":-32000,"kind":"locked","message":"busy"}}"#.utf8)
+        guard case .failure(5, let e) = try Inbound.parse(failed) else {
+            Issue.record("not a failure")
+            return
+        }
+        #expect(e.kind == .locked)
+
+        let note = Data(
+            #"{"method":"app.event","params":{"type":"projects_changed"}}"#.utf8)
+        guard case .notification(.appEvent(.projectsChanged)) = try Inbound.parse(note) else {
+            Issue.record("not a notification")
+            return
+        }
+    }
+
+    @Test("requests carry id, method and params, never jsonrpc")
+    func requestLine() throws {
+        let line = try Wire.requestLine(id: 9, method: "session.seen", params: SessionRef(id: "s1"))
+        let tree = try Wire.decode(JSONValue.self, from: line)
+        #expect(tree == ["id": 9, "method": "session.seen", "params": ["id": "s1"]])
+        #expect(try json(Empty()) == "{}")
+    }
+
+    @Test("whole numbers in free-form JSON go out as integers")
+    func jsonNumbers() throws {
+        #expect(try json(JSONValue.number(75)) == "75")
+        #expect(try json(JSONValue.number(1.5)) == "1.5")
+        let tree = try decode(JSONValue.self, #"{"a":[true,null,"x",2]}"#)
+        #expect(tree["a"] == [true, nil, "x", 2])
+        let settings = Settings(
+            file: "/c", exists: true, config: ["ui": ["theme": "low-dark"]])
+        #expect(settings.value("ui.theme") == "low-dark")
+    }
+
+    @Test("method names are unique, with long timeouts only where the plan says")
+    func methodTable() {
+        let names = RPC.all.map { $0.name }
+        #expect(Set(names).count == names.count)
+        #expect(names.count == 38)
+        #expect(RPC.SessionOpen.timeout == .seconds(180))
+        #expect(RPC.SessionAttach.timeout == .seconds(10))
+        #expect(RPC.method(named: "session.frobnicate") == nil)
+    }
+
+    @Test("model refs split at the first slash")
+    func modelRef() {
+        let r = ModelRef("openrouter/meta-llama/llama-4")
+        #expect(r?.provider == "openrouter")
+        #expect(r?.model == "meta-llama/llama-4")
+        #expect(ModelRef("nope") == nil)
+    }
+}

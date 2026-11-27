@@ -1,6 +1,8 @@
 # Build output
 /target/
 /dist/
+/apps/macos/.build/
+/apps/macos/.swiftpm/
 
 # Model files and partial downloads never belong in the repo
 *.gguf

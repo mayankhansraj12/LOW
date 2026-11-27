@@ -1,0 +1,231 @@
+import Foundation
+
+// Params and results of the project and session methods.
+
+public struct ProjectList: Codable, Hashable, Sendable {
+    public var projects: [Project]
+    public init(projects: [Project]) { self.projects = projects }
+}
+
+public struct PathParams: Codable, Hashable, Sendable {
+    public var path: String
+    public init(path: String) { self.path = path }
+}
+
+public struct ProjectRef: Codable, Hashable, Sendable {
+    public var id: ProjectID
+    public init(id: ProjectID) { self.id = id }
+}
+
+/// `projects.update`: fields left out stay as they are.
+public struct ProjectUpdate: Codable, Hashable, Sendable {
+    public var id: ProjectID
+    public var name: String?
+    public var pinned: Bool?
+    public var trusted: Bool?
+
+    public init(id: ProjectID, name: String? = nil, pinned: Bool? = nil, trusted: Bool? = nil) {
+        self.id = id
+        self.name = name
+        self.pinned = pinned
+        self.trusted = trusted
+    }
+}
+
+public struct SessionsQuery: Codable, Hashable, Sendable {
+    public var project: ProjectID
+    /// List archived sessions instead of the others. `nil`: false.
+    public var archived: Bool?
+
+    public init(project: ProjectID, archived: Bool? = nil) {
+        self.project = project
+        self.archived = archived
+    }
+}
+
+public struct SessionList: Codable, Hashable, Sendable {
+    public var sessions: [SessionRow]
+    public init(sessions: [SessionRow]) { self.sessions = sessions }
+}
+
+public struct SessionRename: Codable, Hashable, Sendable {
+    public var project: ProjectID
+    public var id: SessionID
+    public var title: String
+
+    public init(project: ProjectID, id: SessionID, title: String) {
+        self.project = project
+        self.id = id
+        self.title = title
+    }
+}
+
+public struct SessionArchive: Codable, Hashable, Sendable {
+    public var project: ProjectID
+    public var id: SessionID
+    public var archived: Bool
+
+    public init(project: ProjectID, id: SessionID, archived: Bool) {
+        self.project = project
+        self.id = id
+        self.archived = archived
+    }
+}
+
+public struct SessionOpened: Codable, Hashable, Sendable {
+    public var id: SessionID
+    public var project: ProjectID
+    /// `provider/model`.
+    public var model: String
+
+    public init(id: SessionID, project: ProjectID, model: String) {
+        self.id = id
+        self.project = project
+        self.model = model
+    }
+}
+
+public struct SessionRef: Codable, Hashable, Sendable {
+    public var id: SessionID
+    public init(id: SessionID) { self.id = id }
+}
+
+public struct AttachParams: Codable, Hashable, Sendable {
+    public var id: SessionID
+    /// How many of the latest cells to return (200; 100 in low-memory mode).
+    public var window: Int
+
+    public init(id: SessionID, window: Int) {
+        self.id = id
+        self.window = window
+    }
+}
+
+/// `session.cells`: the cells below `before`, at most `limit`, ascending.
+public struct CellsQuery: Codable, Hashable, Sendable {
+    public var id: SessionID
+    public var before: Int
+    public var limit: Int
+
+    public init(id: SessionID, before: Int, limit: Int) {
+        self.id = id
+        self.before = before
+        self.limit = limit
+    }
+}
+
+public struct CellList: Codable, Hashable, Sendable {
+    public var cells: [Cell]
+    public init(cells: [Cell]) { self.cells = cells }
+}
+
+public struct CellRef: Codable, Hashable, Sendable {
+    public var id: SessionID
+    public var index: Int
+
+    public init(id: SessionID, index: Int) {
+        self.id = id
+        self.index = index
+    }
+}
+
+public struct CellText: Codable, Hashable, Sendable {
+    public var text: String
+    public init(text: String) { self.text = text }
+}
+
+public struct SendParams: Codable, Hashable, Sendable {
+    public var id: SessionID
+    public var text: String
+
+    public init(id: SessionID, text: String) {
+        self.id = id
+        self.text = text
+    }
+}
+
+/// What `session.send` did. Everything but `sent` is for the app to carry out.
+public enum SendAction: String, WireEnum {
+    /// Sent to the engine: a message (queued while a turn runs) or a command it runs.
+    case sent
+    case help
+    case theme
+    case toggleThinking = "toggle_thinking"
+    case rewind
+    case note
+    case quit
+    /// `/tui` or `/gui`: switch between the rich and the terminal view.
+    case switchUi = "switch_ui"
+    case unknown
+}
+
+public struct SendResult: Codable, Hashable, Sendable {
+    public var action: SendAction
+    /// `theme`: the name (`nil`: open the picker). `rewind`: the number of turns.
+    /// `note`: the text to show.
+    public var arg: String?
+
+    public init(action: SendAction, arg: String? = nil) {
+        self.action = action
+        self.arg = arg
+    }
+}
+
+public struct OpParams: Codable, Hashable, Sendable {
+    public var id: SessionID
+    public var op: Op
+
+    public init(id: SessionID, op: Op) {
+        self.id = id
+        self.op = op
+    }
+}
+
+public struct DiffQuery: Codable, Hashable, Sendable {
+    public var id: SessionID
+    public var path: String
+
+    public init(id: SessionID, path: String) {
+        self.id = id
+        self.path = path
+    }
+}
+
+public struct Diff: Codable, Hashable, Sendable {
+    public var path: String
+    public var lines: [DiffLine]
+
+    public init(path: String, lines: [DiffLine]) {
+        self.path = path
+        self.lines = lines
+    }
+}
+
+public struct FilesQuery: Codable, Hashable, Sendable {
+    public var id: SessionID
+    /// What follows the `@`.
+    public var query: String
+    public var limit: Int
+
+    public init(id: SessionID, query: String, limit: Int = 20) {
+        self.id = id
+        self.query = query
+        self.limit = limit
+    }
+}
+
+public struct FileList: Codable, Hashable, Sendable {
+    public var items: [FileItem]
+    public init(items: [FileItem]) { self.items = items }
+}
+
+public struct FileItem: Codable, Hashable, Sendable {
+    /// Relative to the project, with `/` separators.
+    public var path: String
+    public var dir: Bool
+
+    public init(path: String, dir: Bool = false) {
+        self.path = path
+        self.dir = dir
+    }
+}

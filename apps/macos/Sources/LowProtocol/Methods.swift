@@ -1,0 +1,267 @@
+import Foundation
+
+/// A method of the protocol: its name, params, result and how long a call may take.
+public protocol RPCMethod: Sendable {
+    associatedtype Params: Codable & Sendable
+    associatedtype Result: Codable & Sendable
+    static var name: String { get }
+    static var timeout: Duration { get }
+}
+
+extension RPCMethod {
+    /// Requests time out after 10 s unless the method says otherwise.
+    public static var timeout: Duration { .seconds(10) }
+}
+
+/// Every method of protocol 1, one type each: `client.call(RPC.SessionAttach.self, ...)`.
+public enum RPC {
+    public enum Hello: RPCMethod {
+        public typealias Params = HelloParams
+        public typealias Result = LowProtocol.Hello
+        public static let name = "hello"
+    }
+
+    public enum Shutdown: RPCMethod {
+        public typealias Params = Empty
+        public typealias Result = Empty
+        public static let name = "shutdown"
+    }
+
+    /// While hidden, the host sends no `session.update` and no `term.frame`.
+    public enum UIVisible: RPCMethod {
+        public typealias Params = VisibleParams
+        public typealias Result = Empty
+        public static let name = "ui.visible"
+    }
+
+    public enum ProjectsList: RPCMethod {
+        public typealias Params = Empty
+        public typealias Result = ProjectList
+        public static let name = "projects.list"
+    }
+
+    public enum ProjectsAdd: RPCMethod {
+        public typealias Params = PathParams
+        public typealias Result = Project
+        public static let name = "projects.add"
+    }
+
+    public enum ProjectsRemove: RPCMethod {
+        public typealias Params = ProjectRef
+        public typealias Result = Empty
+        public static let name = "projects.remove"
+    }
+
+    public enum ProjectsUpdate: RPCMethod {
+        public typealias Params = ProjectUpdate
+        public typealias Result = Project
+        public static let name = "projects.update"
+    }
+
+    public enum SessionsList: RPCMethod {
+        public typealias Params = SessionsQuery
+        public typealias Result = SessionList
+        public static let name = "sessions.list"
+    }
+
+    public enum SessionsRename: RPCMethod {
+        public typealias Params = SessionRename
+        public typealias Result = Empty
+        public static let name = "sessions.rename"
+    }
+
+    public enum SessionsArchive: RPCMethod {
+        public typealias Params = SessionArchive
+        public typealias Result = Empty
+        public static let name = "sessions.archive"
+    }
+
+    /// May load a local model: 180 s.
+    public enum SessionOpen: RPCMethod {
+        public typealias Params = OpenSession
+        public typealias Result = SessionOpened
+        public static let name = "session.open"
+        public static var timeout: Duration { .seconds(180) }
+    }
+
+    public enum SessionClose: RPCMethod {
+        public typealias Params = SessionRef
+        public typealias Result = Empty
+        public static let name = "session.close"
+    }
+
+    public enum SessionAttach: RPCMethod {
+        public typealias Params = AttachParams
+        public typealias Result = SessionState
+        public static let name = "session.attach"
+    }
+
+    public enum SessionDetach: RPCMethod {
+        public typealias Params = SessionRef
+        public typealias Result = Empty
+        public static let name = "session.detach"
+    }
+
+    public enum SessionCells: RPCMethod {
+        public typealias Params = CellsQuery
+        public typealias Result = CellList
+        public static let name = "session.cells"
+    }
+
+    public enum SessionCellText: RPCMethod {
+        public typealias Params = CellRef
+        public typealias Result = CellText
+        public static let name = "session.cell_text"
+    }
+
+    public enum SessionSend: RPCMethod {
+        public typealias Params = SendParams
+        public typealias Result = SendResult
+        public static let name = "session.send"
+    }
+
+    public enum SessionOp: RPCMethod {
+        public typealias Params = OpParams
+        public typealias Result = Empty
+        public static let name = "session.op"
+    }
+
+    public enum SessionSeen: RPCMethod {
+        public typealias Params = SessionRef
+        public typealias Result = Empty
+        public static let name = "session.seen"
+    }
+
+    public enum SessionDiff: RPCMethod {
+        public typealias Params = DiffQuery
+        public typealias Result = Diff
+        public static let name = "session.diff"
+    }
+
+    public enum CompleteFiles: RPCMethod {
+        public typealias Params = FilesQuery
+        public typealias Result = FileList
+        public static let name = "complete.files"
+    }
+
+    public enum TermOpen: RPCMethod {
+        public typealias Params = TermSize
+        public typealias Result = TermFrame
+        public static let name = "term.open"
+    }
+
+    public enum TermInput: RPCMethod {
+        public typealias Params = TermInputParams
+        public typealias Result = Empty
+        public static let name = "term.input"
+    }
+
+    public enum TermResize: RPCMethod {
+        public typealias Params = TermSize
+        public typealias Result = Empty
+        public static let name = "term.resize"
+    }
+
+    public enum TermClose: RPCMethod {
+        public typealias Params = SessionRef
+        public typealias Result = Empty
+        public static let name = "term.close"
+    }
+
+    public enum JobsStart: RPCMethod {
+        public typealias Params = JobStart
+        public typealias Result = JobStarted
+        public static let name = "jobs.start"
+    }
+
+    public enum JobsCancel: RPCMethod {
+        public typealias Params = JobRef
+        public typealias Result = Empty
+        public static let name = "jobs.cancel"
+    }
+
+    public enum JobsList: RPCMethod {
+        public typealias Params = Empty
+        public typealias Result = JobList
+        public static let name = "jobs.list"
+    }
+
+    public enum ModelsOverview: RPCMethod {
+        public typealias Params = Empty
+        public typealias Result = LowProtocol.ModelsOverview
+        public static let name = "models.overview"
+    }
+
+    public enum SettingsGet: RPCMethod {
+        public typealias Params = Empty
+        public typealias Result = Settings
+        public static let name = "settings.get"
+    }
+
+    public enum SettingsSet: RPCMethod {
+        public typealias Params = SettingSet
+        public typealias Result = Empty
+        public static let name = "settings.set"
+    }
+
+    public enum PrefsSet: RPCMethod {
+        public typealias Params = PrefsParams
+        public typealias Result = Empty
+        public static let name = "prefs.set"
+    }
+
+    public enum ThemesList: RPCMethod {
+        public typealias Params = Empty
+        public typealias Result = ThemeList
+        public static let name = "themes.list"
+    }
+
+    public enum ThemesGet: RPCMethod {
+        public typealias Params = NameParams
+        public typealias Result = Theme
+        public static let name = "themes.get"
+    }
+
+    public enum KeysStatus: RPCMethod {
+        public typealias Params = Empty
+        public typealias Result = KeyList
+        public static let name = "keys.status"
+    }
+
+    public enum KeysSet: RPCMethod {
+        public typealias Params = KeySet
+        public typealias Result = Empty
+        public static let name = "keys.set"
+    }
+
+    public enum KeysRemove: RPCMethod {
+        public typealias Params = ProviderRef
+        public typealias Result = Empty
+        public static let name = "keys.remove"
+    }
+
+    public enum RulesCheck: RPCMethod {
+        public typealias Params = RuleParams
+        public typealias Result = RuleCheck
+        public static let name = "rules.check"
+    }
+
+    /// Every method, in the order of the protocol document.
+    public static let all: [any RPCMethod.Type] = [
+        Hello.self, Shutdown.self, UIVisible.self,
+        ProjectsList.self, ProjectsAdd.self, ProjectsRemove.self, ProjectsUpdate.self,
+        SessionsList.self, SessionsRename.self, SessionsArchive.self,
+        SessionOpen.self, SessionClose.self, SessionAttach.self, SessionDetach.self,
+        SessionCells.self, SessionCellText.self, SessionSend.self, SessionOp.self,
+        SessionSeen.self, SessionDiff.self, CompleteFiles.self,
+        TermOpen.self, TermInput.self, TermResize.self, TermClose.self,
+        JobsStart.self, JobsCancel.self, JobsList.self, ModelsOverview.self,
+        SettingsGet.self, SettingsSet.self, PrefsSet.self, ThemesList.self, ThemesGet.self,
+        KeysStatus.self, KeysSet.self, KeysRemove.self, RulesCheck.self,
+    ]
+
+    /// The method with this name, if protocol 1 has it.
+    public static func method(named name: String) -> (any RPCMethod.Type)? {
+        all.first { $0.name == name }
+    }
+}

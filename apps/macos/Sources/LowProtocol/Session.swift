@@ -1,0 +1,624 @@
+import Foundation
+
+/// A session as `session.attach` returns it.
+public struct SessionState: Codable, Hashable, Sendable {
+    public var id: SessionID
+    /// The `seq` of the last update folded in; the next update has `seq + 1`.
+    public var seq: Int
+    public var title: String?
+    public var cwd: String
+    /// Cells in the whole session; indices run `0..<totalCells`.
+    public var totalCells: Int
+    /// The last `window` cells, ascending by index.
+    public var cells: [Cell]
+    public var status: Status
+    public var pending: [PendingView]
+    public var todos: [Todo]
+    public var changes: [ChangedFile]
+
+    public init(
+        id: SessionID, seq: Int = 0, title: String? = nil, cwd: String, totalCells: Int,
+        cells: [Cell], status: Status, pending: [PendingView] = [], todos: [Todo] = [],
+        changes: [ChangedFile] = []
+    ) {
+        self.id = id
+        self.seq = seq
+        self.title = title
+        self.cwd = cwd
+        self.totalCells = totalCells
+        self.cells = cells
+        self.status = status
+        self.pending = pending
+        self.todos = todos
+        self.changes = changes
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case seq
+        case title
+        case cwd
+        case totalCells = "total_cells"
+        case cells
+        case status
+        case pending
+        case todos
+        case changes
+    }
+}
+
+/// What changed in an attached session. Apply `truncate`, then `cells` in order, then
+/// replace whichever of `status`, `pending`, `todos` and `changes` are present.
+public struct SessionUpdate: Codable, Hashable, Sendable {
+    public var id: SessionID
+    /// One more than the previous update of this session.
+    public var seq: Int
+    /// Drop every cell whose index is this or more (a rewind).
+    public var truncate: Int?
+    public var cells: [CellPatch]
+    public var status: Status?
+    public var pending: [PendingView]?
+    public var todos: [Todo]?
+    public var changes: [ChangedFile]?
+
+    public init(
+        id: SessionID, seq: Int, truncate: Int? = nil, cells: [CellPatch] = [],
+        status: Status? = nil, pending: [PendingView]? = nil, todos: [Todo]? = nil,
+        changes: [ChangedFile]? = nil
+    ) {
+        self.id = id
+        self.seq = seq
+        self.truncate = truncate
+        self.cells = cells
+        self.status = status
+        self.pending = pending
+        self.todos = todos
+        self.changes = changes
+    }
+}
+
+public enum CellKind: String, WireEnum {
+    case user
+    case assistant
+    case thinking
+    case tool
+    case notice
+    case report
+    case divider
+    case unknown
+}
+
+/// Tool cells keep only this many bytes of output (`Cell.text`).
+public let toolTextTail = 4096
+
+/// One entry of the transcript.
+public struct Cell: Codable, Hashable, Sendable, Identifiable {
+    /// Position in the session, from 0. Stable: only `truncate` removes cells.
+    public var index: Int
+    /// Changes with every change of the cell; renderers cache by it.
+    public var version: Int
+    public var kind: CellKind
+    /// Notice cells only.
+    public var level: Level?
+    /// Tool title (`read src/lib.rs`) or report title; empty otherwise.
+    public var title: String
+    /// User, thinking, notice, report and divider cells: the text. Tool cells: the last
+    /// 4096 bytes of output. Assistant cells: empty (see `blocks`).
+    public var text: String
+    /// Length in bytes of the full text on the host (assistant cells: the markdown).
+    public var textLen: Int
+    /// Assistant cells: the parsed markdown.
+    public var blocks: [Block]
+    public var streaming: Bool
+    /// User cells: the transcript item to rewind to.
+    public var item: ItemID?
+    /// Tool cells, once the call finished.
+    public var summary: ToolSummary?
+
+    public var id: Int { index }
+
+    public init(
+        index: Int, version: Int, kind: CellKind, level: Level? = nil, title: String = "",
+        text: String = "", textLen: Int? = nil, blocks: [Block] = [], streaming: Bool = false,
+        item: ItemID? = nil, summary: ToolSummary? = nil
+    ) {
+        self.index = index
+        self.version = version
+        self.kind = kind
+        self.level = level
+        self.title = title
+        self.text = text
+        self.textLen = textLen ?? text.utf8.count
+        self.blocks = blocks
+        self.streaming = streaming
+        self.item = item
+        self.summary = summary
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case index
+        case version
+        case kind
+        case level
+        case title
+        case text
+        case textLen = "text_len"
+        case blocks
+        case streaming
+        case item
+        case summary
+    }
+}
+
+/// A change to one cell. Every patch carries the cell's new version.
+public enum CellPatch: Codable, Hashable, Sendable {
+    /// A new cell (index = the current count) or a replacement of one.
+    case put(Cell)
+    /// Append to `text` (thinking, tool output). Tool cells then keep only the last
+    /// `toolTextTail` bytes, cut forward to a character boundary. `textLen` grows by the
+    /// length of `text`.
+    case append(index: Int, version: Int, text: String)
+    /// Replace `blocks[from...]` (streaming markdown re-parses only the tail).
+    case blocks(
+        index: Int, version: Int, from: Int, blocks: [Block], textLen: Int, streaming: Bool)
+    /// The cell stopped streaming, or a tool call finished.
+    case meta(index: Int, version: Int, streaming: Bool, summary: ToolSummary?)
+    /// A patch this client does not know: re-attach to recover.
+    case unknown(op: String)
+
+    /// The cell the patch changes, if known.
+    public var index: Int? {
+        switch self {
+        case .put(let cell): cell.index
+        case .append(let index, _, _), .blocks(let index, _, _, _, _, _),
+            .meta(let index, _, _, _):
+            index
+        case .unknown: nil
+        }
+    }
+
+    enum Keys: String, CodingKey {
+        case op
+        case cell
+        case index
+        case version
+        case text
+        case from
+        case blocks
+        case textLen = "text_len"
+        case streaming
+        case summary
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        let op = try c.decode(String.self, forKey: .op)
+        switch op {
+        case "put":
+            self = .put(try c.decode(Cell.self, forKey: .cell))
+        case "append":
+            self = .append(
+                index: try c.decode(Int.self, forKey: .index),
+                version: try c.decode(Int.self, forKey: .version),
+                text: try c.decode(String.self, forKey: .text))
+        case "blocks":
+            self = .blocks(
+                index: try c.decode(Int.self, forKey: .index),
+                version: try c.decode(Int.self, forKey: .version),
+                from: try c.decode(Int.self, forKey: .from),
+                blocks: try c.decode([Block].self, forKey: .blocks),
+                textLen: try c.decode(Int.self, forKey: .textLen),
+                streaming: try c.decode(Bool.self, forKey: .streaming))
+        case "meta":
+            self = .meta(
+                index: try c.decode(Int.self, forKey: .index),
+                version: try c.decode(Int.self, forKey: .version),
+                streaming: try c.decode(Bool.self, forKey: .streaming),
+                summary: try c.decodeIfPresent(ToolSummary.self, forKey: .summary))
+        default:
+            self = .unknown(op: op)
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .put(let cell):
+            try c.encode("put", forKey: .op)
+            try c.encode(cell, forKey: .cell)
+        case .append(let index, let version, let text):
+            try c.encode("append", forKey: .op)
+            try c.encode(index, forKey: .index)
+            try c.encode(version, forKey: .version)
+            try c.encode(text, forKey: .text)
+        case .blocks(let index, let version, let from, let blocks, let textLen, let streaming):
+            try c.encode("blocks", forKey: .op)
+            try c.encode(index, forKey: .index)
+            try c.encode(version, forKey: .version)
+            try c.encode(from, forKey: .from)
+            try c.encode(blocks, forKey: .blocks)
+            try c.encode(textLen, forKey: .textLen)
+            try c.encode(streaming, forKey: .streaming)
+        case .meta(let index, let version, let streaming, let summary):
+            try c.encode("meta", forKey: .op)
+            try c.encode(index, forKey: .index)
+            try c.encode(version, forKey: .version)
+            try c.encode(streaming, forKey: .streaming)
+            try c.encodeIfPresent(summary, forKey: .summary)
+        case .unknown(let op):
+            try c.encode(op, forKey: .op)
+        }
+    }
+}
+
+/// A block of markdown: `{"kind":"p","spans":[...]}`, `{"kind":"code","lang":"rust",...}`.
+public struct Block: Codable, Hashable, Sendable {
+    public var kind: BlockKind
+    /// Inline text. Code blocks: the code, lines separated by `\n`. Rules and rows: empty.
+    public var spans: [Span]
+
+    public init(_ kind: BlockKind, _ spans: [Span] = []) {
+        self.kind = kind
+        self.spans = spans
+    }
+
+    /// The block's text without styles.
+    public var plainText: String { spans.map(\.t).joined() }
+
+    enum Keys: String, CodingKey {
+        case kind
+        case level
+        case lang
+        case depth
+        case marker
+        case header
+        case cells
+        case spans
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        let kind = try c.decode(String.self, forKey: .kind)
+        switch kind {
+        case "p": self.kind = .paragraph
+        case "h": self.kind = .heading(level: try c.decode(Int.self, forKey: .level))
+        case "code": self.kind = .code(lang: try c.decode(String.self, forKey: .lang))
+        case "item":
+            self.kind = .item(
+                depth: try c.decode(Int.self, forKey: .depth),
+                marker: try c.decode(String.self, forKey: .marker))
+        case "quote": self.kind = .quote
+        case "rule": self.kind = .rule
+        case "row":
+            self.kind = .row(
+                header: try c.decode(Bool.self, forKey: .header),
+                cells: try c.decode([[Span]].self, forKey: .cells))
+        default: self.kind = .unknown(kind)
+        }
+        spans = try c.decode([Span].self, forKey: .spans)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch kind {
+        case .paragraph:
+            try c.encode("p", forKey: .kind)
+        case .heading(let level):
+            try c.encode("h", forKey: .kind)
+            try c.encode(level, forKey: .level)
+        case .code(let lang):
+            try c.encode("code", forKey: .kind)
+            try c.encode(lang, forKey: .lang)
+        case .item(let depth, let marker):
+            try c.encode("item", forKey: .kind)
+            try c.encode(depth, forKey: .depth)
+            try c.encode(marker, forKey: .marker)
+        case .quote:
+            try c.encode("quote", forKey: .kind)
+        case .rule:
+            try c.encode("rule", forKey: .kind)
+        case .row(let header, let cells):
+            try c.encode("row", forKey: .kind)
+            try c.encode(header, forKey: .header)
+            try c.encode(cells, forKey: .cells)
+        case .unknown(let kind):
+            try c.encode(kind, forKey: .kind)
+        }
+        try c.encode(spans, forKey: .spans)
+    }
+}
+
+public enum BlockKind: Hashable, Sendable {
+    case paragraph
+    /// 1 to 6.
+    case heading(level: Int)
+    /// The fence's language, or empty.
+    case code(lang: String)
+    /// A list item; `marker` is `•` or `3.`.
+    case item(depth: Int, marker: String)
+    case quote
+    case rule
+    /// A table row, one list of spans per column.
+    case row(header: Bool, cells: [[Span]])
+    /// A block this client does not know; render its spans as a paragraph.
+    case unknown(String)
+}
+
+/// A run of text with one style. Short keys: there are many of these.
+public struct Span: Codable, Hashable, Sendable {
+    public var t: String
+    /// Left out on the wire when empty.
+    public var s: SpanStyle
+    /// Syntax class in highlighted code.
+    public var c: Tok?
+    /// Link target.
+    public var href: String?
+
+    public init(_ t: String, _ s: SpanStyle = [], c: Tok? = nil, href: String? = nil) {
+        self.t = t
+        self.s = s
+        self.c = c
+        self.href = href
+    }
+
+    enum Keys: String, CodingKey {
+        case t
+        case s
+        case c
+        case href
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let k = try decoder.container(keyedBy: Keys.self)
+        t = try k.decode(String.self, forKey: .t)
+        s = SpanStyle(rawValue: try k.decodeIfPresent(Int.self, forKey: .s) ?? 0)
+        c = try k.decodeIfPresent(Tok.self, forKey: .c)
+        href = try k.decodeIfPresent(String.self, forKey: .href)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var k = encoder.container(keyedBy: Keys.self)
+        try k.encode(t, forKey: .t)
+        if s.rawValue != 0 { try k.encode(s.rawValue, forKey: .s) }
+        try k.encodeIfPresent(c, forKey: .c)
+        try k.encodeIfPresent(href, forKey: .href)
+    }
+}
+
+public struct SpanStyle: OptionSet, Hashable, Sendable {
+    public let rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+
+    public static let bold = SpanStyle(rawValue: 1)
+    public static let italic = SpanStyle(rawValue: 2)
+    public static let code = SpanStyle(rawValue: 4)
+    public static let link = SpanStyle(rawValue: 8)
+    public static let strike = SpanStyle(rawValue: 16)
+}
+
+/// Syntax classes of highlighted code; the app maps them to theme colours.
+public enum Tok: String, WireEnum {
+    case keyword
+    case string
+    case comment
+    case number
+    case type
+    case `func`
+    case punct
+    case unknown
+}
+
+/// The status bar, the context meter and the model, sent whole when any of it changes.
+public struct Status: Codable, Hashable, Sendable {
+    /// A turn is running; messages sent now wait for it.
+    public var busy: Bool
+    public var phase: Phase
+    /// `tool`: the tool's title.
+    public var phaseLabel: String?
+    /// Unix milliseconds when the phase began. Count the elapsed time from it.
+    public var phaseSinceMs: Int
+    /// A local model reading the prompt.
+    public var reading: ReadProgressInfo?
+    public var mode: PermissionMode
+    /// `provider/model`.
+    public var model: String
+    /// `nil`: the provider's default.
+    public var reasoning: ReasoningLevel?
+    public var meter: ContextMeter
+    public var stats: SessionStats
+    public var lastTurn: TurnStats?
+    /// The local server behind this session.
+    public var server: ServerStatus?
+
+    public init(
+        busy: Bool = false, phase: Phase = .idle, phaseLabel: String? = nil,
+        phaseSinceMs: Int = 0, reading: ReadProgressInfo? = nil, mode: PermissionMode = .ask,
+        model: String, reasoning: ReasoningLevel? = nil, meter: ContextMeter = ContextMeter(),
+        stats: SessionStats = SessionStats(), lastTurn: TurnStats? = nil,
+        server: ServerStatus? = nil
+    ) {
+        self.busy = busy
+        self.phase = phase
+        self.phaseLabel = phaseLabel
+        self.phaseSinceMs = phaseSinceMs
+        self.reading = reading
+        self.mode = mode
+        self.model = model
+        self.reasoning = reasoning
+        self.meter = meter
+        self.stats = stats
+        self.lastTurn = lastTurn
+        self.server = server
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case busy
+        case phase
+        case phaseLabel = "phase_label"
+        case phaseSinceMs = "phase_since_ms"
+        case reading
+        case mode
+        case model
+        case reasoning
+        case meter
+        case stats
+        case lastTurn = "last_turn"
+        case server
+    }
+}
+
+public enum Phase: String, WireEnum {
+    case idle
+    /// Reading the prompt (local models report progress in `Status.reading`).
+    case reading
+    case thinking
+    case writing
+    /// A tool runs; `Status.phaseLabel` says which.
+    case tool
+    /// Waiting for the user: an approval or a question.
+    case waiting
+    case unknown
+}
+
+/// An approval or a question waiting for the user, oldest first.
+public enum PendingView: Codable, Hashable, Sendable, Identifiable {
+    case approval(Approval)
+    case ask(Ask)
+    /// Something this client cannot show; it cannot answer it either.
+    case unknown(type: String)
+
+    public struct Approval: Codable, Hashable, Sendable {
+        /// Answer with `Op.approval(request: id, ...)`.
+        public var id: RequestID
+        /// e.g. `edit src/lib.rs`, `bash cargo test`.
+        public var title: String
+        public var kind: ToolKind
+        public var previewKind: PreviewKind
+        /// A diff for edits; the command or text as `ctx` lines otherwise.
+        public var preview: [DiffLine]
+        public var risk: [String]
+        /// The rule "always allow" would add, e.g. `bash(cargo test*)`.
+        public var suggestedRule: String?
+
+        public init(
+            id: RequestID, title: String, kind: ToolKind, previewKind: PreviewKind,
+            preview: [DiffLine] = [], risk: [String] = [], suggestedRule: String? = nil
+        ) {
+            self.id = id
+            self.title = title
+            self.kind = kind
+            self.previewKind = previewKind
+            self.preview = preview
+            self.risk = risk
+            self.suggestedRule = suggestedRule
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case id
+            case title
+            case kind
+            case previewKind = "preview_kind"
+            case preview
+            case risk
+            case suggestedRule = "suggested_rule"
+        }
+    }
+
+    public struct Ask: Codable, Hashable, Sendable {
+        /// Answer with `Op.askAnswer(request: id, ...)`.
+        public var id: RequestID
+        public var question: String
+        /// Suggested answers; the user may type another.
+        public var options: [String]
+
+        public init(id: RequestID, question: String, options: [String] = []) {
+            self.id = id
+            self.question = question
+            self.options = options
+        }
+    }
+
+    /// The request id (`-1` for an unknown entry).
+    public var id: Int {
+        switch self {
+        case .approval(let a): a.id.rawValue
+        case .ask(let a): a.id.rawValue
+        case .unknown: -1
+        }
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        let type = try c.decode(String.self, forKey: AnyKey("type"))
+        switch type {
+        case "approval": self = .approval(try Approval(from: decoder))
+        case "ask": self = .ask(try Ask(from: decoder))
+        default: self = .unknown(type: type)
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: AnyKey.self)
+        switch self {
+        case .approval(let a):
+            try c.encode("approval", forKey: AnyKey("type"))
+            try a.encode(to: encoder)
+        case .ask(let a):
+            try c.encode("ask", forKey: AnyKey("type"))
+            try a.encode(to: encoder)
+        case .unknown(let type):
+            try c.encode(type, forKey: AnyKey("type"))
+        }
+    }
+}
+
+/// One line of a diff or preview.
+public struct DiffLine: Codable, Hashable, Sendable {
+    public var k: DiffKind
+    /// The line without its `+`, `-` or ` ` prefix.
+    public var t: String
+    /// Line number in the old file.
+    public var o: Int?
+    /// Line number in the new file.
+    public var n: Int?
+
+    public init(_ k: DiffKind, _ t: String, o: Int? = nil, n: Int? = nil) {
+        self.k = k
+        self.t = t
+        self.o = o
+        self.n = n
+    }
+}
+
+public enum DiffKind: String, WireEnum {
+    case ctx
+    case add
+    case del
+    /// `@@ -12,7 +12,9 @@`, the whole header as text.
+    case hunk
+    /// File headers and notes such as `\ No newline at end of file`.
+    case meta
+    case unknown
+}
+
+/// A file the session changed, measured from before its first change.
+public struct ChangedFile: Codable, Hashable, Sendable, Identifiable {
+    /// Relative to the project when inside it, else absolute.
+    public var path: String
+    /// It did not exist before, so reverting deletes it.
+    public var created: Bool
+    public var added: Int
+    public var removed: Int
+    /// Tool calls that changed it.
+    public var edits: Int
+
+    public var id: String { path }
+
+    public init(path: String, created: Bool = false, added: Int, removed: Int, edits: Int = 1) {
+        self.path = path
+        self.created = created
+        self.added = added
+        self.removed = removed
+        self.edits = edits
+    }
+}
