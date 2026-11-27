@@ -12,6 +12,7 @@ pub mod term;
 pub mod native;
 
 pub use session_ui::{GuiExit, GuiOptions, OpSink, SessionUi};
+pub use term::TerminalView;
 
 #[cfg(feature = "native")]
 pub use native::run_single;
