@@ -351,6 +351,21 @@ pub struct LiveTurn {
     pub reading: Option<ReadProgressInfo>,
 }
 
+/// What the session changed in one file, measured from a baseline: the file's content before
+/// the session first changed it (in a rewind preview, its content at that checkpoint).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileChangeSummary {
+    /// Relative to the session's folder when inside it, else absolute.
+    pub path: String,
+    /// The file did not exist at the baseline, so reverting it deletes it.
+    pub created: bool,
+    /// Lines added and removed, from the baseline to now.
+    pub added: u32,
+    pub removed: u32,
+    /// Tool calls that changed the file since the baseline.
+    pub edits: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum Pending {

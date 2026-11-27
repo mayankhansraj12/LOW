@@ -23,7 +23,6 @@ use async_trait::async_trait;
 use low_types::{PreviewKind, Todo, ToolKind, ToolSpec};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -100,19 +99,7 @@ impl ToolCx {
 
     /// Store a file's current content (if any) so the change can be rewound.
     pub fn snapshot(&self, path: &Path) -> Result<(), ToolError> {
-        let pre = match std::fs::read(path) {
-            Ok(bytes) => {
-                let hash = hex(&Sha256::digest(&bytes));
-                std::fs::create_dir_all(&self.snapshot_dir)?;
-                let dest = self.snapshot_dir.join(&hash);
-                if !dest.exists() {
-                    std::fs::write(&dest, &bytes)?;
-                }
-                Some(hash)
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e.into()),
-        };
+        let pre = crate::changes::save(&self.snapshot_dir, path)?;
         self.state.lock().unwrap().changes.push(FileChange {
             path: path.to_path_buf(),
             pre,

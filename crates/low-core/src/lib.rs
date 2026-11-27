@@ -2,6 +2,7 @@
 //! tools, permissions and sessions.
 
 pub mod catalog;
+pub mod changes;
 pub mod config;
 pub mod context;
 pub mod engine;

@@ -374,6 +374,19 @@ impl Engine {
         }
     }
 
+    /// Where file contents are saved before the session changes them.
+    fn snapshot_dir(&self) -> PathBuf {
+        self.session_dir.join("snapshots")
+    }
+
+    /// The file changed under the model, so it has to read it again before editing it (a
+    /// size and mtime check alone can miss a restore within the same second).
+    fn forget_reads(&self, path: &std::path::Path) {
+        let mut st = self.tool_state.lock().unwrap();
+        st.read_files.remove(path);
+        st.reads.retain(|k, _| k.0 != path);
+    }
+
     fn extra_for(
         cfg: &EngineConfig,
         level: Option<ReasoningLevel>,
@@ -906,38 +919,38 @@ impl Engine {
 
     fn rewind(&mut self, to: low_types::ItemId, conversation: bool, files: bool) {
         let cp = self.checkpoints.iter().position(|c| c.0 == to);
-        if files {
-            let keep = cp.map(|i| self.checkpoints[i].1);
-            let undone: Vec<crate::tools::FileChange> = match keep {
-                Some(k) => {
-                    let mut st = self.tool_state.lock().unwrap();
-                    if k < st.changes.len() {
-                        st.changes.split_off(k)
-                    } else {
-                        Vec::new()
-                    }
-                }
-                None => Vec::new(),
+        if files && let Some(keep) = cp.map(|i| self.checkpoints[i].1) {
+            let store = self.snapshot_dir();
+            let (restores, mut failed) = {
+                let mut st = self.tool_state.lock().unwrap();
+                let plan = crate::changes::rewind_plan(&st.changes, keep, &store);
+                st.changes.truncate(keep);
+                plan
             };
+            self.logged_changes = self.logged_changes.min(keep);
             let mut restored = 0;
-            for ch in undone.iter().rev() {
-                let ok = match &ch.pre {
-                    Some(hash) => {
-                        std::fs::copy(self.session_dir.join("snapshots").join(hash), &ch.path)
-                            .is_ok()
-                    }
-                    None => std::fs::remove_file(&ch.path).is_ok() || !ch.path.exists(),
-                };
-                restored += ok as u32;
+            for r in &restores {
+                self.forget_reads(&r.path);
+                match crate::changes::put_back(&r.path, r.then.as_deref()) {
+                    Ok(()) => restored += 1,
+                    Err(e) => failed.push((r.path.clone(), e)),
+                }
             }
-            if let Some(k) = keep {
-                self.logged_changes = self.logged_changes.min(k);
-            }
-            if !undone.is_empty() {
+            if !failed.is_empty() {
+                let list: Vec<String> = failed
+                    .iter()
+                    .map(|(p, e)| format!("{} ({e})", tools::display(p, &self.cfg.cwd)))
+                    .collect();
                 self.notice(
-                    Level::Info,
-                    format!("restored {restored} of {} file change(s)", undone.len()),
+                    Level::Warn,
+                    format!(
+                        "restored {restored} of {} file(s); could not restore {}",
+                        restored + failed.len(),
+                        list.join(", ")
+                    ),
                 );
+            } else if restored > 0 {
+                self.notice(Level::Info, format!("restored {restored} file(s)"));
             }
         }
         if conversation && self.ctx.rewind_to(to) {
