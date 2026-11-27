@@ -47,6 +47,8 @@ pub struct EngineConfig {
     pub strict_history: bool,
     pub system_extra: Option<String>,
     pub server: Option<ServerStatus>,
+    /// Continue a saved session.
+    pub resume: Option<crate::session::LoadedSession>,
 }
 
 type AttachReply = oneshot::Sender<(Snapshot, mpsc::UnboundedReceiver<Event>)>;
@@ -152,6 +154,11 @@ struct Engine {
     denials: u32,
     /// Notes re-injected verbatim into every new epoch.
     pins: Vec<String>,
+    log: Option<crate::session::SessionLog>,
+    logged_changes: usize,
+    /// (user item, number of file changes before it) for rewind.
+    checkpoints: Vec<(low_types::ItemId, usize)>,
+    title_logged: bool,
 }
 
 pub fn spawn(cfg: EngineConfig) -> EngineHandle {
@@ -182,12 +189,12 @@ impl Engine {
             &cfg.config.context,
             cfg.strict_history,
         );
-        let id = new_session_id();
-        let session_dir = cfg
-            .paths
-            .sessions_dir()
-            .join(project_key(&cfg.cwd))
-            .join(&id.0);
+        let project_dir = cfg.paths.sessions_dir().join(project_key(&cfg.cwd));
+        let id = match cfg.resume.as_ref().and_then(|r| r.info.as_ref()) {
+            Some(info) => info.id.clone(),
+            None => new_session_id(),
+        };
+        let session_dir = project_dir.join(&id.0);
         let mem_budget = if local {
             cfg.config.memory.budget_local
         } else {
@@ -218,15 +225,48 @@ impl Engine {
             cfg.auto_allowed,
         );
         perms.add_readable(&session_dir);
-        let info = SessionInfo {
-            id,
-            cwd: cfg.cwd.display().to_string(),
-            title: None,
-            created: jiff::ZonedDateTime::now()
-                .strftime("%Y-%m-%d %H:%M")
-                .to_string(),
+        let now = jiff::ZonedDateTime::now()
+            .strftime("%Y-%m-%d %H:%M")
+            .to_string();
+        let info = match cfg.resume.as_ref().and_then(|r| r.info.clone()) {
+            Some(mut i) => {
+                i.title = cfg.resume.as_ref().map(|r| r.title());
+                i
+            }
+            None => SessionInfo {
+                id: id.clone(),
+                cwd: cfg.cwd.display().to_string(),
+                title: None,
+                created: now.clone(),
+            },
         };
-        Self {
+        let log_path = project_dir.join(format!("{}.jsonl", id.0));
+        let mut log = match crate::session::SessionLog::open(&log_path) {
+            Ok(l) => Some(l),
+            Err(e) => {
+                tracing::warn!("sessions will not be saved: {e}");
+                None
+            }
+        };
+        if let Some(l) = log.as_mut() {
+            let model = cfg.model_ref.to_string();
+            l.write(&if cfg.resume.is_some() {
+                crate::session::Record::Resume {
+                    at: now.clone(),
+                    model,
+                }
+            } else {
+                crate::session::Record::Session {
+                    v: 1,
+                    id: id.clone(),
+                    cwd: cfg.cwd.display().to_string(),
+                    created: now.clone(),
+                    model,
+                    low: env!("CARGO_PKG_VERSION").to_string(),
+                }
+            });
+        }
+        let mut engine = Self {
             cfg,
             ctx,
             tools,
@@ -248,6 +288,63 @@ impl Engine {
             reasoning,
             denials: 0,
             pins: Vec::new(),
+            log,
+            logged_changes: 0,
+            checkpoints: Vec::new(),
+            title_logged: false,
+        };
+        engine.restore_saved();
+        engine
+    }
+
+    fn restore_saved(&mut self) {
+        let Some(saved) = self.cfg.resume.take() else {
+            return;
+        };
+        let n = saved.items.len();
+        self.ctx
+            .restore(saved.items, saved.epoch_first, saved.epoch_id);
+        self.pins = saved.pins;
+        self.todos = saved.todos;
+        self.checkpoints = saved.checkpoints;
+        self.stats = saved.stats;
+        {
+            let mut st = self.tool_state.lock().unwrap();
+            st.changes = saved
+                .changes
+                .into_iter()
+                .map(|(path, pre, call_id)| crate::tools::FileChange { path, pre, call_id })
+                .collect();
+            self.logged_changes = st.changes.len();
+            st.todos = self.todos.clone();
+        }
+        self.title_logged = true;
+        if n > 0 {
+            self.ctx.queue_reminder(
+                "This session was resumed after a restart; files may have changed since.",
+            );
+        }
+    }
+
+    fn log(&mut self, r: crate::session::Record) {
+        if let Some(l) = self.log.as_mut() {
+            l.write(&r);
+        }
+    }
+
+    /// Record file changes made by tools since the last call.
+    fn log_changes(&mut self) {
+        let new: Vec<crate::tools::FileChange> = {
+            let st = self.tool_state.lock().unwrap();
+            st.changes[self.logged_changes.min(st.changes.len())..].to_vec()
+        };
+        self.logged_changes += new.len();
+        for c in new {
+            self.log(crate::session::Record::Change {
+                path: c.path,
+                pre: c.pre,
+                call_id: c.call_id,
+            });
         }
     }
 
@@ -273,6 +370,37 @@ impl Engine {
     }
 
     fn emit(&mut self, e: Event) {
+        use crate::session::Record;
+        match &e {
+            Event::ItemCommitted(item) => self.log(Record::Item { item: item.clone() }),
+            Event::EpochStarted { epoch, reason } => {
+                let first = self.ctx.epoch().first;
+                if let Some(summary) = self.ctx.items().get(first).cloned() {
+                    self.log(Record::Item {
+                        item: summary.clone(),
+                    });
+                    self.log(Record::Epoch {
+                        id: *epoch,
+                        reason: *reason,
+                        first: summary.id,
+                    });
+                } else {
+                    let next = self.ctx.next_item_id();
+                    self.log(Record::Epoch {
+                        id: *epoch,
+                        reason: *reason,
+                        first: next,
+                    });
+                }
+            }
+            Event::TurnFinished { stats, .. } => self.log(Record::Turn {
+                stats: stats.clone(),
+            }),
+            Event::Todos { todos } => self.log(Record::Todos {
+                todos: todos.clone(),
+            }),
+            _ => {}
+        }
         self.subscribers.retain(|s| s.send(e.clone()).is_ok());
     }
 
@@ -590,6 +718,9 @@ impl Engine {
             }
             Command::Pin { text } => {
                 self.pins.push(text.clone());
+                self.log(crate::session::Record::Pins {
+                    pins: self.pins.clone(),
+                });
                 self.ctx.queue_reminder(format!("The user pinned this note (keep it in mind for the rest of the session):\n{text}"));
                 let n = self.pins.len();
                 self.notice(
@@ -603,6 +734,9 @@ impl Engine {
                 let i = id as usize;
                 if i >= 1 && i <= self.pins.len() {
                     let removed = self.pins.remove(i - 1);
+                    self.log(crate::session::Record::Pins {
+                        pins: self.pins.clone(),
+                    });
                     self.ctx.queue_reminder(format!(
                         "The user removed this pinned note; ignore it from now on: {removed}"
                     ));
@@ -738,24 +872,47 @@ impl Engine {
     }
 
     fn rewind(&mut self, to: low_types::ItemId, conversation: bool, files: bool) {
+        let cp = self.checkpoints.iter().position(|c| c.0 == to);
         if files {
-            // Restore files changed after the checkpoint, newest first.
-            let changes = std::mem::take(&mut self.tool_state.lock().unwrap().changes);
+            let keep = cp.map(|i| self.checkpoints[i].1);
+            let undone: Vec<crate::tools::FileChange> = match keep {
+                Some(k) => {
+                    let mut st = self.tool_state.lock().unwrap();
+                    if k < st.changes.len() {
+                        st.changes.split_off(k)
+                    } else {
+                        Vec::new()
+                    }
+                }
+                None => Vec::new(),
+            };
             let mut restored = 0;
-            for ch in changes.iter().rev() {
+            for ch in undone.iter().rev() {
                 let ok = match &ch.pre {
                     Some(hash) => {
                         std::fs::copy(self.session_dir.join("snapshots").join(hash), &ch.path)
                             .is_ok()
                     }
-                    None => std::fs::remove_file(&ch.path).is_ok(),
+                    None => std::fs::remove_file(&ch.path).is_ok() || !ch.path.exists(),
                 };
                 restored += ok as u32;
             }
-            self.notice(Level::Info, format!("restored {restored} file change(s)"));
+            if let Some(k) = keep {
+                self.logged_changes = self.logged_changes.min(k);
+            }
+            if !undone.is_empty() {
+                self.notice(
+                    Level::Info,
+                    format!("restored {restored} of {} file change(s)", undone.len()),
+                );
+            }
         }
         if conversation && self.ctx.rewind_to(to) {
+            if let Some(i) = cp {
+                self.checkpoints.truncate(i);
+            }
             self.tool_state.lock().unwrap().reads.clear();
+            self.log(crate::session::Record::Rewind { to, files });
             self.emit(Event::Rewound { to });
             let meter = self.ctx.meter();
             self.emit(Event::Context(meter));
@@ -962,6 +1119,18 @@ impl Engine {
 
         let text = self.expand_mentions(&text).await;
         let item = self.ctx.push_user(text);
+        let n_changes = self.tool_state.lock().unwrap().changes.len();
+        self.checkpoints.push((item.id, n_changes));
+        self.log(crate::session::Record::Checkpoint {
+            item: item.id,
+            changes: n_changes,
+        });
+        if !self.title_logged
+            && let Some(t) = self.info.title.clone()
+        {
+            self.title_logged = true;
+            self.log(crate::session::Record::Title { title: t });
+        }
         let turn = self.ctx.turn;
         self.emit(Event::ItemCommitted(item));
         self.emit(Event::TurnStarted { turn });
@@ -1093,6 +1262,7 @@ impl Engine {
                 }
                 let sig = format!("{}:{}", call.name, call.input);
                 let block = self.run_tool_call(call, &cancel, &mut stats).await;
+                self.log_changes();
                 if cancel.is_cancelled() {
                     interrupted = true;
                 }
@@ -1572,6 +1742,7 @@ mod tests {
             strict_history: false,
             system_extra: None,
             server: None,
+            resume: None,
         }
     }
 
@@ -1811,5 +1982,89 @@ mod tests {
             std::fs::read_to_string(dir.join("LOW.md")).unwrap(),
             "- run cargo fmt before committing\n"
         );
+    }
+
+    #[tokio::test]
+    async fn sessions_record_rewind_files_and_resume() {
+        let dir = tmp("sessions");
+        std::fs::write(dir.join("f.txt"), "v0\n").unwrap();
+        let mock = Arc::new(MockProvider::new([
+            MockReply::tool("r1", "read", json!({"path": "f.txt"})),
+            MockReply::tool(
+                "e1",
+                "edit",
+                json!({"path": "f.txt", "old": "v0", "new": "v1"}),
+            ),
+            MockReply::text("first done"),
+            MockReply::tool(
+                "e2",
+                "edit",
+                json!({"path": "f.txt", "old": "v1", "new": "v2"}),
+            ),
+            MockReply::text("second done"),
+        ]));
+        let cfg = config(mock.clone(), dir.clone(), true, PermissionMode::AcceptEdits);
+        let paths = cfg.paths.clone();
+        let handle = spawn(cfg);
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage {
+            text: "make it v1".into(),
+        });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        handle.send(Op::UserMessage {
+            text: "make it v2".into(),
+        });
+        let events = run_until_finished(&mut rx, &handle, |_| None).await;
+        assert_eq!(std::fs::read_to_string(dir.join("f.txt")).unwrap(), "v2\n");
+        // Rewind the second turn: the file goes back to v1 and the turn disappears.
+        let second_user = events
+            .iter()
+            .find_map(|e| match e {
+                Event::ItemCommitted(i) if i.origin == low_types::Origin::User => Some(i.id),
+                _ => None,
+            })
+            .unwrap();
+        handle.send(Op::Rewind {
+            to: second_user,
+            conversation: true,
+            files: true,
+        });
+        while let Some(e) = rx.recv().await {
+            if matches!(e, Event::Rewound { .. }) {
+                break;
+            }
+        }
+        assert_eq!(std::fs::read_to_string(dir.join("f.txt")).unwrap(), "v1\n");
+        handle.send(Op::Shutdown);
+
+        // Resume from the log.
+        let log = paths
+            .sessions_dir()
+            .join(project_key(&dir))
+            .join(format!("{}.jsonl", snap.session.id.0));
+        let loaded = crate::session::load(&log).unwrap();
+        assert_eq!(loaded.title(), "make it v1");
+        assert_eq!(loaded.changes.len(), 1, "only the first edit remains");
+        let n_items = loaded.items.len();
+        let mock2 = Arc::new(MockProvider::new([MockReply::text("resumed fine")]));
+        let mut cfg2 = config(
+            mock2.clone(),
+            dir.clone(),
+            true,
+            PermissionMode::AcceptEdits,
+        );
+        cfg2.resume = Some(loaded);
+        let h2 = spawn(cfg2);
+        let (snap2, mut rx2) = h2.attach().await.unwrap();
+        assert_eq!(snap2.session.id, snap.session.id);
+        assert_eq!(snap2.items.len(), n_items);
+        h2.send(Op::UserMessage {
+            text: "what did we do?".into(),
+        });
+        run_until_finished(&mut rx2, &h2, |_| None).await;
+        let reqs = mock2.requests.lock().unwrap();
+        let sent = serde_json::to_string(&*reqs[0].messages).unwrap();
+        assert!(sent.contains("make it v1") && sent.contains("first done"));
+        assert!(!sent.contains("make it v2"));
     }
 }

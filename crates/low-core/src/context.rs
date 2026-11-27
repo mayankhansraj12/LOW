@@ -231,6 +231,24 @@ impl ContextEngine {
         &self.items
     }
 
+    /// Id the next pushed item will get.
+    pub fn next_item_id(&self) -> ItemId {
+        ItemId(self.next_id)
+    }
+
+    /// Restore a saved transcript (resume). Items before `epoch_first` are kept for display
+    /// but are not sent; token counts are re-estimated until the first response.
+    pub fn restore(&mut self, items: Vec<TranscriptItem>, epoch_first: usize, epoch_id: u32) {
+        self.next_id = items.iter().map(|i| i.id.0).max().unwrap_or(0) + 1;
+        self.turn = items.last().map(|i| i.turn).unwrap_or(0);
+        self.epoch.id = epoch_id;
+        self.epoch.first = epoch_first.min(items.len());
+        self.items = items;
+        self.last_prompt = 0;
+        self.last_output = 0;
+        self.last_len = 0;
+    }
+
     pub fn epoch(&self) -> &Epoch {
         &self.epoch
     }
