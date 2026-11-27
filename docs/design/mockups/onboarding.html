@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LOW mockup: Onboarding</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="low.css">
+<style>
+/* Onboarding. Top band 44, column 640 with 32 above it, bottom band 56. */
+.mock-note p { margin: 0; }
+.ob { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.ob-top { flex: none; height: var(--h-header); display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 8px 0 16px; border-bottom: 1px solid var(--border-subtle); }
+.ob-top > .btn { justify-self: end; }
+.ob-brand { display: inline-flex; align-items: center; gap: 8px; font: 600 13px/18px var(--font-ui); color: var(--text-strong); }
+.ob-body { flex: 1 1 auto; min-height: 0; overflow: hidden; padding-top: 32px; }
+.ob-body.mid { display: flex; align-items: center; padding-top: 0; }
+.ob-col { width: var(--w-onboarding-column); margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+.ob-col.form { gap: 16px; }
+.ob-foot { flex: none; height: 56px; display: flex; align-items: flex-start; padding-top: 12px; border-top: 1px solid var(--border-subtle); }
+.ob-foot .ob-col { flex-direction: row; justify-content: flex-end; gap: 8px; }
+.ob-sheet { padding: 32px 0; }
+.ob-head { margin-bottom: 8px; }
+.ob-head p { margin: 4px 0 0; color: var(--text-muted); }
+
+/* step 2: where the model runs */
+.ob-choices { display: flex; gap: 12px; margin-bottom: 4px; }
+.ob-choices .rcard { flex: 1 1 0; min-width: 0; flex-direction: column; gap: 8px; }
+.ob-choices .top { display: flex; align-items: center; justify-content: space-between; }
+.ob-choices .rcard span { white-space: nowrap; }
+
+/* list cards */
+.ob-list { overflow: hidden; }
+.ob-list .lrow b { font-weight: 500; color: var(--text); }
+.gbox { width: 16px; height: 16px; flex: none; display: flex; align-items: center; justify-content: center; }
+.ob-two .t { display: flex; align-items: center; gap: 8px; height: 18px; }
+.ob-two .s { margin-top: 2px; font-size: 12px; line-height: 16px; color: var(--text-muted); }
+.ob-size { width: 56px; flex: none; text-align: right; }
+.ob-fit { width: 72px; flex: none; display: flex; }
+.ob-ctx { width: 72px; flex: none; text-align: right; font-size: 12px; line-height: 16px; color: var(--text-muted); }
+.ob-path { font-size: 12px; line-height: 16px; color: var(--text-muted); }
+.radio.is-disabled { border-color: var(--text-disabled); }
+.ob-list .lrow.is-disabled b { color: var(--text-muted); }
+.ob-list .banner { border-bottom: 0; border-top: 1px solid var(--border-subtle); }
+.ob-list .banner > .i { margin-right: 2px; }
+.ob-list .banner small { display: block; font-size: 12px; line-height: 16px; color: var(--text-muted); }
+
+/* download */
+.ob-dl { display: flex; flex-direction: column; gap: 8px; }
+.ob-dl .top { display: flex; align-items: center; gap: 8px; }
+.ob-dl .meta { display: flex; justify-content: space-between; gap: 16px; font-size: 12px; line-height: 16px; }
+
+/* forms */
+.ob-field .field-help { margin-bottom: 0; }
+.ob-inline { display: flex; align-items: center; gap: 8px; }
+.ob-state { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.ob-inline .ob-state { margin-left: 4px; }
+.ob-state.err { color: var(--error); }
+.ob-state.quiet { color: var(--text-muted); }
+.secret { display: inline-flex; align-items: center; gap: 4px; }
+.secret i { width: 6px; height: 6px; border-radius: 50%; background: var(--text); }
+.field .ibtn { margin-right: -6px; }
+.ob-pick { width: 320px; max-width: none; justify-content: space-between; }
+.ob-link { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; font-size: 12px; line-height: 16px; color: var(--text-muted); text-decoration: underline; text-underline-offset: 2px; }
+.ob-grid2 { display: grid; grid-template-columns: 1fr 240px; gap: 12px; }
+.ob-presets { display: flex; gap: 8px; }
+.chip.ob-preset { flex: 1 1 auto; height: var(--h-control); padding: 0 8px; gap: 6px; border-color: var(--border); border-radius: var(--r-sm); font-weight: 500; }
+.chip.ob-preset.on { border-color: var(--accent); background-image: linear-gradient(var(--accent-soft), var(--accent-soft)); }
+.chip.ob-preset code { font-size: 11px; line-height: 14px; font-weight: 400; color: var(--text-muted); }
+.ob-variants { display: flex; align-items: center; gap: 24px; margin-top: 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--background); color: var(--text); font-size: 13px; line-height: 18px; }
+
+/* step 3: project and permission mode */
+.ob-drop { height: 96px; display: flex; align-items: center; justify-content: center; gap: 12px; border: 1px dashed var(--border-strong); }
+.ob-fname { width: 120px; flex: none; }
+.ob-when { flex: none; font-size: 12px; line-height: 16px; color: var(--text-muted); }
+.ob-modes { display: flex; flex-direction: column; gap: 8px; }
+.ob-modes .radio { margin-top: 1px; }
+.ob-modes .t { display: flex; align-items: center; gap: 8px; height: 18px; }
+
+/* step 1: welcome */
+.ob-welcome { gap: 0; }
+.ob-logo { width: 40px; height: 40px; margin-left: -6px; }
+.ob-welcome .h-title { margin-top: 16px; }
+.ob-lead { margin: 8px 0 0; font: 400 14px/22px var(--font-ui); color: var(--text-muted); }
+.ob-points { margin: 24px 0; }
+.ob-welcome .btn { align-self: flex-start; }
+</style>
+</head>
+<body>
+<div class="anchors"><i id="dark"></i><i id="light"></i><i id="high-contrast"></i><i id="mono"></i></div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="i-laptop" viewBox="0 0 16 16"><path d="M4.5 3.5 L11.5 3.5 C12.05 3.5 12.5 3.95 12.5 4.5 L12.5 9 C12.5 9.55 12.05 10 11.5 10 L4.5 10 C3.95 10 3.5 9.55 3.5 9 L3.5 4.5 C3.5 3.95 3.95 3.5 4.5 3.5 Z M1.75 12.25 L14.25 12.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-cloud" viewBox="0 0 16 16"><path d="M4.5 12.5 C3.1 12.5 2 11.4 2 10 C2 8.7 3 7.65 4.25 7.5 C4.45 5.5 6.05 4 8 4 C9.7 4 11.1 5.1 11.6 6.6 C13 6.75 14 7.95 14 9.5 C14 11.2 12.7 12.5 11 12.5 Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-server" viewBox="0 0 16 16"><path d="M3.5 3 L12.5 3 C13.05 3 13.5 3.45 13.5 4 L13.5 6 C13.5 6.55 13.05 7 12.5 7 L3.5 7 C2.95 7 2.5 6.55 2.5 6 L2.5 4 C2.5 3.45 2.95 3 3.5 3 Z M3.5 9 L12.5 9 C13.05 9 13.5 9.45 13.5 10 L13.5 12 C13.5 12.55 13.05 13 12.5 13 L3.5 13 C2.95 13 2.5 12.55 2.5 12 L2.5 10 C2.5 9.45 2.95 9 3.5 9 Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.75 5 C5.75 5.41 5.41 5.75 5 5.75 C4.59 5.75 4.25 5.41 4.25 5 C4.25 4.59 4.59 4.25 5 4.25 C5.41 4.25 5.75 4.59 5.75 5 Z M5.75 11 C5.75 11.41 5.41 11.75 5 11.75 C4.59 11.75 4.25 11.41 4.25 11 C4.25 10.59 4.59 10.25 5 10.25 C5.41 10.25 5.75 10.59 5.75 11 Z" fill="currentColor"/></symbol>
+<symbol id="i-chip" viewBox="0 0 16 16"><path d="M5.5 4 L10.5 4 C11.33 4 12 4.67 12 5.5 L12 10.5 C12 11.33 11.33 12 10.5 12 L5.5 12 C4.67 12 4 11.33 4 10.5 L4 5.5 C4 4.67 4.67 4 5.5 4 Z M6.5 2 L6.5 4 M9.5 2 L9.5 4 M6.5 12 L6.5 14 M9.5 12 L9.5 14 M2 6.5 L4 6.5 M2 9.5 L4 9.5 M12 6.5 L14 6.5 M12 9.5 L14 9.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-alert" viewBox="0 0 16 16"><path d="M8 2.5 L14 13 L2 13 Z M8 6.5 L8 9.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.8 11.25 C8.8 11.69 8.44 12.05 8 12.05 C7.56 12.05 7.2 11.69 7.2 11.25 C7.2 10.81 7.56 10.45 8 10.45 C8.44 10.45 8.8 10.81 8.8 11.25 Z" fill="currentColor"/></symbol>
+<symbol id="i-chevron_right" viewBox="0 0 16 16"><path d="M6 3.5 L10.5 8 L6 12.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-download" viewBox="0 0 16 16"><path d="M8 2.5 L8 10 M4.75 7 L8 10.25 L11.25 7 M3 13.5 L13 13.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-pause" viewBox="0 0 16 16"><path d="M6 3.5 L6 12.5 M10 3.5 L10 12.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-logo" viewBox="0 0 16 16"><path d="M7.25 6.5 L8.75 6.5 C9.16 6.5 9.5 6.84 9.5 7.25 L9.5 12.75 C9.5 13.16 9.16 13.5 8.75 13.5 L7.25 13.5 C6.84 13.5 6.5 13.16 6.5 12.75 L6.5 7.25 C6.5 6.84 6.84 6.5 7.25 6.5 Z M11.5 3.5 L13 3.5 C13.41 3.5 13.75 3.84 13.75 4.25 L13.75 12.75 C13.75 13.16 13.41 13.5 13 13.5 L11.5 13.5 C11.09 13.5 10.75 13.16 10.75 12.75 L10.75 4.25 C10.75 3.84 11.09 3.5 11.5 3.5 Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 9.5 L4.5 9.5 C4.91 9.5 5.25 9.84 5.25 10.25 L5.25 12.75 C5.25 13.16 4.91 13.5 4.5 13.5 L3 13.5 C2.59 13.5 2.25 13.16 2.25 12.75 L2.25 10.25 C2.25 9.84 2.59 9.5 3 9.5 Z" fill="currentColor"/></symbol>
+<symbol id="i-eye" viewBox="0 0 16 16"><path d="M1.75 8 C3.25 5.25 5.4 3.75 8 3.75 C10.6 3.75 12.75 5.25 14.25 8 C12.75 10.75 10.6 12.25 8 12.25 C5.4 12.25 3.25 10.75 1.75 8 Z M10 8 C10 9.1 9.1 10 8 10 C6.9 10 6 9.1 6 8 C6 6.9 6.9 6 8 6 C9.1 6 10 6.9 10 8 Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-chevron_down" viewBox="0 0 16 16"><path d="M3.5 6 L8 10.5 L12.5 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-external" viewBox="0 0 16 16"><path d="M6.5 9.5 L12.5 3.5 M8 3.5 L12.5 3.5 L12.5 8 M10.5 10 L10.5 12.5 L3.5 12.5 L3.5 5.5 L6 5.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-error" viewBox="0 0 16 16"><path d="M13.75 8 C13.75 11.18 11.18 13.75 8 13.75 C4.82 13.75 2.25 11.18 2.25 8 C2.25 4.82 4.82 2.25 8 2.25 C11.18 2.25 13.75 4.82 13.75 8 Z M5.9 5.9 L10.1 10.1 M10.1 5.9 L5.9 10.1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-key" viewBox="0 0 16 16"><path d="M8.25 10.5 C8.25 12.02 7.02 13.25 5.5 13.25 C3.98 13.25 2.75 12.02 2.75 10.5 C2.75 8.98 3.98 7.75 5.5 7.75 C7.02 7.75 8.25 8.98 8.25 10.5 Z M7.5 8.5 L13 3 M11 5 L12.75 6.75 M9.25 6.75 L10.5 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-folder" viewBox="0 0 16 16"><path d="M2.5 4 L6.5 4 L8 5.75 L13.5 5.75 L13.5 12.5 L2.5 12.5 Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-shield" viewBox="0 0 16 16"><path d="M8 2 L13 4 L13 8 C13 11 10.9 13.2 8 14.25 C5.1 13.2 3 11 3 8 L3 4 Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-eye_off" viewBox="0 0 16 16"><path d="M1.75 8 C3.25 5.25 5.4 3.75 8 3.75 C10.6 3.75 12.75 5.25 14.25 8 C12.75 10.75 10.6 12.25 8 12.25 C5.4 12.25 3.25 10.75 1.75 8 Z M10 8 C10 9.1 9.1 10 8 10 C6.9 10 6 9.1 6 8 C6 6.9 6.9 6 8 6 C9.1 6 10 6.9 10 8 Z M3 13.5 L13 2.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="g-check" viewBox="0 0 12 12"><path d="M2.25 6.25 L4.75 8.75 L9.75 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="g-spinner" viewBox="0 0 12 12"><path d="M6 1.75 C8.35 1.75 10.25 3.65 10.25 6 C10.25 8.35 8.35 10.25 6 10.25 C3.65 10.25 1.75 8.35 1.75 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="g-cross" viewBox="0 0 12 12"><path d="M2.75 2.75 L9.25 9.25 M9.25 2.75 L2.75 9.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+<div class="mock-bar">
+  <a href="index.html">All mockups</a>
+  <b>Onboarding</b>
+  <nav aria-label="Theme">
+    <a href="#dark">low-dark</a><a href="#light">low-light</a><a href="#high-contrast">high-contrast</a><a href="#mono">mono</a>
+  </nav>
+</div>
+<div class="window" style="width:1200px;height:800px">
+  <div class="titlebar"><span class="wc"><i></i><i></i><i></i></span>LOW</div>
+  <div class="ob">
+    <div class="ob-top">
+      <span class="ob-brand"><svg class="i c-accent"><use href="#i-logo"/></svg> LOW</span>
+      <div class="stepper" role="group" aria-label="Step 2 of 3"><span class="step done"><span class="n"><svg class="g"><use href="#g-check"/></svg></span>Welcome</span><span class="bar"></span><span class="step on"><span class="n">2</span>Model</span><span class="bar"></span><span class="step"><span class="n">3</span>Project</span></div>
+      <span class="btn ghost">Skip for now</span>
+    </div>
+    <div class="ob-body">
+      <div class="ob-col">
+        <div class="ob-head">
+          <h1 class="h-title">Where should the model run?</h1>
+          <p>You can change this later in Settings.</p>
+        </div>
+        <div class="ob-choices" role="radiogroup" aria-label="Where the model runs">
+          <div class="rcard on" role="radio" aria-checked="true"><div class="top"><svg class="i"><use href="#i-laptop"/></svg><i class="radio on"></i></div><div><b>On this computer</b><span>Private, free, slower</span></div></div>
+          <div class="rcard" role="radio" aria-checked="false"><div class="top"><svg class="i"><use href="#i-cloud"/></svg><i class="radio"></i></div><div><b>Cloud API key</b><span>Claude, OpenAI, OpenRouter</span></div></div>
+          <div class="rcard" role="radio" aria-checked="false"><div class="top"><svg class="i"><use href="#i-server"/></svg><i class="radio"></i></div><div><b>A server I already run</b><span>Ollama, LM Studio, llama-server</span></div></div>
+        </div>
+        <div class="card ob-list">
+          <div class="lrow"><svg class="i c-muted"><use href="#i-chip"/></svg><span class="grow">This computer: 16 GB memory, Apple M5, about 10.6 GB usable for models</span></div>
+          <div class="lrow"><span class="gbox"><svg class="g c-success"><use href="#g-check"/></svg></span><span class="grow ellipsis">llama.cpp found: version b6123,
+            <code class="ob-path">/opt/homebrew/bin/llama-server</code></span><span class="btn sm ghost">Check again</span></div>
+        </div>
+        <div class="card ob-list" role="radiogroup" aria-label="Model">
+          <div class="lrow ob-two on" role="radio" aria-checked="true"><i class="radio on"></i><div class="grow"><div class="t"><b>IBM Granite 4.2 8B</b><span class="chip acc">Suggested</span></div><div class="s">Balanced speed and quality &middot; Apache-2.0</div></div><span class="ob-size num">3.4 GB</span><span class="ob-fit"><span class="chip ok"><svg class="g c-success"><use href="#g-check"/></svg>Fits</span></span><span class="ob-ctx num">64K context</span></div>
+          <div class="lrow ob-two" role="radio" aria-checked="false"><i class="radio"></i><div class="grow"><div class="t"><b>Qwen3.5 4B</b></div><div class="s">Smallest and fastest &middot; Apache-2.0</div></div><span class="ob-size num">3.0 GB</span><span class="ob-fit"><span class="chip ok"><svg class="g c-success"><use href="#g-check"/></svg>Fits</span></span><span class="ob-ctx num">64K context</span></div>
+          <div class="lrow ob-two" role="radio" aria-checked="false"><i class="radio"></i><div class="grow"><div class="t"><b>PrismML Ternary Bonsai 2.5 27B</b></div><div class="s">Largest; other apps may push it out of memory</div></div><span class="ob-size num">7.7 GB</span><span class="ob-fit"><span class="chip warn"><svg class="i c-warning"><use href="#i-alert"/></svg>Tight</span></span><span class="ob-ctx num">32K context</span></div>
+          <div class="lrow ob-two" role="radio" aria-checked="false"><i class="radio"></i><div class="grow"><div class="t"><b>Gemma 4 12B</b></div><div class="s">More capable than the 8B, slower &middot; Apache-2.0</div></div><span class="ob-size num">7.2 GB</span><span class="ob-fit"><span class="chip ok"><svg class="g c-success"><use href="#g-check"/></svg>Fits</span></span><span class="ob-ctx num">32K context</span></div>
+          <div class="lrow"><i class="radio"></i><span class="grow">Other: a Hugging Face repository or a .gguf file</span><svg class="i sm c-muted"><use href="#i-chevron_right"/></svg></div>
+        </div>
+        <div class="card pad ob-dl">
+          <div class="top"><svg class="i c-muted"><use href="#i-download"/></svg><span class="mono grow ellipsis">granite-4.2-8b-Q4_K_M.gguf</span>
+            <span class="btn sm"><svg class="i sm"><use href="#i-pause"/></svg>Pause</span><span class="btn sm ghost">Cancel</span></div>
+          <div class="progress" role="progressbar" aria-valuenow="62" aria-valuemin="0" aria-valuemax="100"><i style="width:62%"></i></div>
+          <div class="meta"><span class="num">2.1 of 3.4 GB &middot; 14 MB/s &middot; about 4 min left</span>
+            <span class="muted">You can continue while it downloads.</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="ob-foot"><div class="ob-col">
+      <span class="btn lg">Back</span><span class="btn primary lg">Continue</span>
+    </div></div>
+  </div>
+</div>
+<div class="mock-note" style="width:1200px"><p><b>A. Step 2, local path, download running. 1200 &times; 772 below the title bar.</b> Top band 44 (mark, stepper, Skip for now), column 640 starting 32 below it, bottom band 56 with Back and Continue on the column&rsquo;s right edge. &ldquo;On this computer&rdquo; is chosen, llama.cpp was found, the suggested model is selected and its file is 62% downloaded. Model rows are 48 high with fixed columns for size (56), fit (72) and context (72); the fit chip always carries its word.</p></div>
+
+<div class="window" style="width:704px;height:auto">
+  <div class="ob-sheet">
+    <div class="ob-col form">
+      <div class="card ob-list" role="radiogroup" aria-label="Provider">
+        <div class="lrow on" role="radio" aria-checked="true"><i class="radio on"></i><b class="ob-fname">Anthropic</b><span class="muted grow">Claude models</span></div>
+        <div class="lrow" role="radio" aria-checked="false"><i class="radio"></i><b class="ob-fname">OpenAI</b><span class="muted grow">GPT models</span></div>
+        <div class="lrow" role="radio" aria-checked="false"><i class="radio"></i><b class="ob-fname">OpenRouter</b><span class="muted grow">Models from many vendors with one key</span></div>
+      </div>
+      <div class="ob-field">
+        <label class="field-label">API key</label>
+        <div class="ob-inline">
+          <div class="field is-focus grow"><span class="secret" aria-label="Hidden key"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="caret"></span><span class="grow"></span><span class="ibtn sm" title="Show key"><svg class="i"><use href="#i-eye"/></svg></span></div>
+          <span class="btn lg">Test</span>
+          <span class="ob-state"><svg class="g c-success"><use href="#g-check"/></svg>Key works &middot; 14 models</span>
+        </div>
+        <p class="field-help">Stored in the system keychain. Never written to config.toml.</p>
+      </div>
+      <div class="ob-field">
+        <label class="field-label">Model</label>
+        <span class="picker outlined lg ob-pick">claude-opus-5-5 <svg class="i chev"><use href="#i-chevron_down"/></svg></span>
+      </div>
+      <span class="ob-link">Where do I get a key? <svg class="i sm"><use href="#i-external"/></svg></span>
+    </div>
+  </div>
+</div>
+<div class="mock-note" style="width:704px"><p><b>B. Step 2, cloud path. 704 wide, column 640, 32 padding.</b> This replaces the machine, model and download cards of frame A when &ldquo;Cloud API key&rdquo; is chosen. The key field has focus and the test has passed. The line beside Test has three more states, shown below: testing, failed, and a key found in the environment (the field is then left empty).</p><div class="ob-variants">
+  <span class="ob-state quiet"><svg class="g"><use href="#g-spinner"/></svg>Testing&hellip;</span>
+  <span class="ob-state err"><svg class="i sm"><use href="#i-error"/></svg>401: the key was rejected</span>
+  <span class="ob-state quiet"><svg class="i sm"><use href="#i-key"/></svg><span>Using <code>ANTHROPIC_API_KEY</code> from your environment</span></span>
+</div></div>
+
+<div class="window" style="width:704px;height:auto">
+  <div class="ob-sheet">
+    <div class="ob-col form">
+      <div class="ob-presets" role="radiogroup" aria-label="Server">
+        <span class="chip ob-preset on" role="radio" aria-checked="true"><svg class="g c-accent"><use href="#g-check"/></svg>Ollama <code>127.0.0.1:11434</code></span>
+        <span class="chip ob-preset" role="radio" aria-checked="false">LM Studio <code>127.0.0.1:1234</code></span>
+        <span class="chip ob-preset" role="radio" aria-checked="false">llama-server <code>127.0.0.1:8080</code></span>
+        <span class="chip ob-preset" role="radio" aria-checked="false">Custom</span>
+      </div>
+      <div class="ob-grid2">
+        <div class="ob-field">
+          <label class="field-label">Server address</label>
+          <div class="field"><span class="mono">http://127.0.0.1:11434/v1</span></div>
+        </div>
+        <div class="ob-field">
+          <label class="field-label">API key <span class="muted">(optional)</span></label>
+          <div class="field"><span class="ph">Only if the server needs one</span></div>
+        </div>
+      </div>
+      <div class="ob-inline">
+        <span class="btn">Detect</span>
+        <span class="ob-state"><svg class="g c-success"><use href="#g-check"/></svg>Ollama &middot; 4 models</span>
+      </div>
+      <div class="card ob-list" role="radiogroup" aria-label="Model">
+        <div class="lrow on" role="radio" aria-checked="true"><i class="radio on"></i><span class="mono grow">qwen3:8b</span><span class="muted num">5.2 GB</span></div>
+        <div class="lrow" role="radio" aria-checked="false"><i class="radio"></i><span class="mono grow">granite4:8b</span><span class="muted num">4.9 GB</span></div>
+        <div class="lrow" role="radio" aria-checked="false"><i class="radio"></i><span class="mono grow">llama3.3:8b</span><span class="muted num">4.9 GB</span></div>
+        <div class="lrow" role="radio" aria-checked="false"><i class="radio"></i><span class="mono grow">gemma4:4b</span><span class="muted num">3.3 GB</span></div>
+      </div>
+      <div class="ob-field">
+        <label class="field-label">Context window</label>
+        <div class="field" style="width:160px"><span class="num grow">32768</span><span class="muted">tokens</span></div>
+        <p class="field-help">Used when the server does not report it.</p>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="mock-note" style="width:704px"><p><b>C. Step 2, a server already running. 704 wide, column 640, 32 padding.</b> A preset fills the address; Detect asks the server what it is and which models it has. Preset chips are 28 high and the selected one has a check as well as the accent border.</p></div>
+
+<div class="window" style="width:704px;height:auto">
+  <div class="ob-sheet">
+    <div class="ob-col">
+      <div class="card ob-list">
+        <div class="lrow"><svg class="i c-muted"><use href="#i-chip"/></svg><span class="grow">This computer: 16 GB memory, Apple M5, about 10.6 GB usable for models</span></div>
+        <div class="banner warn" role="status"><svg class="i"><use href="#i-alert"/></svg>
+          <div class="grow">llama.cpp was not found.<small>Local models need its llama-server program.</small></div>
+          <span class="right"><span class="btn sm">How to install</span><span class="btn sm">Locate&hellip;</span><span class="btn sm ghost">Check again</span></span>
+        </div>
+      </div>
+      <div class="card ob-list" role="radiogroup" aria-label="Model">
+        <div class="lrow ob-two on" role="radio" aria-checked="true"><i class="radio on"></i><div class="grow"><div class="t"><b>IBM Granite 4.2 8B</b><span class="chip acc">Suggested</span></div><div class="s">Balanced speed and quality &middot; Apache-2.0</div></div><span class="ob-size num">3.4 GB</span><span class="ob-fit"><span class="chip ok"><svg class="g c-success"><use href="#g-check"/></svg>Fits</span></span><span class="ob-ctx num">64K context</span></div>
+        <div class="lrow ob-two is-disabled" role="radio" aria-checked="false" aria-disabled="true"><i class="radio is-disabled"></i><div class="grow"><div class="t"><b>Gemma 4 27B</b></div><div class="s">Needs 14.6 GB; this computer has 10.6 GB for models.</div></div><span class="ob-size num">13.4 GB</span><span class="ob-fit"><span class="chip err"><svg class="g c-error"><use href="#g-cross"/></svg>Too big</span></span><span class="ob-ctx num"></span></div>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="mock-note" style="width:704px"><p><b>D. Step 2, local path, two more states. 704 wide, column 640, 32 padding.</b> Top card: llama.cpp was not found, so the second row of the machine card becomes a warning row with the three ways forward. Bottom card: a model that does not fit keeps its row, cannot be selected, and says how much memory it needs.</p></div>
+
+<div class="window" style="width:1200px;height:800px">
+  <div class="titlebar"><span class="wc"><i></i><i></i><i></i></span>LOW</div>
+  <div class="ob">
+    <div class="ob-top">
+      <span class="ob-brand"><svg class="i c-accent"><use href="#i-logo"/></svg> LOW</span>
+      <div class="stepper" role="group" aria-label="Step 3 of 3"><span class="step done"><span class="n"><svg class="g"><use href="#g-check"/></svg></span>Welcome</span><span class="bar"></span><span class="step done"><span class="n"><svg class="g"><use href="#g-check"/></svg></span>Model</span><span class="bar"></span><span class="step on"><span class="n">3</span>Project</span></div>
+      <span class="btn ghost">Skip for now</span>
+    </div>
+    <div class="ob-body">
+      <div class="ob-col">
+        <div class="ob-head">
+          <h1 class="h-title">Open a project</h1>
+          <p>LOW works inside one folder at a time. You can add more later.</p>
+        </div>
+        <div class="card ob-drop"><svg class="i lg c-muted"><use href="#i-folder"/></svg><span class="btn primary">Choose a folder&hellip;</span><span class="muted">or drop a folder here</span></div>
+        <div class="sect"><h2 class="h-sub">Found from the terminal</h2><span class="muted">Folders where you have run low</span></div>
+        <div class="card ob-list">
+          <div class="lrow" role="checkbox" aria-checked="true"><i class="check on"><svg class="g"><use href="#g-check"/></svg></i><b class="ob-fname ellipsis">api-server</b><span class="mono ob-path grow ellipsis">~/code/api-server</span><span class="ob-when">last used 2 days ago</span></div>
+          <div class="lrow" role="checkbox" aria-checked="false"><i class="check"></i><b class="ob-fname ellipsis">notes-site</b><span class="mono ob-path grow ellipsis">~/code/notes-site</span><span class="ob-when">last used 5 days ago</span></div>
+          <div class="lrow" role="checkbox" aria-checked="false"><i class="check"></i><b class="ob-fname ellipsis">dotfiles</b><span class="mono ob-path grow ellipsis">~/dotfiles</span><span class="ob-when">last used 3 weeks ago</span></div>
+        </div>
+        <div class="sect"><h2 class="h-sub">How much should LOW ask before acting?</h2></div>
+        <div class="ob-modes" role="radiogroup" aria-label="Permission mode">
+          <div class="rcard on" role="radio" aria-checked="true"><i class="radio on"></i><div class="grow"><div class="t"><b>Ask first</b><i class="chip acc">Recommended</i></div><span>Edits and commands ask before they run.</span></div></div>
+          <div class="rcard" role="radio" aria-checked="false"><i class="radio"></i><div class="grow"><div class="t"><b>Accept edits</b></div><span>File edits inside the project run without asking. Commands still ask.</span></div></div>
+          <div class="rcard" role="radio" aria-checked="false"><i class="radio"></i><div class="grow"><div class="t"><b>Plan only</b></div><span>Read-only. LOW proposes and you decide.</span></div></div>
+        </div>
+      </div>
+    </div>
+    <div class="ob-foot"><div class="ob-col">
+      <span class="btn lg">Back</span><span class="btn primary lg">Start</span>
+    </div></div>
+  </div>
+</div>
+<div class="mock-note" style="width:1200px"><p><b>E. Step 3, open a project. 1200 &times; 772 below the title bar.</b> Same bands and column as frame A. The drop area is 96 high with a dashed border. One folder found from terminal use is ticked, and &ldquo;Ask first&rdquo; is the selected permission mode. Start opens the first session.</p></div>
+
+<div class="window" style="width:1200px;height:800px">
+  <div class="titlebar"><span class="wc"><i></i><i></i><i></i></span>LOW</div>
+  <div class="ob">
+    <div class="ob-top">
+      <span class="ob-brand"><svg class="i c-accent"><use href="#i-logo"/></svg> LOW</span>
+      <div class="stepper" role="group" aria-label="Step 1 of 3"><span class="step on"><span class="n">1</span>Welcome</span><span class="bar"></span><span class="step"><span class="n">2</span>Model</span><span class="bar"></span><span class="step"><span class="n">3</span>Project</span></div>
+      <span class="btn ghost">Skip for now</span>
+    </div>
+    <div class="ob-body mid">
+      <div class="ob-col ob-welcome">
+        <svg class="i ob-logo c-accent"><use href="#i-logo"/></svg>
+        <h1 class="h-title">Welcome to LOW</h1>
+        <p class="ob-lead">An agent that reads, edits and runs code in your project.<br>Built for ordinary computers.</p>
+        <div class="card ob-list ob-points">
+          <div class="lrow"><svg class="i c-muted"><use href="#i-laptop"/></svg><span>Runs models on this computer, or in the cloud with your own key</span></div>
+          <div class="lrow"><svg class="i c-muted"><use href="#i-shield"/></svg><span>Asks before it edits files or runs commands</span></div>
+          <div class="lrow"><svg class="i c-muted"><use href="#i-eye_off"/></svg><span>No telemetry. Requests go only to the providers you set up.</span></div>
+        </div>
+        <span class="btn primary lg">Get started</span>
+      </div>
+    </div>
+    
+  </div>
+</div>
+<div class="mock-note" style="width:1200px"><p><b>F. Step 1, welcome. 1200 &times; 772 below the title bar.</b> Top band 44; the 640 column is centred vertically in the 728 below it. Mark 40, title 20/28, lead 14/22, three 40 rows. There is no bottom band and no Back button: Get started is the only action besides Skip for now.</p></div>
+</body>
+</html>

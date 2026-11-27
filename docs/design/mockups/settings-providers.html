@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LOW mockup: Settings: providers</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="low.css">
+<style>
+/* Settings, Providers. Navigation 220, content padding 32, column 680. */
+.pv { flex: 1 1 auto; min-height: 0; display: flex; }
+.pv-main { flex: 1 1 auto; min-width: 0; overflow: hidden; padding: 32px; }
+.set-nav .field { margin: 6px 0; }
+.set-nav .nav-row .go { margin-left: auto; width: 12px; height: 12px; color: var(--text-disabled); }
+.pv-head p { margin: 4px 0 0; max-width: 560px; color: var(--text-muted); }
+.pv-list { overflow: hidden; }
+.srow .l b.pv-name { display: flex; align-items: center; gap: 8px; height: 18px; }
+.srow .l span.pv-st { display: flex; align-items: center; gap: 6px; }
+.srow .l span.pv-st > span { margin: 0; color: inherit; }
+.srow .l span.pv-st.err { color: var(--error); }
+.chip.quiet { background: transparent; border-color: var(--border); color: var(--text-muted); }
+.srow.pv-open { flex-wrap: wrap; row-gap: 12px; padding-bottom: 12px; }
+.pv-busy { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); }
+.pv-edit { flex: 0 0 100%; }
+.pv-edit .line { display: flex; align-items: center; gap: 8px; }
+.pv-edit .field-help { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 0; }
+.secret { display: inline-flex; align-items: center; gap: 4px; }
+.secret i { width: 6px; height: 6px; border-radius: 50%; background: var(--text); }
+.field .ibtn { margin-right: -6px; }
+.pv-add { align-self: flex-start; }
+.pv-sub { margin: 8px 0 -4px; }
+.pv-pick { width: 220px; justify-content: space-between; }
+.pv-foot { display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: 12px; line-height: 16px; color: var(--text-muted); }
+</style>
+</head>
+<body>
+<div class="anchors"><i id="dark"></i><i id="light"></i><i id="high-contrast"></i><i id="mono"></i></div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="i-settings" viewBox="0 0 16 16"><path d="M2.5 5 L4.25 5 M7.75 5 C7.75 5.97 6.97 6.75 6 6.75 C5.03 6.75 4.25 5.97 4.25 5 C4.25 4.03 5.03 3.25 6 3.25 C6.97 3.25 7.75 4.03 7.75 5 Z M7.75 5 L13.5 5 M2.5 11 L8.25 11 M11.75 11 C11.75 11.97 10.97 12.75 10 12.75 C9.03 12.75 8.25 11.97 8.25 11 C8.25 10.03 9.03 9.25 10 9.25 C10.97 9.25 11.75 10.03 11.75 11 Z M11.75 11 L13.5 11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-contrast" viewBox="0 0 16 16"><path d="M13.75 8 C13.75 11.18 11.18 13.75 8 13.75 C4.82 13.75 2.25 11.18 2.25 8 C2.25 4.82 4.82 2.25 8 2.25 C11.18 2.25 13.75 4.82 13.75 8 Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 2.25 C4.82 2.25 2.25 4.82 2.25 8 C2.25 11.18 4.82 13.75 8 13.75 Z" fill="currentColor"/></symbol>
+<symbol id="i-key" viewBox="0 0 16 16"><path d="M8.25 10.5 C8.25 12.02 7.02 13.25 5.5 13.25 C3.98 13.25 2.75 12.02 2.75 10.5 C2.75 8.98 3.98 7.75 5.5 7.75 C7.02 7.75 8.25 8.98 8.25 10.5 Z M7.5 8.5 L13 3 M11 5 L12.75 6.75 M9.25 6.75 L10.5 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-chip" viewBox="0 0 16 16"><path d="M5.5 4 L10.5 4 C11.33 4 12 4.67 12 5.5 L12 10.5 C12 11.33 11.33 12 10.5 12 L5.5 12 C4.67 12 4 11.33 4 10.5 L4 5.5 C4 4.67 4.67 4 5.5 4 Z M6.5 2 L6.5 4 M9.5 2 L9.5 4 M6.5 12 L6.5 14 M9.5 12 L9.5 14 M2 6.5 L4 6.5 M2 9.5 L4 9.5 M12 6.5 L14 6.5 M12 9.5 L14 9.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-chevron_right" viewBox="0 0 16 16"><path d="M6 3.5 L10.5 8 L6 12.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-shield" viewBox="0 0 16 16"><path d="M8 2 L13 4 L13 8 C13 11 10.9 13.2 8 14.25 C5.1 13.2 3 11 3 8 L3 4 Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-keyboard" viewBox="0 0 16 16"><path d="M3.25 4 L12.75 4 C13.58 4 14.25 4.67 14.25 5.5 L14.25 10.5 C14.25 11.33 13.58 12 12.75 12 L3.25 12 C2.42 12 1.75 11.33 1.75 10.5 L1.75 5.5 C1.75 4.67 2.42 4 3.25 4 Z M5.5 9.6 L10.5 9.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.5 6.9 C5.5 7.31 5.16 7.65 4.75 7.65 C4.34 7.65 4 7.31 4 6.9 C4 6.49 4.34 6.15 4.75 6.15 C5.16 6.15 5.5 6.49 5.5 6.9 Z M8.75 6.9 C8.75 7.31 8.41 7.65 8 7.65 C7.59 7.65 7.25 7.31 7.25 6.9 C7.25 6.49 7.59 6.15 8 6.15 C8.41 6.15 8.75 6.49 8.75 6.9 Z M12 6.9 C12 7.31 11.66 7.65 11.25 7.65 C10.84 7.65 10.5 7.31 10.5 6.9 C10.5 6.49 10.84 6.15 11.25 6.15 C11.66 6.15 12 6.49 12 6.9 Z" fill="currentColor"/></symbol>
+<symbol id="i-context" viewBox="0 0 16 16"><path d="M3.5 2.75 L12.5 2.75 C13.05 2.75 13.5 3.2 13.5 3.75 L13.5 4.5 C13.5 5.05 13.05 5.5 12.5 5.5 L3.5 5.5 C2.95 5.5 2.5 5.05 2.5 4.5 L2.5 3.75 C2.5 3.2 2.95 2.75 3.5 2.75 Z M3.5 6.6 L9 6.6 C9.55 6.6 10 7.05 10 7.6 L10 8.35 C10 8.9 9.55 9.35 9 9.35 L3.5 9.35 C2.95 9.35 2.5 8.9 2.5 8.35 L2.5 7.6 C2.5 7.05 2.95 6.6 3.5 6.6 Z M3.5 10.5 L6 10.5 C6.55 10.5 7 10.95 7 11.5 L7 12.25 C7 12.8 6.55 13.25 6 13.25 L3.5 13.25 C2.95 13.25 2.5 12.8 2.5 12.25 L2.5 11.5 C2.5 10.95 2.95 10.5 3.5 10.5 Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-folder" viewBox="0 0 16 16"><path d="M2.5 4 L6.5 4 L8 5.75 L13.5 5.75 L13.5 12.5 L2.5 12.5 Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-terminal" viewBox="0 0 16 16"><path d="M4 3 L12 3 C13.1 3 14 3.9 14 5 L14 11 C14 12.1 13.1 13 12 13 L4 13 C2.9 13 2 12.1 2 11 L2 5 C2 3.9 2.9 3 4 3 Z M4.75 6.25 L6.75 8 L4.75 9.75 M8.25 9.75 L11 9.75" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-info" viewBox="0 0 16 16"><path d="M13.75 8 C13.75 11.18 11.18 13.75 8 13.75 C4.82 13.75 2.25 11.18 2.25 8 C2.25 4.82 4.82 2.25 8 2.25 C11.18 2.25 13.75 4.82 13.75 8 Z M8 7.5 L8 11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.8 5.25 C8.8 5.69 8.44 6.05 8 6.05 C7.56 6.05 7.2 5.69 7.2 5.25 C7.2 4.81 7.56 4.45 8 4.45 C8.44 4.45 8.8 4.81 8.8 5.25 Z" fill="currentColor"/></symbol>
+<symbol id="i-chevron_left" viewBox="0 0 16 16"><path d="M10 3.5 L5.5 8 L10 12.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-search" viewBox="0 0 16 16"><path d="M11.25 7 C11.25 9.35 9.35 11.25 7 11.25 C4.65 11.25 2.75 9.35 2.75 7 C2.75 4.65 4.65 2.75 7 2.75 C9.35 2.75 11.25 4.65 11.25 7 Z M10.1 10.1 L13.5 13.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-eye" viewBox="0 0 16 16"><path d="M1.75 8 C3.25 5.25 5.4 3.75 8 3.75 C10.6 3.75 12.75 5.25 14.25 8 C12.75 10.75 10.6 12.25 8 12.25 C5.4 12.25 3.25 10.75 1.75 8 Z M10 8 C10 9.1 9.1 10 8 10 C6.9 10 6 9.1 6 8 C6 6.9 6.9 6 8 6 C9.1 6 10 6.9 10 8 Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-error" viewBox="0 0 16 16"><path d="M13.75 8 C13.75 11.18 11.18 13.75 8 13.75 C4.82 13.75 2.25 11.18 2.25 8 C2.25 4.82 4.82 2.25 8 2.25 C11.18 2.25 13.75 4.82 13.75 8 Z M5.9 5.9 L10.1 10.1 M10.1 5.9 L5.9 10.1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3 L8 13 M3 8 L13 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-chevron_down" viewBox="0 0 16 16"><path d="M3.5 6 L8 10.5 L12.5 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-external" viewBox="0 0 16 16"><path d="M6.5 9.5 L12.5 3.5 M8 3.5 L12.5 3.5 L12.5 8 M10.5 10 L10.5 12.5 L3.5 12.5 L3.5 5.5 L6 5.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="g-check" viewBox="0 0 12 12"><path d="M2.25 6.25 L4.75 8.75 L9.75 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="g-spinner" viewBox="0 0 12 12"><path d="M6 1.75 C8.35 1.75 10.25 3.65 10.25 6 C10.25 8.35 8.35 10.25 6 10.25 C3.65 10.25 1.75 8.35 1.75 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="g-dot" viewBox="0 0 12 12"><path d="M9 6 C9 7.66 7.66 9 6 9 C4.34 9 3 7.66 3 6 C3 4.34 4.34 3 6 3 C7.66 3 9 4.34 9 6 Z" fill="currentColor"/></symbol>
+</svg>
+<div class="mock-bar">
+  <a href="index.html">All mockups</a>
+  <b>Settings: providers</b>
+  <nav aria-label="Theme">
+    <a href="#dark">low-dark</a><a href="#light">low-light</a><a href="#high-contrast">high-contrast</a><a href="#mono">mono</a>
+  </nav>
+</div>
+<div class="window" style="width:1200px;height:800px">
+  <div class="titlebar"><span class="wc"><i></i><i></i><i></i></span>LOW</div>
+  <div class="pv">
+    
+<nav class="set-nav" aria-label="Settings">
+  <div class="nav-row"><svg class="i"><use href="#i-chevron_left"/></svg> Back to sessions <span class="kbd">Esc</span></div>
+  <div class="field sm"><svg class="i sm c-muted"><use href="#i-search"/></svg><span class="ph">Search settings</span></div>
+  <div class="nav-row"><svg class="i"><use href="#i-settings"/></svg> General</div>
+  <div class="nav-row"><svg class="i"><use href="#i-contrast"/></svg> Appearance</div>
+  <div class="nav-row on" aria-current="page"><svg class="i"><use href="#i-key"/></svg> Providers</div>
+  <div class="nav-row"><svg class="i"><use href="#i-chip"/></svg> Local models<svg class="i go"><use href="#i-chevron_right"/></svg></div>
+  <div class="nav-row"><svg class="i"><use href="#i-shield"/></svg> Permissions</div>
+  <div class="nav-row"><svg class="i"><use href="#i-keyboard"/></svg> Keybindings</div>
+  <div class="nav-row"><svg class="i"><use href="#i-context"/></svg> Context</div>
+  <div class="nav-row"><svg class="i"><use href="#i-folder"/></svg> Projects</div>
+  <div class="nav-row"><svg class="i"><use href="#i-terminal"/></svg> Advanced</div>
+  <div class="nav-row"><svg class="i"><use href="#i-info"/></svg> About</div>
+</nav>
+    <main class="pv-main">
+      <div class="set-col">
+        <div class="pv-head">
+          <h1 class="h-title">Providers</h1>
+          <p>Where models come from. Keys are kept in the system keychain or read from your environment, never from config.toml.</p>
+        </div>
+        
+<div class="card pv-list">
+  <div class="srow">
+    <div class="l"><b>Anthropic</b><span class="pv-st"><svg class="g c-success"><use href="#g-check"/></svg>Key in the keychain &middot; last tested today</span></div>
+    <div class="r"><span class="btn sm">Test</span><span class="btn sm">Replace</span><span class="btn sm ghost danger">Remove</span></div>
+  </div>
+  <div class="srow pv-open">
+    <div class="l"><b>OpenAI</b><span>No key</span></div>
+    <div class="pv-edit">
+      <label class="field-label">API key</label>
+      <div class="line">
+        <div class="field is-focus grow"><span class="secret" aria-label="Hidden key"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="caret"></span><span class="grow"></span><span class="ibtn sm" title="Show key"><svg class="i"><use href="#i-eye"/></svg></span></div>
+        <span class="btn primary sm">Save and test</span><span class="btn sm ghost">Cancel</span>
+      </div>
+      <p class="field-help">Stored in the system keychain. Never written to config.toml.<span class="pv-busy" role="status"><svg class="g"><use href="#g-spinner"/></svg>Testing&hellip;</span></p>
+    </div>
+  </div>
+  <div class="srow">
+    <div class="l"><b class="pv-name">OpenRouter<i class="chip quiet">Environment</i></b><span>Key from <code>OPENROUTER_API_KEY</code> in your environment</span></div>
+    <div class="r"><span class="btn sm">Test</span></div>
+  </div>
+  <div class="srow">
+    <div class="l"><b>Ollama</b><span class="pv-st"><svg class="g c-success"><use href="#g-dot"/></svg><span><code>127.0.0.1:11434</code> &middot; running &middot; 4 models</span></span></div>
+    <div class="r"><span class="btn sm">Refresh</span></div>
+  </div>
+  <div class="srow">
+    <div class="l"><b class="pv-name">lab<i class="chip quiet">OpenAI-compatible</i></b><span class="pv-st err"><svg class="i sm"><use href="#i-error"/></svg><span><code>http://10.0.0.5:8000/v1</code> &middot; not reachable</span></span></div>
+    <div class="r"><span class="btn sm">Edit</span><span class="btn sm">Retry</span><span class="btn sm ghost danger">Remove</span></div>
+  </div>
+</div>
+        <span class="btn pv-add"><svg class="i"><use href="#i-plus"/></svg>Add an OpenAI-compatible server</span>
+        <h2 class="h-sub pv-sub">Defaults</h2>
+        
+<div class="card">
+  <div class="srow">
+    <div class="l"><b>Default model</b><span>Used for new sessions</span></div>
+    <div class="r"><span class="picker outlined pv-pick"><span class="ellipsis">anthropic/claude-opus-5-5</span><svg class="i chev"><use href="#i-chevron_down"/></svg></span></div>
+  </div>
+  <div class="srow">
+    <div class="l"><b>Default effort</b><span>How hard the model thinks, when it can be set</span></div>
+    <div class="r"><span class="picker outlined pv-pick">Default<svg class="i chev"><use href="#i-chevron_down"/></svg></span></div>
+  </div>
+</div>
+        <div class="pv-foot"><span>Saved to config.toml in place; your comments are kept.</span>
+          <span class="btn ghost">Open config.toml<svg class="i sm"><use href="#i-external"/></svg></span></div>
+      </div>
+    </main>
+  </div>
+</div>
+<p class="mock-note" style="width:1200px"><b>Settings, Providers. 1200 &times; 772 below the title bar.</b> Navigation 220 with 8 padding and
+28 rows; content padding 32; column 680. Provider rows are 52 high. The OpenAI row is open for a new key: the field
+has focus, the key is being tested, and the other rows keep their actions. Anthropic has a stored key, OpenRouter
+reads its key from the environment, Ollama was found running, and the custom server &ldquo;lab&rdquo; cannot be
+reached. On macOS the same content sits in the native Settings window (780 &times; 560) with the same navigation list.</p>
+</body>
+</html>
