@@ -164,6 +164,7 @@ pub fn next_status(event: &Event, current: SessionStatus) -> Option<SessionStatu
         | Event::TextDelta { .. }
         | Event::ThinkingDelta { .. }
         | Event::ReadProgress(_)
+        | Event::ToolOutput { .. }
         | Event::ToolFinished { .. }
             if current.needs_user() =>
         {
@@ -175,6 +176,16 @@ pub fn next_status(event: &Event, current: SessionStatus) -> Option<SessionStatu
             _ => Finished,
         }),
         _ => None,
+    }
+}
+
+/// [`next_status`], knowing whether a turn is running. Outside a turn the only tool calls
+/// are the user's own `!` commands: running while they run, idle when they end.
+fn status_after(event: &Event, current: SessionStatus, in_turn: bool) -> Option<SessionStatus> {
+    match event {
+        Event::ToolStarted { .. } if !in_turn => Some(SessionStatus::Running),
+        Event::ToolFinished { .. } if !in_turn => Some(SessionStatus::Idle),
+        _ => next_status(event, current),
     }
 }
 
@@ -517,7 +528,7 @@ impl Host {
                 status,
             },
         );
-        self.watch(id.clone(), project.id.clone(), rx);
+        self.watch(id.clone(), project.id.clone(), snapshot.busy, rx);
         {
             let mut ps = self.inner.projects.lock().unwrap();
             ps.touch(&project.id);
@@ -536,15 +547,23 @@ impl Host {
         })
     }
 
-    fn watch(&self, id: SessionId, project: ProjectId, mut rx: mpsc::UnboundedReceiver<Event>) {
+    /// Follow a session's events from its attach; `busy` says whether a turn was running.
+    fn watch(
+        &self,
+        id: SessionId,
+        project: ProjectId,
+        busy: bool,
+        mut rx: mpsc::UnboundedReceiver<Event>,
+    ) {
         let host = self.clone();
         tokio::spawn(async move {
+            let mut in_turn = busy;
             while let Some(ev) = rx.recv().await {
                 let finished = matches!(ev, Event::TurnFinished { .. });
                 let changed = {
                     let mut slots = host.inner.slots.lock().unwrap();
                     match slots.get_mut(&id) {
-                        Some(slot) => match next_status(&ev, slot.status) {
+                        Some(slot) => match status_after(&ev, slot.status, in_turn) {
                             Some(s) if s != slot.status => {
                                 slot.status = s;
                                 Some(s)
@@ -554,6 +573,11 @@ impl Host {
                         None => break,
                     }
                 };
+                match ev {
+                    Event::TurnStarted { .. } => in_turn = true,
+                    Event::TurnFinished { .. } => in_turn = false,
+                    _ => {}
+                }
                 if let Some(status) = changed {
                     host.emit(AppEvent::Status {
                         id: id.clone(),
@@ -725,6 +749,91 @@ mod tests {
         };
         assert_eq!(next_status(&delta, NeedsApproval), Some(Running));
         assert_eq!(next_status(&delta, Running), None);
+        let output = Event::ToolOutput {
+            call: "c1".into(),
+            chunk: "x".into(),
+        };
+        assert_eq!(
+            next_status(&output, NeedsApproval),
+            Some(Running),
+            "approved"
+        );
+
+        // The user's own commands, outside a turn.
+        let started = Event::ToolStarted {
+            call: "user-shell-1".into(),
+            name: "bash".into(),
+            title: "bash ls".into(),
+        };
+        let done = Event::ToolFinished {
+            call: "user-shell-1".into(),
+            summary: Default::default(),
+        };
+        assert_eq!(status_after(&started, Idle, false), Some(Running));
+        assert_eq!(status_after(&done, NeedsApproval, false), Some(Idle));
+        assert_eq!(status_after(&started, Running, true), None, "in a turn");
+        assert_eq!(status_after(&done, Running, true), None);
+    }
+
+    /// The next `n` statuses the host reports.
+    async fn statuses(rx: &mut mpsc::UnboundedReceiver<AppEvent>, n: usize) -> Vec<SessionStatus> {
+        let mut out = Vec::new();
+        while out.len() < n {
+            if let AppEvent::Status { status, .. } =
+                wait_for(rx, |e| matches!(e, AppEvent::Status { .. })).await
+            {
+                out.push(status);
+            }
+        }
+        out
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_users_shell_commands_run_then_go_idle() {
+        use SessionStatus::*;
+        let (home, host, mut rx) = host("shell");
+        let dir = home.join("proj");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = host.add_project(&dir).unwrap();
+        let s = host
+            .open(OpenSession::New {
+                project: p.id.clone(),
+                model: None,
+            })
+            .await
+            .unwrap();
+        let (_snap, mut events) = s.engine.attach().await.unwrap();
+        let shell = |command: &str| Op::Command {
+            command: low_types::Command::RunShell {
+                command: command.into(),
+                add_to_context: false,
+            },
+        };
+
+        s.engine.send(shell("echo hi"));
+        assert_eq!(statuses(&mut rx, 2).await, [Running, Idle]);
+
+        // `ask` mode: the sidebar shows the approval, then the command running.
+        s.engine.send(shell("touch made.txt && echo made"));
+        assert_eq!(statuses(&mut rx, 2).await, [Running, NeedsApproval]);
+        let request = loop {
+            if let Some(Event::ApprovalRequested(r)) = events.recv().await {
+                break r.id;
+            }
+        };
+        s.engine.send(Op::Approval {
+            request,
+            decision: low_types::Decision::AllowOnce,
+        });
+        assert_eq!(statuses(&mut rx, 2).await, [Running, Idle]);
+        assert!(dir.join("made.txt").exists());
+
+        // A turn still ends as finished.
+        s.engine.send(Op::UserMessage { text: "hi".into() });
+        assert_eq!(statuses(&mut rx, 2).await, [Running, Finished]);
+        host.shutdown().await;
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[tokio::test]

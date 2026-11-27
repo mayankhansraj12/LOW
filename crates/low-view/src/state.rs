@@ -95,6 +95,9 @@ pub struct AppState {
     pub show_thinking: bool,
     /// Bumped whenever anything visible changes.
     pub generation: u64,
+    /// The call of the user's own `!` command while it runs outside a turn (the session is
+    /// busy until it ends, so it can be stopped).
+    shell: Option<String>,
 }
 
 /// First text block of a user message (reminders are separate blocks and not shown).
@@ -153,6 +156,7 @@ impl AppState {
             session: snap.session.clone(),
             show_thinking,
             generation: 1,
+            shell: None,
         };
         for item in &snap.items {
             s.replay_item(item);
@@ -279,6 +283,7 @@ impl AppState {
         match ev {
             Event::TurnStarted { .. } => {
                 self.busy = true;
+                self.shell = None;
                 self.set_phase(Phase::Reading);
             }
             Event::ReadProgress(p) => {
@@ -394,6 +399,11 @@ impl AppState {
                 self.set_phase(Phase::Waiting);
             }
             Event::ToolStarted { call, title, .. } => {
+                if !self.busy {
+                    // Outside a turn: the user's own `!` command.
+                    self.busy = true;
+                    self.shell = Some(call.clone());
+                }
                 let mut c = Cell::new(CellKind::Tool, "");
                 c.title = title.clone();
                 c.call = Some(call.clone());
@@ -427,7 +437,13 @@ impl AppState {
                     self.cells[i].streaming = false;
                     self.bump(i);
                 }
-                self.set_phase(Phase::Reading);
+                if self.shell.as_deref() == Some(call.as_str()) {
+                    self.shell = None;
+                    self.busy = false;
+                    self.set_phase(Phase::Idle);
+                } else {
+                    self.set_phase(Phase::Reading);
+                }
             }
             Event::Usage { timings, .. } => {
                 if timings.is_some() {
@@ -507,6 +523,7 @@ impl AppState {
             }
             Event::TurnFinished { stats, .. } => {
                 self.busy = false;
+                self.shell = None;
                 self.reading = None;
                 for i in 0..self.cells.len() {
                     if self.cells[i].streaming {
@@ -707,6 +724,44 @@ mod tests {
         assert_eq!(s.cells[1].title, "glob *.rs");
         assert_eq!(s.cells[1].text, "a.rs");
         assert!(s.cells[1].summary.as_ref().unwrap().ok);
+    }
+
+    #[test]
+    fn a_users_shell_command_is_busy_until_it_ends() {
+        let mut s = AppState::new(&snap(), false);
+        let started = |call: &str| Event::ToolStarted {
+            call: call.into(),
+            name: "bash".into(),
+            title: "bash ls".into(),
+        };
+        let finished = |call: &str| Event::ToolFinished {
+            call: call.into(),
+            summary: ToolSummary {
+                ok: true,
+                title: "bash ls".into(),
+                ..Default::default()
+            },
+        };
+        s.apply(&started("user-shell-1"));
+        assert!(s.busy, "so it can be stopped");
+        assert_eq!(s.phase, Phase::Tool("bash ls".into()));
+        s.apply(&Event::ToolOutput {
+            call: "user-shell-1".into(),
+            chunk: "a.rs\n".into(),
+        });
+        s.apply(&finished("user-shell-1"));
+        assert!(!s.busy);
+        assert_eq!(s.phase, Phase::Idle);
+        let cell = s.cells.last().unwrap();
+        assert_eq!((cell.kind, cell.text.as_str()), (CellKind::Tool, "a.rs\n"));
+        assert!(!cell.streaming && cell.summary.as_ref().unwrap().ok);
+
+        // Inside a turn a finished tool leaves the turn going.
+        s.apply(&Event::TurnStarted { turn: 1 });
+        s.apply(&started("c1"));
+        s.apply(&finished("c1"));
+        assert!(s.busy);
+        assert_eq!(s.phase, Phase::Reading);
     }
 
     #[test]
