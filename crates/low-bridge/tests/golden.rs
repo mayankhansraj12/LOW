@@ -8,13 +8,12 @@
 //! the engine computes (context meter, statistics, token counts, costs), the machine's
 //! memory, pids, and syntax classes in code (highlighting is not in the host yet).
 //!
-//! Covered: `hello.jsonl`, `chat_basic.jsonl` and `errors.jsonl` whole, and the part of
-//! `composer.jsonl` the host itself answers (the slash commands' actions, `/plan` and a
-//! mode change). Not covered yet, because the fixtures describe engine behaviour that
-//! differs or does not exist yet (see the report of package R1): the rest of
-//! `composer.jsonl`, `chat_tools_approval.jsonl`, `paging.jsonl`, and `sidebar.jsonl`
-//! (which needs package R4's methods); the jobs, settings and terminal fixtures belong to
-//! packages R2 and R3.
+//! Covered: `hello.jsonl`, `chat_basic.jsonl`, `errors.jsonl` and `sidebar.jsonl` whole,
+//! and the part of `composer.jsonl` the host itself answers (the slash commands' actions,
+//! `/plan` and a mode change). Not covered yet, because the fixtures describe engine
+//! behaviour that differs or does not exist yet (see the report of package R1): the rest of
+//! `composer.jsonl`, `chat_tools_approval.jsonl` and `paging.jsonl`; the jobs, settings and
+//! terminal fixtures belong to packages R2 and R3.
 //!
 //! `LOW_BLESS=1` writes what the host said, in the fixture's ids, to
 //! `<target>/tmp/golden/<name>.jsonl`, to review or adopt by hand.
@@ -438,6 +437,8 @@ const PARSEKIT: &str = "5c1e0a9f3b7d";
 const NOTES: &str = "9a2f61c04e88";
 const ASKED: &str = "20261127-0915-k3f9aq";
 const BENCH: &str = "20261126-1702-p8w2mz";
+/// The archived session in `notes` (`sidebar.jsonl`).
+const READING: &str = "20261101-2210-a1b2c3";
 
 /// The answer saved in the first session.
 const ABOUT: &str = "`parsekit` is a small parser combinator library for Rust. It builds parsers out of functions:\n\n- **primitives** such as `tag`, `digit1` and `alpha1`\n- **combinators** such as `map`, `pair` and `many0`\n\nEach parser takes `&str` and returns the rest of the input with a value.";
@@ -624,6 +625,101 @@ async fn errors() {
     };
     let mut c = Client::start(&home, script);
     check("errors", &mut c, &mut map, Scope::all()).await;
+}
+
+#[tokio::test]
+async fn sidebar() {
+    let (home, mut map) = world("golden-sidebar").await;
+    let parsekit = home.root.join("code/parsekit");
+    home.folder("code/website");
+
+    // `notes` has an archived session of three turns.
+    let replies = ["Start with the classics.", "Added.", "Done."].map(MockReply::text);
+    let script = MockScript {
+        models: vec![granite()],
+        replies: replies.into(),
+    };
+    let mut c = Client::start(&home, script);
+    let notes = map.to_host[NOTES].clone();
+    let s = c
+        .ok(
+            "session.open",
+            json!({"new": {"project": notes, "model": "local/granite-4.2-3b"}}),
+        )
+        .await;
+    let id = s["id"].as_str().unwrap().to_string();
+    map.pair(READING, &id);
+    let mut m = c.attach(&id, 1).await;
+    let texts = ["Outline the reading list", "Add two papers.", "Thanks."];
+    for (n, text) in texts.iter().enumerate() {
+        c.ok("session.send", json!({"id": id, "text": text})).await;
+        c.follow(&mut m, |m| {
+            !m.state.status.busy && m.state.total_cells as usize == 2 * (n + 1)
+        })
+        .await;
+    }
+    c.ok("session.close", json!({"id": id})).await;
+    c.ok(
+        "sessions.archive",
+        json!({"project": notes, "id": id, "archived": true}),
+    )
+    .await;
+    c.shutdown().await;
+
+    // The benchmark session's turn below writes its log, which would make it the newest;
+    // the recording lists the other session first, so that one's log is dated a day ahead.
+    let log = home
+        .paths
+        .sessions_dir()
+        .join(low_core::engine::project_key(&parsekit))
+        .join(format!("{}.jsonl", map.to_host[ASKED]));
+    let f = std::fs::File::options().append(true).open(&log).unwrap();
+    f.set_modified(std::time::SystemTime::now() + Duration::from_secs(86_400))
+        .unwrap();
+    // A typo in config.toml: the host says so as it starts and uses the defaults.
+    std::fs::write(
+        home.paths.config_file(),
+        "default_model = \"local/granite-4.2-3b\"\n\n[ui]\ntheme = low-dark\n",
+    )
+    .unwrap();
+
+    // The benchmark session runs in the background: its answer stops with an error after
+    // its first words, two seconds in. Resuming the other session takes a moment.
+    let failing = MockReply {
+        text: vec!["Running the benchmark".into(), " again.".into()],
+        delay_ms: 2_000,
+        stop: Some("the server closed the connection".into()),
+        ..Default::default()
+    };
+    let script = MockScript {
+        models: vec![MockModel {
+            open_delay_ms: 800,
+            ..granite()
+        }],
+        replies: vec![failing],
+    };
+    let mut c = Client::start(&home, script);
+    let bench = map.to_host[BENCH].clone();
+    c.ok(
+        "session.open",
+        json!({"resume": {"project": map.to_host[PARSEKIT], "id": bench}}),
+    )
+    .await;
+    c.ok(
+        "session.send",
+        json!({"id": bench, "text": "Run it again."}),
+    )
+    .await;
+    c.wait_for(common::PATIENCE, |g| {
+        let e = &g.msg["params"];
+        e["type"] == "status" && e["data"]["detail"] == "Writing"
+    })
+    .await
+    .expect("the background turn writes");
+    // The recording starts here: what the host said as it started stays.
+    c.log.retain(|g| g.msg["params"]["type"] == "notice");
+    c.queue.clear();
+    check("sidebar", &mut c, &mut map, Scope::all()).await;
 }
 
 #[tokio::test]
