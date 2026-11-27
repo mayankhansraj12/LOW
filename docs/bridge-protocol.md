@@ -386,14 +386,23 @@ limits as `term.open`; `not_attached`.
 
 See sections 11 and 12 for the types.
 
-**`jobs.start`** `{"spec":JobSpec}` → `{"job":Job}` (usually `queued`). `job.event`
-follows. `bad_params` for a spec this host does not know.
+**`jobs.start`** `{"spec":JobSpec}` → `{"job":Job}`: `queued` for a download, `running`
+for a key check or a model list. Its `job.event`s follow, never before the reply.
+Starting a download that is already running returns that job. A `validate_key` without
+`key` checks the key saved for the provider. `bad_params` for a spec this host does not
+know, or a pull that names nothing.
 
-**`jobs.cancel`** `{"job":2}` → `{}`. A `cancelled` `job.event` follows. Cancelling a job
-that has finished is not an error.
+**`jobs.cancel`** `{"job":2}` → `{}` once the job has stopped (at most 5 s), after its
+`cancelled` `job.event`, so starting the spec again resumes the download instead of
+finding the job that is stopping. Cancelling a job that has finished, or one this host
+does not know, is not an error.
 
-**`jobs.list`** `{}` → `{"jobs":[Job]}`: running jobs, then unfinished downloads that can be
-started again (cancelled, failed, or cut off when the app quit).
+**`jobs.list`** `{}` → `{"jobs":[Job]}`: running jobs, then downloads that stopped and can
+be started again: cancelled, failed, or cut off when the app quit (these are kept across
+restarts: one from an earlier run is `cancelled` with `Stopped. Starting it again
+resumes the download.`, or `failed` with the reason), and those that failed before they
+fetched anything, until their spec is started again. Finished key checks and model lists
+are not listed.
 
 **`models.overview`** `{}` → `ModelsOverview`.
 
@@ -763,7 +772,12 @@ Background work: downloads, key checks, model lists. A `JobSpec` names its kind 
 | `validate_key` | `provider`, `key`? | Ask a provider whether an API key works, without spending tokens. The client sends `key`; specs from the host never include it. |
 | `list_models` | `provider` | The models a provider offers (`anthropic`, `openai`, `openrouter`, `ollama`, `local`, one from `[providers]`), or an OpenAI-compatible server at an address. |
 
-`job.event` sends the whole `Job` each time it changes; replace it by `id`.
+`job.event` sends the whole `Job` each time it changes; replace it by `id`. A download's
+first event is `running` with the note `finding the file that fits this machine` (the
+host lists the repo and reads the model's header), however soon the next one comes; its
+log lines and progress follow as the `note`. Progress goes out at most every 250 ms per
+job, a new state at once, and a job's last event always. A client that reads slowly gets
+the latest state of a job once, not a backlog.
 
 ```json
 {"method":"job.event","params":{"id":1,"spec":{"kind":"pull","spec":"granite-4.2-3b"},"title":"Download granite-4.2-3b","state":"running","done":536870912,"total":2034219520,"note":"granite-4.2-3b-Q4_K_M.gguf, 18.4 MB/s","started":1795773000,"updated":1795773031}}
@@ -776,8 +790,8 @@ Background work: downloads, key checks, model lists. A `JobSpec` names its kind 
 | `title` | string | e.g. `Download granite-4.2-3b`. |
 | `state` | `queued`, `running`, `done`, `failed`, `cancelled` | A cancelled or failed download resumes when its spec is started again. |
 | `done`, `total` | int | Progress in bytes for downloads; `total` is 0 until known. `done` never goes down within a job. |
-| `note` | string? | What it is doing now. |
-| `message` | string? | How it ended, for people. |
+| `note` | string? | What it is doing now. A download's progress names the file, with its speed once a second of it was measured (`granite-4.2-3b-Q4_K_M.gguf, 18.4 MB/s`). |
+| `message` | string? | How it ended, for people: the host's own words (`the key works`, `2 models`, why it failed), and for a download `Downloaded <file> (<size>) and added it as local/<id>` or `Cancelled. Starting it again resumes the download.` |
 | `result` | `JobResult`? | What a `done` job produced. |
 | `started`, `updated` | int | Unix seconds. |
 
@@ -788,6 +802,10 @@ A `JobResult` names its kind in `kind`, like the spec:
 | `pull` | `model`? (`local/<id>`, once in config.toml), `path`, `bytes`, `fetched` (bytes this run fetched; fewer after a resume), `source` (the file's Hugging Face page at its commit) |
 | `validate_key` | `provider`, `check` (`works`, `rejected` (HTTP 401 or 403), `unknown` (offline or another answer)), `models` (`[string]`, models the key can use when the check listed them) |
 | `list_models` | `provider`, `base_url`? (for an address: the URL that answered), `models` (`[{id, name?, detail?}]`), `default`? (an index into `models`) |
+
+A key check is `done` whenever the provider answered, `check` saying how (a refused key
+too), and `failed` when it could not ask: an unknown provider, no key given or saved, or a
+provider that takes none.
 
 ## 12. Models, settings, themes, keys
 
@@ -939,8 +957,11 @@ Who reads them:
   a request with the first unused reply recorded for its method, preferring one whose
   recorded params equal the request's, and emit the notifications recorded around it.
 - Package R1's golden test runs a scripted mock session through the real host and must
-  reproduce the fixtures, with ids and times normalised (`LOW_BLESS=1` rewrites them). If
-  the host cannot, the fixture and this document change together, through the lead.
+  reproduce the fixtures, with ids and times normalised (`LOW_BLESS=1` rewrites them).
+  Jobs run against a fake Hugging Face and fake providers: of each job the first and the
+  last event are compared, those between must be `running` with `done` never going down,
+  and sizes, speeds, pids and the machine (all but its budget) are normalised. If the host
+  cannot, the fixture and this document change together, through the lead.
 
 Writing fixtures: floats with a fraction (`0.0`), `f32` values with at most six significant
 digits, optional fields left out, `params` and `result` always present, no `null` outside
