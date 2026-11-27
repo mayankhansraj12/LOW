@@ -1,0 +1,167 @@
+//! Slash commands typed in the composer.
+
+use low_types::{Command, Op, PermissionMode, ReasoningLevel};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum UiCommand {
+    Op(Op),
+    Help,
+    Quit,
+    Theme(Option<String>),
+    ToggleThinking,
+    SwitchUi,
+    /// Feedback to show the user (e.g. unknown command).
+    Note(String),
+}
+
+/// `(command, arguments, description)` for help and completion.
+pub const COMMANDS: &[(&str, &str, &str)] = &[
+    ("/help", "", "keys and commands"),
+    (
+        "/mode",
+        "plan|ask|accept-edits|auto",
+        "permission mode (Shift+Tab cycles)",
+    ),
+    ("/plan", "", "read-only planning mode"),
+    (
+        "/effort",
+        "off|low|medium|high|xhigh|max|default",
+        "reasoning effort",
+    ),
+    (
+        "/context",
+        "",
+        "what is in the context window and what it costs",
+    ),
+    ("/compact", "", "summarise the conversation to free context"),
+    ("/clear", "", "start fresh (keeps the session)"),
+    ("/stats", "", "tokens, speeds and time for this session"),
+    (
+        "/pin",
+        "<text>",
+        "keep a note in mind for the rest of the session",
+    ),
+    (
+        "/theme",
+        "[name]",
+        "switch theme (low-dark, low-light, high-contrast, mono, …)",
+    ),
+    (
+        "/thinking",
+        "",
+        "show or hide the model's reasoning (Ctrl+T)",
+    ),
+    ("/gui", "", "switch to the graphical interface"),
+    ("/quit", "", "exit (Ctrl+D)"),
+];
+
+/// Commands whose name starts with `prefix` (for completion hints).
+pub fn completions(prefix: &str) -> Vec<&'static (&'static str, &'static str, &'static str)> {
+    COMMANDS
+        .iter()
+        .filter(|(c, _, _)| c.starts_with(prefix))
+        .collect()
+}
+
+/// Parse a composer line. `None` when it is not a slash command.
+pub fn parse(input: &str) -> Option<UiCommand> {
+    let line = input.trim();
+    if !line.starts_with('/') || line.starts_with("//") {
+        return None;
+    }
+    let (cmd, arg) = match line.split_once(char::is_whitespace) {
+        Some((c, a)) => (c, a.trim()),
+        None => (line, ""),
+    };
+    let op = |o: Op| Some(UiCommand::Op(o));
+    match cmd {
+        "/help" | "/?" => Some(UiCommand::Help),
+        "/quit" | "/exit" | "/q" => Some(UiCommand::Quit),
+        "/plan" => op(Op::SetMode {
+            mode: PermissionMode::Plan,
+        }),
+        "/ask" => op(Op::SetMode {
+            mode: PermissionMode::Ask,
+        }),
+        "/edits" => op(Op::SetMode {
+            mode: PermissionMode::AcceptEdits,
+        }),
+        "/auto" => op(Op::SetMode {
+            mode: PermissionMode::Auto,
+        }),
+        "/mode" => match arg.parse::<PermissionMode>() {
+            Ok(mode) => op(Op::SetMode { mode }),
+            Err(_) => Some(UiCommand::Note(
+                "usage: /mode plan|ask|accept-edits|auto".into(),
+            )),
+        },
+        "/effort" | "/reasoning" => {
+            if arg.is_empty() || arg == "default" {
+                op(Op::SetReasoning { level: None })
+            } else {
+                match arg.parse::<ReasoningLevel>() {
+                    Ok(l) => op(Op::SetReasoning { level: Some(l) }),
+                    Err(e) => Some(UiCommand::Note(e)),
+                }
+            }
+        }
+        "/context" | "/ctx" => op(Op::Command {
+            command: Command::ContextReport,
+        }),
+        "/compact" => op(Op::Command {
+            command: Command::Compact,
+        }),
+        "/clear" | "/new" => op(Op::Command {
+            command: Command::Clear,
+        }),
+        "/stats" => op(Op::Command {
+            command: Command::Stats,
+        }),
+        "/pin" => {
+            if arg.is_empty() {
+                Some(UiCommand::Note("usage: /pin <text to keep in mind>".into()))
+            } else {
+                op(Op::Command {
+                    command: Command::Pin {
+                        text: arg.to_string(),
+                    },
+                })
+            }
+        }
+        "/theme" => Some(UiCommand::Theme((!arg.is_empty()).then(|| arg.to_string()))),
+        "/thinking" => Some(UiCommand::ToggleThinking),
+        "/gui" | "/tui" => Some(UiCommand::SwitchUi),
+        other => Some(UiCommand::Note(format!(
+            "unknown command {other} (type /help)"
+        ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_commands() {
+        assert_eq!(parse("hello"), None);
+        assert_eq!(parse("//not a command"), None);
+        assert_eq!(
+            parse("/plan"),
+            Some(UiCommand::Op(Op::SetMode {
+                mode: PermissionMode::Plan
+            }))
+        );
+        assert_eq!(
+            parse("/effort xhigh"),
+            Some(UiCommand::Op(Op::SetReasoning {
+                level: Some(ReasoningLevel::XHigh)
+            }))
+        );
+        assert_eq!(
+            parse("/theme low-light"),
+            Some(UiCommand::Theme(Some("low-light".into())))
+        );
+        assert!(matches!(parse("/frob"), Some(UiCommand::Note(_))));
+        assert_eq!(completions("/co").len(), 2);
+    }
+}

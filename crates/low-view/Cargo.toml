@@ -1,5 +1,6 @@
 [package]
 name = "low-view"
+description = "Shared view-model for the LOW terminal and graphical interfaces: themes, markdown, transcript state."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,3 +8,8 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+low-types.workspace = true
+pulldown-cmark = { version = "0.13.6", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true

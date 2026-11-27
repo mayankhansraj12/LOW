@@ -1,0 +1,635 @@
+//! Transcript state built from engine events. Both frontends render this.
+
+use crate::markdown::{self, MdBlock};
+use low_types::{
+    BlockKind, ContentBlock, ContextMeter, EpochReason, Event, Level, Origin, Pending,
+    PermissionMode, ReadProgressInfo, ReasoningLevel, SessionInfo, SessionStats, Snapshot, Timings,
+    Todo, ToolSummary, TurnStats, result_text,
+};
+use std::collections::VecDeque;
+use std::time::Instant;
+
+const MAX_TOOL_OUTPUT: usize = 64 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellKind {
+    User,
+    Assistant,
+    Thinking,
+    Tool,
+    Notice(Level),
+    Report,
+    Divider,
+}
+
+#[derive(Clone, Debug)]
+pub struct Cell {
+    pub kind: CellKind,
+    pub text: String,
+    /// Tool title or report title.
+    pub title: String,
+    pub call: Option<String>,
+    pub summary: Option<ToolSummary>,
+    pub streaming: bool,
+    pub expanded: bool,
+    /// Parsed markdown (assistant cells).
+    pub md: Vec<MdBlock>,
+    /// Bumped on every change; renderers cache by it.
+    pub version: u64,
+}
+
+impl Cell {
+    fn new(kind: CellKind, text: impl Into<String>) -> Self {
+        Self {
+            kind,
+            text: text.into(),
+            title: String::new(),
+            call: None,
+            summary: None,
+            streaming: false,
+            expanded: false,
+            md: Vec::new(),
+            version: 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Phase {
+    Idle,
+    Reading,
+    Thinking,
+    Writing,
+    Tool(String),
+    Waiting,
+}
+
+pub struct AppState {
+    pub cells: Vec<Cell>,
+    next_version: u64,
+    pub busy: bool,
+    pub phase: Phase,
+    pub phase_since: Instant,
+    pub reading: Option<ReadProgressInfo>,
+    pub meter: ContextMeter,
+    pub mode: PermissionMode,
+    pub model: String,
+    pub reasoning: Option<ReasoningLevel>,
+    pub todos: Vec<Todo>,
+    pub pending: VecDeque<Pending>,
+    pub stats: SessionStats,
+    pub last_turn: Option<TurnStats>,
+    pub last_timings: Option<Timings>,
+    pub session: SessionInfo,
+    pub show_thinking: bool,
+    /// Bumped whenever anything visible changes.
+    pub generation: u64,
+}
+
+/// First text block of a user message (reminders are separate blocks and not shown).
+fn user_text(m: &low_types::Message) -> String {
+    m.content
+        .iter()
+        .find_map(|b| match b {
+            ContentBlock::Text { text } => Some(text.clone()),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+fn short_args(name: &str, input: &serde_json::Value) -> String {
+    let key = match name {
+        "read" | "write" | "edit" => "path",
+        "bash" => "command",
+        "grep" | "glob" => "pattern",
+        "fetch" => "url",
+        _ => "",
+    };
+    let v = input.get(key).and_then(|v| v.as_str()).unwrap_or("");
+    let first: String = v.lines().next().unwrap_or("").chars().take(80).collect();
+    if first.is_empty() {
+        name.to_string()
+    } else {
+        format!("{name} {first}")
+    }
+}
+
+impl AppState {
+    pub fn new(snap: &Snapshot, show_thinking: bool) -> Self {
+        let mut s = Self {
+            cells: Vec::new(),
+            next_version: 1,
+            busy: snap.busy,
+            phase: if snap.busy {
+                Phase::Reading
+            } else {
+                Phase::Idle
+            },
+            phase_since: Instant::now(),
+            reading: None,
+            meter: snap.meter.clone(),
+            mode: snap.mode,
+            model: snap.model.to_string(),
+            reasoning: snap.reasoning,
+            todos: snap.todos.clone(),
+            pending: snap.pending.iter().cloned().collect(),
+            stats: snap.stats.clone(),
+            last_turn: None,
+            last_timings: None,
+            session: snap.session.clone(),
+            show_thinking,
+            generation: 1,
+        };
+        for item in &snap.items {
+            s.replay_item(item);
+        }
+        if let Some(live) = &snap.live {
+            if !live.thinking.is_empty() {
+                let mut c = Cell::new(CellKind::Thinking, live.thinking.clone());
+                c.streaming = true;
+                s.push(c);
+            }
+            if !live.text.is_empty() {
+                let mut c = Cell::new(CellKind::Assistant, live.text.clone());
+                c.streaming = true;
+                s.push(c);
+            }
+        }
+        s
+    }
+
+    fn replay_item(&mut self, item: &low_types::TranscriptItem) {
+        match item.origin {
+            Origin::User | Origin::Mention => {
+                let t = user_text(&item.message);
+                if !t.trim().is_empty() {
+                    self.push(Cell::new(CellKind::User, t));
+                }
+            }
+            Origin::Summary => self.push(Cell::new(
+                CellKind::Divider,
+                "earlier conversation compacted",
+            )),
+            Origin::Assistant => {
+                for b in &item.message.content {
+                    match b {
+                        ContentBlock::Thinking { text, .. } if !text.trim().is_empty() => {
+                            self.push(Cell::new(CellKind::Thinking, text.clone()))
+                        }
+                        ContentBlock::Text { text } if !text.trim().is_empty() => {
+                            self.push(Cell::new(CellKind::Assistant, text.clone()))
+                        }
+                        ContentBlock::ToolUse {
+                            id, name, input, ..
+                        } => {
+                            let mut c = Cell::new(CellKind::Tool, "");
+                            c.title = short_args(name, input);
+                            c.call = Some(id.clone());
+                            self.push(c);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Origin::ToolResults => self.attach_results(&item.message),
+            Origin::Reminder | Origin::Pin => {}
+        }
+    }
+
+    fn attach_results(&mut self, m: &low_types::Message) {
+        for b in &m.content {
+            if let ContentBlock::ToolResult {
+                tool_use_id,
+                content,
+                is_error,
+            } = b
+            {
+                let text = result_text(content);
+                if let Some(i) = self
+                    .cells
+                    .iter()
+                    .rposition(|c| c.call.as_deref() == Some(tool_use_id))
+                {
+                    let cell = &mut self.cells[i];
+                    if cell.text.is_empty() {
+                        cell.text = text.chars().take(MAX_TOOL_OUTPUT).collect();
+                    }
+                    if cell.summary.is_none() {
+                        cell.summary = Some(ToolSummary {
+                            ok: !is_error,
+                            title: cell.title.clone(),
+                            ..Default::default()
+                        });
+                    }
+                    self.bump(i);
+                }
+            }
+        }
+    }
+
+    fn push(&mut self, mut c: Cell) {
+        if c.kind == CellKind::Assistant {
+            c.md = markdown::parse(&c.text);
+        }
+        c.version = self.next_version;
+        self.next_version += 1;
+        self.cells.push(c);
+        self.generation += 1;
+    }
+
+    fn bump(&mut self, i: usize) {
+        let c = &mut self.cells[i];
+        if c.kind == CellKind::Assistant {
+            c.md = markdown::parse(&c.text);
+        }
+        c.version = self.next_version;
+        self.next_version += 1;
+        self.generation += 1;
+    }
+
+    fn set_phase(&mut self, p: Phase) {
+        if self.phase != p {
+            self.phase = p;
+            self.phase_since = Instant::now();
+        }
+    }
+
+    fn streaming_index(&self, kind: CellKind) -> Option<usize> {
+        self.cells
+            .iter()
+            .rposition(|c| c.kind == kind && c.streaming)
+    }
+
+    pub fn apply(&mut self, ev: &Event) {
+        self.generation += 1;
+        match ev {
+            Event::TurnStarted { .. } => {
+                self.busy = true;
+                self.set_phase(Phase::Reading);
+            }
+            Event::ReadProgress(p) => {
+                self.reading = Some(p.clone());
+                self.set_phase(Phase::Reading);
+            }
+            Event::BlockStart { kind, .. } => {
+                self.reading = None;
+                match kind {
+                    BlockKind::Thinking => {
+                        let mut c = Cell::new(CellKind::Thinking, "");
+                        c.streaming = true;
+                        self.push(c);
+                        self.set_phase(Phase::Thinking);
+                    }
+                    BlockKind::Text => {
+                        let mut c = Cell::new(CellKind::Assistant, "");
+                        c.streaming = true;
+                        self.push(c);
+                        self.set_phase(Phase::Writing);
+                    }
+                    BlockKind::ToolUse { .. } => self.set_phase(Phase::Writing),
+                }
+            }
+            Event::TextDelta { text, .. } => {
+                let i = match self.streaming_index(CellKind::Assistant) {
+                    Some(i) => i,
+                    None => {
+                        let mut c = Cell::new(CellKind::Assistant, "");
+                        c.streaming = true;
+                        self.push(c);
+                        self.cells.len() - 1
+                    }
+                };
+                self.cells[i].text.push_str(text);
+                self.bump(i);
+            }
+            Event::ThinkingDelta { text, .. } => {
+                let i = match self.streaming_index(CellKind::Thinking) {
+                    Some(i) => i,
+                    None => {
+                        let mut c = Cell::new(CellKind::Thinking, "");
+                        c.streaming = true;
+                        self.push(c);
+                        self.cells.len() - 1
+                    }
+                };
+                self.cells[i].text.push_str(text);
+                self.bump(i);
+            }
+            Event::ToolInputDelta { .. } => {}
+            Event::ItemCommitted(item) => match item.origin {
+                Origin::User | Origin::Mention => {
+                    let t = user_text(&item.message);
+                    if !t.trim().is_empty() {
+                        self.push(Cell::new(CellKind::User, t));
+                    }
+                }
+                Origin::Assistant => {
+                    let mut saw_text = false;
+                    let mut saw_thinking = false;
+                    for i in 0..self.cells.len() {
+                        if self.cells[i].streaming
+                            && matches!(
+                                self.cells[i].kind,
+                                CellKind::Assistant | CellKind::Thinking
+                            )
+                        {
+                            saw_text |= self.cells[i].kind == CellKind::Assistant;
+                            saw_thinking |= self.cells[i].kind == CellKind::Thinking;
+                            self.cells[i].streaming = false;
+                            self.bump(i);
+                        }
+                    }
+                    let text = item.message.text();
+                    if let Some(i) = self
+                        .cells
+                        .iter()
+                        .rposition(|c| c.kind == CellKind::Assistant)
+                        && saw_text
+                        && self.cells[i].text != text
+                        && !text.is_empty()
+                    {
+                        // e.g. "(interrupted)" appended by the engine
+                        self.cells[i].text = text.clone();
+                        self.bump(i);
+                    }
+                    if !saw_thinking {
+                        let th = item.message.thinking();
+                        if !th.trim().is_empty() {
+                            self.push(Cell::new(CellKind::Thinking, th));
+                        }
+                    }
+                    if !saw_text && !text.trim().is_empty() {
+                        self.push(Cell::new(CellKind::Assistant, text));
+                    }
+                }
+                Origin::ToolResults => self.attach_results(&item.message),
+                Origin::Summary => self.push(Cell::new(
+                    CellKind::Divider,
+                    "earlier conversation compacted",
+                )),
+                _ => {}
+            },
+            Event::ApprovalRequested(r) => {
+                self.pending.push_back(Pending::Approval(r.clone()));
+                self.set_phase(Phase::Waiting);
+            }
+            Event::AskRequested(r) => {
+                self.pending.push_back(Pending::Ask(r.clone()));
+                self.set_phase(Phase::Waiting);
+            }
+            Event::ToolStarted { call, title, .. } => {
+                let mut c = Cell::new(CellKind::Tool, "");
+                c.title = title.clone();
+                c.call = Some(call.clone());
+                c.streaming = true;
+                self.push(c);
+                self.set_phase(Phase::Tool(title.clone()));
+            }
+            Event::ToolOutput { call, chunk } => {
+                if let Some(i) = self
+                    .cells
+                    .iter()
+                    .rposition(|c| c.call.as_deref() == Some(call.as_str()))
+                {
+                    if self.cells[i].text.len() < MAX_TOOL_OUTPUT {
+                        self.cells[i].text.push_str(chunk);
+                    }
+                    self.bump(i);
+                }
+            }
+            Event::ToolFinished { call, summary } => {
+                self.pending.retain(|p| match p {
+                    Pending::Approval(a) => a.call.id != *call,
+                    Pending::Ask(_) => true,
+                });
+                if let Some(i) = self
+                    .cells
+                    .iter()
+                    .rposition(|c| c.call.as_deref() == Some(call.as_str()))
+                {
+                    self.cells[i].summary = Some(summary.clone());
+                    self.cells[i].streaming = false;
+                    self.bump(i);
+                }
+                self.set_phase(Phase::Reading);
+            }
+            Event::Usage { timings, .. } => {
+                if timings.is_some() {
+                    self.last_timings = timings.clone();
+                }
+            }
+            Event::Context(m) => self.meter = m.clone(),
+            Event::Todos { todos } => self.todos = todos.clone(),
+            Event::ModeChanged { mode } => self.mode = *mode,
+            Event::ModelChanged { model } => self.model = model.to_string(),
+            Event::ReasoningChanged { level } => self.reasoning = *level,
+            Event::EpochStarted { epoch, reason } => {
+                let what = match reason {
+                    EpochReason::Compaction => format!("context compacted · epoch {epoch}"),
+                    EpochReason::Clear => "context cleared".to_string(),
+                    EpochReason::ReasoningChange => {
+                        "reasoning level changed · context restarted".to_string()
+                    }
+                    EpochReason::MemoryReload => "memory reloaded".to_string(),
+                    EpochReason::ModelChange => "model changed".to_string(),
+                    _ => format!("epoch {epoch}"),
+                };
+                self.push(Cell::new(CellKind::Divider, what));
+            }
+            Event::CheckpointCreated { .. } | Event::Server(_) | Event::Suspended => {}
+            Event::Notice { level, text } => {
+                self.push(Cell::new(CellKind::Notice(*level), text.clone()))
+            }
+            Event::Report { title, body } => {
+                let mut c = Cell::new(CellKind::Report, body.clone());
+                c.title = title.clone();
+                self.push(c);
+            }
+            Event::Rewound { to } => {
+                self.push(Cell::new(CellKind::Divider, format!("rewound to {to}")));
+            }
+            Event::TurnFinished { stats, .. } => {
+                self.busy = false;
+                self.reading = None;
+                for i in 0..self.cells.len() {
+                    if self.cells[i].streaming {
+                        self.cells[i].streaming = false;
+                        self.bump(i);
+                    }
+                }
+                self.stats.absorb(stats);
+                self.last_turn = Some(stats.clone());
+                self.set_phase(Phase::Idle);
+            }
+        }
+    }
+
+    /// Toggle the expanded view of the most recent tool cell.
+    pub fn toggle_last_tool(&mut self) {
+        if let Some(i) = self.cells.iter().rposition(|c| c.kind == CellKind::Tool) {
+            self.cells[i].expanded = !self.cells[i].expanded;
+            self.bump(i);
+        }
+    }
+
+    pub fn toggle_thinking(&mut self) {
+        self.show_thinking = !self.show_thinking;
+        for i in 0..self.cells.len() {
+            if self.cells[i].kind == CellKind::Thinking {
+                self.bump(i);
+            }
+        }
+    }
+
+    /// Seconds left reading the prompt, if known.
+    pub fn read_eta(&self) -> Option<f32> {
+        let r = self.reading.as_ref()?;
+        if r.tok_per_s <= 0.0 || r.total <= r.processed {
+            return None;
+        }
+        Some((r.total - r.processed) as f32 / r.tok_per_s)
+    }
+
+    pub fn note(&mut self, level: Level, text: impl Into<String>) {
+        self.push(Cell::new(CellKind::Notice(level), text));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use low_types::{ItemId, Message, ModelRef, Role, StopReason, TokenCount, TranscriptItem};
+
+    fn snap() -> Snapshot {
+        Snapshot {
+            session: SessionInfo {
+                id: low_types::SessionId("s".into()),
+                cwd: "/p".into(),
+                title: None,
+                created: "now".into(),
+            },
+            items: Vec::new(),
+            live: None,
+            pending: Vec::new(),
+            meter: ContextMeter::default(),
+            todos: Vec::new(),
+            mode: PermissionMode::Ask,
+            model: ModelRef::new("local", "m"),
+            reasoning: None,
+            stats: SessionStats::default(),
+            server: None,
+            busy: false,
+        }
+    }
+
+    fn item(origin: Origin, m: Message) -> TranscriptItem {
+        TranscriptItem {
+            id: ItemId(1),
+            epoch: 0,
+            turn: 1,
+            origin,
+            message: m,
+            tokens: TokenCount::default(),
+        }
+    }
+
+    #[test]
+    fn streaming_turn_builds_cells() {
+        let mut s = AppState::new(&snap(), false);
+        s.apply(&Event::ItemCommitted(item(
+            Origin::User,
+            Message::user_text("hi"),
+        )));
+        s.apply(&Event::TurnStarted { turn: 1 });
+        s.apply(&Event::BlockStart {
+            index: 0,
+            kind: BlockKind::Thinking,
+        });
+        s.apply(&Event::ThinkingDelta {
+            index: 0,
+            text: "hmm".into(),
+        });
+        s.apply(&Event::BlockStart {
+            index: 1,
+            kind: BlockKind::Text,
+        });
+        s.apply(&Event::TextDelta {
+            index: 1,
+            text: "**Hello**".into(),
+        });
+        s.apply(&Event::ItemCommitted(item(
+            Origin::Assistant,
+            Message::new(
+                Role::Assistant,
+                vec![ContentBlock::Text {
+                    text: "**Hello**".into(),
+                }],
+            ),
+        )));
+        s.apply(&Event::ToolStarted {
+            call: "c1".into(),
+            name: "read".into(),
+            title: "read a.rs".into(),
+        });
+        s.apply(&Event::ToolFinished {
+            call: "c1".into(),
+            summary: ToolSummary {
+                ok: true,
+                title: "read a.rs".into(),
+                ..Default::default()
+            },
+        });
+        s.apply(&Event::TurnFinished {
+            reason: StopReason::EndTurn,
+            stats: TurnStats::default(),
+        });
+        let kinds: Vec<CellKind> = s.cells.iter().map(|c| c.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                CellKind::User,
+                CellKind::Thinking,
+                CellKind::Assistant,
+                CellKind::Tool
+            ]
+        );
+        assert!(s.cells.iter().all(|c| !c.streaming));
+        assert!(s.cells[2].md[0].spans[0].style.bold);
+        assert!(!s.busy);
+        assert_eq!(s.phase, Phase::Idle);
+    }
+
+    #[test]
+    fn snapshot_replay_reconstructs_tools() {
+        let mut sn = snap();
+        sn.items
+            .push(item(Origin::User, Message::user_text("list")));
+        sn.items.push(item(
+            Origin::Assistant,
+            Message::new(
+                Role::Assistant,
+                vec![ContentBlock::ToolUse {
+                    id: "c1".into(),
+                    name: "glob".into(),
+                    input: serde_json::json!({"pattern": "*.rs"}),
+                    raw: None,
+                }],
+            ),
+        ));
+        sn.items.push(item(
+            Origin::ToolResults,
+            Message::new(
+                Role::User,
+                vec![ContentBlock::ToolResult {
+                    tool_use_id: "c1".into(),
+                    content: vec![low_types::ResultPart::text("a.rs")],
+                    is_error: false,
+                }],
+            ),
+        ));
+        let s = AppState::new(&sn, false);
+        assert_eq!(s.cells[1].title, "glob *.rs");
+        assert_eq!(s.cells[1].text, "a.rs");
+        assert!(s.cells[1].summary.as_ref().unwrap().ok);
+    }
+}
