@@ -1,6 +1,9 @@
 //! Short messages in the bottom-right corner. Errors stay until dismissed.
+//!
+//! This is the A1 shell's toasts, drawn until the shell package (E2) rebuilds them with
+//! `widgets::Toast` (ui-spec.md 5.15).
 
-use super::color;
+use super::theme::color;
 use egui::RichText;
 use low_types::Level;
 use low_view::Theme;

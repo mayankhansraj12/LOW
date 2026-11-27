@@ -1,187 +1,86 @@
-//! The shell's drawing: plain egui, testable without a window.
+//! The app's drawing: plain egui, testable without a window (ui-spec.md 11.3).
 //!
-//! Every function here reads the [`AppModel`] and returns [`UiAction`]s; none changes the
-//! model. The session on screen is drawn by its own [`SessionUi`].
+//! The foundation every screen draws with: [`theme`] (the [`theme::Look`] applied to egui),
+//! [`fonts`], [`icons`], [`a11y`] (names and announcements) and [`widgets`] (the
+//! components of ui-spec.md 5). Each screen has its module; a screen draws from the model,
+//! never changes it, and reports what the user did as actions:
+//!
+//! ```ignore
+//! fn sidebar(ui: &mut egui::Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<UiAction>)
+//! ```
+//!
+//! Until their packages replace them, the A1 shell's views draw the window: [`frame`],
+//! [`sidebar`], [`header`], [`toasts`] and [`pages::onboarding`].
 
 pub mod a11y;
+pub mod banners;
+pub mod failure;
 pub mod fonts;
+pub mod frame;
 pub mod header;
 pub mod icons;
-pub mod onboarding;
+pub mod inspector;
+pub mod pages;
+pub mod palette;
+pub mod panes;
+pub mod session;
 pub mod sidebar;
+pub mod sidebar_foot;
+pub mod switcher;
 pub mod theme;
 pub mod toasts;
 pub mod widgets;
 
-use crate::session_ui::SessionUi;
-use egui::{Color32, RichText};
-use low_types::SessionStatus;
-use low_view::app::{AppModel, Route, Starting, UiAction};
-use low_view::{Rgb, Theme};
-use widgets::Spinner;
+pub use frame::{frame, shortcuts};
 
-pub(crate) fn color(rgb: Rgb) -> Color32 {
-    Color32::from_rgb(rgb.0, rgb.1, rgb.2)
+use std::any::{Any, TypeId};
+use std::collections::HashMap;
+
+/// What the screens keep between frames that is not the model's: laid-out text, measured
+/// heights, scroll anchors. Each screen keeps its own type here, created on first use, so
+/// no screen needs a field in another's struct.
+#[derive(Default)]
+pub struct UiCache {
+    slots: HashMap<TypeId, Box<dyn Any + Send>>,
 }
 
-/// Words for a status, as the sidebar shows them under a session's title.
-pub fn status_line(s: SessionStatus) -> Option<&'static str> {
-    match s {
-        SessionStatus::NeedsApproval => Some("needs approval"),
-        SessionStatus::Asked => Some("has a question"),
-        SessionStatus::Failed => Some("failed"),
-        _ => None,
+impl UiCache {
+    /// A screen's own part of the cache.
+    pub fn get<T: Default + Send + 'static>(&mut self) -> &mut T {
+        self.slots
+            .entry(TypeId::of::<T>())
+            .or_insert_with(|| Box::new(T::default()))
+            .downcast_mut::<T>()
+            .expect("the slot of a type holds that type")
+    }
+
+    /// Drop everything, e.g. when the look changes.
+    pub fn clear(&mut self) {
+        self.slots.clear();
     }
 }
 
-/// What a status dot means, for screen readers and tooltips.
-pub fn status_name(s: SessionStatus) -> &'static str {
-    match s {
-        SessionStatus::Idle => "idle",
-        SessionStatus::Starting => "starting",
-        SessionStatus::Running => "running",
-        SessionStatus::NeedsApproval => "needs approval",
-        SessionStatus::Asked => "has a question",
-        SessionStatus::Failed => "failed",
-        SessionStatus::Finished => "finished, not seen yet",
+/// End a frame: put the look's visuals back if a view replaced them, and keep the hidden
+/// node that carries announcements in the accessibility tree.
+pub fn end_frame(ctx: &egui::Context) {
+    theme::ensure(ctx);
+    a11y::live_region(ctx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::UiCache;
+
+    #[derive(Default)]
+    struct Heights(Vec<f32>);
+
+    #[test]
+    fn each_screen_keeps_its_own_cache() {
+        let mut cache = UiCache::default();
+        cache.get::<Heights>().0.push(28.0);
+        assert_eq!(cache.get::<Heights>().0, vec![28.0]);
+        assert_eq!(*cache.get::<u32>(), 0);
+        cache.clear();
+        assert!(cache.get::<Heights>().0.is_empty());
     }
-}
-
-/// Application shortcuts, taken before any widget sees the keys (a focused composer
-/// would otherwise insert the Tab of Ctrl+Tab).
-pub fn shortcuts(ctx: &egui::Context) -> Vec<UiAction> {
-    use egui::{Key, Modifiers};
-    let mut out = Vec::new();
-    ctx.input_mut(|i| {
-        // Most specific first: Ctrl+Shift+Tab also matches Ctrl+Tab.
-        if i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab) {
-            out.push(UiAction::PrevSession);
-        }
-        if i.consume_key(Modifiers::CTRL, Key::Tab) {
-            out.push(UiAction::NextSession);
-        }
-        if i.consume_key(Modifiers::COMMAND, Key::N) {
-            out.push(UiAction::NewSession(None));
-        }
-        if i.consume_key(Modifiers::COMMAND, Key::B) {
-            out.push(UiAction::ToggleSidebar);
-        }
-    });
-    out
-}
-
-/// One frame of the shell. `session` is the view of the session on screen, if it is open.
-pub fn frame(
-    ui: &mut egui::Ui,
-    model: &AppModel,
-    theme: &Theme,
-    session: Option<&mut SessionUi>,
-) -> Vec<UiAction> {
-    let mut out = Vec::new();
-    toasts::show(ui.ctx(), model, theme, &mut out);
-    match model.route {
-        Route::Onboarding(step) => onboarding::show(ui, model, step, theme, &mut out),
-        Route::Workspace => {
-            out.extend(shortcuts(ui.ctx()));
-            if model.layout.sidebar.visible {
-                sidebar::show(ui, model, theme, &mut out);
-            }
-            header::show(ui, model, theme, &mut out);
-            if !model.has_model {
-                no_model_banner(ui, theme, &mut out);
-            }
-            center(ui, model, theme, session, &mut out);
-        }
-    }
-    out
-}
-
-fn no_model_banner(root: &mut egui::Ui, theme: &Theme, out: &mut Vec<UiAction>) {
-    egui::Panel::top("no-model").show(root, |ui| {
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("No model is set up yet, so sessions cannot answer.")
-                    .color(color(theme.colors.warning)),
-            );
-            if ui.button("Set up a model").clicked() {
-                out.push(UiAction::SetUpModel);
-            }
-        });
-    });
-}
-
-fn waiting(ui: &mut egui::Ui, text: String, theme: &Theme) {
-    ui.add_space(40.0);
-    ui.horizontal(|ui| {
-        ui.add(Spinner::row());
-        ui.label(RichText::new(text).color(color(theme.colors.text_muted)));
-    });
-}
-
-fn center(
-    root: &mut egui::Ui,
-    model: &AppModel,
-    theme: &Theme,
-    session: Option<&mut SessionUi>,
-    out: &mut Vec<UiAction>,
-) {
-    if let Some(starting) = &model.starting {
-        let what = match starting {
-            Starting::Folder(path) => format!(
-                "Adding {} and starting a session…",
-                path.file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| path.display().to_string())
-            ),
-            Starting::Project(p) => format!(
-                "Starting a new session in {}…",
-                model
-                    .project(p)
-                    .map(|p| p.name.as_str())
-                    .unwrap_or("the project")
-            ),
-        };
-        egui::CentralPanel::default().show(root, |ui| waiting(ui, what, theme));
-        return;
-    }
-    match (model.active_row(), session) {
-        (Some(row), Some(view)) => {
-            // Each session gets its own ids, so scroll positions and panel sizes stay
-            // with it.
-            root.push_id(("session", row.id.0.as_str()), |ui| view.show(ui));
-        }
-        (Some(row), None) => {
-            let what = format!("Opening {}…", model.title(&row.id));
-            egui::CentralPanel::default().show(root, |ui| waiting(ui, what, theme));
-        }
-        (None, _) => {
-            egui::CentralPanel::default().show(root, |ui| empty(ui, model, theme, out));
-        }
-    }
-}
-
-fn empty(ui: &mut egui::Ui, model: &AppModel, theme: &Theme, out: &mut Vec<UiAction>) {
-    ui.add_space(48.0);
-    ui.vertical_centered(|ui| {
-        ui.label(
-            RichText::new("No session open")
-                .size(20.0)
-                .color(color(theme.colors.accent)),
-        );
-        ui.add_space(6.0);
-        let hint = if model.projects.is_empty() {
-            "Open a folder to start: LOW works on the files in it, asking before it changes anything."
-        } else {
-            "Pick a session in the sidebar, or start a new one."
-        };
-        ui.label(RichText::new(hint).color(color(theme.colors.text_muted)));
-        ui.add_space(12.0);
-        if !model.projects.is_empty() && ui.button("New session").clicked() {
-            out.push(UiAction::NewSession(None));
-        }
-        ui.add_space(4.0);
-        if ui.button("Open a folder…").clicked() {
-            out.push(UiAction::OpenFolder);
-        }
-    });
 }

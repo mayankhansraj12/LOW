@@ -1,6 +1,9 @@
 //! The bar across the top: the sidebar toggle and "project › session".
+//!
+//! This is the A1 shell's header, drawn until the shell package (E2) rebuilds it
+//! (ui-spec.md 6.1.2).
 
-use super::color;
+use super::theme::color;
 use egui::RichText;
 use low_view::Theme;
 use low_view::app::{AppModel, UiAction};

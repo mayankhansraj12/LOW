@@ -1,0 +1,153 @@
+//! The window's frame: routes, panes and the order of overlays (ui-spec.md 4).
+//!
+//! This is still the A1 shell's frame, which the shell package (E2) replaces with
+//! `frame(ui, &AppModel, &mut UiCache) -> Vec<UiAction>`. It reads the [`AppModel`] and
+//! returns [`UiAction`]s; it never changes the model. The session on screen is drawn by its
+//! own [`SessionUi`].
+
+use super::theme::color;
+use super::widgets::Spinner;
+use super::{header, pages, sidebar, toasts};
+use crate::session_ui::SessionUi;
+use egui::RichText;
+use low_view::Theme;
+use low_view::app::{AppModel, Route, Starting, UiAction};
+
+/// Application shortcuts, taken before any widget sees the keys (a focused composer
+/// would otherwise insert the Tab of Ctrl+Tab).
+pub fn shortcuts(ctx: &egui::Context) -> Vec<UiAction> {
+    use egui::{Key, Modifiers};
+    let mut out = Vec::new();
+    ctx.input_mut(|i| {
+        // Most specific first: Ctrl+Shift+Tab also matches Ctrl+Tab.
+        if i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab) {
+            out.push(UiAction::PrevSession);
+        }
+        if i.consume_key(Modifiers::CTRL, Key::Tab) {
+            out.push(UiAction::NextSession);
+        }
+        if i.consume_key(Modifiers::COMMAND, Key::N) {
+            out.push(UiAction::NewSession(None));
+        }
+        if i.consume_key(Modifiers::COMMAND, Key::B) {
+            out.push(UiAction::ToggleSidebar);
+        }
+    });
+    out
+}
+
+/// One frame of the shell. `session` is the view of the session on screen, if it is open.
+pub fn frame(
+    ui: &mut egui::Ui,
+    model: &AppModel,
+    theme: &Theme,
+    session: Option<&mut SessionUi>,
+) -> Vec<UiAction> {
+    let mut out = Vec::new();
+    toasts::show(ui.ctx(), model, theme, &mut out);
+    match model.route {
+        Route::Onboarding(step) => pages::onboarding::show(ui, model, step, theme, &mut out),
+        Route::Workspace => {
+            out.extend(shortcuts(ui.ctx()));
+            if model.layout.sidebar.visible {
+                sidebar::show(ui, model, theme, &mut out);
+            }
+            header::show(ui, model, theme, &mut out);
+            if !model.has_model {
+                no_model_banner(ui, theme, &mut out);
+            }
+            center(ui, model, theme, session, &mut out);
+        }
+    }
+    out
+}
+
+fn no_model_banner(root: &mut egui::Ui, theme: &Theme, out: &mut Vec<UiAction>) {
+    egui::Panel::top("no-model").show(root, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("No model is set up yet, so sessions cannot answer.")
+                    .color(color(theme.colors.warning)),
+            );
+            if ui.button("Set up a model").clicked() {
+                out.push(UiAction::SetUpModel);
+            }
+        });
+    });
+}
+
+fn waiting(ui: &mut egui::Ui, text: String, theme: &Theme) {
+    ui.add_space(40.0);
+    ui.horizontal(|ui| {
+        ui.add(Spinner::row());
+        ui.label(RichText::new(text).color(color(theme.colors.text_muted)));
+    });
+}
+
+fn center(
+    root: &mut egui::Ui,
+    model: &AppModel,
+    theme: &Theme,
+    session: Option<&mut SessionUi>,
+    out: &mut Vec<UiAction>,
+) {
+    if let Some(starting) = &model.starting {
+        let what = match starting {
+            Starting::Folder(path) => format!(
+                "Adding {} and starting a session…",
+                path.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.display().to_string())
+            ),
+            Starting::Project(p) => format!(
+                "Starting a new session in {}…",
+                model
+                    .project(p)
+                    .map(|p| p.name.as_str())
+                    .unwrap_or("the project")
+            ),
+        };
+        egui::CentralPanel::default().show(root, |ui| waiting(ui, what, theme));
+        return;
+    }
+    match (model.active_row(), session) {
+        (Some(row), Some(view)) => {
+            // Each session gets its own ids, so scroll positions and panel sizes stay
+            // with it.
+            root.push_id(("session", row.id.0.as_str()), |ui| view.show(ui));
+        }
+        (Some(row), None) => {
+            let what = format!("Opening {}…", model.title(&row.id));
+            egui::CentralPanel::default().show(root, |ui| waiting(ui, what, theme));
+        }
+        (None, _) => {
+            egui::CentralPanel::default().show(root, |ui| empty(ui, model, theme, out));
+        }
+    }
+}
+
+fn empty(ui: &mut egui::Ui, model: &AppModel, theme: &Theme, out: &mut Vec<UiAction>) {
+    ui.add_space(48.0);
+    ui.vertical_centered(|ui| {
+        ui.label(
+            RichText::new("No session open")
+                .size(20.0)
+                .color(color(theme.colors.accent)),
+        );
+        ui.add_space(6.0);
+        let hint = if model.projects.is_empty() {
+            "Open a folder to start: LOW works on the files in it, asking before it changes anything."
+        } else {
+            "Pick a session in the sidebar, or start a new one."
+        };
+        ui.label(RichText::new(hint).color(color(theme.colors.text_muted)));
+        ui.add_space(12.0);
+        if !model.projects.is_empty() && ui.button("New session").clicked() {
+            out.push(UiAction::NewSession(None));
+        }
+        ui.add_space(4.0);
+        if ui.button("Open a folder…").clicked() {
+            out.push(UiAction::OpenFolder);
+        }
+    });
+}

@@ -1,11 +1,37 @@
 //! The sidebar: projects and their sessions with status dots, search, new session and
 //! open folder.
+//!
+//! This is the A1 shell's sidebar, drawn until the shell package (E2) rebuilds it with
+//! `widgets::{SessionRow, ProjectRow}` (ui-spec.md 6.1.1).
 
-use super::{color, status_line, status_name};
+use super::theme::color;
 use egui::{RichText, Sense, Stroke};
 use low_types::{ProjectId, SessionStatus};
 use low_view::Theme;
 use low_view::app::{AppModel, ProjectEntry, SessionEntry, UiAction};
+
+/// Words for a status, as the sidebar shows them under a session's title.
+pub fn status_line(s: SessionStatus) -> Option<&'static str> {
+    match s {
+        SessionStatus::NeedsApproval => Some("needs approval"),
+        SessionStatus::Asked => Some("has a question"),
+        SessionStatus::Failed => Some("failed"),
+        _ => None,
+    }
+}
+
+/// What a status dot means, for screen readers and tooltips.
+pub fn status_name(s: SessionStatus) -> &'static str {
+    match s {
+        SessionStatus::Idle => "idle",
+        SessionStatus::Starting => "starting",
+        SessionStatus::Running => "running",
+        SessionStatus::NeedsApproval => "needs approval",
+        SessionStatus::Asked => "has a question",
+        SessionStatus::Failed => "failed",
+        SessionStatus::Finished => "finished, not seen yet",
+    }
+}
 
 pub fn show(root: &mut egui::Ui, model: &AppModel, theme: &Theme, out: &mut Vec<UiAction>) {
     let panel = egui::Panel::left("sidebar")

@@ -1,7 +1,14 @@
-//! First run: welcome, where models run, the first project folder.
+//! First run: welcome, where models run, the first project folder (ui-spec.md 6.3).
+//!
+//! This is the A1 shell's onboarding, drawn until the onboarding package (E6) rebuilds it
+//! in this folder from the components of `ui::widgets`.
 
-use super::color;
-use super::widgets::Spinner;
+pub mod model;
+pub mod project;
+pub mod welcome;
+
+use crate::ui::theme::color;
+use crate::ui::widgets::Spinner;
 use egui::RichText;
 use low_view::Theme;
 use low_view::app::{
