@@ -33,6 +33,7 @@
 <symbol id="i-shield" viewBox="0 0 16 16"><path d="M8 2 L13 4 L13 8 C13 11 10.9 13.2 8 14.25 C5.1 13.2 3 11 3 8 L3 4 Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="i-stop" viewBox="0 0 16 16"><path d="M5.75 4.25 L10.25 4.25 C11.08 4.25 11.75 4.92 11.75 5.75 L11.75 10.25 C11.75 11.08 11.08 11.75 10.25 11.75 L5.75 11.75 C4.92 11.75 4.25 11.08 4.25 10.25 L4.25 5.75 C4.25 4.92 4.92 4.25 5.75 4.25 Z" fill="currentColor"/></symbol>
 <symbol id="i-copy" viewBox="0 0 16 16"><path d="M7 5.5 L12 5.5 C12.83 5.5 13.5 6.17 13.5 7 L13.5 12 C13.5 12.83 12.83 13.5 12 13.5 L7 13.5 C6.17 13.5 5.5 12.83 5.5 12 L5.5 7 C5.5 6.17 6.17 5.5 7 5.5 Z M10.5 5.5 L10.5 4 C10.5 3.17 9.83 2.5 9 2.5 L4 2.5 C3.17 2.5 2.5 3.17 2.5 4 L2.5 9 C2.5 9.83 3.17 10.5 4 10.5 L5.5 10.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-external" viewBox="0 0 16 16"><path d="M6.5 9.5 L12.5 3.5 M8 3.5 L12.5 3.5 L12.5 8 M10.5 10 L10.5 12.5 L3.5 12.5 L3.5 5.5 L6 5.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="i-undo" viewBox="0 0 16 16"><path d="M6 3.5 L2.75 6.75 L6 10 M2.75 6.75 L9.5 6.75 C11.7 6.75 13.5 8.2 13.5 10 C13.5 11.8 11.7 13 9.5 13 L8 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="i-context" viewBox="0 0 16 16"><path d="M3.5 2.75 L12.5 2.75 C13.05 2.75 13.5 3.2 13.5 3.75 L13.5 4.5 C13.5 5.05 13.05 5.5 12.5 5.5 L3.5 5.5 C2.95 5.5 2.5 5.05 2.5 4.5 L2.5 3.75 C2.5 3.2 2.95 2.75 3.5 2.75 Z M3.5 6.6 L9 6.6 C9.55 6.6 10 7.05 10 7.6 L10 8.35 C10 8.9 9.55 9.35 9 9.35 L3.5 9.35 C2.95 9.35 2.5 8.9 2.5 8.35 L2.5 7.6 C2.5 7.05 2.95 6.6 3.5 6.6 Z M3.5 10.5 L6 10.5 C6.55 10.5 7 10.95 7 11.5 L7 12.25 C7 12.8 6.55 13.25 6 13.25 L3.5 13.25 C2.95 13.25 2.5 12.8 2.5 12.25 L2.5 11.5 C2.5 10.95 2.95 10.5 3.5 10.5 Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="i-contrast" viewBox="0 0 16 16"><path d="M13.75 8 C13.75 11.18 11.18 13.75 8 13.75 C4.82 13.75 2.25 11.18 2.25 8 C2.25 4.82 4.82 2.25 8 2.25 C11.18 2.25 13.75 4.82 13.75 8 Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 2.25 C4.82 2.25 2.25 4.82 2.25 8 C2.25 11.18 4.82 13.75 8 13.75 Z" fill="currentColor"/></symbol>
@@ -90,7 +91,7 @@
   <div class="crumb"><span class="muted">api-server</span><svg class="i"><use href="#i-chevron_right"/></svg><span class="title ellipsis">Fix flaky parser test</span></div>
   <div class="right">
     <div class="seg" role="radiogroup" aria-label="View"><span class="on"><svg class="i sm"><use href="#i-chat"/></svg>Rich</span><span class=""><svg class="i sm"><use href="#i-terminal"/></svg>Terminal</span></div>
-    <span class="delta num"><span class="add">+18</span><span class="del">&minus;4</span></span>
+    <span class="delta num"><span class="add">+42</span><span class="del">&minus;4</span></span>
     <span class="ibtn on" title="Toggle inspector"><svg class="i"><use href="#i-inspector"/></svg></span>
     <span class="ibtn" title="More"><svg class="i"><use href="#i-more"/></svg></span>
   </div>
@@ -107,7 +108,7 @@
     <div class="md"><p>The lexer&rsquo;s <code>peek()</code> calls <code>next()</code> to fill its buffer, and <code>next()</code> skips a comment that ends a chunk a second time. I&rsquo;ll make <code>peek()</code> scan one token without advancing, then run the parser tests.</p></div>
     <div class="tool">
       <span class="gl"><svg class="g c-success"><use href="#g-check"/></svg></span><span class="verb">edit</span>
-      <span class="arg">src/lexer.rs</span><span class="meta num"><span class="add">+18</span> <span class="del">&minus;4</span> &middot; 0.2 s</span><svg class="i chev"><use href="#i-chevron_right"/></svg>
+      <span class="arg">src/lexer.rs</span><span class="meta num"><span class="add">+18</span> <span class="del">&minus;4</span></span><svg class="i chev"><use href="#i-chevron_right"/></svg>
     </div>
     <div class="toolcard">
       <div class="tool">
@@ -151,7 +152,7 @@ test result: FAILED. 13 passed; 1 failed; finished in 0.41s</pre>
     <div class="plan-strip"><svg class="g c-accent"><use href="#g-todo_progress"/></svg><b class="ellipsis">Update the parser test&rsquo;s expectation</b>
       <span class="right"><span class="num">Plan &middot; 3 of 5</span><svg class="i sm"><use href="#i-chevron_right"/></svg></span></div>
     <div class="composer">
-      <div class="input"><span class="ph">Reply, or type / for commands and @ for files</span></div>
+      <div class="input"><span class="ph">Add a message: it is sent when this turn ends</span></div>
       <div class="ctl">
         <span class="ibtn" title="Add"><svg class="i"><use href="#i-plus"/></svg></span>
         <span class="picker" title="Permission mode"><svg class="i sm c-muted"><use href="#i-shield"/></svg> Ask <svg class="i chev"><use href="#i-chevron_down"/></svg></span>
@@ -189,6 +190,7 @@ test result: FAILED. 13 passed; 1 failed; finished in 0.41s</pre>
       <span class="right">
         <span class="ibtn sm" title="Comment to the agent"><svg class="i sm"><use href="#i-chat"/></svg></span>
         <span class="ibtn sm" title="Copy path"><svg class="i sm"><use href="#i-copy"/></svg></span>
+        <span class="ibtn sm" title="Open the file"><svg class="i sm"><use href="#i-external"/></svg></span>
         <span class="ibtn sm" title="Revert this file"><svg class="i sm"><use href="#i-undo"/></svg></span>
       </span></div>
     <div class="insp-diff"><div class="diff one">

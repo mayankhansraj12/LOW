@@ -110,7 +110,8 @@ defines.
 | `[syntax]`, `[status]` | Which base role colours each syntax class and each session status. |
 | `[font.*]`, `[type]`, `[text_scale]` | Families per platform, the type scale, the text-size steps. |
 | `[space]`, `[radius]`, `[stroke]`, `[size.comfortable]`, `[size.compact]`, `[size.fixed]`, `[layout]` | Lengths. |
-| `[elevation.*]`, `[motion]`, `[motion.easing]`, `[low_memory]` | Shadows, durations, rates, and what low-memory mode changes. |
+| `[elevation.*]`, `[motion]`, `[motion.easing]` | Shadows, durations and rates. |
+| `[limits]`, `[low_memory]` | How much of long content is shown (7.7), and what low-memory mode changes (10.3). |
 | `[icons.<name>]`, `[glyphs.<name>]` | Path data of the icon set (16 x 16) and of the status and to-do glyphs (12 x 12). |
 
 How each side reads it:
@@ -2964,6 +2965,8 @@ because they ask before acting.
 - Resizing the window keeps the end in view when following, else the top visible block.
 
 ### 7.7 Long content
+
+The numbers are in `[limits]` of the token file.
 
 | Content | Limit | Beyond it |
 |---|---|---|
