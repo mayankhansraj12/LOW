@@ -54,6 +54,37 @@ jobs:
       - run: cargo clippy -p low-app -- -D warnings
       - run: cargo clippy -p low --features gui -- -D warnings
 
+  swift:
+    name: macOS app (SwiftUI)
+    # The runner's default Xcode. scripts/swift.sh and xtask take it from DEVELOPER_DIR.
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - name: Xcode
+        run: |
+          echo "DEVELOPER_DIR=$(xcode-select -p)" >> "$GITHUB_ENV"
+          xcodebuild -version
+          swift --version
+      - name: Build
+        run: scripts/swift.sh build
+      - name: Test
+        run: scripts/swift.sh test
+      - name: Format
+        run: scripts/swift.sh format lint --strict -r Sources Tests Package.swift
+      - name: Build low
+        run: cargo build -p low
+      - name: Bundle
+        run: cargo xtask bundle-mac --sign -
+      - name: Self-test
+        run: |
+          plutil -lint dist/LOW.app/Contents/Info.plist
+          status=0
+          report="$(dist/LOW.app/Contents/MacOS/LOW --self-test --demo)" || status=$?
+          echo "$report"
+          printf '`LOW.app --self-test --demo`\n\n```json\n%s\n```\n' "$report" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
   msrv:
     name: MSRV (1.96)
     runs-on: ubuntu-latest
