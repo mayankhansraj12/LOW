@@ -330,6 +330,17 @@ struct InspectorViewTests {
         model.inspector.askRevertAll()
         try png(RevertAllDialog(model: model.inspector), 440, 220)?
             .write(to: folder.appendingPathComponent("revert-all.png"))
+        model.inspector.cancelRevert()
+        model.inspector.askRevert("tests/lexer_peek.rs")
+        try png(RevertPopover(model: model.inspector).padding(12), 320, 120)?
+            .write(to: folder.appendingPathComponent("revert-one.png"))
+        await model.inspector.confirmRevert()
+        model.inspector.setReviewed("src/lexer.rs", true)
+        try png(InspectorView(model: model.inspector), 640, 640)?
+            .write(to: folder.appendingPathComponent("inspector-changes-wide.png"))
+        try png(
+            InspectorView(model: model.inspector).look(Look(theme: "low-light")!), 360, 640)?
+            .write(to: folder.appendingPathComponent("inspector-changes-light.png"))
     }
 
     private func png(_ view: some View, _ width: CGFloat, _ height: CGFloat) -> Data? {
