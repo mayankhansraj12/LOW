@@ -1,0 +1,28 @@
+{"dir":"c2h","msg":{"id":1,"method":"settings.get","params":{}}}
+{"dir":"h2c","note":"The whole configuration as JSON with the defaults filled in; the keys are those of config.toml.","msg":{"id":1,"result":{"file":"/Users/demo/.config/low/config.toml","exists":true,"config":{"default_model":"local/granite-4.2-3b","ui":{"frontend":"tui","theme":"low-dark","show_thinking":false},"providers":{"openrouter":{"type":"openrouter","base_url":"https://openrouter.ai/api/v1","api_key_env":"OPENROUTER_API_KEY","headers":{},"models":[]}},"local":{"server_binary":null,"keep_alive":"session","models":[{"id":"granite-4.2-3b","path":"/Users/demo/.local/share/low/models/granite-4.2-3b-Q4_K_M.gguf","binary":null,"ctx":"auto","kv":null,"thinking":null,"sampling":{"thinking":null,"plain":null},"extra_args":[],"source":"https://huggingface.co/ibm-granite/granite-4.2-3b-GGUF/blob/5f0e2d1/granite-4.2-3b-Q4_K_M.gguf","read_tps":412.5,"gen_tps":46.7}],"port":null,"gpu_headroom_mib":1024},"context":{"cloud_max_tokens":200000,"max_read_secs_per_result":15.0,"cloud_result_cap":10000,"warn_pct":70,"compact_pct_local":90,"compact_pct_cloud":80,"auto_compact":true},"permissions":{"default_mode":"ask","allow":["read","bash(cargo test*)"],"ask":[],"deny":["bash(rm -rf*)"],"add_dirs":[]},"memory":{"files":["LOW.md","AGENTS.md"],"budget_local":2000,"budget_cloud":8000},"anthropic":{"fallbacks":"default"}}}}}
+{"dir":"c2h","note":"One key at a time, by dotted path; the file keeps its comments and layout.","msg":{"id":2,"method":"settings.set","params":{"key":"permissions.default_mode","value":"accept-edits"}}}
+{"dir":"h2c","msg":{"id":2,"result":{}}}
+{"dir":"c2h","msg":{"id":3,"method":"settings.set","params":{"key":"permissions.allow","value":["read","bash(cargo test*)","bash(cargo fmt*)"]}}}
+{"dir":"h2c","msg":{"id":3,"result":{}}}
+{"dir":"c2h","msg":{"id":4,"method":"settings.set","params":{"key":"context.warn_pct","value":75}}}
+{"dir":"h2c","msg":{"id":4,"result":{}}}
+{"dir":"c2h","msg":{"id":5,"method":"settings.set","params":{"key":"context.auto_compact","value":false}}}
+{"dir":"h2c","msg":{"id":5,"result":{}}}
+{"dir":"c2h","msg":{"id":6,"method":"themes.list","params":{}}}
+{"dir":"h2c","msg":{"id":6,"result":{"names":["low-dark","low-light","high-contrast","mono","sunset"]}}}
+{"dir":"c2h","msg":{"id":7,"method":"themes.get","params":{"name":"low-light"}}}
+{"dir":"h2c","msg":{"id":7,"result":{"name":"low-light","dark":false,"terminal_default":false,"colors":{"background":"#fafaf7","surface":"#f0f0ea","border":"#d4d4cc","text":"#24262b","text_muted":"#6b7280","accent":"#16806b","user":"#2563c9","assistant":"#24262b","thinking":"#7a808c","tool":"#8a5a00","success":"#1d8a4a","warning":"#a86a00","error":"#c2353f","selection":"#d9e8ff","code":"#3d4452","diff_add":"#1d8a4a","diff_del":"#c2353f","meter_ok":"#16806b","meter_warn":"#a86a00","meter_crit":"#c2353f"}}}}
+{"dir":"c2h","note":"Preferences shared with the terminal interface; fields left out stay as they are.","msg":{"id":8,"method":"prefs.set","params":{"theme":"low-light"}}}
+{"dir":"h2c","msg":{"id":8,"result":{}}}
+{"dir":"c2h","msg":{"id":9,"method":"prefs.set","params":{"show_thinking":true}}}
+{"dir":"h2c","msg":{"id":9,"result":{}}}
+{"dir":"c2h","msg":{"id":10,"method":"keys.status","params":{}}}
+{"dir":"h2c","note":"Where each provider's key comes from. Never the key.","msg":{"id":10,"result":{"keys":[{"provider":"anthropic","source":"keychain"},{"provider":"openai","source":"env","env":"OPENAI_API_KEY"},{"provider":"openrouter","source":"missing"},{"provider":"work-proxy","source":"file"}]}}}
+{"dir":"c2h","note":"The key is never logged or echoed.","msg":{"id":11,"method":"keys.set","params":{"provider":"openrouter","key":"test-key-not-real"}}}
+{"dir":"h2c","msg":{"id":11,"result":{}}}
+{"dir":"c2h","msg":{"id":12,"method":"keys.remove","params":{"provider":"work-proxy"}}}
+{"dir":"h2c","msg":{"id":12,"result":{}}}
+{"dir":"c2h","msg":{"id":13,"method":"rules.check","params":{"rule":"bash(cargo test*)"}}}
+{"dir":"h2c","msg":{"id":13,"result":{"ok":true}}}
+{"dir":"c2h","msg":{"id":14,"method":"rules.check","params":{"rule":"bash(cargo test"}}}
+{"dir":"h2c","msg":{"id":14,"result":{"ok":false,"error":"missing `)` at the end of `bash(cargo test`"}}}

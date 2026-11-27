@@ -1,0 +1,29 @@
+{"dir":"c2h","note":"A client that speaks another protocol version.","msg":{"id":1,"method":"hello","params":{"protocol":2,"client":{"name":"LOW.app","version":"0.9.0"}}}}
+{"dir":"h2c","msg":{"id":1,"error":{"code":-32000,"kind":"unsupported","message":"this host speaks protocol 1, not 2; update LOW"}}}
+{"dir":"c2h","invalid":true,"note":"An unknown method.","msg":{"id":2,"method":"session.frobnicate","params":{}}}
+{"dir":"h2c","msg":{"id":2,"error":{"code":-32601,"kind":"unknown_method","message":"unknown method `session.frobnicate`"}}}
+{"dir":"c2h","invalid":true,"note":"Params that do not match the method: `id` is missing.","msg":{"id":3,"method":"session.attach","params":{"window":200}}}
+{"dir":"h2c","msg":{"id":3,"error":{"code":-32602,"kind":"bad_params","message":"session.attach: missing field `id`"}}}
+{"dir":"c2h","note":"Well-formed but refused: suspend and shutdown are not for clients (use session.close).","msg":{"id":4,"method":"session.op","params":{"id":"20261127-0915-k3f9aq","op":{"type":"suspend"}}}}
+{"dir":"h2c","msg":{"id":4,"error":{"code":-32602,"kind":"bad_params","message":"session.op: `suspend` is not allowed; use session.close"}}}
+{"dir":"c2h","note":"The session is open in a terminal.","msg":{"id":5,"method":"session.open","params":{"resume":{"project":"5c1e0a9f3b7d","id":"20261126-1702-p8w2mz"}}}}
+{"dir":"h2c","msg":{"id":5,"error":{"code":-32000,"kind":"locked","message":"this session is open in another LOW process (terminal, pid 4242); close it there first"}}}
+{"dir":"c2h","msg":{"id":6,"method":"session.open","params":{"new":{"project":"000000000000","model":null}}}}
+{"dir":"h2c","msg":{"id":6,"error":{"code":-32000,"kind":"unknown_project","message":"unknown project"}}}
+{"dir":"c2h","msg":{"id":7,"method":"session.open","params":{"new":{"project":"9a2f61c04e88","model":"anthropic/claude-sonnet-5"}}}}
+{"dir":"h2c","msg":{"method":"app.event","params":{"type":"open_failed","data":{"project":"9a2f61c04e88","error":"no API key for anthropic: set ANTHROPIC_API_KEY or add a key in Settings"}}}}
+{"dir":"h2c","msg":{"id":7,"error":{"code":-32000,"kind":"open_failed","message":"no API key for anthropic: set ANTHROPIC_API_KEY or add a key in Settings"}}}
+{"dir":"c2h","msg":{"id":8,"method":"session.attach","params":{"id":"20250101-0000-zzzzzz","window":200}}}
+{"dir":"h2c","msg":{"id":8,"error":{"code":-32000,"kind":"unknown_session","message":"no open session 20250101-0000-zzzzzz"}}}
+{"dir":"c2h","note":"Paging needs an attached session.","msg":{"id":9,"method":"session.cells","params":{"id":"20261127-0915-k3f9aq","before":10,"limit":50}}}
+{"dir":"h2c","msg":{"id":9,"error":{"code":-32000,"kind":"not_attached","message":"session 20261127-0915-k3f9aq is not attached"}}}
+{"dir":"c2h","msg":{"id":10,"method":"projects.add","params":{"path":"/Users/demo/code/missing"}}}
+{"dir":"h2c","msg":{"id":10,"error":{"code":-32000,"kind":"io","message":"/Users/demo/code/missing: No such file or directory (os error 2)"}}}
+{"dir":"c2h","note":"A method this host does not implement yet.","msg":{"id":11,"method":"session.diff","params":{"id":"20261127-0915-k3f9aq","path":"src/parse.rs"}}}
+{"dir":"h2c","msg":{"id":11,"error":{"code":-32000,"kind":"unsupported","message":"`session.diff` is not supported by this host yet"}}}
+{"dir":"c2h","note":"Loading a large local model takes a while (session.open allows 180 s).","msg":{"id":12,"method":"session.open","params":{"new":{"project":"5c1e0a9f3b7d","model":"local/bonsai-2.5-27b"}}}}
+{"dir":"c2h","msg":{"id":13,"method":"projects.list","params":{}}}
+{"dir":"h2c","note":"Replies come in any order: match them by id.","msg":{"id":13,"result":{"projects":[{"id":"5c1e0a9f3b7d","path":"/Users/demo/code/parsekit","name":"parsekit","last_opened":1795770900,"pinned":true,"trusted":true}]}}}
+{"dir":"c2h","msg":{"id":14,"method":"shutdown","params":{}}}
+{"dir":"h2c","note":"Requests still running when the host shuts down fail as cancelled, before the shutdown reply.","msg":{"id":12,"error":{"code":-32000,"kind":"cancelled","message":"the host is shutting down"}}}
+{"dir":"h2c","msg":{"id":14,"result":{}}}
