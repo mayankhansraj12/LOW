@@ -22,14 +22,19 @@ struct ModelStep: View {
                 layout: isNarrow ? .stack : .row
             )
             .padding(.bottom, Tokens.Space.sp4)
-            switch model.source {
-            case .local:
-                LocalPathView(model: model.local, submit: submit)
-            case .cloud:
-                CloudPathView(model: model.cloud, submit: submit)
-            case .server:
-                ServerPathView(model: model.server, submit: submit)
+            .disabled(model.isSaving)
+            Group {
+                switch model.source {
+                case .local:
+                    LocalPathView(model: model.local, submit: submit)
+                case .cloud:
+                    CloudPathView(model: model.cloud, submit: submit)
+                case .server:
+                    ServerPathView(model: model.server, submit: submit)
+                }
             }
+            // Nothing changes under Continue while it saves.
+            .disabled(model.isSaving)
             if let error = model.error {
                 ErrorLine(text: error)
             }

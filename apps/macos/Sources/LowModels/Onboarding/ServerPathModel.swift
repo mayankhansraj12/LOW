@@ -198,19 +198,21 @@ extension OnboardingModel {
             guard canContinue, let defaultModel, let model = chosenModel, let baseURL else {
                 return nil
             }
+            // What was on screen when Continue was pressed.
+            let (name, typedKey, window) = (providerName, key.trimmed, contextWindow)
             if !usesBuiltinOllama {
-                let table = "providers.\(providerName)"
+                let table = "providers.\(name)"
                 try await ctx.client.setSetting("\(table).type", .string("openai-compatible"))
                 try await ctx.client.setSetting("\(table).base_url", .string(baseURL))
-                if !key.isBlank {
-                    try await ctx.client.setKey(provider: providerName, key: key.trimmed)
+                if !typedKey.isEmpty {
+                    try await ctx.client.setKey(provider: name, key: typedKey)
                     key = Secret()
                 }
                 // Best effort: `settings.set` documents scalar values and arrays of them;
                 // this one is an array of tables, and the server may report its window
                 // anyway.
                 let entry: JSONValue = [
-                    "id": .string(model), "context_window": .number(Double(contextWindow)),
+                    "id": .string(model), "context_window": .number(Double(window)),
                 ]
                 try? await ctx.client.setSetting("\(table).models", [entry])
             }

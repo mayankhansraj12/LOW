@@ -194,12 +194,13 @@ extension OnboardingModel {
         /// Store the typed key (`keys.set`), then make the model the default. Returns it.
         func commit() async throws -> String? {
             guard canContinue, let defaultModel else { return nil }
+            let provider = provider.id
             if savedKey == nil, !key.isBlank {
-                try await ctx.client.setKey(provider: provider.id, key: key.trimmed)
+                try await ctx.client.setKey(provider: provider, key: key.trimmed)
                 // Stored: the key is not kept here any longer.
                 key = Secret()
                 usesDifferentKey = false
-                saved[provider.id] = KeyStatus(provider: provider.id, source: .keychain)
+                saved[provider] = KeyStatus(provider: provider, source: .keychain)
                 await readKeys()
             }
             try await ctx.client.setSetting("default_model", .string(defaultModel))

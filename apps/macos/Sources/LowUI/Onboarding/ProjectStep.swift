@@ -22,19 +22,24 @@ struct ProjectStepView: View {
     var body: some View {
         OnboardingColumn {
             StepHead(title: ProjectStepView.title, line: ProjectStepView.line)
-            dropArea
-            if !step.found.isEmpty {
-                SectionHead(title: OnboardingNames.foundFolders, note: ProjectStepView.foundNote)
-                found
+            Group {
+                dropArea
+                if !step.found.isEmpty {
+                    SectionHead(
+                        title: OnboardingNames.foundFolders, note: ProjectStepView.foundNote)
+                    found
+                }
+                SectionHead(title: ProjectStepView.modes)
+                RadioCardGroup(
+                    A11y.permissionMode,
+                    selection: Binding(get: { step.mode }, set: { step.choose($0) }),
+                    options: OnboardingModel.ProjectStep.modes.map {
+                        .init($0.mode, $0.title, detail: $0.detail, tag: $0.tag)
+                    },
+                    layout: .stack)
             }
-            SectionHead(title: ProjectStepView.modes)
-            RadioCardGroup(
-                A11y.permissionMode,
-                selection: Binding(get: { step.mode }, set: { step.choose($0) }),
-                options: OnboardingModel.ProjectStep.modes.map {
-                    .init($0.mode, $0.title, detail: $0.detail, tag: $0.tag)
-                },
-                layout: .stack)
+            // Nothing changes under Start while it saves.
+            .disabled(model.isSaving)
             if let error = model.error {
                 ErrorLine(text: error)
             }
