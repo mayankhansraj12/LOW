@@ -362,7 +362,8 @@ folders end in `/`, path-prefix matches come before subsequence matches.
 ### 7.4 Terminal view
 
 **`term.open`** `{"id":…, "cols":80, "rows":24}` → a full `TermFrame` (section 10).
-Opening again replaces the view. `unknown_session`.
+Opening again replaces the view. `cols` is 1 to 1000 and `rows` 1 to 500, else
+`bad_params`. `unknown_session`.
 
 **`term.input`** sends what the user did, as one of four members beside `id`:
 
@@ -373,11 +374,13 @@ Opening again replaces the view. `unknown_session`.
 {"id":"…","scroll":3}
 ```
 
-→ `{}`. Changed rows follow as `term.frame`. `not_attached` when no terminal view is open.
+→ `{}`. Changed rows follow as `term.frame`, after the reply. `bad_params` for a key that
+is not one (section 10); `not_attached` when no terminal view is open.
 
-**`term.resize`** `{"id":…, "cols":100, "rows":30}` → `{}`; a full frame follows.
+**`term.resize`** `{"id":…, "cols":100, "rows":30}` → `{}`; a full frame follows. The same
+limits as `term.open`; `not_attached`.
 
-**`term.close`** `{"id":…}` → `{}`.
+**`term.close`** `{"id":…}` → `{}`. Closing a view that is not open is not an error.
 
 ### 7.5 Jobs, models, settings, keys
 
@@ -695,8 +698,13 @@ client's cells; the next cells arrive as `put`s.
 
 ## 10. The terminal view
 
-The host draws the terminal interface (`TuiSession`) for a session into an off-screen grid
-and sends the rows that changed since the last frame, at most 25 frames a second.
+The host draws the terminal interface (`TuiSession`, the same code as `low` in a terminal,
+with the theme and preferences in effect) for a session into an off-screen grid and sends
+the rows that changed since the last frame. It draws when the session, the grid's size or
+the input changed, at most 25 times a second; while a turn runs, the spinner moves at most
+8 times a second (4 while a local model reads). With nothing happening it sends nothing. A
+slow client gets the latest picture once rather than a backlog, and a hidden window
+(`ui.visible`) gets no frames until it shows again, then one.
 
 ```json
 {"method":"term.frame","params":{"id":"20261127-0915-k3f9aq","seq":2,"cols":80,"rows":24,"cursor":[5,21],"full":false,"lines":[{"y":21,"runs":[{"x":0,"t":"│","fg":"#30353f"},{"x":2,"t":">","fg":"#5fbfa6","a":1},{"x":4,"t":"h","fg":"#d8dbe2"},{"x":79,"t":"│","fg":"#30353f"}]}]}}
@@ -716,21 +724,26 @@ A run (`TermRun`) is cells with one style:
 | Field | | |
 |---|---|---|
 | `x` | int | Its first column. |
-| `t` | string | Its text. Every grapheme takes one column, except that a two-column grapheme (`漢`) is always a run of its own, so columns cannot drift. |
-| `fg`, `bg` | `#rrggbb`? | Left out: the theme's text and background colours. The host resolves named and indexed colours. |
-| `a` | int, left out when 0 | Attribute bits: 1 bold, 2 dim, 4 italic, 8 underline, 16 reverse. |
+| `t` | string | Its text. Every grapheme takes one column, except that a two-column grapheme (`漢`) is always a run of its own, so columns cannot drift; so is a grapheme of more than one character (`e` and a combining accent). Blank cells that paint nothing (no background, underline or reverse) are left out, or kept inside a run between its words. |
+| `fg`, `bg` | `#rrggbb`? | Left out: the theme's text and background colours (of the theme in effect when the view opened). The host resolves named and indexed colours. |
+| `a` | int, left out when 0 | Attribute bits: 1 bold, 2 dim, 4 italic, 8 underline, 16 reverse (and 32, proposed in section 16). |
 
 Input (`term.input`):
 
 | Member | |
 |---|---|
-| `key` | `{code, ch?, n?, mods}`. `code`: `char`, `enter`, `tab`, `back_tab`, `backspace`, `esc`, `up`, `down`, `left`, `right`, `home`, `end`, `page_up`, `page_down`, `delete`, `insert`, `f`. `ch`: for `char`, exactly one Unicode scalar. `n`: for `f`, 1 to 35. `mods`: any of `shift`, `ctrl`, `alt` (Cmd chords belong to the app and are not sent). Shift+Tab is `back_tab` with `shift`; Shift+Enter is sent as `enter` with `alt`, the terminal interface's new-line key. |
-| `text` | Text from the input method (dead keys, IME). One character is typed as a key. |
+| `key` | `{code, ch?, n?, mods}`. `code`: `char`, `enter`, `tab`, `back_tab`, `backspace`, `esc`, `up`, `down`, `left`, `right`, `home`, `end`, `page_up`, `page_down`, `delete`, `insert`, `f`. `ch`: for `char`, exactly one Unicode scalar, not a control character; with `ctrl` a letter counts in lower case, as terminals send it. `n`: for `f`, 1 to 35. `mods`: any of `shift`, `ctrl`, `alt` (Cmd chords belong to the app and are not sent). Shift+Tab is `back_tab` with `shift`; Shift+Enter is sent as `enter` with `alt`, the terminal interface's new-line key. |
+| `text` | Text from the input method (dead keys, IME). One character is typed as a key; more is inserted at once, as a paste. |
 | `paste` | Text inserted at once. |
-| `scroll` | Lines to scroll the transcript: positive up, negative down. |
+| `scroll` | Lines to scroll the transcript: positive up, negative down. The terminal interface scrolls three lines a step (as Ctrl+Up and Ctrl+Down); smaller amounts add up. |
 
-While a session shows its terminal view, the host may pause its `session.update`s; they
-resume with one catch-up update after `term.close`.
+While a session's terminal view is open, its `session.update`s leave out cell patches
+(`cells` is `[]`, no `truncate`); the rest (`status`, `pending`, `todos`, `changes`) keeps
+coming, so the sidebar and the inspector stay live, and an approval or question answered
+in the terminal leaves `pending` at once. After `term.close`, or when the terminal program ends
+(`term.exit`, section 16), one update brings the cells up to date. A session attached while
+its terminal view is open does the same. If the session closes, its terminal view ends:
+the grid keeps its last picture and `term.input` answers `not_attached`.
 
 ## 11. Jobs
 
@@ -964,6 +977,8 @@ Not part of version 1. Listed so the shapes can be agreed before anyone builds o
 | External requests | notification `host.external` `{kind, …}` | Requests arriving on `app.sock` (`low app PATH`, `/app` hand-off). |
 | Key map edits | `keymap.set {action, chord}` → `{}` | The Keybindings settings page (S6). |
 | Mock model scripts | `low host --stdio --mock FILE`, below | For the self-test and the integration tests (R1; the host reads both forms). |
+| The terminal program ends | notification `term.exit` `{"id":"20261127-0915-k3f9aq","reason":"gui"}` | `/gui` or `/tui` in the terminal view (`gui`), or `/quit`, Ctrl+D or Ctrl+C on an empty prompt (`quit`): the app shows the rich view. Before it the host has closed the terminal view and resumed the session's updates, so `term.close` is not needed (and does no harm). Sent by the host (R3), after the reply to the `term.input` that ended it. A client that does not know it keeps the last picture; its next `term.input` answers `not_attached`, and F2 gets it back to the rich view. |
+| Crossed-out text | `TermRun.a` bit 32 | The terminal program draws `~~text~~` crossed out. Sent by the host (R3); a client that does not know the bit draws the text plain. |
 
 ### Mock model scripts
 

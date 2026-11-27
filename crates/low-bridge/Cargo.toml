@@ -12,6 +12,9 @@ low-types.workspace = true
 low-core.workspace = true
 low-view.workspace = true
 low-providers.workspace = true
+low-tui.workspace = true
+# The terminal view draws low-tui's own cell buffer (`TestBackend`); no terminal is involved.
+ratatui = { version = "0.30", default-features = false }
 anyhow.workspace = true
 async-trait.workspace = true
 futures-util.workspace = true

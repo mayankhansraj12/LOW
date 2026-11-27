@@ -241,6 +241,11 @@ impl Ctx {
         self.visible.subscribe()
     }
 
+    /// The `auto` permission mode may be chosen (`Hello.auto_allowed`).
+    pub fn auto_allowed(&self) -> bool {
+        self.auto_allowed
+    }
+
     /// The engine of an open session, or the `unknown_session` reply.
     #[allow(dead_code)]
     pub fn engine(&self, id: &SessionId) -> Result<low_core::engine::EngineHandle, Reply> {
@@ -598,7 +603,13 @@ impl Ctx {
             .attach(&engine, p.window, self.out.clone(), visible)
             .await
         {
-            Some((state, start)) => Reply::ok(&state).then(start),
+            Some((state, start)) => {
+                // The terminal view shows the session: hold back cell patches (package R3).
+                if term::is_open(self, &p.id) {
+                    self.views.set_paused(&p.id, true);
+                }
+                Reply::ok(&state).then(start)
+            }
             None => unknown_session(&p.id),
         }
     }

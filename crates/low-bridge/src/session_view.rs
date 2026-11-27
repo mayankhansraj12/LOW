@@ -896,7 +896,6 @@ impl Views {
     /// Hold back a session's cell patches while its terminal view is open (package R3),
     /// still sending its status, pending, todos and changes, and catch the cells up in one
     /// update when released. False when the session is not attached.
-    #[allow(dead_code)]
     pub fn set_paused(&self, id: &SessionId, paused: bool) -> bool {
         self.sender(id)
             .is_some_and(|tx| tx.send(Cmd::Pause(paused)).is_ok())
