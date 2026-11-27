@@ -30,16 +30,24 @@ struct TranscriptTests {
         let sid: SessionID = "20261126-1702-p8w2mz"
         let model = SessionModel(id: sid, client: host, env: .testing())
         try await model.attach(window: 3)
-        #expect(model.transcript.cells.map(\.index) == [6, 7, 8])
+        #expect(model.transcript.cells.map(\.index) == [7, 8, 9])
         #expect(model.transcript.hasEarlier)
-        let bench = try #require(model.transcript.cell(at: 7))
+        let bench = try #require(model.transcript.cell(at: 8))
         #expect(bench.isCut)
+        #expect(bench.text.utf8.count == toolTextTail)
+        // Replayed from the session log: the summary keeps only `ok` and `title`.
+        #expect(bench.summary?.ok == true)
+        #expect(bench.summary?.detail == nil)
         try await model.transcript.loadEarlier(limit: 3)
         try await model.transcript.loadEarlier(limit: 3)
-        #expect(model.transcript.cells.map(\.index) == Array(0...8))
+        #expect(model.transcript.cells.map(\.index) == Array(1...9))
+        #expect(model.transcript.hasEarlier)
+        // The last page is short: the start was reached.
+        try await model.transcript.loadEarlier(limit: 3)
+        #expect(model.transcript.cells.map(\.index) == Array(0...9))
         #expect(!model.transcript.hasEarlier)
         guard
-            case .row(let header, let columns) = try #require(model.transcript.cell(at: 8)).blocks[
+            case .row(let header, let columns) = try #require(model.transcript.cell(at: 9)).blocks[
                 1
             ].kind
         else {
@@ -54,9 +62,9 @@ struct TranscriptTests {
         }
         try await host.op(sid, .rewind(to: 5, conversation: true, files: true))
         await host.settle()
-        #expect(model.transcript.cells.map(\.index) == [0, 1, 2])
+        #expect(model.transcript.cells.map(\.index) == [0, 1, 2, 3])
         #expect(model.transcript.cells.last?.kind == .divider)
-        #expect(model.transcript.totalCells == 3)
+        #expect(model.transcript.totalCells == 4)
         #expect(model.inspector.changes.isEmpty)
     }
 

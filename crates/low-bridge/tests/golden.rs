@@ -9,12 +9,11 @@
 //! (context meter, statistics, token counts, costs, and the numbers in reports and
 //! notices), the machine's memory, pids, and syntax classes in code (highlighting is not
 //! in the host yet). The tools run for real in a copy of parsekit; `cargo` is a stand-in
-//! that prints what parsekit's tests would.
+//! that prints what parsekit's tests and benchmarks would.
 //!
 //! Covered whole: `hello.jsonl`, `chat_basic.jsonl`, `errors.jsonl`, `sidebar.jsonl`,
-//! `chat_tools_approval.jsonl` and `composer.jsonl`. Not covered yet, because the fixture
-//! describes engine behaviour that differs (see the report of package R1): `paging.jsonl`;
-//! the jobs, settings and terminal fixtures belong to packages R2 and R3.
+//! `chat_tools_approval.jsonl`, `composer.jsonl` and `paging.jsonl`. The jobs, settings and
+//! terminal fixtures belong to packages R2 and R3.
 //!
 //! `LOW_BLESS=1` writes what the host said, in the fixture's ids, to
 //! `<target>/tmp/golden/<name>.jsonl`, to review or adopt by hand.
@@ -24,6 +23,7 @@ mod common;
 use common::{Client, Home};
 use low_bridge::MockScript;
 use low_bridge::mock::{MockModel, MockReading, MockReply, MockServer};
+use low_bridge::wire::PendingView;
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -670,8 +670,10 @@ fn parsekit_sources(home: &Home) {
     );
 }
 
-/// What `cargo test` prints in parsekit; anything else fails. It writes its two parts in
-/// one `printf` each, with pauses around them, so each streams in an update of its own.
+/// What `cargo test` and `cargo bench` print in parsekit; anything else fails. `test`
+/// writes its two parts in one `printf` each, with pauses around them, so each streams in
+/// an update of its own. `bench` names no path: its cell is replayed with a `text_len`,
+/// which a path would make depend on where the test runs.
 #[cfg(unix)]
 const FAKE_CARGO: &str = r#"#!/bin/sh
 # A stand-in for cargo, written by crates/low-bridge/tests/golden.rs.
@@ -683,8 +685,23 @@ test)
     printf '\nrunning 14 tests\n..............\ntest result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n\n'
     sleep 0.3
     ;;
+bench)
+    printf '    Finished `bench` profile [optimized] target(s) in 0.11s\n'
+    printf '     Running benches/many0.rs (target/release/deps/many0-9c0d2e4f1a3b5c67)\n'
+    for input in 1KB 1MB; do
+        if [ "$input" = 1KB ]; then t='2.0712 µs'; else t='2.3014 ms'; fi
+        printf 'Benchmarking many0/%s: collecting 50 samples\n' "$input"
+        i=1
+        while [ "$i" -le 50 ]; do
+            printf 'many0/%s   sample %2d of 50   %s\n' "$input" "$i" "$t"
+            i=$((i + 1))
+        done
+    done
+    printf 'many0/1KB               time:   [2.0641 µs 2.0712 µs 2.0790 µs]\n'
+    printf 'many0/1MB               time:   [2.2871 ms 2.3014 ms 2.3170 ms]\n'
+    ;;
 *)
-    echo "this cargo only runs test" >&2
+    echo "this cargo only runs test and bench" >&2
     exit 2
     ;;
 esac
@@ -710,6 +727,117 @@ fn fake_cargo() {
         // others wait for it on `ONCE`, before any of them has started a host.
         unsafe { std::env::set_var("PATH", path) };
     });
+}
+
+/// `benches/many0.rs` as the benchmark session writes it.
+#[cfg(unix)]
+const MANY0_RS: &str = r#"//! How fast `many0` is on 1 KB and 1 MB of repeated `ab`.
+
+use criterion::{Criterion, criterion_group, criterion_main};
+use parsekit::{many0, tag};
+use std::hint::black_box;
+
+fn input(bytes: usize) -> String {
+    "ab".repeat(bytes / 2)
+}
+
+fn bench(c: &mut Criterion) {
+    let mut group = c.benchmark_group("many0");
+    for (name, bytes) in [("1KB", 1 << 10), ("1MB", 1 << 20)] {
+        let text = input(bytes);
+        group.bench_function(name, |b| {
+            b.iter(|| many0(tag("ab"))(black_box(&text)).unwrap())
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(benches, bench);
+criterion_main!(benches);
+"#;
+
+/// The saved benchmark session as `paging.jsonl` shows it, made the real way like
+/// `world`'s: a look at Cargo.toml and a question, then reasoning, an edit, a new file, a
+/// long benchmark run (approved) and a table. It takes the fixture's id from the plain one.
+#[cfg(unix)]
+async fn bench_with_tools(home: &Home, map: &mut Map) {
+    let manifest = |extra: &str| format!("[dev-dependencies]\ncriterion = \"0.5\"\n{extra}");
+    let replies = vec![
+        MockReply::tool("read", json!({"path": "Cargo.toml"})),
+        MockReply::text("Which inputs should it cover?"),
+        MockReply {
+            thinking: vec![
+                "Criterion is already a dev-dependency, so a `[[bench]]` entry and one file are enough.".into(),
+            ],
+            text: vec!["I'll add a `[[bench]]` entry and a benchmark file.".into()],
+            tools: vec![low_bridge::mock::MockTool {
+                name: "edit".into(),
+                input: json!({
+                    "path": "Cargo.toml",
+                    "old": manifest(""),
+                    "new": manifest("\n[[bench]]\nname = \"many0\"\nharness = false\n"),
+                }),
+                id: None,
+            }],
+            ..Default::default()
+        },
+        MockReply::tool(
+            "write",
+            json!({"path": "benches/many0.rs", "content": MANY0_RS}),
+        ),
+        MockReply::tool("bash", json!({"command": "cargo bench --bench many0"})),
+        MockReply::text(
+            "Added `benches/many0.rs`. On this machine:\n\n| input | time per run |\n|---|---|\n| 1 KB | 2.07 µs |\n| 1 MB | **2.30 ms** |",
+        ),
+    ];
+    let mut c = Client::start(
+        home,
+        MockScript {
+            models: vec![granite()],
+            replies,
+        },
+    );
+    let s = c
+        .ok(
+            "session.open",
+            json!({"new": {"project": map.to_host[PARSEKIT], "model": "anthropic/claude-sonnet-5"}}),
+        )
+        .await;
+    let id = s["id"].as_str().unwrap().to_string();
+    let mut m = c.attach(&id, 200).await;
+    c.ok(
+        "session.op",
+        json!({"id": id, "op": {"type": "set_mode", "data": {"mode": "accept-edits"}}}),
+    )
+    .await;
+    for (n, text) in [
+        "Add a benchmark for many0",
+        "1 KB and 1 MB of repeated `ab`.",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        c.ok("session.send", json!({"id": id, "text": text})).await;
+        loop {
+            c.follow(&mut m, |m| {
+                !m.state.pending.is_empty() || m.state.status.stats.turns as usize == n + 1
+            })
+            .await;
+            let Some(PendingView::Approval { id: request, .. }) = m.state.pending.first() else {
+                break;
+            };
+            let request = request.0;
+            c.ok(
+                "session.op",
+                json!({"id": id, "op": {"type": "approval", "data": {"request": request, "decision": {"type": "allow_once"}}}}),
+            )
+            .await;
+            c.follow(&mut m, |m| m.state.pending.is_empty()).await;
+        }
+    }
+    c.ok("session.close", json!({"id": id})).await;
+    c.shutdown().await;
+    map.pair(BENCH, &id);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -990,4 +1118,20 @@ async fn composer() {
     c.log.clear();
     c.queue.clear();
     check("composer", &mut c, &mut map, Scope::all()).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn paging() {
+    let (home, mut map) = world("golden-paging").await;
+    parsekit_sources(&home);
+    bench_with_tools(&home, &mut map).await;
+    let mut c = Client::start(
+        &home,
+        MockScript {
+            models: vec![granite()],
+            replies: Vec::new(),
+        },
+    );
+    check("paging", &mut c, &mut map, Scope::all()).await;
 }

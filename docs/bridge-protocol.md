@@ -306,12 +306,12 @@ not open is not an error. Sends `session_closed` and `sessions_changed`.
 **`session.detach`** `{"id":…}` → `{}`. Updates stop; the engine keeps running. Detaching a
 session that is not attached is not an error.
 
-**`session.cells`** `{"id":…, "before":6, "limit":100}` → `{"cells":[Cell]}`: the cells
+**`session.cells`** `{"id":…, "before":7, "limit":100}` → `{"cells":[Cell]}`: the cells
 with an index below `before`, at most `limit`, ascending. Fewer than `limit` (and the first
 one at index 0) means the start was reached. `limit` is 1 to 500, else `bad_params`.
 `not_attached`.
 
-**`session.cell_text`** `{"id":…, "index":7}` → `{"text":"…"}`: the cell's full text. Tool
+**`session.cell_text`** `{"id":…, "index":8}` → `{"text":"…"}`: the cell's full text. Tool
 output up to the host's 64 KB cap (longer output was saved to the file named in
 `summary.spilled`); for assistant cells, the markdown source. `bad_params` for an index
 that does not exist. `not_attached`.
@@ -511,7 +511,7 @@ Rules:
 | `blocks` | `[Block]` | Assistant cells: the parsed markdown. Otherwise `[]`. |
 | `streaming` | bool | The cell is still growing. |
 | `item` | int? | User cells: the transcript item, for `Op` `rewind`. |
-| `summary` | `ToolSummary`? | Tool cells, once the call finished. |
+| `summary` | `ToolSummary`? | Tool cells, once the call finished. A cell replayed from a session log has only `ok` and `title` of it: `detail` and `spilled` are left out and `tokens` and `elapsed_ms` are 0, because the log does not keep them. |
 | `elapsed_ms` | int? | How long the cell streamed ("thought for 4 s"), once it stopped; left out when not known (cells replayed from a session log). |
 
 What `text` holds:
@@ -638,7 +638,7 @@ The answers, as `session.op`:
 changed them, measured from each file's content before the session first changed it:
 
 ```json
-{"path":"benches/many0.rs","created":true,"added":31,"removed":0,"edits":1}
+{"path":"benches/many0.rs","created":true,"added":23,"removed":0,"edits":1}
 ```
 
 `created`: the file did not exist before, so reverting it deletes it. `edits`: tool calls
@@ -908,7 +908,7 @@ may come out of order (`errors.jsonl` shows it).
 | `chat_basic.jsonl` | The demo: hello, the sidebar, resume and attach, a streamed answer (reading progress, reasoning with `append` and `elapsed_ms`, markdown `blocks` from a tail), status events, `seen`, `detach` |
 | `chat_tools_approval.jsonl` | A new session, `@` completion and a mention, tool cells with their approvals, a plan (`todo`), an edit approval with a diff, a question (`ask`), an "always" approval and a command's streamed output, a risky command denied with feedback, changes, highlighted code, links, `cell_text`, `diff` |
 | `composer.jsonl` | Every `session.send` action and every `Op` and `Command`, with the cells and status they cause: dividers, reports, notices (`set_model` gets a warning), a compaction, interrupt, rewind |
-| `paging.jsonl` | A 3-cell window of 9, two pages of older cells, a cut tool output, a table, `/rewind` and a rewind that truncates |
+| `paging.jsonl` | A 3-cell window of 10, three pages of older cells (the last one short), a cut tool output, tool cells replayed from the log, a table, `/rewind` and a rewind that truncates and restores files |
 | `jobs_pull.jsonl` | Onboarding on an 8 GB machine: `models.overview`, a download with progress, a cancelled and a failed download, a key check, a model list, `jobs.list` |
 | `term_basic.jsonl` | `term.open` with wide glyphs, every input form, partial and full frames, resize, close |
 | `settings.jsonl` | `settings.get` and `.set`, `prefs.set`, themes, keys, `rules.check` |
