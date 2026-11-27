@@ -19,6 +19,8 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let paths = Paths::resolve();
     init_logging(&paths);
+    // Saved API keys live in the OS keychain (LOW_KEYCHAIN=off keeps them in a file).
+    low_core::secrets::use_os_keychain();
     let rt = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .max_blocking_threads(8)

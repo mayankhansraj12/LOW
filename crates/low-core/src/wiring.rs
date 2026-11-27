@@ -121,7 +121,8 @@ pub async fn resolve(
     };
 
     if let Some(pc) = cfg.providers.get(&r.provider) {
-        let key = secrets::api_key(&r.provider, pc);
+        let key =
+            secrets::lookup(&r.provider, pc.kind, pc.api_key_env.as_deref(), paths).map(|(k, _)| k);
         let dialect = match pc.kind {
             ProviderType::LlamaServer => Dialect::LlamaServer,
             ProviderType::Ollama => Dialect::Ollama,

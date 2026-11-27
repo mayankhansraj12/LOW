@@ -71,8 +71,9 @@ load. `/rewind` restores files from the snapshots taken before each change.
 - **Append-only context.** Inside an epoch, never change bytes already sent. Caches on the
   server and Anthropic's history checks both depend on it.
 - **No telemetry**, and nothing is sent anywhere the user did not configure.
-- **Keys stay out of config and logs**: environment variables, or `credentials.toml`
-  (mode 0600). `Secret` never prints itself.
+- **Keys stay out of config and logs**: environment variables, the OS keychain, or
+  `credentials.toml` (mode 0600). `Secret` never prints itself, and tests use
+  `MemoryKeyStore`, never the real keychain.
 - **Never spoof another client** or reuse another app's credentials.
 - **Small and frugal**: the terminal-only build must stay lean, and work must not wake the
   CPU when nothing changes (the TUI redraws only when dirty).

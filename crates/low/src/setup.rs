@@ -182,6 +182,7 @@ fn ensure_key(
     if let Some((key, src)) = secrets::lookup(provider, kind, None, paths) {
         let from = match &src {
             KeySource::Env(v) => format!("the key in ${v}"),
+            KeySource::Keychain(name) => format!("the key saved in {name}"),
             KeySource::File => "the key saved earlier".into(),
         };
         println!("\nFound {from} for {provider}.");
@@ -198,8 +199,15 @@ fn ensure_key(
         println!("no key entered");
         return Ok(None);
     }
-    let path = secrets::store(paths, provider, &key)?;
-    println!("saved to {} (readable only by you)", Paths::pretty(&path));
+    let saved = secrets::store(paths, provider, &key)?;
+    println!("saved to {}", saved.describe());
+    if let secrets::Saved::File {
+        keychain_error: Some(e),
+        ..
+    } = &saved
+    {
+        println!("note: the system keychain could not be used ({e})");
+    }
     Ok(Some(key))
 }
 

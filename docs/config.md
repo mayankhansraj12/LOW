@@ -14,8 +14,11 @@ downloaded models. Both edit the file in place and keep your comments.
 puts everything under `/some/dir/{config,data,state,cache}`, which is handy for testing.
 
 API keys never go in `config.toml`. LOW looks for a key in the provider's environment
-variable first, then in `credentials.toml`, which `low auth set <provider>` and `low setup`
-create readable only by you.
+variable first, then in the system keychain (the macOS Keychain, Windows Credential
+Manager, or the Secret Service on Linux, under the service `low`), then in
+`credentials.toml`. `low auth set <provider>` and `low setup` save keys to the keychain, or
+to `credentials.toml` (readable only by you) when there is no keychain or
+`LOW_KEYCHAIN=off` is set. `low auth status` shows where each key comes from.
 
 ## Default model
 

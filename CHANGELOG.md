@@ -49,6 +49,9 @@ All notable changes to LOW are documented here. The format follows
 - Release workflow: macOS, Linux (glibc and static musl) and Windows archives, with and
   without the GUI, plus `SHA256SUMS`, as a draft release on each tag.
 - Documentation: local models, the context system, configuration, themes, architecture.
+- API keys are saved in the OS keychain (macOS Keychain, Windows Credential Manager, the
+  Secret Service on Linux), with `credentials.toml` as the fallback; `low auth status`
+  shows where each key comes from, and `LOW_KEYCHAIN=off` keeps keys in the file.
 
 ### Fixed
 - Saved keys (`low auth set openai|openrouter`) are used for the built-in OpenAI and

@@ -1,9 +1,17 @@
-//! API key lookup: environment first, then `<config>/credentials.toml` (mode 0600).
+//! API keys. A key is looked up in the provider's environment variable, then in the OS
+//! keychain (service `low`, account = the provider id), then in
+//! `<config>/credentials.toml` (mode 0600). Saving puts it in the keychain when there is
+//! one, and in the credentials file otherwise.
+//!
+//! The keychain is used only once a program asks for it with [`use_os_keychain`], so
+//! tests never touch the real one; they pass a [`MemoryKeyStore`] to [`Keys`] instead.
 //! Keys never live in `config.toml` and are never logged.
 
 use crate::config::{Paths, ProviderConfig, ProviderType};
 use low_providers::http::Secret;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, RwLock};
 
 /// Conventional environment variable for a provider type.
 pub fn default_env_var(kind: ProviderType, provider_id: &str) -> Option<String> {
@@ -36,13 +44,200 @@ pub fn builtin_kind(provider_id: &str) -> Option<ProviderType> {
     })
 }
 
+/// Where a key was found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeySource {
+    /// This environment variable.
     Env(String),
+    /// The OS keychain, named for messages (e.g. "the macOS Keychain").
+    Keychain(String),
+    /// `credentials.toml`.
     File,
 }
 
-fn credentials_path(paths: &Paths) -> std::path::PathBuf {
+/// A keychain that failed: locked, missing (no Secret Service running), or refusing.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct KeyStoreError(pub String);
+
+/// Somewhere to keep keys besides the environment and the credentials file.
+pub trait KeyStore: Send + Sync {
+    /// For messages, e.g. "the macOS Keychain".
+    fn name(&self) -> &str;
+    /// The key saved for `provider`; `Ok(None)` when there is none.
+    fn get(&self, provider: &str) -> Result<Option<String>, KeyStoreError>;
+    fn set(&self, provider: &str, key: &str) -> Result<(), KeyStoreError>;
+    /// Remove the key; `Ok(false)` when there was none.
+    fn delete(&self, provider: &str) -> Result<bool, KeyStoreError>;
+}
+
+/// The service name keys are filed under in the OS keychain.
+pub const KEYCHAIN_SERVICE: &str = "low";
+
+/// The system's credential store: Keychain Services on macOS, Credential Manager on
+/// Windows, and the Secret Service (GNOME Keyring, KWallet) elsewhere.
+pub struct OsKeychain;
+
+impl OsKeychain {
+    fn entry(provider: &str) -> Result<keyring::Entry, KeyStoreError> {
+        keyring::Entry::new(KEYCHAIN_SERVICE, provider).map_err(keychain_error)
+    }
+}
+
+/// Only the message: some keyring errors carry the stored bytes, which must not leak.
+fn keychain_error(e: keyring::Error) -> KeyStoreError {
+    KeyStoreError(match e {
+        keyring::Error::NoDefaultStore => "no system keychain is available".into(),
+        other => other.to_string(),
+    })
+}
+
+impl KeyStore for OsKeychain {
+    fn name(&self) -> &str {
+        if cfg!(target_os = "macos") {
+            "the macOS Keychain"
+        } else if cfg!(windows) {
+            "Windows Credential Manager"
+        } else {
+            "the system keyring"
+        }
+    }
+
+    fn get(&self, provider: &str) -> Result<Option<String>, KeyStoreError> {
+        match Self::entry(provider)?.get_password() {
+            Ok(k) => Ok(Some(k)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(keychain_error(e)),
+        }
+    }
+
+    fn set(&self, provider: &str, key: &str) -> Result<(), KeyStoreError> {
+        Self::entry(provider)?
+            .set_password(key)
+            .map_err(keychain_error)
+    }
+
+    fn delete(&self, provider: &str) -> Result<bool, KeyStoreError> {
+        match Self::entry(provider)?.delete_credential() {
+            Ok(()) => Ok(true),
+            Err(keyring::Error::NoEntry) => Ok(false),
+            Err(e) => Err(keychain_error(e)),
+        }
+    }
+}
+
+/// Keys in memory: a stand-in for the OS keychain in tests.
+#[derive(Default)]
+pub struct MemoryKeyStore {
+    keys: Mutex<BTreeMap<String, String>>,
+    broken: bool,
+}
+
+impl MemoryKeyStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A keychain that fails every call, like a locked or missing one.
+    pub fn broken() -> Self {
+        Self {
+            broken: true,
+            ..Self::default()
+        }
+    }
+
+    /// What is saved for `provider` (for assertions).
+    pub fn saved(&self, provider: &str) -> Option<String> {
+        self.keys.lock().unwrap().get(provider).cloned()
+    }
+
+    fn check(&self) -> Result<(), KeyStoreError> {
+        if self.broken {
+            Err(KeyStoreError("the test keychain is locked".into()))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl KeyStore for MemoryKeyStore {
+    fn name(&self) -> &str {
+        "the test keychain"
+    }
+
+    fn get(&self, provider: &str) -> Result<Option<String>, KeyStoreError> {
+        self.check()?;
+        Ok(self.saved(provider))
+    }
+
+    fn set(&self, provider: &str, key: &str) -> Result<(), KeyStoreError> {
+        self.check()?;
+        self.keys
+            .lock()
+            .unwrap()
+            .insert(provider.to_string(), key.to_string());
+        Ok(())
+    }
+
+    fn delete(&self, provider: &str) -> Result<bool, KeyStoreError> {
+        self.check()?;
+        Ok(self.keys.lock().unwrap().remove(provider).is_some())
+    }
+}
+
+static DEFAULT_STORE: RwLock<Option<Arc<dyn KeyStore>>> = RwLock::new(None);
+
+/// The keychain that [`lookup`], [`store`] and [`remove`] use: none until a program
+/// calls [`use_os_keychain`] (or sets one).
+pub fn default_store() -> Option<Arc<dyn KeyStore>> {
+    DEFAULT_STORE.read().map(|s| s.clone()).unwrap_or(None)
+}
+
+pub fn set_default_store(store: Option<Arc<dyn KeyStore>>) {
+    if let Ok(mut s) = DEFAULT_STORE.write() {
+        *s = store;
+    }
+}
+
+/// `LOW_KEYCHAIN=off` (or `0`, `no`, `false`, `file`) keeps keys in credentials.toml.
+fn keychain_wanted(setting: Option<&str>) -> bool {
+    !matches!(
+        setting.map(|s| s.trim().to_ascii_lowercase()).as_deref(),
+        Some("off" | "0" | "no" | "false" | "file")
+    )
+}
+
+/// Use the OS keychain from now on, unless `LOW_KEYCHAIN=off`. Programs call this once at
+/// startup; it does not touch the keychain until a key is needed. Returns whether it is on.
+pub fn use_os_keychain() -> bool {
+    let on = keychain_wanted(std::env::var("LOW_KEYCHAIN").ok().as_deref());
+    set_default_store(on.then(|| Arc::new(OsKeychain) as Arc<dyn KeyStore>));
+    on
+}
+
+/// Where a key was saved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Saved {
+    /// In the OS keychain (named for messages).
+    Keychain(String),
+    /// In `credentials.toml`; `keychain_error` says why the keychain was not used.
+    File {
+        path: PathBuf,
+        keychain_error: Option<String>,
+    },
+}
+
+impl Saved {
+    /// "the macOS Keychain", or "~/.config/low/credentials.toml (readable only by you)".
+    pub fn describe(&self) -> String {
+        match self {
+            Saved::Keychain(name) => name.clone(),
+            Saved::File { path, .. } => format!("{} (readable only by you)", Paths::pretty(path)),
+        }
+    }
+}
+
+fn credentials_path(paths: &Paths) -> PathBuf {
     paths.config.join("credentials.toml")
 }
 
@@ -76,30 +271,145 @@ fn write_credentials(paths: &Paths, creds: &BTreeMap<String, toml::Table>) -> st
     std::fs::rename(tmp, path)
 }
 
-/// Find the key for a provider: its env var, then the credentials file.
+fn remove_from_file(paths: &Paths, provider_id: &str) -> std::io::Result<bool> {
+    let mut creds = read_credentials(paths);
+    let removed = creds.remove(provider_id).is_some();
+    if removed {
+        write_credentials(paths, &creds)?;
+    }
+    Ok(removed)
+}
+
+type EnvLookup = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
+/// Key lookup and storage with a chosen keychain. [`Keys::new`] uses the process default;
+/// tests pass a [`MemoryKeyStore`] (or `None`) to [`Keys::with_store`].
+#[derive(Clone)]
+pub struct Keys {
+    paths: Paths,
+    store: Option<Arc<dyn KeyStore>>,
+    env: EnvLookup,
+}
+
+impl Keys {
+    pub fn new(paths: &Paths) -> Self {
+        Self::with_store(paths, default_store())
+    }
+
+    pub fn with_store(paths: &Paths, store: Option<Arc<dyn KeyStore>>) -> Self {
+        Self {
+            paths: paths.clone(),
+            store,
+            env: Arc::new(|k| std::env::var(k).ok()),
+        }
+    }
+
+    /// Read environment variables through `env` instead of the process environment.
+    pub fn with_env(
+        mut self,
+        env: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
+    ) -> Self {
+        self.env = Arc::new(env);
+        self
+    }
+
+    pub fn store(&self) -> Option<&dyn KeyStore> {
+        self.store.as_deref()
+    }
+
+    pub fn paths(&self) -> &Paths {
+        &self.paths
+    }
+
+    /// Find the key for a provider: its env var, then the keychain, then the credentials
+    /// file. A keychain that fails is skipped.
+    pub fn lookup(
+        &self,
+        provider_id: &str,
+        kind: ProviderType,
+        env_var: Option<&str>,
+    ) -> Option<(Secret, KeySource)> {
+        let var = env_var
+            .map(str::to_string)
+            .or_else(|| default_env_var(kind, provider_id));
+        if let Some(var) = var
+            && let Some(v) = (self.env)(&var)
+            && !v.trim().is_empty()
+        {
+            return Some((Secret::new(v.trim()), KeySource::Env(var)));
+        }
+        if let Some(store) = &self.store {
+            match store.get(provider_id) {
+                Ok(Some(k)) if !k.trim().is_empty() => {
+                    return Some((
+                        Secret::new(k.trim()),
+                        KeySource::Keychain(store.name().to_string()),
+                    ));
+                }
+                Ok(_) => {}
+                Err(e) => tracing::debug!("keychain lookup for {provider_id} failed: {e}"),
+            }
+        }
+        let creds = read_credentials(&self.paths);
+        let key = creds
+            .get(provider_id)?
+            .get("api_key")?
+            .as_str()?
+            .trim()
+            .to_string();
+        (!key.is_empty()).then(|| (Secret::new(key), KeySource::File))
+    }
+
+    /// Save a key in the keychain, or in the credentials file when there is no keychain
+    /// or it fails. A copy left in the file from before is removed once the keychain has it.
+    pub fn save(&self, provider_id: &str, key: &str) -> std::io::Result<Saved> {
+        let key = key.trim();
+        let mut keychain_error = None;
+        if let Some(store) = &self.store {
+            match store.set(provider_id, key) {
+                Ok(()) => {
+                    let _ = remove_from_file(&self.paths, provider_id);
+                    return Ok(Saved::Keychain(store.name().to_string()));
+                }
+                Err(e) => keychain_error = Some(e.to_string()),
+            }
+        }
+        let mut creds = read_credentials(&self.paths);
+        let mut t = toml::Table::new();
+        t.insert("api_key".into(), toml::Value::String(key.to_string()));
+        creds.insert(provider_id.to_string(), t);
+        write_credentials(&self.paths, &creds)?;
+        Ok(Saved::File {
+            path: credentials_path(&self.paths),
+            keychain_error,
+        })
+    }
+
+    /// Remove a saved key from the keychain and the credentials file. Returns whether
+    /// there was one.
+    pub fn remove(&self, provider_id: &str) -> std::io::Result<bool> {
+        let from_keychain = match &self.store {
+            Some(store) => store.delete(provider_id).map_err(|e| {
+                std::io::Error::other(format!(
+                    "could not remove the key from {}: {e}",
+                    store.name()
+                ))
+            }),
+            None => Ok(false),
+        };
+        let from_file = remove_from_file(&self.paths, provider_id)?;
+        Ok(from_keychain? || from_file)
+    }
+}
+
+/// [`Keys::lookup`] with the process default keychain.
 pub fn lookup(
     provider_id: &str,
     kind: ProviderType,
     env_var: Option<&str>,
     paths: &Paths,
 ) -> Option<(Secret, KeySource)> {
-    let var = env_var
-        .map(str::to_string)
-        .or_else(|| default_env_var(kind, provider_id));
-    if let Some(var) = var
-        && let Ok(v) = std::env::var(&var)
-        && !v.trim().is_empty()
-    {
-        return Some((Secret::new(v.trim()), KeySource::Env(var)));
-    }
-    let creds = read_credentials(paths);
-    let key = creds
-        .get(provider_id)?
-        .get("api_key")?
-        .as_str()?
-        .trim()
-        .to_string();
-    (!key.is_empty()).then(|| (Secret::new(key), KeySource::File))
+    Keys::new(paths).lookup(provider_id, kind, env_var)
 }
 
 /// Resolve the API key for a configured provider.
@@ -113,25 +423,14 @@ pub fn api_key(provider_id: &str, cfg: &ProviderConfig) -> Option<Secret> {
     .map(|(s, _)| s)
 }
 
-pub fn store(paths: &Paths, provider_id: &str, key: &str) -> std::io::Result<std::path::PathBuf> {
-    let mut creds = read_credentials(paths);
-    let mut t = toml::Table::new();
-    t.insert(
-        "api_key".into(),
-        toml::Value::String(key.trim().to_string()),
-    );
-    creds.insert(provider_id.to_string(), t);
-    write_credentials(paths, &creds)?;
-    Ok(credentials_path(paths))
+/// [`Keys::save`] with the process default keychain.
+pub fn store(paths: &Paths, provider_id: &str, key: &str) -> std::io::Result<Saved> {
+    Keys::new(paths).save(provider_id, key)
 }
 
+/// [`Keys::remove`] with the process default keychain.
 pub fn remove(paths: &Paths, provider_id: &str) -> std::io::Result<bool> {
-    let mut creds = read_credentials(paths);
-    let removed = creds.remove(provider_id).is_some();
-    if removed {
-        write_credentials(paths, &creds)?;
-    }
-    Ok(removed)
+    Keys::new(paths).remove(provider_id)
 }
 
 /// Names of environment variables that look like credentials. Child processes
@@ -150,6 +449,16 @@ pub fn is_secret_var(name: &str) -> bool {
 mod tests {
     use super::*;
 
+    fn paths(tag: &str) -> Paths {
+        let home = std::env::temp_dir().join(format!("low-creds-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        Paths::from_env(move |k| (k == "LOW_HOME").then(|| home.clone()), None)
+    }
+
+    fn no_env(_: &str) -> Option<String> {
+        None
+    }
+
     #[test]
     fn secret_var_detection() {
         assert!(is_secret_var("ANTHROPIC_API_KEY"));
@@ -160,44 +469,122 @@ mod tests {
 
     #[test]
     fn credentials_file_round_trip_and_permissions() {
-        let home = std::env::temp_dir().join(format!("low-creds-{}", std::process::id()));
-        let paths = Paths::from_env(
-            |k| {
-                if k == "LOW_HOME" {
-                    Some(home.clone())
-                } else {
-                    None
-                }
-            },
-            None,
-        );
-        let path = store(&paths, "lowtest", "sk-test-123").unwrap();
-        let (k, src) = lookup(
-            "lowtest",
-            ProviderType::OpenaiCompatible,
-            Some("LOW_TEST_NO_SUCH_VAR"),
-            &paths,
-        )
-        .unwrap();
+        let paths = paths("file");
+        let keys = Keys::with_store(&paths, None).with_env(no_env);
+        let saved = keys.save("lowtest", "sk-test-123").unwrap();
+        let Saved::File {
+            path,
+            keychain_error: None,
+        } = &saved
+        else {
+            panic!("{saved:?}")
+        };
+        assert!(saved.describe().contains("credentials.toml"));
+        let (k, src) = keys
+            .lookup(
+                "lowtest",
+                ProviderType::OpenaiCompatible,
+                Some("LOW_TEST_KEY"),
+            )
+            .unwrap();
         assert_eq!(k.expose(), "sk-test-123");
         assert_eq!(src, KeySource::File);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(
-                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
                 0o600
             );
         }
-        assert!(remove(&paths, "lowtest").unwrap());
+        assert!(keys.remove("lowtest").unwrap());
+        assert!(!keys.remove("lowtest").unwrap());
         assert!(
-            lookup(
+            keys.lookup(
                 "lowtest",
                 ProviderType::OpenaiCompatible,
-                Some("LOW_TEST_NO_SUCH_VAR"),
-                &paths
+                Some("LOW_TEST_KEY")
             )
             .is_none()
         );
+        let _ = std::fs::remove_dir_all(paths.config.parent().unwrap());
+    }
+
+    #[test]
+    fn keys_go_to_the_keychain_and_are_found_in_order() {
+        let paths = paths("order");
+        let chain = Arc::new(MemoryKeyStore::new());
+        let keys = Keys::with_store(&paths, Some(chain.clone())).with_env(no_env);
+
+        // A key saved before the keychain existed is still found, and moves on the next save.
+        Keys::with_store(&paths, None)
+            .save("openai", "sk-old")
+            .unwrap();
+        let (k, src) = keys.lookup("openai", ProviderType::Openai, None).unwrap();
+        assert_eq!((k.expose(), src), ("sk-old", KeySource::File));
+
+        let saved = keys.save("openai", "  sk-new \n").unwrap();
+        assert_eq!(saved, Saved::Keychain("the test keychain".into()));
+        assert_eq!(chain.saved("openai").as_deref(), Some("sk-new"));
+        assert!(
+            !read_credentials(&paths).contains_key("openai"),
+            "the plain-text copy is gone"
+        );
+        let (k, src) = keys.lookup("openai", ProviderType::Openai, None).unwrap();
+        assert_eq!(k.expose(), "sk-new");
+        assert_eq!(src, KeySource::Keychain("the test keychain".into()));
+
+        // The environment wins over both.
+        let with_env = keys
+            .clone()
+            .with_env(|k| (k == "OPENAI_API_KEY").then(|| "sk-from-env".to_string()));
+        let (k, src) = with_env
+            .lookup("openai", ProviderType::Openai, None)
+            .unwrap();
+        assert_eq!(k.expose(), "sk-from-env");
+        assert_eq!(src, KeySource::Env("OPENAI_API_KEY".into()));
+
+        // Removing clears the keychain and the file.
+        Keys::with_store(&paths, None)
+            .save("openai", "sk-stray")
+            .unwrap();
+        assert!(keys.remove("openai").unwrap());
+        assert!(chain.saved("openai").is_none());
+        assert!(keys.lookup("openai", ProviderType::Openai, None).is_none());
+        let _ = std::fs::remove_dir_all(paths.config.parent().unwrap());
+    }
+
+    #[test]
+    fn a_failing_keychain_falls_back_to_the_file() {
+        let paths = paths("broken");
+        let keys =
+            Keys::with_store(&paths, Some(Arc::new(MemoryKeyStore::broken()))).with_env(no_env);
+        let saved = keys.save("anthropic", "sk-ant-1").unwrap();
+        match &saved {
+            Saved::File {
+                keychain_error: Some(e),
+                ..
+            } => assert!(e.contains("locked"), "{e}"),
+            other => panic!("{other:?}"),
+        }
+        let (k, src) = keys
+            .lookup("anthropic", ProviderType::Anthropic, None)
+            .unwrap();
+        assert_eq!((k.expose(), src), ("sk-ant-1", KeySource::File));
+        // Removing reports the keychain error, but still clears the file.
+        assert!(keys.remove("anthropic").is_err());
+        assert!(!read_credentials(&paths).contains_key("anthropic"));
+        let _ = std::fs::remove_dir_all(paths.config.parent().unwrap());
+    }
+
+    #[test]
+    fn the_keychain_can_be_switched_off() {
+        assert!(keychain_wanted(None));
+        assert!(keychain_wanted(Some("on")));
+        for off in ["off", "0", "No", "false", "file"] {
+            assert!(!keychain_wanted(Some(off)), "{off}");
+        }
+        // Nothing in the tests has opted in, so the real keychain is never used.
+        assert!(default_store().is_none());
     }
 }

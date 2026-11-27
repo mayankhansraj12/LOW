@@ -153,9 +153,10 @@ low local run ./model.gguf          # start it (stop with: low local stop --all)
 ## Privacy
 
 No telemetry, ever. Requests go only to the providers you configure, plus Hugging Face
-when you download a model. API keys come from environment variables or a credentials file
-readable only by you, never from `config.toml`, and they are never logged. `HF_TOKEN` is
-sent to huggingface.co only.
+when you download a model. API keys come from environment variables, the system keychain
+(macOS Keychain, Windows Credential Manager, or the Secret Service on Linux) or a
+credentials file readable only by you, never from `config.toml`, and they are never
+logged. `HF_TOKEN` is sent to huggingface.co only.
 
 ## Contributing
 

@@ -30,6 +30,9 @@ globset = "0.4.22"
 regex = "1.13.2"
 similar = "3.2.1"
 shlex = "2.0.1"
+# OS keychain: Keychain Services on macOS, Credential Manager on Windows, and the Secret
+# Service over D-Bus (pure Rust, no libdbus) on Linux and the BSDs.
+keyring = { version = "4.2.0", default-features = false, features = ["v1"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

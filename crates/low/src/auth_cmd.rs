@@ -3,7 +3,7 @@
 use crate::cli::AuthCmd;
 use anyhow::bail;
 use low_core::config::{Config, Paths, ProviderType};
-use low_core::secrets::{self, KeySource};
+use low_core::secrets::{self, KeySource, Saved};
 use std::io::{BufRead, IsTerminal, Write};
 use std::process::ExitCode;
 
@@ -50,11 +50,15 @@ pub fn run(cmd: AuthCmd, paths: &Paths, cfg: &Config) -> anyhow::Result<ExitCode
             if key.is_empty() {
                 bail!("no key entered");
             }
-            let path = secrets::store(paths, &provider, &key)?;
-            println!(
-                "saved the {provider} key to {} (readable only by you)",
-                Paths::pretty(&path)
-            );
+            let saved = secrets::store(paths, &provider, &key)?;
+            println!("saved the {provider} key to {}", saved.describe());
+            if let Saved::File {
+                keychain_error: Some(e),
+                ..
+            } = &saved
+            {
+                println!("note: the system keychain could not be used ({e})");
+            }
             Ok(ExitCode::SUCCESS)
         }
         AuthCmd::Rm { provider } => {
@@ -81,6 +85,7 @@ pub fn run(cmd: AuthCmd, paths: &Paths, cfg: &Config) -> anyhow::Result<ExitCode
             for (id, kind, env) in rows {
                 let state = match secrets::lookup(&id, kind, env.as_deref(), paths) {
                     Some((_, KeySource::Env(v))) => format!("key from ${v}"),
+                    Some((_, KeySource::Keychain(name))) => format!("key from {name}"),
                     Some((_, KeySource::File)) => "key from credentials.toml".to_string(),
                     None => format!(
                         "no key (set {} or run `low auth set {id}`)",
@@ -90,8 +95,16 @@ pub fn run(cmd: AuthCmd, paths: &Paths, cfg: &Config) -> anyhow::Result<ExitCode
                 };
                 println!("  {id:<14} {state}");
             }
+            let file = Paths::pretty(&paths.config.join("credentials.toml"));
+            match secrets::default_store() {
+                Some(store) => println!(
+                    "\nSaved keys go to {} (LOW_KEYCHAIN=off keeps them in {file} instead).",
+                    store.name()
+                ),
+                None => println!("\nSaved keys go to {file} (readable only by you)."),
+            }
             println!(
-                "\nClaude needs an API key: Anthropic does not allow third-party apps to use claude.ai sign-in."
+                "Claude needs an API key: Anthropic does not allow third-party apps to use claude.ai sign-in."
             );
             Ok(ExitCode::SUCCESS)
         }
