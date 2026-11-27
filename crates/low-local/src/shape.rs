@@ -168,6 +168,17 @@ fn per_layer(v: Option<&GgufValue>, n: usize, default: u32) -> Vec<u32> {
     }
 }
 
+/// Architectures whose sliding-window layout llama.cpp hard-codes instead of storing it in
+/// the GGUF: every Nth layer is full attention, the rest use the window.
+fn builtin_swa_pattern(arch: &str) -> Option<u64> {
+    Some(match arch {
+        "gpt-oss" | "gemma2" => 2,
+        "cohere2" | "llama4" | "exaone4" | "smallthinker" => 4,
+        "gemma3" | "gemma-embedding" => 6,
+        _ => return None,
+    })
+}
+
 impl ModelShape {
     pub fn from_meta(m: &GgufMeta) -> Self {
         let arch = m.arch().to_string();
@@ -230,6 +241,12 @@ impl ModelShape {
                             }
                         }
                     }
+                }
+            }
+        } else if let Some(p) = swa_window.and(builtin_swa_pattern(m.arch())) {
+            for (i, l) in layers.iter_mut().enumerate() {
+                if !(i as u64 + 1).is_multiple_of(p) {
+                    *l = LayerKind::Swa;
                 }
             }
         } else if swa_window.is_some() {
@@ -467,5 +484,28 @@ mod tests {
             8 * 8 * 128 * 2 * 2
         );
         assert!(s.summary().contains("looped x3"));
+    }
+
+    #[test]
+    fn hard_coded_swa_layouts() {
+        // gpt-oss stores the window but not the layout: llama.cpp alternates the layers.
+        let bytes = Builder::new()
+            .kv("general.architecture", V::Str("gpt-oss".into()))
+            .kv("gpt-oss.block_count", V::U32(24))
+            .kv("gpt-oss.embedding_length", V::U32(2880))
+            .kv("gpt-oss.attention.head_count", V::U32(64))
+            .kv("gpt-oss.attention.head_count_kv", V::U32(8))
+            .kv("gpt-oss.attention.key_length", V::U32(64))
+            .kv("gpt-oss.attention.value_length", V::U32(64))
+            .kv("gpt-oss.attention.sliding_window", V::U32(128))
+            .build();
+        let len = bytes.len() as u64;
+        let s = ModelShape::from_meta(&read_from(Cursor::new(bytes), len).unwrap());
+        assert_eq!(s.full_attn_layers(), 12);
+        assert_eq!(s.count(LayerKind::Swa), 12);
+        assert_eq!(
+            s.kv_bytes_per_token(KvType::F16, KvType::F16),
+            12 * 8 * 64 * 2 * 2
+        );
     }
 }
