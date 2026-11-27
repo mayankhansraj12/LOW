@@ -366,7 +366,7 @@ extension SelfTest {
         let home = SelfTestHome(
             root: root, home: root.appendingPathComponent("home", isDirectory: true),
             project: root.appendingPathComponent("project", isDirectory: true),
-            script: root.appendingPathComponent("mock.json"))
+            script: root.appendingPathComponent("mock.jsonl"))
         let config = home.home.appendingPathComponent("config", isDirectory: true)
         try files.createDirectory(at: config, withIntermediateDirectories: true)
         try files.createDirectory(at: home.project, withIntermediateDirectories: true)
@@ -375,9 +375,7 @@ extension SelfTest {
             .write(to: config.appendingPathComponent("config.toml"))
         try Data("# The self-test's project\n".utf8)
             .write(to: home.project.appendingPathComponent("README.md"))
-        // One scripted answer per model request.
-        try JSONEncoder().encode(MockScript(replies: [.init(text: mockReply)]))
-            .write(to: home.script)
+        try mockScript().write(to: home.script)
         setenv("LOW_HOME", home.home.path, 1)
         // Keys in a file under LOW_HOME: no keychain prompt, no real key read.
         setenv("LOW_KEYCHAIN", "off", 1)
@@ -385,12 +383,13 @@ extension SelfTest {
         return ["--mock", home.script.path]
     }
 
-    /// `{"replies":[{"text":"..."}]}`, the file `low host --mock` reads.
-    private struct MockScript: Encodable {
-        struct Reply: Encodable {
-            var text: String
-        }
-
-        var replies: [Reply]
+    /// What `low host --mock` reads: JSON lines, first the model sessions open (the
+    /// config's default), then one reply per model request.
+    static func mockScript() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        let model = try encoder.encode(["model": "mock/self-test"])
+        let reply = try encoder.encode(["text": mockReply])
+        return model + Data("\n".utf8) + reply + Data("\n".utf8)
     }
 }
