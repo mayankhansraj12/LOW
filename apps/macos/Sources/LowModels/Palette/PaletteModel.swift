@@ -39,6 +39,9 @@ import Observation
     @ObservationIgnored private var previewed: String?
     /// Set while the model changes the query itself and refreshes on its own terms.
     @ObservationIgnored private var quiet = false
+    /// The user moved off the first row since the list last changed: a refresh of the
+    /// catalog keeps their row; otherwise the first row stays current.
+    @ObservationIgnored private var moved = false
 
     public init(client: any LowClient, env: AppEnvironment) {
         self.client = client
@@ -77,6 +80,7 @@ import Observation
     /// Put a row under the arrow keys.
     public func highlight(_ id: PaletteItem.ID) {
         guard items.contains(where: { $0.id == id }) else { return }
+        moved = true
         setCurrent(id)
     }
 
@@ -161,10 +165,12 @@ import Observation
         groups = PaletteModel.results(for: query, in: catalog, step: step)
         let ids = items.map(\.id)
         if let preferred, ids.contains(preferred) {
+            moved = true
             setCurrent(preferred)
-        } else if keepCurrent, let currentID, ids.contains(currentID) {
+        } else if keepCurrent, moved, let currentID, ids.contains(currentID) {
             setCurrent(currentID)
         } else {
+            moved = false
             setCurrent(ids.first)
         }
     }
@@ -172,6 +178,7 @@ import Observation
     private func move(by offset: Int, wrapping: Bool) {
         let ids = items.map(\.id)
         guard !ids.isEmpty else { return }
+        moved = true
         let at = currentID.flatMap { ids.firstIndex(of: $0) } ?? (offset > 0 ? -1 : ids.count)
         let next =
             wrapping

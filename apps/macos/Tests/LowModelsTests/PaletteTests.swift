@@ -295,6 +295,32 @@ struct PaletteModelTests {
         #expect(model.current == nil)
     }
 
+    @Test("a new catalog starts on the first row; one the user moved to survives a refresh")
+    func refreshKeepsMovedRow() async throws {
+        let model = PaletteModel(client: FakeHost(), env: .testing())
+        #expect(model.current?.title == "New session")
+        model.catalog = try await PaletteFixture.catalog()
+        #expect(model.current?.title == "Document the config options")
+        model.apply(.app(.status(id: "s4", status: .finished)))
+        #expect(model.current?.title == "Document the config options")
+        model.moveDown()
+        model.moveDown()
+        #expect(model.current?.title == "Add retry to the fetch client")
+        model.apply(.app(.status(id: "s7", status: .running)))
+        #expect(model.current?.title == "Add retry to the fetch client")
+        // The theme step starts on the theme in effect, and stays there when the host's
+        // longer list arrives.
+        model.catalog.options[.theme] = PaletteOption.themes(
+            PaletteOption.builtinThemes, current: "low-light")
+        model.query = "switch theme"
+        model.choose()
+        #expect(model.current?.title == "low-light")
+        model.catalog.options[.theme] = PaletteOption.themes(
+            PaletteOption.builtinThemes + ["sunset"], current: "low-light")
+        #expect(model.current?.title == "low-light")
+        #expect(model.items.count == 5)
+    }
+
     @Test("Enter closes the palette, then hands over the row")
     func choosing() async throws {
         let model = try await palette()
