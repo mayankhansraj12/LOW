@@ -161,6 +161,9 @@ pub struct LocalModel {
     pub sampling: SamplingProfiles,
     #[serde(default)]
     pub extra_args: Vec<String>,
+    /// Where the file came from (written by `low local pull`; informational).
+    #[serde(default)]
+    pub source: Option<String>,
     /// Measured prompt-reading speed (written by `low local bench`).
     #[serde(default)]
     pub read_tps: Option<f32>,
