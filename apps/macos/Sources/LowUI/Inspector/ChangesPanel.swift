@@ -93,7 +93,6 @@ struct ChangesPanel: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .frame(height: rowHeight * CGFloat(min(model.changes.count, ChangesPanel.visibleRows)))
-        .accessibilityLabel(Text(A11y.changes))
     }
 
     @ViewBuilder private func row(_ file: ChangedFile) -> some View {
@@ -174,11 +173,14 @@ struct ChangesPanel: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .loaded(let diff):
+                // A new answer for the same file keeps the view, and where it was scrolled;
+                // another file starts at its top.
                 InspectorDiffView(
                     diff: diff, path: file.path, width: width, showAll: showAll,
                     onShowAll: { showAll = true }, onHunk: { hunk = $0 }
                 )
                 .equatable()
+                .id(file.path)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

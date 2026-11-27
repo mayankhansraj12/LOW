@@ -95,6 +95,7 @@ struct InspectorDiffView: View, Equatable {
             .focusable()
             .focused($isFocused)
             .focusEffectDisabled()
+            .focusRing(isFocused, corner: 0, inside: true)
             .onKeyPress(characters: CharacterSet(charactersIn: "np")) { press in
                 let hunks = rows.hunks
                 guard !hunks.isEmpty else { return .ignored }
