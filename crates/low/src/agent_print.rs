@@ -33,6 +33,7 @@ pub fn engine_config(
     paths: &Paths,
     target: &Target,
     headless: bool,
+    resume: Option<low_core::session::LoadedSession>,
 ) -> anyhow::Result<EngineConfig> {
     let mut config = cfg.clone();
     config.permissions.allow.extend(cli.allow.iter().cloned());
@@ -65,6 +66,7 @@ pub fn engine_config(
         strict_history: false,
         system_extra: cli.system.clone(),
         server: target.server.clone(),
+        resume,
     })
 }
 
@@ -103,8 +105,9 @@ pub async fn run(
     paths: &Paths,
     target: Target,
     prompt: String,
+    resume: Option<low_core::session::LoadedSession>,
 ) -> anyhow::Result<ExitCode> {
-    let ec = engine_config(cli, cfg, paths, &target, true)?;
+    let ec = engine_config(cli, cfg, paths, &target, true, resume)?;
     let handle = engine::spawn(ec);
     let Some((snapshot, mut rx)) = handle.attach().await else {
         bail!("the engine stopped unexpectedly")

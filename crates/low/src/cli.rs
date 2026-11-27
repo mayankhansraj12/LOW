@@ -1,7 +1,7 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use low_types::ReasoningLevel;
 
-#[derive(Debug, Parser)]
+#[derive(Clone, Debug, Parser)]
 #[command(
     name = "low",
     version,
@@ -67,8 +67,22 @@ pub struct Cli {
     #[arg(long)]
     pub no_tools: bool,
 
+    /// Continue the most recent session in this folder.
+    #[arg(short = 'c', long = "continue", global = true)]
+    pub continue_last: bool,
+
+    /// Resume a session by id (see `low sessions`).
+    #[arg(short = 'r', long = "resume", value_name = "ID", global = true)]
+    pub resume: Option<String>,
+
     #[command(subcommand)]
     pub command: Option<Cmd>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum ExportFormat {
+    Md,
+    Json,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -81,7 +95,7 @@ pub enum OutputFormat {
     StreamJson,
 }
 
-#[derive(Debug, Subcommand)]
+#[derive(Clone, Debug, Subcommand)]
 pub enum Cmd {
     /// Check the installation: paths, hardware, llama-server and providers.
     Doctor,
@@ -89,6 +103,15 @@ pub enum Cmd {
     Tui,
     /// Open the graphical interface.
     Gui,
+    /// List saved sessions for this folder.
+    Sessions,
+    /// Export a session as Markdown or JSON.
+    Export {
+        /// Session id (see `low sessions`).
+        id: String,
+        #[arg(long, value_enum, default_value_t = ExportFormat::Md)]
+        format: ExportFormat,
+    },
     /// Manage local GGUF models (llama.cpp).
     Local {
         #[command(subcommand)]
@@ -96,7 +119,7 @@ pub enum Cmd {
     },
 }
 
-#[derive(Debug, Subcommand)]
+#[derive(Clone, Debug, Subcommand)]
 pub enum LocalCmd {
     /// Show what a GGUF model needs in memory (reads metadata only).
     Inspect {

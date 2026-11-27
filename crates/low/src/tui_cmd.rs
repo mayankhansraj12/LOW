@@ -13,7 +13,12 @@ pub fn prefs_file(paths: &Paths) -> std::path::PathBuf {
     paths.state.join("ui.toml")
 }
 
-pub async fn run(cli: &Cli, cfg: &Config, paths: &Paths) -> anyhow::Result<ExitCode> {
+pub async fn run(
+    cli: &Cli,
+    cfg: &Config,
+    paths: &Paths,
+    resume: Option<low_core::session::LoadedSession>,
+) -> anyhow::Result<ExitCode> {
     if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
         anyhow::bail!(
             "the terminal interface needs an interactive terminal; use `low -p \"...\"` in scripts"
@@ -21,7 +26,7 @@ pub async fn run(cli: &Cli, cfg: &Config, paths: &Paths) -> anyhow::Result<ExitC
     }
     let target = crate::wiring::resolve(cli, cfg).await?;
     let owned = target.owned_server.clone();
-    let ec = engine_config(cli, cfg, paths, &target, false)?;
+    let ec = engine_config(cli, cfg, paths, &target, false, resume)?;
     let handle = engine::spawn(ec);
 
     let prefs_path = prefs_file(paths);

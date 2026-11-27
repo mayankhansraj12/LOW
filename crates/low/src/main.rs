@@ -5,6 +5,7 @@ mod cli;
 mod doctor;
 mod local_cmd;
 mod print;
+mod sessions_cmd;
 mod tui_cmd;
 mod wiring;
 
@@ -38,8 +39,17 @@ fn main() -> ExitCode {
     }
 }
 
-async fn run(cli: Cli, paths: Paths) -> anyhow::Result<ExitCode> {
+async fn run(mut cli: Cli, paths: Paths) -> anyhow::Result<ExitCode> {
     let cfg = config::load_user(&paths)?;
+    let resume = sessions_cmd::resume_target(&cli, &paths)?;
+    if let Some(r) = &resume
+        && cli.model.is_none()
+        && cli.base_url.is_none()
+        && r.model.contains('/')
+    {
+        // Keep talking to the model the session used.
+        cli.model = Some(r.model.clone());
+    }
     if let Some(prompt) = cli.print.clone() {
         let prompt = agent_print::with_stdin(prompt)?;
         let target = wiring::resolve(&cli, &cfg).await?;
@@ -47,7 +57,7 @@ async fn run(cli: Cli, paths: Paths) -> anyhow::Result<ExitCode> {
         let result = if cli.no_tools {
             print::run_plain(&cli, target, prompt).await
         } else {
-            agent_print::run(&cli, &cfg, &paths, target, prompt).await
+            agent_print::run(&cli, &cfg, &paths, target, prompt, resume).await
         };
         if let Some(id) = owned {
             // keep_alive = "session": free the model's memory when we are done.
@@ -57,7 +67,9 @@ async fn run(cli: Cli, paths: Paths) -> anyhow::Result<ExitCode> {
     }
     match cli.command {
         Some(Cmd::Doctor) => doctor::run(&paths, &cfg).await,
-        Some(Cmd::Tui) | None => tui_cmd::run(&cli, &cfg, &paths).await,
+        Some(Cmd::Tui) | None => tui_cmd::run(&cli, &cfg, &paths, resume).await,
+        Some(Cmd::Sessions) => sessions_cmd::list(&paths),
+        Some(Cmd::Export { id, format }) => sessions_cmd::export(&paths, &id, format),
         Some(Cmd::Gui) => {
             eprintln!("The graphical interface is being built.");
             Ok(ExitCode::from(2))
