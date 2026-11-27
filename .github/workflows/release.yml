@@ -1,0 +1,140 @@
+name: Release
+
+# Push a tag like `v0.1.0` to build every platform and open a draft release. Run it by
+# hand (workflow_dispatch) to get the same archives as workflow artifacts, without a release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Run on macOS 11 and later.
+  MACOSX_DEPLOYMENT_TARGET: "11.0"
+
+jobs:
+  build:
+    name: ${{ matrix.target }} (${{ matrix.variant }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # `full` has the graphical interface; `lite` is terminal-only and smaller.
+          - { os: macos-latest, target: aarch64-apple-darwin, variant: full }
+          - { os: macos-latest, target: aarch64-apple-darwin, variant: lite }
+          - { os: macos-latest, target: x86_64-apple-darwin, variant: full }
+          - { os: macos-latest, target: x86_64-apple-darwin, variant: lite }
+          # Ubuntu 22.04 keeps the glibc requirement low.
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, variant: full }
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, variant: lite }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, variant: full }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, variant: lite }
+          # Fully static, for any Linux (terminal only).
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-musl, variant: lite }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, variant: full }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, variant: lite }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain and target
+        shell: bash
+        run: |
+          rustup toolchain install
+          rustup target add ${{ matrix.target }}
+
+      - name: Linux GUI libraries
+        if: runner.os == 'Linux' && matrix.variant == 'full'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev
+
+      - name: musl tools
+        if: contains(matrix.target, 'musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}-${{ matrix.variant }}
+
+      - name: Build
+        shell: bash
+        run: |
+          features=""
+          if [ "${{ matrix.variant }}" = "full" ]; then features="--features gui"; fi
+          cargo build --release --locked -p low --target ${{ matrix.target }} $features
+
+      - name: Smoke test
+        # The x86_64 macOS build is cross-compiled on an arm64 runner.
+        if: matrix.target != 'x86_64-apple-darwin'
+        shell: bash
+        run: |
+          exe="target/${{ matrix.target }}/release/low"
+          "$exe" --version
+          "$exe" local catalog > /dev/null
+
+      - name: Package
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="low"
+          if [ "${{ matrix.variant }}" = "lite" ]; then name="low-lite"; fi
+          stage="$name-${GITHUB_REF_NAME//\//-}-${{ matrix.target }}"
+          exe="target/${{ matrix.target }}/release/low"
+          if [ "$RUNNER_OS" = "Windows" ]; then exe="$exe.exe"; fi
+          mkdir -p dist "$stage"
+          cp "$exe" README.md LICENSE-MIT LICENSE-APACHE CHANGELOG.md "$stage/"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            7z a "dist/$stage.zip" "$stage" > /dev/null
+          else
+            tar -czf "dist/$stage.tar.gz" "$stage"
+          fi
+          ls -l dist
+          echo "artifact=$name-${{ matrix.target }}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.artifact }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Draft release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Create the draft release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'EOF'
+          What changed: see CHANGELOG.md.
+
+          Which download: `low-…` includes the graphical interface; `low-lite-…` is
+          terminal-only and smaller. The `x86_64-unknown-linux-musl` build is static and runs
+          on any Linux.
+
+          Check a download: `sha256sum -c SHA256SUMS --ignore-missing`
+          (macOS: `shasum -a 256 -c SHA256SUMS --ignore-missing`).
+          EOF
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --draft \
+            --title "LOW $GITHUB_REF_NAME" \
+            --notes-file notes.md
