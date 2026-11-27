@@ -14,12 +14,15 @@ reproduce, the affected version (`low --version`) and your platform.
 - **Permission modes:** `plan` (read-only), `ask` (default: edits and commands ask first),
   `accept-edits`, and `auto` (requires an explicit `--dangerously-auto` flag until OS
   sandboxing lands).
-- **Path guard:** writes stay inside the workspace (plus `--add-dir` roots); sensitive
-  locations such as `~/.ssh`, `~/.aws` and `~/.gnupg` are denied.
+- **Path guard:** writes stay inside the workspace (plus folders listed in
+  `permissions.add_dirs`); sensitive locations such as `~/.ssh`, `~/.aws` and `~/.gnupg`
+  are denied.
 - **Command classifier:** compound shell commands are split and each part must be allowed;
   `sudo`, destructive deletes, `curl | sh` and paths outside the workspace always ask.
-- **Secrets:** API keys come from the environment or OS keychain, are never written to
-  config files or logs, and are removed from the environment of tool subprocesses.
+- **Secrets:** API keys come from the environment or a credentials file readable only by
+  you (`credentials.toml`, mode 0600). They are never written to `config.toml` or logs, and
+  are removed from the environment of tool subprocesses. `HF_TOKEN` is sent only to
+  huggingface.co.
 - **Local servers:** managed llama-server instances bind to 127.0.0.1 with a random API key.
 - **No OS sandbox yet.** macOS `sandbox-exec` and Linux Landlock profiles are planned for
   v0.2. Until then, review approvals carefully when using untrusted models or repositories.

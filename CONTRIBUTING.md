@@ -11,8 +11,9 @@ ground rules shape every change.
   sent within an epoch. The prefix-stability tests in `low-core` guard this.
 - **No telemetry.** Do not add analytics, crash reporting or phone-home code.
 - **Never log secrets.** Use `Secret` for credentials; never print headers or keys.
-- **Licences.** Dependencies must be MIT, Apache-2.0, BSD, ISC, Zlib or similar
-  permissive licences (no GPL/MPL).
+- **Licences.** Dependencies must be under permissive licences (MIT, Apache-2.0, BSD,
+  ISC, Zlib and the others listed in `deny.toml`), or offer one as an option. No GPL,
+  LGPL or MPL-only crates. CI runs `cargo deny check`.
 
 ## Workspace layout
 
@@ -22,7 +23,7 @@ ground rules shape every change.
 | `low-providers` | Provider trait, SSE, OpenAI-compatible / Anthropic adapters |
 | `low-local` | Hardware probe, GGUF reader, memory fit, llama-server lifecycle |
 | `low-core` | Config, engine, context management, tools, permissions, sessions |
-| `low-view` | Shared view-model, markdown, themes, keymap |
+| `low-view` | Shared view-model, markdown, themes, slash commands |
 | `low-tui` | Terminal UI (ratatui) |
 | `low-gui` | GUI (egui), optional |
 | `low` | The binary |
@@ -35,10 +36,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-Tests that need a real model are `#[ignore]`d; run them with a local llama-server:
-
-```sh
-LOW_SMOKE_BASE_URL=http://127.0.0.1:8080/v1 cargo test --workspace -- --ignored
-```
+All tests run offline: providers and downloads are tested against small local HTTP
+servers, and the engine against a scripted mock model. If you changed a dependency, also
+run `cargo deny check` (install it with `cargo install cargo-deny`).
 
 Keep commits small and focused, with a short imperative summary line.
