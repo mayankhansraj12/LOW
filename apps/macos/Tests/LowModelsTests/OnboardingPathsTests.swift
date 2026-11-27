@@ -340,7 +340,8 @@ struct OnboardingPathsTests {
 
     @Test("server: Ollama is detected, a model chosen, and it becomes the default")
     func serverOllama() async throws {
-        let h = try OnboardingHarness()
+        let folder = try temporaryFolder("parsekit")
+        let h = try OnboardingHarness(folder: folder)
         h.model.getStarted()
         h.model.choose(.server)
         let server = h.model.server
@@ -362,6 +363,15 @@ struct OnboardingPathsTests {
         #expect(h.model.step == .project)
         // The built-in provider: nothing but the default model is written.
         #expect(h.settings == ["default_model": "ollama/granite4.2:3b"])
+
+        // To the end: Start opens the first session with that model.
+        h.answerStart(model: "ollama/granite4.2:3b")
+        await h.model.project.chooseFolder()
+        await h.model.finish()
+        let opened = try #require(h.model.session)
+        #expect(opened.model == "ollama/granite4.2:3b")
+        #expect(h.handoffs.last == .session(opened))
+        #expect(h.model.banner == nil)
     }
 
     @Test("server: another server is added as a provider with its key")
