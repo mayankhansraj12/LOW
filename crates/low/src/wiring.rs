@@ -93,7 +93,8 @@ pub async fn resolve(cli: &Cli, cfg: &Config) -> anyhow::Result<Target> {
             return from_compat(p, None).await;
         }
         bail!(
-            "no model configured.\n  Point at a running server:  low -p \"hi\" --base-url http://127.0.0.1:8080/v1\n  \
+            "no model configured yet.\n  Set one up:                low setup\n  \
+             Or use a running server:   low --base-url http://127.0.0.1:8080/v1\n  \
              Or set `default_model` in {}",
             low_core::config::Paths::pretty(&low_core::config::Paths::resolve().config_file())
         );
@@ -126,22 +127,21 @@ pub async fn resolve(cli: &Cli, cfg: &Config) -> anyhow::Result<Target> {
     }
 
     match r.provider.as_str() {
-        "openai" => {
-            let key = std::env::var("OPENAI_API_KEY").ok().map(Secret::new);
-            if key.is_none() {
-                bail!("OPENAI_API_KEY is not set");
-            }
-            let p = OpenAiCompat::new("openai", default_url(Dialect::OpenAi), key, Dialect::OpenAi);
-            from_compat(p, Some(r.model)).await
-        }
-        "openrouter" => {
-            let key = std::env::var("OPENROUTER_API_KEY").ok().map(Secret::new);
-            let p = OpenAiCompat::new(
-                "openrouter",
-                default_url(Dialect::OpenRouter),
-                key,
-                Dialect::OpenRouter,
-            );
+        "openai" | "openrouter" => {
+            let (kind, dialect) = if r.provider == "openai" {
+                (ProviderType::Openai, Dialect::OpenAi)
+            } else {
+                (ProviderType::Openrouter, Dialect::OpenRouter)
+            };
+            let paths = low_core::config::Paths::resolve();
+            let Some((key, _)) = secrets::lookup(&r.provider, kind, None, &paths) else {
+                bail!(
+                    "no {0} API key: set {1} or run `low auth set {0}`",
+                    r.provider,
+                    secrets::default_env_var(kind, &r.provider).unwrap_or_default()
+                );
+            };
+            let p = OpenAiCompat::new(r.provider.clone(), default_url(dialect), Some(key), dialect);
             from_compat(p, Some(r.model)).await
         }
         "ollama" => {
