@@ -2609,6 +2609,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "low-bridge"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "low-core",
+ "low-types",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "low-core"
 version = "0.1.0"
 dependencies = [

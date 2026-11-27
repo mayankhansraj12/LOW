@@ -1,0 +1,1477 @@
+//! Protocol 1 between the LOW app and `low host --stdio`: every message, exactly as it
+//! appears on the wire.
+//!
+//! `docs/bridge-protocol.md` explains each method and field; the fixtures in
+//! `tests/fixtures/bridge/` are the reference conversations, and `tests/wire_fixtures.rs`
+//! checks that every line of them decodes into these types and encodes back unchanged.
+//!
+//! Conventions, so that serde here and `Codable` in Swift write the same JSON:
+//!
+//! - A field that is not an `Option` is always present, including `false`, `0`, `""` and
+//!   `[]`. The exceptions are the style bits `Span::s` and `TermRun::a`, left out when 0.
+//! - An `Option` field is left out when it is `None`; these types never write `null`.
+//! - Types passed through from the engine unchanged ([`Op`], [`AppEvent`], [`OpenSession`]
+//!   and the leaf types of [`Status`]) keep their own serde shapes, which write `null` in a
+//!   few places (`OpenSession::New::model`, `Op::SetReasoning::level`).
+
+use low_types::{
+    AppEvent, ContextMeter, ItemId, Level, Op, OpenSession, PermissionMode, PreviewKind, Project,
+    ProjectId, ReadProgressInfo, ReasoningLevel, RequestId, ServerStatus, SessionId, SessionMeta,
+    SessionStats, SessionStatus, Todo, ToolKind, ToolSummary, TurnStats,
+};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// The protocol version. Raised only for a change old clients cannot read.
+pub const PROTOCOL: u32 = 1;
+
+fn is_zero(v: &u8) -> bool {
+    *v == 0
+}
+
+// ---------------------------------------------------------------------------------------
+// Envelope and errors
+// ---------------------------------------------------------------------------------------
+
+/// One line on the wire, before its params or result are typed.
+///
+/// A request has `id` and `method`; a response has `id` and one of `result` and `error`;
+/// a notification (host to client only) has `method` and no `id`. A `jsonrpc` member is
+/// accepted and ignored, and never sent.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Envelope {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub params: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<RpcError>,
+}
+
+impl Envelope {
+    pub fn request(id: u64, method: &str, params: Value) -> Self {
+        Self {
+            id: Some(id),
+            method: Some(method.to_string()),
+            params: Some(params),
+            ..Default::default()
+        }
+    }
+
+    pub fn ok(id: u64, result: Value) -> Self {
+        Self {
+            id: Some(id),
+            result: Some(result),
+            ..Default::default()
+        }
+    }
+
+    pub fn err(id: u64, error: RpcError) -> Self {
+        Self {
+            id: Some(id),
+            error: Some(error),
+            ..Default::default()
+        }
+    }
+
+    pub fn notification(method: &str, params: Value) -> Self {
+        Self {
+            method: Some(method.to_string()),
+            params: Some(params),
+            ..Default::default()
+        }
+    }
+
+    /// The line to write: compact JSON without the trailing newline.
+    pub fn to_line(&self) -> String {
+        serde_json::to_string(self).expect("an envelope always serialises")
+    }
+}
+
+/// Why a request failed. Clients switch on `kind`; `code` follows JSON-RPC.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RpcError {
+    pub code: i32,
+    pub kind: ErrorKind,
+    /// For people: shown in the app as it is.
+    pub message: String,
+}
+
+impl RpcError {
+    pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            code: kind.code(),
+            kind,
+            message: message.into(),
+        }
+    }
+
+    pub fn bad_params(message: impl Into<String>) -> Self {
+        Self::new(ErrorKind::BadParams, message)
+    }
+
+    pub fn unsupported(method: &str) -> Self {
+        Self::new(
+            ErrorKind::Unsupported,
+            format!("`{method}` is not supported by this host yet"),
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorKind {
+    /// The params do not match the method (missing field, wrong type, unknown variant).
+    BadParams,
+    UnknownMethod,
+    UnknownProject,
+    /// No open session has this id (open it first, or it was closed).
+    UnknownSession,
+    /// The method needs `session.attach` first.
+    NotAttached,
+    /// The session is open in another LOW process.
+    Locked,
+    /// The session could not start: no model, a server that failed to load, a bad log.
+    OpenFailed,
+    /// Reading or writing a file failed.
+    Io,
+    /// The request was cancelled, e.g. by `shutdown`.
+    Cancelled,
+    /// This host does not implement the method or the option yet.
+    Unsupported,
+}
+
+impl ErrorKind {
+    /// The JSON-RPC code sent with this kind.
+    pub fn code(self) -> i32 {
+        match self {
+            ErrorKind::UnknownMethod => -32601,
+            ErrorKind::BadParams => -32602,
+            _ => -32000,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Methods
+// ---------------------------------------------------------------------------------------
+
+/// A method of the protocol: its name, params and result.
+pub trait Method {
+    const NAME: &'static str;
+    type Params: Serialize + DeserializeOwned;
+    type Result: Serialize + DeserializeOwned;
+}
+
+/// Serialise to a string and parse it again, so floats keep the digits a line carries
+/// (`serde_json::to_value` widens `f32` to `f64` and prints the noise).
+pub fn to_exact_value<T: Serialize>(value: &T) -> Value {
+    let text = serde_json::to_string(value).expect("wire types always serialise");
+    serde_json::from_str(&text).expect("serde_json reads what it writes")
+}
+
+macro_rules! methods {
+    ($( $(#[doc = $doc:literal])* $name:literal => $marker:ident($params:ident) -> $result:ident; )*) => {
+        /// One marker type per method, named after it, for typed calls and dispatch.
+        pub mod methods {
+            use super::Method;
+            $(
+                $(#[doc = $doc])*
+                #[derive(Clone, Copy, Debug)]
+                pub struct $marker;
+                impl Method for $marker {
+                    const NAME: &'static str = $name;
+                    type Params = super::$params;
+                    type Result = super::$result;
+                }
+            )*
+        }
+
+        /// Every method of protocol 1, in the order of the protocol document.
+        pub const METHODS: &[&str] = &[$($name),*];
+
+        /// A request with its params typed by method.
+        #[derive(Clone, Debug, PartialEq)]
+        pub enum Request {
+            $( $marker($params), )*
+        }
+
+        impl Request {
+            pub fn method(&self) -> &'static str {
+                match self {
+                    $( Request::$marker(_) => $name, )*
+                }
+            }
+
+            /// Type the params of `method`. A missing `params` member counts as `{}`.
+            pub fn parse(method: &str, params: Option<Value>) -> Result<Request, RpcError> {
+                let params = params.unwrap_or_else(|| Value::Object(Default::default()));
+                match method {
+                    $(
+                        $name => serde_json::from_value(params)
+                            .map(Request::$marker)
+                            .map_err(|e| RpcError::bad_params(format!("{method}: {e}"))),
+                    )*
+                    other => Err(RpcError::new(
+                        ErrorKind::UnknownMethod,
+                        format!("unknown method `{other}`"),
+                    )),
+                }
+            }
+
+            /// The params as they go on the wire.
+            pub fn params(&self) -> Value {
+                match self {
+                    $( Request::$marker(p) => to_exact_value(p), )*
+                }
+            }
+        }
+
+        /// Decode `result` as the result type of `method` and encode it again: the value a
+        /// conforming peer would have written. Fixture tests compare it with the original.
+        pub fn retype_result(method: &str, result: Value) -> Result<Value, String> {
+            match method {
+                $(
+                    $name => serde_json::from_value::<$result>(result)
+                        .map(|r| to_exact_value(&r))
+                        .map_err(|e| format!("{method} result: {e}")),
+                )*
+                other => Err(format!("unknown method `{other}`")),
+            }
+        }
+    };
+}
+
+methods! {
+    /// The first request. Says which protocol the client speaks; returns what the app
+    /// needs before it draws anything.
+    "hello" => Hello(HelloParams) -> Hello;
+    /// Close every session, stop local servers this host started, reply, then exit.
+    "shutdown" => Shutdown(Empty) -> Empty;
+    /// The app window became hidden or visible. While hidden the host sends no
+    /// `session.update` and no `term.frame`.
+    "ui.visible" => UiVisible(VisibleParams) -> Empty;
+
+    "projects.list" => ProjectsList(Empty) -> ProjectList;
+    /// Add a folder (or find it, when it is already listed).
+    "projects.add" => ProjectsAdd(PathParams) -> Project;
+    "projects.remove" => ProjectsRemove(ProjectRef) -> Empty;
+    /// Rename, pin or trust a project. Fields left out stay as they are.
+    "projects.update" => ProjectsUpdate(ProjectUpdate) -> Project;
+
+    /// Saved sessions of a project, newest first, with what each is doing now.
+    "sessions.list" => SessionsList(SessionsQuery) -> SessionList;
+    "sessions.rename" => SessionsRename(SessionRename) -> Empty;
+    "sessions.archive" => SessionsArchive(SessionArchive) -> Empty;
+
+    /// Start a new session or resume a saved one; resuming an open session returns it.
+    "session.open" => SessionOpen(OpenSession) -> SessionOpened;
+    "session.close" => SessionClose(SessionRef) -> Empty;
+    /// Start watching a session: its state now, then `session.update` notifications.
+    "session.attach" => SessionAttach(AttachParams) -> SessionState;
+    /// Stop the updates. The session keeps running.
+    "session.detach" => SessionDetach(SessionRef) -> Empty;
+    /// Older cells: those with an index below `before`, at most `limit`, ascending.
+    "session.cells" => SessionCells(CellsQuery) -> CellList;
+    /// The full text of one cell (tool output up to the 64 KB cap, assistant markdown).
+    "session.cell_text" => SessionCellText(CellRef) -> CellText;
+    /// Send what the user typed: a message, or a slash command.
+    "session.send" => SessionSend(SendParams) -> SendResult;
+    /// Pass an engine operation through unchanged (approval, interrupt, mode, ...).
+    "session.op" => SessionOp(OpParams) -> Empty;
+    /// The user has seen the session: a `finished` status goes back to `idle`.
+    "session.seen" => SessionSeen(SessionRef) -> Empty;
+    /// The diff of one changed file, from before the session first changed it to now.
+    "session.diff" => SessionDiff(DiffQuery) -> Diff;
+
+    /// Files and folders of the session's project for `@` completion.
+    "complete.files" => CompleteFiles(FilesQuery) -> FileList;
+
+    /// Show the session as the terminal interface draws it. Returns a full frame; changed
+    /// rows follow as `term.frame`.
+    "term.open" => TermOpen(TermSize) -> TermFrame;
+    "term.input" => TermInput(TermInputParams) -> Empty;
+    /// A full frame follows as `term.frame`.
+    "term.resize" => TermResize(TermSize) -> Empty;
+    "term.close" => TermClose(SessionRef) -> Empty;
+
+    "jobs.start" => JobsStart(JobStart) -> JobStarted;
+    "jobs.cancel" => JobsCancel(JobRef) -> Empty;
+    /// Running jobs, then unfinished downloads that can be resumed.
+    "jobs.list" => JobsList(Empty) -> JobList;
+
+    /// This machine, the local models, the running servers and the catalog with fit hints.
+    "models.overview" => ModelsOverview(Empty) -> ModelsOverview;
+
+    "settings.get" => SettingsGet(Empty) -> Settings;
+    /// Set one key of config.toml in place, keeping comments and layout.
+    "settings.set" => SettingsSet(SettingSet) -> Empty;
+    /// UI preferences shared with the terminal interface (`<state>/ui.toml`).
+    "prefs.set" => PrefsSet(PrefsParams) -> Empty;
+    "themes.list" => ThemesList(Empty) -> ThemeList;
+    /// A theme's colours, built-in or from `<config>/themes/<name>.toml`.
+    "themes.get" => ThemesGet(NameParams) -> Theme;
+
+    /// Which providers have an API key, and where it comes from. Never the key itself.
+    "keys.status" => KeysStatus(Empty) -> KeyList;
+    /// Store a key in the keychain (or `credentials.toml`). Never logged or echoed.
+    "keys.set" => KeysSet(KeySet) -> Empty;
+    "keys.remove" => KeysRemove(ProviderRef) -> Empty;
+
+    /// Check a permission rule such as `bash(cargo test*)` without saving it.
+    "rules.check" => RulesCheck(RuleParams) -> RuleCheck;
+}
+
+/// `{}`: a method without params, or with nothing to return.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Empty {}
+
+// ---------------------------------------------------------------------------------------
+// Notifications
+// ---------------------------------------------------------------------------------------
+
+/// Host to client, without an `id`.
+// Built and serialised at once, never stored in bulk, so the size spread does not matter.
+#[allow(clippy::large_enum_variant)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "method", content = "params")]
+pub enum Notification {
+    /// Sidebar-level events: sessions opened and closed, status dots, titles, notices.
+    #[serde(rename = "app.event")]
+    AppEvent(AppEvent),
+    /// What changed in an attached session since the last update.
+    #[serde(rename = "session.update")]
+    SessionUpdate(SessionUpdate),
+    /// Changed rows of an open terminal view.
+    #[serde(rename = "term.frame")]
+    TermFrame(TermFrame),
+    /// The whole job, each time it changes.
+    #[serde(rename = "job.event")]
+    JobEvent(Job),
+}
+
+/// Every notification method of protocol 1.
+pub const NOTIFICATIONS: &[&str] = &["app.event", "session.update", "term.frame", "job.event"];
+
+impl Notification {
+    pub fn to_line(&self) -> String {
+        serde_json::to_string(self).expect("notifications always serialise")
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// hello
+// ---------------------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HelloParams {
+    /// The protocol the client speaks. The host answers `unsupported` when it differs.
+    pub protocol: u32,
+    pub client: ClientInfo,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClientInfo {
+    pub name: String,
+    pub version: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Hello {
+    pub protocol: u32,
+    /// The host's LOW version.
+    pub version: String,
+    /// config.toml exists. When false the app starts onboarding.
+    pub has_config: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_model: Option<String>,
+    /// `auto` permission mode may be chosen.
+    pub auto_allowed: bool,
+    /// 8 GB of memory or less: smaller windows, no highlighting, no animations.
+    pub low_memory: bool,
+    pub total_ram_mb: u64,
+    pub paths: HostPaths,
+    /// The theme in effect (`ui.toml`, then config.toml, then `low-dark`).
+    pub theme: Theme,
+    pub show_thinking: bool,
+    /// Slash commands for help and `/` completion.
+    pub commands: Vec<CommandInfo>,
+    pub keymap: Vec<KeyBinding>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HostPaths {
+    pub config: String,
+    pub data: String,
+    pub state: String,
+    pub cache: String,
+}
+
+/// A theme's colours as `#rrggbb`, the same fields as `low_view::Theme`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Theme {
+    pub name: String,
+    pub dark: bool,
+    /// Use the system's own text and background colours (the `mono` theme).
+    pub terminal_default: bool,
+    pub colors: ThemeColors,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ThemeColors {
+    pub background: String,
+    pub surface: String,
+    pub border: String,
+    pub text: String,
+    pub text_muted: String,
+    pub accent: String,
+    pub user: String,
+    pub assistant: String,
+    pub thinking: String,
+    pub tool: String,
+    pub success: String,
+    pub warning: String,
+    pub error: String,
+    pub selection: String,
+    pub code: String,
+    pub diff_add: String,
+    pub diff_del: String,
+    pub meter_ok: String,
+    pub meter_warn: String,
+    pub meter_crit: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CommandInfo {
+    /// e.g. `/mode`, or `# <note>`.
+    pub name: String,
+    /// e.g. `plan|ask|accept-edits|auto`; empty when the command takes none.
+    pub args: String,
+    pub about: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KeyBinding {
+    /// e.g. `interrupt`, `toggle_thinking`, `palette`.
+    pub action: String,
+    /// e.g. `ctrl+t`, `shift+tab`, `cmd+k`, `f2`.
+    pub chord: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VisibleParams {
+    pub visible: bool,
+}
+
+// ---------------------------------------------------------------------------------------
+// Projects and saved sessions
+// ---------------------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProjectList {
+    pub projects: Vec<Project>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PathParams {
+    pub path: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProjectRef {
+    pub id: ProjectId,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProjectUpdate {
+    pub id: ProjectId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trusted: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionsQuery {
+    pub project: ProjectId,
+    /// List archived sessions instead of the others. Left out: false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionList {
+    pub sessions: Vec<SessionRow>,
+}
+
+/// A saved session as the sidebar lists it: [`SessionMeta`] plus what it is doing now.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionRow {
+    #[serde(flatten)]
+    pub meta: SessionMeta,
+    pub status: SessionStatus,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionRename {
+    pub project: ProjectId,
+    pub id: SessionId,
+    pub title: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionArchive {
+    pub project: ProjectId,
+    pub id: SessionId,
+    pub archived: bool,
+}
+
+// ---------------------------------------------------------------------------------------
+// Open sessions
+// ---------------------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionOpened {
+    pub id: SessionId,
+    pub project: ProjectId,
+    /// `provider/model`.
+    pub model: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionRef {
+    pub id: SessionId,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AttachParams {
+    pub id: SessionId,
+    /// How many of the latest cells to return (200; 100 in low-memory mode).
+    pub window: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CellsQuery {
+    pub id: SessionId,
+    pub before: u32,
+    pub limit: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CellList {
+    pub cells: Vec<Cell>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CellRef {
+    pub id: SessionId,
+    pub index: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CellText {
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SendParams {
+    pub id: SessionId,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SendResult {
+    pub action: SendAction,
+    /// `theme`: the name (left out: open the picker). `rewind`: the number of turns.
+    /// `note`: the text to show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arg: Option<String>,
+}
+
+/// What `session.send` did. Everything but `sent` is for the app to carry out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SendAction {
+    /// Sent to the engine: a message (queued while a turn runs) or a command it runs.
+    Sent,
+    Help,
+    Theme,
+    ToggleThinking,
+    Rewind,
+    Note,
+    Quit,
+    /// `/tui` or `/gui`: switch between the rich and the terminal view.
+    SwitchUi,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OpParams {
+    pub id: SessionId,
+    /// The engine's own `Op`, e.g. `{"type":"interrupt"}`. `suspend` and `shutdown` are
+    /// refused with `bad_params` (use `session.close`).
+    pub op: Op,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DiffQuery {
+    pub id: SessionId,
+    pub path: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Diff {
+    pub path: String,
+    pub lines: Vec<DiffLine>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FilesQuery {
+    pub id: SessionId,
+    /// What follows the `@`; matched as a path prefix, then as a subsequence.
+    pub query: String,
+    pub limit: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FileList {
+    pub items: Vec<FileItem>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FileItem {
+    /// Relative to the project, with `/` separators.
+    pub path: String,
+    pub dir: bool,
+}
+
+// ---------------------------------------------------------------------------------------
+// Session view: state, updates and cells
+// ---------------------------------------------------------------------------------------
+
+/// A session as `session.attach` returns it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionState {
+    pub id: SessionId,
+    /// The `seq` of the last update folded into this state. The next update has `seq + 1`.
+    pub seq: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub cwd: String,
+    /// Cells in the whole session; their indices are `0..total_cells`.
+    pub total_cells: u32,
+    /// The last `window` cells, ascending by index.
+    pub cells: Vec<Cell>,
+    pub status: Status,
+    pub pending: Vec<PendingView>,
+    pub todos: Vec<Todo>,
+    pub changes: Vec<ChangedFile>,
+}
+
+/// What changed in an attached session. Apply `truncate`, then `cells` in order, then
+/// replace whichever of `status`, `pending`, `todos` and `changes` are present.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionUpdate {
+    pub id: SessionId,
+    /// One more than the previous update of this session.
+    pub seq: u64,
+    /// Drop every cell whose index is `truncate` or more (a rewind).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncate: Option<u32>,
+    pub cells: Vec<CellPatch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<Status>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<Vec<PendingView>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub todos: Option<Vec<Todo>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<Vec<ChangedFile>>,
+}
+
+/// One entry of the transcript.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Cell {
+    /// Position in the session, from 0. Stable: only `truncate` removes cells.
+    pub index: u32,
+    /// Changes with every change of the cell; renderers cache by it.
+    pub version: u64,
+    pub kind: CellKind,
+    /// Notice cells only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<Level>,
+    /// Tool title (`read src/lib.rs`) or report title; empty for other cells.
+    pub title: String,
+    /// User, thinking, notice, report and divider cells: the text. Tool cells: the last
+    /// 4096 bytes of output. Assistant cells: empty (see `blocks`).
+    pub text: String,
+    /// Length in bytes of the cell's full text on the host (assistant: the markdown).
+    pub text_len: u32,
+    /// Assistant cells: the parsed markdown. Empty for other kinds.
+    pub blocks: Vec<Block>,
+    pub streaming: bool,
+    /// User cells: the transcript item, for rewinding to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<ItemId>,
+    /// Tool cells, once the call finished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<ToolSummary>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CellKind {
+    User,
+    Assistant,
+    Thinking,
+    Tool,
+    Notice,
+    Report,
+    Divider,
+}
+
+/// Tool cells keep only this many bytes of output on the client (`Cell::text`).
+pub const TOOL_TEXT_TAIL: usize = 4096;
+
+/// A change to one cell. Every patch carries the cell's new `version`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum CellPatch {
+    /// A new cell (index = the current count) or a replacement of an existing one.
+    Put { cell: Cell },
+    /// Append to `text`: thinking text and tool output. Tool cells then drop bytes from
+    /// the front until `text` is at most [`TOOL_TEXT_TAIL`] bytes, and to the next
+    /// character boundary. `text_len` grows by the length of `text`.
+    Append {
+        index: u32,
+        version: u64,
+        text: String,
+    },
+    /// Replace `blocks[from..]` with `blocks` (streaming markdown re-parses only the tail).
+    Blocks {
+        index: u32,
+        version: u64,
+        from: u32,
+        blocks: Vec<Block>,
+        text_len: u32,
+        streaming: bool,
+    },
+    /// The cell stopped streaming, or a tool call finished.
+    Meta {
+        index: u32,
+        version: u64,
+        streaming: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summary: Option<ToolSummary>,
+    },
+}
+
+/// A block of markdown: `{"kind":"p","spans":[...]}`, `{"kind":"code","lang":"rust",...}`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Block {
+    #[serde(flatten)]
+    pub kind: BlockKind,
+    /// Inline text. Code blocks: the code, lines separated by `\n`, no trailing newline.
+    /// Rules and table rows: empty.
+    pub spans: Vec<Span>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum BlockKind {
+    #[serde(rename = "p")]
+    Paragraph,
+    #[serde(rename = "h")]
+    Heading {
+        /// 1 to 6.
+        level: u8,
+    },
+    Code {
+        /// The fence's language, or empty.
+        lang: String,
+    },
+    /// A list item; nested lists have a higher `depth`.
+    Item {
+        depth: u8,
+        /// `•` or `3.`.
+        marker: String,
+    },
+    Quote,
+    Rule,
+    /// A table row: one list of spans per column.
+    Row {
+        header: bool,
+        cells: Vec<Vec<Span>>,
+    },
+}
+
+/// A run of text with one style. Short keys: there are many of these.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Span {
+    pub t: String,
+    /// Style bits, see [`style`]. Left out when 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub s: u8,
+    /// Syntax class in highlighted code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub c: Option<Tok>,
+    /// Link target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub href: Option<String>,
+}
+
+/// Bits of [`Span::s`].
+pub mod style {
+    pub const BOLD: u8 = 1;
+    pub const ITALIC: u8 = 2;
+    pub const CODE: u8 = 4;
+    pub const LINK: u8 = 8;
+    pub const STRIKE: u8 = 16;
+}
+
+/// Syntax classes of highlighted code; the app maps them to theme colours.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tok {
+    Keyword,
+    String,
+    Comment,
+    Number,
+    Type,
+    Func,
+    Punct,
+}
+
+/// The status bar, the context meter and the model, sent whole when any of it changes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Status {
+    /// A turn is running. Messages sent now wait for it.
+    pub busy: bool,
+    pub phase: Phase,
+    /// `tool`: the tool's title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase_label: Option<String>,
+    /// Unix milliseconds when the phase began. The app counts the elapsed time itself.
+    pub phase_since_ms: i64,
+    /// A local model reading the prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reading: Option<ReadProgressInfo>,
+    pub mode: PermissionMode,
+    /// `provider/model`.
+    pub model: String,
+    /// Left out: the provider's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<ReasoningLevel>,
+    pub meter: ContextMeter,
+    pub stats: SessionStats,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_turn: Option<TurnStats>,
+    /// The local server behind this session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<ServerStatus>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    Idle,
+    /// The model is reading the prompt (local models report progress in `reading`).
+    Reading,
+    Thinking,
+    Writing,
+    /// A tool runs; `phase_label` says which.
+    Tool,
+    /// Waiting for the user: an approval or a question.
+    Waiting,
+}
+
+/// An approval or a question waiting for the user, oldest first.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum PendingView {
+    Approval {
+        /// Answer with `{"type":"approval","data":{"request":id,...}}` in `session.op`.
+        id: RequestId,
+        /// e.g. `edit src/lib.rs`, `bash cargo test`.
+        title: String,
+        kind: ToolKind,
+        preview_kind: PreviewKind,
+        /// A diff for edits; the command or text, as `ctx` lines, otherwise.
+        preview: Vec<DiffLine>,
+        risk: Vec<String>,
+        /// The rule "always allow" would add, e.g. `bash(cargo test*)`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        suggested_rule: Option<String>,
+    },
+    Ask {
+        /// Answer with `{"type":"ask_answer","data":{"request":id,"answer":...}}`.
+        id: RequestId,
+        question: String,
+        /// Suggested answers; the user may also type one.
+        options: Vec<String>,
+    },
+}
+
+/// One line of a diff or preview.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DiffLine {
+    pub k: DiffKind,
+    /// The line without its `+`, `-` or ` ` prefix.
+    pub t: String,
+    /// Line number in the old file (`ctx` and `del` lines of a diff).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub o: Option<u32>,
+    /// Line number in the new file (`ctx` and `add` lines of a diff).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub n: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiffKind {
+    Ctx,
+    Add,
+    Del,
+    /// `@@ -12,7 +12,9 @@` (the text is the whole header).
+    Hunk,
+    /// File headers and notes such as `\ No newline at end of file`.
+    Meta,
+}
+
+/// A file the session changed, measured from before its first change.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChangedFile {
+    /// Relative to the project when inside it, else absolute.
+    pub path: String,
+    /// The file did not exist before, so reverting it deletes it.
+    pub created: bool,
+    pub added: u32,
+    pub removed: u32,
+    /// Tool calls that changed it.
+    pub edits: u32,
+}
+
+// ---------------------------------------------------------------------------------------
+// Terminal view
+// ---------------------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TermSize {
+    pub id: SessionId,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TermInputParams {
+    pub id: SessionId,
+    #[serde(flatten)]
+    pub input: TermInput,
+}
+
+/// `{"key":{...}}`, `{"text":"é"}`, `{"paste":"..."}` or `{"scroll":3}`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TermInput {
+    Key(TermKey),
+    /// Text from the input method (dead keys, IME). One character is typed as a key.
+    Text(String),
+    Paste(String),
+    /// Lines to scroll the transcript: positive up, negative down.
+    Scroll(i32),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TermKey {
+    pub code: KeyCode,
+    /// `char`: exactly one Unicode scalar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ch: Option<String>,
+    /// `f`: 1 to 35.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub n: Option<u8>,
+    pub mods: Vec<KeyMod>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyCode {
+    Char,
+    Enter,
+    Tab,
+    BackTab,
+    Backspace,
+    Esc,
+    Up,
+    Down,
+    Left,
+    Right,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Delete,
+    Insert,
+    F,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyMod {
+    Shift,
+    Ctrl,
+    Alt,
+}
+
+/// Rows of the terminal interface that changed since the last frame.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TermFrame {
+    pub id: SessionId,
+    /// One more than the previous frame of this view.
+    pub seq: u64,
+    pub cols: u16,
+    pub rows: u16,
+    /// `[x, y]` of the cursor, in cells from the top left. Left out: hidden.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<[u16; 2]>,
+    /// Clear the grid first: rows not listed are blank.
+    pub full: bool,
+    pub lines: Vec<TermLine>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TermLine {
+    pub y: u16,
+    /// Left to right, not overlapping. Columns no run covers are blank.
+    pub runs: Vec<TermRun>,
+}
+
+/// Cells with one style. Each grapheme of `t` takes one column, except that a two-column
+/// grapheme is always a run of its own, so columns cannot drift.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TermRun {
+    pub x: u16,
+    pub t: String,
+    /// `#rrggbb`; left out: the theme's text colour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fg: Option<String>,
+    /// `#rrggbb`; left out: the theme's background.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bg: Option<String>,
+    /// Attribute bits, see [`attr`]. Left out when 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub a: u8,
+}
+
+/// Bits of [`TermRun::a`].
+pub mod attr {
+    pub const BOLD: u8 = 1;
+    pub const DIM: u8 = 2;
+    pub const ITALIC: u8 = 4;
+    pub const UNDERLINE: u8 = 8;
+    pub const REVERSE: u8 = 16;
+}
+
+// ---------------------------------------------------------------------------------------
+// Jobs
+// ---------------------------------------------------------------------------------------
+
+/// A background job, numbered from 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct JobId(pub u64);
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct JobStart {
+    pub spec: JobSpec,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct JobStarted {
+    pub job: Job,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct JobRef {
+    pub job: JobId,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct JobList {
+    pub jobs: Vec<Job>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum JobSpec {
+    /// Download a GGUF model and add it to config.toml. `spec` is a catalog id,
+    /// `owner/repo`, `owner/repo:QUANT` or a huggingface.co link; `file` picks one file.
+    Pull {
+        spec: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file: Option<String>,
+    },
+    /// Ask a provider whether an API key works, without spending tokens. The client sends
+    /// `key`; the host never sends it back.
+    ValidateKey {
+        provider: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
+    },
+    /// The models a provider offers, or an OpenAI-compatible server at an address.
+    ListModels { provider: String },
+}
+
+/// A job as the app shows it. `job.event` sends the whole job each time it changes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Job {
+    pub id: JobId,
+    pub spec: JobSpec,
+    pub title: String,
+    pub state: JobState,
+    /// Progress: bytes for downloads. Never goes down within a job.
+    pub done: u64,
+    /// 0 when not known yet.
+    pub total: u64,
+    /// What it is doing now, e.g. `checking the part downloaded earlier`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// How it ended, for people.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// `done` jobs: what they produced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<JobResult>,
+    /// Unix seconds.
+    pub started: i64,
+    pub updated: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobState {
+    Queued,
+    Running,
+    Done,
+    Failed,
+    /// Cancelled; a cancelled download resumes when started again.
+    Cancelled,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum JobResult {
+    Pull(PulledModel),
+    ValidateKey(KeyCheckResult),
+    ListModels(ModelList),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PulledModel {
+    /// `local/<id>`, once the model is in config.toml.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    pub path: String,
+    pub bytes: u64,
+    /// Bytes fetched by this run (fewer than `bytes` after a resume).
+    pub fetched: u64,
+    /// The Hugging Face page of the file, at the commit it came from.
+    pub source: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KeyCheckResult {
+    pub provider: String,
+    pub check: KeyCheck,
+    /// Models the key can use, when the check listed them.
+    pub models: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyCheck {
+    Works,
+    /// The provider refused it (HTTP 401 or 403).
+    Rejected,
+    /// Offline, or another answer from the provider.
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelList {
+    pub provider: String,
+    /// For a server address: the base URL that answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    pub models: Vec<ListedModel>,
+    /// The suggested model, as an index into `models`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ListedModel {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// More about it, e.g. prices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+// ---------------------------------------------------------------------------------------
+// Models
+// ---------------------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelsOverview {
+    pub machine: Machine,
+    pub installed: Vec<InstalledModel>,
+    pub running: Vec<RunningServer>,
+    pub catalog: Vec<CatalogEntry>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Machine {
+    pub os: String,
+    pub os_version: String,
+    pub arch: String,
+    pub cpu: String,
+    pub cpu_threads: u32,
+    pub ram_total_mb: u64,
+    pub ram_available_mb: u64,
+    pub apple_silicon: bool,
+    pub gpus: Vec<Gpu>,
+    /// Memory a local model may use, after the headroom left for the system.
+    pub budget_mb: u64,
+    /// The llama-server LOW would start, if one was found.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_binary: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Gpu {
+    pub name: String,
+    /// `metal`, `cuda`, `vulkan`, `rocm`, `sycl`, `cpu` or `other`.
+    pub backend: String,
+    pub total_mb: u64,
+    pub free_mb: u64,
+    /// Shares memory with the CPU.
+    pub unified: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct InstalledModel {
+    /// The id in config.toml, e.g. `granite-4.2-3b`.
+    pub id: String,
+    /// The model to choose, e.g. `local/granite-4.2-3b`.
+    pub model: String,
+    pub path: String,
+    pub bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    pub fit: Fit,
+    /// The context the fit planner would choose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ctx: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RunningServer {
+    /// The local model id.
+    pub model: String,
+    pub pid: u32,
+    pub port: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ctx: Option<u32>,
+    /// Unix seconds.
+    pub started: i64,
+    /// Started by this host, so it stops at shutdown (unless `keep_alive = "always"`).
+    pub owned: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CatalogEntry {
+    pub id: String,
+    pub name: String,
+    pub about: String,
+    pub license: String,
+    /// Hugging Face repo, `owner/name`.
+    pub repo: String,
+    /// Smallest quantised file, in GB.
+    pub smallest_gb: f64,
+    pub fit: Fit,
+    pub installed: bool,
+}
+
+/// Whether a model fits this machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fit {
+    Fits,
+    /// Fits, with little room to spare.
+    Tight,
+    NoFit,
+    /// Not checked yet (no header read).
+    Unknown,
+}
+
+// ---------------------------------------------------------------------------------------
+// Settings, preferences, themes, keys, rules
+// ---------------------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Settings {
+    /// The config.toml path.
+    pub file: String,
+    pub exists: bool,
+    /// The whole configuration as JSON, defaults filled in (the same keys as config.toml).
+    pub config: Value,
+    /// The file does not parse; `config` then holds the defaults.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SettingSet {
+    /// Dotted path, e.g. `default_model`, `ui.theme`, `permissions.default_mode`.
+    pub key: String,
+    /// A string, number, boolean, or an array of them.
+    pub value: Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PrefsParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_thinking: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ThemeList {
+    /// Built-in themes first, then custom ones.
+    pub names: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NameParams {
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KeyList {
+    pub keys: Vec<KeyStatus>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KeyStatus {
+    pub provider: String,
+    pub source: KeySource,
+    /// `env`: the variable that holds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeySource {
+    Env,
+    Keychain,
+    /// `credentials.toml`.
+    File,
+    Missing,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KeySet {
+    pub provider: String,
+    pub key: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProviderRef {
+    pub provider: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RuleParams {
+    pub rule: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RuleCheck {
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn method_names_are_unique_and_parse() {
+        let mut names = METHODS.to_vec();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), METHODS.len());
+        let r = Request::parse("projects.list", None).unwrap();
+        assert_eq!(r.method(), "projects.list");
+        assert_eq!(r.params(), json!({}));
+    }
+
+    #[test]
+    fn errors_distinguish_unknown_methods_from_bad_params() {
+        let e = Request::parse("session.frobnicate", None).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::UnknownMethod);
+        assert_eq!(e.code, -32601);
+        let e = Request::parse("session.attach", Some(json!({"window": 5}))).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::BadParams);
+        assert!(e.message.contains("id"), "{}", e.message);
+    }
+
+    #[test]
+    fn floats_keep_their_digits() {
+        #[derive(Serialize)]
+        struct F {
+            x: f32,
+        }
+        assert_eq!(to_exact_value(&F { x: 23.7 }), json!({"x": 23.7}));
+    }
+
+    #[test]
+    fn blocks_flatten_their_kind() {
+        let b = Block {
+            kind: BlockKind::Heading { level: 2 },
+            spans: vec![Span {
+                t: "Plan".into(),
+                ..Default::default()
+            }],
+        };
+        let v = to_exact_value(&b);
+        assert_eq!(
+            v,
+            json!({"kind": "h", "level": 2, "spans": [{"t": "Plan"}]})
+        );
+        assert_eq!(serde_json::from_value::<Block>(v).unwrap(), b);
+    }
+
+    #[test]
+    fn term_input_flattens_into_its_params() {
+        let p = TermInputParams {
+            id: SessionId("s".into()),
+            input: TermInput::Paste("hi".into()),
+        };
+        let v = to_exact_value(&p);
+        assert_eq!(v, json!({"id": "s", "paste": "hi"}));
+        assert_eq!(serde_json::from_value::<TermInputParams>(v).unwrap(), p);
+    }
+}
