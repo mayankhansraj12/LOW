@@ -48,6 +48,7 @@ use crate::wire::{
 };
 use crate::{BridgeConfig, changes, jobs, settings, term};
 use low_core::host::{Host, HostError};
+use low_core::secrets::{self, Keys};
 use low_types::{AppEvent, Op, OpenSession, Project, ProjectId, SessionId, SessionStatus};
 use low_view::slash::{self, UiCommand};
 use serde::Serialize;
@@ -141,6 +142,8 @@ type Job = Pin<Box<dyn Future<Output = ()> + Send>>;
 /// What every handler gets.
 pub(crate) struct Ctx {
     pub host: Host,
+    /// API keys, in the keychain the host's jobs read (`HostConfig::key_store`).
+    pub keys: Keys,
     /// Where replies and notifications go.
     pub out: Out,
     /// The attached sessions.
@@ -177,11 +180,15 @@ impl Ctx {
             host.targets = Some(m.factory());
         }
         let auto_allowed = host.auto_allowed;
+        // The same keychain the host's jobs use; `Host::start` takes the config.
+        let store = host.key_store.clone().or_else(secrets::default_store);
+        let keys = Keys::with_store(&host.paths, store);
         let (host, host_events) = Host::start(host);
         let views = Arc::new(Views::default());
         let events = stdio::forward(host_events, out.clone(), views.clone());
         Arc::new(Ctx {
             host,
+            keys,
             out,
             views,
             events,

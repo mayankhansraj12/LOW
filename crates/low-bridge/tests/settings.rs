@@ -1,0 +1,288 @@
+//! Settings, preferences, themes and rules end to end (package R2): the real host on a
+//! `tokio::io::duplex` in a temporary home. config.toml edited in place with its comments,
+//! a file that does not parse, custom themes with their palettes, `ui.toml` shared with
+//! the terminal interface, and the rule checker.
+
+mod common;
+
+use common::{Client, Home};
+use low_bridge::BridgeConfig;
+use low_core::host::HostConfig;
+use low_core::models::Machine;
+use low_core::secrets::MemoryKeyStore;
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+fn host(home: &Home) -> Client {
+    let mut cfg = HostConfig::new(home.paths.clone());
+    cfg.key_store = Some(Arc::new(MemoryKeyStore::new()));
+    // An 8 GB Mac: 5461 MiB for the GPU.
+    cfg.machine = Some(Machine {
+        free_mib: 5461,
+        about: "a test machine".into(),
+    });
+    Client::start_cfg(
+        BridgeConfig {
+            host: cfg,
+            mock: None,
+        },
+        1 << 20,
+    )
+}
+
+fn config_text(home: &Home) -> String {
+    std::fs::read_to_string(home.paths.config_file()).unwrap()
+}
+
+const MINE: &str = "# My LOW settings.\n\
+default_model = \"local/a\" # the usual one\n\
+\n\
+[context]\n\
+# Warn me early.\n\
+warn_pct = 60\n\
+\n\
+[permissions]\n\
+allow = [\"read\"] # safe ones\n";
+
+#[tokio::test]
+async fn settings_set_edits_config_toml_in_place_and_reloads_it() {
+    let home = Home::new("settings-set");
+    home.write("home/config/config.toml", MINE);
+    let mut c = host(&home);
+    assert_eq!(c.hello().await["default_model"], "local/a");
+
+    for (key, value) in [
+        ("default_model", json!("anthropic/claude-sonnet-5")),
+        ("context.warn_pct", json!(75)),
+        // A whole number for a float is written as one.
+        ("context.max_read_secs_per_result", json!(20)),
+        ("permissions.allow", json!(["read", "bash(cargo test*)"])),
+        ("permissions.default_mode", json!("accept-edits")),
+        ("app.notify.sound", json!(true)),
+        ("app.text_scale", json!(110)),
+        ("default_effort", json!("high")),
+        ("providers.lab.type", json!("openai-compatible")),
+        ("providers.lab.base_url", json!("http://127.0.0.1:1234/v1")),
+    ] {
+        assert_eq!(
+            c.call("settings.set", json!({"key": key, "value": value}))
+                .await,
+            Ok(json!({})),
+            "{key}"
+        );
+    }
+    let text = config_text(&home);
+    for kept in [
+        "# My LOW settings.\n",
+        "default_model = \"anthropic/claude-sonnet-5\" # the usual one\n",
+        "# Warn me early.\nwarn_pct = 75\n",
+        "allow = [\"read\", \"bash(cargo test*)\"] # safe ones\n",
+        "max_read_secs_per_result = 20.0\n",
+        "[app.notify]\nsound = true\n",
+    ] {
+        assert!(text.contains(kept), "{kept:?} in\n{text}");
+    }
+
+    let s = c.ok("settings.get", json!({})).await;
+    assert_eq!(s["exists"], true);
+    assert_eq!(
+        s["file"],
+        home.paths.config_file().display().to_string().as_str()
+    );
+    assert!(s.get("error").is_none());
+    let cfg = &s["config"];
+    assert_eq!(cfg["default_model"], "anthropic/claude-sonnet-5");
+    assert_eq!(cfg["default_effort"], "high");
+    assert_eq!(cfg["context"]["warn_pct"], 75);
+    assert_eq!(cfg["context"]["max_read_secs_per_result"], 20.0);
+    assert_eq!(cfg["permissions"]["default_mode"], "accept-edits");
+    assert_eq!(cfg["app"]["notify"]["sound"], true);
+    assert_eq!(cfg["app"]["text_scale"], 110);
+    // Defaults are filled in.
+    assert_eq!(cfg["app"]["density"], "comfortable");
+    assert_eq!(cfg["memory"]["files"], json!(["LOW.md", "AGENTS.md"]));
+    assert_eq!(
+        cfg["providers"]["lab"],
+        json!({"type": "openai-compatible", "base_url": "http://127.0.0.1:1234/v1", "api_key_env": null, "headers": {}, "models": []})
+    );
+    // The host uses the new values at once.
+    assert_eq!(
+        c.hello().await["default_model"],
+        "anthropic/claude-sonnet-5"
+    );
+
+    // Refused, and the file stays as it was.
+    let before = config_text(&home);
+    for (key, value, says) in [
+        ("context.frobnicate", json!(1), "is not a setting"),
+        ("providers.lab.api_key", json!("sk-x"), "is not a setting"),
+        ("context", json!(1), "is a table"),
+        ("context.warn_pct", json!("lots"), "warn_pct"),
+        ("app.text_scale", json!(105), "85, 92, 100, 110, 125 or 150"),
+        ("ui.theme", json!(null), "a string, a number"),
+        ("ui.theme", json!({"name": "x"}), "a string, a number"),
+        // A provider needs its type first.
+        ("providers.other.base_url", json!("http://x"), "type"),
+    ] {
+        let (kind, message) = c
+            .fails("settings.set", json!({"key": key, "value": value}))
+            .await;
+        assert_eq!(kind, "bad_params", "{key}");
+        assert!(message.contains(says), "{key}: {message}");
+    }
+    assert_eq!(config_text(&home), before);
+    c.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_config_that_does_not_parse_is_reported_with_the_defaults() {
+    let home = Home::new("settings-broken");
+    home.write(
+        "home/config/config.toml",
+        "[context]\nwarn_pct = \"lots\"\n",
+    );
+    let mut c = host(&home);
+    let s = c.ok("settings.get", json!({})).await;
+    assert_eq!(s["exists"], true);
+    let error = s["error"].as_str().unwrap();
+    assert!(
+        error.contains("config.toml") && error.contains("warn_pct"),
+        "{error}"
+    );
+    assert_eq!(s["config"]["context"]["warn_pct"], 70, "the default");
+    // Editing it would keep it broken: refused, untouched.
+    let (kind, _) = c
+        .fails(
+            "settings.set",
+            json!({"key": "ui.theme", "value": "low-light"}),
+        )
+        .await;
+    assert_eq!(kind, "bad_params");
+    assert_eq!(config_text(&home), "[context]\nwarn_pct = \"lots\"\n");
+    c.shutdown().await;
+
+    // A new home: no file yet, and setting a key makes one.
+    let fresh = Home::new("settings-fresh");
+    let mut c = host(&fresh);
+    let s = c.ok("settings.get", json!({})).await;
+    assert_eq!((s["exists"].as_bool(), s.get("error")), (Some(false), None));
+    c.ok(
+        "settings.set",
+        json!({"key": "ui.theme", "value": "low-light"}),
+    )
+    .await;
+    assert!(config_text(&fresh).contains("[ui]\ntheme = \"low-light\"\n"));
+    c.shutdown().await;
+}
+
+const SUNSET: &str = "base = \"low-light\"\n[colors]\naccent = \"#ff6600\"\n";
+
+#[tokio::test]
+async fn themes_carry_their_palettes_and_prefs_choose_one() {
+    let home = Home::new("settings-themes");
+    home.write("home/config/themes/sunset.toml", SUNSET);
+    // Named like a built-in theme's alias: never loaded, so not listed.
+    home.write("home/config/themes/dark.toml", SUNSET);
+    home.write(
+        "home/config/themes/broken.toml",
+        "[colors]\naccent = \"red\"\n",
+    );
+    // config.toml shows reasoning; ui.toml does not exist yet.
+    home.write("home/config/config.toml", "[ui]\nshow_thinking = true\n");
+    let mut c = host(&home);
+
+    let names = c.ok("themes.list", json!({})).await;
+    assert_eq!(
+        names,
+        json!({"names": ["low-dark", "low-light", "high-contrast", "mono", "broken", "sunset"]})
+    );
+
+    let t = c.ok("themes.get", json!({"name": "sunset"})).await;
+    assert_eq!(
+        (t["name"].as_str(), t["dark"].as_bool()),
+        (Some("sunset"), Some(false))
+    );
+    assert_eq!(t["colors"]["accent"], "#ff6600");
+    let light = low_view::theme::low_light();
+    assert_eq!(
+        t["colors"]["background"],
+        light.colors.background.hex().as_str()
+    );
+    // The palette is what every app derives from this theme.
+    let sunset = low_view::theme::parse("sunset", SUNSET).unwrap();
+    let want = serde_json::to_value(low_view::Palette::resolve(&sunset)).unwrap();
+    assert_eq!(t["palette"], want);
+    assert_eq!(t["palette"]["base"]["accent"], "#ff6600");
+
+    let t = c.ok("themes.get", json!({"name": "light"})).await;
+    assert_eq!(t["name"], "low-light", "aliases work");
+    for (name, says) in [
+        ("nope", "built-in: low-dark, low-light, high-contrast, mono"),
+        ("../sunset", "unknown theme"),
+        ("broken", "bad colour `red`"),
+    ] {
+        let (kind, message) = c.fails("themes.get", json!({"name": name})).await;
+        assert_eq!(kind, "bad_params");
+        assert!(message.contains(says), "{name}: {message}");
+    }
+
+    // Preferences go to ui.toml, which the terminal interface reads too.
+    let ui = home.paths.state.join("ui.toml");
+    c.ok("prefs.set", json!({"theme": "sunset"})).await;
+    let hello = c.hello().await;
+    assert_eq!(hello["theme"]["name"], "sunset");
+    assert_eq!(hello["theme"]["palette"], want);
+    assert_eq!(hello["show_thinking"], true, "kept from config.toml");
+    c.ok("prefs.set", json!({"show_thinking": false})).await;
+    c.ok("prefs.set", json!({"theme": "light"})).await;
+    let prefs = low_view::UiPrefs::load(&ui);
+    assert_eq!(
+        (prefs.theme.as_deref(), prefs.show_thinking),
+        (Some("low-light"), false)
+    );
+    let hello = c.hello().await;
+    assert_eq!(
+        (
+            hello["theme"]["name"].as_str(),
+            hello["show_thinking"].as_bool()
+        ),
+        (Some("low-light"), Some(false))
+    );
+    let (kind, _) = c.fails("prefs.set", json!({"theme": "nope"})).await;
+    assert_eq!(kind, "bad_params");
+    assert_eq!(low_view::UiPrefs::load(&ui), prefs, "unchanged");
+    c.shutdown().await;
+}
+
+async fn check(c: &mut Client, rule: &str) -> Value {
+    c.ok("rules.check", json!({"rule": rule})).await
+}
+
+#[tokio::test]
+async fn rules_check_gives_the_parsers_answer() {
+    let home = Home::new("settings-rules");
+    let mut c = host(&home);
+    for ok in [
+        "bash(cargo test*)",
+        "edit(src/**)",
+        "read",
+        "fetch(domain:docs.rs)",
+        "*",
+    ] {
+        assert_eq!(check(&mut c, ok).await, json!({"ok": true}), "{ok}");
+    }
+    assert_eq!(
+        check(&mut c, "bash(cargo test").await,
+        json!({"ok": false, "error": "missing `)` at the end of `bash(cargo test`"})
+    );
+    for (bad, says) in [
+        ("", "empty"),
+        ("(src/**)", "names no tool"),
+        ("cargo test*", "`cargo test*` is not a tool name"),
+    ] {
+        let r = check(&mut c, bad).await;
+        assert_eq!(r["ok"], false, "{bad}");
+        assert!(r["error"].as_str().unwrap().contains(says), "{bad}: {r}");
+    }
+    c.shutdown().await;
+}
