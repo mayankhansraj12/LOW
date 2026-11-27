@@ -18,10 +18,10 @@ low (binary)     all of the above; low-app only with the `gui` feature
 | `low-types` | Plain data shared by everything: messages and content blocks, stream events, usage and timings, and the engine contract (`Op`, `Event`, `Snapshot`). No I/O. |
 | `low-providers` | The `Provider` trait and its adapters: OpenAI-compatible chat (with llama-server, Ollama, OpenAI and OpenRouter dialects), the Anthropic Messages API, and a mock for tests. SSE parsing, token estimates, HTTP client setup. |
 | `low-local` | Everything about running models on this machine: hardware probe, llama-server discovery and capability probe, GGUF reader, model shape (attention layout, KV per token), the memory-fit planner, the llama-server manager, and Hugging Face downloads. |
-| `low-core` | The agent: config (paths, schema, in-place edits), secrets, the model catalog, tools, permissions, the context engine, memory files, system prompts, sessions, and the engine that ties them together. |
+| `low-core` | The agent: config (paths, schema, in-place edits), secrets (environment, OS keychain, credentials file), the model catalog, tools, permissions, the context engine, memory files, system prompts, sessions, and the engine that ties them together. Also the host the app runs many sessions in, with its background jobs (downloads, key checks, model lists). |
 | `low-view` | Frontend-neutral UI state: an `AppState` built from a `Snapshot` plus `Event`s, markdown parsing, themes, slash commands and UI preferences. |
 | `low-tui` / `low-app` | The terminal (ratatui) frontend, and the desktop app (egui) with its own `low-app` program. Both render the same `AppState`. The app's drawing code is plain egui and is tested without a window; the window itself is behind the `native` feature. |
-| `low` | The terminal program: CLI parsing, the subcommands, and the TUI. Turning a model request into a provider (`low-core/src/wiring.rs`) is shared with the app. |
+| `low` | The terminal program: CLI parsing, the subcommands, and the TUI. What the app also needs lives in `low-core` and is shared: turning a model request into a provider (`wiring.rs`), the checks and lists behind `low setup` (`setup.rs`), and planning and downloading models (`models.rs`). |
 
 ## The engine
 
