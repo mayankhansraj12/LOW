@@ -9,7 +9,7 @@ import LowProtocol
 extension AppEnvironment {
     @MainActor static func live() -> AppEnvironment {
         AppEnvironment(
-            notifier: SilentNotifier(), clipboard: SystemClipboard(),
+            notifier: SystemNotifier(), clipboard: SystemClipboard(),
             folders: PanelFolderPicker(), urls: WorkspaceOpener(), defaults: UserDefaultsStore(),
             clock: SystemClock(), info: HostInfo())
     }
