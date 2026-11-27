@@ -402,6 +402,32 @@ public struct Todo: Codable, Hashable, Sendable {
     }
 }
 
+/// A note the user pinned (`Command.pin`): it stays in front of the model for the rest of
+/// the session, across compactions. Numbered from 1 in the order pinned; `Command.unpin`
+/// takes the number, and the pins after it move up one. (Proposed: UI spec 11.4, D7.)
+public struct Pin: Codable, Hashable, Sendable, Identifiable {
+    public var id: Int
+    public var text: String
+
+    public init(id: Int, text: String) {
+        self.id = id
+        self.text = text
+    }
+}
+
+/// A message sent while a turn ran, waiting for the engine to take it when the turn ends.
+/// (Proposed: UI spec 11.4, D9.)
+public struct QueuedMessage: Codable, Hashable, Sendable, Identifiable {
+    /// The same for as long as it waits.
+    public var id: Int
+    public var text: String
+
+    public init(id: Int, text: String) {
+        self.id = id
+        self.text = text
+    }
+}
+
 // MARK: - Tagged unions with the engine's shapes
 
 /// The keys of `{"type": ..., "data": ...}`.
@@ -579,6 +605,10 @@ public enum Op: Codable, Hashable, Sendable {
     /// Restore a changed file. Accepted once the engine has `Op::RevertFile`; until then
     /// the host answers `bad_params`.
     case revertFile(path: String)
+    /// Ask which files `rewind(to:conversation:files:)` with `files: true` would put back,
+    /// without changing them. Answered once, in the next `session.update`, as
+    /// `SessionUpdate.rewindPreview`. (Proposed: protocol section 16.)
+    case rewindPreview(to: ItemID)
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: TypeData.self)
@@ -618,6 +648,8 @@ public enum Op: Codable, Hashable, Sendable {
                 files: try d.decode(Bool.self, forKey: AnyKey("files")))
         case "revert_file":
             self = .revertFile(path: try data().decode(String.self, forKey: AnyKey("path")))
+        case "rewind_preview":
+            self = .rewindPreview(to: try data().decode(ItemID.self, forKey: AnyKey("to")))
         default:
             throw DecodingError.dataCorruptedError(
                 forKey: .type, in: c, debugDescription: "unknown op `\(type)`")
@@ -673,6 +705,10 @@ public enum Op: Codable, Hashable, Sendable {
             try c.encode("revert_file", forKey: .type)
             var d = data()
             try d.encode(path, forKey: AnyKey("path"))
+        case .rewindPreview(let to):
+            try c.encode("rewind_preview", forKey: .type)
+            var d = data()
+            try d.encode(to, forKey: AnyKey("to"))
         }
     }
 }

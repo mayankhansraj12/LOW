@@ -15,11 +15,17 @@ public struct SessionState: Codable, Hashable, Sendable {
     public var pending: [PendingView]
     public var todos: [Todo]
     public var changes: [ChangedFile]
+    /// Proposed (UI spec 11.4, D7): the pinned notes, by number. `nil` when the host does
+    /// not send them.
+    public var pins: [Pin]?
+    /// Proposed (UI spec 11.4, D9): messages waiting for the running turn, oldest first.
+    /// `nil` when the host does not send them.
+    public var queued: [QueuedMessage]?
 
     public init(
         id: SessionID, seq: Int = 0, title: String? = nil, cwd: String, totalCells: Int,
         cells: [Cell], status: Status, pending: [PendingView] = [], todos: [Todo] = [],
-        changes: [ChangedFile] = []
+        changes: [ChangedFile] = [], pins: [Pin]? = nil, queued: [QueuedMessage]? = nil
     ) {
         self.id = id
         self.seq = seq
@@ -31,6 +37,8 @@ public struct SessionState: Codable, Hashable, Sendable {
         self.pending = pending
         self.todos = todos
         self.changes = changes
+        self.pins = pins
+        self.queued = queued
     }
 
     enum CodingKeys: String, CodingKey {
@@ -44,6 +52,8 @@ public struct SessionState: Codable, Hashable, Sendable {
         case pending
         case todos
         case changes
+        case pins
+        case queued
     }
 }
 
@@ -60,11 +70,19 @@ public struct SessionUpdate: Codable, Hashable, Sendable {
     public var pending: [PendingView]?
     public var todos: [Todo]?
     public var changes: [ChangedFile]?
+    /// Proposed (D7): the whole list of pins, when it changed.
+    public var pins: [Pin]?
+    /// Proposed (D9): the whole list of queued messages, when it changed.
+    public var queued: [QueuedMessage]?
+    /// Proposed (protocol section 16): the answer to `Op.rewindPreview`, sent once per
+    /// answer, even when it equals the last.
+    public var rewindPreview: RewindPreview?
 
     public init(
         id: SessionID, seq: Int, truncate: Int? = nil, cells: [CellPatch] = [],
         status: Status? = nil, pending: [PendingView]? = nil, todos: [Todo]? = nil,
-        changes: [ChangedFile]? = nil
+        changes: [ChangedFile]? = nil, pins: [Pin]? = nil, queued: [QueuedMessage]? = nil,
+        rewindPreview: RewindPreview? = nil
     ) {
         self.id = id
         self.seq = seq
@@ -74,6 +92,39 @@ public struct SessionUpdate: Codable, Hashable, Sendable {
         self.pending = pending
         self.todos = todos
         self.changes = changes
+        self.pins = pins
+        self.queued = queued
+        self.rewindPreview = rewindPreview
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case seq
+        case truncate
+        case cells
+        case status
+        case pending
+        case todos
+        case changes
+        case pins
+        case queued
+        case rewindPreview = "rewind_preview"
+    }
+}
+
+/// The answer to `Op.rewindPreview` (protocol section 16, proposed): the files a rewind to
+/// `to` with `files: true` would put back.
+public struct RewindPreview: Codable, Hashable, Sendable {
+    /// The user cell's item the preview is for.
+    public var to: ItemID
+    /// Counted from each file's content at that message to now; `created`: the rewind
+    /// deletes the file. Empty when nothing would change, also when `to` is not a message
+    /// to rewind to.
+    public var files: [ChangedFile]
+
+    public init(to: ItemID, files: [ChangedFile] = []) {
+        self.to = to
+        self.files = files
     }
 }
 
