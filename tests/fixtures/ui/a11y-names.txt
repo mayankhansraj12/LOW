@@ -1,0 +1,57 @@
+New session
+Search sessions
+Sessions
+{name}, project
+{title}
+Local model {name}
+Local models
+Settings
+Sidebar
+Inspector
+View
+Rich
+Terminal
+Changes
+More actions
+Conversation
+You
+LOW
+Reasoning
+{verb} {argument}
+Explored
+Approval needed: {title}
+Allow once
+Always allow
+Deny
+Stop turn
+LOW asks: {question}
+{n}: {option}
+Message
+Add
+Permission mode
+Model
+Reasoning effort
+Send
+Stop
+Plan
+{its text}
+Context
+Jump to latest
+Approval needed
+Question waiting
+{path}
+Revert this file
+Revert all
+Mark as reviewed
+Diff of {path}
+{text}
+Memory
+{what it measures}
+Working
+Fits
+Tight
+Too big
+Command palette
+Search
+Results
+Terminal view
