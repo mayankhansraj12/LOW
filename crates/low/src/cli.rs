@@ -47,6 +47,26 @@ pub struct Cli {
     #[arg(long)]
     pub show_thinking: bool,
 
+    /// Permission mode: plan, ask, accept-edits or auto.
+    #[arg(long, value_name = "MODE", global = true)]
+    pub mode: Option<low_types::PermissionMode>,
+
+    /// Allow a tool call pattern without asking, e.g. `bash(cargo test*)` (repeatable).
+    #[arg(long = "allow", value_name = "RULE", global = true)]
+    pub allow: Vec<String>,
+
+    /// Permit `auto` mode (no OS sandbox exists yet; use with care).
+    #[arg(long, global = true)]
+    pub dangerously_auto: bool,
+
+    /// Maximum model requests per turn.
+    #[arg(long, value_name = "N", default_value_t = 50)]
+    pub max_steps: u32,
+
+    /// Answer directly without tools (plain chat).
+    #[arg(long)]
+    pub no_tools: bool,
+
     #[command(subcommand)]
     pub command: Option<Cmd>,
 }

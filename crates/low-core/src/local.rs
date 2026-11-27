@@ -176,6 +176,8 @@ pub async fn prepare(
 /// A running local model, ready for an OpenAI-compatible client.
 pub struct LocalTarget {
     pub record: ServerRecord,
+    /// This process started the server (so it may stop it at the end of the session).
+    pub owned: bool,
     pub thinking: Option<ThinkingProfile>,
     pub sampling: SamplingProfiles,
     pub recurrent: bool,
@@ -192,7 +194,7 @@ pub async fn start(
     prepared: &Prepared,
     port: Option<u16>,
     on_event: &(dyn Fn(ServerEvent) + Send + Sync),
-) -> Result<ServerRecord, LocalSetupError> {
+) -> Result<(ServerRecord, bool), LocalSetupError> {
     if prepared.plan.verdict == Verdict::NoFit {
         let mut text = format!("{} does not fit on this machine.", prepared.model.id);
         for n in &prepared.plan.notes {
@@ -227,7 +229,7 @@ pub async fn ensure_local(
 ) -> Result<LocalTarget, LocalSetupError> {
     let configured = cfg.local_model(name).cloned();
     let mgr = manager(paths);
-    let (record, shape) = match (mgr.get(name), configured.as_ref()) {
+    let (record, owned, shape) = match (mgr.get(name), configured.as_ref()) {
         // Running and either unconfigured or matching: adopt without reloading.
         (Some(rec), None) => {
             let shape = gguf::read_meta(&rec.model_path)
@@ -237,13 +239,13 @@ pub async fn ensure_local(
                 ctx: rec.n_ctx.unwrap_or(0),
                 port: rec.port,
             });
-            (rec, shape)
+            (rec, false, shape)
         }
         _ => {
             let model = resolve_model(cfg, name)?;
             let prepared = prepare(cfg, model, &FitOverrides::default()).await?;
-            let rec = start(paths, &prepared, cfg.local.port, on_event).await?;
-            (rec, Some(prepared.shape))
+            let (rec, started) = start(paths, &prepared, cfg.local.port, on_event).await?;
+            (rec, started, Some(prepared.shape))
         }
     };
     let thinking = configured
@@ -252,6 +254,7 @@ pub async fn ensure_local(
         .or_else(|| shape.as_ref().and_then(auto_thinking));
     Ok(LocalTarget {
         record,
+        owned,
         thinking,
         sampling: configured
             .as_ref()

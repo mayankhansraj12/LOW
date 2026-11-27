@@ -1,5 +1,6 @@
 //! `low`: a lean AI agent harness for low-end machines.
 
+mod agent_print;
 mod cli;
 mod doctor;
 mod local_cmd;
@@ -39,8 +40,19 @@ fn main() -> ExitCode {
 async fn run(cli: Cli, paths: Paths) -> anyhow::Result<ExitCode> {
     let cfg = config::load_user(&paths)?;
     if let Some(prompt) = cli.print.clone() {
+        let prompt = agent_print::with_stdin(prompt)?;
         let target = wiring::resolve(&cli, &cfg).await?;
-        return print::run(&cli, target, prompt).await;
+        let owned = target.owned_server.clone();
+        let result = if cli.no_tools {
+            print::run_plain(&cli, target, prompt).await
+        } else {
+            agent_print::run(&cli, &cfg, &paths, target, prompt).await
+        };
+        if let Some(id) = owned {
+            // keep_alive = "session": free the model's memory when we are done.
+            let _ = low_core::local::manager(&paths).stop(&id).await;
+        }
+        return result;
     }
     match cli.command {
         Some(Cmd::Doctor) => doctor::run(&paths, &cfg).await,

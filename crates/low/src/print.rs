@@ -6,40 +6,11 @@ use futures_util::StreamExt;
 use low_providers::{CancellationToken, ChatRequest};
 use low_types::{ContentBlock, Message, ProviderKind, ReasoningLevel, StopReason, StreamEvent};
 use serde_json::json;
-use std::io::{IsTerminal, Read, Write};
+use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-/// Build the llama.cpp `chat_template_kwargs` for a reasoning level.
-pub fn template_kwargs(
-    target: &Target,
-    level: Option<ReasoningLevel>,
-) -> Option<serde_json::Map<String, serde_json::Value>> {
-    if let Some(profile) = &target.thinking {
-        return profile.kwargs(level).map(|m| m.into_iter().collect());
-    }
-    // No profile: the common Qwen-style keys. Unknown kwargs are ignored by templates.
-    let mut m = serde_json::Map::new();
-    match level? {
-        ReasoningLevel::Off => {
-            m.insert("enable_thinking".into(), json!(false));
-        }
-        l => {
-            m.insert("reasoning_effort".into(), json!(l.as_str()));
-        }
-    }
-    Some(m)
-}
-
-pub async fn run(cli: &Cli, target: Target, mut prompt: String) -> anyhow::Result<ExitCode> {
-    if !std::io::stdin().is_terminal() {
-        let mut piped = String::new();
-        std::io::stdin().read_to_string(&mut piped)?;
-        if !piped.trim().is_empty() {
-            prompt = format!("{prompt}\n\n{}", piped.trim_end());
-        }
-    }
-
+pub async fn run_plain(cli: &Cli, target: Target, prompt: String) -> anyhow::Result<ExitCode> {
     let mut req = ChatRequest::simple(target.model.clone(), vec![Message::user_text(prompt)]);
     if let Some(s) = &cli.system {
         req.system = Arc::from(s.as_str());
@@ -47,7 +18,7 @@ pub async fn run(cli: &Cli, target: Target, mut prompt: String) -> anyhow::Resul
     req.max_output = cli.max_tokens;
     req.reasoning.level = cli.effort;
     if target.kind == ProviderKind::LlamaServer {
-        if let Some(kw) = template_kwargs(&target, cli.effort) {
+        if let Some(kw) = low_core::engine::template_kwargs(target.thinking.as_ref(), cli.effort) {
             req.extra
                 .insert("chat_template_kwargs".into(), serde_json::Value::Object(kw));
         }

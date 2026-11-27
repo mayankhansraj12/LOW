@@ -18,6 +18,13 @@ pub struct Target {
     pub label: String,
     pub thinking: Option<ThinkingProfile>,
     pub sampling: SamplingProfiles,
+    /// Context window the model/server provides.
+    pub window: u32,
+    /// Measured prompt-reading speed, when known.
+    pub read_tps: Option<f32>,
+    pub server: Option<low_types::ServerStatus>,
+    /// A local server this process started (stopped at exit unless `keep_alive = "always"`).
+    pub owned_server: Option<String>,
 }
 
 const DEFAULT_LOCAL_URL: &str = "http://127.0.0.1:8080/v1";
@@ -116,6 +123,19 @@ pub async fn resolve(cli: &Cli, cfg: &Config) -> anyhow::Result<Target> {
             t.label = format!("local/{}", lt.record.model_id);
             t.thinking = lt.thinking;
             t.sampling = lt.sampling;
+            t.read_tps = lt.read_tps;
+            if lt.owned && cfg.local.keep_alive == low_core::config::KeepAlive::Session {
+                t.owned_server = Some(lt.record.model_id.clone());
+            }
+            if let Some(n) = lt.record.n_ctx {
+                t.window = n;
+            }
+            t.server = Some(low_types::ServerStatus {
+                model: lt.record.model_id.clone(),
+                port: lt.record.port,
+                ctx: t.window,
+                ready: true,
+            });
             Ok(t)
         }
         "anthropic" => bail!("the Anthropic adapter is not wired up yet"),
@@ -147,6 +167,18 @@ async fn from_compat(p: OpenAiCompat, model: Option<String>) -> anyhow::Result<T
     };
     let kind = p.dialect().kind();
     let label = format!("{}/{}", low_providers::Provider::id(&p), model);
+    let server_ctx = p.server_info().await.ok().and_then(|i| i.n_ctx);
+    let listed_ctx = match server_ctx {
+        Some(_) => None,
+        None => p.list_models().await.ok().and_then(|ms| {
+            ms.into_iter()
+                .find(|m| m.id == model)
+                .map(|m| m.context_window)
+        }),
+    };
+    let window = server_ctx
+        .or(listed_ctx)
+        .unwrap_or(if kind.is_local() { 8192 } else { 128_000 });
     Ok(Target {
         provider: Arc::new(p),
         model,
@@ -154,5 +186,9 @@ async fn from_compat(p: OpenAiCompat, model: Option<String>) -> anyhow::Result<T
         label,
         thinking: None,
         sampling: SamplingProfiles::default(),
+        window,
+        read_tps: None,
+        server: None,
+        owned_server: None,
     })
 }

@@ -221,11 +221,12 @@ impl ServerManager {
     }
 
     /// Reuse a healthy server with the same configuration, or start a new one.
+    /// Returns the record and whether this call started the server.
     pub async fn ensure(
         &self,
         spec: &ServerSpec,
         on_event: &(dyn Fn(ServerEvent) + Send + Sync),
-    ) -> Result<ServerRecord, LocalError> {
+    ) -> Result<(ServerRecord, bool), LocalError> {
         let hash = spec.hash();
         if let Some(rec) = self.get(&spec.model_id) {
             let root = format!("http://127.0.0.1:{}", rec.port);
@@ -234,7 +235,7 @@ impl ServerManager {
                     ctx: rec.n_ctx.unwrap_or(0),
                     port: rec.port,
                 });
-                return Ok(rec);
+                return Ok((rec, false));
             }
             self.stop(&spec.model_id).await?;
         }
@@ -387,7 +388,7 @@ impl ServerManager {
             ctx: n_ctx.unwrap_or(0),
             port,
         });
-        Ok(rec)
+        Ok((rec, true))
     }
 
     /// Stop a recorded server: SIGTERM, then SIGKILL after 5 s.

@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::io::AsyncReadExt;
 
 const DEFAULT_TIMEOUT_MS: u64 = 120_000;
@@ -130,7 +130,6 @@ impl Tool for Bash {
             .kill_on_drop(true);
         #[cfg(unix)]
         cmd.process_group(0);
-        let started = Instant::now();
         let mut child = cmd
             .spawn()
             .map_err(|e| ToolError::Failed(format!("cannot start shell: {e}")))?;
@@ -192,7 +191,6 @@ impl Tool for Bash {
         for r in readers {
             let _ = tokio::time::timeout(Duration::from_secs(2), r).await;
         }
-        let elapsed = started.elapsed().as_secs_f32();
         let mut text = std::mem::take(&mut *buf.lock().unwrap());
         if text.len() >= MAX_CAPTURE {
             text.push_str("\n… output capture limit reached");
@@ -200,14 +198,10 @@ impl Tool for Bash {
         let lines = text.lines().count();
         let (suffix, detail, ok) = match end {
             End::Exited(s) => match s.code() {
-                Some(0) => (
-                    String::new(),
-                    format!("exit 0 · {lines} lines · {elapsed:.1}s"),
-                    true,
-                ),
+                Some(0) => (String::new(), format!("exit 0 · {lines} lines"), true),
                 Some(c) => (
                     format!("\n[exit code {c}]"),
-                    format!("exit {c} · {lines} lines · {elapsed:.1}s"),
+                    format!("exit {c} · {lines} lines"),
                     false,
                 ),
                 None => ("\n[terminated by a signal]".into(), "killed".into(), false),

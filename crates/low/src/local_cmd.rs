@@ -56,7 +56,7 @@ pub async fn run(cmd: LocalCmd, paths: &Paths, cfg: &Config) -> anyhow::Result<E
             print_plan(&p);
             println!();
             let started = std::time::Instant::now();
-            let rec = local::start(paths, &p, port.or(cfg.local.port), &progress).await?;
+            let (rec, _) = local::start(paths, &p, port.or(cfg.local.port), &progress).await?;
             println!(
                 "\nready in {:.1}s · {} · context {}",
                 started.elapsed().as_secs_f32(),
