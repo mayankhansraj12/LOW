@@ -358,7 +358,7 @@ public enum SettingsCatalog {
             control: .automaticOrNumber(range: 1...65_535), store: .config("local.port")),
         SettingRow(
             "local.gpu_headroom_mib", .localModels, label: "Memory kept free for the system",
-            control: .number(unit: "MiB", range: 0...Int.max),
+            control: .number(unit: "MiB", range: u32),
             store: .config("local.gpu_headroom_mib")),
         SettingRow(
             "local.models_folder", .localModels, label: "Models folder", control: .actions,
@@ -383,7 +383,7 @@ public enum SettingsCatalog {
         SettingRow(
             "permissions.default_mode", .permissions, group: "Default mode",
             label: "Default mode",
-            detail: "Auto mode exists only when LOW is started with --dangerously-auto.",
+            detail: "Auto mode exists only when LOW is started with `--dangerously-auto`.",
             control: .radioCards(modeChoices), store: .config("permissions.default_mode")),
         SettingRow(
             "permissions.allow", .permissions, group: "Rules", label: "Allow", control: .rules,
