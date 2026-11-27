@@ -252,7 +252,9 @@ is already listed returns it. `io` when the path does not exist or is not a fold
 folder and its sessions are left on disk. Sends `projects_changed`.
 
 **`projects.update`** `{"id":…, "name":?, "pinned":?, "trusted":?}` → the updated
-`Project`. Fields left out stay as they are. `unknown_project`. Sends `projects_changed`.
+`Project`. Fields left out stay as they are; an empty `name` goes back to the folder's
+name. `unknown_project`. Sends `projects_changed` when anything changed. A session reads
+`trusted` when it opens, so sessions already open keep the trust they started with.
 
 A `SessionRow` (a saved session as the sidebar lists it):
 
@@ -267,10 +269,16 @@ is a `SessionStatus` (section 13), `idle` for sessions that are not open.
 first. `archived: true` lists the archived sessions instead of the others.
 `unknown_project`.
 
-**`sessions.rename`** `{"project":…, "id":…, "title":"…"}` → `{}`. Sends `titled`.
+**`sessions.rename`** `{"project":…, "id":…, "title":"…"}` → `{}`. The session may be
+open or not; an open one's engine takes the title too. The title is kept on one line, at
+most 200 characters. Sends `titled`, then `sessions_changed`. Errors: `bad_params` for a
+title that is empty or only spaces, `unknown_project`, `unknown_session` (no saved session
+with this id in the project), `locked` (open in another LOW process).
 
 **`sessions.archive`** `{"project":…, "id":…, "archived":true}` → `{}`. Archived sessions
-leave the normal list; `archived: false` brings one back. Sends `sessions_changed`.
+leave the normal list; `archived: false` brings one back. The log is kept, and an open
+session stays open. Sends `sessions_changed` when that changed anything. Errors:
+`unknown_project`, `unknown_session`.
 
 ### 7.3 Open sessions
 

@@ -1,4 +1,5 @@
-//! Changed files and their diffs (package R4): `session.diff`.
+//! Changed files, their diffs, and the sidebar's edits (package R4): `session.diff`,
+//! `sessions.rename`, `sessions.archive` and `projects.update`.
 //!
 //! The rest of R4 rides on the session view. An attached session's `changes` start from
 //! `Snapshot.changes` and follow the engine's `FileChanged`, `FileReverted` and `Changes`
@@ -6,13 +7,17 @@
 //! files each reach the client as a `changes` update. Reverting is the engine's own
 //! `revert_file`, which `session.op` passes through.
 //!
-//! `projects.update`, `sessions.rename` and `sessions.archive` are not served yet.
+//! The sidebar's edits are the host's: it sends `titled`, `sessions_changed` and
+//! `projects_changed` itself, and those reach the client before the reply.
 
-use crate::dispatch::{Ctx, Reply, unknown_session};
+use crate::dispatch::{Ctx, Reply, host_error, unknown_session};
 use crate::session_view::diff_lines;
-use crate::wire::{Diff, DiffQuery, ErrorKind, Request, RpcError};
+use crate::wire::{
+    Diff, DiffQuery, ErrorKind, ProjectUpdate, Request, RpcError, SessionArchive, SessionRename,
+};
+use low_core::host::HostError;
 use low_core::tools;
-use low_types::{Event, FileChangeSummary, Level, Op};
+use low_types::{Event, FileChangeSummary, Level, Op, ProjectFlags, SessionId};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,13 +25,16 @@ use std::time::Duration;
 /// How long `session.diff` waits for the engine (the app gives up after 10 s).
 const DIFF_WAIT: Duration = Duration::from_secs(8);
 
-/// Answer `session.diff`; `None` for any other request, which the client gets as
-/// `unsupported`.
+/// Answer `session.diff`, `sessions.rename`, `sessions.archive` and `projects.update`;
+/// `None` for any other request.
 pub(crate) async fn handle(ctx: &Arc<Ctx>, req: &Request) -> Option<Reply> {
-    match req {
-        Request::SessionDiff(q) => Some(diff(ctx, q).await),
-        _ => None,
-    }
+    Some(match req {
+        Request::SessionDiff(q) => diff(ctx, q).await,
+        Request::SessionsRename(p) => rename(ctx, p),
+        Request::SessionsArchive(p) => archive(ctx, p),
+        Request::ProjectsUpdate(p) => update_project(ctx, p),
+        _ => return None,
+    })
 }
 
 // ---------------------------------------------------------------------------------------
@@ -104,6 +112,57 @@ async fn diff(ctx: &Ctx, q: &DiffQuery) -> Reply {
 fn changed_path(changes: &[FileChangeSummary], asked: &str, cwd: &Path) -> Option<String> {
     let row = |p: &str| changes.iter().find(|c| c.path == p).map(|c| c.path.clone());
     row(asked).or_else(|| row(&tools::display(&tools::resolve(cwd, asked), cwd)))
+}
+
+// ---------------------------------------------------------------------------------------
+// The sidebar's edits
+// ---------------------------------------------------------------------------------------
+
+/// `sessions.rename`: the host renames the saved session (an open one through its
+/// engine) and sends `titled` and `sessions_changed`.
+fn rename(ctx: &Ctx, p: &SessionRename) -> Reply {
+    match ctx.host.rename_session(&p.project, &p.id, &p.title) {
+        Ok(()) => Reply::empty(),
+        Err(e) => saved_session_error("sessions.rename", &p.id, e),
+    }
+}
+
+/// `sessions.archive`: into the archived list or back out of it; the host sends
+/// `sessions_changed` when that changed anything.
+fn archive(ctx: &Ctx, p: &SessionArchive) -> Reply {
+    match ctx.host.archive_session(&p.project, &p.id, p.archived) {
+        Ok(()) => Reply::empty(),
+        Err(e) => saved_session_error("sessions.archive", &p.id, e),
+    }
+}
+
+/// `projects.update`: the project as it is now; the host sends `projects_changed` when
+/// anything changed.
+fn update_project(ctx: &Ctx, p: &ProjectUpdate) -> Reply {
+    let flags = ProjectFlags {
+        pinned: p.pinned,
+        trusted: p.trusted,
+        name: p.name.clone(),
+    };
+    match ctx.host.set_project_flags(&p.id, flags) {
+        Ok(project) => Reply::ok(&project),
+        Err(e) => host_error(e),
+    }
+}
+
+/// A host error about a saved session as the client sees it: [`host_error`], with the
+/// session and the method named.
+fn saved_session_error(method: &str, id: &SessionId, e: HostError) -> Reply {
+    match e {
+        HostError::UnknownSession => Reply::error(
+            ErrorKind::UnknownSession,
+            format!("no saved session {id} in this project"),
+        ),
+        HostError::Invalid(message) => {
+            Reply::err(RpcError::bad_params(format!("{method}: {message}")))
+        }
+        e => host_error(e),
+    }
 }
 
 #[cfg(test)]

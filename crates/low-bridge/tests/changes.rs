@@ -1,5 +1,6 @@
 //! Package R4 end to end: the real server on a `tokio::io::duplex`, `MockProvider` as the
-//! model. `session.diff` numbers its lines and shows created, binary and deleted files.
+//! model. `session.diff` numbers its lines, and the sidebar's renames, archives and
+//! project flags show in the lists, with their errors.
 
 mod common;
 
@@ -11,6 +12,7 @@ use low_core::wiring::{ModelRequest, Target};
 use low_providers::mock::{MockProvider, MockReply};
 use low_types::ProviderKind;
 use serde_json::{Value, json};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -62,6 +64,15 @@ async fn send(c: &mut Client, id: &str, text: &str) {
 
 fn idle_with(m: &Mirror, files: usize) -> bool {
     !m.state.status.busy && m.state.changes.len() == files
+}
+
+/// The `app.event`s of these types queued so far, as `type` and `data`.
+fn events(c: &mut Client, types: &[&str]) -> Vec<Value> {
+    c.take("app.event")
+        .into_iter()
+        .map(|g| g.msg["params"].clone())
+        .filter(|p| types.contains(&p["type"].as_str().unwrap_or("")))
+        .collect()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -207,5 +218,223 @@ async fn session_diff_numbers_lines_and_shows_created_binary_and_deleted_files()
         }
     }
     assert_eq!(m.state.total_cells, cells);
+    c.shutdown().await;
+}
+
+/// A new session in `folder` that answered `text`, detached: (project, session).
+async fn answered(c: &mut Client, folder: &Path, text: &str) -> (String, String) {
+    let (project, id) = c.new_session(folder).await;
+    let mut m = c.attach(&id, 200).await;
+    send(c, &id, text).await;
+    c.follow(&mut m, |m| !m.state.status.busy && m.state.cells.len() == 2)
+        .await;
+    c.ok("session.detach", json!({"id": id})).await;
+    (project, id)
+}
+
+/// The saved sessions of a project as (id, title, status).
+async fn rows(c: &mut Client, project: &str, archived: bool) -> Vec<(String, String, String)> {
+    let mut q = json!({"project": project});
+    if archived {
+        q["archived"] = json!(true);
+    }
+    let list = c.ok("sessions.list", q).await;
+    let mut out: Vec<(String, String, String)> = list["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            let s = |k: &str| r[k].as_str().unwrap().to_string();
+            (s("id"), s("title"), s("status"))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn renames_archives_and_project_flags_show_in_the_lists() {
+    let home = Home::new("changes-sidebar");
+    let folder = home.folder("parsekit");
+    let mut c = start(
+        &home,
+        vec![MockReply::text("One."), MockReply::text("Two.")],
+    );
+    c.hello().await;
+    let (project, closed) = answered(&mut c, &folder, "First session").await;
+    c.ok("session.close", json!({"id": closed})).await;
+    let (_, open) = answered(&mut c, &folder, "Second session").await;
+    let notes = c
+        .ok(
+            "projects.add",
+            json!({"path": home.folder("notes").to_str().unwrap()}),
+        )
+        .await;
+    let notes = notes["id"].as_str().unwrap().to_string();
+    // Status dots of the turns above, held back up to 250 ms, arrive first.
+    c.drain(Duration::from_millis(400)).await;
+    c.queue.clear();
+    let sidebar = ["titled", "sessions_changed", "projects_changed"];
+
+    // A closed session and an open one; the title is kept on one line.
+    c.ok(
+        "sessions.rename",
+        json!({"project": project, "id": closed, "title": "Parser fixes"}),
+    )
+    .await;
+    assert_eq!(
+        events(&mut c, &sidebar),
+        [
+            json!({"type": "titled", "data": {"id": closed, "title": "Parser fixes"}}),
+            json!({"type": "sessions_changed", "data": {"project": project}}),
+        ]
+    );
+    c.ok(
+        "sessions.rename",
+        json!({"project": project, "id": open, "title": "  Open\n session "}),
+    )
+    .await;
+    assert_eq!(events(&mut c, &sidebar).len(), 2);
+    let mut want = vec![
+        (
+            closed.clone(),
+            "Parser fixes".to_string(),
+            "idle".to_string(),
+        ),
+        (
+            open.clone(),
+            "Open session".to_string(),
+            "finished".to_string(),
+        ),
+    ];
+    want.sort();
+    assert_eq!(rows(&mut c, &project, false).await, want);
+
+    // What a rename refuses.
+    let rename = |project: &str, id: &str, title: &str| json!({"project": project, "id": id, "title": title});
+    let (kind, message) = c
+        .fails("sessions.rename", rename(&project, &closed, " \n "))
+        .await;
+    assert_eq!(kind, "bad_params");
+    assert_eq!(message, "sessions.rename: a session title cannot be empty");
+    let (kind, _) = c
+        .fails("sessions.rename", rename("000000000000", &closed, "x"))
+        .await;
+    assert_eq!(kind, "unknown_project");
+    let (kind, message) = c
+        .fails(
+            "sessions.rename",
+            rename(&project, "20250101-0000-zzzzzz", "x"),
+        )
+        .await;
+    assert_eq!(kind, "unknown_session");
+    assert_eq!(
+        message,
+        "no saved session 20250101-0000-zzzzzz in this project"
+    );
+    // Open in a terminal (a live process: pid 1).
+    let lock = home
+        .paths
+        .sessions_dir()
+        .join(low_core::engine::project_key(&folder))
+        .join(format!("{closed}.lock"));
+    std::fs::write(&lock, r#"{"pid":1,"owner":"terminal"}"#).unwrap();
+    let (kind, message) = c
+        .fails("sessions.rename", rename(&project, &closed, "x"))
+        .await;
+    assert_eq!(kind, "locked");
+    assert!(message.contains("terminal, pid 1"), "{message}");
+    std::fs::remove_file(&lock).unwrap();
+    assert!(
+        events(&mut c, &sidebar).is_empty(),
+        "a refusal sends nothing"
+    );
+
+    // Archived sessions leave the list for the archived one, and come back.
+    let archive =
+        |id: &str, archived: bool| json!({"project": project, "id": id, "archived": archived});
+    c.ok("sessions.archive", archive(&closed, true)).await;
+    assert_eq!(
+        events(&mut c, &sidebar),
+        [json!({"type": "sessions_changed", "data": {"project": project}})]
+    );
+    let listed = rows(&mut c, &project, false).await;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].0, open);
+    let archived = rows(&mut c, &project, true).await;
+    assert_eq!(archived.len(), 1);
+    assert_eq!(archived[0].0, closed);
+    // Archiving it again changes nothing, so nothing is sent.
+    c.ok("sessions.archive", archive(&closed, true)).await;
+    assert!(events(&mut c, &sidebar).is_empty());
+    c.ok("sessions.archive", archive(&closed, false)).await;
+    assert_eq!(events(&mut c, &sidebar).len(), 1);
+    assert_eq!(rows(&mut c, &project, false).await.len(), 2);
+    assert!(rows(&mut c, &project, true).await.is_empty());
+    let (kind, _) = c
+        .fails("sessions.archive", archive("20250101-0000-zzzzzz", true))
+        .await;
+    assert_eq!(kind, "unknown_session");
+    let (kind, _) = c
+        .fails(
+            "sessions.archive",
+            json!({"project": "000000000000", "id": closed, "archived": true}),
+        )
+        .await;
+    assert_eq!(kind, "unknown_project");
+
+    // Project flags: what is left out stays, pinned projects come first, an empty name
+    // goes back to the folder's.
+    let p = c
+        .ok(
+            "projects.update",
+            json!({"id": notes, "name": "Reading notes", "pinned": true}),
+        )
+        .await;
+    assert_eq!(
+        (&p["id"], &p["name"], &p["pinned"], &p["trusted"]),
+        (
+            &json!(notes),
+            &json!("Reading notes"),
+            &json!(true),
+            &json!(false)
+        )
+    );
+    assert_eq!(
+        events(&mut c, &sidebar),
+        [json!({"type": "projects_changed"})]
+    );
+    let names = |list: &Value| -> Vec<String> {
+        list["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let list = c.ok("projects.list", json!({})).await;
+    assert_eq!(names(&list), ["Reading notes", "parsekit"]);
+    let same = c.ok("projects.update", json!({"id": notes})).await;
+    assert_eq!(same, p);
+    assert!(events(&mut c, &sidebar).is_empty(), "nothing changed");
+    let p = c
+        .ok("projects.update", json!({"id": notes, "name": ""}))
+        .await;
+    assert_eq!(p["name"], "notes");
+    let p = c
+        .ok("projects.update", json!({"id": project, "trusted": true}))
+        .await;
+    assert_eq!(p["trusted"], true);
+    assert_eq!(events(&mut c, &sidebar).len(), 2);
+    let list = c.ok("projects.list", json!({})).await;
+    assert_eq!(list["projects"][1]["trusted"], true);
+    let (kind, _) = c
+        .fails(
+            "projects.update",
+            json!({"id": "000000000000", "pinned": true}),
+        )
+        .await;
+    assert_eq!(kind, "unknown_project");
     c.shutdown().await;
 }
