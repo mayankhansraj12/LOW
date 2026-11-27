@@ -74,6 +74,8 @@ jobs:
         run: scripts/swift.sh format lint --strict -r Sources Tests Package.swift
       - name: Build low
         run: cargo build -p low
+      - name: Integration with low host
+        run: LOW_HOST_BIN="$PWD/target/debug/low" scripts/swift.sh test --filter Integration
       - name: Bundle
         run: cargo xtask bundle-mac --sign -
       - name: Self-test

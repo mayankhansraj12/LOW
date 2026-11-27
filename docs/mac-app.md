@@ -185,9 +185,11 @@ rather than LOW. A Developer ID signature with notarization removes the warning.
 ## CI and releases
 
 - CI (`.github/workflows/ci.yml`, job `swift`, on the runner's default Xcode): `swift
-  build`, `swift test` and `swift format lint`; `cargo build -p low`; `cargo xtask
-  bundle-mac --sign -`; then the demo self-test of the bundle, whose JSON goes into the
-  job summary. The xtask unit tests run with the rest of the workspace.
+  build`, `swift test` and `swift format lint`; `cargo build -p low`; the Swift
+  integration tests against that `low` (`LOW_HOST_BIN=target/debug/low swift test
+  --filter Integration`); `cargo xtask bundle-mac --sign -`; then the demo self-test of
+  the bundle, whose JSON goes into the job summary. The xtask unit tests run with the
+  rest of the workspace.
 - Release (`.github/workflows/release.yml`, job `macos-app`): both Rust targets,
   `bundle-mac --release --universal`, `dmg`, `notarize`, the smoke test on the mounted
   image, and `LOW-<tag>-macos-universal.dmg` for the draft release. Job
