@@ -4,6 +4,8 @@
 pub mod config;
 pub mod context;
 pub mod local;
+pub mod memory;
 pub mod permissions;
+pub mod prompt;
 pub mod secrets;
 pub mod tools;
