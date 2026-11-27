@@ -92,6 +92,8 @@ public enum DiffLoad: Equatable, Sendable {
     @ObservationIgnored private var diffTask: Task<Void, Never>?
     @ObservationIgnored private var diffToken = 0
     @ObservationIgnored private var work: [Task<Void, Never>] = []
+    /// The provider whose key was asked about.
+    @ObservationIgnored private var keyAsked: String?
 
     /// Where the tab is kept, for every session of the window.
     public static let tabKey = "low.inspector.tab"
@@ -199,8 +201,14 @@ public enum DiffLoad: Equatable, Sendable {
         prepare()
     }
 
-    /// The inspector came on screen.
+    /// The inspector came on screen, for this session. It takes the tab the window shows
+    /// now, which another session may have changed.
     public func appeared() {
+        if let saved = env.defaults.value(InspectorTab.self, forKey: InspectorModel.tabKey),
+            saved != tab
+        {
+            tab = saved
+        }
         isShown = true
         prepare()
     }
@@ -222,16 +230,22 @@ public enum DiffLoad: Equatable, Sendable {
         }
     }
 
+    /// What the tab on screen needs: the first file's diff, or the key's source.
     private func prepare() {
         guard isShown else { return }
         switch tab {
-        case .changes:
-            if selectedPath == nil, let first = changes.first { select(first.path) }
-        case .model:
-            loadKey()
-        case .plan, .context:
-            break
+        case .changes: selectFirst()
+        case .model: loadKey()
+        case .plan, .context: break
         }
+    }
+
+    /// The Changes tab is on screen without a selection: select its first file.
+    private func selectFirst() {
+        guard isShown, tab == .changes, selectedPath == nil, let first = changes.first else {
+            return
+        }
+        select(first.path)
     }
 
     // MARK: Changes
@@ -470,14 +484,13 @@ public enum DiffLoad: Equatable, Sendable {
                 diff = .none
             }
         }
-        if revertScope != nil {
-            switch revertScope {
-            case .file(let file) where rows[file.path] == nil: revertScope = nil
-            case .all where new.isEmpty: revertScope = nil
-            default: break
-            }
+        // A question about a file that is gone has no answer left.
+        switch revertScope {
+        case .file(let file) where rows[file.path] == nil: revertScope = nil
+        case .all where new.isEmpty: revertScope = nil
+        default: break
         }
-        prepare()
+        selectFirst()
     }
 
     /// Ask for the selected file's diff. `keepShown`: the file changed again, so its diff
@@ -502,10 +515,13 @@ public enum DiffLoad: Equatable, Sendable {
         }
     }
 
+    /// Ask once per provider where a cloud model's key comes from.
     private func loadKey() {
         guard let status, !ModelFacts.isLocal(status) else { return }
-        guard let provider = ModelRef(status.model)?.provider, key?.provider != provider
-        else { return }
+        guard let provider = ModelRef(status.model)?.provider, keyAsked != provider else {
+            return
+        }
+        keyAsked = provider
         work.append(
             Task { [weak self, client] in
                 guard let keys = try? await client.keyStatus() else { return }

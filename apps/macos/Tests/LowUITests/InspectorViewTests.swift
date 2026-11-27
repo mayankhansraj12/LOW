@@ -125,6 +125,26 @@ struct InspectorViewTests {
         }
     }
 
+    @Test(
+        "when another session is selected, its inspector comes on screen and the first one leaves")
+    func switchingSessions() async throws {
+        let (_, a) = try await inspector(state(changes: [lexer]))
+        let (_, b) = try await inspector(state(changes: [peek]))
+        a.inspector.disappeared()
+        b.inspector.disappeared()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 360, height: 640), styleMask: [.titled],
+            backing: .buffered, defer: true)
+        let host = NSHostingView(rootView: InspectorView(model: a.inspector))
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        #expect(a.inspector.isShown && !b.inspector.isShown)
+        host.rootView = InspectorView(model: b.inspector)
+        host.layoutSubtreeIfNeeded()
+        #expect(b.inspector.isShown && !a.inspector.isShown)
+        #expect(b.inspector.selectedPath == "tests/lexer_peek.rs")
+    }
+
     @Test("the Changes tab in its states: loading, failed, binary, cut, queued and reviewed")
     func changesStates() async throws {
         let (host, model) = try await inspector(state(changes: [lexer, peek], busy: true))

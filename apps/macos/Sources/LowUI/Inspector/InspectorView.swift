@@ -8,6 +8,9 @@ import SwiftUI
 public struct InspectorView: View {
     let model: InspectorModel
     @State private var width = Tokens.Layout.inspectorDefault
+    /// The session whose inspector is on screen: the view stays when another session is
+    /// selected, so the models are told in turn.
+    @State private var shown: InspectorModel?
     @Environment(\.look) private var look
 
     public init(model: InspectorModel) {
@@ -61,9 +64,19 @@ public struct InspectorView: View {
         }
         .background(look.color(.background))
         .background(WidthReader(width: $width))
-        .onAppear { model.appeared() }
-        .onDisappear { model.disappeared() }
+        .onAppear { show(model) }
+        .onChange(of: ObjectIdentifier(model)) { show(model) }
+        .onDisappear {
+            shown?.disappeared()
+            shown = nil
+        }
         .rewindDialog(model)
+    }
+
+    private func show(_ model: InspectorModel) {
+        if shown !== model { shown?.disappeared() }
+        shown = model
+        model.appeared()
     }
 }
 

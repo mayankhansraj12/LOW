@@ -333,14 +333,19 @@ struct InspectorTests {
             ])
     }
 
-    @Test("the tab is remembered with the window state")
+    @Test("the tab is remembered with the window state, and a session on screen takes it")
     func tabIsRemembered() {
         let env = AppEnvironment.testing()
         let first = InspectorModel(session: "a", client: FakeHost(), env: env)
         #expect(first.tab == .changes)
-        first.show(.context)
         let second = InspectorModel(session: "b", client: FakeHost(), env: env)
-        #expect(second.tab == .context)
+        first.show(.context)
+        #expect(InspectorModel(session: "c", client: FakeHost(), env: env).tab == .context)
+        // A session made earlier opens on the window's tab when it comes on screen.
+        #expect(second.tab == .changes)
+        first.disappeared()
+        second.appeared()
+        #expect(second.tab == .context && second.isShown && !first.isShown)
     }
 
     // MARK: Plan
@@ -649,6 +654,12 @@ struct InspectorTests {
         await inspector.settle()
         #expect(host.params(of: "keys.status").count == 1)
         #expect(inspector.key.flatMap(ModelFacts.key) == "Key in the keychain")
+        // Asked once: later updates and visits do not ask again.
+        model.apply(SessionUpdate(id: id, seq: 1, changes: [lexer]))
+        inspector.show(.plan)
+        inspector.show(.model)
+        await inspector.settle()
+        #expect(host.params(of: "keys.status").count == 1)
         let facts = try #require(inspector.modelFacts)
         #expect(!facts.isLocal && facts.state == nil)
         #expect(facts.detail == "200K context")
