@@ -7,8 +7,9 @@
 use crate::bus::{Bus, Feed, Inbound, OpenedView};
 use crate::effects::{Executor, Picker};
 use crate::persist::Persister;
-use crate::session_ui::{GuiOptions, SessionUi, apply_theme};
+use crate::session_ui::{GuiOptions, SessionUi};
 use crate::setup::Setup;
+use crate::ui::theme::{self, Look};
 use low_core::host::Host;
 use low_types::{AppEvent, SessionId};
 use low_view::app::{AppAction, AppModel, Effect, Outcome, Route, SavedState, UiAction, reduce};
@@ -125,13 +126,18 @@ impl Shell {
         self.bus.waker().now();
     }
 
+    /// The look of the shell's theme with the `[app]` settings of `config.toml`.
+    fn look(&self) -> Look {
+        Look::configured(&self.theme, &self.exec.host().config().app, None)
+    }
+
     /// Draw one frame.
     pub fn show(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         if !self.started {
             self.started = true;
             self.bus.waker().set(&ctx);
-            apply_theme(&ctx, &self.theme);
+            theme::apply(&ctx, self.look());
         }
         let queued = std::mem::take(&mut self.queued);
         self.run(queued, &ctx);
@@ -163,6 +169,8 @@ impl Shell {
             for other in self.views.values_mut() {
                 other.ui.use_theme(self.theme.clone());
             }
+            theme::apply(&ctx, self.look());
+            ctx.request_repaint();
         }
         if !actions.is_empty() {
             for a in actions {
@@ -183,6 +191,7 @@ impl Shell {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.title = title;
         }
+        crate::ui::end_frame(&ctx);
     }
 
     fn apply(&mut self, action: AppAction, ctx: &egui::Context) {
