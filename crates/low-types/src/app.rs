@@ -98,6 +98,188 @@ impl OpenSession {
     }
 }
 
+/// A background job, numbered from 1 and never reused while its record is kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct JobId(pub u64);
+
+impl std::fmt::Display for JobId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// Work the host runs in the background, reported as [`AppEvent::Job`].
+///
+/// An API key in a spec never leaves memory: `Debug` prints `***` and serialising leaves
+/// it out (a deserialised `ValidateKey` has an empty key).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum JobSpec {
+    /// Download a GGUF model and add it to config.toml. `spec` is a catalog id,
+    /// `owner/repo`, `owner/repo:QUANT` or a huggingface.co link; `file` picks one of the
+    /// repo's files (its name, path or quantisation), otherwise the recommended one.
+    /// Finishes with [`PulledModel`] as its data.
+    Pull {
+        spec: String,
+        #[serde(default)]
+        file: Option<String>,
+    },
+    /// Ask a provider whether an API key works, without spending tokens. Finishes with
+    /// [`KeyCheckResult`].
+    ValidateKey {
+        provider: String,
+        #[serde(skip_serializing, default)]
+        key: String,
+    },
+    /// The models a provider offers: a provider id (`anthropic`, `openai`, `openrouter`,
+    /// `ollama`, `local` or one from `[providers]`), or the address of an
+    /// OpenAI-compatible server. Finishes with [`ModelList`].
+    ListModels { provider: String },
+}
+
+impl JobSpec {
+    /// A short title for the job list (never includes a key).
+    pub fn title(&self) -> String {
+        match self {
+            Self::Pull { spec, file: None } => format!("Download {spec}"),
+            Self::Pull {
+                spec,
+                file: Some(f),
+            } => format!("Download {spec} ({f})"),
+            Self::ValidateKey { provider, .. } => format!("Check the {provider} API key"),
+            Self::ListModels { provider } => format!("List {provider} models"),
+        }
+    }
+}
+
+impl std::fmt::Debug for JobSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Pull { spec, file } => f
+                .debug_struct("Pull")
+                .field("spec", spec)
+                .field("file", file)
+                .finish(),
+            Self::ValidateKey { provider, .. } => f
+                .debug_struct("ValidateKey")
+                .field("provider", provider)
+                .field("key", &"***")
+                .finish(),
+            Self::ListModels { provider } => f
+                .debug_struct("ListModels")
+                .field("provider", provider)
+                .finish(),
+        }
+    }
+}
+
+/// What a job reports: `Started` first, then any number of `Progress` and `Log`, then
+/// exactly one `Finished`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum JobEvent {
+    Started {
+        title: String,
+    },
+    /// `done` of `total` (bytes for downloads; `total` is 0 when unknown). At most about
+    /// four a second, and `done` never goes down within a job.
+    Progress {
+        done: u64,
+        total: u64,
+        note: String,
+    },
+    Log {
+        line: String,
+    },
+    /// `data` is the job's result: see each [`JobSpec`] kind.
+    Finished {
+        ok: bool,
+        message: String,
+        #[serde(default)]
+        data: Option<serde_json::Value>,
+    },
+}
+
+/// How a provider answered an API key check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyCheck {
+    /// The provider accepted the key.
+    Works,
+    /// The provider refused it (HTTP 401 or 403).
+    Rejected,
+    /// It could not be checked: offline, or another answer from the provider.
+    Unknown,
+}
+
+/// The result of a [`JobSpec::ValidateKey`] job.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyCheckResult {
+    pub provider: String,
+    pub check: KeyCheck,
+    /// Models the key can use, when the check listed them.
+    #[serde(default)]
+    pub models: Vec<String>,
+}
+
+/// One model a provider offers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListedModel {
+    pub id: String,
+    /// A display name, when the provider has one.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// More about it, e.g. prices.
+    #[serde(default)]
+    pub detail: Option<String>,
+}
+
+/// The result of a [`JobSpec::ListModels`] job.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelList {
+    pub provider: String,
+    /// For a server address: the base URL that answered (with `/v1` when that worked).
+    #[serde(default)]
+    pub base_url: Option<String>,
+    pub models: Vec<ListedModel>,
+    /// The suggested model, as an index into `models`.
+    #[serde(default)]
+    pub default: Option<usize>,
+}
+
+/// The result of a [`JobSpec::Pull`] job.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PulledModel {
+    /// `local/<id>`, once the model is in config.toml.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// The model file (the first part of a split model).
+    pub path: PathBuf,
+    pub bytes: u64,
+    /// Bytes fetched by this run (fewer than `bytes` after a resume).
+    pub fetched: u64,
+    /// The Hugging Face page of the file, at the commit it came from.
+    pub source: String,
+}
+
+/// A download that stopped before it finished (cancelled, failed, or cut off when the
+/// app quit). Starting its spec again resumes it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnfinishedJob {
+    pub id: JobId,
+    pub spec: JobSpec,
+    pub title: String,
+    /// Bytes on disk so far, and the full size (0 when not known yet).
+    pub done: u64,
+    pub total: u64,
+    /// Why it stopped, when it failed.
+    #[serde(default)]
+    pub error: Option<String>,
+    /// Unix seconds of the last change.
+    pub updated: i64,
+}
+
 /// From the host to the app.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
@@ -130,6 +312,11 @@ pub enum AppEvent {
         level: Level,
         text: String,
     },
+    /// Progress of a background job.
+    Job {
+        id: JobId,
+        event: JobEvent,
+    },
 }
 
 #[cfg(test)]
@@ -147,5 +334,62 @@ mod tests {
         assert_eq!(serde_json::from_str::<AppEvent>(&s).unwrap(), e);
         assert!(SessionStatus::Asked.needs_user());
         assert!(!SessionStatus::Finished.is_active());
+    }
+
+    #[test]
+    fn job_events_round_trip() {
+        let e = AppEvent::Job {
+            id: JobId(7),
+            event: JobEvent::Progress {
+                done: 10,
+                total: 20,
+                note: "Model-Q4_K.gguf".into(),
+            },
+        };
+        let s = serde_json::to_string(&e).unwrap();
+        assert!(
+            s.contains(r#""type":"job""#) && s.contains(r#""type":"progress""#),
+            "{s}"
+        );
+        assert_eq!(serde_json::from_str::<AppEvent>(&s).unwrap(), e);
+
+        let pull = JobSpec::Pull {
+            spec: "org/Model-GGUF".into(),
+            file: Some("Q4_K".into()),
+        };
+        let s = serde_json::to_string(&pull).unwrap();
+        assert_eq!(serde_json::from_str::<JobSpec>(&s).unwrap(), pull);
+        let old: JobSpec = serde_json::from_str(r#"{"kind":"pull","spec":"m"}"#).unwrap();
+        assert_eq!(
+            old,
+            JobSpec::Pull {
+                spec: "m".into(),
+                file: None
+            }
+        );
+    }
+
+    #[test]
+    fn a_key_in_a_job_spec_is_never_printed_or_serialised() {
+        let spec = JobSpec::ValidateKey {
+            provider: "anthropic".into(),
+            key: "sk-secret-123".into(),
+        };
+        let shown = format!("{spec:?} {}", spec.title());
+        assert!(!shown.contains("sk-secret"), "{shown}");
+        assert!(
+            shown.contains("anthropic") && shown.contains("***"),
+            "{shown}"
+        );
+        let s = serde_json::to_string(&spec).unwrap();
+        assert!(!s.contains("sk-secret"), "{s}");
+        let back: JobSpec = serde_json::from_str(&s).unwrap();
+        assert_eq!(
+            back,
+            JobSpec::ValidateKey {
+                provider: "anthropic".into(),
+                key: String::new()
+            }
+        );
     }
 }
