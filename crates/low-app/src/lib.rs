@@ -1,8 +1,8 @@
 //! The LOW desktop app.
 //!
 //! Everything that draws is plain egui code that runs without a window; the tests use it
-//! that way. The `native` feature adds the window: eframe, the renderer choice, the
-//! `low-app` program and its self-test.
+//! that way. The `native` feature adds the window: eframe, the renderer choice, the folder
+//! picker, the `low-app` program and its self-test.
 //!
 //! - [`shell::Shell`]: projects and sessions in a sidebar, one [`SessionUi`] per open
 //!   session, onboarding on first run. Its state lives in [`low_view::app::AppModel`].

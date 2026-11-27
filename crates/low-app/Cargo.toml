@@ -16,7 +16,7 @@ required-features = ["native"]
 default = ["native"]
 # The window (eframe and a renderer). Without it the crate is plain egui UI code, which is
 # what the tests use: no display and no window-system libraries needed.
-native = ["dep:eframe", "dep:sysinfo"]
+native = ["dep:eframe", "dep:sysinfo", "dep:rfd"]
 
 [dependencies]
 low-types.workspace = true
@@ -31,6 +31,8 @@ ratatui = { version = "0.30", default-features = false }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "sync", "time"] }
 anyhow.workspace = true
 sysinfo = { workspace = true, optional = true }
+# The folder picker. Default features talk to the XDG desktop portal on Linux (no GTK).
+rfd = { version = "0.18", optional = true }
 
 # Metal through wgpu on macOS, with OpenGL kept for comparison and as a fallback.
 [target.'cfg(target_os = "macos")'.dependencies]

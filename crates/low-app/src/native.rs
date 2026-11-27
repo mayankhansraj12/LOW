@@ -1,14 +1,24 @@
-//! The window: eframe, the renderer, the event pump, and the `low-app` program.
+//! The window: eframe, the renderer, the folder picker, and the `low-app` program.
 
+use crate::bus::{STREAM_FRAME, is_delta};
+use crate::effects::Picker;
+use crate::persist;
 use crate::session_ui::{GuiExit, GuiOptions, OpSink, SessionUi};
+use crate::setup::Setup;
+use crate::shell::{Shell, ShellOptions, ShellParts};
 use anyhow::Context as _;
 use eframe::egui;
 use low_core::config::{self, Paths};
-use low_core::engine::{self, EngineHandle};
-use low_core::wiring::{self, ModelRequest, SessionOptions, Target};
-use low_types::{Event, Op, Snapshot};
+use low_core::engine::EngineHandle;
+use low_core::host::{Host, HostConfig};
+use low_core::models::Machine;
+use low_core::secrets::Keys;
+use low_core::wiring::{ModelRequest, Target};
+use low_types::{Event, Snapshot};
+use low_view::app::{AppAction, AppModel, Outcome, SavedState, UiAction, WindowSize};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -33,31 +43,42 @@ pub fn renderer() -> (eframe::Renderer, &'static str) {
     }
 }
 
-fn native_options(title: &str) -> eframe::NativeOptions {
+fn native_options(title: &str, size: [f32; 2]) -> eframe::NativeOptions {
     eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(title)
             .with_app_id("low")
-            .with_inner_size([1120.0, 760.0])
+            .with_inner_size(size)
             .with_min_inner_size([560.0, 380.0]),
         renderer: renderer().0,
         ..Default::default()
     }
 }
 
-/// Text arriving token by token is drawn at most this often.
-const STREAM_FRAME: Duration = Duration::from_millis(33);
+const DEFAULT_SIZE: [f32; 2] = [1120.0, 760.0];
 
-fn is_delta(ev: &Event) -> bool {
-    matches!(
-        ev,
-        Event::TextDelta { .. }
-            | Event::ThinkingDelta { .. }
-            | Event::ToolInputDelta { .. }
-            | Event::ToolOutput { .. }
-            | Event::ReadProgress(_)
-    )
+/// The operating system's file dialogs.
+pub struct NativePicker;
+
+impl Picker for NativePicker {
+    fn pick_folder(&self) -> Option<PathBuf> {
+        let mut d = rfd::FileDialog::new().set_title("Choose a project folder");
+        if let Some(home) = std::env::home_dir() {
+            d = d.set_directory(home);
+        }
+        d.pick_folder()
+    }
+
+    fn pick_model_file(&self) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .set_title("Choose a model file")
+            .add_filter("GGUF model", &["gguf"])
+            .pick_file()
+    }
 }
+
+// ---------------------------------------------------------------------------------------
+// One session in a window, for `low gui`.
 
 /// Engine events, handed from the tokio side to the UI thread.
 type Inbox = Arc<Mutex<Vec<Event>>>;
@@ -83,6 +104,158 @@ fn pump(
     inbox
 }
 
+struct Window {
+    ui: SessionUi,
+    inbox: Inbox,
+    exit: Arc<Mutex<GuiExit>>,
+}
+
+impl eframe::App for Window {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let events: Vec<Event> = std::mem::take(&mut *self.inbox.lock().unwrap());
+        for e in &events {
+            self.ui.apply(e);
+        }
+        self.ui.show(ui);
+        if let Some(how) = self.ui.exit() {
+            *self.exit.lock().unwrap() = how;
+        }
+    }
+}
+
+/// One session in a window, for `low gui` (the terminal program with the `gui` feature).
+/// Blocks until the window closes; must run on the main thread.
+pub fn run_single(
+    handle: EngineHandle,
+    rt: tokio::runtime::Handle,
+    snapshot: Snapshot,
+    rx: tokio::sync::mpsc::UnboundedReceiver<Event>,
+    opts: GuiOptions,
+) -> anyhow::Result<GuiExit> {
+    let sink: Box<dyn OpSink> = Box::new(handle);
+    let exit = Arc::new(Mutex::new(GuiExit::Closed));
+    let exit_out = exit.clone();
+    let title = format!("LOW · {}", snapshot.model);
+    eframe::run_native(
+        "LOW",
+        native_options(&title, DEFAULT_SIZE),
+        Box::new(move |cc| {
+            let inbox = pump(&rt, cc.egui_ctx.clone(), rx);
+            Ok(Box::new(Window {
+                ui: SessionUi::new(&snapshot, sink, opts),
+                inbox,
+                exit,
+            }))
+        }),
+    )
+    .map_err(|e| anyhow::anyhow!("cannot open the window: {e}"))?;
+    let result = *exit_out.lock().unwrap();
+    Ok(result)
+}
+
+/// A small window that shows a message, for errors before the app can start.
+fn show_message(title: &str, text: String) -> anyhow::Result<()> {
+    let title = title.to_string();
+    eframe::run_ui_native(
+        &title.clone(),
+        native_options(&title, [560.0, 380.0]),
+        move |ui, _frame| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.add_space(12.0);
+                ui.heading(&title);
+                ui.add_space(8.0);
+                ui.label(&text);
+                ui.add_space(12.0);
+                if ui.button("Quit").clicked() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+        },
+    )
+    .map_err(|e| anyhow::anyhow!("cannot open the window: {e}"))
+}
+
+// ---------------------------------------------------------------------------------------
+// The app.
+
+fn shell_options(paths: &Paths, cfg: &config::Config) -> ShellOptions {
+    let prefs_file = paths.state.join("ui.toml");
+    let prefs = low_view::UiPrefs::load(&prefs_file);
+    let name = prefs.theme.clone().unwrap_or_else(|| cfg.ui.theme.clone());
+    let theme = low_view::theme::load(&paths.themes_dir(), &name)
+        .unwrap_or_else(|_| low_view::theme::low_dark());
+    ShellOptions {
+        theme,
+        themes_dir: paths.themes_dir(),
+        prefs,
+        prefs_file,
+        auto_allowed: false,
+    }
+}
+
+struct ShellWindow {
+    shell: Shell,
+    host: Host,
+    rt: tokio::runtime::Handle,
+    /// Set once the host has been shut down.
+    stopped: Arc<AtomicBool>,
+    self_test: Option<SelfTest>,
+}
+
+impl eframe::App for ShellWindow {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let started = Instant::now();
+        self.shell.show(ui);
+        if let Some(st) = &mut self.self_test {
+            st.after_frame(&mut self.shell, ui.ctx(), started.elapsed());
+        }
+    }
+
+    // On macOS, Cmd-Q ends the process from inside the event loop, so the work of closing
+    // happens here rather than after `run_native` returns.
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.shell.finish();
+        if !self.stopped.swap(true, Ordering::SeqCst) {
+            self.rt.block_on(self.host.shutdown());
+        }
+    }
+}
+
+/// Open the shell's window and run it until it closes; the host is shut down at the end
+/// (sessions closed, local servers this process started stopped).
+fn run_shell(
+    shell: Shell,
+    window: Option<WindowSize>,
+    rt: &tokio::runtime::Runtime,
+    host: Host,
+    self_test: Option<SelfTest>,
+) -> anyhow::Result<()> {
+    let size = window
+        .filter(|w| w.width >= 400.0 && w.height >= 300.0)
+        .map(|w| [w.width, w.height])
+        .unwrap_or(DEFAULT_SIZE);
+    let stopped = Arc::new(AtomicBool::new(false));
+    let app = ShellWindow {
+        shell,
+        host: host.clone(),
+        rt: rt.handle().clone(),
+        stopped: stopped.clone(),
+        self_test,
+    };
+    let result = eframe::run_native(
+        "LOW",
+        native_options("LOW", size),
+        Box::new(move |_cc| Ok(Box::new(app))),
+    );
+    if !stopped.swap(true, Ordering::SeqCst) {
+        rt.block_on(host.shutdown());
+    }
+    result.map_err(|e| anyhow::anyhow!("cannot open the window: {e}"))
+}
+
+// ---------------------------------------------------------------------------------------
+// `--self-test`
+
 /// Measurements for `--self-test`.
 struct SelfTest {
     process_start: Instant,
@@ -92,8 +265,11 @@ struct SelfTest {
     frame_ms: Vec<f64>,
     stage: Stage,
     idle_frames: u32,
-    /// Frames in the idle window caused by input (the pointer moving over the window).
+    /// Frames in the idle window caused by input (the pointer moving over the window), with
+    /// the few frames egui draws while the pointer comes to rest.
     input_frames: u32,
+    /// When the last frame with input was drawn.
+    last_input: Option<Instant>,
     /// What asked for the frames in the idle window (file:line and reason).
     idle_causes: std::collections::BTreeMap<String, u32>,
     report: Arc<Mutex<Option<String>>>,
@@ -101,15 +277,19 @@ struct SelfTest {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Stage {
-    Start,
+    /// Waiting for the session to open.
+    Opening(Instant),
     Streaming,
     Settling(Instant),
     Idle(Instant),
     Done,
 }
 
+const OPEN_TIMEOUT: Duration = Duration::from_secs(20);
 const SETTLE: Duration = Duration::from_millis(500);
 const IDLE_WINDOW: Duration = Duration::from_secs(2);
+/// Frames this soon after input are counted as caused by it.
+const AFTER_INPUT: Duration = Duration::from_millis(250);
 
 fn rss_mb() -> f64 {
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
@@ -138,20 +318,28 @@ fn p95(v: &[f64]) -> f64 {
 
 impl SelfTest {
     /// Called after each frame; drives the scripted session and the measurements.
-    fn after_frame(&mut self, ui: &mut SessionUi, ctx: &egui::Context, frame_ms: f64) {
+    fn after_frame(&mut self, shell: &mut Shell, ctx: &egui::Context, took: Duration) {
         self.frames += 1;
-        self.frame_ms.push(frame_ms);
+        self.frame_ms.push(took.as_secs_f64() * 1000.0);
         if self.first_frame_ms.is_none() {
             self.first_frame_ms = Some(self.process_start.elapsed().as_secs_f64() * 1000.0);
         }
         let now = Instant::now();
         match self.stage {
-            Stage::Start => {
-                ui.send_user_text("Show me what LOW can draw.");
-                self.stage = Stage::Streaming;
+            Stage::Opening(since) => {
+                if let Some(view) = shell.active_view() {
+                    view.send_user_text("Show me what LOW can draw.");
+                    self.stage = Stage::Streaming;
+                } else if now - since > OPEN_TIMEOUT {
+                    self.stage = Stage::Done;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
             }
             Stage::Streaming => {
-                if !ui.state.busy && ui.state.cells.len() >= 2 {
+                if let Some(view) = shell.active_view()
+                    && !view.state.busy
+                    && view.state.cells.len() >= 2
+                {
                     self.stage = Stage::Settling(now);
                     ctx.request_repaint_after(SETTLE);
                 }
@@ -165,9 +353,13 @@ impl SelfTest {
                 }
             }
             Stage::Idle(since) => {
-                // Mouse movement and other input legitimately draw frames; only frames
-                // with no input and no state change count against the idle budget.
-                let input = ctx.input(|i| !i.raw.events.is_empty() || i.pointer.is_moving());
+                // Mouse movement and other input legitimately draw frames (and egui draws a
+                // few more while the pointer comes to rest); only frames with no recent
+                // input and no state change count against the idle budget.
+                if ctx.input(|i| !i.raw.events.is_empty() || i.pointer.is_moving()) {
+                    self.last_input = Some(now);
+                }
+                let input = self.last_input.is_some_and(|t| now - t < AFTER_INPUT);
                 if now - since < IDLE_WINDOW && input {
                     self.input_frames += 1;
                     ctx.request_repaint_after(IDLE_WINDOW - (now - since));
@@ -189,7 +381,7 @@ impl SelfTest {
                         .map(|(c, n)| format!("\"{} x{n}\"", c.replace('"', "'")))
                         .collect();
                     let report = format!(
-                        "{{\"renderer\":\"{}\",\"first_frame_ms\":{:.0},\"rss_mb\":{:.1},\"idle_frames_2s\":{},\"input_frames_2s\":{},\"frame_ms_p95\":{:.2},\"frames\":{},\"idle_causes\":[{}]}}",
+                        "{{\"renderer\":\"{}\",\"first_frame_ms\":{:.0},\"rss_mb\":{:.1},\"idle_frames_2s\":{},\"input_frames_2s\":{},\"frame_ms_p95\":{:.2},\"frames\":{},\"sessions\":{},\"idle_causes\":[{}]}}",
                         self.renderer,
                         self.first_frame_ms.unwrap_or(0.0),
                         rss_mb(),
@@ -197,6 +389,7 @@ impl SelfTest {
                         self.input_frames,
                         p95(&self.frame_ms),
                         self.frames,
+                        shell.view_count(),
                         causes.join(",")
                     );
                     *self.report.lock().unwrap() = Some(report);
@@ -209,120 +402,13 @@ impl SelfTest {
     }
 }
 
-struct Window {
-    ui: SessionUi,
-    inbox: Inbox,
-    exit: Arc<Mutex<GuiExit>>,
-    self_test: Option<SelfTest>,
-}
-
-impl eframe::App for Window {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let started = Instant::now();
-        let events: Vec<Event> = std::mem::take(&mut *self.inbox.lock().unwrap());
-        for e in &events {
-            self.ui.apply(e);
-        }
-        self.ui.show(ui);
-        if let Some(how) = self.ui.exit() {
-            *self.exit.lock().unwrap() = how;
-        }
-        if let Some(st) = &mut self.self_test {
-            let ms = started.elapsed().as_secs_f64() * 1000.0;
-            st.after_frame(&mut self.ui, ui.ctx(), ms);
-        }
-    }
-}
-
-fn run_window(
-    sink: Box<dyn OpSink>,
-    rt: tokio::runtime::Handle,
-    snapshot: Snapshot,
-    rx: tokio::sync::mpsc::UnboundedReceiver<Event>,
-    opts: GuiOptions,
-    self_test: Option<SelfTest>,
-) -> anyhow::Result<GuiExit> {
-    let exit = Arc::new(Mutex::new(GuiExit::Closed));
-    let exit_out = exit.clone();
-    let title = format!("LOW · {}", snapshot.model);
-    eframe::run_native(
-        "LOW",
-        native_options(&title),
-        Box::new(move |cc| {
-            let inbox = pump(&rt, cc.egui_ctx.clone(), rx);
-            Ok(Box::new(Window {
-                ui: SessionUi::new(&snapshot, sink, opts),
-                inbox,
-                exit,
-                self_test,
-            }))
-        }),
-    )
-    .map_err(|e| anyhow::anyhow!("cannot open the window: {e}"))?;
-    let result = *exit_out.lock().unwrap();
-    Ok(result)
-}
-
-/// One session in a window, for `low gui` (the terminal program with the `gui` feature).
-/// Blocks until the window closes; must run on the main thread.
-pub fn run_single(
-    handle: EngineHandle,
-    rt: tokio::runtime::Handle,
-    snapshot: Snapshot,
-    rx: tokio::sync::mpsc::UnboundedReceiver<Event>,
-    opts: GuiOptions,
-) -> anyhow::Result<GuiExit> {
-    run_window(Box::new(handle), rt, snapshot, rx, opts, None)
-}
-
-/// A small window that shows a message, for errors before any session exists.
-fn show_message(title: &str, text: String) -> anyhow::Result<()> {
-    let title = title.to_string();
-    eframe::run_ui_native(&title.clone(), native_options(&title), move |ui, _frame| {
-        egui::CentralPanel::default().show(ui, |ui| {
-            ui.add_space(12.0);
-            ui.heading(&title);
-            ui.add_space(8.0);
-            ui.label(&text);
-            ui.add_space(12.0);
-            if ui.button("Quit").clicked() {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-        });
-    })
-    .map_err(|e| anyhow::anyhow!("cannot open the window: {e}"))
-}
-
-fn ui_options(paths: &Paths, cfg: &config::Config, can_switch_to_tui: bool) -> GuiOptions {
-    let prefs_file = paths.state.join("ui.toml");
-    let prefs = low_view::UiPrefs::load(&prefs_file);
-    let name = prefs.theme.clone().unwrap_or_else(|| cfg.ui.theme.clone());
-    let theme = low_view::theme::load(&paths.themes_dir(), &name)
-        .unwrap_or_else(|_| low_view::theme::low_dark());
-    GuiOptions {
-        theme,
-        themes_dir: paths.themes_dir(),
-        prefs,
-        prefs_file,
-        auto_allowed: false,
-        can_switch_to_tui,
-    }
-}
-
 const SELF_TEST_REPLY: &str = "## What LOW draws\n\nA reply with **bold**, *italic*, `code` and a list:\n\n- one\n- two\n  - nested\n\n```rust\nfn main() {\n    println!(\"hello from the self-test\");\n}\n```\n\n> A quote, to finish.";
 
-/// `low-app --self-test`: a scripted session in a real window, then one line of JSON with
-/// start-up time, memory, frame times and whether the idle window kept repainting.
-fn self_test(rt: &tokio::runtime::Runtime, process_start: Instant) -> anyhow::Result<ExitCode> {
-    let home = std::env::temp_dir().join(format!("low-app-self-test-{}", std::process::id()));
-    let project = home.join("project");
-    std::fs::create_dir_all(&project)?;
-    let paths = Paths::from_env(|k| (k == "LOW_HOME").then(|| home.clone()), None);
-    let cfg = config::Config::default();
+fn mock_target(_req: &ModelRequest) -> anyhow::Result<Target> {
     let mock = low_providers::mock::MockProvider::new([low_providers::mock::MockReply::text(
         SELF_TEST_REPLY,
     )]);
-    let target = Target {
+    Ok(Target {
         provider: Arc::new(mock),
         model: "self-test".into(),
         kind: low_types::ProviderKind::Mock,
@@ -334,13 +420,51 @@ fn self_test(rt: &tokio::runtime::Runtime, process_start: Instant) -> anyhow::Re
         server: None,
         owned_server: None,
         pricing: None,
-    };
-    let ec = wiring::engine_config(&SessionOptions::new(project), &cfg, &paths, &target, None)?;
-    let handle = {
+    })
+}
+
+/// `low-app --self-test`: the app's shell in a real window, with a host whose sessions
+/// talk to a scripted model. It opens a session, sends a message, waits for the reply,
+/// then prints one line of JSON with start-up time, memory, frame times and whether the
+/// idle window kept drawing.
+fn self_test(rt: &tokio::runtime::Runtime, process_start: Instant) -> anyhow::Result<ExitCode> {
+    let home = std::env::temp_dir().join(format!("low-app-self-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let project = home.join("project");
+    std::fs::create_dir_all(&project)?;
+    let h = home.clone();
+    let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+    // A default model, so the app opens on the workspace rather than onboarding.
+    config::edit::set_string(&paths, None, "default_model", "mock/self-test")?;
+    let cfg = config::load_user(&paths)?;
+    let mut hc = HostConfig::new(paths.clone());
+    hc.targets = Some(Arc::new(mock_target));
+    let (host, events) = {
         let _guard = rt.enter();
-        engine::spawn(ec)
+        Host::start(hc)
     };
-    let (snapshot, rx) = rt.block_on(handle.attach()).context("the engine stopped")?;
+    let project = host.add_project(&project)?;
+    let mut shell = Shell::new(
+        AppModel::new(true),
+        &SavedState::default(),
+        ShellParts {
+            host: host.clone(),
+            host_events: events,
+            rt: rt.handle().clone(),
+            // No keychain and no hardware probe: nothing outside the test folder is read.
+            setup: Arc::new(
+                Setup::new(paths.clone(), Keys::with_store(&paths, None)).with_machine(Machine {
+                    free_mib: 0,
+                    about: "self-test".into(),
+                }),
+            ),
+            picker: Arc::new(crate::effects::NoPicker),
+            options: shell_options(&paths, &cfg),
+            state_file: Some(persist::path(&paths)),
+        },
+    );
+    // What "+ New session" does.
+    shell.dispatch(AppAction::Ui(UiAction::NewSession(Some(project.id))));
     let report = Arc::new(Mutex::new(None));
     let st = SelfTest {
         process_start,
@@ -348,22 +472,14 @@ fn self_test(rt: &tokio::runtime::Runtime, process_start: Instant) -> anyhow::Re
         first_frame_ms: None,
         frames: 0,
         frame_ms: Vec::new(),
-        stage: Stage::Start,
+        stage: Stage::Opening(Instant::now()),
         idle_frames: 0,
         input_frames: 0,
+        last_input: None,
         idle_causes: Default::default(),
         report: report.clone(),
     };
-    let opts = ui_options(&paths, &cfg, false);
-    let result = run_window(
-        Box::new(handle.clone()),
-        rt.handle().clone(),
-        snapshot,
-        rx,
-        opts,
-        Some(st),
-    );
-    handle.send(Op::Shutdown);
+    let result = run_shell(shell, None, rt, host, Some(st));
     let _ = std::fs::remove_dir_all(&home);
     result?;
     match report.lock().unwrap().take() {
@@ -382,17 +498,24 @@ const HELP: &str = "LOW: an AI agent harness that runs well on low-end machines.
 
 Usage: low-app [OPTIONS] [FOLDER]
 
-  FOLDER              project folder to open (default: the current folder)
-  -m, --model MODEL   provider/model to use (default: default_model in config.toml)
+  FOLDER              a project folder to open and start a session in
+  -m, --model MODEL   provider/model for new sessions (default: default_model in config.toml)
       --self-test     open a scripted session, print timings and memory as JSON, exit
   -V, --version       print the version
   -h, --help          print this help
 
 LOW_RENDERER=glow|wgpu picks the renderer.";
 
+/// The current folder, when it looks like a project (not `/` from the Dock, not home).
+fn useful_cwd() -> Option<PathBuf> {
+    let d = std::env::current_dir().ok()?;
+    let home = std::env::home_dir();
+    (d.parent().is_some() && home.as_deref() != Some(d.as_path())).then_some(d)
+}
+
 /// The `low-app` program.
 pub fn main(args: Vec<String>, process_start: Instant) -> anyhow::Result<ExitCode> {
-    let mut model = None;
+    let mut model_arg = None;
     let mut folder: Option<PathBuf> = None;
     let mut test = false;
     let mut it = args.into_iter();
@@ -407,7 +530,7 @@ pub fn main(args: Vec<String>, process_start: Instant) -> anyhow::Result<ExitCod
                 return Ok(ExitCode::SUCCESS);
             }
             "--self-test" => test = true,
-            "-m" | "--model" => model = Some(it.next().context("--model needs a value")?),
+            "-m" | "--model" => model_arg = Some(it.next().context("--model needs a value")?),
             s if s.starts_with('-') => anyhow::bail!("unknown option `{s}` (see --help)"),
             s => folder = Some(PathBuf::from(s)),
         }
@@ -428,52 +551,42 @@ pub fn main(args: Vec<String>, process_start: Instant) -> anyhow::Result<ExitCod
             return Ok(ExitCode::from(1));
         }
     };
-    // Started from the Dock or a file manager, the current folder is `/`.
-    let cwd = match folder {
-        Some(f) => {
-            std::fs::canonicalize(&f).with_context(|| format!("cannot open {}", f.display()))?
-        }
-        None => std::env::current_dir()
-            .ok()
-            .filter(|d| d.parent().is_some())
-            .or_else(std::env::home_dir)
-            .context("no folder to work in")?,
-    };
-    let request = ModelRequest {
-        model,
-        ..Default::default()
-    };
-    let target = match rt.block_on(wiring::resolve(&request, &cfg, &paths, &|_| {})) {
-        Ok(t) => t,
-        Err(e) => {
-            show_message(
-                "LOW needs a model",
-                format!(
-                    "{e:#}\n\nSet one up in a terminal with `low setup`. In-app setup is coming in the next version."
-                ),
-            )?;
-            return Ok(ExitCode::from(1));
-        }
-    };
-    let owned = target.owned_server.clone();
-    let ec = wiring::engine_config(&SessionOptions::new(cwd), &cfg, &paths, &target, None)?;
-    let handle = {
+    let folder = folder
+        .map(|f| std::fs::canonicalize(&f).with_context(|| format!("cannot open {}", f.display())))
+        .transpose()?;
+    // Onboarding when there is no config.toml or no default model in it.
+    let has_model = paths.config_file().exists() && cfg.default_model.is_some();
+    // Keys live in the OS keychain (unless LOW_KEYCHAIN=off); it is not touched until a
+    // key is needed.
+    low_core::secrets::use_os_keychain();
+    let (host, events) = {
         let _guard = rt.enter();
-        engine::spawn(ec)
+        Host::start(HostConfig::new(paths.clone()))
     };
-    let (snapshot, rx) = rt.block_on(handle.attach()).context("the engine stopped")?;
-    let opts = ui_options(&paths, &cfg, false);
-    let result = run_window(
-        Box::new(handle.clone()),
-        rt.handle().clone(),
-        snapshot,
-        rx,
-        opts,
-        None,
-    );
-    handle.send(Op::Shutdown);
-    if let Some(id) = owned {
-        let _ = rt.block_on(low_core::local::manager(&paths).stop(&id));
+    let state_file = persist::path(&paths);
+    let saved = persist::load(&state_file);
+    let mut model = AppModel::new(has_model);
+    model.new_session_model = model_arg;
+    if !has_model {
+        model.onboarding.project.path = folder.clone().or_else(useful_cwd);
     }
-    result.map(|_| ExitCode::SUCCESS)
+    let mut shell = Shell::new(
+        model,
+        &saved,
+        ShellParts {
+            host: host.clone(),
+            host_events: events,
+            rt: rt.handle().clone(),
+            setup: Arc::new(Setup::new(paths.clone(), Keys::new(&paths))),
+            picker: Arc::new(NativePicker),
+            options: shell_options(&paths, &cfg),
+            state_file: Some(state_file),
+        },
+    );
+    if has_model && let Some(f) = folder {
+        // As if picked with "Open folder…": add it and start a session there.
+        shell.dispatch(AppAction::Done(Outcome::FolderPicked(Some(f))));
+    }
+    run_shell(shell, saved.window, &rt, host, None)?;
+    Ok(ExitCode::SUCCESS)
 }
