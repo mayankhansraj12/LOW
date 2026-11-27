@@ -1,23 +1,36 @@
 import AppKit
 import Darwin
 import Foundation
+import LowClient
 import LowModels
 import LowProtocol
 
-/// `--demo --self-test`: open the window, replay the fixture's turn, then measure two idle
-/// seconds, print one line of JSON and exit, 0 when nothing happened while idle and the
-/// answer arrived. (Package B1 runs it against the real host with a mock model and adds the
-/// host's numbers, which are `null` here.)
+/// `--self-test`: open the window, run one turn, then measure two idle seconds, print one
+/// line of JSON and exit: 0 when nothing happened while idle and the answer arrived.
 ///
+/// It runs on either host:
+///
+/// - `--demo --self-test`: FakeHost replays a fixture (`--fixture`, default chat_basic).
+///   No Rust and no files; the host's numbers are `null`.
+/// - `--self-test`: the bundled `low host --stdio` with a mock model, in a temporary
+///   LOW_HOME that `SelfTest.prepareHost()` made before the host started. The test adds a
+///   project, opens a new session in it, sends one message and waits for the scripted
+///   answer. It stops before touching anything if the host reports another LOW_HOME.
+///
+/// Fields:
+///
+/// - `ui`: `swiftui`; `host`: `fake` or `real`.
 /// - `first_frame_ms`: process start to the first main-loop turn after the window's
 ///   content appeared.
-/// - `footprint_mb`: physical footprint (what Activity Monitor shows as Memory).
+/// - `footprint_mb`, `host_footprint_mb`: physical footprint of the app and of the host
+///   (what Activity Monitor shows as Memory).
 /// - `idle_updates_2s`: host event batches the app applied while idle. Must be 0.
 /// - `idle_wakeups_2s`: times the main thread woke up while idle (the sleep that ends the
 ///   window counts once).
 /// - `idle_input_events_2s`: input the app received meanwhile (the pointer moving over
 ///   the window wakes it legitimately; the egui self-test reports the same).
-/// - `idle_cpu_ms_2s`: CPU time the process used while idle.
+/// - `idle_cpu_ms_2s`, `host_idle_cpu_ms_2s`: CPU time each process used while idle.
+/// - `cells`: cells in the session at the end. At least 2: the question and the answer.
 @MainActor final class SelfTest {
     private let model: AppModel
     private let options: LaunchOptions
@@ -48,20 +61,21 @@ import LowProtocol
     }
 
     func run() async {
+        // A real host may first have to start on a slow machine.
+        let limit: Duration = options.demo ? .seconds(30) : .seconds(60)
         let watchdog = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(30))
-            if !Task.isCancelled { self.finish(problem: "timed out after 30 s") }
+            try? await Task.sleep(for: limit)
+            if !Task.isCancelled {
+                self.finish(problem: "timed out after \(limit) (\(self.lastCells()))")
+            }
         }
         defer { watchdog.cancel() }
 
         await waitForFirstFrame()
-        await model.selectFirstSession()
-        guard let id = model.selection, let session = model.sessions.model(for: id) else {
-            return finish(problem: "the fixture has no session to open")
-        }
+        guard let session = await openSession() else { return }
         let before = session.transcript.cells.count
         do {
-            try await session.composer.send("Show me how to parse a number.")
+            _ = try await model.client.send(session.id, text: "Show me how to parse a number.")
         } catch {
             return finish(problem: "session.send failed: \(error)")
         }
@@ -71,32 +85,107 @@ import LowProtocol
 
         // Let the last update settle, then do nothing for two seconds.
         try? await Task.sleep(for: .milliseconds(500))
+        let host = options.demo ? nil : Self.hostPID()
         let batches = model.batchesApplied
-        let cpu = Self.cpuMilliseconds()
+        let app0 = Self.usage(of: getpid())
+        let host0 = host.flatMap(Self.usage(of:))
         startCountingWakeups()
         try? await Task.sleep(for: .seconds(2))
         stopCountingWakeups()
+        let app1 = Self.usage(of: getpid())
+        let host1 = host.flatMap(Self.usage(of:))
         let idleUpdates = model.batchesApplied - batches
-        let idleCPU = Self.cpuMilliseconds() - cpu
         let cells = session.transcript.cells.count
 
         report(
             [
                 ("first_frame_ms", number(firstFrameMs, digits: 0)),
-                ("footprint_mb", number(Self.footprintMB(), digits: 1)),
-                ("host_footprint_mb", "null"),
+                ("footprint_mb", number(app1?.footprintMB, digits: 1)),
+                ("host_footprint_mb", number(host1?.footprintMB, digits: 1)),
                 ("idle_updates_2s", "\(idleUpdates)"),
                 ("idle_wakeups_2s", "\(wakeups)"),
                 ("idle_input_events_2s", "\(inputEvents)"),
-                ("idle_cpu_ms_2s", number(idleCPU, digits: 1)),
-                ("host_idle_cpu_ms_2s", "null"),
+                ("idle_cpu_ms_2s", number(Self.cpuDelta(app0, app1), digits: 1)),
+                ("host_idle_cpu_ms_2s", number(Self.cpuDelta(host0, host1), digits: 1)),
                 ("cells", "\(cells)"),
             ], ok: idleUpdates == 0 && cells >= 2)
     }
 
+    /// The session the test talks to, selected and shown in the window. `nil` once the
+    /// problem is reported.
+    private func openSession() async -> SessionModel? {
+        if options.demo {
+            // The fixture's newest session of its first project.
+            await model.selectFirstSession()
+            guard let id = model.selection, let session = model.sessions.model(for: id) else {
+                finish(problem: "the fixture has no session to open")
+                return nil
+            }
+            return session
+        }
+        guard let home = Self.prepared else {
+            finish(
+                problem: "the host was started without SelfTest.prepareHost(), so it would "
+                    + "use the real LOW_HOME; not running")
+            return nil
+        }
+        // `model.start()` ran before the test: the host has answered hello or is gone.
+        guard case .connected = model.host, let hello = model.env.info.hello else {
+            var problem = "the host did not answer hello"
+            if case .disconnected(let reason, let tail) = model.host {
+                problem += ": \(reason)" + tail.suffix(5).map { "\n  \($0)" }.joined()
+            }
+            finish(problem: problem)
+            return nil
+        }
+        let paths = hello.paths
+        guard [paths.config, paths.data, paths.state, paths.cache].allSatisfy(home.contains)
+        else {
+            finish(problem: "the host keeps its files in \(paths.state), not the test's LOW_HOME")
+            return nil
+        }
+        do {
+            model.route = .workspace
+            let project = try await model.client.addProject(path: home.project.path)
+            let opened = try await model.client.openSession(.new(project: project.id))
+            await model.refreshProjects()
+            await model.select(opened.id)
+            if model.sessions.model(for: opened.id) == nil {
+                // Not in the sidebar's list yet: attach it straight away.
+                _ = try await model.sessions.show(opened.id, project: project.id)
+            }
+            guard model.selection == opened.id, let session = model.sessions.model(for: opened.id)
+            else {
+                finish(problem: "session \(opened.id) did not open in the window")
+                return nil
+            }
+            return session
+        } catch {
+            finish(problem: "opening a session failed: \(error)")
+            return nil
+        }
+    }
+
+    /// The turn is over: the question and an answer arrived and nothing streams any more.
+    /// (The question alone is not enough: a host may send it before the turn starts.)
     private func answered(_ session: SessionModel, before: Int) -> Bool {
-        session.transcript.cells.count > before && !session.status.busy
-            && session.transcript.cells.last?.streaming == false
+        let cells = session.transcript.cells
+        guard cells.count >= before + 2, !session.status.busy, cells.last?.streaming == false
+        else { return false }
+        return cells.suffix(cells.count - before).contains { $0.kind == .assistant }
+    }
+
+    /// The last cells, for a report that the answer never came.
+    private func lastCells() -> String {
+        guard let id = model.selection, let session = model.sessions.model(for: id) else {
+            return "no session"
+        }
+        let cells = session.transcript.cells.suffix(3).map { cell in
+            let text = cell.title.isEmpty ? cell.text : cell.title
+            return "\(cell.kind.rawValue)" + (text.isEmpty ? "" : " \"\(text.prefix(80))\"")
+        }
+        let busy = session.status.busy ? "busy" : "idle"
+        return "\(busy), last cells: " + (cells.isEmpty ? "none" : cells.joined(separator: ", "))
     }
 
     private func waitForFirstFrame() async {
@@ -111,10 +200,15 @@ import LowProtocol
     private func report(_ fields: [(String, String)], ok: Bool) {
         guard !finished else { return }
         finished = true
-        let head = [
-            ("ui", quoted("swiftui")), ("host", quoted("fake")),
-            ("fixture", quoted(options.fixture)),
-        ]
+        var head = [("ui", quoted("swiftui")), ("host", quoted(options.demo ? "fake" : "real"))]
+        if options.demo { head.append(("fixture", quoted(options.fixture))) }
+        if let home = Self.prepared {
+            if ProcessInfo.processInfo.environment["LOW_SELF_TEST_KEEP"]?.isEmpty == false {
+                head.append(("home", quoted(home.root.path)))
+            } else {
+                try? FileManager.default.removeItem(at: home.root)
+            }
+        }
         let all = head + fields + [("ok", ok ? "true" : "false")]
         print("{" + all.map { "\(quoted($0.0)):\($0.1)" }.joined(separator: ",") + "}")
         fflush(stdout)
@@ -122,7 +216,9 @@ import LowProtocol
     }
 
     private func quoted(_ s: String) -> String {
-        let data = (try? JSONEncoder().encode(s)) ?? Data("\"\"".utf8)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        let data = (try? encoder.encode(s)) ?? Data("\"\"".utf8)
         return String(decoding: data, as: UTF8.self)
     }
 
@@ -169,23 +265,132 @@ import LowProtocol
         return ms(now) - ms(start)
     }
 
-    /// User and system CPU time of this process.
-    static func cpuMilliseconds() -> Double {
-        var usage = rusage()
-        getrusage(RUSAGE_SELF, &usage)
-        let ms = { (t: timeval) in Double(t.tv_sec) * 1000 + Double(t.tv_usec) / 1000 }
-        return ms(usage.ru_utime) + ms(usage.ru_stime)
+    struct Usage {
+        /// User and system time so far.
+        var cpuMs: Double
+        var footprintMB: Double
     }
 
-    /// Physical footprint in MB.
-    static func footprintMB() -> Double? {
+    /// CPU time and physical footprint of a process: this one, or a child.
+    static func usage(of pid: pid_t) -> Usage? {
         var info = rusage_info_v4()
         let result = withUnsafeMutablePointer(to: &info) { pointer in
             pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
-                proc_pid_rusage(getpid(), RUSAGE_INFO_V4, $0)
+                proc_pid_rusage(pid, RUSAGE_INFO_V4, $0)
             }
         }
         guard result == 0 else { return nil }
-        return Double(info.ri_phys_footprint) / 1_048_576
+        // The times are in Mach ticks: 1 ns on Intel, 125/3 ns on Apple silicon.
+        var timebase = mach_timebase_info_data_t()
+        mach_timebase_info(&timebase)
+        let ticks = Double(info.ri_user_time) + Double(info.ri_system_time)
+        let ns = ticks * Double(timebase.numer) / Double(timebase.denom)
+        return Usage(cpuMs: ns / 1_000_000, footprintMB: Double(info.ri_phys_footprint) / 1_048_576)
+    }
+
+    static func cpuDelta(_ before: Usage?, _ after: Usage?) -> Double? {
+        guard let before, let after else { return nil }
+        return after.cpuMs - before.cpuMs
+    }
+
+    /// The `low` helper this app started: the newest child process of that name.
+    static func hostPID() -> pid_t? {
+        var pids = [pid_t](repeating: 0, count: 256)
+        let size = Int32(MemoryLayout<pid_t>.stride * pids.count)
+        let count = Int(proc_listchildpids(getpid(), &pids, size))
+        guard count > 0 else { return nil }
+        return pids.prefix(min(count, pids.count)).filter { $0 > 0 && processName($0) == "low" }
+            .max()
+    }
+
+    static func processName(_ pid: pid_t) -> String {
+        var name = [CChar](repeating: 0, count: 256)
+        guard proc_name(pid, &name, UInt32(name.count)) > 0 else { return "" }
+        let bytes = name.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+        return String(decoding: bytes, as: UTF8.self)
+    }
+}
+
+// MARK: The real host
+
+/// The temporary LOW_HOME of a self-test against the real host.
+struct SelfTestHome: Sendable {
+    /// Everything the test made. Removed at the end, unless LOW_SELF_TEST_KEEP is set.
+    let root: URL
+    /// What LOW_HOME points at.
+    let home: URL
+    /// The folder the test opens as a project.
+    let project: URL
+    /// The mock model's replies, for `low host --mock`.
+    let script: URL
+
+    /// Whether `path`, as the host reports it, is inside this LOW_HOME.
+    func contains(_ path: String) -> Bool {
+        let prefixes = [home.path, home.resolvingSymlinksInPath().path]
+        return prefixes.contains { path == $0 || path.hasPrefix($0 + "/") }
+    }
+}
+
+extension SelfTest {
+    /// The home `prepareHost()` made.
+    private(set) static var prepared: SelfTestHome?
+
+    /// What the mock model answers: some markdown, so the reply has several blocks.
+    static let mockReply = """
+        ## What LOW draws
+
+        A reply with **bold**, *italic*, `code` and a list:
+
+        - one
+        - two
+
+        ```swift
+        let n = Int("42") ?? 0
+        ```
+        """
+
+    /// For `--self-test` without `--demo`; call it before starting the host. It makes a
+    /// temporary LOW_HOME (a config whose default model is the mock, a project folder and
+    /// the mock model's script), points `LOW_HOME` at it for the host this process starts,
+    /// keeps the host out of the keychain, and returns the arguments that go after
+    /// `host --stdio`:
+    ///
+    ///     var arguments = ["host", "--stdio"]
+    ///     if options.selfTest && !options.demo { arguments += try SelfTest.prepareHost() }
+    static func prepareHost() throws -> [String] {
+        if let prepared { return ["--mock", prepared.script.path] }
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(
+            "low-self-test-\(getpid())", isDirectory: true)
+        try? files.removeItem(at: root)
+        let home = SelfTestHome(
+            root: root, home: root.appendingPathComponent("home", isDirectory: true),
+            project: root.appendingPathComponent("project", isDirectory: true),
+            script: root.appendingPathComponent("mock.json"))
+        let config = home.home.appendingPathComponent("config", isDirectory: true)
+        try files.createDirectory(at: config, withIntermediateDirectories: true)
+        try files.createDirectory(at: home.project, withIntermediateDirectories: true)
+        // A default model, so the app opens on the workspace rather than onboarding.
+        try Data("default_model = \"mock/self-test\"\n".utf8)
+            .write(to: config.appendingPathComponent("config.toml"))
+        try Data("# The self-test's project\n".utf8)
+            .write(to: home.project.appendingPathComponent("README.md"))
+        // One scripted answer per model request.
+        try JSONEncoder().encode(MockScript(replies: [.init(text: mockReply)]))
+            .write(to: home.script)
+        setenv("LOW_HOME", home.home.path, 1)
+        // Keys in a file under LOW_HOME: no keychain prompt, no real key read.
+        setenv("LOW_KEYCHAIN", "off", 1)
+        prepared = home
+        return ["--mock", home.script.path]
+    }
+
+    /// `{"replies":[{"text":"..."}]}`, the file `low host --mock` reads.
+    private struct MockScript: Encodable {
+        struct Reply: Encodable {
+            var text: String
+        }
+
+        var replies: [Reply]
     }
 }
