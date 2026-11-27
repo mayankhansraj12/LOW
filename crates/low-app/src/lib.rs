@@ -5,6 +5,7 @@
 //! `low-app` program and its self-test.
 
 pub mod bus;
+pub mod effects;
 pub mod persist;
 pub mod session_ui;
 pub mod setup;

@@ -1,0 +1,224 @@
+//! Runs the reducer's [`Effect`]s: host calls and jobs, config and keychain writes, the
+//! folder picker and the clipboard. Slow work runs on the tokio runtime and reports back
+//! through the [`Bus`]; what is known at once (a dialog's answer, a job's id) is returned
+//! for the shell to reduce straight away, before any of that job's events.
+
+use crate::bus::{Bus, Inbound, OpenedView};
+use crate::setup::Setup;
+use low_core::host::Host;
+use low_types::{JobSpec, OpenSession};
+use low_view::app::{AppAction, Effect, JobPurpose, Outcome};
+use std::path::PathBuf;
+use std::sync::Arc;
+use tokio::sync::mpsc;
+
+/// File and folder dialogs (the operating system's own in the app, a script in tests).
+pub trait Picker: Send + Sync {
+    fn pick_folder(&self) -> Option<PathBuf>;
+    /// A `.gguf` model file.
+    fn pick_model_file(&self) -> Option<PathBuf>;
+}
+
+/// A picker that never picks anything (no dialogs available).
+pub struct NoPicker;
+
+impl Picker for NoPicker {
+    fn pick_folder(&self) -> Option<PathBuf> {
+        None
+    }
+    fn pick_model_file(&self) -> Option<PathBuf> {
+        None
+    }
+}
+
+pub struct Executor {
+    host: Host,
+    rt: tokio::runtime::Handle,
+    bus: Bus,
+    setup: Arc<Setup>,
+    picker: Arc<dyn Picker>,
+    /// Writes to config.toml and the keychain, one at a time and in order.
+    writes: mpsc::UnboundedSender<Effect>,
+}
+
+impl Executor {
+    pub fn new(
+        host: Host,
+        rt: tokio::runtime::Handle,
+        bus: Bus,
+        setup: Arc<Setup>,
+        picker: Arc<dyn Picker>,
+    ) -> Self {
+        let (writes, mut rx) = mpsc::unbounded_channel::<Effect>();
+        {
+            let (setup, host, bus) = (setup.clone(), host.clone(), bus.clone());
+            rt.spawn(async move {
+                while let Some(e) = rx.recv().await {
+                    let (setup, host) = (setup.clone(), host.clone());
+                    let out = tokio::task::spawn_blocking(move || write(&setup, &host, e)).await;
+                    if let Ok(Some(o)) = out {
+                        bus.action(AppAction::Done(o));
+                    }
+                }
+            });
+        }
+        Self {
+            host,
+            rt,
+            bus,
+            setup,
+            picker,
+            writes,
+        }
+    }
+
+    pub fn host(&self) -> &Host {
+        &self.host
+    }
+
+    pub fn runtime(&self) -> &tokio::runtime::Handle {
+        &self.rt
+    }
+
+    /// Run `f` on a blocking thread and report its outcome.
+    fn blocking(&self, f: impl FnOnce(&Host, &Setup) -> Outcome + Send + 'static) {
+        let (host, setup, bus) = (self.host.clone(), self.setup.clone(), self.bus.clone());
+        self.rt
+            .spawn_blocking(move || bus.action(AppAction::Done(f(&host, &setup))));
+    }
+
+    /// Run one effect. The outcome, when there is one at once, is for the caller to reduce
+    /// before anything else. `SaveState` is the shell's own and is ignored here.
+    pub fn run(&self, effect: Effect, ctx: &egui::Context) -> Option<Outcome> {
+        match effect {
+            Effect::Open(request) => self.open(request),
+            Effect::Close(id) => self.host.close(&id),
+            Effect::AddProject(path) => self.blocking(move |h, _| {
+                Outcome::ProjectAdded(h.add_project(&path).map_err(|e| e.to_string()))
+            }),
+            Effect::LoadProjects => self.blocking(|h, _| Outcome::Projects(h.projects())),
+            Effect::LoadSessions(project) => self.blocking(move |h, _| {
+                let list = h.sessions(&project);
+                Outcome::Sessions { project, list }
+            }),
+            Effect::PickFolder => return Some(Outcome::FolderPicked(self.picker.pick_folder())),
+            Effect::PickModelFile => {
+                return Some(Outcome::ModelFilePicked(self.picker.pick_model_file()));
+            }
+            Effect::LoadLocal => {
+                let (setup, bus) = (self.setup.clone(), self.bus.clone());
+                self.rt.spawn(async move {
+                    let info = setup.local_info().await;
+                    bus.action(AppAction::Done(Outcome::Local(info)));
+                });
+            }
+            Effect::FindKey(provider) => self.blocking(move |_, s| Outcome::KeyFound {
+                provider,
+                source: s.saved_key(provider),
+                suggested: s.suggested_model(provider),
+            }),
+            Effect::CheckKey { provider, key } => {
+                // Reading a saved key may wait on the keychain, so it happens off this
+                // thread; the reducer copes with the job finishing before it hears of it.
+                self.blocking(move |h, s| {
+                    let purpose = JobPurpose::KeyCheck(provider);
+                    let key = key
+                        .map(|k| k.trimmed().to_string())
+                        .or_else(|| s.key(provider));
+                    match key {
+                        Some(key) => Outcome::JobStarted {
+                            id: h.start_job(JobSpec::ValidateKey {
+                                provider: provider.id().to_string(),
+                                key,
+                            }),
+                            purpose,
+                        },
+                        None => Outcome::JobFailed {
+                            purpose,
+                            error: "No key is saved for this provider; paste one.".into(),
+                        },
+                    }
+                })
+            }
+            Effect::StartJob { spec, purpose } => {
+                let id = self.host.start_job(spec);
+                return Some(Outcome::JobStarted { id, purpose });
+            }
+            Effect::CancelJob(id) => self.host.cancel_job(id),
+            e @ (Effect::StoreKey { .. }
+            | Effect::AddProvider { .. }
+            | Effect::AddLocalModel(_)
+            | Effect::SetDefaultModel(_)) => {
+                let _ = self.writes.send(e);
+            }
+            Effect::Notify(_) => {
+                // Until OS notifications exist: bounce the Dock icon or flash the taskbar
+                // when the window is not in front.
+                if !ctx.input(|i| i.focused) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                        egui::UserAttentionType::Informational,
+                    ));
+                }
+            }
+            Effect::Copy(text) => ctx.copy_text(text),
+            Effect::SaveState => {}
+        }
+        None
+    }
+
+    fn open(&self, request: OpenSession) {
+        let host = self.host.clone();
+        let bus = self.bus.clone();
+        self.rt.spawn(async move {
+            let failed = |error: String| {
+                AppAction::Done(Outcome::OpenFailed {
+                    request: request.clone(),
+                    error,
+                })
+            };
+            let handle = match host.open(request.clone()).await {
+                Ok(h) => h,
+                Err(e) => return bus.action(failed(e.to_string())),
+            };
+            // The view attaches on its own, so it gets a snapshot and every event after it.
+            let Some((snapshot, events)) = handle.engine.attach().await else {
+                return bus.action(failed("the session stopped while it opened".into()));
+            };
+            bus.send(Inbound::Opened(Box::new(OpenedView {
+                request,
+                id: handle.id,
+                project: handle.project,
+                model: handle.model,
+                engine: handle.engine,
+                snapshot,
+                events,
+            })));
+        });
+    }
+}
+
+/// Config and keychain writes (run in order, off the UI thread). The host re-reads
+/// config.toml after each, so the next session uses the new settings.
+fn write(setup: &Setup, host: &Host, e: Effect) -> Option<Outcome> {
+    let reload =
+        |r: Result<(), String>| r.and_then(|()| host.reload_config().map_err(|e| e.to_string()));
+    Some(match e {
+        Effect::StoreKey { provider, key } => Outcome::KeyStored(setup.store_key(&provider, &key)),
+        Effect::AddProvider {
+            name,
+            base_url,
+            key,
+        } => Outcome::ProviderAdded(reload(setup.add_provider(&name, &base_url, key.as_ref()))),
+        Effect::AddLocalModel(path) => {
+            let r = setup.add_local_file(&path);
+            if r.is_ok() {
+                let _ = host.reload_config();
+            }
+            Outcome::LocalAdded(r)
+        }
+        Effect::SetDefaultModel(model) => {
+            Outcome::DefaultModelSet(reload(setup.set_default_model(&model)).map(|()| model))
+        }
+        _ => return None,
+    })
+}
