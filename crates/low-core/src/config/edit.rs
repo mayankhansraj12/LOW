@@ -272,6 +272,176 @@ pub fn set_string(
     set_value(paths, table, key, toml::Value::String(value.to_string()))
 }
 
+/// The array whose `[` is at `b[open]`: the offset of its `]`, and where its last item (or
+/// a comma after it) ends, with whether that is a comma (`None` for an empty array).
+fn array_end(b: &[u8], open: usize) -> Option<(usize, Option<(usize, bool)>)> {
+    let mut depth = 0usize;
+    let mut last = None;
+    let mut i = open;
+    while i < b.len() {
+        match b[i] {
+            b'"' | b'\'' => {
+                i = skip_string(b, i)?;
+                last = Some((i, false));
+                continue;
+            }
+            b'#' => {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            b'[' => depth += 1,
+            b']' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((i, last));
+                }
+                last = Some((i + 1, false));
+            }
+            b',' if depth == 1 => last = Some((i + 1, true)),
+            c if c.is_ascii_whitespace() => {}
+            _ => last = Some((i + 1, false)),
+        }
+        i += 1;
+    }
+    None
+}
+
+/// `text` with `item` added at the end of the array `key` in `[table]` (or the key, or the
+/// table, added when there is none), keeping comments and layout: a one-line array stays on
+/// one line, and a multi-line one gets a line of its own. `None` when `key` holds anything
+/// but an array that ends.
+fn with_list_item(text: &str, table: &str, key: &str, item: &toml::Value) -> Option<String> {
+    let lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let at = section(&lines, Some(table))
+        .and_then(|(start, end)| (start..end).find(|&i| key_of(&lines[i]) == Some(key)));
+    let Some(line) = at else {
+        let list = toml::Value::Array(vec![item.clone()]);
+        return Some(with_value(text, Some(table), key, &list));
+    };
+    let line_start: usize = text.split_inclusive('\n').take(line).map(str::len).sum();
+    let b = text.as_bytes();
+    let mut open = line_start + lines[line].find('=')? + 1;
+    while b.get(open).is_some_and(|c| *c == b' ' || *c == b'\t') {
+        open += 1;
+    }
+    if b.get(open) != Some(&b'[') {
+        return None;
+    }
+    let (close, last) = array_end(b, open)?;
+    let after = |(end, comma): (usize, bool)| -> (usize, String) {
+        (end, format!("{}{item}", if comma { " " } else { ", " }))
+    };
+    let close_line = text[..close].rfind('\n').map_or(0, |i| i + 1);
+    let mut inserts: Vec<(usize, String)> = Vec::new();
+    if close_line <= open || !text[close_line..close].trim().is_empty() {
+        // `]` follows the items on its line.
+        inserts.push(match last {
+            Some(l) => after(l),
+            None => (close, item.to_string()),
+        });
+    } else {
+        // `]` on a line of its own: the item goes on a new line above it, indented like the
+        // last item.
+        let indent_of = |at: usize| {
+            let s = text[..at].rfind('\n').map_or(0, |i| i + 1);
+            let l = &text[s..];
+            (s, &l[..l.len() - l.trim_start().len()])
+        };
+        let indent = match last {
+            Some((end, _)) if indent_of(end).0 > open => indent_of(end).1.to_string(),
+            _ => format!("{}  ", indent_of(close).1),
+        };
+        inserts.push((close_line, format!("{indent}{item},\n")));
+        if let Some((end, false)) = last {
+            inserts.push((end, ",".into()));
+        }
+    }
+    let mut out = text.to_string();
+    for (at, s) in inserts {
+        out.insert_str(at, &s);
+    }
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    Some(out)
+}
+
+/// `doc` with the value at the dotted `table` path and `key` replaced by `value`.
+fn with_entry(mut doc: toml::Table, table: &str, key: &str, value: toml::Value) -> toml::Table {
+    let mut t = &mut doc;
+    for part in table.split('.') {
+        let next = t
+            .entry(part)
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+        if !next.is_table() {
+            *next = toml::Value::Table(toml::Table::new());
+        }
+        t = next.as_table_mut().expect("a table");
+    }
+    t.insert(key.to_string(), value);
+    doc
+}
+
+fn entry<'a>(doc: &'a toml::Table, table: &str, key: &str) -> Option<&'a toml::Value> {
+    let mut t = doc;
+    for part in table.split('.') {
+        t = t.get(part)?.as_table()?;
+    }
+    t.get(key)
+}
+
+/// Add `item` to the list of strings `key` in `[table]` of the TOML file `file`, keeping
+/// the file's comments and layout. A missing file is created, starting with `new_file`.
+/// `Ok(false)` when the item is already listed. The file must parse before and after, the
+/// edit must change nothing but that list, and `check` (the file's schema) must accept the
+/// result; otherwise nothing is written.
+pub fn add_to_list(
+    file: &Path,
+    table: &str,
+    key: &str,
+    item: &str,
+    new_file: &str,
+    check: impl FnOnce(&str) -> Result<(), ConfigError>,
+) -> Result<bool, ConfigError> {
+    let file = real_target(file);
+    let text = read_or_empty(&file)?;
+    let bad = |message: String| ConfigError::Parse {
+        path: file.display().to_string(),
+        message,
+    };
+    let doc: toml::Table = toml::from_str(&text).map_err(|e| bad(e.to_string()))?;
+    let mut list = match entry(&doc, table, key) {
+        None => Vec::new(),
+        Some(toml::Value::Array(a)) => a.clone(),
+        Some(_) => return Err(bad(format!("`{key}` in [{table}] is not a list"))),
+    };
+    let item = toml::Value::String(item.to_string());
+    if list.contains(&item) {
+        return Ok(false);
+    }
+    let start = if text.trim().is_empty() {
+        new_file.to_string()
+    } else {
+        text.clone()
+    };
+    let cannot = || {
+        bad(format!(
+            "could not add to `{key}` in [{table}]; edit the file by hand"
+        ))
+    };
+    let new_text = with_list_item(&start, table, key, &item).ok_or_else(cannot)?;
+    let new_doc: toml::Table = toml::from_str(&new_text).map_err(|e| bad(e.to_string()))?;
+    list.push(item);
+    if new_doc != with_entry(doc, table, key, toml::Value::Array(list)) {
+        return Err(cannot());
+    }
+    check(&new_text)?;
+    write_atomic(&file, &new_text).map_err(|e| io_err(&file, e))?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -531,6 +701,112 @@ mod tests {
             assert!(set_value(&p, table, key, value).is_err(), "{key}");
         }
         assert_eq!(std::fs::read_to_string(p.config_file()).unwrap(), text);
+        let _ = std::fs::remove_dir_all(p.config.parent().unwrap());
+    }
+
+    #[test]
+    fn list_items_are_added_where_the_list_is() {
+        let item = toml::Value::String("edit(*)".into());
+        let add = |t: &str| with_list_item(t, "permissions", "allow", &item).unwrap();
+        // One line stays one line, with its comment.
+        assert_eq!(
+            add("[permissions]\nallow = [\"a\"] # mine\n"),
+            "[permissions]\nallow = [\"a\", \"edit(*)\"] # mine\n"
+        );
+        assert_eq!(
+            add("[permissions]\nallow = []\n"),
+            "[permissions]\nallow = [\"edit(*)\"]\n"
+        );
+        assert_eq!(
+            add("[permissions]\nallow = [\"a\",]\n"),
+            "[permissions]\nallow = [\"a\", \"edit(*)\"]\n"
+        );
+        // Several lines: a line of its own, indented like the others, with the comma the
+        // last item lacked; comments with `]`, `,` and `#` in them are left alone.
+        assert_eq!(
+            add(
+                "[permissions]\nallow = [\n    \"bash(cargo test*)\", # tests [all], fine\n    \"fetch(domain:docs.rs)\" # docs\n]\ndeny = []\n"
+            ),
+            "[permissions]\nallow = [\n    \"bash(cargo test*)\", # tests [all], fine\n    \"fetch(domain:docs.rs)\", # docs\n    \"edit(*)\",\n]\ndeny = []\n"
+        );
+        assert_eq!(
+            add("[permissions]\nallow = [\n  \"a\",\n]\n"),
+            "[permissions]\nallow = [\n  \"a\",\n  \"edit(*)\",\n]\n"
+        );
+        assert_eq!(
+            add("[permissions]\nallow = [\n  # nothing yet\n]\n"),
+            "[permissions]\nallow = [\n  # nothing yet\n  \"edit(*)\",\n]\n"
+        );
+        assert_eq!(
+            add("[permissions]\nallow = [\n  \"a\",\n  \"b\" ]\n"),
+            "[permissions]\nallow = [\n  \"a\",\n  \"b\", \"edit(*)\" ]\n"
+        );
+        // Strings holding brackets and quotes.
+        assert_eq!(
+            add("[permissions]\nallow = ['x]#', \"y\\\"]\"]\n"),
+            "[permissions]\nallow = ['x]#', \"y\\\"]\", \"edit(*)\"]\n"
+        );
+        // No list, no table.
+        assert_eq!(
+            add("[permissions]\ndeny = [\"x\"]\n"),
+            "[permissions]\ndeny = [\"x\"]\nallow = [\"edit(*)\"]\n"
+        );
+        assert_eq!(
+            add("# rules\n"),
+            "# rules\n\n[permissions]\nallow = [\"edit(*)\"]\n"
+        );
+        // Not a list.
+        assert!(
+            with_list_item(
+                "[permissions]\nallow = \"x\"\n",
+                "permissions",
+                "allow",
+                &item
+            )
+            .is_none()
+        );
+        assert!(
+            with_list_item("[permissions]\nallow = [\n", "permissions", "allow", &item).is_none()
+        );
+    }
+
+    #[test]
+    fn add_to_list_writes_once_and_refuses_what_it_cannot_follow() {
+        let p = paths("list");
+        let file = p.config.join("rules.toml");
+        let ok = |_: &str| Ok(());
+        assert!(add_to_list(&file, "permissions", "allow", "edit(*)", "# new\n", ok).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "# new\n\n[permissions]\nallow = [\"edit(*)\"]\n"
+        );
+        assert!(!add_to_list(&file, "permissions", "allow", "edit(*)", "", ok).unwrap());
+        assert!(add_to_list(&file, "permissions", "allow", "bash(ls*)", "", ok).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "# new\n\n[permissions]\nallow = [\"edit(*)\", \"bash(ls*)\"]\n"
+        );
+        // A refusing schema, a value that is not a list, a file that does not parse: no write.
+        let before = std::fs::read_to_string(&file).unwrap();
+        let no = |_: &str| {
+            Err(ConfigError::Parse {
+                path: String::new(),
+                message: "no".into(),
+            })
+        };
+        assert!(add_to_list(&file, "permissions", "allow", "x", "", no).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+        for bad in [
+            "[permissions]\nallow = \"x\"\n",
+            "[permissions\nallow = [\n",
+        ] {
+            std::fs::write(&file, bad).unwrap();
+            assert!(
+                add_to_list(&file, "permissions", "allow", "x", "", ok).is_err(),
+                "{bad}"
+            );
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), bad);
+        }
         let _ = std::fs::remove_dir_all(p.config.parent().unwrap());
     }
 }
