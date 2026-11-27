@@ -7,6 +7,7 @@ pub mod fuzzy;
 pub mod group;
 pub mod keymap;
 pub mod markdown;
+pub mod palette;
 pub mod prefs;
 pub mod slash;
 pub mod state;
