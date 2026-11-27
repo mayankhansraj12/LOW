@@ -73,18 +73,18 @@ visual style is rarely documented and is not copied here. Sources are in Appendi
 | A state per session in the list: running, needs input, unread, failed | Cursor "Needs Attention" group [R11], Codex Activity view [O10], VS Code Inbox [C6], Warp agent states [P4]; Claude Code's row indicators only from user reports (unverified) [A7] | Nine states, each with a glyph and a line of text: section 5.9 |
 | One chat column with the composer at the bottom, and a row of controls in or under it: model, effort, permission mode | Claude Code desktop [A1], Codex [O14][O9], Cursor [R3], Zed [Z1], VS Code [C2] | Same; the row holds mode, model and effort: section 5.17 |
 | `/` commands and `@` file mentions with a completion list | All of the above [A1][O13][R3][Z1][C5] | Same, plus `#` to remember a note |
-| Shift+Tab cycles the permission mode | Cursor [R3], Zed profiles [Z3], OpenCode agents [O2]; Claude Code desktop does not [A1] | Shift+Tab cycles, as in LOW's terminal program |
+| Shift+Tab cycles the permission mode | Cursor [R3], Zed profiles [Z3], OpenCode agents [N2]; Claude Code desktop does not [A1] | Shift+Tab cycles, as in LOW's terminal program |
 | Tool activity folded into summary rows that expand; a setting for how much is shown | Claude Code view modes [A1], Cursor "Explored N tools" and density setting [R12], VS Code "Completed N steps" [C5] | Read-only steps fold into one row; edits and commands get their own: section 5.20 |
 | Approval inline in the chat, on the tool that asked, with once / always / deny | Zed [Z2], VS Code [C3], Devin Desktop [W3], Cursor [R3], Codex (Enter approves, Esc declines) [O3] | An inline card with the diff or command, four choices and keys: section 5.21 |
 | A count of changed lines that opens a review surface at the side, with per-file revert | Claude Code Changes pane [A1][A5], Codex Review tab [O8], Cursor Changes tab [R13], Zed Review Changes [Z1], Warp Code Review pane [P2] | Header chip opens the inspector's Changes tab: section 6.9 |
-| A to-do list shown as a compact strip near the composer and in full at the side | OpenCode to-do pill [O3], Warp task chip [P6], Cursor plan pill [R3], VS Code to-do list (unverified) [C12] | Plan strip above the composer and a Plan tab: sections 5.17, 5.24 |
+| A to-do list shown as a compact strip near the composer and in full at the side | OpenCode to-do pill [N3], Warp task chip [P6], Cursor plan pill [R3], VS Code to-do list (unverified) [C12] | Plan strip above the composer and a Plan tab: sections 5.17, 5.24 |
 | A context indicator near the composer with a breakdown on demand | Claude Code Context card [A1], Cursor usage ring [R3], Zed token count [Z1], Warp Context Usage [P1] | A meter that also gives the re-read time: section 5.18 |
-| Messages typed during a turn are queued | Zed [Z1], VS Code [C5], Cursor [R6], OpenCode [O3], Claude Code [A1] | Queued and shown above the composer; no "steer" in version 1 |
-| Rewind or checkpoints on user messages | Cursor [R6], VS Code [C4], OpenCode `/undo` [O1], Cline [L1]; Zed removed its checkpoints in 1.27 [Z6] | "Rewind to here" on every user message, with a file preview: section 6.10 |
+| Messages typed during a turn are queued | Zed [Z1], VS Code [C5], Cursor [R6], OpenCode [N3], Claude Code [A1] | Queued and shown above the composer; no "steer" in version 1 |
+| Rewind or checkpoints on user messages | Cursor [R6], VS Code [C4], OpenCode `/undo` [N1], Cline [L1]; Zed removed its checkpoints in 1.27 [Z6] | "Rewind to here" on every user message, with a file preview: section 6.10 |
 | A command palette on Mod+K | Codex [O3], Cursor [R3]; Mod+Shift+P in VS Code and Zed | Mod+K, with Mod+Shift+P as a second binding: section 6.6 |
 | An OS notification when a background session finishes or needs the user | Claude Code [A1], Codex [O10], Zed [Z1], Warp [P7], Devin Desktop [W4] | Same, never for the session in front: section 6.7 |
 | Local model catalog with a "fits this computer" label per model or file, and download progress | Jan ("Fits" / "May be slow" / "Won't fit") [J1], LM Studio offload labels (unverified, third-party guide) [M7] | A verdict per file and a memory bar by part: section 6.5 |
-| An embedded terminal as a pane or tab | Claude Code [A1], Codex [O12], Zed Terminal Threads [Z1], OpenCode [O3], Warp (terminal first) [P1] | Different on purpose: LOW's terminal view is its own terminal interface for the same session, not a shell |
+| An embedded terminal as a pane or tab | Claude Code [A1], Codex [O12], Zed Terminal Threads [Z1], OpenCode [N3], Warp (terminal first) [P1] | Different on purpose: LOW's terminal view is its own terminal interface for the same session, not a shell |
 
 What LOW leaves out, because it is heavy or out of scope for a low-end machine: a built-in
 browser, cloud sessions and hand-off, worktree per session (planned later), commit and
@@ -2111,7 +2111,7 @@ terminal.
 - Font: the `term` token, 13 pt monospace (Hack in egui, SF Mono on macOS), times the text
   size setting. A cell is the font's advance wide and its row height tall. Columns and rows
   are what fits: `floor((width − 16) / cell width)` by `floor((height − 16) / cell
-  height)`. A 814 x 888 area holds 100 x 54.
+  height)`. The mockup's grid is 100 x 54.
 - Resizing the area re-flows the terminal program at the new size, at most 10 times a
   second while a drag lasts.
 - Colours: the terminal program draws with the same theme. Cells with default colours use
@@ -3282,3 +3282,379 @@ the model manager with a paused download, the settings page, and the workspace w
 background session runs a scripted turn (allowed: state changes only); redraws per second
 during a scripted stream (at most 30) and a scripted read (at most 4); the number of
 shadows drawn in low-memory mode (0); memory with one session; time to the first frame.
+
+## 11. Implementation map
+
+Which file draws what, and what it reads. Paths under `apps/macos/Sources/` follow the
+package layout of the macOS plan (`LowProtocol`, `LowClient`, `LowModels`, `LowUI`,
+`LowApp`); paths under `crates/low-app/src/` follow the egui plan (`ui/`, `term/`). Views
+hold no logic: every decision named below as a "pure function" lives in the model layer
+(`LowModels`, or `low-view` for the egui app) and is what the tests exercise.
+
+### 11.1 Shared (Rust)
+
+| File | Holds |
+|---|---|
+| `crates/low-view/src/tokens.rs` (new) | `Tokens` (parsed `tokens.toml`), `Palette::resolve(&Theme)`, `Layer`, `Density`, `contrast()`, icon and glyph paths, syntax and status maps. |
+| `crates/low-view/src/theme.rs` | The corrected built-in values (3.2); `Theme.high_contrast`; the `[app]` table of theme files. |
+| `crates/low-view/examples/design_tokens.rs` (new) | Prints `Tokens.generated.swift` (`-- swift`) and `tokens.css` (`-- css`). |
+| `crates/low-view/src/format.rs` (new) | The number, time and size formats of 7.9; relative times; the status-line text for a phase; the meter's label and state. Used by the egui app and by the bridge, so both apps print the same strings. |
+| `crates/low-view/src/group.rs` (new) | Folding read-only tool cells into groups (5.20); the "waiting for approval" rule. |
+| `crates/low-view/src/fuzzy.rs`, `keymap.rs`, `palette.rs` | As planned: the shared scorer, the action names of 7.1 with their defaults per platform, the palette's grouping and limits (6.6). |
+| `tests/fixtures/ui/a11y-names.txt` (new) | The names of 8.3, one per line. |
+| `tests/fixtures/ui/outline-*.txt` (new) | The expected outline (role and name per line) of the six mockup screens for the fixture session. |
+
+### 11.2 macOS app
+
+`LowUI/Theme.swift` of the macOS plan is replaced by the `Design/` folder.
+
+| Screen or component (section) | Files in `LowUI/` | Reads |
+|---|---|---|
+| Tokens, palette, type, sizes, motion (3) | `Design/Tokens.generated.swift`, `Design/Look.swift` (the environment value: palette, size set, text scale, reduced motion, low memory), `Design/Typography.swift`, `Design/Motion.swift` | `Hello.theme` (resolved palette), `Hello.low_memory`, settings |
+| Icons and glyphs (3.9) | `Design/Icons.swift` (`LowIcon`, path parser, `GlyphShape`) | generated paths |
+| Names (8.3) | `Design/A11yNames.swift` | fixture |
+| Button, icon button, segmented, picker (5.2–5.5) | `Components/LowButton.swift`, `IconButton.swift`, `Segmented.swift`, `LowPicker.swift` | n/a |
+| Fields, toggles, radio card (5.6, 5.7) | `Components/LowField.swift`, `SecretField.swift`, `ShortcutField.swift`, `Toggles.swift`, `RadioCard.swift` | n/a |
+| Chip, badge, keycap; status glyph, spinner (5.8, 5.9) | `Components/Chip.swift`, `StatusGlyph.swift` | `SessionStatus` |
+| Progress, memory-fit bar, fit chip (5.10) | `Components/ProgressBar.swift`, `FitBar.swift` | `models.overview` plan parts |
+| Popover and dialog shells, tabs, rows, disclosure, card (5.11–5.14) | `Components/Shells.swift`, `Tabs.swift`, `Rows.swift`, `Disclosure.swift`, `Card.swift` | n/a |
+| Toast, banner, skeleton, empty state (5.15, 5.16) | `Components/Toast.swift`, `Banner.swift`, `Skeleton.swift`, `EmptyState.swift` | `AppModel.toasts`, `AppModel.host` |
+| Window, routes, panes, narrow rules (4) | `RootView.swift`, `SessionScreen.swift` (both owned by the lead), `Shell/Panes.swift` | `AppModel.route`, `WindowState` |
+| Sidebar (6.1.1) | `Shell/SidebarView.swift`, `ProjectRowView.swift`, `SessionRowView.swift`, `SidebarSearch.swift`, `SidebarFooter.swift` | `projects.list`, `sessions.list`, `app.event` (status, titles), `job.event`, `models.overview` |
+| Header (6.1.2) | `Shell/HeaderToolbar.swift`, `ViewSwitch.swift`, `ChangesChip.swift` | `SessionState.title`, `changes`, `SessionModel.viewMode` |
+| Banners and error states (6.11) | `Shell/AppBanners.swift`, `SessionBanners.swift`, `EngineFailureView.swift` | `HostEvent.disconnected`, notices, `Status.server` |
+| Transcript (6.1.3, 5.19) | `Transcript/TranscriptView.swift`, `UserMessageView.swift`, `AssistantMessageView.swift`, `MarkdownRenderer.swift`, `ReasoningRow.swift`, `NoticeView.swift`, `DividerView.swift`, `ReportCard.swift`, `EarlierButton.swift`, `JumpPill.swift`, `NewSessionView.swift` | `Cell` (`kind`, `text`, `blocks`, `streaming`, `item`), `session.cells`, `Status.last_turn` |
+| Tool rows, cards, groups (5.20) | `Transcript/ToolRow.swift`, `ToolCard.swift`, `ToolGroup.swift` | `Cell.title`, `summary`, `text`, `text_len`; `session.cell_text` |
+| Code block, file chip (5.22) | `Transcript/CodeBlockView.swift`, `FileChip.swift` | `Block` of kind `code`, `Span.c` |
+| Diff view (5.23) | `Common/DiffView.swift` | `DiffLine` list; line numbers from the pure function |
+| Composer (5.17) | `Composer/ComposerView.swift`, `ComposerTextView.swift`, `CompletionPopup.swift`, `ModePicker.swift`, `ModelPicker.swift`, `EffortPicker.swift`, `SendStop.swift`, `PlanStrip.swift`, `QueuedRows.swift` | `Hello.commands`, `complete.files`, `Status.mode`, `model`, `reasoning`, `busy`, `todos`, `Hello.auto_allowed` |
+| Status line, context meter and popover (5.18) | `StatusBar/StatusLineView.swift`, `ContextMeterView.swift`, `ContextPopover.swift` | `Status.phase`, `phase_since_ms`, `reading`, `meter`, `stats`, `last_turn`, `server` |
+| Approval, plan and question cards (5.21) | `Approvals/ApprovalCard.swift`, `PlanCard.swift`, `QuestionCard.swift`, `DenyForm.swift` | `PendingView`; sends `session.op` |
+| Inspector (6.1.5) | `Inspector/InspectorView.swift`, `ChangesTab.swift`, `PlanTab.swift`, `ContextTab.swift`, `ModelTab.swift` | `changes`, the diff event, `todos`, `Status.meter`, `Status.server`, `stats`, `models.overview` |
+| Revert and rewind (6.9, 6.10) | `Inspector/RevertPopover.swift`, `RevertAllDialog.swift`, `RewindDialog.swift` | sends `revert_file`, `rewind_preview`, `rewind` |
+| To-do list (5.24) | `Inspector/TodoList.swift` | `todos` |
+| Terminal view (6.2) | `Terminal/TerminalView.swift`, `TerminalGridView.swift`, `TermKey.swift` | `term.frame`; sends `term.input`, `term.resize` |
+| Onboarding (6.3) | `Onboarding/OnboardingView.swift`, `StepperView.swift`, `WelcomeStep.swift`, `ModelStep.swift`, `LocalPath.swift`, `CloudPath.swift`, `ServerPath.swift`, `ProjectStep.swift` | `jobs.*` (probe, list models, validate key, pull), `keys.set`, `settings.set`, `projects.add` |
+| Settings (6.4) | `Settings/SettingsView.swift`, `SettingsNav.swift`, and one file per section: `General`, `Appearance` (with `ThemeCard.swift`), `Providers`, `LocalModels`, `Permissions`, `Keybindings`, `Context`, `Projects`, `Advanced`, `About` | `settings.get`, `settings.set`, `keys.*`, `rules.check`, `Hello.keymap`, `projects.*` |
+| Model manager (6.5) | `Models/ModelsPage.swift`, `MachineCard.swift`, `InstalledView.swift`, `ModelCard.swift`, `CatalogView.swift`, `CatalogFiles.swift`, `DownloadsView.swift`, `DownloadRow.swift`, `RunningView.swift`, `AddModelDialogs.swift` | `models.overview`, `jobs.*`, `job.event` |
+| Palette and switcher (6.6) | `Palette/PaletteView.swift`, `SessionSwitcher.swift` | `PaletteModel` |
+| Menu bar (9.2) | `LowApp/AppCommands.swift` | `Keymap` |
+| Notifications (6.7) | `LowApp/Notifier.swift` | `NotificationPolicy`, `app.event` |
+
+### 11.3 egui app
+
+`src/session_ui.rs` and `src/spinner.rs` are replaced by the modules below; their drawing
+code for markdown, tool cells and diff lines is the starting point for `session/`.
+
+| Screen or component (section) | Files in `crates/low-app/src/` | Reads |
+|---|---|---|
+| Tokens applied to egui; fonts (3) | `ui/theme.rs` (`Look`, `apply(ctx, &Look)`: visuals, spacing, text styles, shadows, scroll style, cursor), `ui/fonts.rs` | `low_view::tokens`, `Theme`, `UiPrefs`, `[app]` |
+| Icons and glyphs (3.9) | `ui/icons.rs` | `Tokens.icons`, `Tokens.glyphs` |
+| Names and announcements (8.3) | `ui/a11y.rs` (name constants; `announce(ctx, text, urgency)` through `Context::accesskit_node_builder`) | fixture |
+| Widgets (5.2–5.16) | `ui/widgets/button.rs`, `icon_button.rs`, `segmented.rs`, `picker.rs` (picker and menu), `field.rs`, `toggle.rs` (toggle, checkbox, radio, radio card), `chip.rs` (chip, badge, keycap), `status.rs` (glyphs, spinner), `progress.rs`, `fitbar.rs`, `tooltip.rs`, `popover.rs`, `dialog.rs`, `tabs.rs`, `rows.rs`, `disclosure.rs`, `toast.rs`, `banner.rs`, `skeleton.rs`, `empty.rs`, `card.rs`, `scroll.rs`, `vlist.rs` | `Look` |
+| Window, routes, panes, drawers, overlay order (4) | `ui/frame.rs` (`pub fn frame(ui, &AppModel, &mut UiCache) -> Vec<UiAction>`), `ui/panes.rs` | `AppModel.route`, window state |
+| Sidebar (6.1.1) | `ui/sidebar.rs`, `ui/sidebar_foot.rs` | `AppModel.projects`, `sessions`, `jobs`; `AppEvent` |
+| Header (6.1.2) | `ui/header.rs` | `SessionView.session`, `changes`, view mode |
+| Banners, toasts, error states (5.15, 6.11) | `ui/banners.rs`, `ui/toasts.rs`, `ui/failure.rs` | `AppModel.toasts`, notices, `ServerEvent` |
+| Transcript (6.1.3, 5.19) | `ui/session/transcript.rs`, `cells.rs` (user, assistant, notice, divider, report), `md.rs`, `reasoning.rs`, `jump.rs`, `new_session.rs` | `SessionView.cells`, `show_thinking`, `last_turn` |
+| Tool rows, cards, groups (5.20) | `ui/session/tool.rs` | `Cell.title`, `summary`, `text`, `streaming`; `low_view::group` |
+| Code block, file chip (5.22) | `ui/session/code.rs`, `filechip.rs` | `MdBlock` of kind `Code`; `low_view::highlight` |
+| Diff view (5.23) | `ui/widgets/diff.rs` | unified diff text |
+| Composer (5.17) | `ui/session/composer.rs`, `completion.rs`, `pickers.rs`, `plan_strip.rs`, `queued.rs` | `slash::COMMANDS`, file list, `SessionView.mode`, `model`, `reasoning`, `busy`, `todos`, `draft` |
+| Status line, meter, popover (5.18) | `ui/session/status_line.rs`, `meter.rs` | `phase`, `phase_since`, `reading`, `meter`, `last_timings`, `stats`; `low_view::format` |
+| Approval, plan, question cards (5.21) | `ui/session/approval.rs` | `SessionView.pending` |
+| Inspector (6.1.5) | `ui/inspector/mod.rs`, `changes.rs`, `plan.rs`, `context.rs`, `model.rs` | `changes`, `diff`, `todos`, `meter`, `stats`, server status, model overview |
+| Revert and rewind (6.9, 6.10) | `ui/inspector/revert.rs`, `rewind.rs` | `rewind_preview`; sends `Op::RevertFile`, `RewindPreview`, `Rewind` |
+| Terminal view (6.2) | `term/view.rs`, `term/grid.rs`, `term/input.rs` (existing), `ui/session/terminal.rs` (placing it, focus, global keys, context menu, drops) | `TuiSession` |
+| Onboarding (6.3) | `ui/pages/onboarding/mod.rs`, `welcome.rs`, `model.rs`, `project.rs` | `OnboardingState`, jobs |
+| Settings (6.4) | `ui/pages/settings/mod.rs` and one file per section: `general.rs`, `appearance.rs`, `providers.rs`, `local.rs`, `permissions.rs`, `keybindings.rs`, `context.rs`, `projects.rs`, `advanced.rs`, `about.rs` | `SettingsDraft`, `Config`, secrets status |
+| Model manager (6.5) | `ui/pages/models/mod.rs`, `installed.rs`, `catalog.rs`, `downloads.rs`, `running.rs` | `ModelsState`, jobs |
+| Palette and switcher (6.6) | `ui/palette.rs`, `ui/switcher.rs` | `PaletteState` |
+| Notifications (6.7) | `effects.rs` (existing plan) | `Effect::Notify` |
+
+### 11.4 Data the design needs that does not exist yet
+
+Each is additive. Until it lands, the fallback applies; nothing in the design is blocked.
+
+| # | Addition | Used by | Fallback |
+|---|---|---|---|
+| D1 | `detail: Option<String>` on the session status event (`AppEvent::Status`), a few words from the host: the phase, the request's title, the error's first line, "6 files changed" | Second line of session rows (5.13); notifications (6.7) | The state's word alone |
+| D2 | `SessionStatus::Queued`, set by the local-model gate, with the session it waits behind | Session rows, status line, model manager (7.8) | Shown as "Working" |
+| D3 | The resolved palette in `Hello.theme` (base, derived, layers), and a notification when the theme changes | macOS colours (3.1) | The built-in palettes from the generated file |
+| D4 | In terminal view the host keeps sending `status`, `pending`, `todos` and `changes` for the session, without cell patches | The inspector and sidebar staying live (6.2) | The app re-attaches the rich view in the background |
+| D5 | `elapsed_ms` on finished reasoning cells | "Thought for 14 s" (5.19) | "Thought · 96 words" |
+| D6 | The reasoning levels the model accepts, and whether it has a control at all, in the session's status | The effort picker (5.17) | All six levels are offered; the nearest lower one is used |
+| D7 | The list of pins (number and text) in the session state | Context tab (6.1.5) | "Pinned notes are listed in the full report." |
+| D8 | In the model overview, per running server: the plan's memory parts (weights, KV, compute, budget), the sessions using it, and who is queued | Memory-fit bar, Running view, sidebar foot (5.10, 6.5) | Total only; no session list |
+| D9 | An operation to take back a queued message | A remove button on queued rows (5.17) | Queued rows cannot be removed |
+| D10 | Table cells kept apart, and link targets, in parsed markdown (already listed in the macOS plan) | Tables and links (5.19) | Table rows as mono text; links not clickable |
+| D11 | `Decision::AllowProject` writing the rule to the project's settings (planned) | "For this project" in the approval menu (5.21) | The item is not shown |
+| D12 | Changing the model inside a session (`Op::SetModel`, planned) | Model picker (5.17) | "Starts a new session" |
+| D13 | Keys in `[app]` and `[ui]` named in 6.4 that do not exist yet (`default_view`, `on_start`, `send_key`, `density`, `text_scale`, `wide_transcript`, `tool_steps`, `wrap_code`, `reduce_motion`, `low_memory`, `notify.*`, `follow_system`, `theme_light`, `theme_dark`), and a default effort | Settings (6.4) | Kept in the app's own state file until the keys exist |
+
+## 12. Work packages
+
+For several agents working at once. Each package owns a set of files that no other
+package touches, builds against stated contracts, and is done when its checks pass
+without a person looking at the screen.
+
+### 12.1 The packages
+
+`E` packages are the egui app, `M` packages the macOS app. An `M` package restyles and
+completes the views that the macOS plan's package of the same area created; where that
+package (S2 to S9) is still under way, the `M` package is the same owner's next task. No
+package changes models, host calls or wire types except through 11.4.
+
+| ID | Package | Owns | Needs |
+|---|---|---|---|
+| **W0** | Tokens and palette | `crates/low-view/src/tokens.rs`, `format.rs`, `group.rs`; the edits to `theme.rs` and the exports in `lib.rs`; `crates/low-view/examples/design_tokens.rs`; `apps/macos/Sources/LowUI/Design/Tokens.generated.swift`; `docs/design/mockups/tokens.css`; `docs/themes.md`; `tests/fixtures/ui/` | nothing |
+| **E1** | egui foundation | `crates/low-app/src/ui/mod.rs` (declares every module of 11.3, each created as a stub), `ui/theme.rs`, `fonts.rs`, `icons.rs`, `a11y.rs`, all of `ui/widgets/`; `crates/low-app/assets/fonts/`; `crates/low-app/tests/widgets.rs`; removes `src/spinner.rs` | W0 |
+| **M1** | SwiftUI foundation | `LowUI/Design/` (except the generated file), `LowUI/Components/`; `Tests/LowUITests/Components*` | W0 |
+| **E2** | egui shell | `ui/frame.rs`, `panes.rs`, `sidebar.rs`, `header.rs`, `banners.rs`, `toasts.rs`, `failure.rs`; `tests/shell.rs` | E1 |
+| **M2** | macOS shell | `LowUI/Shell/` except `SidebarFooter.swift`; `LowApp/AppCommands.swift` | M1 |
+| **E3** | egui transcript | `ui/session/transcript.rs`, `cells.rs`, `md.rs`, `reasoning.rs`, `tool.rs`, `code.rs`, `filechip.rs`, `jump.rs`, `new_session.rs`; `tests/transcript.rs` | E1 |
+| **M3** | macOS transcript | `LowUI/Transcript/` | M1 |
+| **E4** | egui composer, status, approvals | `ui/session/composer.rs`, `completion.rs`, `pickers.rs`, `plan_strip.rs`, `queued.rs`, `status_line.rs`, `meter.rs`, `approval.rs`; `ui/widgets/diff.rs` (handed over by E1 as a stub); `tests/composer.rs`, `tests/approval.rs` | E1 |
+| **M4** | macOS composer, status, approvals | `LowUI/Composer/`, `StatusBar/`, `Approvals/`, `Common/DiffView.swift` | M1 |
+| **E5** | egui inspector | `ui/inspector/`; `tests/inspector.rs` | E1; uses the diff widget read-only |
+| **M5** | macOS inspector | `LowUI/Inspector/` | M1 |
+| **E6** | egui onboarding | `ui/pages/onboarding/`; `tests/onboarding.rs` | E1 |
+| **M6** | macOS onboarding | `LowUI/Onboarding/` | M1 |
+| **E7** | egui settings | `ui/pages/settings/`; `tests/settings.rs` | E1 |
+| **M7** | macOS settings | `LowUI/Settings/` | M1 |
+| **E8** | egui model manager | `ui/pages/models/`, `ui/sidebar_foot.rs`; `tests/models.rs` | E1 |
+| **M8** | macOS model manager | `LowUI/Models/`, `LowUI/Shell/SidebarFooter.swift` | M1 |
+| **E9** | egui palette and switcher | `ui/palette.rs`, `ui/switcher.rs`; `tests/palette.rs` | E1 |
+| **M9** | macOS palette and switcher | `LowUI/Palette/`; `LowApp/Notifier.swift` | M1 |
+| **E10** | egui terminal view in place | `ui/session/terminal.rs`, and the changes to `term/view.rs` that the placement needs; `tests/termview.rs` | E2 |
+| **M10** | macOS terminal view | `LowUI/Terminal/` | M2 |
+| **X1** | Parity and performance (the lead) | The outline fixtures; `--self-test` in both apps; `docs/app-perf.md`; fixes at the seams; `RootView.swift`, `SessionScreen.swift`, `ui/mod.rs` after E1 | all |
+
+Each package also owns the tests that mirror its files. The lead alone edits
+`docs/design/`, `README.md`, `CHANGELOG.md`, and the files frozen by the macOS plan.
+
+### 12.2 Order
+
+1. **W0**, alone. Everything depends on its token and palette types.
+2. **E1** and **M1**, in parallel. They end with a gallery of every component (a test
+   fixture in egui, a preview view in SwiftUI) that the screen packages copy from.
+3. **E2** and **M2**: the frame the screens sit in.
+4. **E3, E4, M3, M4**: the session.
+5. **E5 to E9, M5 to M9**, in any order.
+6. **E10, M10**.
+7. **X1**.
+
+From step 2 on, one agent per package can work at once; ownership is disjoint, so the
+order only keeps `main` runnable. Each package rebases on `main`, keeps its tests green,
+and commits in small pieces.
+
+### 12.3 Contracts
+
+**Tokens and palette (W0 gives; everyone takes).**
+
+```rust
+// crates/low-view/src/tokens.rs
+pub struct Tokens { /* space, radius, stroke, sizes, layout, type scale, motion,
+                       elevation, low_memory, icons, glyphs, syntax, status */ }
+impl Tokens {
+    pub fn get() -> &'static Tokens;
+    pub fn sizes(&self, density: Density) -> &SizeSet;
+    pub fn icon(&self, name: &str) -> Option<&IconPaths>;      // 16 x 16
+    pub fn glyph(&self, name: &str) -> Option<&IconPaths>;     // 12 x 12
+}
+pub enum Density { Comfortable, Compact }
+pub struct Layer { pub color: Rgb, pub alpha: f32 }
+pub struct Palette {            // Serialize + Deserialize; sent to the macOS app
+    pub base: Colors,           // the 20 roles
+    pub sidebar: Rgb, pub overlay: Rgb, pub user_bubble: Rgb, pub border_subtle: Rgb,
+    pub border_strong: Rgb, pub text_strong: Rgb, pub text_disabled: Rgb,
+    pub accent_hover: Rgb, pub accent_pressed: Rgb, pub on_accent: Rgb, pub on_error: Rgb,
+    pub hover: Layer, pub pressed: Layer, pub selected: Layer, pub accent_soft: Layer,
+    pub success_soft: Layer, pub warning_soft: Layer, pub error_soft: Layer,
+    pub diff_add_bg: Layer, pub diff_del_bg: Layer, pub scrim: Layer, pub shadow: Layer,
+    pub high_contrast: bool, pub dark: bool,
+}
+impl Palette { pub fn resolve(theme: &Theme) -> Palette; }
+pub fn contrast(a: Rgb, b: Rgb) -> f64;
+```
+
+The generated Swift file exposes the same names: `Tokens.Space.sp8`, `Tokens.Radius.md`,
+`Tokens.Size.comfortable.control`, `Tokens.Layout.sidebarDefault`, `Tokens.Motion.baseMs`,
+`Tokens.icons["search"]`, `Palette` (Codable, same fields in camel case),
+`Palette.builtin["low-dark"]`.
+
+**The look (E1 and M1 give).** One value carries everything a component needs to draw.
+
+```rust
+// crates/low-app/src/ui/theme.rs
+pub struct Look { pub palette: Palette, pub size: SizeSet, pub density: Density,
+                  pub text_scale: f32, pub reduce_motion: bool, pub low_memory: bool,
+                  pub weights: bool /* the interface font has a weight axis */ }
+pub fn look(ui: &egui::Ui) -> std::sync::Arc<Look>;       // stored in the egui context
+pub fn apply(ctx: &egui::Context, look: Look);            // on start and on any change
+```
+
+```swift
+// LowUI/Design/Look.swift
+public struct Look: Sendable { public var palette: Palette; public var size: SizeSet
+    public var density: Density; public var textScale: Double
+    public var reduceMotion: Bool; public var lowMemory: Bool }
+extension EnvironmentValues { public var look: Look { get set } }
+```
+
+**Components.** In egui each is a builder that implements `egui::Widget`, added with
+`ui.add(...)`, and returns the `Response`; it reads the look itself:
+`Button::new("Allow once").primary().keycap(Key::AllowOnce)`,
+`IconButton::new(Icon::Sidebar, names::SIDEBAR).toggled(open)`,
+`Segmented::new(names::VIEW, &mut value, &[("Rich", Icon::Chat), ("Terminal", Icon::Terminal)])`.
+In SwiftUI each is a `View` with the same vocabulary:
+`LowButton("Allow once", variant: .primary, keycap: .allowOnce) { … }`,
+`IconButton(.sidebar, name: A11y.sidebar, isOn: $open)`. A component never takes a colour
+or a size as a parameter: variants and the look decide.
+
+**Screens.** egui: a screen is a function
+`fn sidebar(ui: &mut egui::Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<UiAction>)`.
+It draws from the model, never changes it, and reports what the user did as actions.
+SwiftUI: a screen is a `View` with `init(model:)` that reads an observable model and
+calls its methods.
+
+**Names.** `ui/a11y.rs` (`pub mod names`) and `Design/A11yNames.swift` (`enum A11y`) hold
+the names of 8.3 as constants. Both must contain exactly the lines of
+`tests/fixtures/ui/a11y-names.txt`.
+
+**Pure functions** (in `low-view` for egui and the bridge; mirrored in `LowModels` only
+where Swift cannot get the result from the host): the status line's text for a status;
+the meter's state and label; relative time; number formats; grouping of tool cells; line
+numbers of a diff; which panes are docked at a width; the palette's result list for a
+query; the grid size for an area and a cell size; the composer's placeholder and buttons
+for a situation. Every one has table-driven tests.
+
+### 12.4 Acceptance checks
+
+All run headless: `cargo test` (egui through `egui_kittest`, with
+`--no-default-features`), `scripts/swift.sh test` (Swift Testing), and `--self-test` on
+each app.
+
+| ID | Passes when |
+|---|---|
+| W0 | The built-in themes in `theme.rs` equal `tokens.toml`. `Palette::resolve` of each built-in theme equals its `derived` table and layer values. Every ratio in the tables of 3.4 is recomputed and meets its target. A theme file with only `[colors]` resolves; an `[app]` override applies; an unknown `[app]` key is an error naming it. Every icon and glyph path parses with only M, L, C, Z and stays inside its grid; every icon has an `sf` name except `logo` and `thought`. The generated Swift file and `tokens.css` equal the generator's output. `a11y-names.txt` exists and has no duplicate. |
+| E1 | In a gallery harness: every widget is found by role and name; Space and Enter activate; disabled widgets are skipped by Tab; a segmented control and a tab bar move with arrow keys; a menu opens, moves, chooses and closes by keyboard and returns focus. Control heights equal the size tokens in both densities. The harness goes idle (no repaint requested) with every widget on screen; a spinner asks for its next frame no sooner than 125 ms (250 ms in reading mode). Drawing an icon twice builds its shape once. |
+| M1 | Every component's descriptor (a pure function returning role, name, value) matches 8.3. `ImageRenderer` renders the gallery in the four palettes and both densities to non-empty images. `LowIcon` parses every path. Sizes come from `Look.size`. |
+| E2, M2 | The outline of the workspace for three fixtures (no projects; one idle session; sessions in every state) equals the expected outline. State to glyph, word and colour follows 5.9 for all nine states. The pane rule of 4.5 holds at widths 1280, 1000, 700 and 600 (which panes are docked, which are drawers). Search filters rows. The sidebar and inspector keys toggle. Relative times and second lines follow 5.13. egui: Esc closes a drawer. macOS: the menu bar holds every G action of 7.1. |
+| E3, M3 | Replaying the chat fixtures yields the expected outline. Grouping: two or more finished read-only steps fold; a failed one ends the group; a running last step shows its title. Markdown blocks render to the expected segments. The follow rules of 7.6 hold as a state machine (scroll, send, new content, approval). With 10,000 cells, laid-out cells stay within the view plus overscan. Streaming requests frames no faster than 30 a second. |
+| E4, M4 | The composer's placeholder and buttons match the tables of 5.17 for every situation. Enter, Shift+Enter, Up, Tab and Esc behave as specified. Completion opens on `/` and `@`, filters, inserts. Each approval button and key sends the exact `Op`; the approval keys do nothing while the composer has focus and text. The status line's text matches 5.18 for each phase. The meter's state and label change at `warn_at` and `compact_at`. Diff line numbers are right on fixtures; the one-number form is used below 420. |
+| E5, M5 | The Changes list follows `changes`. Selecting a file sends `file_diff`. Revert sends `revert_file` after confirmation; "Revert all" sends one per file. The reviewed mark clears when the file changes. The rewind dialog sends `rewind_preview`, shows its files, and sends `rewind` with the flags of the chosen radio; it is disabled during a turn. The Context tab's numbers equal the meter fixture; the compaction popover contains the formatted re-read time. |
+| E6, M6 | Each path of step 2 reaches the end with the expected effects through fakes: a pull job started; a key stored and tested; a server detected and a model chosen. "Continue" and "Start" are enabled exactly as 6.3 says. Every job event maps to the stated download state. Skipping leads to the workspace with the banner. |
+| E7, M7 | For every row of 6.4, changing the control issues the stated key and value (one table-driven test). An invalid rule shows the parser's message. A shortcut already in use shows the conflict. Search dims and highlights. Choosing a theme changes the look. |
+| E8, M8 | The overview fixture yields the expected outline of Installed, Catalog, Downloads and Running. Fit-bar segment widths equal `round(part / budget * width)`. Verdicts map to the three chips. Each download state of 6.5 follows from its job events. Buttons start, pause, cancel and remove through the right calls. The sidebar foot follows jobs and servers. |
+| E9, M9 | The shared fuzzy vectors pass. The palette's groups, order and limits for the queries "", "com", ">th" and "/co" equal the expected lists. The switcher orders by recent use. A notification is produced once per change of state and never for the session on screen. |
+| E10, M10 | F2 and the header control switch the view and back, mid-turn, keeping the draft. Every G key of 7.1 is taken by the app and every other key reaches the terminal program (one table-driven test). The grid size for an area and a cell size follows 6.2. While the terminal view is on, the inspector's Changes, Plan and Context still follow the session. |
+| X1 | Both apps produce the expected outline for each of the six mockup screens from the shared fixture, so their structure is the same. `--self-test` reports zero frames (egui) or updates (macOS) in two idle seconds for each case of 10.5, stays within the redraw limits, draws no shadow in low-memory mode, and prints memory and first-frame time, which are recorded in `docs/app-perf.md`. |
+
+What these checks cannot see, and a person must review against the mockups once per
+platform: exact spacing and alignment, text rendering, the feel of scrolling and resizing,
+input methods, and the screen reader's speech.
+
+## 13. Open questions
+
+For the project's owner. Each has the choice this specification made, so work can start;
+changing an answer changes the sections named.
+
+1. **Theme colours.** Sixteen built-in colour values change so that text passes contrast
+   (3.2). The terminal program shares the themes and gets the same values. Accept, or keep
+   the old values for the terminal program and let the app differ?
+2. **The names "Rich" and "Terminal"** for the two views come from the existing plans.
+   Alternatives: "Chat | Terminal", "App | Terminal". (6.1.2, 6.2)
+3. **A bundled interface font for the egui app**: a Latin subset of Inter (OFL 1.1, at
+   most 260 KB) gives real weights and the same text on Windows and Linux. The
+   alternative ships nothing new and uses egui's Ubuntu-Light, with emphasis by colour
+   only. The font's reserved-name terms were not checked; the file is named `LowUI.ttf`
+   to be safe. (3.5)
+4. **Inspector opens by itself once**, the first time a session changes a file or makes a
+   plan. Keep, or leave it closed until asked? (4.4)
+5. **The mark** (three bars, the lowest filled) is a placeholder. An application icon is
+   still needed for the Dock, the taskbar and the installers. (3.9)
+6. **Read-only steps are folded by default** ("explored 4 files, 2 searches"). People who
+   want every step can change "Tool steps". Is folded the right default? (5.20)
+7. **Approving from the keyboard**: Mod+Enter allows once from anywhere in the window
+   unless the user is typing; Esc stops a turn without asking. Both follow other agent
+   apps. Comfortable? (5.21, 7.1)
+8. **Small additions to the engine and host** that the design uses (11.4), above all D1 (a
+   few words of detail with each state), D2 (a "queued" state), D4 (the inspector staying
+   live in terminal view) and D8 (memory parts per running model). Approve them as part
+   of the app work?
+9. **Low-memory mode turns off syntax colours** on machines with 8 GB or less. That is
+   the largest visible loss. Keep the threshold, or make colours a separate switch? (10.3)
+10. **Minimum window size**: 480 x 360 in the egui app (panes become drawers), 640 x 400 on
+    macOS (panes stay docked). (4.5)
+11. **Left out of version 1**: reverting single hunks, staging and committing, search
+    inside a conversation, images in messages, steering a running turn, reordering by
+    drag, translations and right-to-left layout. Any of these needed sooner?
+12. **Notifications carry no buttons**, so nothing is approved unseen. Keep? (6.7)
+
+## Appendix A. Sources
+
+Read in November 2026. Labels are those used in section 2. Product documentation unless
+noted; nothing here was checked against a running app.
+
+Claude Code desktop and web
+- A1 https://code.claude.com/docs/en/desktop.md
+- A5 https://code.claude.com/docs/en/web-quickstart.md
+- A7 user reports, seen only as search results: https://claudeissues.com/issue/74172-desktop-app-sidebar-running-indicator-stays-pulsing-on-idle-sessions-esp-after-i
+
+Codex in the ChatGPT desktop app
+- O3 https://learn.chatgpt.com/docs/reference/commands.md
+- O4 https://learn.chatgpt.com/docs/projects.md
+- O8 https://learn.chatgpt.com/docs/code-review.md
+- O9 https://learn.chatgpt.com/docs/permission-modes.md
+- O10 https://learn.chatgpt.com/docs/notifications.md
+- O12 https://learn.chatgpt.com/docs/integrated-terminal.md
+- O13 https://learn.chatgpt.com/docs/reference/slash-commands.md
+- O14 https://learn.chatgpt.com/docs/models.md
+
+Cursor
+- R3 https://cursor.com/docs/release-notes
+- R6 https://cursor.com/docs/agent/overview
+- R11 https://forum.cursor.com/t/agents-approval-window/170388 (forum)
+- R12 https://forum.cursor.com/t/new-version-hides-agent-tool-call-details-in-defiance-of-setting/165292 (forum)
+- R13 https://forum.cursor.com/t/when-using-agents-window-should-approve-undo-diffs-be-visible-and-actionable-in-the-files-tab-and-other-questions/160526 (forum)
+
+Zed
+- Z1 https://zed.dev/docs/ai/agent-panel
+- Z2 https://zed.dev/docs/ai/tool-permissions
+- Z3 https://zed.dev/docs/ai/agent-profiles
+- Z5 https://zed.dev/docs/ai/parallel-agents
+- Z6 https://zed.dev/releases/stable
+
+OpenCode
+- N1 https://opencode.ai/docs/tui/
+- N2 https://opencode.ai/docs/keybinds/
+- N3 desktop changelog: https://opencode.ai/changelog?area=desktop
+
+GitHub Copilot in VS Code
+- C2 https://code.visualstudio.com/docs/agents/run/agents-window
+- C3 https://code.visualstudio.com/docs/agents/run/approvals
+- C4 https://code.visualstudio.com/docs/copilot/chat/chat-checkpoints
+- C5 https://code.visualstudio.com/docs/copilot/chat/copilot-chat
+- C6 https://code.visualstudio.com/docs/agents/run/sessions/organize-sessions
+- C12 https://code.visualstudio.com/updates/v1_103 (seen only as a search result)
+
+Devin Desktop (formerly Windsurf)
+- W3 https://docs.devin.ai/desktop/terminal
+- W4 https://docs.devin.ai/desktop/agent-command-center
+
+Warp
+- P1 https://docs.warp.dev/agents/local-agents/interacting-with-agents/terminal-and-agent-modes/
+- P2 https://docs.warp.dev/code/code-review/
+- P4 https://docs.warp.dev/platform/managing-cloud-agents/
+- P6 https://docs.warp.dev/agents/capabilities/task-lists/
+- P7 https://docs.warp.dev/agents/capabilities/agent-notifications/
+
+Others
+- L1 Cline checkpoints: https://docs.cline.bot/features/checkpoints
+- J1 Jan, managing models: https://docs.jan.ai/desktop/manage-models
+- M7 LM Studio, third-party guide: https://jessefreeman.gitbook.io/ai-for-dev/installation/05_04_picking_models_in_lm_studio
+
+Not verified, and treated as such above: how Claude Code's desktop app marks session
+state in its sidebar; how the Codex view draws tool calls and approval buttons; the
+visual style of every product; LM Studio's exact hardware labels.
