@@ -21,8 +21,8 @@ use crate::md;
 use crate::patch::{self, Sent, len32};
 use crate::stdio::{Out, Reserve};
 use crate::wire::{
-    self, Cell, CellKind, ChangedFile, DiffKind, DiffLine, Notification, PendingView, SessionState,
-    SessionUpdate, Status, TOOL_TEXT_TAIL,
+    self, Cell, CellKind, CellPatch, ChangedFile, DiffKind, DiffLine, Notification, PendingView,
+    SessionState, SessionUpdate, Status, TOOL_TEXT_TAIL,
 };
 use low_core::engine::EngineHandle;
 use low_types::{
@@ -305,6 +305,8 @@ pub(crate) struct SessionView {
     /// A run of text or reasoning deltas not folded in yet. `low_view` parses an answer's
     /// markdown again on every delta, so a run is folded in once, when the state is read.
     deferred: Option<Event>,
+    /// Updates leave out cell patches (the terminal view shows the session).
+    cells_paused: bool,
 }
 
 impl SessionView {
@@ -335,6 +337,7 @@ impl SessionView {
             asks: Vec::new(),
             ask_call: None,
             deferred: None,
+            cells_paused: false,
             state,
         };
         view.sync_overlay();
@@ -564,45 +567,23 @@ impl SessionView {
         }
     }
 
+    /// Leave cell patches (and `truncate`) out of updates while `paused`, and keep sending
+    /// the rest: the terminal view shows the session meanwhile, and the sidebar and the
+    /// inspector stay live. Once resumed, the next update brings the cells up to date from
+    /// what the client holds.
+    pub fn pause_cells(&mut self, paused: bool) {
+        self.cells_paused = paused;
+    }
+
     /// Everything that changed since the last update, or `None` when the client is up to
     /// date.
     pub fn update(&mut self) -> Option<SessionUpdate> {
         self.flush();
-        let n = self.state.cells.len();
-        let mut cut = self.truncate.take();
-        if n < self.sent.len() {
-            cut = Some(cut.map_or(n, |t| t.min(n)));
-        }
-        let mut truncate = None;
-        if let Some(t) = cut
-            && t < self.sent.len()
-        {
-            self.sent.truncate(t);
-            truncate = Some(len_u32(t));
-        }
-        let mut patches = Vec::new();
-        let mut version = self.version;
-        let mut next = || {
-            version += 1;
-            version
+        let (truncate, patches) = if self.cells_paused {
+            (None, Vec::new())
+        } else {
+            self.cell_patches()
         };
-        for i in 0..n {
-            let (c, ov) = (&self.state.cells[i], &self.overlay[i]);
-            match self.sent.get_mut(i) {
-                Some(s) if !s.stale(c.version, streaming(c, ov), elapsed(c, ov)) => {}
-                Some(s) => {
-                    let mut cell = wire_cell(i, c, ov);
-                    s.sync(c.version, &mut cell, &c.text, &mut next, &mut patches);
-                }
-                None => {
-                    let mut cell = wire_cell(i, c, ov);
-                    let mut s = Sent::unheld(0, 0, false, None);
-                    s.put(c.version, &mut cell, &c.text, &mut next, &mut patches);
-                    self.sent.push(s);
-                }
-            }
-        }
-        self.version = version;
 
         let status = self.status();
         let status = (status != self.sent_status).then(|| {
@@ -650,6 +631,46 @@ impl SessionView {
             changes,
             rewind_preview,
         })
+    }
+
+    /// The `truncate` and the patches that bring the client's cells up to date.
+    fn cell_patches(&mut self) -> (Option<u32>, Vec<CellPatch>) {
+        let n = self.state.cells.len();
+        let mut cut = self.truncate.take();
+        if n < self.sent.len() {
+            cut = Some(cut.map_or(n, |t| t.min(n)));
+        }
+        let mut truncate = None;
+        if let Some(t) = cut
+            && t < self.sent.len()
+        {
+            self.sent.truncate(t);
+            truncate = Some(len_u32(t));
+        }
+        let mut patches = Vec::new();
+        let mut version = self.version;
+        let mut next = || {
+            version += 1;
+            version
+        };
+        for i in 0..n {
+            let (c, ov) = (&self.state.cells[i], &self.overlay[i]);
+            match self.sent.get_mut(i) {
+                Some(s) if !s.stale(c.version, streaming(c, ov), elapsed(c, ov)) => {}
+                Some(s) => {
+                    let mut cell = wire_cell(i, c, ov);
+                    s.sync(c.version, &mut cell, &c.text, &mut next, &mut patches);
+                }
+                None => {
+                    let mut cell = wire_cell(i, c, ov);
+                    let mut s = Sent::unheld(0, 0, false, None);
+                    s.put(c.version, &mut cell, &c.text, &mut next, &mut patches);
+                    self.sent.push(s);
+                }
+            }
+        }
+        self.version = version;
+        (truncate, patches)
     }
 
     /// Older cells for `session.cells`: those below `before`, at most `limit`, ascending.
@@ -872,8 +893,9 @@ impl Views {
         }
     }
 
-    /// Hold back a session's updates (while its terminal view is open, package R3) and
-    /// send one catch-up update when released. False when the session is not attached.
+    /// Hold back a session's cell patches while its terminal view is open (package R3),
+    /// still sending its status, pending, todos and changes, and catch the cells up in one
+    /// update when released. False when the session is not attached.
     #[allow(dead_code)]
     pub fn set_paused(&self, id: &SessionId, paused: bool) -> bool {
         self.sender(id)
@@ -904,6 +926,7 @@ impl ViewTask {
 
     async fn run(mut self) {
         let mut started = false;
+        // Cell patches are held back (the terminal view is open).
         let mut paused = false;
         let mut hold: Option<oneshot::Receiver<()>> = None;
         let mut dirty: Option<Urgency> = None;
@@ -912,7 +935,7 @@ impl ViewTask {
         let mut in_flight: Option<oneshot::Receiver<()>> = None;
         let mut engine_open = true;
         loop {
-            let shown = started && !paused && hold.is_none() && *self.visible.borrow();
+            let shown = started && hold.is_none() && *self.visible.borrow();
             if !shown {
                 reserving = None;
             }
@@ -935,7 +958,14 @@ impl ViewTask {
                 cmd = self.cmds.recv() => match cmd {
                     None | Some(Cmd::Stop) => break,
                     Some(Cmd::Start) => started = true,
-                    Some(Cmd::Pause(p)) => paused = p,
+                    Some(Cmd::Pause(p)) => {
+                        self.view.pause_cells(p);
+                        if paused && !p {
+                            // The cells catch up.
+                            mark(&mut dirty, Some(Urgency::Major));
+                        }
+                        paused = p;
+                    }
                     Some(Cmd::Cells { before, limit, reply, queued }) => {
                         let _ = reply.send(self.view.cells(before, limit));
                         hold = Some(queued);
@@ -956,6 +986,10 @@ impl ViewTask {
                     dirty = None;
                     if let Some(u) = self.view.update() {
                         in_flight = Some(permit.send(Notification::SessionUpdate(u).to_line()));
+                        last_emit = Some(Instant::now());
+                    } else if paused {
+                        // Only held-back cells changed: look again after the usual
+                        // interval, not on every event of the stream.
                         last_emit = Some(Instant::now());
                     }
                 }
