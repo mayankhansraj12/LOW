@@ -6,14 +6,15 @@
 //! host's replies and notifications are turned back and compared with the fixture's, after
 //! normalising what a recording cannot fix: ids the host makes up (learned from the
 //! replies), the temporary home for `/Users/demo`, times, the numbers the engine computes
-//! (context meter, statistics, token counts, costs, and the numbers in reports and
-//! notices), the machine's memory, pids, and syntax classes in code (highlighting is not
-//! in the host yet). The tools run for real in a copy of parsekit; `cargo` is a stand-in
-//! that prints what parsekit's tests and benchmarks would.
+//! (context meter, statistics, token counts, costs, the numbers in reports and notices,
+//! and the terminal view's bottom row, which draws the meter), the machine's memory, pids,
+//! and syntax classes in code (highlighting is not in the host yet). The tools run for real
+//! in a copy of parsekit; `cargo` is a stand-in that prints what parsekit's tests and
+//! benchmarks would.
 //!
 //! Covered whole: `hello.jsonl`, `chat_basic.jsonl`, `errors.jsonl`, `sidebar.jsonl`,
-//! `chat_tools_approval.jsonl`, `composer.jsonl` and `paging.jsonl`. The jobs, settings and
-//! terminal fixtures belong to packages R2 and R3.
+//! `chat_tools_approval.jsonl`, `composer.jsonl`, `paging.jsonl` and `term_basic.jsonl`.
+//! The jobs and settings fixtures belong to package R2.
 //!
 //! `LOW_BLESS=1` writes what the host said, in the fixture's ids, to
 //! `<target>/tmp/golden/<name>.jsonl`, to review or adopt by hand.
@@ -220,6 +221,16 @@ fn normalise(v: &mut Value) {
                 *text = without_numbers(text);
                 o.insert("text_len".into(), json!(0));
             }
+            // A terminal frame: the bottom row is the context meter, the engine's numbers.
+            if let (Some(rows), Some(Value::Array(lines))) =
+                (o.get("rows").and_then(Value::as_u64), o.get_mut("lines"))
+            {
+                for line in lines.iter_mut() {
+                    if line["y"].as_u64() == rows.checked_sub(1) {
+                        line["runs"] = json!("(engine)");
+                    }
+                }
+            }
             // Highlighted code: one plain span, as the host sends it until highlighting lands.
             if o.get("kind").and_then(Value::as_str) == Some("code")
                 && let Some(Value::Array(spans)) = o.get_mut("spans")
@@ -405,6 +416,19 @@ async fn check(name: &str, c: &mut Client, map: &mut Map, scope: Scope) {
     if want.len() != got.len() {
         problems.push(format!(
             "updates: the fixture has {}, the host sent {}",
+            want.len(),
+            got.len()
+        ));
+    }
+    let want = notes("term.frame");
+    let got = host_notes("term.frame");
+    for (f, h) in want.iter().zip(&got) {
+        let seq = &f["params"]["seq"];
+        compare(&format!("frame {seq}"), f, h, map, &mut problems);
+    }
+    if want.len() != got.len() {
+        problems.push(format!(
+            "frames: the fixture has {}, the host sent {}",
             want.len(),
             got.len()
         ));
@@ -1134,4 +1158,33 @@ async fn paging() {
         },
     );
     check("paging", &mut c, &mut map, Scope::all()).await;
+}
+
+/// The saved session through the terminal interface (package R3). The terminal program
+/// names the project folder from the home, `~/code/parsekit` on the recorded Mac, so the
+/// replay's home is its own root.
+#[cfg(unix)]
+#[tokio::test]
+async fn term_basic() {
+    let (home, mut map) = world("golden-term").await;
+    // SAFETY: std holds its environment lock while it sets this, and the other tests read
+    // the environment only through std (their hosts, and the shells their tools start);
+    // nothing they compare depends on HOME.
+    unsafe { std::env::set_var("HOME", &home.root) };
+    let mut c = Client::start(
+        &home,
+        MockScript {
+            models: vec![granite()],
+            replies: Vec::new(),
+        },
+    );
+    // The fixture starts with the session open, as `chat_basic.jsonl` opens it.
+    c.ok(
+        "session.open",
+        json!({"resume": {"project": map.to_host[PARSEKIT], "id": map.to_host[ASKED]}}),
+    )
+    .await;
+    c.log.clear();
+    c.queue.clear();
+    check("term_basic", &mut c, &mut map, Scope::all()).await;
 }
