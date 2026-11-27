@@ -2,9 +2,11 @@
 //! slash commands. Frontends (TUI, GUI) only translate input and draw.
 
 pub mod markdown;
+pub mod prefs;
 pub mod slash;
 pub mod state;
 pub mod theme;
 
+pub use prefs::UiPrefs;
 pub use state::{AppState, Cell, CellKind, Phase};
 pub use theme::{Rgb, Theme};
