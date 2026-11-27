@@ -628,15 +628,21 @@ The answers, as `session.op`:
 
 ### 9.7 Changes and diffs
 
-`changes` lists the files the session changed, measured from each file's content before
-the session first changed it:
+`changes` lists the files the session changed and has not reverted, in the order it first
+changed them, measured from each file's content before the session first changed it:
 
 ```json
 {"path":"benches/many0.rs","created":true,"added":31,"removed":0,"edits":1}
 ```
 
 `created`: the file did not exist before, so reverting it deletes it. `edits`: tool calls
-that changed it. `session.diff` returns the change as `DiffLine`s:
+that changed it. The attach reply has the list as the engine counts it then; after that the
+whole list comes again whenever it changes. A tool's change replaces the file's row (or adds
+one at the end), a revert removes it, and a rewind that puts files back replaces the list.
+The counts are those of the file's last change: a file edited outside the session is
+counted again at the next attach.
+
+`session.diff` returns the change as `DiffLine`s:
 
 | `DiffLine` field | | |
 |---|---|---|

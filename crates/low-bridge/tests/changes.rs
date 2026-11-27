@@ -1,12 +1,13 @@
 //! Package R4 end to end: the real server on a `tokio::io::duplex`, `MockProvider` as the
-//! model. `session.diff` numbers its lines, and the sidebar's renames, archives and
-//! project flags show in the lists, with their errors.
+//! model. Changed files follow the agent's edits, `session.diff` numbers its lines, and
+//! the sidebar's renames, archives and project flags show in the lists, with their
+//! errors.
 
 mod common;
 
 use common::{Client, Home, Mirror};
 use low_bridge::BridgeConfig;
-use low_bridge::wire::{DiffKind, DiffLine};
+use low_bridge::wire::{ChangedFile, DiffKind, DiffLine};
 use low_core::host::HostConfig;
 use low_core::wiring::{ModelRequest, Target};
 use low_providers::mock::{MockProvider, MockReply};
@@ -42,6 +43,16 @@ fn tool(id: &str, name: &str, input: Value) -> MockReply {
     MockReply::tool(id, name, input)
 }
 
+fn file(path: &str, created: bool, added: u32, removed: u32, edits: u32) -> ChangedFile {
+    ChangedFile {
+        path: path.into(),
+        created,
+        added,
+        removed,
+        edits,
+    }
+}
+
 fn line(k: DiffKind, t: &str, o: Option<u32>, n: Option<u32>) -> DiffLine {
     DiffLine {
         k,
@@ -66,6 +77,10 @@ fn idle_with(m: &Mirror, files: usize) -> bool {
     !m.state.status.busy && m.state.changes.len() == files
 }
 
+fn read(dir: &Path, rel: &str) -> String {
+    std::fs::read_to_string(dir.join(rel)).unwrap()
+}
+
 /// The `app.event`s of these types queued so far, as `type` and `data`.
 fn events(c: &mut Client, types: &[&str]) -> Vec<Value> {
     c.take("app.event")
@@ -73,6 +88,72 @@ fn events(c: &mut Client, types: &[&str]) -> Vec<Value> {
         .map(|g| g.msg["params"].clone())
         .filter(|p| types.contains(&p["type"].as_str().unwrap_or("")))
         .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agents_edits_show_in_changes_as_they_happen() {
+    let home = Home::new("changes-follow");
+    let dir = home.folder("proj");
+    std::fs::write(dir.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+    let mut c = start(
+        &home,
+        vec![
+            tool("c1", "read", json!({"path": "a.txt"})),
+            tool(
+                "c2",
+                "edit",
+                json!({"path": "a.txt", "old": "two", "new": "TWO"}),
+            ),
+            tool(
+                "c3",
+                "write",
+                json!({"path": "docs/new.md", "content": "# New\n\nHello.\n"}),
+            ),
+            MockReply::text("Done."),
+            tool(
+                "c4",
+                "edit",
+                json!({"path": "a.txt", "old": "three", "new": "three\nfour"}),
+            ),
+            MockReply::text("Done again."),
+        ],
+    );
+    c.hello().await;
+    let (_, id) = c.new_session(&dir).await;
+    let mut m = c.attach(&id, 200).await;
+    assert!(m.state.changes.is_empty());
+    accept_edits(&mut c, &id).await;
+
+    send(&mut c, &id, "Fix a.txt and add a page.").await;
+    c.follow(&mut m, |m| idle_with(m, 2)).await;
+    assert_eq!(
+        m.state.changes,
+        [
+            file("a.txt", false, 1, 1, 1),
+            file("docs/new.md", true, 3, 0, 1)
+        ]
+    );
+    assert_eq!(read(&dir, "a.txt"), "one\nTWO\nthree\n");
+
+    // Another edit of the same file replaces its row: counts from before the session,
+    // one more edit, the same place in the list.
+    send(&mut c, &id, "One more line.").await;
+    c.follow(&mut m, |m| {
+        !m.state.status.busy && m.state.changes.first().is_some_and(|f| f.edits == 2)
+    })
+    .await;
+    assert_eq!(
+        m.state.changes,
+        [
+            file("a.txt", false, 2, 1, 2),
+            file("docs/new.md", true, 3, 0, 1)
+        ]
+    );
+
+    // Attaching again starts from the engine's own list, which says the same.
+    let again = c.attach(&id, 200).await;
+    assert_eq!(again.state.changes, m.state.changes);
+    c.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
