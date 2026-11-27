@@ -136,6 +136,89 @@ async fn settings_set_edits_config_toml_in_place_and_reloads_it() {
     c.shutdown().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn edits_sent_together_are_all_kept() {
+    let home = Home::new("settings-burst");
+    home.write("home/config/config.toml", MINE);
+    // No keychain: every key goes to credentials.toml, which each save writes whole.
+    let cfg = HostConfig::new(home.paths.clone());
+    let mut c = Client::start_cfg(
+        BridgeConfig {
+            host: cfg,
+            mock: None,
+        },
+        1 << 20,
+    );
+    // Sent without waiting, so they run at once on the host.
+    let mut ids = Vec::new();
+    let flags = ["wide_transcript", "wrap_code", "reduce_motion"];
+    let notify = [
+        "finished",
+        "needs_user",
+        "failed",
+        "downloads",
+        "background_only",
+    ];
+    for f in flags {
+        let p = json!({"key": format!("app.{f}"), "value": true});
+        ids.push(c.send("settings.set", p).await);
+    }
+    for n in notify {
+        let p = json!({"key": format!("app.notify.{n}"), "value": false});
+        ids.push(c.send("settings.set", p).await);
+    }
+    let providers: Vec<String> = (1..=6).map(|i| format!("lab-{i}")).collect();
+    for p in &providers {
+        let key = json!({"provider": p, "key": format!("{p}-key-not-real")});
+        ids.push(c.send("keys.set", key).await);
+    }
+    ids.push(c.send("prefs.set", json!({"show_thinking": true})).await);
+    ids.push(c.send("prefs.set", json!({"theme": "low-light"})).await);
+    // The replies come in whatever order the requests finish.
+    let mut answered = std::collections::HashMap::new();
+    while answered.len() < ids.len() {
+        let g = c
+            .next(common::PATIENCE)
+            .await
+            .expect("every request is answered");
+        match g.msg["id"].as_u64() {
+            Some(id) => drop(answered.insert(id, g.msg["result"].clone())),
+            None => c.queue.push_back(g),
+        }
+    }
+    for id in ids {
+        assert_eq!(answered[&id], json!({}), "request {id}");
+    }
+
+    let cfg = c.ok("settings.get", json!({})).await["config"].clone();
+    for f in flags {
+        assert_eq!(cfg["app"][f], true, "app.{f}");
+    }
+    for n in notify {
+        assert_eq!(cfg["app"]["notify"][n], false, "app.notify.{n}");
+    }
+    assert!(config_text(&home).starts_with("# My LOW settings.\n"));
+    let status = c.ok("keys.status", json!({})).await;
+    for p in &providers {
+        let k = status["keys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|k| k["provider"] == *p);
+        assert_eq!(
+            k.map(|k| &k["source"]),
+            Some(&json!("file")),
+            "{p}: {status}"
+        );
+    }
+    let prefs = low_view::UiPrefs::load(&home.paths.state.join("ui.toml"));
+    assert_eq!(
+        (prefs.theme.as_deref(), prefs.show_thinking),
+        (Some("low-light"), true)
+    );
+    c.shutdown().await;
+}
+
 #[tokio::test]
 async fn a_config_that_does_not_parse_is_reported_with_the_defaults() {
     let home = Home::new("settings-broken");

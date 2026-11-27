@@ -24,7 +24,7 @@ use low_core::permissions::Rule;
 use low_core::secrets;
 use low_view::{UiPrefs, theme};
 use serde_json::Value;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// Package R2: answer `models.overview`, `settings.get`, `settings.set`, `prefs.set`,
 /// `themes.list`, `themes.get`, `keys.status`, `keys.set`, `keys.remove` and `rules.check`
@@ -37,11 +37,11 @@ pub(crate) async fn handle(ctx: &Arc<Ctx>, req: &Request) -> Option<Reply> {
         R::SettingsGet(_) => blocking(move || settings_get(&c)).await,
         R::SettingsSet(p) => {
             let p = p.clone();
-            blocking(move || settings_set(&c, &p)).await
+            blocking(move || one_at_a_time(&c, || settings_set(&c, &p))).await
         }
         R::PrefsSet(p) => {
             let p = p.clone();
-            blocking(move || prefs_set(&c, &p)).await
+            blocking(move || one_at_a_time(&c, || prefs_set(&c, &p))).await
         }
         R::ThemesList(_) => blocking(move || themes_list(c.host.paths())).await,
         R::ThemesGet(p) => {
@@ -56,11 +56,11 @@ pub(crate) async fn handle(ctx: &Arc<Ctx>, req: &Request) -> Option<Reply> {
         R::KeysStatus(_) => blocking(move || keys_status(&c)).await,
         R::KeysSet(p) => {
             let p = p.clone();
-            blocking(move || keys_set(&c, &p)).await
+            blocking(move || one_at_a_time(&c, || keys_set(&c, &p))).await
         }
         R::KeysRemove(p) => {
             let provider = p.provider.clone();
-            blocking(move || keys_remove(&c, &provider)).await
+            blocking(move || one_at_a_time(&c, || keys_remove(&c, &provider))).await
         }
         R::RulesCheck(p) => Reply::ok(&rule_check(&p.rule)),
         _ => return None,
@@ -72,6 +72,18 @@ async fn blocking(f: impl FnOnce() -> Reply + Send + 'static) -> Reply {
     tokio::task::spawn_blocking(f)
         .await
         .unwrap_or_else(|e| Reply::error(ErrorKind::Io, format!("the request stopped: {e}")))
+}
+
+/// Requests other than a session's run at once, but this host's edits of config.toml,
+/// `ui.toml` and `credentials.toml` take turns: each reads a whole file, changes it and
+/// writes it back, so two at once could lose one of them.
+#[derive(Default)]
+struct Edits(Mutex<()>);
+
+fn one_at_a_time(ctx: &Ctx, edit: impl FnOnce() -> Reply) -> Reply {
+    let edits = ctx.state::<Edits>();
+    let _turn = edits.0.lock().unwrap_or_else(|e| e.into_inner());
+    edit()
 }
 
 fn bad(message: impl Into<String>) -> Reply {
