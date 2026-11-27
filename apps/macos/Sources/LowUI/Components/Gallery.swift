@@ -16,7 +16,10 @@ public struct ComponentGallery: View {
             GalleryHeader()
             GalleryButtons()
             GalleryIconButtons()
+            GallerySegmentedAndTabs()
             GalleryPickers()
+            GalleryFields()
+            GalleryToggles()
             GalleryChips()
         }
         .padding(Tokens.Space.sp32)
@@ -75,16 +78,21 @@ struct GallerySection<Content: View>: View {
 /// A labelled line of the gallery.
 struct GalleryRow<Content: View>: View {
     let label: String
+    let alignment: VerticalAlignment
     let content: Content
     @Environment(\.look) private var look
 
-    init(_ label: String, @ViewBuilder content: () -> Content) {
+    init(
+        _ label: String, alignment: VerticalAlignment = .center,
+        @ViewBuilder content: () -> Content
+    ) {
         self.label = label
+        self.alignment = alignment
         self.content = content()
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: Tokens.Space.sp16) {
+        HStack(alignment: alignment, spacing: Tokens.Space.sp16) {
             Text(label)
                 .lowFont(.small)
                 .foregroundStyle(look.color(.textMuted))
@@ -282,6 +290,203 @@ private struct GalleryChips: View {
                 Keycap(.stopTurn)
                 Keycap("1")
                 Keycap(.chord(KeyChord(.character("p"), [.shift, .command])))
+            }
+        }
+    }
+}
+
+private enum ViewChoice: Hashable { case rich, terminal }
+private enum ModelsChoice: Hashable { case installed, catalog, downloads, running }
+private enum InspectorChoice: Hashable { case changes, plan, context, model }
+
+private struct GallerySegmentedAndTabs: View {
+    @State private var view = ViewChoice.rich
+    @State private var models = ModelsChoice.installed
+    @State private var tab = InspectorChoice.changes
+
+    private var viewSegments: [Segment<ViewChoice>] {
+        [
+            Segment(.rich, A11y.rich, icon: .chat),
+            Segment(.terminal, A11y.terminal, icon: .terminal),
+        ]
+    }
+
+    private var tabs: [TabItem<InspectorChoice>] {
+        [
+            TabItem(.changes, A11y.changes, icon: .diff, badge: "2", badgeValue: "2 files"),
+            TabItem(.plan, A11y.plan, icon: .plan, badge: "3/5", badgeValue: "3 of 5"),
+            TabItem(.context, A11y.context, icon: .context),
+            TabItem(.model, A11y.model, icon: .chip),
+        ]
+    }
+
+    var body: some View {
+        GallerySection("Segmented control (5.4) and tabs (5.12)") {
+            GalleryRow("Segmented") {
+                ForEach(GalleryState.allCases) { state in
+                    Segmented(A11y.view, selection: $view, segments: viewSegments)
+                        .galleryState(state)
+                }
+            }
+            GalleryRow("With counts") {
+                Segmented(
+                    "Local models view", selection: $models,
+                    segments: [
+                        Segment(.installed, "Installed", count: 2),
+                        Segment(.catalog, "Catalog"),
+                        Segment(.downloads, "Downloads", count: 1),
+                        Segment(.running, "Running", count: 1, isEnabled: false),
+                    ])
+            }
+            GalleryRow("Tabs") {
+                TabBar(A11y.inspector, selection: $tab, tabs: tabs).frame(width: 360)
+                TabBar(A11y.inspector, selection: $tab, tabs: tabs)
+                    .frame(width: 360)
+                    .previewInteraction(.focused)
+            }
+            GalleryRow("Icons only") {
+                TabBar(A11y.inspector, selection: $tab, tabs: tabs, iconsOnly: true)
+                    .frame(width: 300)
+                TabBar(A11y.inspector, selection: $tab, tabs: tabs)
+                    .frame(width: 360)
+                    .previewInteraction(.hover)
+            }
+        }
+    }
+}
+
+private struct GalleryFields: View {
+    @State private var empty = ""
+    @State private var filled = "http://127.0.0.1:11434"
+    @State private var number = 32768
+    @State private var wrong = "12"
+    @State private var key = "sk-ant-0123456789"
+    @State private var chord: KeyChord? = KeyAction.sidebar.defaultChord
+    @State private var notes = "Always run cargo fmt before finishing."
+
+    var body: some View {
+        GallerySection("Text field (5.6)") {
+            GalleryRow("States") {
+                ForEach(GalleryState.allCases) { state in
+                    LowField(name: "Server address", text: $filled).galleryState(state)
+                        .frame(width: 190)
+                }
+            }
+            GalleryRow("Kinds", alignment: .top) {
+                LowField(
+                    "Server address", text: $empty, placeholder: "http://127.0.0.1:8080",
+                    help: "Where the server listens."
+                )
+                .frame(width: 240)
+                LowField(
+                    "Model", text: $filled, error: "Nothing answers at this address"
+                )
+                .frame(width: 240)
+                LowField("Folder", text: $filled, isReadOnly: true).frame(width: 240)
+                NumberField(
+                    "Context window", value: $number, range: 1024...131_072, unit: "tokens",
+                    help: "Used when the server does not report it."
+                )
+                .frame(width: 240)
+            }
+            GalleryRow("Search") {
+                SearchField(A11y.searchSessions, text: $empty).frame(width: 220)
+                SearchField(A11y.searchSessions, text: $filled).frame(width: 220)
+                SearchField(A11y.searchSessions, text: $empty)
+                    .frame(width: 220)
+                    .previewInteraction(.focused)
+            }
+            GalleryRow("Secret, shortcut", alignment: .top) {
+                SecretField(
+                    "API key", text: $key, help: "Stored in the system keychain."
+                )
+                .frame(width: 280)
+                ShortcutField("Toggle sidebar", chord: $chord)
+                ShortcutField("Toggle sidebar", chord: $chord).previewInteraction(.pressed)
+                ShortcutField("Search sessions", chord: $chord, conflict: "Toggle sidebar")
+            }
+            GalleryRow("Multi-line", alignment: .top) {
+                LowField("Note", text: $notes, multiline: true).frame(width: 360)
+                LowField(name: "Note", text: $empty, placeholder: "What should LOW do instead?")
+                    .frame(width: 360)
+            }
+        }
+    }
+}
+
+private struct GalleryToggles: View {
+    @State private var on = true
+    @State private var off = false
+    @State private var mode = "ask"
+    @State private var path = "local"
+
+    var body: some View {
+        GallerySection("Toggle, checkbox, radio, radio card (5.7)") {
+            GalleryRow("Toggle") {
+                ForEach(GalleryState.allCases) { state in
+                    LowToggle(state.rawValue, isOn: $off).galleryState(state)
+                }
+                ForEach(GalleryState.allCases) { state in
+                    LowToggle(state.rawValue, isOn: $on, labelHidden: true).galleryState(state)
+                }
+            }
+            GalleryRow("Checkbox") {
+                ForEach(GalleryState.allCases) { state in
+                    Checkbox(state.rawValue, isOn: $off).galleryState(state)
+                }
+                Checkbox(A11y.markAsReviewed, isOn: $on)
+                Checkbox("Mixed", isOn: $off, isMixed: true)
+            }
+            GalleryRow("Radio group") {
+                RadioGroup(
+                    "Mode", selection: $mode,
+                    options: [
+                        ("plan", "Plan only"), ("ask", "Ask first"), ("edits", "Accept edits"),
+                    ])
+                RadioGroup(
+                    "Mode", selection: $mode,
+                    options: [("plan", "Plan only"), ("ask", "Ask first")]
+                )
+                .previewInteraction(.focused)
+                RadioGroup("Mode", selection: $mode, options: [("ask", "Disabled")])
+                    .disabled(true)
+            }
+            GalleryRow("Radio cards") {
+                RadioCardGroup(
+                    "Where should the model run?", selection: $path,
+                    options: [
+                        .init(
+                            "local", "On this computer", detail: "Private, free, slower",
+                            icon: .laptop),
+                        .init(
+                            "cloud", "Cloud API key", detail: "Claude, OpenAI, OpenRouter",
+                            icon: .cloud),
+                        .init(
+                            "server", "A server I already run",
+                            detail: "Ollama, LM Studio, llama-server", icon: .server),
+                    ], layout: .row
+                )
+                .frame(width: 720)
+            }
+            GalleryRow("Stacked", alignment: .top) {
+                RadioCardGroup(
+                    "How much should LOW ask before acting?", selection: $mode,
+                    options: [
+                        .init(
+                            "ask", "Ask first", detail: "Edits and commands ask before they run.",
+                            tag: "Recommended"),
+                        .init(
+                            "edits", "Accept edits",
+                            detail: "File edits inside the project run without asking."),
+                    ]
+                )
+                .frame(width: 420)
+                RadioCard("Hovered", detail: "A card under the pointer.", isSelected: false) {}
+                    .previewInteraction(.hover)
+                    .frame(width: 260)
+                RadioCard("Disabled", detail: "Cannot be chosen now.", isSelected: false) {}
+                    .disabled(true)
+                    .frame(width: 260)
             }
         }
     }

@@ -74,6 +74,64 @@ struct ComponentsA11yTests {
             Chip.descriptor("Custom", clickable: true, isSelected: true).state == .selected)
     }
 
+    @Test("sidebar search and fields: text fields; a secret's value is never exposed")
+    func fields() {
+        #expect(
+            FieldLook.descriptor(A11y.searchSessions, value: "")
+                == A11yDescriptor(.textField, "Search sessions"))
+        #expect(FieldLook.descriptor(A11y.search, value: "com").value == "com")
+        #expect(FieldLook.descriptor("API key", value: "sk-123", isSecret: true).value == "")
+        #expect(
+            FieldLook.descriptor(A11y.message, value: "", multiline: true).role
+                == .multilineTextField)
+    }
+
+    @Test("view switch: a radio group View, with radios Rich and Terminal, checked")
+    func viewSwitch() {
+        let d = Segmented<Int>.descriptor(
+            name: A11y.view, labels: [A11y.rich, A11y.terminal], selected: 1)
+        #expect(d.group == A11yDescriptor(.radioGroup, "View", value: "Terminal"))
+        #expect(
+            d.segments == [
+                A11yDescriptor(.radio, "Rich"), A11yDescriptor(.radio, "Terminal", state: .checked),
+            ])
+    }
+
+    @Test("inspector tabs: a tab list Inspector; tabs with their badge as words; selected")
+    func inspectorTabs() {
+        let d = TabBar<Int>.descriptor(
+            name: A11y.inspector,
+            tabs: [
+                (A11y.changes, "2 files"), (A11y.plan, "3 of 5"), (A11y.context, nil),
+                (A11y.model, nil),
+            ],
+            selected: 0)
+        #expect(d.list == A11yDescriptor(.tabList, "Inspector"))
+        #expect(
+            d.tabs == [
+                A11yDescriptor(.tab, "Changes", value: "2 files", state: .selected),
+                A11yDescriptor(.tab, "Plan", value: "3 of 5"),
+                A11yDescriptor(.tab, "Context"),
+                A11yDescriptor(.tab, "Model"),
+            ])
+        #expect(TabBar<Int>.panelDescriptor(A11y.changes) == A11yDescriptor(.tabPanel, "Changes"))
+    }
+
+    @Test("reviewed checkbox: a checkbox Mark as reviewed, checked")
+    func checkboxes() {
+        #expect(
+            Checkbox.descriptor(A11y.markAsReviewed, isOn: true)
+                == A11yDescriptor(.checkbox, "Mark as reviewed", state: .checked))
+        #expect(Checkbox.descriptor("x", isOn: false, isMixed: true).state == .mixed)
+        #expect(LowToggle.descriptor("Low-memory mode", isOn: true).state == .checked)
+        let radios = RadioGroup<Int>.descriptor(name: "Mode", labels: ["Ask", "Plan"], selected: 0)
+        #expect(radios.group.role == .radioGroup)
+        #expect(radios.radios[0] == A11yDescriptor(.radio, "Ask", state: .checked))
+        #expect(
+            RadioCard.descriptor("Ask first", detail: "Edits ask.", isSelected: true)
+                == A11yDescriptor(.radio, "Ask first", value: "Edits ask.", state: .checked))
+    }
+
     @Test("descriptors read as role, name, value and state")
     func description() {
         let d = A11yDescriptor(.row, "api-server, project", value: "2 need you", state: .expanded)

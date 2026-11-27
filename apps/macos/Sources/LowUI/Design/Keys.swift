@@ -1,3 +1,4 @@
+import AppKit
 import LowProtocol
 import SwiftUI
 
@@ -138,6 +139,47 @@ public struct KeyChord: Hashable, Sendable, CustomStringConvertible {
         if modifiers.contains(.shift) { mods.insert(.shift) }
         if modifiers.contains(.command) { mods.insert(.command) }
         self.init(k, mods)
+    }
+
+    /// The chord of a key-down event, before the menus see it; nil for keys that cannot be
+    /// bound.
+    public init?(event: NSEvent) {
+        // The key without any modifier, Shift included: ⇧⌘[ rather than ⇧⌘{.
+        guard event.type == .keyDown,
+            let characters = event.characters(byApplyingModifiers: [])
+                ?? event.charactersIgnoringModifiers,
+            let scalar = characters.unicodeScalars.first
+        else { return nil }
+        let key: Key
+        switch Int(scalar.value) {
+        case 0x0D, 0x03: key = .enter
+        case 0x1B: key = .escape
+        case 0x09, 0x19: key = .tab
+        case 0x20: key = .space
+        case 0x7F, 0x08: key = .backspace
+        case NSDeleteFunctionKey: key = .forwardDelete
+        case NSUpArrowFunctionKey: key = .up
+        case NSDownArrowFunctionKey: key = .down
+        case NSLeftArrowFunctionKey: key = .left
+        case NSRightArrowFunctionKey: key = .right
+        case NSHomeFunctionKey: key = .home
+        case NSEndFunctionKey: key = .end
+        case NSPageUpFunctionKey: key = .pageUp
+        case NSPageDownFunctionKey: key = .pageDown
+        case NSF1FunctionKey...NSF20FunctionKey:
+            key = .function(Int(scalar.value) - NSF1FunctionKey + 1)
+        case 0x21...0x7E, 0xA0...0xF6FF:
+            key = .character(Character(characters.lowercased()))
+        default:
+            return nil
+        }
+        var mods: Modifiers = []
+        let flags = event.modifierFlags
+        if flags.contains(.control) { mods.insert(.control) }
+        if flags.contains(.option) { mods.insert(.option) }
+        if flags.contains(.shift) { mods.insert(.shift) }
+        if flags.contains(.command) { mods.insert(.command) }
+        self.init(key, mods)
     }
 }
 
