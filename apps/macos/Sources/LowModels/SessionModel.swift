@@ -79,9 +79,10 @@ public enum AttachState: Equatable, Sendable {
         [transcript, composer, approvals, status, inspector, terminal]
     }
 
-    /// `session.attach`, then reset every part from the state it returns.
+    /// `session.attach`, then reset every part from the state it returns. The window
+    /// defaults to what `hello` says (200 cells, 100 in low-memory mode).
     public func attach(window: Int? = nil) async throws {
-        if let window { self.window = window }
+        self.window = window ?? env.info.window
         attachState = .attaching
         early = []
         do {
