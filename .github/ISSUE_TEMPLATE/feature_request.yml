@@ -1,0 +1,22 @@
+name: Feature request
+description: Suggest something LOW should do.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you would like
+    validations:
+      required: true
+  - type: textarea
+    id: low-end
+    attributes:
+      label: Cost on low-end machines
+      description: LOW has to stay light. Would this use more memory, CPU, disk or context? How could it stay cheap?

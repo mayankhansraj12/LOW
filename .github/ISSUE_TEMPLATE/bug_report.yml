@@ -1,0 +1,45 @@
+name: Bug report
+description: Something does not work as described.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. low local pull ...
+        2. low -m local/...
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `low --version`.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: low doctor
+      description: Output of `low doctor` (it contains no keys, but check before posting).
+      render: text
+  - type: input
+    id: model
+    attributes:
+      label: Model and provider
+      placeholder: e.g. local/bonsai-2.5-27b, anthropic/claude-sonnet-5-5
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Run with `LOW_LOG=debug`; the log is in the state folder's `logs/low.log`. Remove anything private.
+      render: text
