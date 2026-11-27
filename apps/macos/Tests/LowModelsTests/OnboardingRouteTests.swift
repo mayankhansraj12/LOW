@@ -53,6 +53,12 @@ struct OnboardingRouteTests {
         #expect(app.onboarding.step == .model)
         #expect(app.onboarding.outcome == nil)
         #expect(app.onboarding.banner == nil)
+
+        // "Run setup again" starts at the welcome.
+        await app.onboarding.skip()
+        app.reopenOnboarding(at: .welcome)
+        #expect(app.route == .onboarding)
+        #expect(app.onboarding.step == .welcome)
     }
 
     @Test("skipping from any step leaves a download running and keeps no key")

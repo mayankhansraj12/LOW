@@ -32,10 +32,10 @@ extension AppModel {
         }
     }
 
-    /// "Set up a model", the button of the banner after "Skip for now": onboarding
-    /// again, at the model step.
-    public func reopenOnboarding() {
-        onboarding.reopen()
+    /// Onboarding again: "Set up a model", the button of the banner after "Skip for now",
+    /// at the model step; "Run setup again" in Settings › Advanced at the welcome.
+    public func reopenOnboarding(at step: OnboardingModel.Step = .model) {
+        onboarding.reopen(at: step)
         route = .onboarding
     }
 }

@@ -327,13 +327,15 @@ import Observation
         await handoff?(.workspace(projects: []))
     }
 
-    /// "Set up a model": onboarding again, at the model step.
-    public func reopen() {
+    /// Onboarding again: "Set up a model" (the banner after skipping) opens the model step;
+    /// "Run setup again" (Settings › Advanced, 4.2) the welcome.
+    public func reopen(at step: Step = .model) {
+        guard !isSaving else { return }
         outcome = nil
         pendingProject = nil
         error = nil
-        step = .model
-        prepare()
+        self.step = step
+        if step != .welcome { prepare() }
     }
 
     // MARK: Work
