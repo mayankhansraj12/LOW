@@ -1,5 +1,6 @@
 [package]
 name = "low-local"
+description = "Local model manager for LOW: hardware probe, GGUF reader, memory fit, llama-server lifecycle."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,3 +8,17 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+low-types.workspace = true
+low-providers.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "process", "io-util", "fs"] }
+futures-util.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sysinfo.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
