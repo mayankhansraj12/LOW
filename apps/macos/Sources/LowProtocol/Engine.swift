@@ -139,6 +139,8 @@ public struct SessionRow: Codable, Hashable, Sendable, Identifiable {
     public var updated: Int
     public var costUsd: Double
     public var status: SessionStatus
+    /// A few words about what an open session is doing (from `app.event` `status`).
+    public var detail: String?
 
     public init(
         id: SessionID, title: String, model: String, turns: Int, updated: Int,
@@ -161,6 +163,7 @@ public struct SessionRow: Codable, Hashable, Sendable, Identifiable {
         case updated
         case costUsd = "cost_usd"
         case status
+        case detail
     }
 }
 
@@ -679,7 +682,8 @@ public enum AppEvent: Codable, Hashable, Sendable {
     case sessionOpened(id: SessionID, project: ProjectID, model: String)
     case openFailed(project: ProjectID, error: String)
     case sessionClosed(id: SessionID)
-    case status(id: SessionID, status: SessionStatus)
+    /// `detail`: a few words from the host, such as the phase or "2 files changed".
+    case status(id: SessionID, status: SessionStatus, detail: String? = nil)
     case titled(id: SessionID, title: String)
     /// Re-list this project's sessions.
     case sessionsChanged(project: ProjectID)
@@ -713,7 +717,8 @@ public enum AppEvent: Codable, Hashable, Sendable {
             let d = try data()
             self = .status(
                 id: try d.decode(SessionID.self, forKey: AnyKey("id")),
-                status: try d.decode(SessionStatus.self, forKey: AnyKey("status")))
+                status: try d.decode(SessionStatus.self, forKey: AnyKey("status")),
+                detail: try d.decodeIfPresent(String.self, forKey: AnyKey("detail")))
         case "titled":
             let d = try data()
             self = .titled(
@@ -755,11 +760,12 @@ public enum AppEvent: Codable, Hashable, Sendable {
             try c.encode("session_closed", forKey: .type)
             var d = data()
             try d.encode(id, forKey: AnyKey("id"))
-        case .status(let id, let status):
+        case .status(let id, let status, let detail):
             try c.encode("status", forKey: .type)
             var d = data()
             try d.encode(id, forKey: AnyKey("id"))
             try d.encode(status, forKey: AnyKey("status"))
+            try d.encodeIfPresent(detail, forKey: AnyKey("detail"))
         case .titled(let id, let title):
             try c.encode("titled", forKey: .type)
             var d = data()

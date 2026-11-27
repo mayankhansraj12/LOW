@@ -422,6 +422,13 @@ rule without saving it.
 It never carries job progress: the host sends that as `job.event`. Status changes of
 sessions that are not attached are limited to 4 a second.
 
+A `status` event may carry `detail`: a few words (at most 60 characters) about what the
+session is doing, for the second line of its sidebar row, such as `Waiting for the model`,
+`Reading 4.1K of 8.1K`, `Thinking`, `Writing`, `Running cargo test`, the pending request's
+title, the error's first line, or `2 files changed` after a turn. It is sent whenever the
+status or its words change, so a `running` session sends several `status` events per turn.
+It is optional; a session row (`sessions.list`) may carry the same `detail`.
+
 **`session.update`**, **`term.frame`** and **`job.event`**: sections 9, 10 and 11.
 
 ## 9. The session view

@@ -160,8 +160,11 @@ public struct Toast: Identifiable, Hashable, Sendable {
 
     private func apply(_ event: AppEvent) {
         switch event {
-        case .status(let id, let status):
-            updateRow(id) { $0.status = status }
+        case .status(let id, let status, let detail):
+            updateRow(id) {
+                $0.status = status
+                $0.detail = detail
+            }
         case .titled(let id, let title):
             updateRow(id) { $0.title = title }
             sessions.model(for: id)?.title = title
