@@ -337,7 +337,8 @@ the app to carry out:
 **`session.op`** `{"id":…, "op":Op}` → `{}`. The engine's `Op` (section 13) passed through:
 approvals, answers, interrupt, mode, model, reasoning, commands, rewind. `suspend` and
 `shutdown` are refused with `bad_params` (use `session.close`), as is an op this engine does
-not know.
+not know. The engine cannot switch a session's model yet: `set_model` is answered `{}`, and
+a warning notice says so.
 
 ```json
 {"id":6,"method":"session.op","params":{"id":"20261127-0931-r7c2xd","op":{"type":"approval","data":{"request":1,"decision":{"type":"allow_once"}}}}}
@@ -523,7 +524,7 @@ What `text` holds:
 | `tool` | The last 4096 bytes of output (see `append`); all of it via `session.cell_text`. |
 | `notice` | The notice. |
 | `report` | Preformatted text (aligned columns): show it in a monospaced font. |
-| `divider` | A short label: `rewound`, `context compacted · epoch 4`, `model changed`. |
+| `divider` | A short label: `rewound`, `context compacted · epoch 2`, `context cleared`, `memory reloaded`. |
 
 A cell whose `text_len` is larger than the length of its `text` was cut.
 
@@ -906,7 +907,7 @@ may come out of order (`errors.jsonl` shows it).
 | `sidebar.jsonl` | Projects and saved sessions (list, add, update, remove, rename, archive); a session running in the background (its row's `detail`, its turn failing, the re-list); open and close; the `notice` of a config.toml that does not parse; every `app.event` but `open_failed` |
 | `chat_basic.jsonl` | The demo: hello, the sidebar, resume and attach, a streamed answer (reading progress, reasoning with `append` and `elapsed_ms`, markdown `blocks` from a tail), status events, `seen`, `detach` |
 | `chat_tools_approval.jsonl` | A new session, `@` completion and a mention, tool cells with their approvals, a plan (`todo`), an edit approval with a diff, a question (`ask`), an "always" approval and a command's streamed output, a risky command denied with feedback, changes, highlighted code, links, `cell_text`, `diff` |
-| `composer.jsonl` | Every `session.send` action and every `Op` and `Command`, with the cells and status they cause: dividers, reports, notices, interrupt, rewind |
+| `composer.jsonl` | Every `session.send` action and every `Op` and `Command`, with the cells and status they cause: dividers, reports, notices (`set_model` gets a warning), a compaction, interrupt, rewind |
 | `paging.jsonl` | A 3-cell window of 9, two pages of older cells, a cut tool output, a table, `/rewind` and a rewind that truncates |
 | `jobs_pull.jsonl` | Onboarding on an 8 GB machine: `models.overview`, a download with progress, a cancelled and a failed download, a key check, a model list, `jobs.list` |
 | `term_basic.jsonl` | `term.open` with wide glyphs, every input form, partial and full frames, resize, close |

@@ -6,16 +6,15 @@
 //! host's replies and notifications are turned back and compared with the fixture's, after
 //! normalising what a recording cannot fix: ids the host makes up (learned from the
 //! replies), the temporary home for `/Users/demo`, times, the numbers the engine computes
-//! (context meter, statistics, token counts, costs), the machine's memory, pids, and
-//! syntax classes in code (highlighting is not in the host yet). The tools run for real in
-//! a copy of parsekit; `cargo` is a stand-in that prints what parsekit's tests would.
+//! (context meter, statistics, token counts, costs, and the numbers in reports and
+//! notices), the machine's memory, pids, and syntax classes in code (highlighting is not
+//! in the host yet). The tools run for real in a copy of parsekit; `cargo` is a stand-in
+//! that prints what parsekit's tests would.
 //!
-//! Covered: `hello.jsonl`, `chat_basic.jsonl`, `errors.jsonl`, `sidebar.jsonl` and
-//! `chat_tools_approval.jsonl` whole, and the part of `composer.jsonl` the host itself
-//! answers (the slash commands' actions, `/plan` and a mode change). Not covered yet,
-//! because the fixtures describe engine behaviour that differs or does not exist yet (see
-//! the report of package R1): the rest of `composer.jsonl`, and `paging.jsonl`; the jobs,
-//! settings and terminal fixtures belong to packages R2 and R3.
+//! Covered whole: `hello.jsonl`, `chat_basic.jsonl`, `errors.jsonl`, `sidebar.jsonl`,
+//! `chat_tools_approval.jsonl` and `composer.jsonl`. Not covered yet, because the fixture
+//! describes engine behaviour that differs (see the report of package R1): `paging.jsonl`;
+//! the jobs, settings and terminal fixtures belong to packages R2 and R3.
 //!
 //! `LOW_BLESS=1` writes what the host said, in the fixture's ids, to
 //! `<target>/tmp/golden/<name>.jsonl`, to review or adopt by hand.
@@ -171,6 +170,25 @@ fn without_pids(s: &str) -> String {
     out
 }
 
+/// `6120 of 32768 tokens (19%)` and `1879 of 32768 tokens (6%)` read the same: every
+/// number is `N`, and a run of spaces (columns padded to a number's width) is one space.
+fn without_numbers(s: &str) -> String {
+    let mut out = String::new();
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c.is_ascii_digit() {
+            while chars.next_if(|c| c.is_ascii_digit() || *c == '.').is_some() {}
+            out.push('N');
+        } else if c == ' ' {
+            while chars.next_if_eq(&' ').is_some() {}
+            out.push(' ');
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// What a recording cannot fix: times, the engine's numbers, the machine.
 fn normalise(v: &mut Value) {
     match v {
@@ -192,6 +210,15 @@ fn normalise(v: &mut Value) {
                     }
                     _ => normalise(x),
                 }
+            }
+            // Reports and notices word the engine's numbers: token counts, speeds, seconds.
+            if matches!(
+                o.get("kind").and_then(Value::as_str),
+                Some("report" | "notice")
+            ) && let Some(Value::String(text)) = o.get_mut("text")
+            {
+                *text = without_numbers(text);
+                o.insert("text_len".into(), json!(0));
             }
             // Highlighted code: one plain span, as the host sends it until highlighting lands.
             if o.get("kind").and_then(Value::as_str) == Some("code")
@@ -936,15 +963,24 @@ async fn sidebar() {
 }
 
 #[tokio::test]
-async fn composer_actions() {
+async fn composer() {
     let (home, mut map) = world("golden-composer").await;
-    let mut c = Client::start(
-        &home,
-        MockScript {
-            models: vec![granite()],
-            replies: Vec::new(),
-        },
-    );
+    // A summary for `/compact`, and an answer slow enough to be interrupted first.
+    let summary = "The user asked what parsekit does: a small parser combinator library for Rust, built from primitives and combinators.";
+    let script = MockScript {
+        models: vec![granite()],
+        replies: vec![
+            MockReply {
+                wait_ms: 200,
+                ..MockReply::text(summary)
+            },
+            MockReply {
+                wait_ms: 60_000,
+                ..MockReply::text("The README says parsekit is small.")
+            },
+        ],
+    };
+    let mut c = Client::start(&home, script);
     // The fixture starts attached to the saved session.
     c.ok(
         "session.open",
@@ -953,13 +989,5 @@ async fn composer_actions() {
     .await;
     c.log.clear();
     c.queue.clear();
-    // Its attach state starts with a notice the engine does not make, and from request 12
-    // on it expects engine behaviour that differs; the host's own answers are compared.
-    let scope = Scope {
-        upto: Some(11),
-        replies: Some((2..=11).collect()),
-        updates: Some(2),
-        events: false,
-    };
-    check("composer", &mut c, &mut map, scope).await;
+    check("composer", &mut c, &mut map, Scope::all()).await;
 }
