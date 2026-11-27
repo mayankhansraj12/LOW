@@ -1,0 +1,208 @@
+/// The accessible names of ui-spec 8.3. Tests on both platforms look elements up by them,
+/// so they are fixed: `all` holds exactly the lines of `tests/fixtures/ui/a11y-names.txt`,
+/// in its order. A name with a part that varies is a template in braces (`{name}, project`)
+/// with a function that fills it in.
+public enum A11y {
+    /// New session button.
+    public static let newSession = "New session"
+    /// Sidebar search.
+    public static let searchSessions = "Search sessions"
+    /// Sidebar list.
+    public static let sessions = "Sessions"
+    /// Project row.
+    public static let projectTemplate = "{name}, project"
+    /// Session row.
+    public static let sessionTemplate = "{title}"
+    /// Local model row.
+    public static let localModelTemplate = "Local model {name}"
+    /// Navigation row to the model manager.
+    public static let localModels = "Local models"
+    /// Navigation row to settings.
+    public static let settings = "Settings"
+    /// Sidebar toggle.
+    public static let sidebar = "Sidebar"
+    /// Inspector toggle, and the inspector's tab list.
+    public static let inspector = "Inspector"
+    /// View switch.
+    public static let view = "View"
+    /// View switch: the rich view.
+    public static let rich = "Rich"
+    /// View switch: the terminal view.
+    public static let terminal = "Terminal"
+    /// Changes chip, and the inspector's Changes tab.
+    public static let changes = "Changes"
+    /// More.
+    public static let moreActions = "More actions"
+    /// Transcript.
+    public static let conversation = "Conversation"
+    /// User message.
+    public static let you = "You"
+    /// Assistant message.
+    public static let low = "LOW"
+    /// Reasoning row.
+    public static let reasoning = "Reasoning"
+    /// Tool row.
+    public static let toolTemplate = "{verb} {argument}"
+    /// Group row.
+    public static let explored = "Explored"
+    /// Approval card.
+    public static let approvalCardTemplate = "Approval needed: {title}"
+    /// Approval card button.
+    public static let allowOnce = "Allow once"
+    /// Approval card button.
+    public static let alwaysAllow = "Always allow"
+    /// Approval card button.
+    public static let deny = "Deny"
+    /// Approval card button.
+    public static let stopTurn = "Stop turn"
+    /// Question card.
+    public static let questionCardTemplate = "LOW asks: {question}"
+    /// Question card option.
+    public static let optionTemplate = "{n}: {option}"
+    /// Composer text.
+    public static let message = "Message"
+    /// Composer control: the add menu.
+    public static let add = "Add"
+    /// Composer control: the mode picker.
+    public static let permissionMode = "Permission mode"
+    /// Composer control: the model picker, and the inspector's Model tab.
+    public static let model = "Model"
+    /// Composer control: the effort picker.
+    public static let reasoningEffort = "Reasoning effort"
+    /// Send.
+    public static let send = "Send"
+    /// Stop.
+    public static let stop = "Stop"
+    /// Plan strip, and the inspector's Plan tab.
+    public static let plan = "Plan"
+    /// Chat status line, toast and banner: their own text.
+    public static let textTemplate = "{its text}"
+    /// Context meter, and the inspector's Context tab.
+    public static let context = "Context"
+    /// "Jump to latest" pill.
+    public static let jumpToLatest = "Jump to latest"
+    /// "Jump to latest" pill while an approval waits below.
+    public static let approvalNeeded = "Approval needed"
+    /// "Jump to latest" pill while a question waits below.
+    public static let questionWaiting = "Question waiting"
+    /// File row.
+    public static let pathTemplate = "{path}"
+    /// Revert button.
+    public static let revertThisFile = "Revert this file"
+    /// Revert button.
+    public static let revertAll = "Revert all"
+    /// Reviewed checkbox.
+    public static let markAsReviewed = "Mark as reviewed"
+    /// Diff view.
+    public static let diffTemplate = "Diff of {path}"
+    /// To-do item.
+    public static let todoTemplate = "{text}"
+    /// Memory-fit bar.
+    public static let memory = "Memory"
+    /// Progress bar.
+    public static let progressTemplate = "{what it measures}"
+    /// Spinner.
+    public static let working = "Working"
+    /// Fit chip.
+    public static let fits = "Fits"
+    /// Fit chip.
+    public static let tight = "Tight"
+    /// Fit chip.
+    public static let tooBig = "Too big"
+    /// Command palette.
+    public static let commandPalette = "Command palette"
+    /// Command palette input.
+    public static let search = "Search"
+    /// Command palette list.
+    public static let results = "Results"
+    /// Terminal grid.
+    public static let terminalView = "Terminal view"
+
+    /// Every name, in the order of the fixture.
+    public static let all: [String] = [
+        newSession, searchSessions, sessions, projectTemplate, sessionTemplate,
+        localModelTemplate, localModels, settings, sidebar, inspector, view, rich, terminal,
+        changes, moreActions, conversation, you, low, reasoning, toolTemplate, explored,
+        approvalCardTemplate, allowOnce, alwaysAllow, deny, stopTurn, questionCardTemplate,
+        optionTemplate, message, add, permissionMode, model, reasoningEffort, send, stop, plan,
+        textTemplate, context, jumpToLatest, approvalNeeded, questionWaiting, pathTemplate,
+        revertThisFile, revertAll, markAsReviewed, diffTemplate, todoTemplate, memory,
+        progressTemplate, working, fits, tight, tooBig, commandPalette, search, results,
+        terminalView,
+    ]
+
+    /// A project row: "api-server, project".
+    public static func project(_ name: String) -> String {
+        fill(projectTemplate, ["name": name])
+    }
+
+    /// A session row: its title.
+    public static func session(_ title: String) -> String {
+        fill(sessionTemplate, ["title": title])
+    }
+
+    /// The local model row: "Local model bonsai-2.5-27b".
+    public static func localModel(_ name: String) -> String {
+        fill(localModelTemplate, ["name": name])
+    }
+
+    /// A tool row: "read tests/parser.rs:1-150".
+    public static func tool(_ verb: String, _ argument: String) -> String {
+        fill(toolTemplate, ["verb": verb, "argument": argument])
+    }
+
+    /// An approval card: "Approval needed: edit tests/parser.rs".
+    public static func approvalCard(_ title: String) -> String {
+        fill(approvalCardTemplate, ["title": title])
+    }
+
+    /// A question card: "LOW asks: Which test runner?".
+    public static func questionCard(_ question: String) -> String {
+        fill(questionCardTemplate, ["question": question])
+    }
+
+    /// An option of a question card: "1: cargo test".
+    public static func option(_ n: Int, _ option: String) -> String {
+        fill(optionTemplate, ["n": String(n), "option": option])
+    }
+
+    /// The chat status line, a toast or a banner: its own text.
+    public static func text(_ text: String) -> String {
+        fill(textTemplate, ["its text": text])
+    }
+
+    /// A file row: its path.
+    public static func path(_ path: String) -> String {
+        fill(pathTemplate, ["path": path])
+    }
+
+    /// A diff view: "Diff of src/lexer.rs".
+    public static func diff(_ path: String) -> String {
+        fill(diffTemplate, ["path": path])
+    }
+
+    /// A to-do item: its text.
+    public static func todo(_ text: String) -> String {
+        fill(todoTemplate, ["text": text])
+    }
+
+    /// A progress bar: what it measures ("Downloading granite-4.2-8b").
+    public static func progress(_ what: String) -> String {
+        fill(progressTemplate, ["what it measures": what])
+    }
+
+    /// Replaces each `{part}` of a template with its value; other text stays.
+    public static func fill(_ template: String, _ values: [String: String]) -> String {
+        var out = ""
+        var rest = Substring(template)
+        while let open = rest.firstIndex(of: "{"),
+            let close = rest[open...].firstIndex(of: "}")
+        {
+            out += rest[..<open]
+            let key = String(rest[rest.index(after: open)..<close])
+            out += values[key] ?? String(rest[open...close])
+            rest = rest[rest.index(after: close)...]
+        }
+        return out + rest
+    }
+}
