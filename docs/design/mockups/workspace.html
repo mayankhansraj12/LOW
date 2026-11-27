@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LOW mockup: Workspace</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="low.css">
+</head>
+<body>
+<div class="anchors"><i id="dark"></i><i id="light"></i><i id="high-contrast"></i><i id="mono"></i></div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3 L8 13 M3 8 L13 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-search" viewBox="0 0 16 16"><path d="M11.25 7 C11.25 9.35 9.35 11.25 7 11.25 C4.65 11.25 2.75 9.35 2.75 7 C2.75 4.65 4.65 2.75 7 2.75 C9.35 2.75 11.25 4.65 11.25 7 Z M10.1 10.1 L13.5 13.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-chevron_down" viewBox="0 0 16 16"><path d="M3.5 6 L8 10.5 L12.5 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-chevron_right" viewBox="0 0 16 16"><path d="M6 3.5 L10.5 8 L6 12.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-chip" viewBox="0 0 16 16"><path d="M5.5 4 L10.5 4 C11.33 4 12 4.67 12 5.5 L12 10.5 C12 11.33 11.33 12 10.5 12 L5.5 12 C4.67 12 4 11.33 4 10.5 L4 5.5 C4 4.67 4.67 4 5.5 4 Z M6.5 2 L6.5 4 M9.5 2 L9.5 4 M6.5 12 L6.5 14 M9.5 12 L9.5 14 M2 6.5 L4 6.5 M2 9.5 L4 9.5 M12 6.5 L14 6.5 M12 9.5 L14 9.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-settings" viewBox="0 0 16 16"><path d="M2.5 5 L4.25 5 M7.75 5 C7.75 5.97 6.97 6.75 6 6.75 C5.03 6.75 4.25 5.97 4.25 5 C4.25 4.03 5.03 3.25 6 3.25 C6.97 3.25 7.75 4.03 7.75 5 Z M7.75 5 L13.5 5 M2.5 11 L8.25 11 M11.75 11 C11.75 11.97 10.97 12.75 10 12.75 C9.03 12.75 8.25 11.97 8.25 11 C8.25 10.03 9.03 9.25 10 9.25 C10.97 9.25 11.75 10.03 11.75 11 Z M11.75 11 L13.5 11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-sidebar" viewBox="0 0 16 16"><path d="M4 3 L12 3 C13.1 3 14 3.9 14 5 L14 11 C14 12.1 13.1 13 12 13 L4 13 C2.9 13 2 12.1 2 11 L2 5 C2 3.9 2.9 3 4 3 Z M6 3 L6 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-chat" viewBox="0 0 16 16"><path d="M4.5 3 L11.5 3 C12.6 3 13.5 3.9 13.5 5 L13.5 9 C13.5 10.1 12.6 11 11.5 11 L7.75 11 L4.75 13.5 L4.75 11 L4.5 11 C3.4 11 2.5 10.1 2.5 9 L2.5 5 C2.5 3.9 3.4 3 4.5 3 Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-terminal" viewBox="0 0 16 16"><path d="M4 3 L12 3 C13.1 3 14 3.9 14 5 L14 11 C14 12.1 13.1 13 12 13 L4 13 C2.9 13 2 12.1 2 11 L2 5 C2 3.9 2.9 3 4 3 Z M4.75 6.25 L6.75 8 L4.75 9.75 M8.25 9.75 L11 9.75" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-inspector" viewBox="0 0 16 16"><path d="M4 3 L12 3 C13.1 3 14 3.9 14 5 L14 11 C14 12.1 13.1 13 12 13 L4 13 C2.9 13 2 12.1 2 11 L2 5 C2 3.9 2.9 3 4 3 Z M10 3 L10 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-more" viewBox="0 0 16 16"><path d="M4.65 8 C4.65 8.64 4.14 9.15 3.5 9.15 C2.86 9.15 2.35 8.64 2.35 8 C2.35 7.36 2.86 6.85 3.5 6.85 C4.14 6.85 4.65 7.36 4.65 8 Z M9.15 8 C9.15 8.64 8.64 9.15 8 9.15 C7.36 9.15 6.85 8.64 6.85 8 C6.85 7.36 7.36 6.85 8 6.85 C8.64 6.85 9.15 7.36 9.15 8 Z M13.65 8 C13.65 8.64 13.14 9.15 12.5 9.15 C11.86 9.15 11.35 8.64 11.35 8 C11.35 7.36 11.86 6.85 12.5 6.85 C13.14 6.85 13.65 7.36 13.65 8 Z" fill="currentColor"/></symbol>
+<symbol id="i-thought" viewBox="0 0 16 16"><path d="M9.3 4.5 C9.3 5.22 8.72 5.8 8 5.8 C7.28 5.8 6.7 5.22 6.7 4.5 C6.7 3.78 7.28 3.2 8 3.2 C8.72 3.2 9.3 3.78 9.3 4.5 Z M5.8 11 C5.8 11.72 5.22 12.3 4.5 12.3 C3.78 12.3 3.2 11.72 3.2 11 C3.2 10.28 3.78 9.7 4.5 9.7 C5.22 9.7 5.8 10.28 5.8 11 Z M12.8 11 C12.8 11.72 12.22 12.3 11.5 12.3 C10.78 12.3 10.2 11.72 10.2 11 C10.2 10.28 10.78 9.7 11.5 9.7 C12.22 9.7 12.8 10.28 12.8 11 Z" fill="currentColor"/></symbol>
+<symbol id="i-shield" viewBox="0 0 16 16"><path d="M8 2 L13 4 L13 8 C13 11 10.9 13.2 8 14.25 C5.1 13.2 3 11 3 8 L3 4 Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-stop" viewBox="0 0 16 16"><path d="M5.75 4.25 L10.25 4.25 C11.08 4.25 11.75 4.92 11.75 5.75 L11.75 10.25 C11.75 11.08 11.08 11.75 10.25 11.75 L5.75 11.75 C4.92 11.75 4.25 11.08 4.25 10.25 L4.25 5.75 C4.25 4.92 4.92 4.25 5.75 4.25 Z" fill="currentColor"/></symbol>
+<symbol id="i-copy" viewBox="0 0 16 16"><path d="M7 5.5 L12 5.5 C12.83 5.5 13.5 6.17 13.5 7 L13.5 12 C13.5 12.83 12.83 13.5 12 13.5 L7 13.5 C6.17 13.5 5.5 12.83 5.5 12 L5.5 7 C5.5 6.17 6.17 5.5 7 5.5 Z M10.5 5.5 L10.5 4 C10.5 3.17 9.83 2.5 9 2.5 L4 2.5 C3.17 2.5 2.5 3.17 2.5 4 L2.5 9 C2.5 9.83 3.17 10.5 4 10.5 L5.5 10.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-undo" viewBox="0 0 16 16"><path d="M6 3.5 L2.75 6.75 L6 10 M2.75 6.75 L9.5 6.75 C11.7 6.75 13.5 8.2 13.5 10 C13.5 11.8 11.7 13 9.5 13 L8 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="g-diamond_filled" viewBox="0 0 12 12"><path d="M6 1.25 L10.75 6 L6 10.75 L1.25 6 Z" fill="currentColor"/></symbol>
+<symbol id="g-clock" viewBox="0 0 12 12"><path d="M10.25 6 C10.25 8.35 8.35 10.25 6 10.25 C3.65 10.25 1.75 8.35 1.75 6 C1.75 3.65 3.65 1.75 6 1.75 C8.35 1.75 10.25 3.65 10.25 6 Z M6 3.75 L6 6 L7.75 7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="g-dot" viewBox="0 0 12 12"><path d="M9 6 C9 7.66 7.66 9 6 9 C4.34 9 3 7.66 3 6 C3 4.34 4.34 3 6 3 C7.66 3 9 4.34 9 6 Z" fill="currentColor"/></symbol>
+<symbol id="g-ring_dot" viewBox="0 0 12 12"><path d="M10.25 6 C10.25 8.35 8.35 10.25 6 10.25 C3.65 10.25 1.75 8.35 1.75 6 C1.75 3.65 3.65 1.75 6 1.75 C8.35 1.75 10.25 3.65 10.25 6 Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M7.75 6 C7.75 6.97 6.97 7.75 6 7.75 C5.03 7.75 4.25 6.97 4.25 6 C4.25 5.03 5.03 4.25 6 4.25 C6.97 4.25 7.75 5.03 7.75 6 Z" fill="currentColor"/></symbol>
+<symbol id="g-cross" viewBox="0 0 12 12"><path d="M2.75 2.75 L9.25 9.25 M9.25 2.75 L2.75 9.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="g-check" viewBox="0 0 12 12"><path d="M2.25 6.25 L4.75 8.75 L9.75 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="g-todo_progress" viewBox="0 0 12 12"><path d="M10.25 6 C10.25 8.35 8.35 10.25 6 10.25 C3.65 10.25 1.75 8.35 1.75 6 C1.75 3.65 3.65 1.75 6 1.75 C8.35 1.75 10.25 3.65 10.25 6 Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 1.75 C3.65 1.75 1.75 3.65 1.75 6 C1.75 8.35 3.65 10.25 6 10.25 Z" fill="currentColor"/></symbol>
+</svg>
+<div class="mock-bar">
+  <a href="index.html">All mockups</a>
+  <b>Workspace</b>
+  <nav aria-label="Theme">
+    <a href="#dark">low-dark</a><a href="#light">low-light</a><a href="#high-contrast">high-contrast</a><a href="#mono">mono</a>
+  </nav>
+</div>
+<div class="window" style="height:960px">
+  <div class="titlebar"><span class="wc"><i></i><i></i><i></i></span>LOW</div>
+  <div class="app">
+    
+<aside class="sidebar" aria-label="Sessions">
+  <div class="sb-top">
+    <div class="btn sb-new block"><svg class="i"><use href="#i-plus"/></svg> New session <span class="kbd">&#8984;N</span></div>
+    <div class="field sm"><svg class="i sm c-muted"><use href="#i-search"/></svg><span class="ph">Search sessions</span></div>
+  </div>
+  <div class="sb-list">
+    <div class="project"><svg class="i"><use href="#i-chevron_down"/></svg><span class="grow ellipsis">api-server</span></div>
+    <div class="session on"><span class="st"><svg class="g c-warning"><use href="#g-diamond_filled"/></svg></span><div class="grow"><div class="t"><b>Fix flaky parser test</b><time>now</time></div><div class="s warn">Needs approval &middot; edit tests/parser.rs</div></div></div>
+    <div class="session"><span class="st"><svg class="g c-muted"><use href="#g-clock"/></svg></span><div class="grow"><div class="t"><b>Add retry to the fetch client</b><time>2m</time></div><div class="s">Queued for bonsai-2.5-27b</div></div></div>
+    <div class="session unread"><span class="st"><svg class="g c-accent"><use href="#g-dot"/></svg></span><div class="grow"><div class="t"><b>Upgrade dependencies</b><time>18m</time></div><div class="s">Finished &middot; 6 files changed</div></div></div>
+    <div class="session"><span class="st"><svg class="g c-accent"><use href="#g-ring_dot"/></svg></span><div class="grow"><div class="t"><b>Document the config options</b><time>5m</time></div><div class="s">Writing &middot; claude-opus-5-5</div></div></div>
+    <div class="project"><svg class="i"><use href="#i-chevron_down"/></svg><span class="grow ellipsis">notes-site</span></div>
+    <div class="session"><span class="st"><svg class="g c-error"><use href="#g-cross"/></svg></span><div class="grow"><div class="t"><b>Draft the 0.4 changelog</b><time>1d</time></div><div class="s err">Failed &middot; model ran out of memory</div></div></div>
+    <div class="session"><span class="st"></span><div class="grow"><div class="t"><b>Check for dead links</b><time>3d</time></div><div class="s">granite-4.2-8b &middot; 4 turns</div></div></div>
+    <div class="project"><svg class="i"><use href="#i-chevron_right"/></svg><span class="grow ellipsis">dotfiles</span><span class="badge">3</span></div>
+  </div>
+  <div class="sb-foot">
+    <div class="sb-model"><svg class="i"><use href="#i-chip"/></svg><div class="grow"><b class="ellipsis">bonsai-2.5-27b</b><span>Ready &middot; 7.9 of 10.6 GB &middot; 1 waiting</span></div></div>
+    <div class="sb-dl"><div class="l"><span>granite-4.2-8b</span><span class="num">62% &middot; 4 min</span></div><div class="progress thin"><i style="width:62%"></i></div></div>
+    <div class="nav-row"><svg class="i"><use href="#i-chip"/></svg> Local models</div>
+    <div class="nav-row"><svg class="i"><use href="#i-settings"/></svg> Settings <span class="kbd">&#8984;,</span></div>
+  </div>
+</aside>
+    <div class="main">
+      <div class="body">
+        <section class="chat" aria-label="Chat">
+          
+<div class="header">
+  <span class="ibtn" title="Toggle sidebar"><svg class="i"><use href="#i-sidebar"/></svg></span>
+  <div class="crumb"><span class="muted">api-server</span><svg class="i"><use href="#i-chevron_right"/></svg><span class="title ellipsis">Fix flaky parser test</span></div>
+  <div class="right">
+    <div class="seg" role="radiogroup" aria-label="View"><span class="on"><svg class="i sm"><use href="#i-chat"/></svg>Rich</span><span class=""><svg class="i sm"><use href="#i-terminal"/></svg>Terminal</span></div>
+    <span class="delta num"><span class="add">+18</span><span class="del">&minus;4</span></span>
+    <span class="ibtn on" title="Toggle inspector"><svg class="i"><use href="#i-inspector"/></svg></span>
+    <span class="ibtn" title="More"><svg class="i"><use href="#i-more"/></svg></span>
+  </div>
+</div>
+          
+<div class="transcript" role="log" aria-label="Conversation">
+  <div class="column">
+    <div class="msg-user">The parser test <code>tokens_after_comment</code> fails about one run in five. Find out why and fix it.</div>
+    <div class="tool" title="Group of read-only steps">
+      <span class="gl"><svg class="g c-success"><use href="#g-check"/></svg></span><span class="verb">explored</span>
+      <span class="arg">4 files, 2 searches</span><span class="meta num">6.3K tok &middot; 51 s to read</span><svg class="i chev"><use href="#i-chevron_right"/></svg>
+    </div>
+    <div class="reason"><svg class="i"><use href="#i-thought"/></svg><span>Thought for 14 s</span><svg class="i"><use href="#i-chevron_right"/></svg></div>
+    <div class="md"><p>The lexer&rsquo;s <code>peek()</code> calls <code>next()</code> to fill its buffer, and <code>next()</code> skips a comment that ends a chunk a second time. I&rsquo;ll make <code>peek()</code> scan one token without advancing, then run the parser tests.</p></div>
+    <div class="tool">
+      <span class="gl"><svg class="g c-success"><use href="#g-check"/></svg></span><span class="verb">edit</span>
+      <span class="arg">src/lexer.rs</span><span class="meta num"><span class="add">+18</span> <span class="del">&minus;4</span> &middot; 0.2 s</span><svg class="i chev"><use href="#i-chevron_right"/></svg>
+    </div>
+    <div class="toolcard">
+      <div class="tool">
+        <span class="gl"><svg class="g c-error"><use href="#g-cross"/></svg></span><span class="verb">bash</span>
+        <span class="arg">cargo test parser</span><span class="meta err num">exit 101 &middot; 3.2 s</span><svg class="i chev"><use href="#i-chevron_down"/></svg>
+      </div>
+<pre class="out">running 14 tests
+<span class="e">test parser::tokens_after_comment ... FAILED</span>
+  left: [Ident, Comment, Newline, Ident]  right: [Ident, Comment, Ident, Newline]
+test result: FAILED. 13 passed; 1 failed; finished in 0.41s</pre>
+    </div>
+    <div class="md"><p>The fix works: the newline now comes before the next identifier. The test still expects the old order, so I&rsquo;ll update its expectation.</p></div>
+    <div class="tool">
+      <span class="gl"><svg class="g c-warning"><use href="#g-diamond_filled"/></svg></span><span class="verb">edit</span>
+      <span class="arg">tests/parser.rs</span><span class="meta warn">waiting for approval</span>
+    </div>
+    <div class="approval" role="group" aria-label="Approval needed: edit tests/parser.rs">
+      <div class="hd"><svg class="i"><use href="#i-shield"/></svg><b>Allow edit to <code>tests/parser.rs</code>?</b>
+        <span class="right num"><span class="add">+1</span> <span class="del">&minus;1</span></span></div>
+      <div class="diff">
+<div class="hunk">@@ -118,7 +118,7 @@ fn tokens_after_comment() {</div>
+<div class="ln"><i>118</i><i>118</i><b></b><span>    let toks = lex("a // note\nb");</span></div>
+<div class="ln"><i>119</i><i>119</i><b></b><span>    assert_eq!(</span></div>
+<div class="ln d"><i>120</i><i></i><b>&minus;</b><span>        kinds(&amp;toks), vec![Ident, Comment, Ident, Newline]</span></div>
+<div class="ln a"><i></i><i>120</i><b>+</b><span>        kinds(&amp;toks), vec![Ident, Comment, Newline, Ident]</span></div>
+<div class="ln"><i>121</i><i>121</i><b></b><span>    );</span></div>
+      </div>
+      <div class="ft">
+        <span class="btn primary">Allow once <span class="kbd">&#8984;&#8617;</span></span>
+        <span class="btn">Always allow <code class="mono">edit(tests/*)</code> <svg class="i sm c-muted"><use href="#i-chevron_down"/></svg></span>
+        <span class="btn">Deny&hellip;</span>
+        <span class="sp"></span>
+        <span class="btn ghost danger">Stop turn <span class="kbd">Esc</span></span>
+      </div>
+    </div>
+  </div>
+</div>
+          
+<div class="dock">
+  <div class="column">
+    <div class="plan-strip"><svg class="g c-accent"><use href="#g-todo_progress"/></svg><b class="ellipsis">Update the parser test&rsquo;s expectation</b>
+      <span class="right"><span class="num">Plan &middot; 3 of 5</span><svg class="i sm"><use href="#i-chevron_right"/></svg></span></div>
+    <div class="composer">
+      <div class="input"><span class="ph">Reply, or type / for commands and @ for files</span></div>
+      <div class="ctl">
+        <span class="ibtn" title="Add"><svg class="i"><use href="#i-plus"/></svg></span>
+        <span class="picker" title="Permission mode"><svg class="i sm c-muted"><use href="#i-shield"/></svg> Ask <svg class="i chev"><use href="#i-chevron_down"/></svg></span>
+        <span class="picker" title="Model"><svg class="i sm c-muted"><use href="#i-chip"/></svg><span class="ellipsis">bonsai-2.5-27b</span> <svg class="i chev"><use href="#i-chevron_down"/></svg></span>
+        <span class="picker" title="Reasoning effort">Effort: medium <svg class="i chev"><use href="#i-chevron_down"/></svg></span>
+        <span class="right">
+          <span class="send stop" title="Stop"><svg class="i"><use href="#i-stop"/></svg></span>
+        </span>
+      </div>
+    </div>
+    <div class="statusline">
+      <svg class="g c-warning"><use href="#g-diamond_filled"/></svg><span class="phase">Waiting for your approval</span><span>&middot; 0:42 this turn</span>
+      <span class="right">
+        <span class="num">read 118 tok/s &middot; wrote 12.4 tok/s</span>
+        <span class="meter" title="Context"><span class="bar"><i style="width:28%"></i><u style="left:70%"></u><u style="left:90%"></u></span><span>18.2K / 64K &middot; re-read ~2.5 min</span></span>
+      </span>
+    </div>
+  </div>
+</div>
+        </section>
+        
+<aside class="inspector" aria-label="Inspector">
+  <div class="tabs tall" role="tablist">
+    <span class="tab on" role="tab" aria-selected="true">Changes <span class="badge">2</span></span>
+    <span class="tab" role="tab">Plan <span class="badge">3/5</span></span>
+    <span class="tab" role="tab">Context</span>
+    <span class="tab" role="tab">Model</span>
+  </div>
+  <div class="insp-body">
+    <div class="insp-sum"><b>2 files changed</b><span class="num mono"><span class="add">+42</span> <span class="del">&minus;4</span></span>
+      <span class="right"><span class="btn sm ghost">Revert all&hellip;</span></span></div>
+    <div class="frow on"><span class="k m">M</span><span class="p"><span>src/</span>lexer.rs</span><span class="n"><span class="add">+18</span><span class="del">&minus;4</span></span></div>
+    <div class="frow"><span class="k n">A</span><span class="p"><span>tests/</span>lexer_peek.rs</span><span class="n"><span class="add">+24</span></span></div>
+    <div class="fhead"><span class="ellipsis">src/lexer.rs</span>
+      <span class="right">
+        <span class="ibtn sm" title="Comment to the agent"><svg class="i sm"><use href="#i-chat"/></svg></span>
+        <span class="ibtn sm" title="Copy path"><svg class="i sm"><use href="#i-copy"/></svg></span>
+        <span class="ibtn sm" title="Revert this file"><svg class="i sm"><use href="#i-undo"/></svg></span>
+      </span></div>
+    <div class="insp-diff"><div class="diff one">
+<div class="hunk">@@ -40,8 +40,10 @@ impl Lexer {</div>
+<div class="ln"><i>40</i><b></b><span>    /// Look at the next token.</span></div>
+<div class="ln"><i>41</i><b></b><span>    pub fn peek(&amp;mut self) -&gt; Option&lt;&amp;Token&gt; {</span></div>
+<div class="ln"><i>42</i><b></b><span>        if self.buf.is_empty() {</span></div>
+<div class="ln d"><i>43</i><b>&minus;</b><span>            let tok = self.next()?;</span></div>
+<div class="ln a"><i>43</i><b>+</b><span>            let tok = self.scan()?;</span></div>
+<div class="ln"><i>44</i><b></b><span>            self.buf.push_back(tok);</span></div>
+<div class="ln"><i>45</i><b></b><span>        }</span></div>
+<div class="ln"><i>46</i><b></b><span>        self.buf.front()</span></div>
+<div class="ln"><i>47</i><b></b><span>    }</span></div>
+<div class="hunk">@@ -71,6 +71,21 @@ impl Lexer {</div>
+<div class="ln"><i>71</i><b></b><span>    }</span></div>
+<div class="ln"><i>72</i><b></b><span></span></div>
+<div class="ln a"><i>73</i><b>+</b><span>    /// Read one token. Comments and blank</span></div>
+<div class="ln a"><i>74</i><b>+</b><span>    /// space are skipped exactly once.</span></div>
+<div class="ln a"><i>75</i><b>+</b><span>    fn scan(&amp;mut self) -&gt; Option&lt;Token&gt; {</span></div>
+<div class="ln a"><i>76</i><b>+</b><span>        self.skip_trivia();</span></div>
+<div class="ln a"><i>77</i><b>+</b><span>        let start = self.pos;</span></div>
+<div class="ln a"><i>78</i><b>+</b><span>        let kind = self.kind_at(start)?;</span></div>
+<div class="ln a"><i>79</i><b>+</b><span>        self.pos = self.end_of(kind, start);</span></div>
+<div class="ln a"><i>80</i><b>+</b><span>        Some(Token { kind, start, end: self.pos })</span></div>
+<div class="ln a"><i>81</i><b>+</b><span>    }</span></div>
+<div class="ln a"><i>82</i><b>+</b><span></span></div>
+<div class="ln"><i>83</i><b></b><span>    pub fn next(&amp;mut self) -&gt; Option&lt;Token&gt; {</span></div>
+<div class="ln d"><i>74</i><b>&minus;</b><span>        self.skip_trivia();</span></div>
+<div class="ln d"><i>75</i><b>&minus;</b><span>        self.skip_trivia_after_chunk();</span></div>
+<div class="ln d"><i>76</i><b>&minus;</b><span>        self.read_token()</span></div>
+<div class="ln a"><i>84</i><b>+</b><span>        if let Some(tok) = self.buf.pop_front() {</span></div>
+<div class="ln a"><i>85</i><b>+</b><span>            return Some(tok);</span></div>
+<div class="ln a"><i>86</i><b>+</b><span>        }</span></div>
+<div class="ln a"><i>87</i><b>+</b><span>        self.scan()</span></div>
+<div class="ln"><i>88</i><b></b><span>    }</span></div>
+    </div></div>
+    <div class="insp-foot"><span class="check"></span><span>Mark as reviewed</span><span style="margin-left:auto">0 of 2 reviewed</span></div>
+  </div>
+</aside>
+      </div>
+    </div>
+  </div>
+</div>
+<p class="mock-note"><b>Workspace, 1440 &times; 932 below the title bar.</b> Sidebar 264, chat 814 (column 760), inspector 360.
+The selected session waits for an approval: the card is the last block of the transcript, the tool row above it
+shows the same state, and the status line under the composer names it. One session is queued for the local model,
+one runs on a cloud model, one finished unread, one failed. The grey strip with three rings stands for the
+platform&rsquo;s own title bar and window controls.</p>
+</body>
+</html>
