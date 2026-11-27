@@ -43,6 +43,14 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
         "<text>",
         "keep a note in mind for the rest of the session",
     ),
+    ("/unpin", "<n>", "drop pinned note n"),
+    (
+        "/rewind",
+        "[n]",
+        "go back n turns, restoring files the agent changed",
+    ),
+    ("/memory", "reload", "re-read LOW.md / AGENTS.md"),
+    ("# <note>", "", "remember a line in this project's LOW.md"),
     (
         "/theme",
         "[name]",
@@ -53,7 +61,11 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
         "",
         "show or hide the model's reasoning (Ctrl+T)",
     ),
-    ("/gui", "", "switch to the graphical interface"),
+    (
+        "/gui",
+        "",
+        "switch to the graphical interface (/tui switches back)",
+    ),
     ("/quit", "", "exit (Ctrl+D)"),
 ];
 
