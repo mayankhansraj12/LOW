@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LOW mockup: Local models</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="low.css">
+<style>
+/* ---- page head: counts inside the segmented control ---- */
+.seg .n { font: 500 11px/14px var(--font-ui); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+
+/* ---- machine card ---- */
+.machine { display: flex; align-items: center; gap: 8px; }
+.machine b { flex: none; font-weight: 500; color: var(--text-strong); }
+
+/* ---- small helpers ---- */
+.chip.muted { color: var(--text-muted); }
+.btn .i.chev { width: 12px; height: 12px; margin-right: -2px; color: var(--text-muted); }
+.frame-sm { width: 928px; height: auto; }
+.mock-note.sm { width: 928px; }
+
+/* ---- model card ---- */
+.mcard { display: flex; flex-direction: column; gap: 12px; padding: 16px; }
+.mtop { display: flex; flex-direction: column; gap: 4px; }
+.mhead { display: flex; align-items: center; gap: 8px; min-height: 24px; }
+.mhead .r { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+.mmeta { margin: 0; font: 400 12px/16px var(--font-ui); color: var(--text-muted); }
+.fit { display: flex; flex-direction: column; gap: 8px; }
+.fit-l { display: flex; justify-content: space-between; font: 500 12px/16px var(--font-ui); color: var(--text); }
+.fitbar.plan { height: 4px; border-radius: 2px; }
+.fitbar.plan i { opacity: 0.6; }
+html:has(#high-contrast:target) .legend i:not([class]) { background: transparent; border: 1px solid var(--border); }
+.stats { display: flex; gap: 32px; padding-top: 12px; border-top: 1px solid var(--border-subtle); }
+.stat { min-width: 120px; }
+.stat span { display: block; font: 500 11px/14px var(--font-ui); color: var(--text-muted); }
+.stat b { display: block; margin-top: 2px; font: 500 13px/18px var(--font-ui); color: var(--text); font-variant-numeric: tabular-nums; }
+.addrow { display: flex; align-items: center; gap: 8px; }
+.addrow .muted { margin-left: 4px; font-size: 12px; line-height: 16px; }
+
+/* ---- download rows ---- */
+.dl { display: flex; align-items: center; gap: 16px; padding: 12px; }
+.dl + .dl { border-top: 1px solid var(--border-subtle); }
+.dl-n { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font: 500 12px/16px var(--font-mono); color: var(--text); }
+.dl-n .num { font: 400 12px/16px var(--font-ui); color: var(--text-muted); }
+.dl .progress { margin: 8px 0 6px; }
+.progress.held > i { background: var(--text-muted); }
+.dl-s { display: flex; align-items: center; gap: 6px; font: 400 12px/16px var(--font-ui); color: var(--text-muted); }
+.dl-n + .dl-s { margin-top: 4px; }
+.dl-s.err { color: var(--error); }
+.dl-s .i { width: 14px; height: 14px; }
+.dl .r { width: 128px; flex: none; display: flex; justify-content: flex-end; gap: 6px; }
+
+/* ---- catalog list ---- */
+.crow { gap: 12px; min-height: 48px; }
+.crow.more { min-height: 40px; font-size: 12px; line-height: 16px; }
+.crow .tw { width: 16px; flex: none; display: flex; justify-content: center; color: var(--text-muted); }
+.crow .tw .i { width: 12px; height: 12px; }
+.crow .nm b { display: block; font: 500 13px/18px var(--font-ui); color: var(--text); }
+.crow .nm span { display: block; margin-top: 2px; font: 400 12px/16px var(--font-ui); color: var(--text-muted); }
+.c-lic { width: 80px; flex: none; display: flex; }
+.c-size { width: 84px; flex: none; text-align: right; font: 400 12px/16px var(--font-ui); font-variant-numeric: tabular-nums; }
+.c-fit { width: 76px; flex: none; display: flex; }
+.c-act { width: 104px; flex: none; display: flex; justify-content: flex-end; }
+.inst { display: inline-flex; align-items: center; gap: 4px; height: 24px; font: 400 12px/16px var(--font-ui); color: var(--text-muted); }
+
+/* ---- files of one catalog model ---- */
+.xp { margin: 0 12px 12px 40px; border: 1px solid var(--border-subtle); border-radius: var(--r-sm); background: var(--background); overflow: hidden; }
+.xp + .lrow { border-top: 1px solid var(--border-subtle); }
+.xr { display: flex; align-items: center; gap: 12px; height: 28px; padding: 0 12px; font: 400 12px/16px var(--font-ui); color: var(--text); }
+.xr + .xr { border-top: 1px solid var(--border-subtle); }
+.xr.h { font: 500 11px/14px var(--font-ui); color: var(--text-muted); }
+.x-sel { width: 16px; flex: none; display: flex; justify-content: center; }
+.x-file { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.x-file code { font: 400 12px/16px var(--font-mono); }
+.x-size { width: 64px; flex: none; text-align: right; font-variant-numeric: tabular-nums; }
+.x-fit { width: 216px; flex: none; display: flex; align-items: center; gap: 6px; }
+.x-fit .i { width: 12px; height: 12px; }
+.x-st { width: 64px; flex: none; text-align: right; color: var(--text-muted); }
+.xf { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-top: 1px solid var(--border-subtle); font: 400 12px/16px var(--font-ui); color: var(--text-muted); }
+
+/* ---- running detail ---- */
+.sect .btn { margin-left: auto; }
+.urow .st { width: 16px; flex: none; display: flex; justify-content: center; }
+.urow b { font-weight: 500; color: var(--text); }
+.urow .state { margin-left: auto; font-size: 12px; line-height: 16px; color: var(--text-muted); }
+.log { margin: 0; padding: 12px; font: 400 12px/18px var(--font-mono); color: var(--text-muted); white-space: pre; overflow: hidden; }
+</style>
+</head>
+<body>
+<div class="anchors"><i id="dark"></i><i id="light"></i><i id="high-contrast"></i><i id="mono"></i></div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="i-chip" viewBox="0 0 16 16"><path d="M5.5 4 L10.5 4 C11.33 4 12 4.67 12 5.5 L12 10.5 C12 11.33 11.33 12 10.5 12 L5.5 12 C4.67 12 4 11.33 4 10.5 L4 5.5 C4 4.67 4.67 4 5.5 4 Z M6.5 2 L6.5 4 M9.5 2 L9.5 4 M6.5 12 L6.5 14 M9.5 12 L9.5 14 M2 6.5 L4 6.5 M2 9.5 L4 9.5 M12 6.5 L14 6.5 M12 9.5 L14 9.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 16 16"><path d="M13.5 8 C13.5 11.04 11.04 13.5 8 13.5 C4.96 13.5 2.5 11.04 2.5 8 C2.5 4.96 4.96 2.5 8 2.5 C9.7 2.5 11.3 3.2 12.5 4.35 L13.5 5.35 M13.5 2.25 L13.5 5.35 L10.4 5.35" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-chevron_right" viewBox="0 0 16 16"><path d="M6 3.5 L10.5 8 L6 12.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.5 L12.5 8 L5 12.5 Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-chevron_down" viewBox="0 0 16 16"><path d="M3.5 6 L8 10.5 L12.5 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-alert" viewBox="0 0 16 16"><path d="M8 2.5 L14 13 L2 13 Z M8 6.5 L8 9.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.8 11.25 C8.8 11.69 8.44 12.05 8 12.05 C7.56 12.05 7.2 11.69 7.2 11.25 C7.2 10.81 7.56 10.45 8 10.45 C8.44 10.45 8.8 10.81 8.8 11.25 Z" fill="currentColor"/></symbol>
+<symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3 L8 13 M3 8 L13 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-search" viewBox="0 0 16 16"><path d="M11.25 7 C11.25 9.35 9.35 11.25 7 11.25 C4.65 11.25 2.75 9.35 2.75 7 C2.75 4.65 4.65 2.75 7 2.75 C9.35 2.75 11.25 4.65 11.25 7 Z M10.1 10.1 L13.5 13.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-settings" viewBox="0 0 16 16"><path d="M2.5 5 L4.25 5 M7.75 5 C7.75 5.97 6.97 6.75 6 6.75 C5.03 6.75 4.25 5.97 4.25 5 C4.25 4.03 5.03 3.25 6 3.25 C6.97 3.25 7.75 4.03 7.75 5 Z M7.75 5 L13.5 5 M2.5 11 L8.25 11 M11.75 11 C11.75 11.97 10.97 12.75 10 12.75 C9.03 12.75 8.25 11.97 8.25 11 C8.25 10.03 9.03 9.25 10 9.25 C10.97 9.25 11.75 10.03 11.75 11 Z M11.75 11 L13.5 11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-sidebar" viewBox="0 0 16 16"><path d="M4 3 L12 3 C13.1 3 14 3.9 14 5 L14 11 C14 12.1 13.1 13 12 13 L4 13 C2.9 13 2 12.1 2 11 L2 5 C2 3.9 2.9 3 4 3 Z M6 3 L6 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-external" viewBox="0 0 16 16"><path d="M6.5 9.5 L12.5 3.5 M8 3.5 L12.5 3.5 L12.5 8 M10.5 10 L10.5 12.5 L3.5 12.5 L3.5 5.5 L6 5.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-error" viewBox="0 0 16 16"><path d="M13.75 8 C13.75 11.18 11.18 13.75 8 13.75 C4.82 13.75 2.25 11.18 2.25 8 C2.25 4.82 4.82 2.25 8 2.25 C11.18 2.25 13.75 4.82 13.75 8 Z M5.9 5.9 L10.1 10.1 M10.1 5.9 L5.9 10.1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="g-ring_dot" viewBox="0 0 12 12"><path d="M10.25 6 C10.25 8.35 8.35 10.25 6 10.25 C3.65 10.25 1.75 8.35 1.75 6 C1.75 3.65 3.65 1.75 6 1.75 C8.35 1.75 10.25 3.65 10.25 6 Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M7.75 6 C7.75 6.97 6.97 7.75 6 7.75 C5.03 7.75 4.25 6.97 4.25 6 C4.25 5.03 5.03 4.25 6 4.25 C6.97 4.25 7.75 5.03 7.75 6 Z" fill="currentColor"/></symbol>
+<symbol id="g-check" viewBox="0 0 12 12"><path d="M2.25 6.25 L4.75 8.75 L9.75 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="g-spinner" viewBox="0 0 12 12"><path d="M6 1.75 C8.35 1.75 10.25 3.65 10.25 6 C10.25 8.35 8.35 10.25 6 10.25 C3.65 10.25 1.75 8.35 1.75 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="g-cross" viewBox="0 0 12 12"><path d="M2.75 2.75 L9.25 9.25 M9.25 2.75 L2.75 9.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="g-diamond_filled" viewBox="0 0 12 12"><path d="M6 1.25 L10.75 6 L6 10.75 L1.25 6 Z" fill="currentColor"/></symbol>
+<symbol id="g-clock" viewBox="0 0 12 12"><path d="M10.25 6 C10.25 8.35 8.35 10.25 6 10.25 C3.65 10.25 1.75 8.35 1.75 6 C1.75 3.65 3.65 1.75 6 1.75 C8.35 1.75 10.25 3.65 10.25 6 Z M6 3.75 L6 6 L7.75 7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="g-dot" viewBox="0 0 12 12"><path d="M9 6 C9 7.66 7.66 9 6 9 C4.34 9 3 7.66 3 6 C3 4.34 4.34 3 6 3 C7.66 3 9 4.34 9 6 Z" fill="currentColor"/></symbol>
+</svg>
+<div class="mock-bar">
+  <a href="index.html">All mockups</a>
+  <b>Local models</b>
+  <nav aria-label="Theme">
+    <a href="#dark">low-dark</a><a href="#light">low-light</a><a href="#high-contrast">high-contrast</a><a href="#mono">mono</a>
+  </nav>
+</div>
+<div class="window" style="height:960px">
+  <div class="titlebar"><span class="wc"><i></i><i></i><i></i></span>LOW</div>
+  <div class="app">
+    
+<aside class="sidebar" aria-label="Sessions">
+  <div class="sb-top">
+    <div class="btn sb-new block"><svg class="i"><use href="#i-plus"/></svg> New session <span class="kbd">&#8984;N</span></div>
+    <div class="field sm"><svg class="i sm c-muted"><use href="#i-search"/></svg><span class="ph">Search sessions</span></div>
+  </div>
+  <div class="sb-list">
+    <div class="project"><svg class="i"><use href="#i-chevron_down"/></svg><span class="grow ellipsis">api-server</span></div>
+    <div class="session"><span class="st"><svg class="g c-warning"><use href="#g-diamond_filled"/></svg></span><div class="grow"><div class="t"><b>Fix flaky parser test</b><time>now</time></div><div class="s warn">Needs approval &middot; edit tests/parser.rs</div></div></div>
+    <div class="session"><span class="st"><svg class="g c-muted"><use href="#g-clock"/></svg></span><div class="grow"><div class="t"><b>Add retry to the fetch client</b><time>2m</time></div><div class="s">Queued for bonsai-2.5-27b</div></div></div>
+    <div class="session unread"><span class="st"><svg class="g c-accent"><use href="#g-dot"/></svg></span><div class="grow"><div class="t"><b>Upgrade dependencies</b><time>18m</time></div><div class="s">Finished &middot; 6 files changed</div></div></div>
+    <div class="session"><span class="st"><svg class="g c-accent"><use href="#g-ring_dot"/></svg></span><div class="grow"><div class="t"><b>Document the config options</b><time>5m</time></div><div class="s">Writing &middot; claude-opus-5-5</div></div></div>
+    <div class="project"><svg class="i"><use href="#i-chevron_down"/></svg><span class="grow ellipsis">notes-site</span></div>
+    <div class="session"><span class="st"><svg class="g c-error"><use href="#g-cross"/></svg></span><div class="grow"><div class="t"><b>Draft the 0.4 changelog</b><time>1d</time></div><div class="s err">Failed &middot; model ran out of memory</div></div></div>
+    <div class="session"><span class="st"></span><div class="grow"><div class="t"><b>Check for dead links</b><time>3d</time></div><div class="s">granite-4.2-8b &middot; 4 turns</div></div></div>
+    <div class="project"><svg class="i"><use href="#i-chevron_right"/></svg><span class="grow ellipsis">dotfiles</span><span class="badge">3</span></div>
+  </div>
+  <div class="sb-foot">
+    <div class="sb-model"><svg class="i"><use href="#i-chip"/></svg><div class="grow"><b class="ellipsis">bonsai-2.5-27b</b><span>Ready &middot; 7.9 of 10.6 GB &middot; 1 waiting</span></div></div>
+    <div class="sb-dl"><div class="l"><span>granite-4.2-8b</span><span class="num">62% &middot; 4 min</span></div><div class="progress thin"><i style="width:62%"></i></div></div>
+    <div class="nav-row on"><svg class="i"><use href="#i-chip"/></svg> Local models</div>
+    <div class="nav-row"><svg class="i"><use href="#i-settings"/></svg> Settings <span class="kbd">&#8984;,</span></div>
+  </div>
+</aside>
+    <div class="main">
+      <div class="page-head">
+        <span class="ibtn" title="Toggle sidebar"><svg class="i"><use href="#i-sidebar"/></svg></span>
+        <h1>Local models</h1>
+        <div class="right"><div class="seg" role="tablist" aria-label="Local models view"><span class="on" role="tab" aria-selected="true">Installed<span class="n">2</span></span><span role="tab" aria-selected="false">Catalog</span><span role="tab" aria-selected="false">Downloads<span class="n">1</span></span><span role="tab" aria-selected="false">Running<span class="n">1</span></span></div></div>
+      </div>
+      <div class="page-body">
+        <div class="page-col">
+          <div class="card pad machine">
+            <svg class="i c-muted"><use href="#i-chip"/></svg><b>This computer</b>
+            <span class="muted grow ellipsis">16 GB memory &middot; Apple M5 &middot; 10.6 GB usable for models &middot; llama.cpp b6123</span>
+            <span class="btn sm ghost"><svg class="i sm"><use href="#i-refresh"/></svg>Check again</span>
+          </div>
+          <div class="card">
+            <div class="dl">
+              <div class="grow"><div class="dl-n"><span class="ellipsis">granite-4.2-8b-Q4_K_M.gguf</span><span class="num">62%</span></div><div class="progress"><i style="width:62%"></i></div><div class="dl-s">2.1 of 3.4 GB &middot; 14 MB/s &middot; about 4 min left</div></div>
+              <div class="r"><span class="btn sm">Pause</span><span class="btn sm ghost">Cancel</span></div>
+            </div>
+          </div>
+          <section class="card mcard" aria-label="bonsai-2.5-27b">
+            <div class="mtop">
+              <div class="mhead"><h2 class="h-sub">bonsai-2.5-27b</h2><span class="chip ok"><svg class="g c-success"><use href="#g-ring_dot"/></svg>Running</span><span class="chip muted">Default</span><span class="r"><span class="btn sm">Stop</span><span class="btn sm">Benchmark</span><span class="btn sm">Details<svg class="i chev"><use href="#i-chevron_right"/></svg></span></span></div>
+              <p class="mmeta"><span class="mono">Ternary-Bonsai-2.5-27B-Q2_0.gguf</span> &middot; 7.7 GB on disk &middot; port 51234 &middot; 64K context &middot; q8_0 KV cache</p>
+            </div>
+            <div class="fit">
+            <div class="fit-l"><span>Memory</span><span class="num">7.9 of 10.6 GB</span></div>
+            <div class="fitbar" role="img" aria-label="Memory in use: 7.9 of 10.6 GB. Weights 5.4, KV cache 2.1, compute 0.4, free 2.7."><i class="w" style="width:50.9%"></i><i class="kv" style="width:19.8%"></i><i class="cp" style="width:3.8%"></i></div>
+            <div class="legend">
+              <span><i class="w"></i>Weights <b>5.4 GB</b></span>
+              <span><i class="kv"></i>KV cache <b>2.1 GB</b></span>
+              <span><i class="cp"></i>Compute <b>0.4 GB</b></span>
+              <span><i></i>Free <b>2.7 GB</b></span>
+            </div>
+          </div>
+          <div class="stats">
+            <div class="stat"><span>Reads</span><b>118 tok/s</b></div>
+            <div class="stat"><span>Writes</span><b>12.4 tok/s</b></div>
+            <div class="stat"><span>Sessions</span><b>2 &middot; 1 waiting</b></div>
+          </div>
+          </section>
+          <section class="card mcard" aria-label="granite-4.2-3b">
+            <div class="mtop">
+              <div class="mhead"><h2 class="h-sub">granite-4.2-3b</h2><span class="chip ok"><svg class="g c-success"><use href="#g-check"/></svg>Fits</span><span class="r"><span class="btn sm primary"><svg class="i sm"><use href="#i-play"/></svg>Run</span><span class="btn sm">Benchmark</span><span class="btn sm ghost danger">Remove&hellip;</span></span></div>
+              <p class="mmeta"><span class="mono">granite-4.2-3b-Q4_K_M.gguf</span> &middot; 1.9 GB on disk &middot; would use 3.1 of 10.6 GB at 64K context</p>
+            </div>
+            <div class="fitbar plan" role="img" aria-label="Planned memory: 3.1 of 10.6 GB. Weights 1.8, KV cache 1.0, compute 0.3."><i class="w" style="width:17.0%"></i><i class="kv" style="width:9.4%"></i><i class="cp" style="width:2.8%"></i></div>
+          </section>
+          <div class="addrow">
+            <span class="btn">Add from Hugging Face&hellip;</span>
+            <span class="btn">Add a .gguf file&hellip;</span>
+            <span class="muted">Files are kept in ~/.local/share/low/models.</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<p class="mock-note"><b>A. Installed, 1440 &times; 960.</b> Title bar 28, sidebar 264 with Local models selected,
+page head 44 with the view switch at the right, page body with 24 padding, one 880 column, 16 between blocks.
+Machine card 50. Download card 76: file name 16, bar 4, status line 16, actions in a 128 column.
+Model cards have 16 padding and 12 between parts: title row 24, meta line 16, memory display 56 (label row 16, bar 8,
+legend 16, 8 apart), stats 34 under a hairline. The running model is 205 tall. The stopped one is 94: its 4 bar shows
+the plan at 60% opacity. One model runs and is the default, one is stopped and fits, one download is in progress.</p>
+<div class="window" style="height:960px">
+  <div class="titlebar"><span class="wc"><i></i><i></i><i></i></span>LOW</div>
+  <div class="app">
+    
+<aside class="sidebar" aria-label="Sessions">
+  <div class="sb-top">
+    <div class="btn sb-new block"><svg class="i"><use href="#i-plus"/></svg> New session <span class="kbd">&#8984;N</span></div>
+    <div class="field sm"><svg class="i sm c-muted"><use href="#i-search"/></svg><span class="ph">Search sessions</span></div>
+  </div>
+  <div class="sb-list">
+    <div class="project"><svg class="i"><use href="#i-chevron_down"/></svg><span class="grow ellipsis">api-server</span></div>
+    <div class="session"><span class="st"><svg class="g c-warning"><use href="#g-diamond_filled"/></svg></span><div class="grow"><div class="t"><b>Fix flaky parser test</b><time>now</time></div><div class="s warn">Needs approval &middot; edit tests/parser.rs</div></div></div>
+    <div class="session"><span class="st"><svg class="g c-muted"><use href="#g-clock"/></svg></span><div class="grow"><div class="t"><b>Add retry to the fetch client</b><time>2m</time></div><div class="s">Queued for bonsai-2.5-27b</div></div></div>
+    <div class="session unread"><span class="st"><svg class="g c-accent"><use href="#g-dot"/></svg></span><div class="grow"><div class="t"><b>Upgrade dependencies</b><time>18m</time></div><div class="s">Finished &middot; 6 files changed</div></div></div>
+    <div class="session"><span class="st"><svg class="g c-accent"><use href="#g-ring_dot"/></svg></span><div class="grow"><div class="t"><b>Document the config options</b><time>5m</time></div><div class="s">Writing &middot; claude-opus-5-5</div></div></div>
+    <div class="project"><svg class="i"><use href="#i-chevron_down"/></svg><span class="grow ellipsis">notes-site</span></div>
+    <div class="session"><span class="st"><svg class="g c-error"><use href="#g-cross"/></svg></span><div class="grow"><div class="t"><b>Draft the 0.4 changelog</b><time>1d</time></div><div class="s err">Failed &middot; model ran out of memory</div></div></div>
+    <div class="session"><span class="st"></span><div class="grow"><div class="t"><b>Check for dead links</b><time>3d</time></div><div class="s">granite-4.2-8b &middot; 4 turns</div></div></div>
+    <div class="project"><svg class="i"><use href="#i-chevron_right"/></svg><span class="grow ellipsis">dotfiles</span><span class="badge">3</span></div>
+  </div>
+  <div class="sb-foot">
+    <div class="sb-model"><svg class="i"><use href="#i-chip"/></svg><div class="grow"><b class="ellipsis">bonsai-2.5-27b</b><span>Ready &middot; 7.9 of 10.6 GB &middot; 1 waiting</span></div></div>
+    <div class="sb-dl"><div class="l"><span>granite-4.2-8b</span><span class="num">62% &middot; 4 min</span></div><div class="progress thin"><i style="width:62%"></i></div></div>
+    <div class="nav-row on"><svg class="i"><use href="#i-chip"/></svg> Local models</div>
+    <div class="nav-row"><svg class="i"><use href="#i-settings"/></svg> Settings <span class="kbd">&#8984;,</span></div>
+  </div>
+</aside>
+    <div class="main">
+      <div class="page-head">
+        <span class="ibtn" title="Toggle sidebar"><svg class="i"><use href="#i-sidebar"/></svg></span>
+        <h1>Local models</h1>
+        <div class="right"><div class="seg" role="tablist" aria-label="Local models view"><span role="tab" aria-selected="false">Installed<span class="n">2</span></span><span class="on" role="tab" aria-selected="true">Catalog</span><span role="tab" aria-selected="false">Downloads<span class="n">1</span></span><span role="tab" aria-selected="false">Running<span class="n">1</span></span></div></div>
+      </div>
+      <div class="page-body">
+        <div class="page-col">
+          <div class="card pad machine">
+            <svg class="i c-muted"><use href="#i-chip"/></svg><b>This computer</b>
+            <span class="muted grow ellipsis">16 GB memory &middot; Apple M5 &middot; 10.6 GB usable for models &middot; llama.cpp b6123</span>
+            <span class="btn sm ghost"><svg class="i sm"><use href="#i-refresh"/></svg>Check again</span>
+          </div>
+          <div class="card cat">
+            <div class="lrow crow">
+              <span class="tw"><svg class="i"><use href="#i-chevron_right"/></svg></span>
+              <div class="grow nm"><b class="ellipsis">IBM Granite 4.2 3B</b><span class="ellipsis">dense 3B, thinking on request</span></div>
+              <span class="c-lic"><span class="chip muted">Apache-2.0</span></span>
+              <span class="c-size"><span class="muted">from</span> 1.5 GB</span>
+              <span class="c-fit"><span class="chip ok"><svg class="g c-success"><use href="#g-check"/></svg>Fits</span></span>
+              <span class="c-act"><span class="inst"><svg class="g"><use href="#g-check"/></svg>Installed</span></span>
+            </div>
+            <div class="lrow crow">
+              <span class="tw"><svg class="i"><use href="#i-chevron_right"/></svg></span>
+              <div class="grow nm"><b class="ellipsis">PrismML Ternary Bonsai 2 9B</b><span class="ellipsis">9B with ternary weights, hybrid attention</span></div>
+              <span class="c-lic"><span class="chip muted">Apache-2.0</span></span>
+              <span class="c-size"><span class="muted">from</span> 2.0 GB</span>
+              <span class="c-fit"><span class="chip ok"><svg class="g c-success"><use href="#g-check"/></svg>Fits</span></span>
+              <span class="c-act"><span class="btn sm">Download</span></span>
+            </div>
+            <div class="lrow crow">
+              <span class="tw"><svg class="i"><use href="#i-chevron_right"/></svg></span>
+              <div class="grow nm"><b class="ellipsis">Qwen3.5 4B</b><span class="ellipsis">4B, hybrid attention</span></div>
+              <span class="c-lic"><span class="chip muted">Apache-2.0</span></span>
+              <span class="c-size"><span class="muted">from</span> 3.0 GB</span>
+              <span class="c-fit"><span class="chip ok"><svg class="g c-success"><use href="#g-check"/></svg>Fits</span></span>
+              <span class="c-act"><span class="btn sm">Download</span></span>
+            </div>
+            <div class="lrow crow">
+              <span class="tw"><svg class="i"><use href="#i-chevron_right"/></svg></span>
+              <div class="grow nm"><b class="ellipsis">IBM Granite 4.2 8B</b><span class="ellipsis">dense 8B, thinking on request</span></div>
+              <span class="c-lic"><span class="chip muted">Apache-2.0</span></span>
+              <span class="c-size"><span class="muted">from</span> 3.4 GB</span>
+              <span class="c-fit"><span class="chip ok"><svg class="g c-success"><use href="#g-check"/></svg>Fits</span></span>
+              <span class="c-act"><span class="inst"><svg class="g c-accent"><use href="#g-spinner"/></svg>Downloading</span></span>
+            </div>
+            <div class="lrow crow">
+              <span class="tw"><svg class="i"><use href="#i-chevron_right"/></svg></span>
+              <div class="grow nm"><b class="ellipsis">Gemma 4 E4B</b><span class="ellipsis">4B-class, sliding-window attention</span></div>
+              <span class="c-lic"><span class="chip muted">Apache-2.0</span></span>
+              <span class="c-size"><span class="muted">from</span> 4.6 GB</span>
+              <span class="c-fit"><span class="chip ok"><svg class="g c-success"><use href="#g-check"/></svg>Fits</span></span>
+              <span class="c-act"><span class="btn sm">Download</span></span>
+            </div>
+            <div class="lrow crow">
+              <span class="tw"><svg class="i"><use href="#i-chevron_right"/></svg></span>
+              <div class="grow nm"><b class="ellipsis">Ministral 3 8B Instruct</b><span class="ellipsis">dense 8B</span></div>
+              <span class="c-lic"><span class="chip muted">Apache-2.0</span></span>
+              <span class="c-size"><span class="muted">from</span> 5.2 GB</span>
+              <span class="c-fit"><span class="chip ok"><svg class="g c-success"><use href="#g-check"/></svg>Fits</span></span>
+              <span class="c-act"><span class="btn sm">Download</span></span>
+            </div>
+            <div class="lrow crow">
+              <span class="tw"><svg class="i"><use href="#i-chevron_down"/></svg></span>
+              <div class="grow nm"><b class="ellipsis">PrismML Ternary Bonsai 2.5 27B</b><span class="ellipsis">27B with ternary weights, hybrid attention, reasoning levels</span></div>
+              <span class="c-lic"><span class="chip muted">Apache-2.0</span></span>
+              <span class="c-size"><span class="muted">from</span> 6.0 GB</span>
+              <span class="c-fit"><span class="chip ok"><svg class="g c-success"><use href="#g-check"/></svg>Fits</span></span>
+              <span class="c-act"><span class="inst"><svg class="g"><use href="#g-check"/></svg>Installed</span></span>
+            </div>
+            <div class="xp" role="radiogroup" aria-label="Files of PrismML Ternary Bonsai 2.5 27B">
+              <div class="xr h"><span class="x-sel"></span><span class="x-file">File</span><span class="x-size">Size</span><span class="x-fit">On this computer</span><span class="x-st"></span></div>
+              <div class="xr"><span class="x-sel"><span class="radio on"></span></span><span class="x-file"><code class="ellipsis">Ternary-Bonsai-2.5-27B-PTQ1_0.gguf</code></span><span class="x-size">6.0 GB</span><span class="x-fit"><svg class="g c-success"><use href="#g-check"/></svg>Fits &middot; 64K context</span><span class="x-st"></span></div>
+              <div class="xr"><span class="x-sel"><span class="radio"></span></span><span class="x-file"><code class="ellipsis">Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf</code></span><span class="x-size">6.2 GB</span><span class="x-fit"><svg class="g c-success"><use href="#g-check"/></svg>Fits &middot; 64K context</span><span class="x-st"></span></div>
+              <div class="xr"><span class="x-sel"><span class="radio"></span></span><span class="x-file"><code class="ellipsis">Ternary-Bonsai-2.5-27B-PQ2_0.gguf</code></span><span class="x-size">7.3 GB</span><span class="x-fit"><svg class="g c-success"><use href="#g-check"/></svg>Fits &middot; 64K context &middot; q8_0 KV</span><span class="x-st"></span></div>
+              <div class="xr"><span class="x-sel"><span class="radio"></span></span><span class="x-file"><code class="ellipsis">Ternary-Bonsai-2.5-27B-PQ2_0-mtp.gguf</code></span><span class="x-size">7.5 GB</span><span class="x-fit"><svg class="g c-success"><use href="#g-check"/></svg>Fits &middot; 64K context &middot; q8_0 KV</span><span class="x-st"></span></div>
+              <div class="xr"><span class="x-sel"><svg class="g c-success"><use href="#g-check"/></svg></span><span class="x-file"><code class="ellipsis">Ternary-Bonsai-2.5-27B-Q2_0.gguf</code><span class="chip acc">Recommended</span></span><span class="x-size">7.7 GB</span><span class="x-fit"><svg class="g c-success"><use href="#g-check"/></svg>Fits &middot; 64K context &middot; q8_0 KV</span><span class="x-st">Installed</span></div>
+              <div class="xr"><span class="x-sel"><span class="radio"></span></span><span class="x-file"><code class="ellipsis">Ternary-Bonsai-2.5-27B-Q2_0-mtp.gguf</code></span><span class="x-size">7.9 GB</span><span class="x-fit"><svg class="i c-warning"><use href="#i-alert"/></svg>Tight &middot; 32K context</span><span class="x-st"></span></div>
+              <div class="xf"><span class="btn sm primary">Download 6.0 GB</span>
+                <span>Recommended: the largest file that still runs with the full 64K context.</span></div>
+            </div>
+            <div class="lrow crow">
+              <span class="tw"><svg class="i"><use href="#i-chevron_right"/></svg></span>
+              <div class="grow nm"><b class="ellipsis">Gemma 4 12B</b><span class="ellipsis">12B, sliding-window attention</span></div>
+              <span class="c-lic"><span class="chip muted">Apache-2.0</span></span>
+              <span class="c-size"><span class="muted">from</span> 7.2 GB</span>
+              <span class="c-fit"><span class="chip warn"><svg class="i c-warning"><use href="#i-alert"/></svg>Tight</span></span>
+              <span class="c-act"><span class="btn sm">Download</span></span>
+            </div>
+            <div class="lrow crow more">
+              <span class="tw"></span>
+              <span class="grow muted">5 larger models are hidden: they need more memory than this computer has.</span>
+              <span class="c-fit"><span class="chip err"><svg class="g c-error"><use href="#g-cross"/></svg>Too big</span></span>
+              <span class="c-act"><span class="btn sm ghost">Show</span></span>
+            </div>
+          </div>
+          <div class="addrow">
+            <span class="btn">Add from Hugging Face&hellip;</span>
+            <span class="btn">Add a .gguf file&hellip;</span>
+            <span class="muted">Files are kept in ~/.local/share/low/models.</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<p class="mock-note"><b>B. Catalog, 1440 &times; 960.</b> Same frame. List rows 48 plus a 1 separator: disclosure 16,
+name 13/18 over the description 12/16, licence 80, size 84 right-aligned, fit 76, action 104, 12 between columns.
+The open row shows its files in an inset table indented 40: head and rows 28 (select 16, file, size 64, verdict 216,
+state 64), foot 41 with the download button for the picked file. The recommended file is the one already installed,
+so it carries a check in place of its radio and another file is picked. The last row, 40, stands for the models that
+are too big for this computer.</p>
+<div class="window frame-sm" aria-label="Running: detail of one model">
+  <div class="page-body">
+    <div class="page-col">
+          <section class="card mcard" aria-label="bonsai-2.5-27b">
+            <div class="mtop">
+              <div class="mhead"><h2 class="h-sub">bonsai-2.5-27b</h2><span class="chip ok"><svg class="g c-success"><use href="#g-ring_dot"/></svg>Running</span><span class="chip muted">Default</span><span class="r"><span class="btn sm">Stop</span><span class="btn sm">Benchmark</span></span></div>
+              <p class="mmeta"><span class="mono">Ternary-Bonsai-2.5-27B-Q2_0.gguf</span> &middot; 7.7 GB on disk &middot; port 51234 &middot; 64K context &middot; q8_0 KV cache</p>
+            </div>
+            <div class="fit">
+            <div class="fit-l"><span>Memory</span><span class="num">7.9 of 10.6 GB</span></div>
+            <div class="fitbar" role="img" aria-label="Memory in use: 7.9 of 10.6 GB. Weights 5.4, KV cache 2.1, compute 0.4, free 2.7."><i class="w" style="width:50.9%"></i><i class="kv" style="width:19.8%"></i><i class="cp" style="width:3.8%"></i></div>
+            <div class="legend">
+              <span><i class="w"></i>Weights <b>5.4 GB</b></span>
+              <span><i class="kv"></i>KV cache <b>2.1 GB</b></span>
+              <span><i class="cp"></i>Compute <b>0.4 GB</b></span>
+              <span><i></i>Free <b>2.7 GB</b></span>
+            </div>
+          </div>
+          <div class="stats">
+            <div class="stat"><span>Reads</span><b>118 tok/s</b></div>
+            <div class="stat"><span>Writes</span><b>12.4 tok/s</b></div>
+            <div class="stat"><span>Sessions</span><b>2 &middot; 1 waiting</b></div>
+          </div>
+          </section>
+          <div class="sect"><h2 class="h-sub">Sessions using this model</h2><span class="muted">One at a time: the other waits its turn.</span></div>
+          <div class="card">
+            <div class="lrow urow"><span class="st"><svg class="g c-warning"><use href="#g-diamond_filled"/></svg></span><b>Fix flaky parser test</b><span class="muted">api-server</span>
+              <span class="state">Has the model &middot; waiting for approval</span></div>
+            <div class="lrow urow"><span class="st"><svg class="g c-muted"><use href="#g-clock"/></svg></span><b>Add retry to the fetch client</b><span class="muted">api-server</span>
+              <span class="state">Waiting &middot; will re-read 18K tokens, about 2.5 min</span></div>
+          </div>
+          <div class="sect"><h2 class="h-sub">Server log</h2><span class="muted mono">~/.local/state/low/logs/bonsai-2.5-27b.log</span>
+            <span class="btn sm ghost"><svg class="i sm"><use href="#i-external"/></svg>Open log file</span></div>
+          <div class="card"><pre class="log">main: server is listening on http://127.0.0.1:51234 - starting the main loop
+slot launch_slot_: id  0 | task 412 | processing task
+slot update_slots: id  0 | task 412 | new prompt, n_ctx_slot = 65536, n_keep = 0, n_prompt_tokens = 18204
+slot update_slots: id  0 | task 412 | kv cache rm [17960, end)
+prompt eval time =    2067.80 ms /   244 tokens (    8.47 ms per token,   118.00 tokens per second)
+       eval time =   15080.65 ms /   187 tokens (   80.65 ms per token,    12.40 tokens per second)
+slot      release: id  0 | task 412 | stop processing: n_past = 18391, truncated = 0
+srv  update_slots: all slots are idle</pre></div>
+    </div>
+  </div>
+</div>
+<p class="mock-note sm"><b>C. Running, detail of one model, 928 wide.</b> Content only: 24 padding, 878 column.
+The model card of frame A without Details, then two sections with 14/20 headings, 24 above and 12 below.
+Session rows 40: state glyph, title, project, and what the session is doing with the model. Log card: 12 padding,
+the last eight lines in 12/18 mono.</p>
+<div class="window frame-sm" aria-label="Downloads: every state">
+  <div class="page-body">
+    <div class="page-col">
+          <div class="card">
+            <div class="dl">
+              <div class="grow"><div class="dl-n"><span class="ellipsis">granite-4.2-8b-Q4_K_M.gguf</span><span class="num">62%</span></div><div class="progress"><i style="width:62%"></i></div><div class="dl-s">2.1 of 3.4 GB &middot; 14 MB/s &middot; about 4 min left</div></div>
+              <div class="r"><span class="btn sm">Pause</span><span class="btn sm ghost">Cancel</span></div>
+            </div>
+            <div class="dl">
+              <div class="grow"><div class="dl-n"><span class="ellipsis">gemma-4-E4B-it-Q4_K_M.gguf</span><span class="num">26%</span></div><div class="progress held"><i style="width:26%"></i></div><div class="dl-s">Paused at 1.2 of 4.6 GB</div></div>
+              <div class="r"><span class="btn sm">Resume</span><span class="btn sm ghost">Cancel</span></div>
+            </div>
+            <div class="dl">
+              <div class="grow"><div class="dl-n"><span class="ellipsis">Ternary-Bonsai-2-9B-Q2_0.gguf</span><span class="num">100%</span></div><div class="progress"><i style="width:100%"></i></div><div class="dl-s"><svg class="g c-accent"><use href="#g-spinner"/></svg>Checking SHA-256&hellip;</div></div>
+              <div class="r"></div>
+            </div>
+            <div class="dl">
+              <div class="grow"><div class="dl-n"><span class="ellipsis">Qwen3.5-4B-Q4_K_M.gguf</span><span class="num">27%</span></div><div class="progress held"><i style="width:27%"></i></div><div class="dl-s err"><svg class="i"><use href="#i-error"/></svg>Connection lost. The part already downloaded is kept.</div></div>
+              <div class="r"><span class="btn sm">Retry</span><span class="btn sm ghost">Remove</span></div>
+            </div>
+            <div class="dl">
+              <div class="grow"><div class="dl-n"><span class="ellipsis">granite-4.2-3b-Q4_K_M.gguf</span></div><div class="dl-s"><svg class="g c-success"><use href="#g-check"/></svg>Finished &middot; 1.9 GB &middot; added as local/granite-4.2-3b</div></div>
+              <div class="r"></div>
+            </div>
+          </div>
+    </div>
+  </div>
+</div>
+<p class="mock-note sm"><b>D. Downloads, 928 wide.</b> Content only. One row for each state, top to bottom:
+downloading, paused, checking, failed, finished. Rows are 74 with a bar and 60 without, plus a 1 separator.
+The bar stops at a fixed 128 action column, so bars line up whatever the buttons are. A stopped bar is grey.</p>
+</body>
+</html>
