@@ -1,0 +1,586 @@
+//! The host: many sessions at once, for the desktop app.
+//!
+//! It owns the project list, the session index and one engine per open session, and turns
+//! each engine's events into [`AppEvent`]s (status dots, "needs approval", finished) for the
+//! app's sidebar. Frontends still talk to an open session through its [`EngineHandle`];
+//! the host only watches.
+
+use crate::config::{self, Config, Paths};
+use crate::engine::{self, EngineHandle};
+use crate::project::Projects;
+use crate::session::index::SessionIndex;
+use crate::wiring::{self, ModelRequest, SessionOptions, Target};
+use low_types::{
+    AppEvent, Event, Level, OpenSession, Project, ProjectId, SessionId, SessionMeta, SessionStatus,
+    StopReason,
+};
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use tokio::sync::mpsc;
+
+/// Builds the model for a session instead of the normal resolution (tests, self-test).
+pub type TargetFactory = Arc<dyn Fn(&ModelRequest) -> anyhow::Result<Target> + Send + Sync>;
+
+pub struct HostConfig {
+    pub paths: Paths,
+    /// `auto` permission mode may be chosen (there is no OS sandbox yet).
+    pub auto_allowed: bool,
+    pub targets: Option<TargetFactory>,
+}
+
+impl HostConfig {
+    pub fn new(paths: Paths) -> Self {
+        Self {
+            paths,
+            auto_allowed: false,
+            targets: None,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum HostError {
+    #[error("unknown project")]
+    UnknownProject,
+    #[error("{0}")]
+    Open(String),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+
+/// An open session.
+#[derive(Clone)]
+pub struct SessionHandle {
+    pub id: SessionId,
+    pub project: ProjectId,
+    /// `provider/model`.
+    pub model: String,
+    pub engine: EngineHandle,
+}
+
+struct Slot {
+    project: ProjectId,
+    engine: EngineHandle,
+    status: SessionStatus,
+}
+
+struct Inner {
+    paths: Paths,
+    auto_allowed: bool,
+    targets: Option<TargetFactory>,
+    config: Mutex<Config>,
+    projects: Mutex<Projects>,
+    index: Mutex<SessionIndex>,
+    slots: Mutex<HashMap<SessionId, Slot>>,
+    /// Local servers started by sessions of this process; stopped at shutdown.
+    owned_servers: Mutex<BTreeSet<String>>,
+    tx: mpsc::UnboundedSender<AppEvent>,
+}
+
+#[derive(Clone)]
+pub struct Host {
+    inner: Arc<Inner>,
+}
+
+/// How an engine event changes a session's status.
+pub fn next_status(event: &Event, current: SessionStatus) -> Option<SessionStatus> {
+    use SessionStatus::*;
+    match event {
+        Event::TurnStarted { .. } => Some(Running),
+        Event::ApprovalRequested(_) => Some(NeedsApproval),
+        Event::AskRequested(_) => Some(Asked),
+        Event::ToolStarted { .. }
+        | Event::TextDelta { .. }
+        | Event::ThinkingDelta { .. }
+        | Event::ReadProgress(_)
+        | Event::ToolFinished { .. }
+            if current.needs_user() =>
+        {
+            Some(Running)
+        }
+        Event::TurnFinished { reason, .. } => Some(match reason {
+            StopReason::Interrupted => Idle,
+            StopReason::Other { .. } | StopReason::ContextOverflow => Failed,
+            _ => Finished,
+        }),
+        _ => None,
+    }
+}
+
+impl Host {
+    pub fn start(cfg: HostConfig) -> (Host, mpsc::UnboundedReceiver<AppEvent>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let config = match config::load_user(&cfg.paths) {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = tx.send(AppEvent::Notice {
+                    level: Level::Error,
+                    text: format!("{e}; using the default settings"),
+                });
+                Config::default()
+            }
+        };
+        let mut index = SessionIndex::open(&cfg.paths);
+        let mut projects = Projects::load(&cfg.paths);
+        if projects.discover(&cfg.paths, &mut index) > 0 {
+            let _ = projects.save();
+        }
+        let _ = index.save();
+        let host = Host {
+            inner: Arc::new(Inner {
+                paths: cfg.paths,
+                auto_allowed: cfg.auto_allowed,
+                targets: cfg.targets,
+                config: Mutex::new(config),
+                projects: Mutex::new(projects),
+                index: Mutex::new(index),
+                slots: Mutex::new(HashMap::new()),
+                owned_servers: Mutex::new(BTreeSet::new()),
+                tx,
+            }),
+        };
+        (host, rx)
+    }
+
+    fn emit(&self, e: AppEvent) {
+        let _ = self.inner.tx.send(e);
+    }
+
+    pub fn paths(&self) -> &Paths {
+        &self.inner.paths
+    }
+
+    pub fn config(&self) -> Config {
+        self.inner.config.lock().unwrap().clone()
+    }
+
+    /// Re-read config.toml (after setup or settings changed it).
+    pub fn reload_config(&self) -> Result<(), config::ConfigError> {
+        let c = config::load_user(&self.inner.paths)?;
+        *self.inner.config.lock().unwrap() = c;
+        Ok(())
+    }
+
+    pub fn projects(&self) -> Vec<Project> {
+        self.inner.projects.lock().unwrap().list()
+    }
+
+    pub fn project(&self, id: &ProjectId) -> Option<Project> {
+        self.inner.projects.lock().unwrap().get(id).cloned()
+    }
+
+    pub fn add_project(&self, path: &Path) -> std::io::Result<Project> {
+        let p = {
+            let mut ps = self.inner.projects.lock().unwrap();
+            let p = ps.add(path)?;
+            ps.save()?;
+            p
+        };
+        self.emit(AppEvent::ProjectsChanged);
+        Ok(p)
+    }
+
+    pub fn remove_project(&self, id: &ProjectId) {
+        let removed = {
+            let mut ps = self.inner.projects.lock().unwrap();
+            let r = ps.remove(id);
+            let _ = ps.save();
+            r
+        };
+        if removed {
+            self.emit(AppEvent::ProjectsChanged);
+        }
+    }
+
+    fn sessions_dir_of(&self, project: &Project) -> PathBuf {
+        self.inner
+            .paths
+            .sessions_dir()
+            .join(engine::project_key(&project.path))
+    }
+
+    /// Saved sessions of a project, newest first.
+    pub fn sessions(&self, project: &ProjectId) -> Vec<SessionMeta> {
+        let Some(p) = self.project(project) else {
+            return Vec::new();
+        };
+        let dir = self.sessions_dir_of(&p);
+        let mut idx = self.inner.index.lock().unwrap();
+        let list = idx.project(&dir);
+        let _ = idx.save();
+        list
+    }
+
+    pub fn status(&self, id: &SessionId) -> SessionStatus {
+        self.inner
+            .slots
+            .lock()
+            .unwrap()
+            .get(id)
+            .map(|s| s.status)
+            .unwrap_or_default()
+    }
+
+    pub fn engine(&self, id: &SessionId) -> Option<EngineHandle> {
+        self.inner
+            .slots
+            .lock()
+            .unwrap()
+            .get(id)
+            .map(|s| s.engine.clone())
+    }
+
+    pub fn open_sessions(&self) -> Vec<SessionId> {
+        self.inner.slots.lock().unwrap().keys().cloned().collect()
+    }
+
+    async fn target(&self, req: &ModelRequest, cfg: &Config) -> anyhow::Result<Target> {
+        match &self.inner.targets {
+            Some(f) => f(req),
+            None => wiring::resolve(req, cfg, &self.inner.paths, &|_| {}).await,
+        }
+    }
+
+    /// Start a new session or resume a saved one. Resuming an open session returns it.
+    pub async fn open(&self, req: OpenSession) -> Result<SessionHandle, HostError> {
+        let project = self
+            .project(req.project())
+            .ok_or(HostError::UnknownProject)?;
+        let cfg = self.config();
+        let (model, resume) = match &req {
+            OpenSession::New { model, .. } => (model.clone(), None),
+            OpenSession::Resume { id, .. } => {
+                if let Some(slot) = self.inner.slots.lock().unwrap().get(id) {
+                    return Ok(SessionHandle {
+                        id: id.clone(),
+                        project: slot.project.clone(),
+                        model: String::new(),
+                        engine: slot.engine.clone(),
+                    });
+                }
+                let log = self
+                    .sessions_dir_of(&project)
+                    .join(format!("{}.jsonl", id.0));
+                if let Some(h) = crate::session::lock::holder(&log) {
+                    return Err(HostError::Open(format!(
+                        "this session is open in another LOW process ({}, pid {}); close it there first",
+                        h.owner, h.pid
+                    )));
+                }
+                let loaded = crate::session::load(&log)?;
+                let model = loaded.model.contains('/').then(|| loaded.model.clone());
+                (model, Some(loaded))
+            }
+        };
+        let req_model = ModelRequest {
+            model,
+            ..Default::default()
+        };
+        let target = self
+            .target(&req_model, &cfg)
+            .await
+            .map_err(|e| HostError::Open(format!("{e:#}")))?;
+        if let Some(id) = &target.owned_server {
+            self.inner.owned_servers.lock().unwrap().insert(id.clone());
+        }
+        let label = target.label.clone();
+        let mut opts = SessionOptions::new(project.path.clone());
+        opts.auto_allowed = self.inner.auto_allowed;
+        let ec = wiring::engine_config(&opts, &cfg, &self.inner.paths, &target, resume)
+            .map_err(|e| HostError::Open(format!("{e:#}")))?;
+        let engine = engine::spawn(ec);
+        let (snapshot, rx) = engine
+            .attach()
+            .await
+            .ok_or_else(|| HostError::Open("the session stopped while starting".into()))?;
+        let id = snapshot.session.id.clone();
+        let status = if snapshot.busy {
+            SessionStatus::Running
+        } else {
+            SessionStatus::Idle
+        };
+        self.inner.slots.lock().unwrap().insert(
+            id.clone(),
+            Slot {
+                project: project.id.clone(),
+                engine: engine.clone(),
+                status,
+            },
+        );
+        self.watch(id.clone(), project.id.clone(), rx);
+        {
+            let mut ps = self.inner.projects.lock().unwrap();
+            ps.touch(&project.id);
+            let _ = ps.save();
+        }
+        self.emit(AppEvent::SessionOpened {
+            id: id.clone(),
+            project: project.id.clone(),
+            model: label.clone(),
+        });
+        Ok(SessionHandle {
+            id,
+            project: project.id,
+            model: label,
+            engine,
+        })
+    }
+
+    fn watch(&self, id: SessionId, project: ProjectId, mut rx: mpsc::UnboundedReceiver<Event>) {
+        let host = self.clone();
+        tokio::spawn(async move {
+            while let Some(ev) = rx.recv().await {
+                let finished = matches!(ev, Event::TurnFinished { .. });
+                let changed = {
+                    let mut slots = host.inner.slots.lock().unwrap();
+                    match slots.get_mut(&id) {
+                        Some(slot) => match next_status(&ev, slot.status) {
+                            Some(s) if s != slot.status => {
+                                slot.status = s;
+                                Some(s)
+                            }
+                            _ => None,
+                        },
+                        None => break,
+                    }
+                };
+                if let Some(status) = changed {
+                    host.emit(AppEvent::Status {
+                        id: id.clone(),
+                        status,
+                    });
+                }
+                if finished {
+                    // Title and turn count changed on disk.
+                    host.emit(AppEvent::SessionsChanged {
+                        project: project.clone(),
+                    });
+                }
+            }
+        });
+    }
+
+    pub fn close(&self, id: &SessionId) {
+        let slot = self.inner.slots.lock().unwrap().remove(id);
+        if let Some(slot) = slot {
+            slot.engine.send(low_types::Op::Shutdown);
+            self.emit(AppEvent::SessionClosed { id: id.clone() });
+            self.emit(AppEvent::SessionsChanged {
+                project: slot.project,
+            });
+        }
+    }
+
+    /// Close every session and stop the local servers this process started.
+    pub async fn shutdown(&self) {
+        for id in self.open_sessions() {
+            self.close(&id);
+        }
+        let keep_alive = self.config().local.keep_alive;
+        let servers: Vec<String> = self
+            .inner
+            .owned_servers
+            .lock()
+            .unwrap()
+            .iter()
+            .cloned()
+            .collect();
+        if keep_alive == config::KeepAlive::Session {
+            let mgr = crate::local::manager(&self.inner.paths);
+            for s in servers {
+                let _ = mgr.stop(&s).await;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use low_providers::mock::{MockProvider, MockReply};
+    use low_types::{Op, ProviderKind};
+    use std::time::Duration;
+
+    fn mock_target(reply: &str) -> Target {
+        Target {
+            provider: Arc::new(MockProvider::new([MockReply::text(reply)])),
+            model: "demo".into(),
+            kind: ProviderKind::Mock,
+            label: "mock/demo".into(),
+            thinking: None,
+            sampling: Default::default(),
+            window: 32_768,
+            read_tps: None,
+            server: None,
+            owned_server: None,
+            pricing: None,
+        }
+    }
+
+    fn host(tag: &str) -> (PathBuf, Host, mpsc::UnboundedReceiver<AppEvent>) {
+        let home = std::env::temp_dir().join(format!("low-host-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let h = home.clone();
+        let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+        let mut cfg = HostConfig::new(paths);
+        cfg.targets = Some(Arc::new(|_req: &ModelRequest| Ok(mock_target("done"))));
+        let (host, rx) = Host::start(cfg);
+        (home, host, rx)
+    }
+
+    async fn wait_for(
+        rx: &mut mpsc::UnboundedReceiver<AppEvent>,
+        mut f: impl FnMut(&AppEvent) -> bool,
+    ) -> AppEvent {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let e = rx.recv().await.expect("host stopped");
+                if f(&e) {
+                    return e;
+                }
+            }
+        })
+        .await
+        .expect("timed out")
+    }
+
+    #[test]
+    fn status_follows_the_turn() {
+        use SessionStatus::*;
+        let started = Event::TurnStarted { turn: 1 };
+        assert_eq!(next_status(&started, Idle), Some(Running));
+        let fin = Event::TurnFinished {
+            reason: StopReason::EndTurn,
+            stats: Default::default(),
+        };
+        assert_eq!(next_status(&fin, Running), Some(Finished));
+        let stopped = Event::TurnFinished {
+            reason: StopReason::Interrupted,
+            stats: Default::default(),
+        };
+        assert_eq!(next_status(&stopped, Running), Some(Idle));
+        let delta = Event::TextDelta {
+            index: 0,
+            text: "x".into(),
+        };
+        assert_eq!(next_status(&delta, NeedsApproval), Some(Running));
+        assert_eq!(next_status(&delta, Running), None);
+    }
+
+    #[tokio::test]
+    async fn runs_sessions_in_two_projects_at_once_and_resumes_them() {
+        let (home, host, mut rx) = host("two");
+        let a = home.join("alpha");
+        let b = home.join("beta");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        let pa = host.add_project(&a).unwrap();
+        let pb = host.add_project(&b).unwrap();
+
+        let sa = host
+            .open(OpenSession::New {
+                project: pa.id.clone(),
+                model: None,
+            })
+            .await
+            .unwrap();
+        let sb = host
+            .open(OpenSession::New {
+                project: pb.id.clone(),
+                model: None,
+            })
+            .await
+            .unwrap();
+        assert_ne!(sa.id, sb.id);
+        assert_eq!(host.open_sessions().len(), 2);
+
+        sa.engine.send(Op::UserMessage {
+            text: "first in alpha".into(),
+        });
+        sb.engine.send(Op::UserMessage {
+            text: "first in beta".into(),
+        });
+        let mut finished = BTreeSet::new();
+        while finished.len() < 2 {
+            if let AppEvent::Status {
+                id,
+                status: SessionStatus::Finished,
+            } = wait_for(&mut rx, |e| matches!(e, AppEvent::Status { .. })).await
+            {
+                finished.insert(id);
+            }
+        }
+        assert!(finished.contains(&sa.id) && finished.contains(&sb.id));
+        assert_eq!(host.status(&sa.id), SessionStatus::Finished);
+
+        // Closed sessions are listed from disk and can be resumed with their history.
+        host.close(&sa.id);
+        wait_for(&mut rx, |e| matches!(e, AppEvent::SessionClosed { .. })).await;
+        let listed = host.sessions(&pa.id);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].title, "first in alpha");
+        // Give the engine a moment to release its lock.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let again = host
+            .open(OpenSession::Resume {
+                project: pa.id.clone(),
+                id: sa.id.clone(),
+            })
+            .await
+            .unwrap();
+        let (snap, _rx) = again.engine.attach().await.unwrap();
+        assert_eq!(snap.session.id, sa.id);
+        assert!(!snap.items.is_empty(), "history restored");
+        host.shutdown().await;
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn refuses_a_session_open_in_another_process() {
+        let (home, host, mut rx) = host("locked");
+        let p = home.join("proj");
+        std::fs::create_dir_all(&p).unwrap();
+        let proj = host.add_project(&p).unwrap();
+        let s = host
+            .open(OpenSession::New {
+                project: proj.id.clone(),
+                model: None,
+            })
+            .await
+            .unwrap();
+        s.engine.send(Op::UserMessage { text: "hi".into() });
+        wait_for(&mut rx, |e| {
+            matches!(
+                e,
+                AppEvent::Status {
+                    status: SessionStatus::Finished,
+                    ..
+                }
+            )
+        })
+        .await;
+        host.close(&s.id);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let log = host
+            .sessions_dir_of(&host.project(&proj.id).unwrap())
+            .join(format!("{}.jsonl", s.id.0));
+        std::fs::write(
+            crate::session::lock::lock_path(&log),
+            r#"{"pid":1,"owner":"terminal"}"#,
+        )
+        .unwrap();
+        let err = host
+            .open(OpenSession::Resume {
+                project: proj.id.clone(),
+                id: s.id.clone(),
+            })
+            .await
+            .err()
+            .expect("refused");
+        assert!(err.to_string().contains("another LOW process"), "{err}");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+}

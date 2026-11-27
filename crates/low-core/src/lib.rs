@@ -5,6 +5,7 @@ pub mod catalog;
 pub mod config;
 pub mod context;
 pub mod engine;
+pub mod host;
 pub mod local;
 pub mod memory;
 pub mod permissions;
