@@ -9,7 +9,7 @@ low-local        low-types, low-providers
 low-core         low-types, low-providers, low-local
 low-view         low-types
 low-tui          low-types, low-view, low-core
-low-app          low-types, low-view, low-core, low-providers
+low-app          low-types, low-view, low-core, low-providers, low-local, low-tui
 low (binary)     all of the above; low-app only with the `gui` feature
 ```
 
@@ -19,8 +19,8 @@ low (binary)     all of the above; low-app only with the `gui` feature
 | `low-providers` | The `Provider` trait and its adapters: OpenAI-compatible chat (with llama-server, Ollama, OpenAI and OpenRouter dialects), the Anthropic Messages API, and a mock for tests. SSE parsing, token estimates, HTTP client setup. |
 | `low-local` | Everything about running models on this machine: hardware probe, llama-server discovery and capability probe, GGUF reader, model shape (attention layout, KV per token), the memory-fit planner, the llama-server manager, and Hugging Face downloads. |
 | `low-core` | The agent: config (paths, schema, in-place edits), secrets (environment, OS keychain, credentials file), the model catalog, tools, permissions, the context engine, memory files, system prompts, sessions, and the engine that ties them together. Also the host the app runs many sessions in, with its background jobs (downloads, key checks, model lists). |
-| `low-view` | Frontend-neutral UI state: an `AppState` built from a `Snapshot` plus `Event`s, markdown parsing, themes, slash commands and UI preferences. |
-| `low-tui` / `low-app` | The terminal (ratatui) frontend, and the desktop app (egui) with its own `low-app` program. Both render the same `AppState`. The app's drawing code is plain egui and is tested without a window; the window itself is behind the `native` feature. |
+| `low-view` | Frontend-neutral UI state: an `AppState` built from a `Snapshot` plus `Event`s, markdown parsing, themes, slash commands and UI preferences. `app` holds the desktop app's model (projects, sessions, statuses, onboarding) and its reducer: actions in, effects out, no I/O. |
+| `low-tui` / `low-app` | The terminal (ratatui) frontend, and the desktop app (egui) with its own `low-app` program. Both render the same `AppState`. The app is a shell around the host: a sidebar of projects and sessions, one session view per open session, onboarding on first run. Its drawing code is plain egui and is tested without a window; the window itself is behind the `native` feature. |
 | `low` | The terminal program: CLI parsing, the subcommands, and the TUI. What the app also needs lives in `low-core` and is shared: turning a model request into a provider (`wiring.rs`), the checks and lists behind `low setup` (`setup.rs`), and planning and downloading models (`models.rs`). |
 
 ## The engine
