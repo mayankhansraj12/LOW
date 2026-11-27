@@ -170,7 +170,12 @@ pub async fn resolve(cli: &Cli, cfg: &Config) -> anyhow::Result<Target> {
             t.thinking = lt.thinking;
             t.sampling = lt.sampling;
             t.read_tps = lt.read_tps;
-            if lt.owned && cfg.local.keep_alive == low_core::config::KeepAlive::Session {
+            // A re-executed GUI process inherits ownership of the server it adopted.
+            let inherited = std::env::var("LOW_OWNED_SERVER").ok().as_deref()
+                == Some(lt.record.model_id.as_str());
+            if (lt.owned || inherited)
+                && cfg.local.keep_alive == low_core::config::KeepAlive::Session
+            {
                 t.owned_server = Some(lt.record.model_id.clone());
             }
             if let Some(n) = lt.record.n_ctx {

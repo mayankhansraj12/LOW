@@ -4,10 +4,10 @@ mod agent_print;
 mod auth_cmd;
 mod cli;
 mod doctor;
+mod interactive;
 mod local_cmd;
 mod print;
 mod sessions_cmd;
-mod tui_cmd;
 mod wiring;
 
 use clap::Parser;
@@ -31,6 +31,17 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    let interactive_cmd =
+        cli.print.is_none() && matches!(cli.command, None | Some(Cmd::Tui) | Some(Cmd::Gui));
+    if interactive_cmd {
+        return match interactive::run(&rt, cli, paths) {
+            Ok(code) => code,
+            Err(e) => {
+                eprintln!("low: {e:#}");
+                ExitCode::from(1)
+            }
+        };
+    }
     match rt.block_on(run(cli, paths)) {
         Ok(code) => code,
         Err(e) => {
@@ -68,14 +79,10 @@ async fn run(mut cli: Cli, paths: Paths) -> anyhow::Result<ExitCode> {
     }
     match cli.command {
         Some(Cmd::Doctor) => doctor::run(&paths, &cfg).await,
-        Some(Cmd::Tui) | None => tui_cmd::run(&cli, &cfg, &paths, resume).await,
+        Some(Cmd::Tui) | Some(Cmd::Gui) | None => unreachable!("handled in main"),
         Some(Cmd::Auth { cmd }) => auth_cmd::run(cmd, &paths, &cfg),
         Some(Cmd::Sessions) => sessions_cmd::list(&paths),
         Some(Cmd::Export { id, format }) => sessions_cmd::export(&paths, &id, format),
-        Some(Cmd::Gui) => {
-            eprintln!("The graphical interface is being built.");
-            Ok(ExitCode::from(2))
-        }
         Some(Cmd::Local { cmd }) => local_cmd::run(cmd, &paths, &cfg).await,
     }
 }

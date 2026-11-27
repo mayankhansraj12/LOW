@@ -32,6 +32,7 @@ pub struct App {
     pub prefs: UiPrefs,
     pub prefs_file: PathBuf,
     pub auto_allowed: bool,
+    pub gui_available: bool,
 }
 
 impl App {
@@ -62,16 +63,12 @@ impl App {
             prefs: opts.prefs.clone(),
             prefs_file: opts.prefs_file.clone(),
             auto_allowed: opts.auto_allowed,
+            gui_available: opts.gui_available,
         }
     }
 
     fn save_prefs(&self) {
-        if let Some(dir) = self.prefs_file.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if let Ok(text) = toml::to_string(&self.prefs) {
-            let _ = std::fs::write(&self.prefs_file, text);
-        }
+        self.prefs.save(&self.prefs_file);
     }
 
     pub fn on_paste(&mut self, text: &str) {
@@ -264,7 +261,16 @@ impl App {
                 self.prefs.show_thinking = self.state.show_thinking;
                 self.save_prefs();
             }
-            Some(UiCommand::SwitchUi) => self.exit = Some(TuiExit::SwitchToGui),
+            Some(UiCommand::SwitchUi) => {
+                if self.gui_available {
+                    self.exit = Some(TuiExit::SwitchToGui);
+                } else {
+                    self.state.note(
+                        Level::Info,
+                        "this build has no graphical interface (build with --features gui)",
+                    );
+                }
+            }
             Some(UiCommand::Rewind(n)) => {
                 if self.state.busy {
                     self.state.note(

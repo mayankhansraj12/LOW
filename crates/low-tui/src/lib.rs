@@ -12,27 +12,10 @@ use crossterm::event::{Event as TermEvent, EventStream, KeyEventKind};
 use futures_util::StreamExt;
 use low_core::engine::EngineHandle;
 use low_view::Theme;
-use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-/// UI preferences LOW keeps in `<state>/ui.toml` (separate from the user's config).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct UiPrefs {
-    #[serde(default)]
-    pub theme: Option<String>,
-    #[serde(default)]
-    pub show_thinking: bool,
-}
-
-impl UiPrefs {
-    pub fn load(path: &std::path::Path) -> Self {
-        std::fs::read_to_string(path)
-            .ok()
-            .and_then(|t| toml::from_str(&t).ok())
-            .unwrap_or_default()
-    }
-}
+pub use low_view::UiPrefs;
 
 pub struct TuiOptions {
     pub theme: Theme,
@@ -40,6 +23,8 @@ pub struct TuiOptions {
     pub prefs: UiPrefs,
     pub prefs_file: PathBuf,
     pub auto_allowed: bool,
+    /// The binary was built with the GUI (so `/gui` can switch).
+    pub gui_available: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,6 +158,7 @@ mod tests {
             prefs: UiPrefs::default(),
             prefs_file: std::env::temp_dir().join("low-ui-test.toml"),
             auto_allowed: false,
+            gui_available: false,
         };
         let mut app = app::App::new(&snapshot(), style::Palette::new(opts.theme.clone()), &opts);
         let item = |origin, m| TranscriptItem {
