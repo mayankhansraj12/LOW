@@ -22,6 +22,8 @@ fn main() -> ExitCode {
     if matches!(cli.command, Some(Cmd::Host { .. })) {
         // stdout belongs to the protocol; the app reads the log from stderr.
         host_cmd::init_logging();
+        // Before the runtime's threads start.
+        host_cmd::adopt_login_path();
     } else {
         init_logging(&paths);
     }
