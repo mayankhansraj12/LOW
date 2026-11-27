@@ -1,0 +1,758 @@
+# LOW design tokens.
+#
+# The single source of the visual constants of both desktop apps. The format and the rules
+# for reading it are in docs/design/ui-spec.md, section 3. Lengths are in points (logical
+# pixels), durations in milliseconds, colours are #rrggbb.
+#
+#   crates/low-view/src/tokens.rs       embeds this file with include_str!
+#   apps/macos/Sources/LowUI/Design/Tokens.generated.swift   is generated from it
+#   docs/design/mockups/tokens.css      is generated from it
+
+version = 1
+
+# -----------------------------------------------------------------------------------------
+# Colour
+#
+# [themes.<name>.colors] holds the 20 base roles: the keys of low_view::Theme and of custom
+# theme files (docs/themes.md). [themes.<name>.derived] holds the opaque extended roles the
+# app adds. They are not a second source: they must equal what [derive.<profile>] produces
+# from the base roles, and the token tests check that.
+
+[themes.low-dark]
+dark = true
+high_contrast = false
+profile = "dark"
+
+[themes.low-dark.colors]
+background = "#15171b"
+surface = "#1d2026"
+border = "#30353f"
+text = "#d8dbe2"
+text_muted = "#99a0ac"
+accent = "#5fbfa6"
+user = "#8fb8ff"
+assistant = "#d8dbe2"
+thinking = "#8d94a3"
+tool = "#c9a86a"
+success = "#6fcf8f"
+warning = "#e6b450"
+error = "#f17d84"
+selection = "#2b3a4a"
+code = "#b8c4d6"
+diff_add = "#6fcf8f"
+diff_del = "#f17d84"
+meter_ok = "#5fbfa6"
+meter_warn = "#e6b450"
+meter_crit = "#f17d84"
+
+[themes.low-dark.derived]
+sidebar = "#101215"
+overlay = "#282b31"
+user_bubble = "#2b3240"
+border_subtle = "#23262d"
+border_strong = "#666a73"
+text_strong = "#eff1f3"
+text_disabled = "#5e626b"
+accent_hover = "#75c8b2"
+accent_pressed = "#52a48f"
+on_accent = "#0d1b17"
+on_error = "#221212"
+
+[themes.low-light]
+dark = false
+high_contrast = false
+profile = "light"
+
+[themes.low-light.colors]
+background = "#fafaf7"
+surface = "#f0f0ea"
+border = "#d4d4cc"
+text = "#24262b"
+text_muted = "#5e6471"
+accent = "#136f5d"
+user = "#2563c9"
+assistant = "#24262b"
+thinking = "#666c76"
+tool = "#8a5a00"
+success = "#1a7b42"
+warning = "#975f00"
+error = "#c2353f"
+selection = "#d9e8ff"
+code = "#3d4452"
+diff_add = "#1a7b42"
+diff_del = "#c2353f"
+meter_ok = "#136f5d"
+meter_warn = "#975f00"
+meter_crit = "#c2353f"
+
+[themes.low-light.derived]
+sidebar = "#f1f1ee"
+overlay = "#fefefd"
+user_bubble = "#dce2e7"
+border_subtle = "#e7e7e2"
+border_strong = "#888987"
+text_strong = "#0e0f11"
+text_disabled = "#a4a8ad"
+accent_hover = "#105f50"
+accent_pressed = "#0e5245"
+on_accent = "#ffffff"
+on_error = "#ffffff"
+
+[themes.high-contrast]
+dark = true
+high_contrast = true
+profile = "high_contrast"
+
+[themes.high-contrast.colors]
+background = "#000000"
+surface = "#101010"
+border = "#ffffff"
+text = "#ffffff"
+text_muted = "#c8c8c8"
+accent = "#00e5ff"
+user = "#ffff00"
+assistant = "#ffffff"
+thinking = "#bdbdbd"
+tool = "#ffb000"
+success = "#00ff6a"
+warning = "#ffd000"
+error = "#ff6b6b"
+selection = "#303060"
+code = "#e0e0ff"
+diff_add = "#00ff6a"
+diff_del = "#ff6b6b"
+meter_ok = "#00e5ff"
+meter_warn = "#ffd000"
+meter_crit = "#ff6b6b"
+
+[themes.high-contrast.derived]
+sidebar = "#000000"
+overlay = "#1e1e1e"
+user_bubble = "#2d2d0e"
+border_subtle = "#ffffff"
+border_strong = "#ffffff"
+text_strong = "#ffffff"
+text_disabled = "#8c8c8c"
+accent_hover = "#24e9ff"
+accent_pressed = "#00c5db"
+on_accent = "#002024"
+on_error = "#240f0f"
+
+[themes.mono]
+dark = true
+high_contrast = false
+profile = "dark"
+
+[themes.mono.colors]
+background = "#000000"
+surface = "#111111"
+border = "#808080"
+text = "#ffffff"
+text_muted = "#a0a0a0"
+accent = "#ffffff"
+user = "#ffffff"
+assistant = "#ffffff"
+thinking = "#a0a0a0"
+tool = "#ffffff"
+success = "#ffffff"
+warning = "#ffffff"
+error = "#ffffff"
+selection = "#404040"
+code = "#ffffff"
+diff_add = "#ffffff"
+diff_del = "#a0a0a0"
+meter_ok = "#ffffff"
+meter_warn = "#ffffff"
+meter_crit = "#ffffff"
+
+[themes.mono.derived]
+sidebar = "#000000"
+overlay = "#1f1f1f"
+user_bubble = "#2e2e2e"
+border_subtle = "#404040"
+border_strong = "#a9a9a9"
+text_strong = "#ffffff"
+text_disabled = "#585858"
+accent_hover = "#ffffff"
+accent_pressed = "#dbdbdb"
+on_accent = "#242424"
+on_error = "#242424"
+
+# How the extended roles are derived from the base roles, per profile. A theme uses
+# `high_contrast` when its high_contrast flag is set, else `dark` or `light` by its dark flag.
+#
+# [derive.<profile>.mix]    role = [a, b, t]   ->  a + (b - a) * t per sRGB channel, rounded
+#                                                 half up; a and b are base roles or #rrggbb
+# [derive.<profile>.layer]  role = [a, alpha]  ->  colour a drawn at that opacity
+# [derive.on]               role = source      ->  text on a fill of the source colour:
+#                                                 mix(source, #000000, 0.86) if that contrasts
+#                                                 with the source at least as well as #ffffff,
+#                                                 else #ffffff
+
+[derive.dark.mix]
+sidebar = ["background", "#000000", 0.22]
+overlay = ["surface", "text", 0.06]
+user_bubble = ["surface", "user", 0.12]
+border_subtle = ["border", "background", 0.5]
+border_strong = ["border", "text", 0.32]
+text_strong = ["text", "#ffffff", 0.6]
+text_disabled = ["text_muted", "background", 0.45]
+accent_hover = ["accent", "#ffffff", 0.14]
+accent_pressed = ["accent", "#000000", 0.14]
+
+[derive.dark.layer]
+hover = ["text", 0.06]
+pressed = ["text", 0.1]
+selected = ["text", 0.09]
+accent_soft = ["accent", 0.16]
+success_soft = ["success", 0.16]
+warning_soft = ["warning", 0.16]
+error_soft = ["error", 0.16]
+diff_add_bg = ["diff_add", 0.16]
+diff_del_bg = ["diff_del", 0.16]
+scrim = ["#000000", 0.5]
+shadow = ["#000000", 0.45]
+
+[derive.light.mix]
+sidebar = ["background", "#000000", 0.035]
+overlay = ["background", "#ffffff", 0.7]
+user_bubble = ["surface", "user", 0.1]
+border_subtle = ["border", "background", 0.5]
+border_strong = ["border", "text", 0.43]
+text_strong = ["text", "#000000", 0.6]
+text_disabled = ["text_muted", "background", 0.45]
+accent_hover = ["accent", "#000000", 0.14]
+accent_pressed = ["accent", "#000000", 0.26]
+
+[derive.light.layer]
+hover = ["text", 0.05]
+pressed = ["text", 0.09]
+selected = ["text", 0.07]
+accent_soft = ["accent", 0.12]
+success_soft = ["success", 0.12]
+warning_soft = ["warning", 0.12]
+error_soft = ["error", 0.12]
+diff_add_bg = ["diff_add", 0.14]
+diff_del_bg = ["diff_del", 0.14]
+scrim = ["#000000", 0.3]
+shadow = ["#000000", 0.18]
+
+[derive.high_contrast.mix]
+sidebar = ["background", "#000000", 0.0]
+overlay = ["surface", "text", 0.06]
+user_bubble = ["surface", "user", 0.12]
+border_subtle = ["border", "background", 0.0]
+border_strong = ["border", "text", 0.0]
+text_strong = ["text", "#ffffff", 0.6]
+text_disabled = ["text_muted", "background", 0.3]
+accent_hover = ["accent", "#ffffff", 0.14]
+accent_pressed = ["accent", "#000000", 0.14]
+
+[derive.high_contrast.layer]
+hover = ["text", 0.12]
+pressed = ["text", 0.2]
+selected = ["text", 0.16]
+accent_soft = ["accent", 0.24]
+success_soft = ["success", 0.24]
+warning_soft = ["warning", 0.24]
+error_soft = ["error", 0.24]
+diff_add_bg = ["diff_add", 0.24]
+diff_del_bg = ["diff_del", 0.24]
+scrim = ["#000000", 0.6]
+shadow = ["#000000", 0.0]
+
+[derive.on]
+on_accent = "accent"
+on_error = "error"
+dark_mix = 0.86
+
+# Syntax classes of highlighted code map to base roles, so custom themes colour code too.
+[syntax]
+plain = "code"
+keyword = "user"
+string = "success"
+number = "warning"
+type = "accent"
+func = "tool"
+comment = "thinking"
+punct = "text_muted"
+
+# Session status: colour role and glyph (ui-spec.md, section 5.9).
+[status]
+idle = { color = "text_disabled", glyph = "none" }
+starting = { color = "accent", glyph = "half_ring" }
+running = { color = "accent", glyph = "ring_dot" }
+needs_approval = { color = "warning", glyph = "diamond_filled" }
+asked = { color = "warning", glyph = "diamond_dot" }
+failed = { color = "error", glyph = "cross" }
+finished = { color = "accent", glyph = "dot" }
+queued = { color = "text_muted", glyph = "clock" }
+disconnected = { color = "text_disabled", glyph = "dash" }
+
+# -----------------------------------------------------------------------------------------
+# Typography
+[font.macos]
+ui = "system"                 # Font.system: SF Pro
+mono = "system-monospaced"    # Font.system(design: .monospaced): SF Mono
+
+[font.egui]
+ui = ["LowUI", "Ubuntu-Light"]   # the bundled subset when present, else egui's default face
+mono = ["Hack"]                  # egui's default monospace face
+
+[font.mockup]
+ui = "-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif"
+mono = "ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace"
+
+[font.weight]
+regular = 400
+medium = 500
+semibold = 600
+
+# size / line height / weight. `mono = true` uses the monospace family.
+[type]
+title = { size = 20, line = 28, weight = 600 }
+heading = { size = 16, line = 24, weight = 600 }
+subheading = { size = 14, line = 20, weight = 600 }
+body = { size = 14, line = 22, weight = 400 }
+body_strong = { size = 14, line = 22, weight = 600 }
+ui = { size = 13, line = 18, weight = 400 }
+ui_medium = { size = 13, line = 18, weight = 500 }
+ui_strong = { size = 13, line = 18, weight = 600 }
+small = { size = 12, line = 16, weight = 400 }
+small_strong = { size = 12, line = 16, weight = 600 }
+micro = { size = 11, line = 14, weight = 500 }
+code = { size = 13, line = 20, weight = 400, mono = true }
+code_small = { size = 12, line = 18, weight = 400, mono = true }
+term = { size = 13, line = 0, weight = 400, mono = true }   # line 0: the font's own row height
+
+[text_scale]
+steps = [0.85, 0.92, 1.0, 1.1, 1.25, 1.5]
+default = 1.0
+
+# -----------------------------------------------------------------------------------------
+# Space, shape, size
+[space]
+sp0 = 0
+sp2 = 2
+sp4 = 4
+sp6 = 6
+sp8 = 8
+sp12 = 12
+sp16 = 16
+sp20 = 20
+sp24 = 24
+sp32 = 32
+sp40 = 40
+sp48 = 48
+sp64 = 64
+
+[radius]
+xs = 4
+sm = 6
+md = 8
+lg = 10
+xl = 12
+pill = 999
+
+[stroke]
+hairline = 1.0
+focus = 2.0
+focus_offset = 1.0
+icon = 1.5
+caret = 2.0
+
+[size.comfortable]
+control = 28
+control_lg = 32
+input = 32
+row = 28
+session_row = 48
+project_row = 28
+header = 44
+tab_bar = 36
+status_line = 28
+tool_row = 28
+palette_row = 36
+body_line = 22
+block_gap = 12
+turn_gap = 24
+composer_pad = 12
+card_pad = 12
+
+[size.compact]
+control = 24
+control_lg = 28
+input = 28
+row = 24
+session_row = 28
+project_row = 24
+header = 36
+tab_bar = 30
+status_line = 24
+tool_row = 24
+palette_row = 30
+body_line = 20
+block_gap = 8
+turn_gap = 16
+composer_pad = 8
+card_pad = 8
+
+[size.fixed]
+icon = 16
+icon_sm = 14
+icon_lg = 20
+hit_min = 24
+chip = 20
+badge = 16
+status_glyph = 12
+scrollbar = 8
+resize_grip = 6
+progress = 4
+meter_bar_w = 56
+meter_bar_h = 6
+
+[layout]
+window_default = [1280, 800]
+window_min_egui = [480, 360]
+window_min_macos = [640, 400]
+header_macos = 52
+sidebar_default = 264
+sidebar_min = 216
+sidebar_max = 420
+inspector_default = 360
+inspector_min = 300
+inspector_max = 640
+chat_min = 400
+column = 760
+column_wide = 960
+column_pad = 24
+column_pad_min = 16
+bubble_max_frac = 0.85
+composer_max_lines = 10
+composer_max_frac = 0.4
+breakpoint_wide = 1180
+breakpoint_narrow = 760
+breakpoint_compact = 640
+settings_nav = 220
+settings_column = 680
+page_column = 880
+onboarding_column = 640
+palette_w = 600
+palette_top = 96
+palette_max_h = 440
+dialog_w = 440
+popover_w = 320
+toast_w = 360
+toast_max = 3
+menu_min_w = 180
+menu_max_w = 320
+tooltip_max_w = 280
+completion_max_w = 480
+completion_rows = 8
+
+# -----------------------------------------------------------------------------------------
+# Elevation and motion
+[elevation.overlay]     # menus, popovers, the completion popup, tooltips, toasts
+offset = [0, 4]
+blur = 12
+spread = 0
+
+[elevation.modal]       # the command palette and dialogs, over the scrim
+offset = [0, 8]
+blur = 24
+spread = 0
+
+[motion]
+fast_ms = 90
+base_ms = 140
+slow_ms = 220
+spinner_fps = 8
+spinner_fps_reading = 4
+stream_fps = 30
+status_fps_background = 4
+tooltip_delay_ms = 600
+toast_ms = 5000
+copied_ms = 1200
+completion_debounce_ms = 80
+
+[motion.easing]         # cubic bezier control points; egui: emath::easing::cubic_out / cubic_in
+enter = [0.215, 0.61, 0.355, 1.0]
+exit = [0.55, 0.055, 0.675, 0.19]
+
+[low_memory]            # what low-memory mode changes (ui-spec.md, section 10)
+transcript_window = 100
+stream_fps = 20
+shadows = false
+transitions = false
+highlight = false
+kept_sessions = 1
+
+# -----------------------------------------------------------------------------------------
+# Icons: a 16 x 16 grid. `stroke` paths are drawn 1.5 wide with no fill, `fill` paths are
+# filled; both use the current text colour. Path data uses only M, L, C and Z with absolute
+# coordinates. `sf` is the SF Symbol the macOS app shows instead ("" = draw the path).
+
+[icons.sidebar]
+sf = "sidebar.left"
+stroke = "M4 3 L12 3 C13.1 3 14 3.9 14 5 L14 11 C14 12.1 13.1 13 12 13 L4 13 C2.9 13 2 12.1 2 11 L2 5 C2 3.9 2.9 3 4 3 Z M6 3 L6 13"
+
+[icons.inspector]
+sf = "sidebar.right"
+stroke = "M4 3 L12 3 C13.1 3 14 3.9 14 5 L14 11 C14 12.1 13.1 13 12 13 L4 13 C2.9 13 2 12.1 2 11 L2 5 C2 3.9 2.9 3 4 3 Z M10 3 L10 13"
+
+[icons.plus]
+sf = "plus"
+stroke = "M8 3 L8 13 M3 8 L13 8"
+
+[icons.search]
+sf = "magnifyingglass"
+stroke = "M11.25 7 C11.25 9.35 9.35 11.25 7 11.25 C4.65 11.25 2.75 9.35 2.75 7 C2.75 4.65 4.65 2.75 7 2.75 C9.35 2.75 11.25 4.65 11.25 7 Z M10.1 10.1 L13.5 13.5"
+
+[icons.settings]
+sf = "gearshape"
+stroke = "M2.5 5 L4.25 5 M7.75 5 C7.75 5.97 6.97 6.75 6 6.75 C5.03 6.75 4.25 5.97 4.25 5 C4.25 4.03 5.03 3.25 6 3.25 C6.97 3.25 7.75 4.03 7.75 5 Z M7.75 5 L13.5 5 M2.5 11 L8.25 11 M11.75 11 C11.75 11.97 10.97 12.75 10 12.75 C9.03 12.75 8.25 11.97 8.25 11 C8.25 10.03 9.03 9.25 10 9.25 C10.97 9.25 11.75 10.03 11.75 11 Z M11.75 11 L13.5 11"
+
+[icons.chevron_right]
+sf = "chevron.right"
+stroke = "M6 3.5 L10.5 8 L6 12.5"
+
+[icons.chevron_down]
+sf = "chevron.down"
+stroke = "M3.5 6 L8 10.5 L12.5 6"
+
+[icons.chevron_left]
+sf = "chevron.left"
+stroke = "M10 3.5 L5.5 8 L10 12.5"
+
+[icons.chevron_up]
+sf = "chevron.up"
+stroke = "M3.5 10 L8 5.5 L12.5 10"
+
+[icons.close]
+sf = "xmark"
+stroke = "M4 4 L12 12 M12 4 L4 12"
+
+[icons.more]
+sf = "ellipsis"
+fill = "M4.65 8 C4.65 8.64 4.14 9.15 3.5 9.15 C2.86 9.15 2.35 8.64 2.35 8 C2.35 7.36 2.86 6.85 3.5 6.85 C4.14 6.85 4.65 7.36 4.65 8 Z M9.15 8 C9.15 8.64 8.64 9.15 8 9.15 C7.36 9.15 6.85 8.64 6.85 8 C6.85 7.36 7.36 6.85 8 6.85 C8.64 6.85 9.15 7.36 9.15 8 Z M13.65 8 C13.65 8.64 13.14 9.15 12.5 9.15 C11.86 9.15 11.35 8.64 11.35 8 C11.35 7.36 11.86 6.85 12.5 6.85 C13.14 6.85 13.65 7.36 13.65 8 Z"
+
+[icons.folder]
+sf = "folder"
+stroke = "M2.5 4 L6.5 4 L8 5.75 L13.5 5.75 L13.5 12.5 L2.5 12.5 Z"
+
+[icons.file]
+sf = "doc"
+stroke = "M4 2.5 L9.5 2.5 L12.5 5.5 L12.5 13.5 L4 13.5 Z M9.5 2.5 L9.5 5.5 L12.5 5.5"
+
+[icons.terminal]
+sf = "terminal"
+stroke = "M4 3 L12 3 C13.1 3 14 3.9 14 5 L14 11 C14 12.1 13.1 13 12 13 L4 13 C2.9 13 2 12.1 2 11 L2 5 C2 3.9 2.9 3 4 3 Z M4.75 6.25 L6.75 8 L4.75 9.75 M8.25 9.75 L11 9.75"
+
+[icons.chat]
+sf = "bubble.left"
+stroke = "M4.5 3 L11.5 3 C12.6 3 13.5 3.9 13.5 5 L13.5 9 C13.5 10.1 12.6 11 11.5 11 L7.75 11 L4.75 13.5 L4.75 11 L4.5 11 C3.4 11 2.5 10.1 2.5 9 L2.5 5 C2.5 3.9 3.4 3 4.5 3 Z"
+
+[icons.chip]
+sf = "cpu"
+stroke = "M5.5 4 L10.5 4 C11.33 4 12 4.67 12 5.5 L12 10.5 C12 11.33 11.33 12 10.5 12 L5.5 12 C4.67 12 4 11.33 4 10.5 L4 5.5 C4 4.67 4.67 4 5.5 4 Z M6.5 2 L6.5 4 M9.5 2 L9.5 4 M6.5 12 L6.5 14 M9.5 12 L9.5 14 M2 6.5 L4 6.5 M2 9.5 L4 9.5 M12 6.5 L14 6.5 M12 9.5 L14 9.5"
+
+[icons.cloud]
+sf = "cloud"
+stroke = "M4.5 12.5 C3.1 12.5 2 11.4 2 10 C2 8.7 3 7.65 4.25 7.5 C4.45 5.5 6.05 4 8 4 C9.7 4 11.1 5.1 11.6 6.6 C13 6.75 14 7.95 14 9.5 C14 11.2 12.7 12.5 11 12.5 Z"
+
+[icons.offline]
+sf = "wifi.slash"
+stroke = "M4.5 12.5 C3.1 12.5 2 11.4 2 10 C2 8.7 3 7.65 4.25 7.5 C4.45 5.5 6.05 4 8 4 C9.7 4 11.1 5.1 11.6 6.6 C13 6.75 14 7.95 14 9.5 C14 11.2 12.7 12.5 11 12.5 Z M3 14 L13 2.5"
+
+[icons.server]
+sf = "server.rack"
+stroke = "M3.5 3 L12.5 3 C13.05 3 13.5 3.45 13.5 4 L13.5 6 C13.5 6.55 13.05 7 12.5 7 L3.5 7 C2.95 7 2.5 6.55 2.5 6 L2.5 4 C2.5 3.45 2.95 3 3.5 3 Z M3.5 9 L12.5 9 C13.05 9 13.5 9.45 13.5 10 L13.5 12 C13.5 12.55 13.05 13 12.5 13 L3.5 13 C2.95 13 2.5 12.55 2.5 12 L2.5 10 C2.5 9.45 2.95 9 3.5 9 Z"
+fill = "M5.75 5 C5.75 5.41 5.41 5.75 5 5.75 C4.59 5.75 4.25 5.41 4.25 5 C4.25 4.59 4.59 4.25 5 4.25 C5.41 4.25 5.75 4.59 5.75 5 Z M5.75 11 C5.75 11.41 5.41 11.75 5 11.75 C4.59 11.75 4.25 11.41 4.25 11 C4.25 10.59 4.59 10.25 5 10.25 C5.41 10.25 5.75 10.59 5.75 11 Z"
+
+[icons.laptop]
+sf = "laptopcomputer"
+stroke = "M4.5 3.5 L11.5 3.5 C12.05 3.5 12.5 3.95 12.5 4.5 L12.5 9 C12.5 9.55 12.05 10 11.5 10 L4.5 10 C3.95 10 3.5 9.55 3.5 9 L3.5 4.5 C3.5 3.95 3.95 3.5 4.5 3.5 Z M1.75 12.25 L14.25 12.25"
+
+[icons.download]
+sf = "arrow.down.to.line"
+stroke = "M8 2.5 L8 10 M4.75 7 L8 10.25 L11.25 7 M3 13.5 L13 13.5"
+
+[icons.play]
+sf = "play.fill"
+stroke = "M5 3.5 L12.5 8 L5 12.5 Z"
+
+[icons.stop]
+sf = "stop.fill"
+fill = "M5.75 4.25 L10.25 4.25 C11.08 4.25 11.75 4.92 11.75 5.75 L11.75 10.25 C11.75 11.08 11.08 11.75 10.25 11.75 L5.75 11.75 C4.92 11.75 4.25 11.08 4.25 10.25 L4.25 5.75 C4.25 4.92 4.92 4.25 5.75 4.25 Z"
+
+[icons.pause]
+sf = "pause.fill"
+stroke = "M6 3.5 L6 12.5 M10 3.5 L10 12.5"
+
+[icons.arrow_up]
+sf = "arrow.up"
+stroke = "M8 13 L8 3.5 M4 7.25 L8 3.25 L12 7.25"
+
+[icons.arrow_down]
+sf = "arrow.down"
+stroke = "M8 3 L8 12.5 M4 8.75 L8 12.75 L12 8.75"
+
+[icons.enter]
+sf = "return"
+stroke = "M12.5 4 L12.5 8.5 C12.5 9.33 11.83 10 11 10 L4 10 M6.5 7.5 L4 10 L6.5 12.5"
+
+[icons.check]
+sf = "checkmark"
+stroke = "M3 8.5 L6.5 12 L13 4.5"
+
+[icons.alert]
+sf = "exclamationmark.triangle"
+stroke = "M8 2.5 L14 13 L2 13 Z M8 6.5 L8 9.5"
+fill = "M8.8 11.25 C8.8 11.69 8.44 12.05 8 12.05 C7.56 12.05 7.2 11.69 7.2 11.25 C7.2 10.81 7.56 10.45 8 10.45 C8.44 10.45 8.8 10.81 8.8 11.25 Z"
+
+[icons.error]
+sf = "xmark.circle"
+stroke = "M13.75 8 C13.75 11.18 11.18 13.75 8 13.75 C4.82 13.75 2.25 11.18 2.25 8 C2.25 4.82 4.82 2.25 8 2.25 C11.18 2.25 13.75 4.82 13.75 8 Z M5.9 5.9 L10.1 10.1 M10.1 5.9 L5.9 10.1"
+
+[icons.info]
+sf = "info.circle"
+stroke = "M13.75 8 C13.75 11.18 11.18 13.75 8 13.75 C4.82 13.75 2.25 11.18 2.25 8 C2.25 4.82 4.82 2.25 8 2.25 C11.18 2.25 13.75 4.82 13.75 8 Z M8 7.5 L8 11"
+fill = "M8.8 5.25 C8.8 5.69 8.44 6.05 8 6.05 C7.56 6.05 7.2 5.69 7.2 5.25 C7.2 4.81 7.56 4.45 8 4.45 C8.44 4.45 8.8 4.81 8.8 5.25 Z"
+
+[icons.question]
+sf = "questionmark.circle"
+stroke = "M13.75 8 C13.75 11.18 11.18 13.75 8 13.75 C4.82 13.75 2.25 11.18 2.25 8 C2.25 4.82 4.82 2.25 8 2.25 C11.18 2.25 13.75 4.82 13.75 8 Z M6.3 6.4 C6.3 5.4 7.05 4.75 8 4.75 C8.95 4.75 9.7 5.4 9.7 6.3 C9.7 7.5 8 7.6 8 9"
+fill = "M8.8 11 C8.8 11.44 8.44 11.8 8 11.8 C7.56 11.8 7.2 11.44 7.2 11 C7.2 10.56 7.56 10.2 8 10.2 C8.44 10.2 8.8 10.56 8.8 11 Z"
+
+[icons.copy]
+sf = "doc.on.doc"
+stroke = "M7 5.5 L12 5.5 C12.83 5.5 13.5 6.17 13.5 7 L13.5 12 C13.5 12.83 12.83 13.5 12 13.5 L7 13.5 C6.17 13.5 5.5 12.83 5.5 12 L5.5 7 C5.5 6.17 6.17 5.5 7 5.5 Z M10.5 5.5 L10.5 4 C10.5 3.17 9.83 2.5 9 2.5 L4 2.5 C3.17 2.5 2.5 3.17 2.5 4 L2.5 9 C2.5 9.83 3.17 10.5 4 10.5 L5.5 10.5"
+
+[icons.undo]
+sf = "arrow.uturn.backward"
+stroke = "M6 3.5 L2.75 6.75 L6 10 M2.75 6.75 L9.5 6.75 C11.7 6.75 13.5 8.2 13.5 10 C13.5 11.8 11.7 13 9.5 13 L8 13"
+
+[icons.refresh]
+sf = "arrow.clockwise"
+stroke = "M13.5 8 C13.5 11.04 11.04 13.5 8 13.5 C4.96 13.5 2.5 11.04 2.5 8 C2.5 4.96 4.96 2.5 8 2.5 C9.7 2.5 11.3 3.2 12.5 4.35 L13.5 5.35 M13.5 2.25 L13.5 5.35 L10.4 5.35"
+
+[icons.diff]
+sf = "plus.forwardslash.minus"
+stroke = "M8 2.5 L8 7.5 M5.5 5 L10.5 5 M5.5 11.5 L10.5 11.5"
+
+[icons.plan]
+sf = "checklist"
+stroke = "M2.5 4.5 L4 6 L6.5 3 M9 4.5 L13.5 4.5 M2.5 10.5 L4 12 L6.5 9 M9 10.5 L13.5 10.5"
+
+[icons.context]
+sf = "square.stack.3d.up"
+stroke = "M3.5 2.75 L12.5 2.75 C13.05 2.75 13.5 3.2 13.5 3.75 L13.5 4.5 C13.5 5.05 13.05 5.5 12.5 5.5 L3.5 5.5 C2.95 5.5 2.5 5.05 2.5 4.5 L2.5 3.75 C2.5 3.2 2.95 2.75 3.5 2.75 Z M3.5 6.6 L9 6.6 C9.55 6.6 10 7.05 10 7.6 L10 8.35 C10 8.9 9.55 9.35 9 9.35 L3.5 9.35 C2.95 9.35 2.5 8.9 2.5 8.35 L2.5 7.6 C2.5 7.05 2.95 6.6 3.5 6.6 Z M3.5 10.5 L6 10.5 C6.55 10.5 7 10.95 7 11.5 L7 12.25 C7 12.8 6.55 13.25 6 13.25 L3.5 13.25 C2.95 13.25 2.5 12.8 2.5 12.25 L2.5 11.5 C2.5 10.95 2.95 10.5 3.5 10.5 Z"
+
+[icons.thought]
+sf = ""
+fill = "M9.3 4.5 C9.3 5.22 8.72 5.8 8 5.8 C7.28 5.8 6.7 5.22 6.7 4.5 C6.7 3.78 7.28 3.2 8 3.2 C8.72 3.2 9.3 3.78 9.3 4.5 Z M5.8 11 C5.8 11.72 5.22 12.3 4.5 12.3 C3.78 12.3 3.2 11.72 3.2 11 C3.2 10.28 3.78 9.7 4.5 9.7 C5.22 9.7 5.8 10.28 5.8 11 Z M12.8 11 C12.8 11.72 12.22 12.3 11.5 12.3 C10.78 12.3 10.2 11.72 10.2 11 C10.2 10.28 10.78 9.7 11.5 9.7 C12.22 9.7 12.8 10.28 12.8 11 Z"
+
+[icons.key]
+sf = "key"
+stroke = "M8.25 10.5 C8.25 12.02 7.02 13.25 5.5 13.25 C3.98 13.25 2.75 12.02 2.75 10.5 C2.75 8.98 3.98 7.75 5.5 7.75 C7.02 7.75 8.25 8.98 8.25 10.5 Z M7.5 8.5 L13 3 M11 5 L12.75 6.75 M9.25 6.75 L10.5 8"
+
+[icons.shield]
+sf = "shield"
+stroke = "M8 2 L13 4 L13 8 C13 11 10.9 13.2 8 14.25 C5.1 13.2 3 11 3 8 L3 4 Z"
+
+[icons.keyboard]
+sf = "keyboard"
+stroke = "M3.25 4 L12.75 4 C13.58 4 14.25 4.67 14.25 5.5 L14.25 10.5 C14.25 11.33 13.58 12 12.75 12 L3.25 12 C2.42 12 1.75 11.33 1.75 10.5 L1.75 5.5 C1.75 4.67 2.42 4 3.25 4 Z M5.5 9.6 L10.5 9.6"
+fill = "M5.5 6.9 C5.5 7.31 5.16 7.65 4.75 7.65 C4.34 7.65 4 7.31 4 6.9 C4 6.49 4.34 6.15 4.75 6.15 C5.16 6.15 5.5 6.49 5.5 6.9 Z M8.75 6.9 C8.75 7.31 8.41 7.65 8 7.65 C7.59 7.65 7.25 7.31 7.25 6.9 C7.25 6.49 7.59 6.15 8 6.15 C8.41 6.15 8.75 6.49 8.75 6.9 Z M12 6.9 C12 7.31 11.66 7.65 11.25 7.65 C10.84 7.65 10.5 7.31 10.5 6.9 C10.5 6.49 10.84 6.15 11.25 6.15 C11.66 6.15 12 6.49 12 6.9 Z"
+
+[icons.contrast]
+sf = "circle.lefthalf.filled"
+stroke = "M13.75 8 C13.75 11.18 11.18 13.75 8 13.75 C4.82 13.75 2.25 11.18 2.25 8 C2.25 4.82 4.82 2.25 8 2.25 C11.18 2.25 13.75 4.82 13.75 8 Z"
+fill = "M8 2.25 C4.82 2.25 2.25 4.82 2.25 8 C2.25 11.18 4.82 13.75 8 13.75 Z"
+
+[icons.external]
+sf = "arrow.up.right"
+stroke = "M6.5 9.5 L12.5 3.5 M8 3.5 L12.5 3.5 L12.5 8 M10.5 10 L10.5 12.5 L3.5 12.5 L3.5 5.5 L6 5.5"
+
+[icons.trash]
+sf = "trash"
+stroke = "M3 4.5 L13 4.5 M6 4.5 L6 3 L10 3 L10 4.5 M4.5 4.5 L5.25 13 L10.75 13 L11.5 4.5 M7 7 L7 10.5 M9 7 L9 10.5"
+
+[icons.pin]
+sf = "pin"
+stroke = "M6 2.5 L10 2.5 L9.5 7 L11.5 9.5 L4.5 9.5 L6.5 7 Z M8 9.5 L8 13.5"
+
+[icons.archive]
+sf = "archivebox"
+stroke = "M3 3 L13 3 C13.55 3 14 3.45 14 4 L14 5 C14 5.55 13.55 6 13 6 L3 6 C2.45 6 2 5.55 2 5 L2 4 C2 3.45 2.45 3 3 3 Z M3 6 L3 12.5 L13 12.5 L13 6 M6.5 9 L9.5 9"
+
+[icons.edit]
+sf = "pencil"
+stroke = "M3 13 L3.5 10.5 L10.5 3.5 L12.5 5.5 L5.5 12.5 Z M9.25 4.75 L11.25 6.75"
+
+[icons.eye]
+sf = "eye"
+stroke = "M1.75 8 C3.25 5.25 5.4 3.75 8 3.75 C10.6 3.75 12.75 5.25 14.25 8 C12.75 10.75 10.6 12.25 8 12.25 C5.4 12.25 3.25 10.75 1.75 8 Z M10 8 C10 9.1 9.1 10 8 10 C6.9 10 6 9.1 6 8 C6 6.9 6.9 6 8 6 C9.1 6 10 6.9 10 8 Z"
+
+[icons.eye_off]
+sf = "eye.slash"
+stroke = "M1.75 8 C3.25 5.25 5.4 3.75 8 3.75 C10.6 3.75 12.75 5.25 14.25 8 C12.75 10.75 10.6 12.25 8 12.25 C5.4 12.25 3.25 10.75 1.75 8 Z M10 8 C10 9.1 9.1 10 8 10 C6.9 10 6 9.1 6 8 C6 6.9 6.9 6 8 6 C9.1 6 10 6.9 10 8 Z M3 13.5 L13 2.5"
+
+[icons.clock]
+sf = "clock"
+stroke = "M13.75 8 C13.75 11.18 11.18 13.75 8 13.75 C4.82 13.75 2.25 11.18 2.25 8 C2.25 4.82 4.82 2.25 8 2.25 C11.18 2.25 13.75 4.82 13.75 8 Z M8 4.75 L8 8 L10.25 9.5"
+
+[icons.filter]
+sf = "line.3.horizontal.decrease"
+stroke = "M2.5 4.5 L13.5 4.5 M4.5 8 L11.5 8 M6.5 11.5 L9.5 11.5"
+
+[icons.attach]
+sf = "plus.circle"
+stroke = "M13.75 8 C13.75 11.18 11.18 13.75 8 13.75 C4.82 13.75 2.25 11.18 2.25 8 C2.25 4.82 4.82 2.25 8 2.25 C11.18 2.25 13.75 4.82 13.75 8 Z M8 5.25 L8 10.75 M5.25 8 L10.75 8"
+
+[icons.logo]
+sf = ""
+stroke = "M7.25 6.5 L8.75 6.5 C9.16 6.5 9.5 6.84 9.5 7.25 L9.5 12.75 C9.5 13.16 9.16 13.5 8.75 13.5 L7.25 13.5 C6.84 13.5 6.5 13.16 6.5 12.75 L6.5 7.25 C6.5 6.84 6.84 6.5 7.25 6.5 Z M11.5 3.5 L13 3.5 C13.41 3.5 13.75 3.84 13.75 4.25 L13.75 12.75 C13.75 13.16 13.41 13.5 13 13.5 L11.5 13.5 C11.09 13.5 10.75 13.16 10.75 12.75 L10.75 4.25 C10.75 3.84 11.09 3.5 11.5 3.5 Z"
+fill = "M3 9.5 L4.5 9.5 C4.91 9.5 5.25 9.84 5.25 10.25 L5.25 12.75 C5.25 13.16 4.91 13.5 4.5 13.5 L3 13.5 C2.59 13.5 2.25 13.16 2.25 12.75 L2.25 10.25 C2.25 9.84 2.59 9.5 3 9.5 Z"
+
+# Status and to-do glyphs: a 12 x 12 grid, same rules as the icons. `spinner` is one frame;
+# the apps rotate it in steps (ui-spec.md, section 3.8).
+
+[glyphs.ring_dot]
+stroke = "M10.25 6 C10.25 8.35 8.35 10.25 6 10.25 C3.65 10.25 1.75 8.35 1.75 6 C1.75 3.65 3.65 1.75 6 1.75 C8.35 1.75 10.25 3.65 10.25 6 Z"
+fill = "M7.75 6 C7.75 6.97 6.97 7.75 6 7.75 C5.03 7.75 4.25 6.97 4.25 6 C4.25 5.03 5.03 4.25 6 4.25 C6.97 4.25 7.75 5.03 7.75 6 Z"
+
+[glyphs.half_ring]
+stroke = "M1.75 6 C1.75 3.65 3.65 1.75 6 1.75 C8.35 1.75 10.25 3.65 10.25 6"
+
+[glyphs.diamond_filled]
+fill = "M6 1.25 L10.75 6 L6 10.75 L1.25 6 Z"
+
+[glyphs.diamond_dot]
+stroke = "M6 1.75 L10.25 6 L6 10.25 L1.75 6 Z"
+fill = "M7.25 6 C7.25 6.69 6.69 7.25 6 7.25 C5.31 7.25 4.75 6.69 4.75 6 C4.75 5.31 5.31 4.75 6 4.75 C6.69 4.75 7.25 5.31 7.25 6 Z"
+
+[glyphs.cross]
+stroke = "M2.75 2.75 L9.25 9.25 M9.25 2.75 L2.75 9.25"
+
+[glyphs.dot]
+fill = "M9 6 C9 7.66 7.66 9 6 9 C4.34 9 3 7.66 3 6 C3 4.34 4.34 3 6 3 C7.66 3 9 4.34 9 6 Z"
+
+[glyphs.clock]
+stroke = "M10.25 6 C10.25 8.35 8.35 10.25 6 10.25 C3.65 10.25 1.75 8.35 1.75 6 C1.75 3.65 3.65 1.75 6 1.75 C8.35 1.75 10.25 3.65 10.25 6 Z M6 3.75 L6 6 L7.75 7"
+
+[glyphs.dash]
+stroke = "M2.5 6 L9.5 6"
+
+[glyphs.check]
+stroke = "M2.25 6.25 L4.75 8.75 L9.75 3.5"
+
+[glyphs.todo_pending]
+stroke = "M10.25 6 C10.25 8.35 8.35 10.25 6 10.25 C3.65 10.25 1.75 8.35 1.75 6 C1.75 3.65 3.65 1.75 6 1.75 C8.35 1.75 10.25 3.65 10.25 6 Z"
+
+[glyphs.todo_progress]
+stroke = "M10.25 6 C10.25 8.35 8.35 10.25 6 10.25 C3.65 10.25 1.75 8.35 1.75 6 C1.75 3.65 3.65 1.75 6 1.75 C8.35 1.75 10.25 3.65 10.25 6 Z"
+fill = "M6 1.75 C3.65 1.75 1.75 3.65 1.75 6 C1.75 8.35 3.65 10.25 6 10.25 Z"
+
+[glyphs.spinner]
+stroke = "M6 1.75 C8.35 1.75 10.25 3.65 10.25 6 C10.25 8.35 8.35 10.25 6 10.25 C3.65 10.25 1.75 8.35 1.75 6"
