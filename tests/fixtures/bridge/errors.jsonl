@@ -23,7 +23,7 @@
 {"dir":"h2c","msg":{"id":11,"error":{"code":-32000,"kind":"unsupported","message":"`session.diff` is not supported by this host yet"}}}
 {"dir":"c2h","note":"Loading a large local model takes a while (session.open allows 180 s).","msg":{"id":12,"method":"session.open","params":{"new":{"project":"5c1e0a9f3b7d","model":"local/bonsai-2.5-27b"}}}}
 {"dir":"c2h","msg":{"id":13,"method":"projects.list","params":{}}}
-{"dir":"h2c","note":"Replies come in any order: match them by id.","msg":{"id":13,"result":{"projects":[{"id":"5c1e0a9f3b7d","path":"/Users/demo/code/parsekit","name":"parsekit","last_opened":1795770900,"pinned":true,"trusted":true}]}}}
+{"dir":"h2c","note":"Replies come in any order: match them by id.","msg":{"id":13,"result":{"projects":[{"id":"5c1e0a9f3b7d","path":"/Users/demo/code/parsekit","name":"parsekit","last_opened":1795770900,"pinned":true,"trusted":true},{"id":"9a2f61c04e88","path":"/Users/demo/notes","name":"notes","last_opened":1795684800,"pinned":false,"trusted":false}]}}}
 {"dir":"c2h","msg":{"id":14,"method":"shutdown","params":{}}}
 {"dir":"h2c","note":"Requests still running when the host shuts down fail as cancelled, before the shutdown reply.","msg":{"id":12,"error":{"code":-32000,"kind":"cancelled","message":"the host is shutting down"}}}
 {"dir":"h2c","msg":{"id":14,"result":{}}}
