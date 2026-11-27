@@ -192,14 +192,15 @@ fn status_after(event: &Event, current: SessionStatus, in_turn: bool) -> Option<
     }
 }
 
-/// A token count as the design writes it: `812`, `4.1K`, `128K`.
+/// A token count as the design writes it: `812`, `4.1K`, `64K`, `128K` (as
+/// `low_view::format::tokens` does).
 fn tokens(n: u32) -> String {
     match n {
         0..1_000 => n.to_string(),
-        _ if n < 99_950 => {
-            let tenths = (n + 50) / 100;
-            format!("{}.{}K", tenths / 10, tenths % 10)
-        }
+        _ if n < 99_950 => match (n + 50) / 100 {
+            tenths if tenths % 10 == 0 => format!("{}K", tenths / 10),
+            tenths => format!("{}.{}K", tenths / 10, tenths % 10),
+        },
         _ => format!("{}K", (n + 500) / 1_000),
     }
 }
@@ -218,12 +219,11 @@ fn clip(text: &str) -> Option<String> {
     Some(cut)
 }
 
-/// What a running tool call is doing, from its title (`bash cargo test` runs `cargo test`).
+/// What a running tool call is doing, from its title, in the status line's words: a
+/// command by itself (`bash cargo test` runs `cargo test`), other tools by their title.
 fn tool_words(title: &str) -> Option<String> {
-    match title.strip_prefix("bash ") {
-        Some(command) => clip(&format!("Running {command}")),
-        None => clip(title),
-    }
+    let what = title.strip_prefix("bash ").unwrap_or(title);
+    clip(&format!("Running {}", what.trim()))
 }
 
 /// Follows one open session's events for its row in the sidebar: the status, and the few
@@ -231,9 +231,6 @@ fn tool_words(title: &str) -> Option<String> {
 #[derive(Debug, Default)]
 struct Row {
     in_turn: bool,
-    /// The model runs on this computer: it reads the prompt (and says how far it got),
-    /// where a cloud model is waited for.
-    local: bool,
     /// The title of the tool call that runs, to say so again after its approval.
     tool: Option<String>,
     /// Files the running turn changed.
@@ -241,16 +238,10 @@ struct Row {
 }
 
 impl Row {
-    /// While the model works on the prompt and nothing else is known.
+    /// While the model works on the prompt and has not said how far it read (a cloud model
+    /// never does).
     fn waiting(&self) -> Option<String> {
-        Some(
-            if self.local {
-                "Reading"
-            } else {
-                "Waiting for the model"
-            }
-            .into(),
-        )
+        Some("Waiting for the model".into())
     }
 
     /// The status and its words after `event`, from the current ones.
@@ -660,7 +651,6 @@ impl Host {
             self.inner.owned_servers.lock().unwrap().insert(id.clone());
         }
         let label = target.label.clone();
-        let local = target.kind.is_local();
         let mut opts = SessionOptions::new(project.path.clone());
         opts.auto_allowed = self.inner.auto_allowed;
         opts.trusted = Some(project.trusted);
@@ -688,7 +678,6 @@ impl Host {
         );
         let row = Row {
             in_turn: snapshot.busy,
-            local,
             ..Row::default()
         };
         self.watch(id.clone(), project.id.clone(), row, rx);
@@ -1026,13 +1015,17 @@ mod tests {
 
     #[test]
     fn token_counts_read_as_the_design_writes_them() {
-        let shown: Vec<String> = [0, 999, 1_000, 4_100, 18_240, 99_949, 99_950, 128_000]
-            .into_iter()
-            .map(tokens)
-            .collect();
+        let shown: Vec<String> = [
+            0, 999, 1_000, 4_100, 8_000, 18_240, 64_000, 99_949, 99_950, 128_000,
+        ]
+        .into_iter()
+        .map(tokens)
+        .collect();
         assert_eq!(
             shown,
-            ["0", "999", "1.0K", "4.1K", "18.2K", "99.9K", "100K", "128K"]
+            [
+                "0", "999", "1K", "4.1K", "8K", "18.2K", "64K", "99.9K", "100K", "128K"
+            ]
         );
     }
 
@@ -1084,11 +1077,8 @@ mod tests {
             })
         };
 
-        // A local model: how far it read, in the design's numbers.
-        let mut row = Row {
-            local: true,
-            ..Row::default()
-        };
+        // How far the model read, in the design's numbers.
+        let mut row = Row::default();
         let mut now = (Idle, None);
         let got = changes(
             &mut row,
@@ -1128,16 +1118,16 @@ mod tests {
         assert_eq!(
             got,
             [
-                said(Running, "Reading"),
+                said(Running, "Waiting for the model"),
                 said(Running, "Reading 4.1K of 8.1K"),
                 said(Running, "Reading 8.1K of 8.1K"),
                 said(Running, "Thinking"),
                 said(Running, "Writing"),
                 said(Running, "Running cargo test parser"),
-                said(Running, "Reading"),
-                said(Running, "edit tests/parser.rs"),
+                said(Running, "Waiting for the model"),
+                said(Running, "Running edit tests/parser.rs"),
                 said(NeedsApproval, "edit tests/parser.rs"),
-                said(Running, "Reading"),
+                said(Running, "Waiting for the model"),
                 said(Finished, "2 files changed"),
             ]
         );
@@ -1276,16 +1266,16 @@ mod tests {
                 said(Running, "Waiting for the model"),
                 said(Running, "Thinking"),
                 said(Running, "Writing"),
-                said(Running, "read a.txt"),
+                said(Running, "Running read a.txt"),
                 said(Running, "Waiting for the model"),
                 said(Running, "Writing"),
-                said(Running, "edit a.txt"),
+                said(Running, "Running edit a.txt"),
                 said(NeedsApproval, "edit a.txt"),
                 said(Running, "Waiting for the model"),
                 said(Running, "Writing"),
                 said(
                     Running,
-                    "ask Run the whole suite, or only the parser tests?"
+                    "Running ask Run the whole suite, or only the parser tests?"
                 ),
                 said(Asked, "Run the whole suite, or only the parser tests?"),
                 said(Running, "Waiting for the model"),
@@ -1516,7 +1506,7 @@ mod tests {
         assert_eq!(
             worded(&mut rx, Finished).await,
             [
-                said(Running, "Reading"),
+                said(Running, "Waiting for the model"),
                 said(Running, "Reading 4.1K of 8.1K"),
                 said(Running, "Reading 8.1K of 8.1K"),
                 said(Running, "Writing"),
