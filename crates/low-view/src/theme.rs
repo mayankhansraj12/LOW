@@ -1,13 +1,16 @@
 //! Themes shared by the TUI and the GUI.
 //!
 //! A theme is a set of semantic colours. Built-ins: `low-dark`, `low-light`,
-//! `high-contrast`, `mono` (used when `NO_COLOR` is set). Custom themes are TOML files in
-//! `<config>/themes/<name>.toml`; missing keys fall back to `low-dark`.
+//! `high-contrast`, `mono` (used when `NO_COLOR` is set); their values are those of
+//! `docs/design/tokens.toml`. Custom themes are TOML files in `<config>/themes/<name>.toml`;
+//! missing keys fall back to the theme named by `base` (`low-dark` by default). The desktop
+//! apps derive their extra colours from a theme with [`crate::Palette::resolve`].
 
+use crate::tokens::Tokens;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::path::Path;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Rgb(pub u8, pub u8, pub u8);
 
 impl Rgb {
@@ -63,7 +66,9 @@ impl<'de> Deserialize<'de> for Rgb {
     }
 }
 
+/// The 20 base colour roles: the keys of `[colors]` in a theme file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct Colors {
     pub background: Rgb,
     pub surface: Rgb,
@@ -87,152 +92,173 @@ pub struct Colors {
     pub meter_crit: Rgb,
 }
 
+impl Colors {
+    /// The role names, in the order of the token file.
+    pub const ROLES: [&'static str; 20] = [
+        "background",
+        "surface",
+        "border",
+        "text",
+        "text_muted",
+        "accent",
+        "user",
+        "assistant",
+        "thinking",
+        "tool",
+        "success",
+        "warning",
+        "error",
+        "selection",
+        "code",
+        "diff_add",
+        "diff_del",
+        "meter_ok",
+        "meter_warn",
+        "meter_crit",
+    ];
+
+    /// Every role with its colour, in the order of [`Colors::ROLES`].
+    pub fn entries(&self) -> [(&'static str, Rgb); 20] {
+        [
+            ("background", self.background),
+            ("surface", self.surface),
+            ("border", self.border),
+            ("text", self.text),
+            ("text_muted", self.text_muted),
+            ("accent", self.accent),
+            ("user", self.user),
+            ("assistant", self.assistant),
+            ("thinking", self.thinking),
+            ("tool", self.tool),
+            ("success", self.success),
+            ("warning", self.warning),
+            ("error", self.error),
+            ("selection", self.selection),
+            ("code", self.code),
+            ("diff_add", self.diff_add),
+            ("diff_del", self.diff_del),
+            ("meter_ok", self.meter_ok),
+            ("meter_warn", self.meter_warn),
+            ("meter_crit", self.meter_crit),
+        ]
+    }
+
+    /// A role by name.
+    pub fn get(&self, role: &str) -> Option<Rgb> {
+        self.entries()
+            .into_iter()
+            .find_map(|(name, rgb)| (name == role).then_some(rgb))
+    }
+}
+
+/// The `[app]` table of a theme file: opaque derived roles set by hand instead of derived
+/// from the base roles (ui-spec.md, 3.3). Layers cannot be set.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
+pub struct AppColors {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar: Option<Rgb>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay: Option<Rgb>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_bubble: Option<Rgb>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_subtle: Option<Rgb>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_strong: Option<Rgb>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_strong: Option<Rgb>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_disabled: Option<Rgb>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent_hover: Option<Rgb>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent_pressed: Option<Rgb>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_accent: Option<Rgb>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_error: Option<Rgb>,
+}
+
+impl AppColors {
+    /// The keys `[app]` accepts, in the order of the token file.
+    pub const ROLES: [&'static str; 11] = [
+        "sidebar",
+        "overlay",
+        "user_bubble",
+        "border_subtle",
+        "border_strong",
+        "text_strong",
+        "text_disabled",
+        "accent_hover",
+        "accent_pressed",
+        "on_accent",
+        "on_error",
+    ];
+
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Theme {
     pub name: String,
     pub dark: bool,
+    /// Derive the app's extra colours with the `high_contrast` profile (ui-spec.md, 3.3).
+    #[serde(default)]
+    pub high_contrast: bool,
     /// Use the terminal's own default foreground/background (mono, NO_COLOR).
     #[serde(default)]
     pub terminal_default: bool,
     pub colors: Colors,
-}
-
-fn c(s: &str) -> Rgb {
-    Rgb::parse(s).expect("valid built-in colour")
-}
-
-pub fn low_dark() -> Theme {
-    Theme {
-        name: "low-dark".into(),
-        dark: true,
-        terminal_default: false,
-        colors: Colors {
-            background: c("#15171b"),
-            surface: c("#1d2026"),
-            border: c("#30353f"),
-            text: c("#d8dbe2"),
-            text_muted: c("#8a92a0"),
-            accent: c("#5fbfa6"),
-            user: c("#8fb8ff"),
-            assistant: c("#d8dbe2"),
-            thinking: c("#7d8597"),
-            tool: c("#c9a86a"),
-            success: c("#6fcf8f"),
-            warning: c("#e6b450"),
-            error: c("#ef6b73"),
-            selection: c("#2b3a4a"),
-            code: c("#b8c4d6"),
-            diff_add: c("#6fcf8f"),
-            diff_del: c("#ef6b73"),
-            meter_ok: c("#5fbfa6"),
-            meter_warn: c("#e6b450"),
-            meter_crit: c("#ef6b73"),
-        },
-    }
-}
-
-pub fn low_light() -> Theme {
-    Theme {
-        name: "low-light".into(),
-        dark: false,
-        terminal_default: false,
-        colors: Colors {
-            background: c("#fafaf7"),
-            surface: c("#f0f0ea"),
-            border: c("#d4d4cc"),
-            text: c("#24262b"),
-            text_muted: c("#6b7280"),
-            accent: c("#16806b"),
-            user: c("#2563c9"),
-            assistant: c("#24262b"),
-            thinking: c("#7a808c"),
-            tool: c("#8a5a00"),
-            success: c("#1d8a4a"),
-            warning: c("#a86a00"),
-            error: c("#c2353f"),
-            selection: c("#d9e8ff"),
-            code: c("#3d4452"),
-            diff_add: c("#1d8a4a"),
-            diff_del: c("#c2353f"),
-            meter_ok: c("#16806b"),
-            meter_warn: c("#a86a00"),
-            meter_crit: c("#c2353f"),
-        },
-    }
-}
-
-pub fn high_contrast() -> Theme {
-    Theme {
-        name: "high-contrast".into(),
-        dark: true,
-        terminal_default: false,
-        colors: Colors {
-            background: c("#000000"),
-            surface: c("#101010"),
-            border: c("#ffffff"),
-            text: c("#ffffff"),
-            text_muted: c("#c8c8c8"),
-            accent: c("#00e5ff"),
-            user: c("#ffff00"),
-            assistant: c("#ffffff"),
-            thinking: c("#bdbdbd"),
-            tool: c("#ffb000"),
-            success: c("#00ff6a"),
-            warning: c("#ffd000"),
-            error: c("#ff4040"),
-            selection: c("#303060"),
-            code: c("#e0e0ff"),
-            diff_add: c("#00ff6a"),
-            diff_del: c("#ff4040"),
-            meter_ok: c("#00e5ff"),
-            meter_warn: c("#ffd000"),
-            meter_crit: c("#ff4040"),
-        },
-    }
-}
-
-/// No colours at all: the terminal's defaults with bold/dim for structure.
-pub fn mono() -> Theme {
-    let g = |s: &str| c(s);
-    Theme {
-        name: "mono".into(),
-        dark: true,
-        terminal_default: true,
-        colors: Colors {
-            background: g("#000000"),
-            surface: g("#111111"),
-            border: g("#808080"),
-            text: g("#ffffff"),
-            text_muted: g("#a0a0a0"),
-            accent: g("#ffffff"),
-            user: g("#ffffff"),
-            assistant: g("#ffffff"),
-            thinking: g("#a0a0a0"),
-            tool: g("#ffffff"),
-            success: g("#ffffff"),
-            warning: g("#ffffff"),
-            error: g("#ffffff"),
-            selection: g("#404040"),
-            code: g("#ffffff"),
-            diff_add: g("#ffffff"),
-            diff_del: g("#a0a0a0"),
-            meter_ok: g("#ffffff"),
-            meter_warn: g("#ffffff"),
-            meter_crit: g("#ffffff"),
-        },
-    }
+    /// Derived roles the theme file sets itself (its `[app]` table).
+    #[serde(default, skip_serializing_if = "AppColors::is_empty")]
+    pub app: AppColors,
 }
 
 pub const BUILTIN: &[&str] = &["low-dark", "low-light", "high-contrast", "mono"];
 
+/// A built-in theme by name (or its short alias), with the values of `tokens.toml`.
 pub fn builtin(name: &str) -> Option<Theme> {
-    match name {
-        "low-dark" | "dark" => Some(low_dark()),
-        "low-light" | "light" => Some(low_light()),
-        "high-contrast" | "contrast" => Some(high_contrast()),
-        "mono" | "none" => Some(mono()),
-        _ => None,
-    }
+    let name = match name {
+        "low-dark" | "dark" => "low-dark",
+        "low-light" | "light" => "low-light",
+        "high-contrast" | "contrast" => "high-contrast",
+        "mono" | "none" => "mono",
+        _ => return None,
+    };
+    let t = Tokens::get().themes.get(name)?;
+    Some(Theme {
+        name: name.to_string(),
+        dark: t.dark,
+        high_contrast: t.high_contrast,
+        // The terminal program draws `mono` with the terminal's own colours.
+        terminal_default: name == "mono",
+        colors: t.colors.clone(),
+        app: AppColors::default(),
+    })
+}
+
+fn known(name: &str) -> Theme {
+    builtin(name).expect("tokens.toml has every built-in theme")
+}
+
+pub fn low_dark() -> Theme {
+    known("low-dark")
+}
+
+pub fn low_light() -> Theme {
+    known("low-light")
+}
+
+pub fn high_contrast() -> Theme {
+    known("high-contrast")
+}
+
+/// No colours at all: the terminal's defaults with bold/dim for structure.
+pub fn mono() -> Theme {
+    known("mono")
 }
 
 /// Partial theme file: any colour may be omitted.
@@ -241,9 +267,49 @@ struct ThemeFile {
     #[serde(default)]
     dark: Option<bool>,
     #[serde(default)]
+    high_contrast: Option<bool>,
+    #[serde(default)]
     base: Option<String>,
     #[serde(default)]
     colors: toml::Table,
+    #[serde(default)]
+    app: toml::Table,
+}
+
+/// A theme from the text of a theme file. Errors name the key that is wrong.
+pub fn parse(name: &str, text: &str) -> Result<Theme, String> {
+    let file: ThemeFile = toml::from_str(text).map_err(|e| e.to_string())?;
+    let unknown = |table: &toml::Table, keys: &[&str], what: &str| -> Result<(), String> {
+        match table.keys().find(|k| !keys.contains(&k.as_str())) {
+            Some(k) => Err(format!(
+                "unknown key `{k}` in [{what}] (known: {})",
+                keys.join(", ")
+            )),
+            None => Ok(()),
+        }
+    };
+    unknown(&file.colors, &Colors::ROLES, "colors")?;
+    unknown(&file.app, &AppColors::ROLES, "app")?;
+
+    let mut theme = builtin(file.base.as_deref().unwrap_or("low-dark")).unwrap_or_else(low_dark);
+    theme.name = name.to_string();
+    if let Some(d) = file.dark {
+        theme.dark = d;
+    }
+    if let Some(h) = file.high_contrast {
+        theme.high_contrast = h;
+    }
+    let mut colors = toml::Table::try_from(&theme.colors).map_err(|e| e.to_string())?;
+    colors.extend(file.colors);
+    theme.colors = colors
+        .try_into()
+        .map_err(|e: toml::de::Error| format!("[colors]: {e}"))?;
+    let mut app = toml::Table::try_from(&theme.app).map_err(|e| e.to_string())?;
+    app.extend(file.app);
+    theme.app = app
+        .try_into()
+        .map_err(|e: toml::de::Error| format!("[app]: {e}"))?;
+    Ok(theme)
 }
 
 /// Load a theme by name: built-in, or `<themes_dir>/<name>.toml`. `NO_COLOR` forces mono.
@@ -262,20 +328,7 @@ pub fn load(themes_dir: &Path, name: &str) -> Result<Theme, String> {
             themes_dir.display()
         )
     })?;
-    let file: ThemeFile = toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut theme = builtin(file.base.as_deref().unwrap_or("low-dark")).unwrap_or_else(low_dark);
-    theme.name = name.to_string();
-    if let Some(d) = file.dark {
-        theme.dark = d;
-    }
-    let mut base = toml::Table::try_from(&theme.colors).map_err(|e| e.to_string())?;
-    for (k, v) in file.colors {
-        base.insert(k, v);
-    }
-    theme.colors = base
-        .try_into()
-        .map_err(|e: toml::de::Error| format!("{}: {e}", path.display()))?;
-    Ok(theme)
+    parse(name, &text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Names of built-in and custom themes.
@@ -296,6 +349,7 @@ pub fn available(themes_dir: &Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tokens::Palette;
 
     #[test]
     fn colours_parse_and_downgrade() {
@@ -303,6 +357,63 @@ mod tests {
         assert_eq!(Rgb::parse("nope"), None);
         assert_eq!(Rgb(0, 0, 0).to_ansi256(), 16);
         assert_eq!(Rgb(255, 0, 0).to_ansi256(), 196);
+    }
+
+    #[test]
+    fn built_in_themes_are_the_token_files() {
+        let tokens = Tokens::get();
+        let mut names: Vec<&str> = tokens.themes.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        let mut builtins = BUILTIN.to_vec();
+        builtins.sort_unstable();
+        assert_eq!(names, builtins);
+        for name in BUILTIN {
+            let theme = builtin(name).unwrap();
+            let t = &tokens.themes[*name];
+            assert_eq!(theme.name, *name);
+            assert_eq!(theme.colors, t.colors, "{name}");
+            assert_eq!((theme.dark, theme.high_contrast), (t.dark, t.high_contrast));
+            assert_eq!(theme.terminal_default, *name == "mono");
+            assert!(theme.app.is_empty());
+        }
+        assert_eq!(builtin("dark"), Some(low_dark()));
+        assert_eq!(builtin("contrast"), Some(high_contrast()));
+        assert_eq!(builtin("none"), Some(mono()));
+        assert_eq!(
+            builtin("light").unwrap().colors.accent,
+            Rgb(0x13, 0x6f, 0x5d)
+        );
+    }
+
+    /// The sixteen values ui-spec.md 3.2 changed so that text reaches 4.5 : 1.
+    #[test]
+    fn built_ins_carry_the_corrected_colours() {
+        let (d, l, h) = (
+            low_dark().colors,
+            low_light().colors,
+            high_contrast().colors,
+        );
+        let rgb = |s| Rgb::parse(s).unwrap();
+        for (got, want) in [
+            (d.text_muted, "#99a0ac"),
+            (d.thinking, "#8d94a3"),
+            (d.error, "#f17d84"),
+            (d.diff_del, "#f17d84"),
+            (d.meter_crit, "#f17d84"),
+            (l.text_muted, "#5e6471"),
+            (l.accent, "#136f5d"),
+            (l.meter_ok, "#136f5d"),
+            (l.thinking, "#666c76"),
+            (l.success, "#1a7b42"),
+            (l.diff_add, "#1a7b42"),
+            (l.warning, "#975f00"),
+            (l.meter_warn, "#975f00"),
+            (h.error, "#ff6b6b"),
+            (h.diff_del, "#ff6b6b"),
+            (h.meter_crit, "#ff6b6b"),
+        ] {
+            assert_eq!(got, rgb(want));
+        }
     }
 
     #[test]
@@ -319,5 +430,64 @@ mod tests {
         assert_eq!(t.colors.background, low_light().colors.background);
         assert!(load(&dir, "missing").is_err());
         assert!(available(&dir).contains(&"sunset".to_string()));
+
+        std::fs::write(dir.join("typo.toml"), "[app]\nsidebarr = \"#000000\"\n").unwrap();
+        let err = load(&dir, "typo").unwrap_err();
+        assert!(
+            err.contains("typo.toml") && err.contains("`sidebarr`"),
+            "{err}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_theme_of_base_colours_only_resolves() {
+        let t = parse(
+            "dusk",
+            "base = \"low-dark\"\ndark = true\n[colors]\nbackground = \"#1b1d2a\"\n\
+             accent = \"#e0af68\"\nuser = \"#7aa2f7\"\n",
+        )
+        .unwrap();
+        assert!(t.app.is_empty() && !t.high_contrast);
+        let p = Palette::resolve(&t);
+        assert_eq!(p.base, t.colors);
+        // Derived from the file's colours, not copied from the base theme.
+        assert_eq!(p.sidebar, Rgb(0x1b, 0x1d, 0x2a).mix(Rgb(0, 0, 0), 0.22));
+        assert_eq!(p.accent_soft.color, Rgb(0xe0, 0xaf, 0x68));
+        assert_ne!(p.sidebar, Palette::resolve(&low_dark()).sidebar);
+    }
+
+    #[test]
+    fn app_overrides_apply_and_unknown_keys_are_named() {
+        let t = parse(
+            "dusk",
+            "base = \"low-dark\"\n[colors]\naccent = \"#e0af68\"\n[app]\nsidebar = \"#14151c\"\n",
+        )
+        .unwrap();
+        assert_eq!(t.app.sidebar, Some(Rgb(0x14, 0x15, 0x1c)));
+        let p = Palette::resolve(&t);
+        assert_eq!(p.sidebar, Rgb(0x14, 0x15, 0x1c));
+        assert_eq!(p.overlay, Palette::resolve(&low_dark()).overlay);
+
+        let err = parse("x", "[app]\nhover = \"#ffffff\"\n").unwrap_err();
+        assert!(err.contains("`hover`") && err.contains("[app]"), "{err}");
+        let err = parse("x", "[colors]\nbackgrond = \"#ffffff\"\n").unwrap_err();
+        assert!(
+            err.contains("`backgrond`") && err.contains("[colors]"),
+            "{err}"
+        );
+        let err = parse("x", "[app]\nsidebar = \"red\"\n").unwrap_err();
+        assert!(err.contains("bad colour `red`"), "{err}");
+    }
+
+    #[test]
+    fn high_contrast_is_inherited_or_set() {
+        let t = parse("hc", "base = \"high-contrast\"\n").unwrap();
+        assert!(t.high_contrast && t.dark);
+        let t = parse("soft", "base = \"high-contrast\"\nhigh_contrast = false\n").unwrap();
+        assert!(!t.high_contrast);
+        let t = parse("bold", "high_contrast = true\n").unwrap();
+        assert!(t.high_contrast);
+        assert!(Palette::resolve(&t).high_contrast);
     }
 }
