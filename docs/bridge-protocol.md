@@ -259,7 +259,7 @@ name. `unknown_project`. Sends `projects_changed` when anything changed. A sessi
 A `SessionRow` (a saved session as the sidebar lists it):
 
 ```json
-{"id":"20261126-1702-p8w2mz","title":"Add a benchmark for many0","model":"anthropic/claude-sonnet-5","turns":4,"updated":1795712580,"cost_usd":0.0812,"status":"needs_approval"}
+{"id":"20261126-1702-p8w2mz","title":"Add a benchmark for many0","model":"anthropic/claude-sonnet-5","turns":5,"updated":1795773480,"cost_usd":0.0812,"status":"running","detail":"Writing"}
 ```
 
 `turns` counts the user's messages; `updated` is Unix seconds of the last write; `status`
@@ -900,7 +900,7 @@ may come out of order (`errors.jsonl` shows it).
 | File | Covers |
 |---|---|
 | `hello.jsonl` | `hello`, `ui.visible`, `shutdown` |
-| `sidebar.jsonl` | Projects and saved sessions (list, add, update, remove, rename, archive), open and close, every `app.event` but `open_failed` |
+| `sidebar.jsonl` | Projects and saved sessions (list, add, update, remove, rename, archive); a session running in the background (its row's `detail`, its turn failing, the re-list); open and close; the `notice` of a config.toml that does not parse; every `app.event` but `open_failed` |
 | `chat_basic.jsonl` | The demo: hello, the sidebar, resume and attach, a streamed answer (reading progress, reasoning with `append` and `elapsed_ms`, markdown `blocks` from a tail), status events, `seen`, `detach` |
 | `chat_tools_approval.jsonl` | A new session, `@` completion, tool calls with streamed output, an edit approval with a diff, a question, an "always" approval, a denial with feedback, todos, changes, highlighted code, links, `cell_text`, `diff` |
 | `composer.jsonl` | Every `session.send` action and every `Op` and `Command`, with the cells and status they cause: dividers, reports, notices, interrupt, rewind |
