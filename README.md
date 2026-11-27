@@ -44,9 +44,9 @@ LOW is designed around that:
 | Context system: append-only epochs, reading-speed budgets, spill files, ranged reads, memory files, compaction, `/context` | ✅ |
 | Context extras: re-injected pins, `@file` mentions, prompt pre-warming | 🚧 |
 | Terminal UI (ratatui) with themes, approvals, slash commands, live context meter | ✅ |
-| GUI (egui) with the same themes, switchable from the TUI | 🚧 |
-| Anthropic Messages API (prompt caching, adaptive thinking) | 🚧 |
-| Sessions: resume, rewind with file snapshots, export | 🚧 |
+| GUI (egui) with the same themes; `/gui` and **Terminal ↩** switch live, keeping the session | ✅ (build with `--features gui`) |
+| Claude via the Anthropic API: adaptive thinking, effort, prompt caching, refusal fallbacks, cost | ✅ |
+| Sessions: `low -c`, `--resume`, `/rewind` with file restore, `low export` | ✅ |
 | MCP client, hooks, sub-agents, OS sandboxes, OpenAI Responses API | planned (v0.2) |
 
 ## Using it
@@ -71,7 +71,8 @@ lives in `~/.config/low/LOW.md`.
 ## Accounts and providers
 
 - **Local models:** any GGUF that your llama.cpp build can run (upstream or a fork).
-- **Claude:** with an Anthropic API key (`ANTHROPIC_API_KEY`). Anthropic does not allow
+- **Claude:** with an Anthropic API key (`ANTHROPIC_API_KEY`, or `low auth set anthropic`),
+  then `low --model claude` (Claude Opus 5.5) or `--model anthropic/claude-sonnet-5-5`. Anthropic does not allow
   third-party apps to offer claude.ai (Pro/Max) login, so LOW does not.
 - **OpenAI:** with an API key (`OPENAI_API_KEY`). Sign-in with a ChatGPT plan is planned
   only through OpenAI's documented flow for open-source apps.
@@ -84,9 +85,12 @@ LOW is not on any package index yet. Build from source:
 ```sh
 # Rust via rustup (https://rustup.rs); the repo pins the toolchain it needs.
 git clone <this repository> low && cd low
-cargo build --release
+cargo build --release                  # terminal interface
+cargo build --release --features gui   # terminal + graphical interface
 ./target/release/low doctor
 ```
+
+On Linux the GUI build needs `libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev`.
 
 ## Quick start
 

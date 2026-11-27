@@ -27,5 +27,14 @@ All notable changes to LOW are documented here. The format follows
 - Context engine: append-only epochs (prefix-cache friendly), tool-result caps sized to the
   model's reading speed with spill files, usage reconciliation, `/context` report, memory
   files (`LOW.md`, `AGENTS.md`, imports).
+- Sessions: append-only JSONL logs, `low -c` / `--resume`, `low sessions`, `low export`, and
+  `/rewind` that restores files changed since a checkpoint.
+- Context extras: pins re-injected after compaction, `@file` / `@file:a-b` mentions,
+  `/memory reload`, and `# note` to append to `LOW.md`.
+- Claude through the Anthropic API (version 2026-10-21): adaptive thinking with effort,
+  prompt caching, eager tool-input streaming, server-side refusal fallbacks, cost tracking;
+  keys from env or `low auth set` (private `credentials.toml`).
+- GUI (egui, optional `gui` feature) sharing the engine, view-model and themes with the TUI;
+  live switching between the two without losing the session.
 - Terminal UI with four built-in themes, markdown rendering, approval dialogs, live reading
   progress, context meter and slash commands; UI preferences persist in `<state>/ui.toml`.
