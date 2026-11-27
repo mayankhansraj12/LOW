@@ -1,0 +1,131 @@
+{
+  "about": [
+    "Vectors for the fuzzy scorer shared by the macOS app (LowModels/Fuzzy.swift) and the egui app: the command palette (ui-spec 6.6), the sidebar search (6.1.1) and file completion (5.17).",
+    "A query matches a candidate when its characters appear in it in order, ignoring case. Characters are Unicode scalars, each lowercased on its own; a scalar whose lowercase is several scalars stays as it is. Positions count scalars from 0.",
+    "The score is that of the best alignment, found as fzy finds it, in whole numbers. A matched character right after the previous match scores consecutive (1000). Any other matched letter or digit scores the bonus of its place: slash (900) at the start or after '/', dot (600) after '.', word (800) after any other character that is not a letter or digit, capital (700) for an uppercase letter after a lowercase one, else 0. Matched characters that are not letters or digits score 0. A letter is a scalar with the Unicode Alphabetic property; a digit is 0 to 9.",
+    "Each unmatched character costs -5 before the first match, -5 after the last and -10 between matches. An empty query matches everything with 0. A query that matches a candidate of its own length scores 1000000000.",
+    "With d[i][j] the best score with query[i] matched at candidate[j] and b[i][j] the best with query[0...i] matched within candidate[0...j]: d[0][j] = -5 * j + bonus[j]; d[i][j] = max(b[i-1][j-1] + bonus[j], d[i-1][j-1] + 1000); b[i][j] = max(d[i][j], b[i][j-1] + gap), gap being -5 in the last row and -10 in the others. The score is b[n-1][m-1].",
+    "Positions are found from the end: in each row from the last, the rightmost j not after the previous choice with d[i][j] == b[i][j], or, when the choice in the row below came from d[i-1][j-1] + 1000, exactly j - 1.",
+    "order: the candidates that match, best first; equal scores keep the candidates' order."
+  ],
+  "order": [
+    {
+      "about": "Case is ignored; a run at the start beats the same run later, and both beat a scattered match.",
+      "query": "SPEED",
+      "candidates": ["spreadsheet editor", "Speed up zsh completion", "speedometer"],
+      "expected": ["speedometer", "Speed up zsh completion", "spreadsheet editor"]
+    },
+    {
+      "about": "A match at the start of a word beats one inside a word; equal scores keep the order.",
+      "query": "set",
+      "candidates": ["Reset text size", "Sunset", "Settings", "Set mode"],
+      "expected": ["Settings", "Set mode", "Sunset", "Reset text size"]
+    },
+    {
+      "about": "Palette actions for 'com': the start of the title, then word starts (the shorter title first), then a scattered match.",
+      "query": "com",
+      "candidates": [
+        "Rich or terminal view",
+        "Copy the resume command",
+        "Toggle compact density",
+        "Compact the conversation",
+        "Go to the composer",
+        "Show or hide the sidebar"
+      ],
+      "expected": [
+        "Compact the conversation",
+        "Go to the composer",
+        "Toggle compact density",
+        "Copy the resume command",
+        "Rich or terminal view"
+      ]
+    },
+    {
+      "about": "After '_' a letter starts a word; a capital after a small letter is the next best.",
+      "query": "fb",
+      "candidates": ["fab", "FooBar", "football", "foo_bar"],
+      "expected": ["foo_bar", "FooBar", "fab", "football"]
+    },
+    {
+      "about": "Paths: a segment after '/' starts strongly; then the shorter path.",
+      "query": "lex",
+      "candidates": ["tests/lexer_peek.rs", "flexbox.css", "src/lexer.rs", "docs/lexicon.md"],
+      "expected": ["src/lexer.rs", "docs/lexicon.md", "tests/lexer_peek.rs", "flexbox.css"]
+    },
+    {
+      "about": "After '.' a letter scores the dot bonus.",
+      "query": "rs",
+      "candidates": ["rust", "readers", "main.rs"],
+      "expected": ["main.rs", "readers", "rust"]
+    },
+    {
+      "about": "An exact match comes first; '/' before a word counts as its start.",
+      "query": "plan",
+      "candidates": ["Plan strip", "planning", "/plan", "plan"],
+      "expected": ["plan", "/plan", "planning", "Plan strip"]
+    },
+    {
+      "about": "Slash commands as the palette's '/' mode matches them, the slash included.",
+      "query": "/co",
+      "candidates": ["/help", "/mode", "/context", "/compact", "/clear", "/memory"],
+      "expected": ["/context", "/compact"]
+    },
+    {
+      "about": "Letters spread over several words.",
+      "query": "gtc",
+      "candidates": ["Open the Changes tab", "git commit", "Go to the composer"],
+      "expected": ["Go to the composer", "git commit"]
+    },
+    {
+      "about": "An empty query matches everything, in order.",
+      "query": "",
+      "candidates": ["New session", "Settings", "Model manager"],
+      "expected": ["New session", "Settings", "Model manager"]
+    },
+    {
+      "about": "Nothing matches.",
+      "query": "xyz",
+      "candidates": ["abc", "xay", "zyx"],
+      "expected": []
+    },
+    {
+      "about": "Accented letters fold their case; an unaccented letter is another letter.",
+      "query": "ÉCO",
+      "candidates": ["eco", "école", "Écosse"],
+      "expected": ["école", "Écosse"]
+    },
+    {
+      "about": "'İ' lowercases to two scalars, so it stays 'İ' and does not match 'i'.",
+      "query": "iz",
+      "candidates": ["İzmir", "pizza", "Izmir"],
+      "expected": ["Izmir", "pizza"]
+    }
+  ],
+  "positions": [
+    {"query": "com", "candidate": "Copy the resume command", "positions": [16, 17, 18]},
+    {"query": "com", "candidate": "Speed up zsh completion", "positions": [13, 14, 15]},
+    {"query": "com", "candidate": "/compact", "positions": [1, 2, 3]},
+    {"query": "com", "candidate": "Rich or terminal view", "positions": [2, 5, 11]},
+    {"query": "gtc", "candidate": "Go to the composer", "positions": [0, 6, 10]},
+    {"query": "fb", "candidate": "FooBar", "positions": [0, 3]},
+    {"query": "set", "candidate": "Sunset", "positions": [3, 4, 5]},
+    {"query": "lex", "candidate": "src/lexer.rs", "positions": [4, 5, 6]},
+    {"query": "th", "candidate": "Switch theme", "positions": [7, 8]},
+    {"query": "ÉCO", "candidate": "Écosse", "positions": [0, 1, 2]},
+    {"query": "plan", "candidate": "PLAN", "positions": [0, 1, 2, 3]},
+    {"query": "", "candidate": "anything", "positions": []}
+  ],
+  "scores": [
+    {"query": "com", "candidate": "Compact the conversation", "score": 2795},
+    {"query": "com", "candidate": "Copy the resume command", "score": 2700},
+    {"query": "com", "candidate": "Rich or terminal view", "score": 675},
+    {"query": "th", "candidate": "Switch theme", "score": 1750},
+    {"query": "fb", "candidate": "FooBar", "score": 1570},
+    {"query": "rs", "candidate": "main.rs", "score": 1575},
+    {"query": "set", "candidate": "Reset text size", "score": 1940},
+    {"query": "lex", "candidate": "src/lexer.rs", "score": 2855},
+    {"query": "plan", "candidate": "plan", "score": 1000000000},
+    {"query": "", "candidate": "x", "score": 0},
+    {"query": "xyz", "candidate": "xay", "score": null}
+  ]
+}
