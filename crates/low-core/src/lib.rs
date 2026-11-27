@@ -2,4 +2,5 @@
 //! tools, permissions and sessions.
 
 pub mod config;
+pub mod local;
 pub mod secrets;
