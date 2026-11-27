@@ -177,7 +177,7 @@ impl ModelShape {
         let heads = per_layer(m.arch_value("attention.head_count"), n, 0);
         let n_head = heads.iter().copied().max().unwrap_or(0);
         let n_head_kv = per_layer(m.arch_value("attention.head_count_kv"), n, n_head);
-        let default_head_dim = if n_head > 0 { n_embd / n_head } else { 0 };
+        let default_head_dim = n_embd.checked_div(n_head).unwrap_or(0);
         let key_len = m
             .arch_u64("attention.key_length")
             .map(|v| v as u32)
@@ -204,7 +204,7 @@ impl ModelShape {
         let mut layers = vec![LayerKind::Full; n];
         if let Some(interval) = m.arch_u64("full_attention_interval").filter(|&i| i > 0) {
             for (i, l) in layers.iter_mut().enumerate() {
-                if (i as u64 + 1) % interval != 0 {
+                if !(i as u64 + 1).is_multiple_of(interval) {
                     *l = if has_ssm {
                         LayerKind::Recurrent
                     } else {
@@ -225,7 +225,7 @@ impl ModelShape {
                     // Integer pattern N: every Nth layer is full attention.
                     if let Some(p) = other.as_u64().filter(|&p| p > 0) {
                         for (i, l) in layers.iter_mut().enumerate() {
-                            if (i as u64 + 1) % p != 0 {
+                            if !(i as u64 + 1).is_multiple_of(p) {
                                 *l = LayerKind::Swa;
                             }
                         }

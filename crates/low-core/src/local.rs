@@ -152,7 +152,7 @@ pub async fn prepare(
     let hw = low_local::hw::with_devices(low_local::hw::probe(), probe.devices.clone());
     let gpu_free_mib = hw
         .gpu_free_mib()
-        .unwrap_or_else(|| hw.ram_available / low_local::MIB);
+        .unwrap_or(hw.ram_available / low_local::MIB);
     let mc = model.config.as_ref();
     let prefs = FitPrefs {
         want_ctx: over.ctx.or_else(|| mc.and_then(|c| c.ctx.fixed())),

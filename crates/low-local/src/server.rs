@@ -297,14 +297,13 @@ impl ServerManager {
         let mut fatal: Option<String> = None;
         loop {
             // Follow the log.
-            if let Ok(mut f) = std::fs::File::open(&log) {
-                if f.seek(SeekFrom::Start(offset)).is_ok() {
-                    let mut buf = String::new();
-                    if let Ok(n) = f.read_to_string(&mut buf) {
-                        offset += n as u64;
-                        partial.push_str(&buf);
-                    }
-                }
+            let mut buf = String::new();
+            if let Ok(mut f) = std::fs::File::open(&log)
+                && f.seek(SeekFrom::Start(offset)).is_ok()
+                && let Ok(n) = f.read_to_string(&mut buf)
+            {
+                offset += n as u64;
+                partial.push_str(&buf);
             }
             while let Some(nl) = partial.find('\n') {
                 let line: String = partial.drain(..=nl).collect();

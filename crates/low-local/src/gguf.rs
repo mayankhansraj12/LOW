@@ -426,7 +426,7 @@ pub mod builder {
                 out.extend(offset.to_le_bytes());
                 offset += size.div_ceil(32) * 32;
             }
-            while out.len() % 32 != 0 {
+            while !out.len().is_multiple_of(32) {
                 out.push(0);
             }
             let total: u64 = self.tensors.iter().map(|t| t.3.div_ceil(32) * 32).sum();
