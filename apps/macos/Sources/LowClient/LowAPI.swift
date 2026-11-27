@@ -1,0 +1,187 @@
+import Foundation
+import LowProtocol
+
+// Typed wrappers for every method. Models call these, never `call(_:_:as:timeout:)` with a
+// string, so a renamed method or field fails to compile instead of failing at run time.
+
+extension LowClient {
+    // MARK: Host
+
+    public func hello(client: ClientInfo) async throws -> Hello {
+        try await call(RPC.Hello.self, HelloParams(client: client))
+    }
+
+    public func shutdown() async throws {
+        _ = try await call(RPC.Shutdown.self)
+    }
+
+    public func setVisible(_ visible: Bool) async throws {
+        _ = try await call(RPC.UIVisible.self, VisibleParams(visible: visible))
+    }
+
+    // MARK: Projects and saved sessions
+
+    public func projects() async throws -> [Project] {
+        try await call(RPC.ProjectsList.self).projects
+    }
+
+    public func addProject(path: String) async throws -> Project {
+        try await call(RPC.ProjectsAdd.self, PathParams(path: path))
+    }
+
+    public func removeProject(_ id: ProjectID) async throws {
+        _ = try await call(RPC.ProjectsRemove.self, ProjectRef(id: id))
+    }
+
+    public func updateProject(_ update: ProjectUpdate) async throws -> Project {
+        try await call(RPC.ProjectsUpdate.self, update)
+    }
+
+    public func sessions(in project: ProjectID, archived: Bool = false) async throws
+        -> [SessionRow]
+    {
+        let query = SessionsQuery(project: project, archived: archived ? true : nil)
+        return try await call(RPC.SessionsList.self, query).sessions
+    }
+
+    public func renameSession(_ id: SessionID, in project: ProjectID, to title: String)
+        async throws
+    {
+        let params = SessionRename(project: project, id: id, title: title)
+        _ = try await call(RPC.SessionsRename.self, params)
+    }
+
+    public func archiveSession(_ id: SessionID, in project: ProjectID, archived: Bool = true)
+        async throws
+    {
+        let params = SessionArchive(project: project, id: id, archived: archived)
+        _ = try await call(RPC.SessionsArchive.self, params)
+    }
+
+    // MARK: Open sessions
+
+    public func openSession(_ request: OpenSession) async throws -> SessionOpened {
+        try await call(RPC.SessionOpen.self, request)
+    }
+
+    public func closeSession(_ id: SessionID) async throws {
+        _ = try await call(RPC.SessionClose.self, SessionRef(id: id))
+    }
+
+    public func attach(_ id: SessionID, window: Int) async throws -> SessionState {
+        try await call(RPC.SessionAttach.self, AttachParams(id: id, window: window))
+    }
+
+    public func detach(_ id: SessionID) async throws {
+        _ = try await call(RPC.SessionDetach.self, SessionRef(id: id))
+    }
+
+    /// Cells with an index below `before`, at most `limit`, ascending.
+    public func cells(_ id: SessionID, before: Int, limit: Int) async throws -> [Cell] {
+        try await call(RPC.SessionCells.self, CellsQuery(id: id, before: before, limit: limit))
+            .cells
+    }
+
+    public func cellText(_ id: SessionID, index: Int) async throws -> String {
+        try await call(RPC.SessionCellText.self, CellRef(id: id, index: index)).text
+    }
+
+    public func send(_ id: SessionID, text: String) async throws -> SendResult {
+        try await call(RPC.SessionSend.self, SendParams(id: id, text: text))
+    }
+
+    public func op(_ id: SessionID, _ op: Op) async throws {
+        _ = try await call(RPC.SessionOp.self, OpParams(id: id, op: op))
+    }
+
+    public func seen(_ id: SessionID) async throws {
+        _ = try await call(RPC.SessionSeen.self, SessionRef(id: id))
+    }
+
+    public func diff(_ id: SessionID, path: String) async throws -> Diff {
+        try await call(RPC.SessionDiff.self, DiffQuery(id: id, path: path))
+    }
+
+    public func completeFiles(_ id: SessionID, query: String, limit: Int = 20) async throws
+        -> [FileItem]
+    {
+        try await call(RPC.CompleteFiles.self, FilesQuery(id: id, query: query, limit: limit))
+            .items
+    }
+
+    // MARK: Terminal view
+
+    public func termOpen(_ id: SessionID, cols: Int, rows: Int) async throws -> TermFrame {
+        try await call(RPC.TermOpen.self, TermSize(id: id, cols: cols, rows: rows))
+    }
+
+    public func termInput(_ id: SessionID, _ input: TermInput) async throws {
+        _ = try await call(RPC.TermInput.self, TermInputParams(id: id, input: input))
+    }
+
+    public func termResize(_ id: SessionID, cols: Int, rows: Int) async throws {
+        _ = try await call(RPC.TermResize.self, TermSize(id: id, cols: cols, rows: rows))
+    }
+
+    public func termClose(_ id: SessionID) async throws {
+        _ = try await call(RPC.TermClose.self, SessionRef(id: id))
+    }
+
+    // MARK: Jobs and models
+
+    public func startJob(_ spec: JobSpec) async throws -> Job {
+        try await call(RPC.JobsStart.self, JobStart(spec: spec)).job
+    }
+
+    public func cancelJob(_ id: JobID) async throws {
+        _ = try await call(RPC.JobsCancel.self, JobRef(job: id))
+    }
+
+    public func jobs() async throws -> [Job] {
+        try await call(RPC.JobsList.self).jobs
+    }
+
+    public func modelsOverview() async throws -> ModelsOverview {
+        try await call(RPC.ModelsOverview.self)
+    }
+
+    // MARK: Settings, themes, keys, rules
+
+    public func settings() async throws -> Settings {
+        try await call(RPC.SettingsGet.self)
+    }
+
+    public func setSetting(_ key: String, _ value: JSONValue) async throws {
+        _ = try await call(RPC.SettingsSet.self, SettingSet(key: key, value: value))
+    }
+
+    public func setPrefs(theme: String? = nil, showThinking: Bool? = nil) async throws {
+        let prefs = PrefsParams(theme: theme, showThinking: showThinking)
+        _ = try await call(RPC.PrefsSet.self, prefs)
+    }
+
+    public func themes() async throws -> [String] {
+        try await call(RPC.ThemesList.self).names
+    }
+
+    public func theme(named name: String) async throws -> Theme {
+        try await call(RPC.ThemesGet.self, NameParams(name: name))
+    }
+
+    public func keyStatus() async throws -> [KeyStatus] {
+        try await call(RPC.KeysStatus.self).keys
+    }
+
+    /// The key is sent once and never logged or echoed by the host.
+    public func setKey(provider: String, key: String) async throws {
+        _ = try await call(RPC.KeysSet.self, KeySet(provider: provider, key: key))
+    }
+
+    public func removeKey(provider: String) async throws {
+        _ = try await call(RPC.KeysRemove.self, ProviderRef(provider: provider))
+    }
+
+    public func checkRule(_ rule: String) async throws -> RuleCheck {
+        try await call(RPC.RulesCheck.self, RuleParams(rule: rule))
+    }
+}

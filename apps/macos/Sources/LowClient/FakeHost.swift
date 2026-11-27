@@ -1,0 +1,174 @@
+import Foundation
+import LowProtocol
+
+/// A `LowClient` without a host process: a table of handlers, a record of every call, and
+/// `emit(_:)` for events. Model tests and `LowApp --demo` run on it.
+///
+/// Params and results make a JSON round trip, as they would on the wire, so a handler that
+/// returns the wrong type fails like a real host would.
+public final class FakeHost: LowClient, @unchecked Sendable {
+    /// Receives the params as JSON and returns the result as JSON. Throw `RPCError` to
+    /// answer with an error.
+    public typealias Handler = @Sendable (JSONValue) async throws -> JSONValue
+
+    public struct Call: Sendable, Equatable {
+        public let method: String
+        public let params: JSONValue
+
+        public init(method: String, params: JSONValue) {
+            self.method = method
+            self.params = params
+        }
+    }
+
+    private let lock = NSLock()
+    private var handlers: [String: Handler] = [:]
+    private var deliver: (@MainActor @Sendable ([HostEvent]) -> Void)?
+    private var early: [HostEvent] = []
+    private var recorded: [Call] = []
+    /// Batches handed to the main queue and not delivered yet.
+    private var inFlight = 0
+    /// Scripted work still running (see `run(_:)`).
+    private var working = 0
+
+    public init() {}
+
+    // MARK: Scripting
+
+    public func on(_ method: String, _ handler: @escaping Handler) {
+        lock.withLock { handlers[method] = handler }
+    }
+
+    public func on<M: RPCMethod>(
+        _ method: M.Type, _ handler: @escaping @Sendable (M.Params) async throws -> M.Result
+    ) {
+        on(M.name) { params in
+            try JSONValue(encoding: try await handler(try params.decode(M.Params.self)))
+        }
+    }
+
+    /// Always answer `method` with `result`.
+    public func reply<M: RPCMethod>(_ method: M.Type, with result: M.Result) {
+        on(M.name) { _ in try JSONValue(encoding: result) }
+    }
+
+    /// Always answer `method` with an error.
+    public func fail(_ method: String, _ kind: ErrorKind, _ message: String) {
+        on(method) { _ in throw RPCError(kind, message) }
+    }
+
+    // MARK: Inspection
+
+    /// Every call so far, in order.
+    public var calls: [Call] { lock.withLock { recorded } }
+
+    /// The params of every call to `method`, in order.
+    public func params(of method: String) -> [JSONValue] {
+        calls.filter { $0.method == method }.map(\.params)
+    }
+
+    public func clearCalls() {
+        lock.withLock { recorded.removeAll() }
+    }
+
+    // MARK: Events
+
+    /// Deliver events as the real transport does: in order, one main-queue hop per batch.
+    /// Events emitted before `start(deliver:)` wait for it.
+    public func emit(_ events: [HostEvent]) {
+        guard !events.isEmpty else { return }
+        let target = lock.withLock { () -> (@MainActor @Sendable ([HostEvent]) -> Void)? in
+            guard let deliver else {
+                early.append(contentsOf: events)
+                return nil
+            }
+            inFlight += 1
+            return deliver
+        }
+        guard let target else { return }
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { target(events) }
+            self.lock.withLock { self.inFlight -= 1 }
+        }
+    }
+
+    public func emit(_ event: HostEvent) {
+        emit([event])
+    }
+
+    /// Run scripted work that emits later (a fixture's streaming), counted by `settle()`.
+    public func run(_ work: @escaping @Sendable () async -> Void) {
+        lock.withLock { working += 1 }
+        Task {
+            await work()
+            self.lock.withLock { self.working -= 1 }
+        }
+    }
+
+    /// Wait until scripted work has finished and every emitted event was delivered.
+    public func settle() async {
+        while lock.withLock({ inFlight > 0 || working > 0 }) {
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+    }
+
+    // MARK: LowClient
+
+    public func call<P: Encodable & Sendable, R: Decodable & Sendable>(
+        _ method: String, _ params: P, as: R.Type, timeout: Duration
+    ) async throws -> R {
+        let json: JSONValue
+        do {
+            json = try JSONValue(encoding: params)
+        } catch {
+            throw LowError.encoding("\(error)")
+        }
+        let handler = lock.withLock { () -> Handler? in
+            recorded.append(Call(method: method, params: json))
+            return handlers[method]
+        }
+        guard let handler else {
+            throw LowError.rpc(RPCError(.unsupported, "FakeHost has no reply for `\(method)`"))
+        }
+        let result = try await Self.answer(method, json, handler, timeout)
+        do {
+            return try result.decode(R.self)
+        } catch {
+            throw LowError.badReply(method: method, detail: "\(error)")
+        }
+    }
+
+    public func start(deliver: @escaping @MainActor @Sendable ([HostEvent]) -> Void) {
+        let waiting = lock.withLock { () -> [HostEvent] in
+            self.deliver = deliver
+            defer { early.removeAll() }
+            return early
+        }
+        emit(waiting)
+    }
+
+    private static func answer(
+        _ method: String, _ params: JSONValue, _ handler: @escaping Handler, _ timeout: Duration
+    ) async throws -> JSONValue {
+        do {
+            return try await withThrowingTaskGroup(of: JSONValue?.self) { group in
+                group.addTask { try await handler(params) }
+                group.addTask {
+                    try await Task.sleep(for: timeout)
+                    return nil
+                }
+                defer { group.cancelAll() }
+                guard let first = try await group.next(), let result = first else {
+                    throw LowError.timeout(method: method, after: timeout)
+                }
+                return result
+            }
+        } catch let e as RPCError {
+            throw LowError.rpc(e)
+        } catch let e as LowError {
+            throw e
+        } catch {
+            throw LowError.rpc(RPCError(.badParams, "\(method): \(error)"))
+        }
+    }
+}
