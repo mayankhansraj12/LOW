@@ -1,11 +1,11 @@
 //! `low -p` through the agent engine (tools, permissions, context management).
 
 use crate::cli::{Cli, OutputFormat};
-use crate::wiring::Target;
 use anyhow::bail;
 use low_core::config::{Config, Paths};
 use low_core::engine::{self, EngineConfig};
-use low_types::{Event, Level, ModelRef, Op, Origin, PermissionMode, StopReason, TurnStats};
+use low_core::wiring::Target;
+use low_types::{Event, Level, Op, Origin, StopReason, TurnStats};
 use serde_json::json;
 use std::io::{IsTerminal, Read, Write};
 use std::process::ExitCode;
@@ -63,40 +63,8 @@ pub fn engine_config(
     headless: bool,
     resume: Option<low_core::session::LoadedSession>,
 ) -> anyhow::Result<EngineConfig> {
-    let mut config = cfg.clone();
-    config.permissions.allow.extend(cli.allow.iter().cloned());
-    let mode = cli.mode.unwrap_or(config.permissions.default_mode);
-    if mode == PermissionMode::Auto && !cli.dangerously_auto {
-        bail!("auto mode needs --dangerously-auto (LOW has no OS sandbox yet)");
-    }
-    let model_ref: ModelRef = target
-        .label
-        .parse()
-        .unwrap_or_else(|_| ModelRef::new("local", target.model.clone()));
-    Ok(EngineConfig {
-        provider: target.provider.clone(),
-        model: target.model.clone(),
-        model_ref,
-        kind: target.kind,
-        window: target.window,
-        max_output: cli.max_tokens,
-        thinking: target.thinking.clone(),
-        sampling: target.sampling.clone(),
-        reasoning: cli.effort,
-        mode,
-        auto_allowed: cli.dangerously_auto,
-        cwd: std::env::current_dir()?,
-        config,
-        paths: paths.clone(),
-        headless,
-        max_steps: cli.max_steps,
-        read_tps: target.read_tps,
-        strict_history: target.kind == low_types::ProviderKind::Anthropic,
-        system_extra: cli.system.clone(),
-        server: target.server.clone(),
-        resume,
-        pricing: target.pricing.clone(),
-    })
+    let opts = cli.session_options(std::env::current_dir()?, headless);
+    low_core::wiring::engine_config(&opts, cfg, paths, target, resume)
 }
 
 fn stats_line(label: &str, s: &TurnStats) -> String {

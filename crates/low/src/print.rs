@@ -1,8 +1,8 @@
 //! `low -p`: one prompt, streamed to stdout.
 
 use crate::cli::{Cli, OutputFormat};
-use crate::wiring::Target;
 use futures_util::StreamExt;
+use low_core::wiring::Target;
 use low_providers::{CancellationToken, ChatRequest};
 use low_types::{ContentBlock, Message, ProviderKind, ReasoningLevel, StopReason, StreamEvent};
 use serde_json::json;

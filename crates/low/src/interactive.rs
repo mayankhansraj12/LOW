@@ -71,7 +71,12 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
         );
     }
 
-    let target = rt.block_on(crate::wiring::resolve(&cli, &cfg))?;
+    let target = rt.block_on(low_core::wiring::resolve(
+        &cli.model_request(),
+        &cfg,
+        &paths,
+        &crate::local_cmd::progress,
+    ))?;
     let owned = target.owned_server.clone();
     let ec = engine_config(&cli, &cfg, &paths, &target, false, resume)?;
     let handle = {

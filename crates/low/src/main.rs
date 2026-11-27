@@ -9,7 +9,6 @@ mod local_cmd;
 mod print;
 mod sessions_cmd;
 mod setup;
-mod wiring;
 
 use clap::Parser;
 use cli::{Cli, Cmd};
@@ -65,7 +64,9 @@ async fn run(mut cli: Cli, paths: Paths) -> anyhow::Result<ExitCode> {
     }
     if let Some(prompt) = cli.print.clone() {
         let prompt = agent_print::with_stdin(prompt)?;
-        let target = wiring::resolve(&cli, &cfg).await?;
+        let target =
+            low_core::wiring::resolve(&cli.model_request(), &cfg, &paths, &local_cmd::progress)
+                .await?;
         let owned = target.owned_server.clone();
         let result = if cli.no_tools {
             print::run_plain(&cli, target, prompt).await

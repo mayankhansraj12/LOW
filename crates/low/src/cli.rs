@@ -210,3 +210,33 @@ pub enum LocalCmd {
     /// Suggested models to download, and whether each fits this machine.
     Catalog,
 }
+
+impl Cli {
+    /// The model part of the flags.
+    pub fn model_request(&self) -> low_core::wiring::ModelRequest {
+        low_core::wiring::ModelRequest {
+            model: self.model.clone(),
+            base_url: self.base_url.clone(),
+            api_key_env: self.api_key_env.clone(),
+        }
+    }
+
+    /// The session part of the flags, for a session in `cwd`.
+    pub fn session_options(
+        &self,
+        cwd: std::path::PathBuf,
+        headless: bool,
+    ) -> low_core::wiring::SessionOptions {
+        low_core::wiring::SessionOptions {
+            cwd,
+            allow: self.allow.clone(),
+            mode: self.mode,
+            auto_allowed: self.dangerously_auto,
+            max_output: self.max_tokens,
+            reasoning: self.effort,
+            max_steps: self.max_steps,
+            system_extra: self.system.clone(),
+            headless,
+        }
+    }
+}

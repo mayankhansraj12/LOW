@@ -12,3 +12,4 @@ pub mod prompt;
 pub mod secrets;
 pub mod session;
 pub mod tools;
+pub mod wiring;

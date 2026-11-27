@@ -1,14 +1,29 @@
-//! Turning CLI flags and config into a concrete provider + model.
+//! Turning a model request and the config into a concrete provider + model, and a session
+//! request into an [`EngineConfig`]. Shared by the CLI, the TUI and the app.
 
-use crate::cli::Cli;
+use crate::config::{Config, Paths, ProviderType, SamplingProfiles, ThinkingProfile};
+use crate::engine::EngineConfig;
+use crate::secrets;
 use anyhow::{Context, bail};
-use low_core::config::{Config, ProviderType, SamplingProfiles, ThinkingProfile};
-use low_core::secrets;
 use low_providers::Provider;
 use low_providers::http::Secret;
 use low_providers::openai_chat::{Dialect, OpenAiCompat};
-use low_types::{ModelRef, ProviderKind};
+use low_types::{ModelRef, PermissionMode, ProviderKind, ReasoningLevel, ServerEvent};
+use std::path::PathBuf;
 use std::sync::Arc;
+
+/// Which model to talk to: `provider/model` (or the configured default), or a server URL.
+#[derive(Clone, Debug, Default)]
+pub struct ModelRequest {
+    pub model: Option<String>,
+    /// Talk to this OpenAI-compatible server directly.
+    pub base_url: Option<String>,
+    /// Environment variable holding the key for `base_url`.
+    pub api_key_env: Option<String>,
+}
+
+/// Progress from a local model's server while it starts.
+pub type ServerProgress<'a> = &'a (dyn Fn(ServerEvent) + Send + Sync);
 
 pub struct Target {
     pub provider: Arc<dyn Provider>,
@@ -35,10 +50,10 @@ fn anthropic_target(
     base_url: Option<&str>,
     env_var: Option<&str>,
     cfg: &Config,
+    paths: &Paths,
 ) -> anyhow::Result<Target> {
-    let paths = low_core::config::Paths::resolve();
     let (key, _) =
-        secrets::lookup(id, ProviderType::Anthropic, env_var, &paths).ok_or_else(|| {
+        secrets::lookup(id, ProviderType::Anthropic, env_var, paths).ok_or_else(|| {
             anyhow::anyhow!(
                 "no Anthropic API key: set ANTHROPIC_API_KEY or run `low auth set {id}`"
             )
@@ -63,18 +78,23 @@ fn anthropic_target(
 
 const DEFAULT_LOCAL_URL: &str = "http://127.0.0.1:8080/v1";
 
-pub async fn resolve(cli: &Cli, cfg: &Config) -> anyhow::Result<Target> {
-    if let Some(url) = &cli.base_url {
-        let key = cli
+pub async fn resolve(
+    req: &ModelRequest,
+    cfg: &Config,
+    paths: &Paths,
+    on_server: ServerProgress<'_>,
+) -> anyhow::Result<Target> {
+    if let Some(url) = &req.base_url {
+        let key = req
             .api_key_env
             .as_ref()
             .and_then(|v| std::env::var(v).ok())
             .map(Secret::new);
-        let model = cli.model.clone();
+        let model = req.model.clone();
         return from_compat(OpenAiCompat::detect("direct", url, key).await, model).await;
     }
 
-    let model_ref: Option<ModelRef> = match cli.model.as_ref().or(cfg.default_model.as_ref()) {
+    let model_ref: Option<ModelRef> = match req.model.as_ref().or(cfg.default_model.as_ref()) {
         Some(s) if s == "anthropic" || s == "claude" => Some(ModelRef::new(
             "anthropic",
             low_providers::anthropic::DEFAULT_MODEL,
@@ -96,7 +116,7 @@ pub async fn resolve(cli: &Cli, cfg: &Config) -> anyhow::Result<Target> {
             "no model configured yet.\n  Set one up:                low setup\n  \
              Or use a running server:   low --base-url http://127.0.0.1:8080/v1\n  \
              Or set `default_model` in {}",
-            low_core::config::Paths::pretty(&low_core::config::Paths::resolve().config_file())
+            Paths::pretty(&paths.config_file())
         );
     };
 
@@ -115,6 +135,7 @@ pub async fn resolve(cli: &Cli, cfg: &Config) -> anyhow::Result<Target> {
                     pc.base_url.as_deref(),
                     pc.api_key_env.as_deref(),
                     cfg,
+                    paths,
                 );
             }
         };
@@ -144,8 +165,7 @@ pub async fn resolve(cli: &Cli, cfg: &Config) -> anyhow::Result<Target> {
             } else {
                 (ProviderType::Openrouter, Dialect::OpenRouter)
             };
-            let paths = low_core::config::Paths::resolve();
-            let Some((key, _)) = secrets::lookup(&r.provider, kind, None, &paths) else {
+            let Some((key, _)) = secrets::lookup(&r.provider, kind, None, paths) else {
                 bail!(
                     "no {0} API key: set {1} or run `low auth set {0}`",
                     r.provider,
@@ -165,11 +185,9 @@ pub async fn resolve(cli: &Cli, cfg: &Config) -> anyhow::Result<Target> {
             from_compat(p, Some(r.model)).await
         }
         "local" => {
-            let paths = low_core::config::Paths::resolve();
-            let lt =
-                low_core::local::ensure_local(&paths, cfg, &r.model, &crate::local_cmd::progress)
-                    .await
-                    .with_context(|| format!("cannot start local model `{}`", r.model))?;
+            let lt = crate::local::ensure_local(paths, cfg, &r.model, on_server)
+                .await
+                .with_context(|| format!("cannot start local model `{}`", r.model))?;
             let key = Some(Secret::new(lt.record.api_key.clone()));
             let mut p = OpenAiCompat::new("local", &lt.record.base_url, key, Dialect::LlamaServer);
             p.set_recurrent(lt.recurrent);
@@ -184,8 +202,7 @@ pub async fn resolve(cli: &Cli, cfg: &Config) -> anyhow::Result<Target> {
             // A re-executed GUI process inherits ownership of the server it adopted.
             let inherited = std::env::var("LOW_OWNED_SERVER").ok().as_deref()
                 == Some(lt.record.model_id.as_str());
-            if (lt.owned || inherited)
-                && cfg.local.keep_alive == low_core::config::KeepAlive::Session
+            if (lt.owned || inherited) && cfg.local.keep_alive == crate::config::KeepAlive::Session
             {
                 t.owned_server = Some(lt.record.model_id.clone());
             }
@@ -200,7 +217,7 @@ pub async fn resolve(cli: &Cli, cfg: &Config) -> anyhow::Result<Target> {
             });
             Ok(t)
         }
-        "anthropic" => anthropic_target("anthropic", r.model, None, None, cfg),
+        "anthropic" => anthropic_target("anthropic", r.model, None, None, cfg, paths),
         other => {
             bail!("unknown provider `{other}`; add it under [providers.{other}] in config.toml")
         }
@@ -253,5 +270,83 @@ async fn from_compat(p: OpenAiCompat, model: Option<String>) -> anyhow::Result<T
         server: None,
         owned_server: None,
         pricing: None,
+    })
+}
+
+/// What a new session needs besides the model.
+#[derive(Clone, Debug)]
+pub struct SessionOptions {
+    /// The project folder the agent works in.
+    pub cwd: PathBuf,
+    /// Extra allow rules, e.g. `bash(cargo test*)`.
+    pub allow: Vec<String>,
+    /// Permission mode; `None` uses `permissions.default_mode`.
+    pub mode: Option<PermissionMode>,
+    /// `auto` mode may be chosen (there is no OS sandbox yet).
+    pub auto_allowed: bool,
+    pub max_output: u32,
+    pub reasoning: Option<ReasoningLevel>,
+    pub max_steps: u32,
+    pub system_extra: Option<String>,
+    /// No one is there to approve: asks become denials.
+    pub headless: bool,
+}
+
+impl SessionOptions {
+    pub fn new(cwd: PathBuf) -> Self {
+        Self {
+            cwd,
+            allow: Vec::new(),
+            mode: None,
+            auto_allowed: false,
+            max_output: 8192,
+            reasoning: None,
+            max_steps: 50,
+            system_extra: None,
+            headless: false,
+        }
+    }
+}
+
+pub fn engine_config(
+    opts: &SessionOptions,
+    cfg: &Config,
+    paths: &Paths,
+    target: &Target,
+    resume: Option<crate::session::LoadedSession>,
+) -> anyhow::Result<EngineConfig> {
+    let mut config = cfg.clone();
+    config.permissions.allow.extend(opts.allow.iter().cloned());
+    let mode = opts.mode.unwrap_or(config.permissions.default_mode);
+    if mode == PermissionMode::Auto && !opts.auto_allowed {
+        bail!("auto mode needs --dangerously-auto (LOW has no OS sandbox yet)");
+    }
+    let model_ref: ModelRef = target
+        .label
+        .parse()
+        .unwrap_or_else(|_| ModelRef::new("local", target.model.clone()));
+    Ok(EngineConfig {
+        provider: target.provider.clone(),
+        model: target.model.clone(),
+        model_ref,
+        kind: target.kind,
+        window: target.window,
+        max_output: opts.max_output,
+        thinking: target.thinking.clone(),
+        sampling: target.sampling.clone(),
+        reasoning: opts.reasoning,
+        mode,
+        auto_allowed: opts.auto_allowed,
+        cwd: opts.cwd.clone(),
+        config,
+        paths: paths.clone(),
+        headless: opts.headless,
+        max_steps: opts.max_steps,
+        read_tps: target.read_tps,
+        strict_history: target.kind == ProviderKind::Anthropic,
+        system_extra: opts.system_extra.clone(),
+        server: target.server.clone(),
+        resume,
+        pricing: target.pricing.clone(),
     })
 }

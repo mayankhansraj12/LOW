@@ -8,6 +8,7 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+anyhow.workspace = true
 low-types.workspace = true
 low-providers.workspace = true
 low-local.workspace = true
