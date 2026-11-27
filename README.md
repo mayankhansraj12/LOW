@@ -38,7 +38,8 @@ LOW is designed around that:
 | llama-server extras: reasoning text, timings, live prompt-reading progress, exact token counts | ✅ |
 | `low doctor`: hardware, GPU budget, llama-server capabilities, providers | ✅ |
 | `low -p`: one-shot prompts with `text`, `json` and `stream-json` output | ✅ |
-| Local model manager: GGUF reader, memory-fit calculator, llama-server lifecycle, Hugging Face downloads | 🚧 |
+| Local model manager: GGUF reader, memory-fit calculator, llama-server lifecycle (`low local inspect/plan/run/stop/ps`) | ✅ |
+| Hugging Face downloads with resume and checksum (`low local pull`) | 🚧 |
 | Agent loop with tools (read, write, edit, glob, grep, bash, todo, fetch) and permissions | 🚧 |
 | Context system: budgets, spill files, ranged reads, memory files, pins, compaction, rewind | 🚧 |
 | Terminal UI (ratatui) with themes | 🚧 |
@@ -76,6 +77,16 @@ llama-server -m model.gguf --jinja -c 32768 -np 1 &
 low -p "Explain what a hash map is in two sentences." --base-url http://127.0.0.1:8080/v1
 low -p "Summarise this" --base-url http://127.0.0.1:8080/v1 < notes.txt
 low -p "hi" --base-url http://127.0.0.1:8080/v1 --output-format json
+```
+
+Or let LOW run the model for you. It reads the GGUF, fits context and KV cache to your
+GPU, starts llama-server in the background and reuses it on later runs:
+
+```sh
+low local inspect ./model.gguf      # what it needs in memory
+low local plan ./model.gguf         # what LOW would run on this machine
+low local run ./model.gguf          # start it (stop with: low local stop --all)
+low -p "hi" --model local/model     # talk to it
 ```
 
 Or configure a default in `~/.config/low/config.toml`:
