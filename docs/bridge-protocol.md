@@ -541,7 +541,9 @@ client does not hold (older than its window) is ignored.
 
 A typical turn: `put` of the user cell; `put` of a thinking cell, `append`s, `meta` with
 `streaming: false` and `elapsed_ms`; `put` of an assistant cell and `blocks` patches; for
-each tool call `put` (streaming), `append`s of output, `meta` with its `summary`.
+each tool call `put` (streaming, in the same update as its approval when it needs one),
+`append`s of output (a command's as it runs, another tool's result when the call ends),
+`meta` with its `summary`.
 
 ### 9.4 Markdown
 
@@ -599,7 +601,7 @@ The leaf types are the engine's (section 13).
 `pending` lists what waits for the user, oldest first. Each entry names its kind in `type`:
 
 ```json
-{"type":"approval","id":1,"title":"edit src/parse.rs","kind":"edit","preview_kind":"diff","preview":[{"k":"hunk","t":"@@ -42,6 +42,4 @@ …"},{"k":"del","t":"        return Err(Error::LeadingZero);","o":44},…],"risk":[],"suggested_rule":"edit(src/**)"}
+{"type":"approval","id":1,"title":"edit src/parse.rs","kind":"edit","preview_kind":"diff","preview":[{"k":"hunk","t":"@@ -41,7 +41,5 @@"},{"k":"del","t":"        return Err(Error::LeadingZero);","o":44},…],"risk":[],"suggested_rule":"edit(src/**)"}
 {"type":"ask","id":2,"question":"Run the whole test suite, or only the parser tests?","options":["All tests","Only parser tests"]}
 ```
 
@@ -610,11 +612,12 @@ The leaf types are the engine's (section 13).
 | `kind` | `ToolKind` | `read_only`, `edit`, `execute`, `network`, `meta`. |
 | `preview_kind` | `diff`, `command`, `text` | |
 | `preview` | `[DiffLine]` | A diff for edits; the command or text as `ctx` lines otherwise. |
-| `risk` | `[string]` | Why this call is risky, e.g. `changes the git history`. |
-| `suggested_rule` | string? | The rule "always" would add, e.g. `bash(cargo test*)`. |
+| `risk` | `[string]` | Why this call is risky, e.g. `force-pushes git history`. |
+| `suggested_rule` | string? | The rule "always" would add, e.g. `bash(cargo test*)`. Left out for a risky call. |
 
 An `ask` has `id` (answer with `Op` `ask_answer`), `question` and `options` (suggested
-answers; the user may type another).
+answers; the user may type another). A question is the model's `ask` tool call, so like
+any call that waits for an approval it already has its tool cell, `streaming`.
 
 The answers, as `session.op`:
 
@@ -902,7 +905,7 @@ may come out of order (`errors.jsonl` shows it).
 | `hello.jsonl` | `hello`, `ui.visible`, `shutdown` |
 | `sidebar.jsonl` | Projects and saved sessions (list, add, update, remove, rename, archive); a session running in the background (its row's `detail`, its turn failing, the re-list); open and close; the `notice` of a config.toml that does not parse; every `app.event` but `open_failed` |
 | `chat_basic.jsonl` | The demo: hello, the sidebar, resume and attach, a streamed answer (reading progress, reasoning with `append` and `elapsed_ms`, markdown `blocks` from a tail), status events, `seen`, `detach` |
-| `chat_tools_approval.jsonl` | A new session, `@` completion, tool calls with streamed output, an edit approval with a diff, a question, an "always" approval, a denial with feedback, todos, changes, highlighted code, links, `cell_text`, `diff` |
+| `chat_tools_approval.jsonl` | A new session, `@` completion and a mention, tool cells with their approvals, a plan (`todo`), an edit approval with a diff, a question (`ask`), an "always" approval and a command's streamed output, a risky command denied with feedback, changes, highlighted code, links, `cell_text`, `diff` |
 | `composer.jsonl` | Every `session.send` action and every `Op` and `Command`, with the cells and status they cause: dividers, reports, notices, interrupt, rewind |
 | `paging.jsonl` | A 3-cell window of 9, two pages of older cells, a cut tool output, a table, `/rewind` and a rewind that truncates |
 | `jobs_pull.jsonl` | Onboarding on an 8 GB machine: `models.overview`, a download with progress, a cancelled and a failed download, a key check, a model list, `jobs.list` |

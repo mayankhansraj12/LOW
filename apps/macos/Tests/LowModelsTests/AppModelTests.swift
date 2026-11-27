@@ -105,16 +105,29 @@ struct AppModelTests {
         await host.settle()
         try await model.approvals.decide(3, .allowSession)
         await host.settle()
+        guard case .approval(let push) = model.approvals.pending.first else {
+            Issue.record("expected the risky command, got \(model.approvals.pending)")
+            return
+        }
+        #expect(push.risk == ["force-pushes git history"])
+        #expect(push.suggestedRule == nil)
         try await model.approvals.decide(
             4, .deny(feedback: "Don't commit; I'll review the change first."))
         await host.settle()
 
         #expect(model.approvals.pending.isEmpty)
         #expect(model.inspector.todos.allSatisfy { $0.status == .done })
-        let tool = try #require(model.transcript.cell(at: 4))
-        #expect(tool.kind == .tool)
-        #expect(tool.summary?.detail == "exit 0")
-        #expect(tool.text.hasSuffix("finished in 0.01s\n"))
+        // The mention's notice comes before the message; the plan, the question and each
+        // command have a tool cell of their own.
+        #expect(
+            model.transcript.cells.map(\.kind) == [
+                .notice, .user, .tool, .assistant, .tool, .tool, .tool, .tool, .tool, .assistant,
+            ])
+        let tool = try #require(model.transcript.cell(at: 6))
+        #expect(tool.title == "bash cargo test")
+        #expect(tool.summary?.detail == "exit 0 · 8 lines")
+        #expect(tool.text.hasSuffix("finished in 0.01s\n\n"))
+        #expect(model.transcript.cells.allSatisfy { !$0.streaming })
         // Exactly the engine's JSON for each decision.
         let ops = host.params(of: "session.op").map { $0["op"] }
         #expect(

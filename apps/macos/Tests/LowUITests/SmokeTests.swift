@@ -9,7 +9,8 @@ import Testing
 @MainActor
 @Suite("Views render with fixture data")
 struct SmokeTests {
-    /// The tools fixture up to its first approval: user, tool and assistant cells, pending.
+    /// The tools fixture up to its first approval: a notice, the user's message, the plan's
+    /// tool cell, an answer and the edit's tool cell, with the edit pending.
     private func toolsSession() async throws -> SessionModel {
         let host = FakeHost()
         FixturePlayer.install(try Fixture.named("chat_tools_approval"), on: host)
@@ -41,7 +42,7 @@ struct SmokeTests {
     @Test("each pane renders")
     func panes() async throws {
         let model = try await toolsSession()
-        #expect(model.transcript.cells.map(\.kind) == [.user, .tool, .assistant])
+        #expect(model.transcript.cells.map(\.kind) == [.notice, .user, .tool, .assistant, .tool])
         #expect(!model.approvals.pending.isEmpty)
         #expect(renders(TranscriptView(model: model.transcript)))
         #expect(renders(ApprovalsView(model: model.approvals)))

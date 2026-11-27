@@ -2,18 +2,20 @@
 //! real host reproduces the checked-in fixtures in `tests/fixtures/bridge/`.
 //!
 //! Each fixture's requests are sent as recorded, with the fixture's ids and paths turned
-//! into the host's; the host's replies and notifications are turned back and compared with
-//! the fixture's, after normalising what a recording cannot fix: ids the host makes up
-//! (learned from the replies), the temporary home for `/Users/demo`, times, the numbers
-//! the engine computes (context meter, statistics, token counts, costs), the machine's
-//! memory, pids, and syntax classes in code (highlighting is not in the host yet).
+//! into the host's, each a moment after what came before it (as a person's would be); the
+//! host's replies and notifications are turned back and compared with the fixture's, after
+//! normalising what a recording cannot fix: ids the host makes up (learned from the
+//! replies), the temporary home for `/Users/demo`, times, the numbers the engine computes
+//! (context meter, statistics, token counts, costs), the machine's memory, pids, and
+//! syntax classes in code (highlighting is not in the host yet). The tools run for real in
+//! a copy of parsekit; `cargo` is a stand-in that prints what parsekit's tests would.
 //!
-//! Covered: `hello.jsonl`, `chat_basic.jsonl`, `errors.jsonl` and `sidebar.jsonl` whole,
-//! and the part of `composer.jsonl` the host itself answers (the slash commands' actions,
-//! `/plan` and a mode change). Not covered yet, because the fixtures describe engine
-//! behaviour that differs or does not exist yet (see the report of package R1): the rest of
-//! `composer.jsonl`, `chat_tools_approval.jsonl` and `paging.jsonl`; the jobs, settings and
-//! terminal fixtures belong to packages R2 and R3.
+//! Covered: `hello.jsonl`, `chat_basic.jsonl`, `errors.jsonl`, `sidebar.jsonl` and
+//! `chat_tools_approval.jsonl` whole, and the part of `composer.jsonl` the host itself
+//! answers (the slash commands' actions, `/plan` and a mode change). Not covered yet,
+//! because the fixtures describe engine behaviour that differs or does not exist yet (see
+//! the report of package R1): the rest of `composer.jsonl`, and `paging.jsonl`; the jobs,
+//! settings and terminal fixtures belong to packages R2 and R3.
 //!
 //! `LOW_BLESS=1` writes what the host said, in the fixture's ids, to
 //! `<target>/tmp/golden/<name>.jsonl`, to review or adopt by hand.
@@ -29,6 +31,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const DEMO: &str = "/Users/demo";
+
+/// How long a request waits after what it follows has arrived: longer than the host's
+/// update interval (33 ms).
+const THINK: Duration = Duration::from_millis(60);
 
 struct Line {
     dir: String,
@@ -309,8 +315,11 @@ async fn check(name: &str, c: &mut Client, map: &mut Map, scope: Scope) {
                 if scope.upto.is_some_and(|u| id > u) {
                     break;
                 }
-                // The conversation goes on once what came before it has arrived.
+                // The conversation goes on once what came before it has arrived, a moment
+                // later: an answer to an approval then reaches the host after its update
+                // interval, so what the answer changes arrives the same way every time.
                 sync(c, &recorded).await;
+                tokio::time::sleep(THINK).await;
                 let method = line.msg["method"].as_str().unwrap();
                 let params = map.host(&line.msg["params"]);
                 sent.push(json!({"id": id, "method": method, "params": params}));
@@ -461,6 +470,8 @@ fn granite() -> MockModel {
 /// `parsekit` (pinned, trusted) and `notes`, and two saved sessions in `parsekit`. The
 /// sessions are made the real way, through a host with a mock model.
 async fn world(tag: &str) -> (Home, Map) {
+    #[cfg(unix)]
+    fake_cargo();
     let home = Home::like_a_mac(tag);
     std::fs::create_dir_all(&home.paths.config).unwrap();
     std::fs::write(
@@ -548,6 +559,132 @@ async fn world(tag: &str) -> (Home, Map) {
     (home, map)
 }
 
+/// `src/parse.rs` of parsekit: `number` is lines 40 to 48, and its test fails.
+#[cfg(unix)]
+const PARSE_RS: &str = r#"//! Parsers for digits, letters, fixed text and numbers.
+
+use crate::{Error, IResult};
+
+/// One or more ASCII digits.
+pub fn digit1(input: &str) -> IResult<&str, &str> {
+    let end = input
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(input.len());
+    if end == 0 {
+        return Err(Error::Expected("a digit"));
+    }
+    Ok((&input[end..], &input[..end]))
+}
+
+/// One or more ASCII letters.
+pub fn alpha1(input: &str) -> IResult<&str, &str> {
+    let end = input
+        .find(|c: char| !c.is_ascii_alphabetic())
+        .unwrap_or(input.len());
+    if end == 0 {
+        return Err(Error::Expected("a letter"));
+    }
+    Ok((&input[end..], &input[..end]))
+}
+
+/// Exactly `text`.
+pub fn tag(text: &'static str) -> impl Fn(&str) -> IResult<&str, &str> {
+    move |input: &str| {
+        if input.starts_with(text) {
+            Ok((&input[text.len()..], &input[..text.len()]))
+        } else {
+            Err(Error::Expected(text))
+        }
+    }
+}
+
+// Numbers
+
+/// A decimal number without a sign.
+pub fn number(input: &str) -> IResult<&str, u64> {
+    let (rest, digits) = digit1(input)?;
+    if digits.len() > 1 && digits.starts_with('0') {
+        return Err(Error::LeadingZero);
+    }
+    let n = digits.parse().map_err(|_| Error::Overflow)?;
+    Ok((rest, n))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn number_accepts_leading_zeros() {
+        assert_eq!(number("007"), Ok(("", 7)));
+    }
+}
+"#;
+
+#[cfg(unix)]
+const CARGO_TOML: &str = "[package]\nname = \"parsekit\"\nversion = \"0.3.1\"\nedition = \"2024\"\n\n[dev-dependencies]\ncriterion = \"0.5\"\n";
+
+/// parsekit's files, for the fixtures whose tools read and change them.
+#[cfg(unix)]
+fn parsekit_sources(home: &Home) {
+    home.write("code/parsekit/Cargo.toml", CARGO_TOML);
+    home.write(
+        "code/parsekit/src/lib.rs",
+        "//! Small parser combinators.\n\nmod error;\npub mod parse;\n\npub use error::Error;\npub use parse::{alpha1, digit1, number, tag};\n\n/// The rest of the input and a value, or why parsing failed.\npub type IResult<I, O> = Result<(I, O), Error>;\n",
+    );
+    home.write(
+        "code/parsekit/src/error.rs",
+        "/// Why a parser failed.\n#[derive(Debug, PartialEq)]\npub enum Error {\n    Expected(&'static str),\n    LeadingZero,\n    Overflow,\n}\n",
+    );
+    home.write("code/parsekit/src/parse.rs", PARSE_RS);
+    home.write(
+        "code/parsekit/src/parser/number.rs",
+        "//! Signed numbers and other bases (not written yet).\n",
+    );
+}
+
+/// What `cargo test` prints in parsekit; anything else fails. It writes its two parts in
+/// one `printf` each, with pauses around them, so each streams in an update of its own.
+#[cfg(unix)]
+const FAKE_CARGO: &str = r#"#!/bin/sh
+# A stand-in for cargo, written by crates/low-bridge/tests/golden.rs.
+case "$1" in
+test)
+    sleep 0.3
+    printf '   Compiling parsekit v0.3.1 (%s)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.41s\n     Running unittests src/lib.rs (target/debug/deps/parsekit-3f1c2a7d9e0b4c11)\n' "$(pwd -P)"
+    sleep 0.3
+    printf '\nrunning 14 tests\n..............\ntest result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n\n'
+    sleep 0.3
+    ;;
+*)
+    echo "this cargo only runs test" >&2
+    exit 2
+    ;;
+esac
+"#;
+
+/// Put [`FAKE_CARGO`] first on PATH, once: the engine's bash tool runs `cargo test` for
+/// real, and its output must not depend on the machine. `world` calls it first.
+#[cfg(unix)]
+fn fake_cargo() {
+    use std::os::unix::fs::PermissionsExt;
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("golden-bin");
+        std::fs::create_dir_all(&dir).unwrap();
+        let part = dir.join(format!("cargo.{}", std::process::id()));
+        std::fs::write(&part, FAKE_CARGO).unwrap();
+        std::fs::set_permissions(&part, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::rename(&part, dir.join("cargo")).unwrap();
+        let old = std::env::var_os("PATH").unwrap_or_default();
+        let path =
+            std::env::join_paths(std::iter::once(dir).chain(std::env::split_paths(&old))).unwrap();
+        // SAFETY: every test here starts with `world`, so the first one sets PATH while the
+        // others wait for it on `ONCE`, before any of them has started a host.
+        unsafe { std::env::set_var("PATH", path) };
+    });
+}
+
 // ---------------------------------------------------------------------------------------
 // The fixtures
 // ---------------------------------------------------------------------------------------
@@ -625,6 +762,82 @@ async fn errors() {
     };
     let mut c = Client::start(&home, script);
     check("errors", &mut c, &mut map, Scope::all()).await;
+}
+
+/// The model's side of `chat_tools_approval.jsonl`: a plan, an edit, a question, a test run,
+/// the plan done with a risky command, and the answer, whose heading streams first. Each
+/// reply starts 200 ms after its request, so it lands in an update of its own.
+#[cfg(unix)]
+fn fix_number() -> MockScript {
+    let todo = |first: &str, second: &str| {
+        json!({"todos": [
+            {"text": "Find why number() rejects leading zeros", "status": first},
+            {"text": "Fix it and run the tests", "status": second},
+        ]})
+    };
+    let tool = |name: &str, input: Value| low_bridge::mock::MockTool {
+        name: name.into(),
+        input,
+        id: None,
+    };
+    let reply = |text: &[&str], tools: Vec<low_bridge::mock::MockTool>| MockReply {
+        text: text.iter().map(|t| t.to_string()).collect(),
+        tools,
+        wait_ms: 200,
+        ..Default::default()
+    };
+    let edit = json!({
+        "path": "src/parse.rs",
+        "old": "    if digits.len() > 1 && digits.starts_with('0') {\n        return Err(Error::LeadingZero);\n    }\n",
+        "new": "    // Leading zeros are allowed: `007` is 7.\n",
+    });
+    let push = "git commit -am \"Allow leading zeros in number\" && git push --force";
+    MockScript {
+        models: vec![granite()],
+        replies: vec![
+            reply(&[], vec![tool("todo", todo("in_progress", "pending"))]),
+            reply(
+                &[
+                    "`number` rejects a leading zero on purpose, but the test expects `007` to parse as 7. I will drop the check.",
+                ],
+                vec![tool("edit", edit)],
+            ),
+            reply(
+                &[],
+                vec![tool(
+                    "ask",
+                    json!({"question": "Run the whole test suite, or only the parser tests?", "options": ["All tests", "Only parser tests"]}),
+                )],
+            ),
+            reply(&[], vec![tool("bash", json!({"command": "cargo test"}))]),
+            reply(
+                &[],
+                vec![
+                    tool("todo", todo("done", "done")),
+                    tool("bash", json!({"command": push})),
+                ],
+            ),
+            MockReply {
+                delay_ms: 200,
+                ..reply(
+                    &[
+                        "### What changed\n\n",
+                        "1. `number` no longer rejects a leading zero, so `007` parses as 7.\n2. All 14 tests pass,\n   - including `number_accepts_leading_zeros`.\n\n```rust\n// leading zeros are fine now\nlet (rest, n): (&str, u64) = number(\"007\")?;\nassert_eq!(n, 7);\n```\n\n> I did **not** commit: you want to review the change first.\n\n---\n\nSee [the parsekit docs](https://docs.rs/parsekit) for the other parsers; the ~~leading-zero check~~ is gone.",
+                    ],
+                    Vec::new(),
+                )
+            },
+        ],
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn chat_tools_approval() {
+    let (home, mut map) = world("golden-tools").await;
+    parsekit_sources(&home);
+    let mut c = Client::start(&home, fix_number());
+    check("chat_tools_approval", &mut c, &mut map, Scope::all()).await;
 }
 
 #[tokio::test]
