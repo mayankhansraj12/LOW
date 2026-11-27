@@ -106,19 +106,12 @@ public struct IconButton: View {
 
     public var body: some View {
         let chord = shortcut.map { keymap.chord($0) }
-        Button {
-            if let isOn {
-                isOn.wrappedValue.toggle()
-            } else if menu != nil {
-                menuOpen = true
-            } else {
-                action()
-            }
-        } label: {
+        Button(action: activate) {
             Interactive(isSelected: menuOpen) { state in content(state) }
         }
         .buttonStyle(PressReporting())
         .focusEffectDisabled()
+        .activatesOnEnter(activate)
         .background {
             if menuOpen, let menu {
                 NativeMenuHost(entries: menu, above: false, look: look) { menuOpen = false }
@@ -129,6 +122,16 @@ public struct IconButton: View {
             IconButton.descriptor(
                 name: name, isOn: isOn?.wrappedValue, hasMenu: menu != nil, shortcut: chord,
                 isEnabled: isEnabled))
+    }
+
+    private func activate() {
+        if let isOn {
+            isOn.wrappedValue.toggle()
+        } else if menu != nil {
+            menuOpen = true
+        } else {
+            action()
+        }
     }
 
     private func content(_ state: ControlState) -> some View {

@@ -187,6 +187,15 @@ struct ComponentsA11yTests {
             ).value == "Idle, api-server, 3d")
     }
 
+    @Test("an untitled session row is named by what it shows")
+    func untitledSessionRow() {
+        let d = SessionListRow.descriptor(
+            title: "", state: .idle, detail: nil, project: "api-server", time: "now",
+            isSelected: false)
+        #expect(d.name == SessionListRow.untitled)
+        #expect(!d.name.isEmpty)
+    }
+
     @Test("navigation rows: buttons Local models and Settings, selected")
     func navigationRows() {
         #expect(

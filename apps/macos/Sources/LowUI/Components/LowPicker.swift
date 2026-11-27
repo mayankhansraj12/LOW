@@ -116,6 +116,7 @@ public struct LowPicker: View {
     let entries: [MenuEntry]
     @State private var isOpen = false
     @Environment(\.look) private var look
+    @Environment(\.isEnabled) private var isEnabled
 
     /// - Parameters:
     ///   - label: the current choice.
@@ -182,7 +183,7 @@ public struct LowPicker: View {
             }
         }
         .help(label)
-        .accessibility(LowPicker.descriptor(name: name, value: label))
+        .accessibility(LowPicker.descriptor(name: name, value: label, isEnabled: isEnabled))
     }
 
     /// The width of an inline picker at most, and of an outlined one (5.5).
@@ -387,30 +388,61 @@ final class MenuRequest: NSObject {
 
 extension View {
     /// A context menu (7.5) of the same entries a menu takes: the system's menu, opened at
-    /// the pointer with the secondary button, the menu key or Shift+F10.
+    /// the pointer with the secondary button, or below the view with Shift+F10 while it, or
+    /// something in it, has keyboard focus.
     public func lowContextMenu(_ entries: [MenuEntry]) -> some View {
-        contextMenu {
-            ForEach(entries) { entry in
-                switch entry {
-                case .item(let item):
-                    Button(role: item.isDestructive ? .destructive : nil) {
-                        item.action()
-                    } label: {
-                        if let symbol = item.icon?.symbol {
-                            Label(item.title, systemImage: symbol)
-                        } else {
-                            Text(item.title)
+        modifier(LowContextMenu(entries: entries))
+    }
+}
+
+private struct LowContextMenu: ViewModifier {
+    let entries: [MenuEntry]
+    @State private var isOpen = false
+    @Environment(\.look) private var look
+
+    /// F10, which with Shift opens the context menu of the focused item.
+    private static let f10 = KeyEquivalent(Character(UnicodeScalar(UInt16(NSF10FunctionKey))!))
+
+    func body(content: Content) -> some View {
+        if entries.isEmpty {
+            content
+        } else {
+            content
+                .contextMenu {
+                    ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
+                        switch entry {
+                        case .item(let item):
+                            Button(role: item.isDestructive ? .destructive : nil) {
+                                item.action()
+                            } label: {
+                                if let symbol = item.icon?.symbol {
+                                    Label(item.title, systemImage: symbol)
+                                } else {
+                                    Text(item.title)
+                                }
+                            }
+                            .disabled(!item.isEnabled)
+                        case .head(let text):
+                            Text(text)
+                        case .separator:
+                            Divider()
+                        case .note(let text):
+                            Text(text)
                         }
                     }
-                    .disabled(!item.isEnabled)
-                case .head(let text):
-                    Text(text)
-                case .separator:
-                    Divider()
-                case .note(let text):
-                    Text(text)
                 }
-            }
+                .onKeyPress(keys: [LowContextMenu.f10]) { press in
+                    guard press.modifiers.contains(.shift) else { return .ignored }
+                    isOpen = true
+                    return .handled
+                }
+                .background {
+                    if isOpen {
+                        NativeMenuHost(entries: entries, above: false, look: look) {
+                            isOpen = false
+                        }
+                    }
+                }
         }
     }
 }
@@ -433,7 +465,8 @@ public struct MenuPanel: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(entries) { entry in
+            // By position: separators, and items with the same title, repeat their ids.
+            ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
                 switch entry {
                 case .item(let item):
                     MenuRow(item: item, isHighlighted: item.id == highlighted)
@@ -480,6 +513,7 @@ struct MenuRow: View {
         }
         .buttonStyle(PressReporting())
         .focusEffectDisabled()
+        .activatesOnEnter { item.action() }
         .disabled(!item.isEnabled)
         .accessibility(item.descriptor)
     }
@@ -489,7 +523,8 @@ struct MenuRow: View {
         let label: ColorRole = !enabled ? .textDisabled : item.isDestructive ? .error : .text
         return HStack(spacing: Tokens.Space.sp8) {
             if let icon = item.icon {
-                LowIcon(icon).foregroundStyle(look.color(enabled ? .textMuted : .textDisabled))
+                // Icons take the colour of the text they sit with (3.9).
+                LowIcon(icon).foregroundStyle(look.color(label))
             } else {
                 LowGlyph(.check)
                     .foregroundStyle(look.color(.accent))

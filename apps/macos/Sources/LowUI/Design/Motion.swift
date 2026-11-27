@@ -21,7 +21,9 @@ public enum MotionSpeed: Hashable, Sendable {
 
 extension Look {
     /// Motion is reduced: by the setting, and always in low-memory mode (10.3). Every
-    /// duration is then 0 and the spinner does not rotate.
+    /// duration is then 0. The spinner stops turning only with the setting itself: in
+    /// low-memory mode it turns 4 times a second, as 10.3's table says (3.8 rule 7 says it
+    /// stops; the two disagree, and the lead decides).
     public var reducesMotion: Bool { reduceMotion || lowMemory }
 
     /// The animation for something appearing or growing (`easing.enter`), or nil when

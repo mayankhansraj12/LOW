@@ -138,9 +138,10 @@ public struct LowButton: View {
         let pressed = state.isPressed
         switch variant {
         case .secondary:
+            // The outline follows the pointer: Space held without it keeps `border`.
             return Appearance(
                 fill: .surface, layers: pressed ? [.pressed] : hover ? [.hover] : [],
-                outline: hover || pressed ? .borderStrong : .border, foreground: .text)
+                outline: state.isHovered ? .borderStrong : .border, foreground: .text)
         case .primary:
             return Appearance(
                 fill: pressed ? .accentPressed : hover ? .accentHover : .accent,
@@ -170,19 +171,14 @@ public struct LowButton: View {
     }
 
     public var body: some View {
-        Button {
-            if menu != nil {
-                menuOpen = true
-            } else if !isLoading {
-                action()
-            }
-        } label: {
+        Button(action: activate) {
             parts
         }
         .buttonStyle(
             LowButtonStyle(variant, size: size, isLoading: isLoading, isActive: menuOpen)
         )
         .focusEffectDisabled()
+        .activatesOnEnter(activate)
         .background {
             if menuOpen, let menu {
                 NativeMenuHost(entries: menu, above: false, look: look) { menuOpen = false }
@@ -192,6 +188,14 @@ public struct LowButton: View {
             LowButton.descriptor(
                 title, hasMenu: menu != nil, keycap: keycap.map { keymap.chord($0) },
                 isEnabled: isEnabled))
+    }
+
+    private func activate() {
+        if menu != nil {
+            menuOpen = true
+        } else if !isLoading {
+            action()
+        }
     }
 
     private var parts: some View {

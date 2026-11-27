@@ -143,10 +143,16 @@ public struct Chip: View {
     public var body: some View {
         if let action {
             Button(action: action) {
-                Interactive(isSelected: isSelected) { state in content(state) }
+                Interactive(isSelected: isSelected) { state in
+                    content(state)
+                        .hitTarget(
+                            width: look.fixed.hitMin,
+                            height: isPreset ? look.scaled(28) : look.fixed.chip, look: look)
+                }
             }
             .buttonStyle(PressReporting())
             .focusEffectDisabled()
+            .activatesOnEnter(action)
             .accessibility(Chip.descriptor(label, clickable: true, isSelected: isSelected))
         } else {
             content(.normal)

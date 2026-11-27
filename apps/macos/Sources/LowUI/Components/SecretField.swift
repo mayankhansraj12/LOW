@@ -3,15 +3,17 @@ import SwiftUI
 /// A secret field (ui-spec 5.6), for API keys: the value is drawn as dots in a
 /// `SecureField`, and an `eye` icon button shows it while it is pressed on. The value is
 /// never logged, never placed in a tooltip or an accessibility value, and cannot be copied
-/// while hidden.
+/// while hidden. Enter runs `onSubmit`; Esc restores the value it had when focus arrived.
 public struct SecretField: View {
     let label: String
     @Binding var text: String
     let placeholder: String
     let help: String?
     let error: String?
+    let onSubmit: () -> Void
     @State private var shown = false
     @State private var isHovered = false
+    @State private var valueAtFocus = ""
     @FocusState private var isFocused: Bool
     @Environment(\.look) private var look
     @Environment(\.isEnabled) private var isEnabled
@@ -19,13 +21,14 @@ public struct SecretField: View {
 
     public init(
         _ label: String, text: Binding<String>, placeholder: String = "", help: String? = nil,
-        error: String? = nil
+        error: String? = nil, onSubmit: @escaping () -> Void = {}
     ) {
         self.label = label
         self._text = text
         self.placeholder = placeholder
         self.help = help
         self.error = error
+        self.onSubmit = onSubmit
     }
 
     /// Role and name: a text field whose value is never exposed.
@@ -33,9 +36,9 @@ public struct SecretField: View {
         FieldLook.descriptor(label, value: "", isSecret: true)
     }
 
-    /// The name of the eye button: what pressing it does.
+    /// The name of the eye button, as the mockups title it: what pressing it does.
     public nonisolated static func eyeName(shown: Bool) -> String {
-        shown ? "Hide" : "Show"
+        shown ? "Hide key" : "Show key"
     }
 
     public var body: some View {
@@ -56,6 +59,7 @@ public struct SecretField: View {
                     .textFieldStyle(.plain)
                     .lowFont(.ui)
                     .foregroundStyle(look.color(isEnabled ? .text : .textDisabled))
+                    .tint(look.color(.accent))
                     .focused($isFocused)
                     .focusEffectDisabled()
                     .background(alignment: .leading) {
@@ -68,11 +72,17 @@ public struct SecretField: View {
                                 .accessibilityHidden(true)
                         }
                     }
+                    .onSubmit(onSubmit)
+                    .onChange(of: isFocused) { _, focused in
+                        if focused { valueAtFocus = text }
+                    }
+                    .onExitCommand { text = valueAtFocus }
                     .accessibility(SecretField.descriptor(label))
                     IconButton(
                         shown ? .eyeOff : .eye, name: SecretField.eyeName(shown: shown),
                         isOn: $shown, size: .small
                     )
+                    .padding(.trailing, FieldLook.trailingButtonOffset)
                 }
             }
             .onHover { isHovered = $0 }

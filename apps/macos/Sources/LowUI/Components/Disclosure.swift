@@ -67,6 +67,7 @@ public struct Disclosure<Label: View, Content: View>: View {
             }
             .buttonStyle(PressReporting())
             .focusEffectDisabled()
+            .activatesOnEnter { isExpanded.toggle() }
             .onKeyPress(.rightArrow) {
                 isExpanded = true
                 return .handled
@@ -78,7 +79,11 @@ public struct Disclosure<Label: View, Content: View>: View {
             .accessibility(
                 Disclosure.descriptor(name: name, value: value, isExpanded: isExpanded))
             if isExpanded {
-                content.transition(.opacity.animation(look.animation(.base)))
+                // Opening fades in over `base_ms`; closing leaves with the exit easing (3.8).
+                content.transition(
+                    .asymmetric(
+                        insertion: .opacity.animation(look.animation(.base)),
+                        removal: .opacity.animation(look.exitAnimation)))
             }
         }
     }

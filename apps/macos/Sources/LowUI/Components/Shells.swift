@@ -68,11 +68,13 @@ public struct PopoverShell<Content: View>: View {
     }
 
     public var body: some View {
-        let body =
+        // 320 wide; wider content may take it to 480.
+        let body = CappedWidth(Tokens.Layout.popoverMaxW) {
             content
-            .padding(Tokens.Space.sp12)
-            .frame(width: Tokens.Layout.popoverW, alignment: .leading)
-            .foregroundStyle(look.color(.text))
+                .padding(Tokens.Space.sp12)
+                .frame(minWidth: Tokens.Layout.popoverW, alignment: .leading)
+        }
+        .foregroundStyle(look.color(.text))
         if inSystem {
             body.background(look.color(.overlay))
         } else {

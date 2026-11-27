@@ -11,18 +11,22 @@ public struct TabItem<Value: Hashable>: Identifiable {
     public var badge: String?
     /// What the badge means, for assistive technology ("2 files", "3 of 5").
     public var badgeValue: String?
+    /// The tab's shortcut, shown in its tooltip when the bar shows icons only (Changes:
+    /// ⇧⌘D).
+    public var shortcut: KeyAction?
 
     public var id: Value { value }
 
     public init(
         _ value: Value, _ label: String, icon: Icon? = nil, badge: String? = nil,
-        badgeValue: String? = nil
+        badgeValue: String? = nil, shortcut: KeyAction? = nil
     ) {
         self.value = value
         self.label = label
         self.icon = icon
         self.badge = badge
         self.badgeValue = badgeValue
+        self.shortcut = shortcut
     }
 }
 
@@ -44,6 +48,7 @@ public struct TabBar<Value: Hashable>: View {
     @Environment(\.look) private var look
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.previewInteraction) private var forced
+    @Environment(\.keymap) private var keymap
 
     public init(
         _ name: String, selection: Binding<Value>, tabs: [TabItem<Value>], iconsOnly: Bool = false
@@ -144,7 +149,12 @@ public struct TabBar<Value: Hashable>: View {
             }
         }
         .contentShape(Rectangle())
-        .help(iconsOnly ? tab.label : "")
+        // An icon without a label has a tooltip with its name and shortcut (5.1).
+        .help(
+            iconsOnly
+                ? IconButton.tooltip(tab.label, shortcut: tab.shortcut.map { keymap.chord($0) })
+                : ""
+        )
         .onHover { inside in
             if inside {
                 self.hovered = tab.value

@@ -123,6 +123,7 @@ public struct StatusGlyph: View {
 
     private let mark: Mark
     @Environment(\.look) private var look
+    @Environment(\.isEnabled) private var isEnabled
 
     /// The glyph of a session's state; an empty column for idle.
     public init(_ kind: StatusKind) {
@@ -141,21 +142,23 @@ public struct StatusGlyph: View {
 
     public var body: some View {
         // The column keeps its width when it is empty (idle).
-        ZStack {
+        // Disabled (5.1): the glyph in `text_disabled`, as the text beside it.
+        func role(_ role: ColorRole) -> Color { look.color(isEnabled ? role : .textDisabled) }
+        return ZStack {
             Color.clear
             switch mark {
             case .session(let kind):
                 if let glyph = kind.glyph {
-                    LowGlyph(glyph).foregroundStyle(look.color(kind.role))
+                    LowGlyph(glyph).foregroundStyle(role(kind.role))
                 }
             case .tool(let state):
-                if let role = state.role {
-                    LowGlyph(state.glyph).foregroundStyle(look.color(role))
+                if let glyphRole = state.role {
+                    LowGlyph(state.glyph).foregroundStyle(role(glyphRole))
                 } else {
                     LowGlyph(state.glyph)
                 }
             case .todo(let status):
-                LowGlyph(status.glyph).foregroundStyle(look.color(status.glyphRole))
+                LowGlyph(status.glyph).foregroundStyle(role(status.glyphRole))
             }
         }
         .frame(width: column, height: look.fixed.statusGlyph)
@@ -230,7 +233,10 @@ public struct Spinner: View {
                 glyph
             }
         }
-        .accessibility(Spinner.descriptor, grouping: .combine)
+        // A progress indicator named "Working" for assistive technology (8.3).
+        .accessibilityRepresentation {
+            ProgressView { Text(A11y.working) }
+        }
     }
 
     @ViewBuilder private var glyph: some View {

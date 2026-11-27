@@ -21,6 +21,9 @@ struct ComponentsInputsTests {
                 == Appearance(foreground: .text))
         #expect(
             Segmented<Pick>.appearance(isSelected: true, isHovered: false, isEnabled: false)
+                == Appearance(outline: .borderSubtle, foreground: .textDisabled))
+        #expect(
+            Segmented<Pick>.appearance(isSelected: false, isHovered: false, isEnabled: false)
                 == Appearance(foreground: .textDisabled))
         for look in sampleLooks {
             let view = Segmented(
@@ -169,7 +172,7 @@ struct ComponentsInputsTests {
         #expect(
             ShortcutField.descriptor("Toggle sidebar", chord: deny, capturing: false).value == "⇧⌘⌫"
         )
-        #expect(SecretField.eyeName(shown: false) == "Show")
-        #expect(SecretField.eyeName(shown: true) == "Hide")
+        #expect(SecretField.eyeName(shown: false) == "Show key")
+        #expect(SecretField.eyeName(shown: true) == "Hide key")
     }
 }

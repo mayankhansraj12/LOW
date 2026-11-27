@@ -56,6 +56,7 @@ public struct RadioCard: View {
         }
         .buttonStyle(PressReporting())
         .focusEffectDisabled()
+        .activatesOnEnter(action)
         .accessibility(RadioCard.descriptor(title, detail: detail, isSelected: isSelected))
     }
 
@@ -63,9 +64,11 @@ public struct RadioCard: View {
         let enabled = state.isEnabled
         return HStack(alignment: .top, spacing: 10) {
             if let icon {
-                LowIcon(icon).foregroundStyle(look.color(enabled ? .textMuted : .textDisabled))
+                // Icons take the colour of the text they sit with (3.9).
+                LowIcon(icon).foregroundStyle(look.color(enabled ? .text : .textDisabled))
             }
-            VStack(alignment: .leading, spacing: 0) {
+            // The description 2 below the title, as the mockup sets it.
+            VStack(alignment: .leading, spacing: Tokens.Space.sp2) {
                 HStack(spacing: Tokens.Space.sp8) {
                     Text(title)
                         .lowFont(.uiStrong)
@@ -187,7 +190,16 @@ public struct RadioCardGroup<Value: Hashable>: View {
             }
             return .handled
         }
-        .accessibility(RadioCardGroup.descriptor(name), grouping: .contain)
+        // Assistive technology sees a radio group (5.7); each radio says its title and
+        // description.
+        .accessibilityRepresentation {
+            Picker(name, selection: $selection) {
+                ForEach(options) { option in
+                    Text("\(option.title), \(option.detail)").tag(option.value)
+                }
+            }
+            .pickerStyle(.radioGroup)
+        }
     }
 
     /// Role and name: a radio group whose radios are the cards.

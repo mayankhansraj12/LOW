@@ -12,6 +12,10 @@ public enum FieldSize: Hashable, Sendable {
 /// `border_strong`; focused, `accent` and the focus ring; in error, `error`; disabled, no
 /// fill and `text_disabled`; read-only, no fill and `border_subtle`.
 public enum FieldLook {
+    /// How far a trailing icon button reaches into the field's side padding, as the mockups
+    /// draw it (`.field .ibtn { margin-right: -6px }`): its edge sits 4 from the field's.
+    static let trailingButtonOffset: CGFloat = -6
+
     public static func appearance(state: ControlState, isReadOnly: Bool = false) -> Appearance {
         if !state.isEnabled {
             return Appearance(outline: .borderSubtle, foreground: .textDisabled)
@@ -217,6 +221,9 @@ public struct LowField: View {
             .textFieldStyle(.plain)
             .lowFont(.ui)
             .foregroundStyle(look.color(isEnabled ? .text : .textDisabled))
+            // The caret in `accent` where the system follows the tint; its width stays the
+            // system's (3.6 asks for 2 pt).
+            .tint(look.color(.accent))
             .focused($isFocused)
             .focusEffectDisabled()
             .background(alignment: multiline ? .topLeading : .leading) {
@@ -288,6 +295,7 @@ public struct SearchField: View {
                     .textFieldStyle(.plain)
                     .lowFont(.ui)
                     .foregroundStyle(look.color(isEnabled ? .text : .textDisabled))
+                    .tint(look.color(.accent))
                     .focused($isFocused)
                     .focusEffectDisabled()
                     .background(alignment: .leading) {
@@ -310,6 +318,7 @@ public struct SearchField: View {
                     .accessibility(SearchField.descriptor(name, value: text))
                 if !text.isEmpty {
                     IconButton(.close, name: "Clear", size: .small) { text = "" }
+                        .padding(.trailing, FieldLook.trailingButtonOffset)
                 }
             }
         }
@@ -326,22 +335,26 @@ public struct NumberField: View {
     let range: ClosedRange<Int>
     let unit: String
     let help: String?
+    let onSubmit: () -> Void
     @State private var text: String
+    @State private var valueAtFocus = ""
     @FocusState private var isFocused: Bool
     @State private var isHovered = false
     @Environment(\.look) private var look
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.previewInteraction) private var forced
 
+    /// Enter runs `onSubmit`; Esc restores the value it had when focus arrived.
     public init(
         _ label: String, value: Binding<Int>, range: ClosedRange<Int>, unit: String,
-        help: String? = nil
+        help: String? = nil, onSubmit: @escaping () -> Void = {}
     ) {
         self.label = label
         self._value = value
         self.range = range
         self.unit = unit
         self.help = help
+        self.onSubmit = onSubmit
         self._text = State(initialValue: String(value.wrappedValue))
     }
 
@@ -386,8 +399,14 @@ public struct NumberField: View {
                         .lowFont(.ui, tabular: true)
                         .fixedSize()
                         .foregroundStyle(look.color(isEnabled ? .text : .textDisabled))
+                        .tint(look.color(.accent))
                         .focused($isFocused)
                         .focusEffectDisabled()
+                        .onSubmit(onSubmit)
+                        .onChange(of: isFocused) { _, focused in
+                            if focused { valueAtFocus = text }
+                        }
+                        .onExitCommand { text = valueAtFocus }
                         .onKeyPress(keys: [.upArrow, .downArrow]) { press in
                             let next = NumberField.step(
                                 Int(text) ?? value, up: press.key == .upArrow,

@@ -56,10 +56,14 @@ public struct LowToggle: View {
                             look.color(state.isEnabled ? .text : .textDisabled))
                     }
                 }
+                .hitTarget(
+                    width: labelHidden ? look.scaled(32) : look.fixed.hitMin,
+                    height: look.scaled(18), look: look)
             }
         }
         .buttonStyle(PressReporting())
         .focusEffectDisabled()
+        .activatesOnEnter { isOn.toggle() }
         .accessibilityRepresentation {
             Toggle(label, isOn: $isOn).toggleStyle(.switch)
         }
@@ -129,7 +133,7 @@ public struct Checkbox: View {
     }
 
     public var body: some View {
-        Button {
+        let button = Button {
             isOn.toggle()
         } label: {
             Interactive { state in
@@ -140,11 +144,23 @@ public struct Checkbox: View {
                             look.color(state.isEnabled ? .text : .textDisabled))
                     }
                 }
+                .hitTarget(
+                    width: labelHidden ? look.scaled(16) : look.fixed.hitMin,
+                    height: look.scaled(16), look: look)
             }
         }
         .buttonStyle(PressReporting())
         .focusEffectDisabled()
-        .accessibility(Checkbox.descriptor(label, isOn: isOn, isMixed: isMixed))
+        .activatesOnEnter { isOn.toggle() }
+        // Assistive technology sees a checkbox (8.3); the mixed state has no checkbox of
+        // its own in SwiftUI, so it keeps the descriptor's value.
+        if isMixed {
+            button.accessibility(Checkbox.descriptor(label, isOn: isOn, isMixed: true))
+        } else {
+            button.accessibilityRepresentation {
+                Toggle(label, isOn: $isOn).toggleStyle(.checkbox)
+            }
+        }
     }
 
     private func box(_ state: ControlState) -> some View {
@@ -248,7 +264,7 @@ public struct RadioGroup<Value: Hashable>: View {
                     Text(option.label).lowFont(.ui).foregroundStyle(
                         look.color(isEnabled ? .text : .textDisabled))
                 }
-                .contentShape(Rectangle())
+                .hitTarget(width: look.fixed.hitMin, height: look.scaled(16), look: look)
                 .onHover { inside in
                     if inside {
                         hovered = option.value

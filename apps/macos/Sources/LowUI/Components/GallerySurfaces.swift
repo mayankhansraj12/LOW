@@ -49,6 +49,7 @@ struct GalleryRows: View {
     @State private var open = true
     @State private var closed = false
     @State private var lowMemory = true
+    @Environment(\.look) private var look
 
     private let menu: [MenuEntry] = [
         .item(MenuItem("Open") {}), .item(MenuItem("Rename") {}), .separator,
@@ -136,7 +137,7 @@ struct GalleryRows: View {
                     ListRow(isSelected: true, action: {}) {
                         Radio(isOn: true)
                         Text("Anthropic").lowFont(.uiMedium)
-                        Text("Claude models").lowFont(.ui).opacity(0.7)
+                        Text("Claude models").lowFont(.ui).foregroundStyle(look.color(.textMuted))
                     }
                     CardDivider()
                     ListRow(action: {}) {

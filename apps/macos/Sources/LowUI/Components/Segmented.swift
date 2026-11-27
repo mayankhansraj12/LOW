@@ -54,7 +54,11 @@ public struct Segmented<Value: Hashable>: View {
     public static func appearance(isSelected: Bool, isHovered: Bool, isEnabled: Bool)
         -> Appearance
     {
-        guard isEnabled else { return Appearance(foreground: .textDisabled) }
+        guard isEnabled else {
+            // Disabled (5.1): no fill and a `border_subtle` outline, so the selection still
+            // shows.
+            return Appearance(outline: isSelected ? .borderSubtle : nil, foreground: .textDisabled)
+        }
         if isSelected {
             return Appearance(fill: .overlay, outline: .border, foreground: .textStrong)
         }
@@ -162,7 +166,7 @@ public struct Segmented<Value: Hashable>: View {
                     .matchedGeometryEffect(id: "selected", in: namespace)
             }
         }
-        .contentShape(Rectangle())
+        .hitTarget(width: look.fixed.hitMin, height: look.size.control - 6, look: look)
         .onHover { inside in
             if inside {
                 self.hovered = segment.value

@@ -64,6 +64,7 @@ public struct SessionListRow: View {
     @State private var isHovered = false
     @FocusState private var focus: RowPart?
     @Environment(\.look) private var look
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.previewInteraction) private var forced
 
     /// - Parameters:
@@ -98,6 +99,15 @@ public struct SessionListRow: View {
         return (.ui, .text)
     }
 
+    /// What a session without a title shows, as the header does (6.1.2: "New session"
+    /// until the session has a title).
+    public nonisolated static let untitled = "New session"
+
+    /// The title a row shows and is named by.
+    public nonisolated static func shownTitle(_ title: String) -> String {
+        title.isEmpty ? untitled : title
+    }
+
     /// Role, name, value and state (8.3): a row named by its title; its value "{state
     /// word}, {detail}, {project}, {time}"; selected.
     public nonisolated static func descriptor(
@@ -106,7 +116,7 @@ public struct SessionListRow: View {
     ) -> A11yDescriptor {
         let parts = [state.word, detail ?? "", project, time].filter { !$0.isEmpty }
         return A11yDescriptor(
-            .row, A11y.session(title), value: parts.joined(separator: ", "),
+            .row, A11y.session(shownTitle(title)), value: parts.joined(separator: ", "),
             state: isSelected ? .selected : [])
     }
 
@@ -115,7 +125,7 @@ public struct SessionListRow: View {
         // The `more` button shows on hover and on keyboard focus, on the row or on itself.
         let showMore =
             (isHovered || focus != nil || forced.contains(.hover) || forced.contains(.focused))
-            && !menu.isEmpty
+            && !menu.isEmpty && isEnabled
         ZStack(alignment: compact ? .trailing : .topTrailing) {
             Button(action: action) {
                 Interactive(isSelected: isSelected) { state in
@@ -125,7 +135,12 @@ public struct SessionListRow: View {
             .buttonStyle(PressReporting())
             .focusEffectDisabled()
             .focused($focus, equals: .row)
-            .help(compact ? "\(title)\n\(line2)" : title)
+            .activatesOnEnter(action)
+            .help(
+                compact
+                    ? "\(SessionListRow.shownTitle(title))\n\(line2)"
+                    : SessionListRow.shownTitle(title)
+            )
             .accessibility(
                 SessionListRow.descriptor(
                     title: title, state: state, detail: detail, project: project, time: time,
@@ -149,25 +164,28 @@ public struct SessionListRow: View {
 
     private func content(compact: Bool, hidesTime: Bool) -> some View {
         let style = SessionListRow.titleStyle(isSelected: isSelected, isUnread: isUnread)
+        // Disabled (5.1; 6.1.1: the sessions of a project whose folder is missing): all of
+        // it in `text_disabled`.
+        func role(_ role: ColorRole) -> ColorRole { isEnabled ? role : .textDisabled }
         return HStack(alignment: .top, spacing: Tokens.Space.sp8) {
             StatusGlyph(state).lineBox(.ui)
             VStack(alignment: .leading, spacing: Tokens.Space.sp2) {
                 HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.sp8) {
-                    Text(title.isEmpty ? A11y.newSession : title)
+                    Text(SessionListRow.shownTitle(title))
                         .lowFont(style.role)
-                        .foregroundStyle(look.color(style.color))
+                        .foregroundStyle(look.color(role(style.color)))
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Text(time)
                         .lowFont(.micro, tabular: true)
-                        .foregroundStyle(look.color(.textMuted))
+                        .foregroundStyle(look.color(role(.textMuted)))
                         .opacity(hidesTime ? 0 : 1)
                 }
                 .lineBox(.ui)
                 if !compact {
                     Text(line2)
                         .lowFont(.small)
-                        .foregroundStyle(look.color(state.lineRole))
+                        .foregroundStyle(look.color(role(state.lineRole)))
                         .lineLimit(1)
                         .lineBox(.small)
                 }
@@ -206,6 +224,7 @@ public struct ProjectListRow: View {
     @State private var isHovered = false
     @FocusState private var focus: RowPart?
     @Environment(\.look) private var look
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.previewInteraction) private var forced
 
     public init(
@@ -239,7 +258,8 @@ public struct ProjectListRow: View {
     public var body: some View {
         // The buttons show on hover and on keyboard focus, on the row or on themselves.
         let hovering =
-            isHovered || focus != nil || forced.contains(.hover) || forced.contains(.focused)
+            isEnabled
+            && (isHovered || focus != nil || forced.contains(.hover) || forced.contains(.focused))
         ZStack(alignment: .trailing) {
             Button {
                 isOpen.toggle()
@@ -251,6 +271,7 @@ public struct ProjectListRow: View {
             .buttonStyle(PressReporting())
             .focusEffectDisabled()
             .focused($focus, equals: .row)
+            .activatesOnEnter { isOpen.toggle() }
             .onKeyPress(.rightArrow) {
                 isOpen = true
                 return .handled
@@ -280,15 +301,17 @@ public struct ProjectListRow: View {
     }
 
     private func content(hovering: Bool) -> some View {
-        HStack(spacing: Tokens.Space.sp4) {
+        let muted = look.color(isEnabled ? .textMuted : .textDisabled)
+        return HStack(spacing: Tokens.Space.sp4) {
             LowIcon(isOpen ? .chevronDown : .chevronRight, size: .mini)
-                .foregroundStyle(look.color(.textMuted))
+                .foregroundStyle(muted)
             if isMissing {
-                LowIcon(.alert, size: .mini).foregroundStyle(look.color(.warning))
+                LowIcon(.alert, size: .mini)
+                    .foregroundStyle(look.color(isEnabled ? .warning : .textDisabled))
             }
             Text(name)
                 .lowFont(.smallStrong)
-                .foregroundStyle(look.color(.textMuted))
+                .foregroundStyle(muted)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if !isOpen && !hovering {
@@ -341,6 +364,7 @@ public struct ShowMoreRow: View {
         }
         .buttonStyle(PressReporting())
         .focusEffectDisabled()
+        .activatesOnEnter(action)
         .accessibility(ShowMoreRow.descriptor(count))
     }
 }
@@ -407,6 +431,7 @@ public struct NavRow: View {
         }
         .buttonStyle(PressReporting())
         .focusEffectDisabled()
+        .activatesOnEnter(action)
         .accessibility(NavRow.descriptor(label, isSelected: isSelected))
     }
 }
@@ -445,6 +470,7 @@ public struct FileRow: View {
     @State private var isHovered = false
     @FocusState private var focus: RowPart?
     @Environment(\.look) private var look
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.previewInteraction) private var forced
 
     public init(
@@ -492,7 +518,7 @@ public struct FileRow: View {
     }
 
     public var body: some View {
-        let hovering = isHovered || forced.contains(.hover)
+        let hovering = isEnabled && (isHovered || forced.contains(.hover))
         let rowFocused = focus == .row || forced.contains(.focused)
         HStack(spacing: Tokens.Space.sp8) {
             Button(action: action) {
@@ -505,6 +531,7 @@ public struct FileRow: View {
             .buttonStyle(PressReporting())
             .focusEffectDisabled()
             .focused($focus, equals: .row)
+            .activatesOnEnter(action)
             // The revert button shows on hover and on keyboard focus (7.3).
             if hovering || focus != nil {
                 IconButton(.undo, name: A11y.revertThisFile, size: .small, action: onRevert)
@@ -512,12 +539,12 @@ public struct FileRow: View {
             }
             HStack(spacing: Tokens.Space.sp6) {
                 ForEach(FileRow.counts(added: added, removed: removed), id: \.0) { text, role in
-                    Text(text).foregroundStyle(look.color(role))
+                    Text(text).foregroundStyle(look.color(self.role(role)))
                 }
             }
             .lowFont(.codeSmall, weight: .medium)
             if isReviewed {
-                LowGlyph(.check).foregroundStyle(look.color(.textMuted))
+                LowGlyph(.check).foregroundStyle(look.color(role(.textMuted)))
             }
         }
         .padding(.leading, Tokens.Space.sp12)
@@ -535,23 +562,28 @@ public struct FileRow: View {
             grouping: .contain)
     }
 
+    /// A role, or `text_disabled` while the row is disabled (5.1).
+    private func role(_ role: ColorRole) -> ColorRole {
+        isEnabled ? role : .textDisabled
+    }
+
     private var kindMark: some View {
         let mark = change.mark
         // `micro`, mono, weight 600.
         return Text(mark.letter)
             .font(.system(size: look.fontSize(.micro), weight: .semibold, design: .monospaced))
-            .foregroundStyle(look.color(mark.color))
+            .foregroundStyle(look.color(role(mark.color)))
             .frame(width: look.scaled(16), height: look.scaled(16))
             .background(
                 RoundedRectangle(cornerRadius: Tokens.Radius.xs, style: .continuous)
-                    .fill(look.layer(mark.fill)))
+                    .fill(isEnabled ? look.layer(mark.fill) : .clear))
     }
 
     private var pathText: some View {
         let parts = FileRow.split(path)
         return
-            (Text(parts.folders).foregroundStyle(look.color(.textMuted))
-            + Text(parts.name).foregroundStyle(look.color(.text)))
+            (Text(parts.folders).foregroundStyle(look.color(role(.textMuted)))
+            + Text(parts.name).foregroundStyle(look.color(role(.text))))
             .lowFont(.codeSmall)
             .lineLimit(1)
             .truncationMode(.middle)
@@ -617,8 +649,9 @@ public struct SettingsToggleRow: View {
         .contentShape(Rectangle())
         .onTapGesture { isOn.toggle() }
         // One target: assistive technology sees one toggle named by the row's label.
-        .accessibility(LowToggle.descriptor(label, isOn: isOn), grouping: .combine)
-        .accessibilityAction { isOn.toggle() }
+        .accessibilityRepresentation {
+            Toggle(label, isOn: $isOn).toggleStyle(.switch)
+        }
     }
 }
 
@@ -671,6 +704,7 @@ public struct ListRow<Content: View>: View {
             }
             .buttonStyle(PressReporting())
             .focusEffectDisabled()
+            .activatesOnEnter(action)
         } else {
             row
         }

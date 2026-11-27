@@ -353,7 +353,9 @@ private struct GallerySegmentedAndTabs: View {
 
     private var tabs: [TabItem<InspectorChoice>] {
         [
-            TabItem(.changes, A11y.changes, icon: .diff, badge: "2", badgeValue: "2 files"),
+            TabItem(
+                .changes, A11y.changes, icon: .diff, badge: "2", badgeValue: "2 files",
+                shortcut: .changes),
             TabItem(.plan, A11y.plan, icon: .plan, badge: "3/5", badgeValue: "3 of 5"),
             TabItem(.context, A11y.context, icon: .context),
             TabItem(.model, A11y.model, icon: .chip),
@@ -572,7 +574,7 @@ private struct GalleryStatus: View {
                         look.color(.textMuted))
                 }
                 HStack(spacing: Tokens.Space.sp8) {
-                    Spinner(.statusLine, isAnimating: true, isReading: true)
+                    Spinner(.statusLine, isReading: true)
                     Text("Reading 4.1K of 8.1K tok").lowFont(.small)
                 }
             }
