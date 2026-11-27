@@ -9,8 +9,8 @@ low-local        low-types, low-providers
 low-core         low-types, low-providers, low-local
 low-view         low-types
 low-tui          low-types, low-view, low-core
-low-gui          low-types, low-view, low-core
-low (binary)     all of the above; low-gui only with the `gui` feature
+low-app          low-types, low-view, low-core, low-providers
+low (binary)     all of the above; low-app only with the `gui` feature
 ```
 
 | Crate | What lives there |
@@ -20,8 +20,8 @@ low (binary)     all of the above; low-gui only with the `gui` feature
 | `low-local` | Everything about running models on this machine: hardware probe, llama-server discovery and capability probe, GGUF reader, model shape (attention layout, KV per token), the memory-fit planner, the llama-server manager, and Hugging Face downloads. |
 | `low-core` | The agent: config (paths, schema, in-place edits), secrets, the model catalog, tools, permissions, the context engine, memory files, system prompts, sessions, and the engine that ties them together. |
 | `low-view` | Frontend-neutral UI state: an `AppState` built from a `Snapshot` plus `Event`s, markdown parsing, themes, slash commands and UI preferences. |
-| `low-tui` / `low-gui` | The terminal (ratatui) and window (egui) frontends. Both render the same `AppState`. The GUI is behind the `gui` feature so terminal-only builds stay small. |
-| `low` | The binary: CLI parsing, turning flags and config into a provider (`wiring.rs`), the subcommands, and the TUI/GUI switch. |
+| `low-tui` / `low-app` | The terminal (ratatui) frontend, and the desktop app (egui) with its own `low-app` program. Both render the same `AppState`. The app's drawing code is plain egui and is tested without a window; the window itself is behind the `native` feature. |
+| `low` | The terminal program: CLI parsing, the subcommands, and the TUI. Turning a model request into a provider (`low-core/src/wiring.rs`) is shared with the app. |
 
 ## The engine
 

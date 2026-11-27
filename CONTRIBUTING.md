@@ -25,7 +25,7 @@ ground rules shape every change.
 | `low-core` | Config, engine, context management, tools, permissions, sessions |
 | `low-view` | Shared view-model, markdown, themes, slash commands |
 | `low-tui` | Terminal UI (ratatui) |
-| `low-gui` | GUI (egui), optional |
+| `low-app` | The desktop app (egui) and the `low-app` program |
 | `low` | The binary |
 
 ## Before opening a PR
