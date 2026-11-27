@@ -12,6 +12,7 @@ use crate::jobs::{JobEnv, Jobs};
 use crate::models::{self, Machine, PullPlan};
 use crate::project::Projects;
 use crate::secrets::{KeyStore, Keys};
+use crate::session::archive::Archive;
 use crate::session::index::SessionIndex;
 use crate::setup::Endpoints;
 use crate::wiring::{self, ModelRequest, SessionOptions, Target};
@@ -139,6 +140,7 @@ struct Inner {
     config: Mutex<Config>,
     projects: Mutex<Projects>,
     index: Mutex<SessionIndex>,
+    archive: Mutex<Archive>,
     slots: Mutex<HashMap<SessionId, Slot>>,
     /// Local servers started by sessions of this process; stopped at shutdown.
     owned_servers: Mutex<BTreeSet<String>>,
@@ -190,6 +192,7 @@ impl Host {
             }
         };
         let mut index = SessionIndex::open(&cfg.paths);
+        let archive = Archive::load(&cfg.paths);
         let mut projects = Projects::load(&cfg.paths);
         if projects.discover(&cfg.paths, &mut index) > 0 {
             let _ = projects.save();
@@ -214,6 +217,7 @@ impl Host {
                 config: Mutex::new(config),
                 projects: Mutex::new(projects),
                 index: Mutex::new(index),
+                archive: Mutex::new(archive),
                 slots: Mutex::new(HashMap::new()),
                 owned_servers: Mutex::new(BTreeSet::new()),
                 jobs,
@@ -306,16 +310,61 @@ impl Host {
             .join(format!("{}.jsonl", id.0))
     }
 
-    /// Saved sessions of a project, newest first.
+    /// Saved sessions of a project, newest first, without the archived ones.
     pub fn sessions(&self, project: &ProjectId) -> Vec<SessionMeta> {
+        self.list_sessions(project, false)
+    }
+
+    /// The archived sessions of a project, newest first.
+    pub fn sessions_archived(&self, project: &ProjectId) -> Vec<SessionMeta> {
+        self.list_sessions(project, true)
+    }
+
+    fn list_sessions(&self, project: &ProjectId, archived: bool) -> Vec<SessionMeta> {
         let Some(p) = self.project(project) else {
             return Vec::new();
         };
         let dir = self.sessions_dir_of(&p);
-        let mut idx = self.inner.index.lock().unwrap();
-        let list = idx.project(&dir);
-        let _ = idx.save();
-        list
+        let list = {
+            let mut idx = self.inner.index.lock().unwrap();
+            let list = idx.project(&dir);
+            let _ = idx.save();
+            list
+        };
+        let key = engine::project_key(&p.path);
+        let archive = self.inner.archive.lock().unwrap();
+        list.into_iter()
+            .filter(|m| archive.contains(&key, &m.id) == archived)
+            .collect()
+    }
+
+    /// Archive a saved session (it leaves [`Host::sessions`] for
+    /// [`Host::sessions_archived`]; its log stays as it is) or bring it back. Sends
+    /// [`AppEvent::SessionsChanged`] when that changed anything.
+    pub fn archive_session(
+        &self,
+        project: &ProjectId,
+        id: &SessionId,
+        archived: bool,
+    ) -> Result<(), HostError> {
+        let p = self.project(project).ok_or(HostError::UnknownProject)?;
+        if !self.log_path(&p, id).is_file() {
+            return Err(HostError::UnknownSession);
+        }
+        let changed = {
+            let mut archive = self.inner.archive.lock().unwrap();
+            let changed = archive.set(&engine::project_key(&p.path), id, archived);
+            if changed {
+                archive.save()?;
+            }
+            changed
+        };
+        if changed {
+            self.emit(AppEvent::SessionsChanged {
+                project: project.clone(),
+            });
+        }
+        Ok(())
     }
 
     /// Rename a saved session, open or not; the title is kept on one line. An open
@@ -879,6 +928,70 @@ mod tests {
             Err(HostError::UnknownSession)
         ));
         host.shutdown().await;
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[tokio::test]
+    async fn archiving_hides_a_session_and_unarchiving_brings_it_back() {
+        let (home, host, mut rx) = host("archive");
+        let dir = home.join("proj");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = host.add_project(&dir).unwrap();
+        let mut ids = Vec::new();
+        for text in ["first", "second"] {
+            let s = host
+                .open(OpenSession::New {
+                    project: p.id.clone(),
+                    model: None,
+                })
+                .await
+                .unwrap();
+            s.engine.send(Op::UserMessage { text: text.into() });
+            wait_for(&mut rx, |e| matches!(e, AppEvent::SessionsChanged { .. })).await;
+            host.close(&s.id);
+            ids.push(s.id);
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        while rx.try_recv().is_ok() {}
+        assert_eq!(host.sessions(&p.id).len(), 2);
+        assert!(host.sessions_archived(&p.id).is_empty());
+
+        host.archive_session(&p.id, &ids[0], true).unwrap();
+        assert_eq!(
+            rx.try_recv().ok(),
+            Some(AppEvent::SessionsChanged {
+                project: p.id.clone()
+            })
+        );
+        let listed: Vec<SessionId> = host.sessions(&p.id).into_iter().map(|m| m.id).collect();
+        assert_eq!(listed, vec![ids[1].clone()]);
+        let archived = host.sessions_archived(&p.id);
+        assert_eq!(archived.len(), 1);
+        assert_eq!(
+            (archived[0].id.clone(), archived[0].title.as_str()),
+            (ids[0].clone(), "first")
+        );
+        assert!(host.log_path(&p, &ids[0]).is_file(), "the log stays");
+        host.archive_session(&p.id, &ids[0], true).unwrap();
+        assert!(rx.try_recv().is_err(), "already archived");
+        assert!(matches!(
+            host.archive_session(&p.id, &SessionId("20250101-0000-zzzzzz".into()), true),
+            Err(HostError::UnknownSession)
+        ));
+        assert!(matches!(
+            host.archive_session(&ProjectId("000000000000".into()), &ids[0], false),
+            Err(HostError::UnknownProject)
+        ));
+
+        // Kept across restarts, and undone.
+        host.shutdown().await;
+        drop(host);
+        let (again, mut rx) = start(&home);
+        assert_eq!(again.sessions(&p.id).len(), 1);
+        again.archive_session(&p.id, &ids[0], false).unwrap();
+        wait_for(&mut rx, |e| matches!(e, AppEvent::SessionsChanged { .. })).await;
+        assert_eq!(again.sessions(&p.id).len(), 2);
+        assert!(again.sessions_archived(&p.id).is_empty());
         let _ = std::fs::remove_dir_all(&home);
     }
 

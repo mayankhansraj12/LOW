@@ -3,6 +3,7 @@
 //! `<state>/sessions/<project-key>/<id>.jsonl` holds the log; `<id>/` beside it holds spill
 //! files and file snapshots (for rewind). Nothing is ever rewritten: a rewind is a record.
 
+pub mod archive;
 pub mod index;
 pub mod lock;
 
