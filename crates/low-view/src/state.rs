@@ -3,8 +3,8 @@
 use crate::markdown::{self, MdBlock};
 use low_types::{
     BlockKind, ContentBlock, ContextMeter, EpochReason, Event, FileChangeSummary, Level, Origin,
-    Pending, PermissionMode, ReadProgressInfo, ReasoningLevel, SessionInfo, SessionStats, Snapshot,
-    Timings, Todo, ToolSummary, TurnStats, result_text,
+    Pending, PermissionMode, Pin, ReadProgressInfo, ReasoningLevel, SessionInfo, SessionStats,
+    Snapshot, Timings, Todo, ToolSummary, TurnStats, result_text,
 };
 use std::collections::VecDeque;
 use std::time::Instant;
@@ -87,6 +87,8 @@ pub struct AppState {
     /// The last `Event::RewindPreview`: (checkpoint, files a rewind would change). Dropped
     /// when any file changes.
     pub rewind_preview: Option<(low_types::ItemId, Vec<FileChangeSummary>)>,
+    /// The pinned notes, numbered from 1 (`Command::Unpin` takes the number).
+    pub pins: Vec<Pin>,
     pub pending: VecDeque<Pending>,
     pub stats: SessionStats,
     pub last_turn: Option<TurnStats>,
@@ -149,6 +151,7 @@ impl AppState {
             changes: snap.changes.clone(),
             diff: None,
             rewind_preview: None,
+            pins: snap.pins.clone(),
             pending: snap.pending.iter().cloned().collect(),
             stats: snap.stats.clone(),
             last_turn: None,
@@ -452,6 +455,7 @@ impl AppState {
             }
             Event::Context(m) => self.meter = m.clone(),
             Event::Todos { todos } => self.todos = todos.clone(),
+            Event::Pins { pins } => self.pins = pins.clone(),
             Event::ModeChanged { mode } => self.mode = *mode,
             Event::ModelChanged { model } => self.model = model.to_string(),
             Event::ReasoningChanged { level } => self.reasoning = *level,
@@ -606,6 +610,7 @@ mod tests {
             meter: ContextMeter::default(),
             todos: Vec::new(),
             changes: Vec::new(),
+            pins: Vec::new(),
             mode: PermissionMode::Ask,
             model: ModelRef::new("local", "m"),
             reasoning: None,
@@ -816,5 +821,28 @@ mod tests {
             files: vec![row("b.rs", false, 0, 2, 1)],
         });
         assert_eq!(s.changes, vec![row("b.rs", false, 0, 2, 1)]);
+    }
+
+    #[test]
+    fn pins_come_from_the_snapshot_and_follow_their_event() {
+        let pin = |id, text: &str| Pin {
+            id,
+            text: text.into(),
+        };
+        let mut sn = snap();
+        sn.pins = vec![pin(1, "Always run cargo fmt")];
+        let mut s = AppState::new(&sn, false);
+        assert_eq!(s.pins, sn.pins);
+        s.apply(&Event::Pins {
+            pins: vec![
+                pin(1, "Always run cargo fmt"),
+                pin(2, "Keep the API stable"),
+            ],
+        });
+        assert_eq!(s.pins.len(), 2);
+        s.apply(&Event::Pins {
+            pins: vec![pin(1, "Keep the API stable")],
+        });
+        assert_eq!(s.pins, vec![pin(1, "Keep the API stable")]);
     }
 }

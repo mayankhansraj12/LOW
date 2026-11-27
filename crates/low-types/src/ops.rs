@@ -405,6 +405,15 @@ pub enum Pending {
     Ask(AskRequest),
 }
 
+/// A note the user pinned ([`Command::Pin`]): it stays in front of the model for the rest
+/// of the session, across compactions. Numbered from 1 in the order pinned;
+/// [`Command::Unpin`] takes the number, and the pins after it move up one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pin {
+    pub id: u32,
+    pub text: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
     pub session: SessionInfo,
@@ -419,6 +428,9 @@ pub struct Snapshot {
     /// Files the session has changed and not reverted, in the order it first changed them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<FileChangeSummary>,
+    /// The pinned notes, by number.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pins: Vec<Pin>,
     pub mode: PermissionMode,
     pub model: ModelRef,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -478,6 +490,10 @@ pub enum Event {
     Context(ContextMeter),
     Todos {
         todos: Vec<Todo>,
+    },
+    /// The pinned notes, whole, after one was pinned or unpinned.
+    Pins {
+        pins: Vec<Pin>,
     },
     ModeChanged {
         mode: PermissionMode,
@@ -635,6 +651,7 @@ mod tests {
             meter: ContextMeter::default(),
             todos: Vec::new(),
             changes: Vec::new(),
+            pins: Vec::new(),
             mode: PermissionMode::Ask,
             model: ModelRef::new("local", "m"),
             reasoning: None,
@@ -654,6 +671,58 @@ mod tests {
         snap.changes.push(row);
         let s = serde_json::to_string(&snap).unwrap();
         assert_eq!(serde_json::from_str::<Snapshot>(&s).unwrap(), snap);
+    }
+
+    fn snapshot() -> Snapshot {
+        Snapshot {
+            session: SessionInfo {
+                id: SessionId("s".into()),
+                cwd: "/p".into(),
+                title: None,
+                created: "now".into(),
+            },
+            items: Vec::new(),
+            live: None,
+            pending: Vec::new(),
+            meter: ContextMeter::default(),
+            todos: Vec::new(),
+            changes: Vec::new(),
+            pins: Vec::new(),
+            mode: PermissionMode::Ask,
+            model: ModelRef::new("local", "m"),
+            reasoning: None,
+            stats: SessionStats::default(),
+            server: None,
+            busy: false,
+        }
+    }
+
+    #[test]
+    fn pins_round_trip_and_old_snapshots_load() {
+        let mut snap = snapshot();
+        // Left out when there are none (as older versions wrote it), read back when there are.
+        let s = serde_json::to_string(&snap).unwrap();
+        assert!(!s.contains("\"pins\":["), "{s}");
+        assert_eq!(serde_json::from_str::<Snapshot>(&s).unwrap(), snap);
+        snap.pins.push(Pin {
+            id: 1,
+            text: "Always run cargo fmt before finishing".into(),
+        });
+        let s = serde_json::to_string(&snap).unwrap();
+        assert!(
+            s.contains(r#""pins":[{"id":1,"text":"Always run cargo fmt before finishing"}]"#),
+            "{s}"
+        );
+        assert_eq!(serde_json::from_str::<Snapshot>(&s).unwrap(), snap);
+        let e = Event::Pins {
+            pins: snap.pins.clone(),
+        };
+        let s = serde_json::to_string(&e).unwrap();
+        assert_eq!(
+            s,
+            r#"{"type":"pins","data":{"pins":[{"id":1,"text":"Always run cargo fmt before finishing"}]}}"#
+        );
+        assert_eq!(serde_json::from_str::<Event>(&s).unwrap(), e);
     }
 
     #[test]

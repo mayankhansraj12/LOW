@@ -493,6 +493,7 @@ impl Engine {
             meter: self.ctx.meter(),
             todos: self.todos.clone(),
             changes: self.change_summaries(),
+            pins: self.pin_list(),
             mode: self.perms.mode,
             model: self.cfg.model_ref.clone(),
             reasoning: self.reasoning,
@@ -626,6 +627,17 @@ impl Engine {
             Op::Shutdown => self.shutdown = true,
             Op::Interrupt | Op::Approval { .. } | Op::AskAnswer { .. } => {}
         }
+    }
+
+    /// The pinned notes with their numbers.
+    fn pin_list(&self) -> Vec<low_types::Pin> {
+        (1..)
+            .zip(&self.pins)
+            .map(|(id, text)| low_types::Pin {
+                id,
+                text: text.clone(),
+            })
+            .collect()
     }
 
     fn pins_block(&self) -> String {
@@ -818,6 +830,8 @@ impl Engine {
                     pins: self.pins.clone(),
                 });
                 self.ctx.queue_reminder(format!("The user pinned this note (keep it in mind for the rest of the session):\n{text}"));
+                let pins = self.pin_list();
+                self.emit(Event::Pins { pins });
                 let n = self.pins.len();
                 self.notice(
                     Level::Info,
@@ -836,6 +850,8 @@ impl Engine {
                     self.ctx.queue_reminder(format!(
                         "The user removed this pinned note; ignore it from now on: {removed}"
                     ));
+                    let pins = self.pin_list();
+                    self.emit(Event::Pins { pins });
                     self.notice(Level::Info, format!("removed pin {id}"));
                 } else {
                     self.notice(
@@ -2329,6 +2345,84 @@ mod tests {
         assert!(after.contains("Pinned notes from the user"), "{after}");
         assert!(after.contains("Never touch Cargo.lock"));
         assert!(after.contains("<summary epoch="));
+    }
+
+    #[tokio::test]
+    async fn pins_are_listed_by_number_and_follow_pin_and_unpin() {
+        let dir = tmp("pins");
+        let cfg = config(
+            Arc::new(MockProvider::new([])),
+            dir.clone(),
+            true,
+            PermissionMode::Ask,
+        );
+        let paths = cfg.paths.clone();
+        let handle = spawn(cfg);
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        assert!(snap.pins.is_empty());
+        let pin = |id, text: &str| low_types::Pin {
+            id,
+            text: text.into(),
+        };
+        let pinned = |e: &Event| matches!(e, Event::Pins { .. });
+        let last_pins = |events: Vec<Event>| match events.last() {
+            Some(Event::Pins { pins }) => pins.clone(),
+            other => panic!("not a pin list: {other:?}"),
+        };
+        for text in ["Always run cargo fmt", "Keep the public API stable"] {
+            handle.send(Op::Command {
+                command: Command::Pin { text: text.into() },
+            });
+        }
+        assert_eq!(
+            last_pins(until(&mut rx, pinned).await),
+            [pin(1, "Always run cargo fmt")]
+        );
+        let both = [
+            pin(1, "Always run cargo fmt"),
+            pin(2, "Keep the public API stable"),
+        ];
+        assert_eq!(last_pins(until(&mut rx, pinned).await), both);
+        assert_eq!(handle.attach().await.unwrap().0.pins, both);
+
+        // Unpinning renumbers the rest; a number that is not pinned changes nothing.
+        handle.send(Op::Command {
+            command: Command::Unpin { id: 1 },
+        });
+        assert_eq!(
+            last_pins(until(&mut rx, pinned).await),
+            [pin(1, "Keep the public API stable")]
+        );
+        handle.send(Op::Command {
+            command: Command::Unpin { id: 5 },
+        });
+        let events = until(&mut rx, |e| warning(e).is_some()).await;
+        assert!(!events.iter().any(pinned), "{events:?}");
+        assert!(
+            warning(events.last().unwrap())
+                .unwrap()
+                .contains("no pin 5")
+        );
+        handle.send(Op::Shutdown);
+
+        // A resumed session lists the pins it had.
+        let log = paths
+            .sessions_dir()
+            .join(project_key(&dir))
+            .join(format!("{}.jsonl", snap.session.id.0));
+        let resumed = spawn(EngineConfig {
+            resume: Some(crate::session::load(&log).unwrap()),
+            ..config(
+                Arc::new(MockProvider::new([])),
+                dir.clone(),
+                true,
+                PermissionMode::Ask,
+            )
+        });
+        assert_eq!(
+            resumed.attach().await.unwrap().0.pins,
+            [pin(1, "Keep the public API stable")]
+        );
     }
 
     #[tokio::test]

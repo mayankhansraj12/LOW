@@ -63,7 +63,9 @@ to re-read the result)"). `/compact` does it on demand; `auto_compact = false` i
   of every epoch. `# some note` in the composer appends a line to the project's `LOW.md`,
   and `/memory reload` re-reads them.
 - **Pins.** `/pin <text>` keeps a note in front of the model for the rest of the session,
-  across compactions. `/unpin <n>` drops one.
+  across compactions. `/unpin <n>` drops one, and the later pins move up a number.
+  `/context` lists them by number, and so does the app's Context tab, where each has an
+  Unpin button.
 - **Mentions.** `@src/main.rs` or `@src/main.rs:10-40` in a message attaches that file or
   range.
 
