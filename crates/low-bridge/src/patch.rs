@@ -421,6 +421,8 @@ mod tests {
             pending: None,
             todos: None,
             changes: None,
+            pins: None,
+            queued: None,
             rewind_preview: None,
         };
         apply(&mut client, &mut total, &u);

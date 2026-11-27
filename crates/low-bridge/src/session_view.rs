@@ -26,8 +26,8 @@ use crate::wire::{
 };
 use low_core::engine::EngineHandle;
 use low_types::{
-    Event, FileChangeSummary, ItemId, Origin, Pending, PreviewKind, RequestId, ServerEvent,
-    ServerStatus, SessionId, Snapshot, Todo,
+    Event, FileChangeSummary, ItemId, Origin, Pending, Pin, PreviewKind, QueuedMessage, RequestId,
+    ServerEvent, ServerStatus, SessionId, Snapshot, Todo,
 };
 use low_view::AppState;
 use low_view::state as vs;
@@ -287,6 +287,8 @@ pub(crate) struct SessionView {
     sent_pending: Vec<Pending>,
     sent_todos: Vec<Todo>,
     sent_changes: Vec<FileChangeSummary>,
+    sent_pins: Vec<Pin>,
+    sent_queued: Vec<QueuedMessage>,
     /// The engine's last answer to `Op::RewindPreview`, until an update carries it.
     rewind_preview: Option<(ItemId, Vec<FileChangeSummary>)>,
     server: Option<ServerStatus>,
@@ -325,6 +327,8 @@ impl SessionView {
             sent_pending: state.pending.iter().cloned().collect(),
             sent_todos: state.todos.clone(),
             sent_changes: state.changes.clone(),
+            sent_pins: state.pins.clone(),
+            sent_queued: state.queued.clone(),
             rewind_preview: None,
             server: snap.server.clone(),
             asks: Vec::new(),
@@ -365,6 +369,8 @@ impl SessionView {
             pending: view.sent_pending.iter().map(pending_view).collect(),
             todos: view.sent_todos.clone(),
             changes: view.sent_changes.iter().map(changed_file).collect(),
+            pins: view.sent_pins.clone(),
+            queued: view.sent_queued.clone(),
         };
         (view, attached)
     }
@@ -604,6 +610,14 @@ impl SessionView {
             self.sent_changes = self.state.changes.clone();
             self.sent_changes.iter().map(changed_file).collect()
         });
+        let pins = (self.state.pins != self.sent_pins).then(|| {
+            self.sent_pins = self.state.pins.clone();
+            self.sent_pins.clone()
+        });
+        let queued = (self.state.queued != self.sent_queued).then(|| {
+            self.sent_queued = self.state.queued.clone();
+            self.sent_queued.clone()
+        });
         let rewind_preview = self
             .rewind_preview
             .take()
@@ -617,6 +631,8 @@ impl SessionView {
             && pending.is_none()
             && todos.is_none()
             && changes.is_none()
+            && pins.is_none()
+            && queued.is_none()
             && rewind_preview.is_none()
         {
             return None;
@@ -631,6 +647,8 @@ impl SessionView {
             pending,
             todos,
             changes,
+            pins,
+            queued,
             rewind_preview,
         })
     }

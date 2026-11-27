@@ -494,6 +494,8 @@ markdown, and sends what changed. The client keeps a window of cells and applies
 | `pending` | `[PendingView]` | Approvals and questions waiting, oldest first. |
 | `todos` | `[Todo]` | The model's plan. |
 | `changes` | `[ChangedFile]` | Files the session changed. |
+| `pins` | `[Pin]` | Notes pinned with `/pin`: `{id, text}`, numbered from 1 in the order pinned. Left out when there are none. |
+| `queued` | `[QueuedMessage]` | Messages sent while a turn runs, oldest first: `{id, text}`. `id` stays the same while the message waits; `session.op` `unqueue` takes it back. Left out when there are none. |
 
 Then `session.update` notifications, each a `SessionUpdate`:
 
@@ -511,6 +513,8 @@ Then `session.update` notifications, each a `SessionUpdate`:
 | `pending` | `[PendingView]`? | The whole list, when it changed. |
 | `todos` | `[Todo]`? | The whole list, when it changed. |
 | `changes` | `[ChangedFile]`? | The whole list, when it changed. |
+| `pins` | `[Pin]`? | The whole list, when it changed. |
+| `queued` | `[QueuedMessage]`? | The whole list, when it changed; `[]` when the last one was taken. |
 
 Rules:
 
@@ -518,7 +522,7 @@ Rules:
   from `state.seq + 1`. An update that arrives while the client waits for an attach reply
   is applied after it, if its `seq` is newer.
 - Apply `truncate` first, then `cells` in order, then replace whichever of `status`,
-  `pending`, `todos` and `changes` are present.
+  `pending`, `todos`, `changes`, `pins` and `queued` are present.
 - An update with `seq` at or below the current one is stale: drop it. One that skips a
   number, or carries a patch the client does not know, means the client missed something:
   it attaches again.

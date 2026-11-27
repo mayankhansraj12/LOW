@@ -15,9 +15,10 @@
 //!   few places (`OpenSession::New::model`, `Op::SetReasoning::level`).
 
 use low_types::{
-    AppEvent, Attachment, ContextMeter, ItemId, Level, Op, OpenSession, PermissionMode,
-    PreviewKind, Project, ProjectId, ReadProgressInfo, ReasoningLevel, RequestId, ServerStatus,
-    SessionId, SessionMeta, SessionStats, SessionStatus, Todo, ToolKind, ToolSummary, TurnStats,
+    AppEvent, Attachment, ContextMeter, ItemId, Level, Op, OpenSession, PermissionMode, Pin,
+    PreviewKind, Project, ProjectId, QueuedMessage, ReadProgressInfo, ReasoningLevel, RequestId,
+    ServerStatus, SessionId, SessionMeta, SessionStats, SessionStatus, Todo, ToolKind, ToolSummary,
+    TurnStats,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -680,10 +681,18 @@ pub struct SessionState {
     pub pending: Vec<PendingView>,
     pub todos: Vec<Todo>,
     pub changes: Vec<ChangedFile>,
+    /// The notes pinned with `/pin`, numbered from 1 (D7). Left out when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pins: Vec<Pin>,
+    /// Messages sent while a turn runs, oldest first, until the engine takes them (D9).
+    /// Left out when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queued: Vec<QueuedMessage>,
 }
 
 /// What changed in an attached session. Apply `truncate`, then `cells` in order, then
-/// replace whichever of `status`, `pending`, `todos` and `changes` are present.
+/// replace whichever of `status`, `pending`, `todos`, `changes`, `pins` and `queued` are
+/// present.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SessionUpdate {
     pub id: SessionId,
@@ -701,6 +710,10 @@ pub struct SessionUpdate {
     pub todos: Option<Vec<Todo>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changes: Option<Vec<ChangedFile>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pins: Option<Vec<Pin>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queued: Option<Vec<QueuedMessage>>,
     /// Proposed (section 16): the answer to `Op` `rewind_preview`, once per answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rewind_preview: Option<RewindPreview>,
