@@ -914,6 +914,41 @@ Not part of version 1. Listed so the shapes can be agreed before anyone builds o
 | Large diffs | `Diff.truncated`? (bool) | Cap `session.diff` for huge files. |
 | External requests | notification `host.external` `{kind, …}` | Requests arriving on `app.sock` (`low app PATH`, `/app` hand-off). |
 | Key map edits | `keymap.set {action, chord}` → `{}` | The Keybindings settings page (S6). |
+| Mock model scripts | `low host --stdio --mock FILE`, below | For the self-test and the integration tests (R1; the host reads both forms). |
+
+### Mock model scripts
+
+`low host --stdio --mock FILE` answers with scripted replies instead of real models, from
+one of two forms (the reference is `crates/low-bridge/src/mock.rs`):
+
+```json
+{"models": [{"model": "local/granite-4.2-3b", "server": {"port": 41231}}], "replies": [{"text": "Hello from the mock model."}]}
+```
+
+or JSON lines, where empty lines and lines starting with `#` are skipped, a line with a
+`model` member is a model, a string is a text reply, and any other line is a reply:
+
+```
+{"model": "local/granite-4.2-3b", "window": 32768, "server": {"port": 41231}}
+{"thinking": "Let me look.", "text": ["Hello ", "**there**."], "delay_ms": 100}
+{"tools": [{"name": "read", "input": {"path": "src/lib.rs"}}]}
+{"echo": true, "repeat": true}
+```
+
+A model: `model` (`provider/model`), `window`, `read_tps`, `server` (`{port, ctx?, model?,
+ready?}`, what the status bar shows), `open_delay_ms` (`session.open` takes this long; a
+saved session shows `starting` meanwhile) and `error` (`session.open` fails with it, as
+`open_failed`). A session that names no model gets `default_model` from config.toml, then
+the first model listed, then `mock/demo`.
+
+A reply, used in order by every session's model requests: `text` and `thinking` (a string,
+or the pieces it streams in), `tools` or `tool` (`{name, input, id?}`; the next reply
+answers the results), `echo` (answer with the user's last message), `chunk` (split pieces
+into at most this many bytes), `wait_ms` (before the first piece), `delay_ms` (before each
+later one), `reading` (`{total, cached?, steps}`: prompt-reading progress first), `error`
+(the request fails), `stop` (`end_turn`, `tool_use`, `max_tokens`, `refusal`, `pause_turn`)
+and `repeat` (this reply answers every request from here on). When the replies run out, a
+request fails with "the mock script has no more replies".
 
 ## 17. Type names
 
