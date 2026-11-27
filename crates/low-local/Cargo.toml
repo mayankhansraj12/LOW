@@ -22,3 +22,6 @@ tracing.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+
+[target."cfg(unix)".dependencies]
+libc = "0.2.191"

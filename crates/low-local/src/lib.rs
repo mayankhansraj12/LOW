@@ -7,6 +7,8 @@ pub mod binary;
 pub mod fit;
 pub mod gguf;
 pub mod hw;
+pub mod logparse;
+pub mod server;
 pub mod shape;
 
 pub const MIB: u64 = 1024 * 1024;
