@@ -403,6 +403,9 @@ extension OnboardingModel {
                 if let model {
                     if let row = d.row { pulled[row] = model }
                     if d.committed { onCommittedModel?(model) }
+                } else {
+                    // Fetched, but not added to config.toml: the host says why.
+                    error = job.message ?? job.title
                 }
             case .failed, .paused:
                 ctx.jobs.forget(job.id)

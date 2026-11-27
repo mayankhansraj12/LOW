@@ -75,9 +75,9 @@ import LowProtocol
         let job = try await client.startJob(spec)
         owners[job.id] = owner
         if let waiting = early.removeValue(forKey: job.id), !waiting.isEmpty {
-            for event in waiting { owner(event) }
+            for event in waiting { apply(event) }
         } else {
-            owner(job)
+            apply(job)
         }
         return job.id
     }
@@ -93,6 +93,8 @@ import LowProtocol
 
     func apply(_ job: Job) {
         if let owner = owners[job.id] {
+            // A finished job sends nothing more.
+            if job.state.isFinished { owners[job.id] = nil }
             owner(job)
         } else if starting > 0, early[job.id] != nil || early.count < Self.earlyLimit {
             early[job.id, default: []].append(job)

@@ -183,6 +183,28 @@ struct OnboardingDownloadTests {
         #expect(h.model.local.download == nil)
     }
 
+    @Test("a pull that finishes without adding a model says why")
+    func finishedWithoutModel() async throws {
+        let h = try OnboardingHarness()
+        _ = ScriptedJobs(on: h.host)
+        h.model.getStarted()
+        await h.drain()
+        await h.model.local.download("granite-4.2-3b")
+        let pulled = PulledModel(
+            model: nil, path: "/m/g.gguf", bytes: 100, fetched: 100,
+            source: "https://huggingface.co/x")
+        h.host.emit(
+            .job(
+                ScriptedJobs.job(
+                    1, .pull(spec: "granite-4.2-3b"), .done, done: 100, total: 100,
+                    message: "Downloaded, but config.toml could not be written",
+                    result: .pull(pulled))))
+        await h.drain()
+        #expect(h.model.local.download?.phase == .finished(bytes: 100, model: nil))
+        #expect(h.model.local.error == "Downloaded, but config.toml could not be written")
+        #expect(h.model.local.choice == .pull(spec: "granite-4.2-3b", row: "granite-4.2-3b"))
+    }
+
     @Test("events that arrive before jobs.start answers are kept and replayed")
     func early() async throws {
         let h = try OnboardingHarness()
