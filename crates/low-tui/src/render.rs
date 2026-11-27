@@ -1,0 +1,904 @@
+//! Drawing: transcript (pre-wrapped, cached per cell), activity, composer, status, modals.
+
+use crate::app::{App, Modal};
+use crate::style::Palette;
+use low_types::{Level, Pending, PreviewKind, TodoStatus};
+use low_view::markdown::{BlockKind, MdBlock};
+use low_view::{Cell, CellKind, Phase};
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use std::collections::HashMap;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
+const SPINNER: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+/// Greedy word wrap that keeps span styles.
+pub fn wrap(
+    segs: Vec<Span<'static>>,
+    width: usize,
+    first: Vec<Span<'static>>,
+    rest: Vec<Span<'static>>,
+) -> Vec<Line<'static>> {
+    let prefix_w = |p: &[Span<'static>]| p.iter().map(|s| s.content.width()).sum::<usize>();
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut cur: Vec<Span<'static>> = first.clone();
+    let mut w = prefix_w(&first);
+    let rest_w = prefix_w(&rest);
+    let width = width.max(rest_w + 8);
+    let mut pending_space: Option<Style> = None;
+    let push_line = |lines: &mut Vec<Line<'static>>, cur: &mut Vec<Span<'static>>| {
+        lines.push(Line::from(std::mem::take(cur)));
+    };
+    for seg in segs {
+        let style = seg.style;
+        let text = seg.content.into_owned();
+        for (li, logical) in text.split('\n').enumerate() {
+            if li > 0 {
+                push_line(&mut lines, &mut cur);
+                cur = rest.clone();
+                w = rest_w;
+                pending_space = None;
+            }
+            for word in logical.split_inclusive(' ') {
+                let trimmed = word.trim_end_matches(' ');
+                let has_space = trimmed.len() < word.len();
+                let ww = trimmed.width();
+                let space_w = if pending_space.is_some() { 1 } else { 0 };
+                if w + space_w + ww > width && w > rest_w && !trimmed.is_empty() {
+                    push_line(&mut lines, &mut cur);
+                    cur = rest.clone();
+                    w = rest_w;
+                    pending_space = None;
+                }
+                if let Some(ps) = pending_space.take() {
+                    cur.push(Span::styled(" ", ps));
+                    w += 1;
+                }
+                if ww > width.saturating_sub(rest_w) {
+                    // Hard-split very long words.
+                    let mut chunk = String::new();
+                    for ch in trimmed.chars() {
+                        let cw = ch.width().unwrap_or(0);
+                        if w + cw > width {
+                            cur.push(Span::styled(std::mem::take(&mut chunk), style));
+                            push_line(&mut lines, &mut cur);
+                            cur = rest.clone();
+                            w = rest_w;
+                        }
+                        chunk.push(ch);
+                        w += cw;
+                    }
+                    if !chunk.is_empty() {
+                        cur.push(Span::styled(chunk, style));
+                    }
+                } else if !trimmed.is_empty() {
+                    cur.push(Span::styled(trimmed.to_string(), style));
+                    w += ww;
+                }
+                if has_space {
+                    pending_space = Some(style);
+                }
+            }
+        }
+    }
+    if cur.len() > first.len().min(rest.len()) || lines.is_empty() || !cur.is_empty() {
+        push_line(&mut lines, &mut cur);
+    }
+    lines
+}
+
+fn s(text: impl Into<String>, style: Style) -> Span<'static> {
+    Span::styled(text.into(), style)
+}
+
+fn md_lines(blocks: &[MdBlock], width: usize, pal: &Palette) -> Vec<Line<'static>> {
+    let mut out = Vec::new();
+    let mut first_block = true;
+    let mut prev_item = false;
+    for b in blocks {
+        let is_item = matches!(b.kind, BlockKind::Item { .. });
+        if !first_block && !(is_item && prev_item) {
+            out.push(Line::from(""));
+        }
+        let lead = if first_block {
+            s("● ", pal.accent())
+        } else {
+            s("  ", pal.text())
+        };
+        first_block = false;
+        prev_item = is_item;
+        let spans = |b: &MdBlock, base: Style| -> Vec<Span<'static>> {
+            b.spans
+                .iter()
+                .map(|sp| {
+                    let mut st = base;
+                    if sp.style.bold {
+                        st = st.add_modifier(Modifier::BOLD);
+                    }
+                    if sp.style.italic {
+                        st = st.add_modifier(Modifier::ITALIC);
+                    }
+                    if sp.style.strike {
+                        st = st.add_modifier(Modifier::CROSSED_OUT);
+                    }
+                    if sp.style.code {
+                        st = pal.code().patch(pal.surface());
+                    }
+                    if sp.style.link {
+                        st = pal.accent().add_modifier(Modifier::UNDERLINED);
+                    }
+                    Span::styled(sp.text.clone(), st)
+                })
+                .collect()
+        };
+        match &b.kind {
+            BlockKind::Paragraph => out.extend(wrap(
+                spans(b, pal.text()),
+                width,
+                vec![lead],
+                vec![s("  ", pal.text())],
+            )),
+            BlockKind::Heading(_) => out.extend(wrap(
+                spans(b, pal.accent().add_modifier(Modifier::BOLD)),
+                width,
+                vec![lead],
+                vec![s("  ", pal.text())],
+            )),
+            BlockKind::Code { lang } => {
+                if !lang.is_empty() {
+                    out.push(Line::from(vec![lead.clone(), s(lang.clone(), pal.muted())]));
+                }
+                for sp in &b.spans {
+                    let gutter = s("  ▏ ", pal.border());
+                    out.extend(wrap(
+                        vec![s(sp.text.clone(), pal.code())],
+                        width,
+                        vec![gutter.clone()],
+                        vec![gutter],
+                    ));
+                }
+            }
+            BlockKind::Item { depth, marker } => {
+                let pad = "  ".repeat(*depth as usize + 1);
+                let first = vec![
+                    s(pad.clone(), pal.text()),
+                    s(format!("{marker} "), pal.accent()),
+                ];
+                let rest_pad = format!("{pad}{}", " ".repeat(marker.width() + 1));
+                out.extend(wrap(
+                    spans(b, pal.text()),
+                    width,
+                    first,
+                    vec![s(rest_pad, pal.text())],
+                ));
+            }
+            BlockKind::Quote => {
+                let g = s("  ┃ ", pal.muted());
+                out.extend(wrap(
+                    spans(b, pal.muted().add_modifier(Modifier::ITALIC)),
+                    width,
+                    vec![g.clone()],
+                    vec![g],
+                ));
+            }
+            BlockKind::Rule => out.push(Line::from(s(
+                format!("  {}", "─".repeat(width.saturating_sub(4).min(60))),
+                pal.border(),
+            ))),
+            BlockKind::TableRow { header } => {
+                let base = if *header {
+                    pal.text().add_modifier(Modifier::BOLD)
+                } else {
+                    pal.text()
+                };
+                out.extend(wrap(
+                    spans(b, base),
+                    width,
+                    vec![s("  ", pal.text())],
+                    vec![s("  ", pal.text())],
+                ));
+            }
+        }
+    }
+    out
+}
+
+fn diff_line(line: &str, pal: &Palette) -> Style {
+    if line.starts_with("+++") || line.starts_with("---") {
+        pal.muted()
+    } else if line.starts_with('+') {
+        pal.diff_add()
+    } else if line.starts_with('-') {
+        pal.diff_del()
+    } else if line.starts_with("@@") {
+        pal.accent()
+    } else {
+        pal.muted()
+    }
+}
+
+pub fn cell_lines(
+    cell: &Cell,
+    width: u16,
+    pal: &Palette,
+    show_thinking: bool,
+) -> Vec<Line<'static>> {
+    let width = width as usize;
+    let mut out: Vec<Line<'static>> = Vec::new();
+    match cell.kind {
+        CellKind::User => {
+            out.push(Line::from(""));
+            out.extend(wrap(
+                vec![s(cell.text.clone(), pal.user())],
+                width,
+                vec![s("› ", pal.user().add_modifier(Modifier::BOLD))],
+                vec![s("  ", pal.user())],
+            ));
+        }
+        CellKind::Assistant => {
+            out.push(Line::from(""));
+            if cell.md.is_empty() && cell.streaming {
+                out.push(Line::from(vec![s("● ", pal.accent()), s("…", pal.muted())]));
+            } else {
+                out.extend(md_lines(&cell.md, width, pal));
+            }
+        }
+        CellKind::Thinking => {
+            let words = cell.text.split_whitespace().count();
+            if show_thinking {
+                out.push(Line::from(""));
+                out.push(Line::from(s(
+                    if cell.streaming {
+                        "  ∴ thinking…"
+                    } else {
+                        "  ∴ thinking"
+                    },
+                    pal.thinking(),
+                )));
+                out.extend(wrap(
+                    vec![s(cell.text.trim().to_string(), pal.thinking())],
+                    width,
+                    vec![s("    ", pal.text())],
+                    vec![s("    ", pal.text())],
+                ));
+            } else {
+                let label = if cell.streaming {
+                    format!("  ∴ thinking… {words} words")
+                } else {
+                    format!("  ∴ thought · {words} words · ctrl+t to show")
+                };
+                out.push(Line::from(s(label, pal.thinking())));
+            }
+        }
+        CellKind::Tool => {
+            let title_style = pal.tool();
+            out.extend(wrap(
+                vec![s(cell.title.clone(), title_style)],
+                width,
+                vec![s("  ▸ ", title_style)],
+                vec![s("    ", title_style)],
+            ));
+            if let Some(sum) = &cell.summary {
+                let (mark, st) = if sum.ok {
+                    ("✓", pal.success())
+                } else {
+                    ("✗", pal.error())
+                };
+                let mut parts = Vec::new();
+                if let Some(d) = &sum.detail {
+                    parts.push(d.clone());
+                }
+                if sum.tokens > 0 {
+                    parts.push(format!("{} tok", sum.tokens));
+                }
+                if sum.spilled.is_some() {
+                    parts.push("capped, full output saved".into());
+                }
+                if sum.elapsed_ms >= 1000 {
+                    parts.push(format!("{:.1}s", sum.elapsed_ms as f64 / 1000.0));
+                }
+                let more = if !cell.text.is_empty() && !cell.expanded {
+                    " · ctrl+o"
+                } else {
+                    ""
+                };
+                out.push(Line::from(vec![
+                    s("    └ ", pal.muted()),
+                    s(format!("{mark} "), st),
+                    s(format!("{}{more}", parts.join(" · ")), pal.muted()),
+                ]));
+            }
+            let show = if cell.expanded {
+                60
+            } else if cell.streaming {
+                4
+            } else {
+                0
+            };
+            if show > 0 && !cell.text.is_empty() {
+                let lines: Vec<&str> = cell.text.lines().collect();
+                let start = lines.len().saturating_sub(show);
+                if start > 0 {
+                    out.push(Line::from(s(
+                        format!("      … {start} earlier lines"),
+                        pal.muted(),
+                    )));
+                }
+                for l in &lines[start..] {
+                    let st = if cell.title.starts_with("edit") || cell.title.starts_with("write") {
+                        diff_line(l, pal)
+                    } else {
+                        pal.muted()
+                    };
+                    let clipped: String = l.chars().take(width.saturating_sub(6).max(10)).collect();
+                    out.push(Line::from(vec![s("      ", pal.muted()), s(clipped, st)]));
+                }
+            }
+        }
+        CellKind::Notice(level) => {
+            let (mark, st) = match level {
+                Level::Info => ("·", pal.muted()),
+                Level::Warn => ("!", pal.warning()),
+                Level::Error => ("✗", pal.error()),
+            };
+            out.extend(wrap(
+                vec![s(cell.text.clone(), st)],
+                width,
+                vec![s(format!("  {mark} "), st)],
+                vec![s("    ", st)],
+            ));
+        }
+        CellKind::Report => {
+            out.push(Line::from(""));
+            out.push(Line::from(vec![
+                s("  ", pal.text()),
+                s(
+                    cell.title.clone(),
+                    pal.accent().add_modifier(Modifier::BOLD),
+                ),
+            ]));
+            for l in cell.text.lines() {
+                out.extend(wrap(
+                    vec![s(l.to_string(), pal.text())],
+                    width,
+                    vec![s("  ", pal.text())],
+                    vec![s("    ", pal.text())],
+                ));
+            }
+        }
+        CellKind::Divider => {
+            let text = format!(" {} ", cell.text);
+            let side = width.saturating_sub(text.width() + 4) / 2;
+            out.push(Line::from(""));
+            out.push(Line::from(s(
+                format!(
+                    "  {}{text}{}",
+                    "─".repeat(side.min(30)),
+                    "─".repeat(side.min(30))
+                ),
+                pal.muted(),
+            )));
+        }
+    }
+    out
+}
+
+#[derive(Default)]
+pub struct RenderCache {
+    cells: HashMap<usize, (u64, u16, bool, Vec<Line<'static>>)>,
+}
+
+impl RenderCache {
+    pub fn clear(&mut self) {
+        self.cells.clear();
+    }
+
+    fn lines(
+        &mut self,
+        idx: usize,
+        cell: &Cell,
+        width: u16,
+        pal: &Palette,
+        show: bool,
+    ) -> &Vec<Line<'static>> {
+        let fresh = match self.cells.get(&idx) {
+            Some((v, w, sh, _)) => *v == cell.version && *w == width && *sh == show,
+            None => false,
+        };
+        if !fresh {
+            self.cells.insert(
+                idx,
+                (
+                    cell.version,
+                    width,
+                    show,
+                    cell_lines(cell, width, pal, show),
+                ),
+            );
+        }
+        &self.cells[&idx].3
+    }
+}
+
+fn fmt_k(n: u32) -> String {
+    if n >= 1000 {
+        format!("{:.1}K", n as f32 / 1000.0)
+    } else {
+        n.to_string()
+    }
+}
+
+pub fn draw(f: &mut Frame, app: &mut App) {
+    let area = f.area();
+    f.render_widget(Block::new().style(app.pal.base()), area);
+    let composer_rows = {
+        let (rows, _) = app.composer.layout(area.width.saturating_sub(4) as usize);
+        (rows.len() as u16).clamp(1, 8)
+    };
+    let todo_rows = if app.state.todos.is_empty() { 0 } else { 1 };
+    let [header, body, todos, activity, composer, status] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(3),
+        Constraint::Length(todo_rows),
+        Constraint::Length(1),
+        Constraint::Length(composer_rows + 2),
+        Constraint::Length(1),
+    ])
+    .areas(area);
+
+    draw_header(f, app, header);
+    draw_transcript(f, app, body);
+    if todo_rows > 0 {
+        draw_todos(f, app, todos);
+    }
+    draw_activity(f, app, activity);
+    draw_composer(f, app, composer);
+    draw_status(f, app, status);
+    if let Some(p) = app.state.pending.front().cloned() {
+        draw_pending(f, app, body, &p);
+    } else if let Some(Modal::Help) = app.modal {
+        draw_help(f, app, body);
+    }
+}
+
+fn draw_header(f: &mut Frame, app: &App, area: Rect) {
+    let pal = &app.pal;
+    let mut spans = vec![
+        s(
+            " LOW ",
+            pal.accent()
+                .add_modifier(Modifier::BOLD | Modifier::REVERSED),
+        ),
+        s(format!(" {} ", app.state.model), pal.text()),
+        s(format!("· {} ", app.cwd_label), pal.muted()),
+    ];
+    if let Some(r) = app.state.reasoning {
+        spans.push(s(format!("· effort {r} "), pal.muted()));
+    }
+    let used: usize = spans.iter().map(|s| s.content.width()).sum();
+    let mode = format!(" {} ", app.state.mode);
+    let pad = (area.width as usize).saturating_sub(used + mode.width());
+    spans.push(s(" ".repeat(pad), pal.text()));
+    let mode_style = match app.state.mode {
+        low_types::PermissionMode::Plan => pal.accent(),
+        low_types::PermissionMode::Ask => pal.muted(),
+        low_types::PermissionMode::AcceptEdits => pal.warning(),
+        low_types::PermissionMode::Auto => pal.error(),
+    };
+    spans.push(s(mode, mode_style.add_modifier(Modifier::REVERSED)));
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
+    let width = area.width.saturating_sub(1);
+    let show = app.state.show_thinking;
+    let mut all: Vec<Line<'static>> = Vec::new();
+    if app.state.cells.is_empty() {
+        all.push(Line::from(""));
+        all.push(Line::from(vec![
+            s(
+                "  Welcome to LOW. ",
+                app.pal.accent().add_modifier(Modifier::BOLD),
+            ),
+            s("Ask anything about this project.", app.pal.text()),
+        ]));
+        all.push(Line::from(s(
+            "  Type / for commands, ? for keys. Shift+Tab switches plan / ask / accept-edits.",
+            app.pal.muted(),
+        )));
+    }
+    for (i, cell) in app.state.cells.iter().enumerate() {
+        all.extend(
+            app.cache
+                .lines(i, cell, width, &app.pal, show)
+                .iter()
+                .cloned(),
+        );
+    }
+    let h = area.height as usize;
+    let total = all.len();
+    let max_scroll = total.saturating_sub(h);
+    if app.scroll > max_scroll {
+        app.scroll = max_scroll;
+    }
+    let end = total - app.scroll;
+    let start = end.saturating_sub(h);
+    app.transcript_height = area.height;
+    let visible: Vec<Line<'static>> = all[start..end].to_vec();
+    f.render_widget(Paragraph::new(visible), area);
+    if app.scroll > 0 {
+        let label = format!(" ↓ {} more lines · End to follow ", app.scroll);
+        let w = label.width() as u16;
+        let r = Rect {
+            x: area.x + area.width.saturating_sub(w + 1),
+            y: area.y + area.height.saturating_sub(1),
+            width: w.min(area.width),
+            height: 1,
+        };
+        f.render_widget(
+            Paragraph::new(s(label, app.pal.accent().add_modifier(Modifier::REVERSED))),
+            r,
+        );
+    }
+}
+
+fn draw_todos(f: &mut Frame, app: &App, area: Rect) {
+    let pal = &app.pal;
+    let mut spans = vec![s("  todo ", pal.muted())];
+    for t in &app.state.todos {
+        let (mark, st) = match t.status {
+            TodoStatus::Done => ("✓ ", pal.success()),
+            TodoStatus::InProgress => ("◐ ", pal.accent()),
+            TodoStatus::Pending => ("○ ", pal.muted()),
+        };
+        spans.push(s(mark, st));
+        spans.push(s(
+            format!("{}  ", t.text),
+            if t.status == TodoStatus::Done {
+                pal.muted()
+            } else {
+                pal.text()
+            },
+        ));
+    }
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+fn draw_activity(f: &mut Frame, app: &App, area: Rect) {
+    let pal = &app.pal;
+    let st = &app.state;
+    let spin = SPINNER[app.spinner % SPINNER.len()];
+    let secs = st.phase_since.elapsed().as_secs();
+    let line = if !st.busy {
+        Line::from(s(
+            "  Enter send · Alt+Enter newline · / commands · ? keys · Shift+Tab mode · Esc stop",
+            pal.muted(),
+        ))
+    } else {
+        let text = match &st.phase {
+            Phase::Reading => match &st.reading {
+                Some(r) if r.total > 0 => {
+                    let eta = st
+                        .read_eta()
+                        .map(|e| format!(" · ~{e:.0}s left"))
+                        .unwrap_or_default();
+                    format!(
+                        "reading {}/{} tok · {} cached · {:.0} t/s{eta}",
+                        fmt_k(r.processed),
+                        fmt_k(r.total),
+                        fmt_k(r.cached),
+                        r.tok_per_s
+                    )
+                }
+                _ => format!("reading… {secs}s"),
+            },
+            Phase::Thinking => format!("thinking… {secs}s"),
+            Phase::Writing => format!("writing… {secs}s"),
+            Phase::Tool(t) => format!("running {t} · {secs}s"),
+            Phase::Waiting => "waiting for you".to_string(),
+            Phase::Idle => String::new(),
+        };
+        Line::from(vec![
+            s(format!("  {spin} "), pal.accent()),
+            s(text, pal.muted()),
+            s("   esc to stop", pal.muted()),
+        ])
+    };
+    f.render_widget(Paragraph::new(line), area);
+}
+
+fn draw_composer(f: &mut Frame, app: &App, area: Rect) {
+    let pal = &app.pal;
+    let asking = matches!(app.state.pending.front(), Some(Pending::Ask(_)));
+    let title = if asking {
+        " your answer "
+    } else if app.state.busy {
+        " message (sent after this turn) "
+    } else {
+        " message "
+    };
+    let block = Block::new()
+        .borders(Borders::ALL)
+        .border_style(if app.state.pending.is_empty() || asking {
+            pal.accent()
+        } else {
+            pal.border()
+        })
+        .title(s(title, pal.muted()));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    if app.composer.is_empty() {
+        let hint = if asking {
+            "type an answer, or a number to pick an option"
+        } else {
+            "Ask LOW anything about this project…"
+        };
+        f.render_widget(Paragraph::new(s(hint, pal.muted())), inner);
+        f.set_cursor_position((inner.x, inner.y));
+        return;
+    }
+    let (rows, (cr, cc)) = app.composer.layout(inner.width as usize);
+    let h = inner.height as usize;
+    let first = if cr >= h { cr + 1 - h } else { 0 };
+    let lines: Vec<Line<'static>> = rows
+        .iter()
+        .skip(first)
+        .take(h)
+        .map(|r| Line::from(s(r.clone(), pal.text())))
+        .collect();
+    f.render_widget(Paragraph::new(lines), inner);
+    f.set_cursor_position((inner.x + cc as u16, inner.y + (cr - first) as u16));
+}
+
+fn draw_status(f: &mut Frame, app: &App, area: Rect) {
+    let pal = &app.pal;
+    let m = &app.state.meter;
+    let bar_w = 12usize;
+    let frac = if m.window > 0 {
+        (m.used as f32 / m.window as f32).min(1.0)
+    } else {
+        0.0
+    };
+    let filled = (frac * bar_w as f32).round() as usize;
+    let mstyle = pal.meter(m.used, m.warn_at, m.compact_at);
+    let mut spans = vec![
+        s(" ctx ", pal.muted()),
+        s("█".repeat(filled), mstyle),
+        s("░".repeat(bar_w - filled), pal.border()),
+        s(
+            format!(
+                " {}/{} {:.0}%",
+                fmt_k(m.used),
+                fmt_k(m.window),
+                frac * 100.0
+            ),
+            mstyle,
+        ),
+    ];
+    if m.cached_prefix > 0 {
+        spans.push(s(
+            format!(" · cached {}", fmt_k(m.cached_prefix)),
+            pal.muted(),
+        ));
+    }
+    if let Some(t) = &app.state.last_timings {
+        if let Some(r) = t.read_tps() {
+            spans.push(s(format!(" · read {r:.0} t/s"), pal.muted()));
+        }
+        if let Some(g) = t.gen_tps() {
+            spans.push(s(format!(" · gen {g:.1} t/s"), pal.muted()));
+        }
+    }
+    if app.state.stats.cost_usd > 0.0 {
+        spans.push(s(
+            format!(" · ${:.3}", app.state.stats.cost_usd),
+            pal.muted(),
+        ));
+    }
+    f.render_widget(Paragraph::new(Line::from(spans)).style(pal.surface()), area);
+}
+
+fn modal_area(body: Rect, lines: usize) -> Rect {
+    let h = (lines as u16 + 2).min(body.height.saturating_sub(1)).max(5);
+    let w = body.width.saturating_sub(4).min(110);
+    Rect {
+        x: body.x + (body.width - w) / 2,
+        y: body.y + body.height.saturating_sub(h),
+        width: w,
+        height: h,
+    }
+}
+
+fn draw_pending(f: &mut Frame, app: &App, body: Rect, p: &Pending) {
+    let pal = &app.pal;
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    let (title, footer) = match p {
+        Pending::Approval(r) => {
+            for risk in &r.risk {
+                lines.push(Line::from(vec![
+                    s("! ", pal.warning()),
+                    s(risk.clone(), pal.warning()),
+                ]));
+            }
+            if let Some(prev) = &r.preview {
+                let max = (body.height as usize).saturating_sub(8).max(4);
+                let all: Vec<&str> = prev.lines().collect();
+                for l in all.iter().take(max) {
+                    let st = match r.preview_kind {
+                        PreviewKind::Diff => diff_line(l, pal),
+                        PreviewKind::Command => pal.code(),
+                        PreviewKind::Text => pal.text(),
+                    };
+                    let prefix = if r.preview_kind == PreviewKind::Command {
+                        "$ "
+                    } else {
+                        ""
+                    };
+                    lines.push(Line::from(s(format!("{prefix}{l}"), st)));
+                }
+                if all.len() > max {
+                    lines.push(Line::from(s(
+                        format!("… {} more lines", all.len() - max),
+                        pal.muted(),
+                    )));
+                }
+            }
+            let is_plan = r.kind == low_types::ToolKind::Meta;
+            let footer = if is_plan {
+                "[a] approve, allow edits   [y] approve, ask per edit   [n] keep planning   [esc] stop".to_string()
+            } else {
+                let always = r
+                    .suggested_rule
+                    .as_ref()
+                    .map(|x| format!("[a] always ({x})"))
+                    .unwrap_or_else(|| "[a] allow for this session".into());
+                format!("[y] yes   {always}   [n] no   [esc] stop")
+            };
+            (
+                format!(
+                    " {} ",
+                    if is_plan {
+                        r.title.clone()
+                    } else {
+                        format!("Allow {}?", r.title)
+                    }
+                ),
+                footer,
+            )
+        }
+        Pending::Ask(q) => {
+            lines.extend(wrap(
+                vec![s(q.question.clone(), pal.text())],
+                100,
+                vec![],
+                vec![],
+            ));
+            for (i, o) in q.options.iter().enumerate() {
+                lines.push(Line::from(vec![
+                    s(format!("  [{}] ", i + 1), pal.accent()),
+                    s(o.clone(), pal.text()),
+                ]));
+            }
+            (
+                " Question ".to_string(),
+                "type below and press Enter · a number picks an option · [esc] stop".to_string(),
+            )
+        }
+    };
+    lines.push(Line::from(""));
+    lines.push(Line::from(s(footer, pal.accent())));
+    let area = modal_area(body, lines.len());
+    f.render_widget(Clear, area);
+    let block = Block::new()
+        .borders(Borders::ALL)
+        .border_style(pal.warning())
+        .title(s(title, pal.warning().add_modifier(Modifier::BOLD)))
+        .style(pal.base());
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let take = inner.height as usize;
+    let skip = lines.len().saturating_sub(take);
+    // Keep the footer visible: drop preview lines from the top if needed.
+    let shown: Vec<Line<'static>> = lines.into_iter().skip(skip).collect();
+    f.render_widget(Paragraph::new(shown), inner);
+}
+
+fn draw_help(f: &mut Frame, app: &App, body: Rect) {
+    let pal = &app.pal;
+    let mut lines = vec![Line::from(s(
+        "Keys",
+        pal.accent().add_modifier(Modifier::BOLD),
+    ))];
+    for (k, d) in [
+        ("Enter", "send"),
+        ("Alt+Enter / Ctrl+J", "new line"),
+        ("Esc", "stop the current turn"),
+        ("Shift+Tab", "cycle mode: ask → accept-edits → plan"),
+        ("Ctrl+T", "show/hide reasoning"),
+        ("Ctrl+O", "expand the last tool output"),
+        ("PgUp / PgDn, Ctrl+↑/↓", "scroll · End follows"),
+        ("↑ / ↓", "message history"),
+        ("Ctrl+D", "quit"),
+    ] {
+        lines.push(Line::from(vec![
+            s(format!("  {k:<24}"), pal.text()),
+            s(d, pal.muted()),
+        ]));
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(s(
+        "Commands",
+        pal.accent().add_modifier(Modifier::BOLD),
+    )));
+    for (c, a, d) in low_view::slash::COMMANDS {
+        lines.push(Line::from(vec![
+            s(
+                format!(
+                    "  {:<24}",
+                    format!("{c} {a}")
+                        .trim_end()
+                        .chars()
+                        .take(24)
+                        .collect::<String>()
+                ),
+                pal.text(),
+            ),
+            s(*d, pal.muted()),
+        ]));
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(s("any key closes", pal.muted())));
+    let area = modal_area(body, lines.len());
+    f.render_widget(Clear, area);
+    let block = Block::new()
+        .borders(Borders::ALL)
+        .border_style(pal.accent())
+        .title(s(" Help ", pal.accent()))
+        .style(pal.base());
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    f.render_widget(Paragraph::new(lines), inner);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(lines: &[Line<'static>]) -> Vec<String> {
+        lines
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn wraps_words_and_keeps_prefixes() {
+        let lines = wrap(
+            vec![Span::raw("the quick brown fox jumps over")],
+            12,
+            vec![Span::raw("> ")],
+            vec![Span::raw("  ")],
+        );
+        let t = text(&lines);
+        assert_eq!(t, vec!["> the quick", "  brown fox", "  jumps over"]);
+        for l in &t {
+            assert!(l.width() <= 12);
+        }
+    }
+
+    #[test]
+    fn splits_long_words_and_newlines() {
+        let lines = wrap(
+            vec![Span::raw("abcdefghijklmnopqrstuvwxyz\nnext")],
+            10,
+            vec![],
+            vec![],
+        );
+        let t = text(&lines);
+        assert_eq!(t[0], "abcdefghij");
+        assert_eq!(t.last().unwrap(), "next");
+    }
+}

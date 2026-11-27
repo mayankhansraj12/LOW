@@ -1,0 +1,307 @@
+//! Input handling: keys -> composer edits, engine ops and UI actions.
+
+use crate::composer::Composer;
+use crate::render::RenderCache;
+use crate::style::Palette;
+use crate::{TuiExit, UiPrefs};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use low_core::engine::EngineHandle;
+use low_types::{Decision, Level, Op, Pending, Snapshot};
+use low_view::AppState;
+use low_view::slash::{self, UiCommand};
+use std::path::PathBuf;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Modal {
+    Help,
+}
+
+pub struct App {
+    pub state: AppState,
+    pub composer: Composer,
+    pub pal: Palette,
+    pub cache: RenderCache,
+    /// Lines scrolled up from the bottom (0 = follow).
+    pub scroll: usize,
+    pub modal: Option<Modal>,
+    pub spinner: usize,
+    pub exit: Option<TuiExit>,
+    pub cwd_label: String,
+    pub transcript_height: u16,
+    pub themes_dir: PathBuf,
+    pub prefs: UiPrefs,
+    pub prefs_file: PathBuf,
+    pub auto_allowed: bool,
+}
+
+impl App {
+    pub fn new(snap: &Snapshot, pal: Palette, opts: &crate::TuiOptions) -> Self {
+        let home = std::env::home_dir();
+        let cwd = snap.session.cwd.clone();
+        let cwd_label = match home.and_then(|h| {
+            std::path::Path::new(&cwd)
+                .strip_prefix(&h)
+                .ok()
+                .map(|p| p.display().to_string())
+        }) {
+            Some(rest) => format!("~/{rest}"),
+            None => cwd,
+        };
+        Self {
+            state: AppState::new(snap, opts.prefs.show_thinking),
+            composer: Composer::new(),
+            pal,
+            cache: RenderCache::default(),
+            scroll: 0,
+            modal: None,
+            spinner: 0,
+            exit: None,
+            cwd_label,
+            transcript_height: 20,
+            themes_dir: opts.themes_dir.clone(),
+            prefs: opts.prefs.clone(),
+            prefs_file: opts.prefs_file.clone(),
+            auto_allowed: opts.auto_allowed,
+        }
+    }
+
+    fn save_prefs(&self) {
+        if let Some(dir) = self.prefs_file.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Ok(text) = toml::to_string(&self.prefs) {
+            let _ = std::fs::write(&self.prefs_file, text);
+        }
+    }
+
+    pub fn on_paste(&mut self, text: &str) {
+        if self
+            .state
+            .pending
+            .front()
+            .is_some_and(|p| matches!(p, Pending::Approval(_)))
+        {
+            return;
+        }
+        self.composer.insert_str(text);
+    }
+
+    pub fn on_key(&mut self, key: KeyEvent, h: &EngineHandle) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+
+        if self.modal.is_some() {
+            self.modal = None;
+            return;
+        }
+
+        // Approval prompts take the keyboard.
+        if let Some(Pending::Approval(r)) = self.state.pending.front().cloned() {
+            let is_plan = r.kind == low_types::ToolKind::Meta;
+            let decision = match key.code {
+                KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
+                    Some(Decision::AllowOnce)
+                }
+                KeyCode::Char('a') | KeyCode::Char('A') => Some(Decision::AllowSession),
+                KeyCode::Char('n') | KeyCode::Char('N') => Some(Decision::Deny { feedback: None }),
+                KeyCode::Esc => {
+                    h.send(Op::Interrupt);
+                    self.state.pending.pop_front();
+                    return;
+                }
+                KeyCode::Char('c') if ctrl => {
+                    h.send(Op::Interrupt);
+                    self.state.pending.pop_front();
+                    return;
+                }
+                _ => None,
+            };
+            if let Some(d) = decision {
+                let label = match (&d, is_plan) {
+                    (Decision::AllowOnce, false) => "allowed once",
+                    (Decision::AllowSession, false) => "allowed for this session",
+                    (Decision::Deny { .. }, false) => "denied",
+                    (Decision::Deny { .. }, true) => "keep planning",
+                    (_, true) => "plan approved",
+                    _ => "",
+                };
+                self.state
+                    .note(Level::Info, format!("{} · {label}", r.title));
+                h.send(Op::Approval {
+                    request: r.id,
+                    decision: d,
+                });
+                self.state.pending.pop_front();
+            }
+            return;
+        }
+
+        match key.code {
+            KeyCode::Enter if alt => self.composer.newline(),
+            KeyCode::Char('j') if ctrl => self.composer.newline(),
+            KeyCode::Enter => self.submit(h),
+            KeyCode::Esc => {
+                if self.state.busy {
+                    h.send(Op::Interrupt);
+                } else {
+                    self.composer.clear();
+                }
+            }
+            KeyCode::Char('c') if ctrl => {
+                if self.state.busy {
+                    h.send(Op::Interrupt);
+                } else if !self.composer.is_empty() {
+                    self.composer.clear();
+                } else {
+                    self.exit = Some(TuiExit::Quit);
+                }
+            }
+            KeyCode::Char('d') if ctrl => {
+                if self.composer.is_empty() {
+                    self.exit = Some(TuiExit::Quit);
+                } else {
+                    self.composer.delete();
+                }
+            }
+            KeyCode::Char('t') if ctrl => {
+                self.state.toggle_thinking();
+                self.prefs.show_thinking = self.state.show_thinking;
+                self.save_prefs();
+            }
+            KeyCode::Char('o') if ctrl => self.state.toggle_last_tool(),
+            KeyCode::Char('l') if ctrl => self.cache.clear(),
+            KeyCode::Char('a') if ctrl => self.composer.home(),
+            KeyCode::Char('e') if ctrl => self.composer.end(),
+            KeyCode::Char('w') if ctrl => self.composer.delete_word(),
+            KeyCode::Char('u') if ctrl => self.composer.delete_to_start(),
+            KeyCode::Backspace if alt => self.composer.delete_word(),
+            KeyCode::BackTab => {
+                let next = self.state.mode.next(self.auto_allowed);
+                h.send(Op::SetMode { mode: next });
+            }
+            KeyCode::F(1) => self.modal = Some(Modal::Help),
+            KeyCode::Char('?') if self.composer.is_empty() => self.modal = Some(Modal::Help),
+            KeyCode::Char(c) if !ctrl => {
+                // Numbers pick an option when a question is open and nothing is typed.
+                if let Some(Pending::Ask(q)) = self.state.pending.front().cloned()
+                    && self.composer.is_empty()
+                    && let Some(d) = c.to_digit(10)
+                    && d >= 1
+                    && (d as usize) <= q.options.len()
+                {
+                    let answer = q.options[d as usize - 1].clone();
+                    h.send(Op::AskAnswer {
+                        request: q.id,
+                        answer,
+                    });
+                    self.state.pending.pop_front();
+                    return;
+                }
+                self.composer.insert_char(c);
+            }
+            KeyCode::Backspace => self.composer.backspace(),
+            KeyCode::Delete => self.composer.delete(),
+            KeyCode::Left if ctrl || alt => self.composer.word_left(),
+            KeyCode::Right if ctrl || alt => self.composer.word_right(),
+            KeyCode::Left => self.composer.left(),
+            KeyCode::Right => self.composer.right(),
+            KeyCode::Home => self.composer.home(),
+            KeyCode::End if self.composer.is_empty() => self.scroll = 0,
+            KeyCode::End => self.composer.end(),
+            KeyCode::Up if ctrl => self.scroll += 3,
+            KeyCode::Down if ctrl => self.scroll = self.scroll.saturating_sub(3),
+            KeyCode::Up => {
+                self.composer.up();
+            }
+            KeyCode::Down => {
+                self.composer.down();
+            }
+            KeyCode::PageUp => {
+                self.scroll += (self.transcript_height as usize).saturating_sub(2).max(1)
+            }
+            KeyCode::PageDown => {
+                self.scroll = self
+                    .scroll
+                    .saturating_sub((self.transcript_height as usize).saturating_sub(2).max(1))
+            }
+            KeyCode::Tab => {
+                // Complete a slash command.
+                let t = self.composer.text();
+                if t.starts_with('/') && !t.contains(' ') {
+                    let c = slash::completions(&t);
+                    if c.len() == 1 {
+                        self.composer.set_text(&format!("{} ", c[0].0));
+                    } else if !c.is_empty() {
+                        let names: Vec<&str> = c.iter().map(|x| x.0).collect();
+                        self.state.note(Level::Info, names.join("  "));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn submit(&mut self, h: &EngineHandle) {
+        if self.composer.is_empty() {
+            return;
+        }
+        let text = self.composer.take();
+        self.scroll = 0;
+        if let Some(Pending::Ask(q)) = self.state.pending.front().cloned() {
+            h.send(Op::AskAnswer {
+                request: q.id,
+                answer: text,
+            });
+            self.state.pending.pop_front();
+            return;
+        }
+        match slash::parse(&text) {
+            Some(UiCommand::Op(op)) => h.send(op),
+            Some(UiCommand::Help) => self.modal = Some(Modal::Help),
+            Some(UiCommand::Quit) => self.exit = Some(TuiExit::Quit),
+            Some(UiCommand::ToggleThinking) => {
+                self.state.toggle_thinking();
+                self.prefs.show_thinking = self.state.show_thinking;
+                self.save_prefs();
+            }
+            Some(UiCommand::SwitchUi) => self.exit = Some(TuiExit::SwitchToGui),
+            Some(UiCommand::Theme(None)) => {
+                let names = low_view::theme::available(&self.themes_dir);
+                self.state.note(
+                    Level::Info,
+                    format!(
+                        "themes: {} (current: {})",
+                        names.join(", "),
+                        self.pal.theme.name
+                    ),
+                );
+            }
+            Some(UiCommand::Theme(Some(name))) => {
+                match low_view::theme::load(&self.themes_dir, &name) {
+                    Ok(t) => {
+                        self.prefs.theme = Some(t.name.clone());
+                        self.pal.set_theme(t);
+                        self.cache.clear();
+                        self.save_prefs();
+                    }
+                    Err(e) => self.state.note(Level::Warn, e),
+                }
+            }
+            Some(UiCommand::Note(n)) => self.state.note(Level::Info, n),
+            None => {
+                let text = text
+                    .strip_prefix('/')
+                    .filter(|_| text.starts_with("//"))
+                    .map(str::to_string)
+                    .unwrap_or(text);
+                if self.state.busy {
+                    self.state.note(
+                        Level::Info,
+                        "queued: it will be sent when the current turn finishes",
+                    );
+                }
+                h.send(Op::UserMessage { text });
+            }
+        }
+    }
+}

@@ -1151,7 +1151,9 @@ dependencies = [
  "low-core",
  "low-local",
  "low-providers",
+ "low-tui",
  "low-types",
+ "low-view",
  "serde_json",
  "tokio",
  "tracing",
@@ -1236,7 +1238,9 @@ dependencies = [
  "low-types",
  "low-view",
  "ratatui",
+ "serde",
  "tokio",
+ "toml",
  "unicode-width",
 ]
 

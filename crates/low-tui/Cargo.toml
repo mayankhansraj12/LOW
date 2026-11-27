@@ -1,5 +1,6 @@
 [package]
 name = "low-tui"
+description = "Terminal interface for the LOW AI harness."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,3 +8,14 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+low-types.workspace = true
+low-view.workspace = true
+low-core.workspace = true
+tokio = { workspace = true, features = ["rt", "macros", "time", "sync"] }
+futures-util.workspace = true
+anyhow.workspace = true
+ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache"] }
+unicode-width = "0.2"
+crossterm = { version = "0.29", features = ["event-stream", "bracketed-paste"] }
+serde.workspace = true
+toml.workspace = true
