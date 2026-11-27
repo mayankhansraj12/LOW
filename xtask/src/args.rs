@@ -1,6 +1,6 @@
 //! The command line: `cargo xtask <command> [options]`. Flags win over the `LOW_*`
-//! environment variables, which exist so that workflows can pass repository settings
-//! without shell conditionals; an empty variable counts as unset.
+//! environment variables, which exist so that workflows can pass secrets and repository
+//! settings without shell conditionals; an empty variable counts as unset.
 
 use std::path::PathBuf;
 
@@ -15,13 +15,27 @@ usage: cargo xtask <command> [options]
                             identity adds a secure timestamp and the hardened runtime
       --bundle-id ID        CFBundleIdentifier (default org.example.low, a placeholder)
 
+  dmg          pack the app into a compressed disk image with an /Applications link
+      --app PATH            the app (default dist/LOW.app)
+      --out PATH            the image (default dist/LOW.dmg)
+      --sign IDENTITY       also sign the image (skipped for `-`)
+
+  notarize     submit to Apple's notary service, wait, and staple the ticket.
+               Does nothing without credentials.
+      PATH                  a .dmg, .app or .zip (default dist/LOW.dmg)
+      --keychain-profile NAME                 from `xcrun notarytool store-credentials`
+      --key FILE.p8 --key-id ID --issuer UUID an App Store Connect API key
+      --apple-id EMAIL --team-id TEAM --password APP_SPECIFIC_PASSWORD
+
   icon         turn apps/macos/Support/AppIcon.png (1024 x 1024) into an .icns
       --png PATH            the source image
       --out PATH            the icon (default dist/AppIcon.icns)
 
   help         this text
 
-Environment (flags win; empty means unset): LOW_SIGN_IDENTITY, LOW_BUNDLE_ID.
+Environment (flags win; empty means unset): LOW_SIGN_IDENTITY, LOW_BUNDLE_ID,
+LOW_NOTARY_PROFILE, LOW_NOTARY_KEY, LOW_NOTARY_KEY_ID, LOW_NOTARY_ISSUER,
+LOW_NOTARY_APPLE_ID, LOW_NOTARY_TEAM_ID, LOW_NOTARY_PASSWORD.
 DEVELOPER_DIR picks Xcode (default /Applications/Xcode.app/Contents/Developer).";
 
 /// The bundle identifier until the owner picks one: `example.org` is reserved for
@@ -33,6 +47,8 @@ pub const PLACEHOLDER_BUNDLE_ID: &str = "org.example.low";
 pub enum Command {
     Help,
     BundleMac(BundleOptions),
+    Dmg(DmgOptions),
+    Notarize(NotarizeOptions),
     Icon(IconOptions),
 }
 
@@ -72,6 +88,76 @@ pub struct BundleOptions {
 }
 
 #[derive(Debug, PartialEq, Eq)]
+pub struct DmgOptions {
+    pub app: Option<PathBuf>,
+    pub out: Option<PathBuf>,
+    /// `None` and `AdHoc` leave the image unsigned.
+    pub sign: Option<Identity>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct NotarizeOptions {
+    pub path: Option<PathBuf>,
+    /// `None`: nothing to do.
+    pub credentials: Option<Credentials>,
+}
+
+/// How `notarytool` signs in.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Credentials {
+    Profile(String),
+    ApiKey {
+        key: PathBuf,
+        key_id: String,
+        issuer: String,
+    },
+    AppleId {
+        apple_id: String,
+        team_id: String,
+        password: String,
+    },
+}
+
+impl Credentials {
+    /// The `notarytool` arguments, and the values to keep out of logs.
+    pub fn args(&self) -> (Vec<String>, Vec<String>) {
+        match self {
+            Credentials::Profile(name) => (vec!["--keychain-profile".into(), name.clone()], vec![]),
+            Credentials::ApiKey {
+                key,
+                key_id,
+                issuer,
+            } => (
+                vec![
+                    "--key".into(),
+                    key.display().to_string(),
+                    "--key-id".into(),
+                    key_id.clone(),
+                    "--issuer".into(),
+                    issuer.clone(),
+                ],
+                vec![],
+            ),
+            Credentials::AppleId {
+                apple_id,
+                team_id,
+                password,
+            } => (
+                vec![
+                    "--apple-id".into(),
+                    apple_id.clone(),
+                    "--team-id".into(),
+                    team_id.clone(),
+                    "--password".into(),
+                    password.clone(),
+                ],
+                vec![password.clone()],
+            ),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
 pub struct IconOptions {
     pub png: Option<PathBuf>,
     pub out: Option<PathBuf>,
@@ -106,6 +192,55 @@ pub fn parse(args: &[String], env: impl Fn(&str) -> Option<String>) -> Result<Co
             check_bundle_id(&o.bundle_id)?;
             Command::BundleMac(o)
         }
+        "dmg" => {
+            let mut o = DmgOptions {
+                app: None,
+                out: None,
+                sign: env("LOW_SIGN_IDENTITY").map(|s| Identity::parse(&s)),
+            };
+            while let Some(flag) = flags.next_flag()? {
+                match flag.as_str() {
+                    "--app" => o.app = Some(flags.value(&flag)?.into()),
+                    "--out" => o.out = Some(flags.value(&flag)?.into()),
+                    "--sign" => o.sign = Some(Identity::parse(&flags.value(&flag)?)),
+                    _ => return Err(unknown(name, &flag)),
+                }
+            }
+            Command::Dmg(o)
+        }
+        "notarize" => {
+            let mut path = None;
+            let mut profile = env("LOW_NOTARY_PROFILE");
+            let mut key = env("LOW_NOTARY_KEY");
+            let mut key_id = env("LOW_NOTARY_KEY_ID");
+            let mut issuer = env("LOW_NOTARY_ISSUER");
+            let mut apple_id = env("LOW_NOTARY_APPLE_ID");
+            let mut team_id = env("LOW_NOTARY_TEAM_ID");
+            let mut password = env("LOW_NOTARY_PASSWORD");
+            while let Some(arg) = flags.next_arg()? {
+                let slot = match arg.as_str() {
+                    "--keychain-profile" => &mut profile,
+                    "--key" => &mut key,
+                    "--key-id" => &mut key_id,
+                    "--issuer" => &mut issuer,
+                    "--apple-id" => &mut apple_id,
+                    "--team-id" => &mut team_id,
+                    "--password" => &mut password,
+                    _ if !arg.starts_with('-') && path.is_none() => {
+                        path = Some(PathBuf::from(&arg));
+                        continue;
+                    }
+                    _ => return Err(unknown(name, &arg)),
+                };
+                *slot = Some(flags.value(&arg)?);
+            }
+            let credentials = credentials(
+                profile,
+                [key, key_id, issuer],
+                [apple_id, team_id, password],
+            )?;
+            Command::Notarize(NotarizeOptions { path, credentials })
+        }
         "icon" => {
             let mut o = IconOptions {
                 png: None,
@@ -123,6 +258,47 @@ pub fn parse(args: &[String], env: impl Fn(&str) -> Option<String>) -> Result<Co
         other => return Err(format!("unknown command `{other}`")),
     };
     Ok(command)
+}
+
+/// One way to sign in, or none. Mixing ways, or giving half of one, is a mistake.
+fn credentials(
+    profile: Option<String>,
+    api: [Option<String>; 3],
+    apple: [Option<String>; 3],
+) -> Result<Option<Credentials>, String> {
+    let some = |parts: &[Option<String>]| parts.iter().any(Option::is_some);
+    let ways = usize::from(profile.is_some()) + usize::from(some(&api)) + usize::from(some(&apple));
+    if ways > 1 {
+        return Err(
+            "notarize: give one kind of credentials: a keychain profile, an API key, or an \
+             Apple ID"
+                .into(),
+        );
+    }
+    if let Some(name) = profile {
+        return Ok(Some(Credentials::Profile(name)));
+    }
+    if let [Some(key), Some(key_id), Some(issuer)] = api {
+        return Ok(Some(Credentials::ApiKey {
+            key: key.into(),
+            key_id,
+            issuer,
+        }));
+    }
+    if some(&api) {
+        return Err("notarize: an API key needs --key, --key-id and --issuer".into());
+    }
+    if let [Some(apple_id), Some(team_id), Some(password)] = apple {
+        return Ok(Some(Credentials::AppleId {
+            apple_id,
+            team_id,
+            password,
+        }));
+    }
+    if some(&apple) {
+        return Err("notarize: an Apple ID needs --apple-id, --team-id and --password".into());
+    }
+    Ok(None)
 }
 
 /// A bundle identifier: two or more dot-separated parts of letters, digits and hyphens
@@ -306,6 +482,91 @@ mod tests {
             (o.sign, o.bundle_id.as_str()),
             (Identity::AdHoc, PLACEHOLDER_BUNDLE_ID)
         );
+    }
+
+    #[test]
+    fn dmg_options() {
+        assert_eq!(
+            parse(&args("dmg"), no_env),
+            Ok(Command::Dmg(DmgOptions {
+                app: None,
+                out: None,
+                sign: None
+            }))
+        );
+        assert_eq!(
+            parse(&args("dmg --app a/LOW.app --out=b.dmg --sign -"), no_env),
+            Ok(Command::Dmg(DmgOptions {
+                app: Some("a/LOW.app".into()),
+                out: Some("b.dmg".into()),
+                sign: Some(Identity::AdHoc),
+            }))
+        );
+    }
+
+    #[test]
+    fn notarize_without_credentials_has_nothing_to_do() {
+        assert_eq!(
+            parse(&args("notarize"), no_env),
+            Ok(Command::Notarize(NotarizeOptions {
+                path: None,
+                credentials: None
+            }))
+        );
+        let empty = |_: &str| Some(String::new());
+        let Ok(Command::Notarize(o)) = parse(&args("notarize x.dmg"), empty) else {
+            panic!("not notarize");
+        };
+        assert_eq!(o.path, Some("x.dmg".into()));
+        assert_eq!(o.credentials, None);
+    }
+
+    #[test]
+    fn notarize_takes_one_complete_kind_of_credentials() {
+        let Ok(Command::Notarize(o)) = parse(&args("notarize --keychain-profile low"), no_env)
+        else {
+            panic!("not notarize");
+        };
+        assert_eq!(o.credentials, Some(Credentials::Profile("low".into())));
+
+        let env = |k: &str| match k {
+            "LOW_NOTARY_KEY" => Some("/k/AuthKey.p8".to_string()),
+            "LOW_NOTARY_KEY_ID" => Some("ABC".to_string()),
+            "LOW_NOTARY_ISSUER" => Some("u-u-i-d".to_string()),
+            _ => None,
+        };
+        let Ok(Command::Notarize(o)) = parse(&args("notarize dist/LOW.dmg"), env) else {
+            panic!("not notarize");
+        };
+        assert_eq!(o.path, Some("dist/LOW.dmg".into()));
+        let creds = o.credentials.unwrap();
+        assert_eq!(
+            creds,
+            Credentials::ApiKey {
+                key: "/k/AuthKey.p8".into(),
+                key_id: "ABC".into(),
+                issuer: "u-u-i-d".into()
+            }
+        );
+        assert_eq!(creds.args().1, Vec::<String>::new());
+
+        let a = args("notarize --apple-id a@b.c --team-id T --password secret");
+        let Ok(Command::Notarize(o)) = parse(&a, no_env) else {
+            panic!("not notarize");
+        };
+        let (argv, secrets) = o.credentials.unwrap().args();
+        assert!(argv.contains(&"secret".to_string()));
+        assert_eq!(
+            secrets,
+            vec!["secret".to_string()],
+            "the password is redacted in logs"
+        );
+
+        let err = |s: &str| parse(&args(s), no_env).unwrap_err();
+        assert!(err("notarize --key k.p8").contains("needs --key, --key-id and --issuer"));
+        assert!(err("notarize --apple-id a --password p").contains("needs --apple-id"));
+        assert!(err("notarize --keychain-profile p --key-id k").contains("one kind"));
+        assert!(err("notarize a.dmg b.dmg").contains("unknown argument `b.dmg`"));
     }
 
     #[test]

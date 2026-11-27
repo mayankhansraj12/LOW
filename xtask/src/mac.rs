@@ -1,5 +1,6 @@
-//! The macOS app: build both halves, assemble `dist/LOW.app` and sign it. Everything
-//! here drives Apple's tools (swift, lipo, vtool, codesign), so it runs on macOS only.
+//! The macOS app: build both halves, assemble `dist/LOW.app`, sign it, pack it into a
+//! disk image and notarize that. Everything here drives Apple's tools (swift, lipo,
+//! vtool, codesign, hdiutil, notarytool, stapler), so it runs on macOS only.
 //!
 //! ```text
 //! dist/LOW.app/Contents/Info.plist          from apps/macos/Support/Info.plist.in
@@ -13,8 +14,8 @@
 //! app's executable: `LOW` and `low` are the same name on a case-insensitive volume.
 
 use crate::args::PLACEHOLDER_BUNDLE_ID;
-use crate::args::{BundleOptions, IconOptions, Identity};
-use crate::cmd::{output, run};
+use crate::args::{BundleOptions, DmgOptions, IconOptions, Identity, NotarizeOptions};
+use crate::cmd::{capture, output, run, run_redacted};
 use crate::macho::{self, Version};
 use crate::{icon, plist};
 use std::fs;
@@ -29,7 +30,7 @@ pub struct Repo {
     pub root: PathBuf,
     /// Cargo's target directory. xtask keeps its own work in `xtask/` there.
     pub target: PathBuf,
-    /// What xtask makes: `LOW.app`.
+    /// What xtask makes: `LOW.app`, `LOW.dmg`.
     pub dist: PathBuf,
 }
 
@@ -387,6 +388,154 @@ fn codesign(path: &Path, identity: &Identity, identifier: Option<&str>) -> Resul
     run(cmd.arg(path))
 }
 
+// MARK: dmg
+
+pub fn dmg(repo: &Repo, o: &DmgOptions) -> Result<(), String> {
+    require_macos("dmg")?;
+    let app = o.app.clone().unwrap_or_else(|| repo.dist.join("LOW.app"));
+    if !app.join("Contents").join("Info.plist").is_file() {
+        return Err(format!(
+            "no app at {} (run `cargo xtask bundle-mac` first)",
+            app.display()
+        ));
+    }
+    let name = app.file_name().ok_or("the app path has no name")?;
+    let out = o.out.clone().unwrap_or_else(|| repo.dist.join("LOW.dmg"));
+    if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
+        create_dir(parent)?;
+    }
+    // The window shows the app and a link to drag it onto.
+    let stage = repo.work("dmg");
+    remove_dir(&stage)?;
+    create_dir(&stage)?;
+    run(Command::new("ditto").arg(&app).arg(stage.join(name)))?;
+    symlink(Path::new("/Applications"), &stage.join("Applications"))?;
+
+    let mut create = Command::new("hdiutil");
+    create
+        .args(["create", "-volname", "LOW", "-srcfolder"])
+        .arg(&stage)
+        .args(["-ov", "-format", "UDZO", "-imagekey", "zlib-level=9"])
+        .arg(&out);
+    // hdiutil sometimes finds its device busy on CI machines; a second try works.
+    let mut tries = 0;
+    while let Err(e) = run(&mut create) {
+        tries += 1;
+        if tries == 3 {
+            return Err(e);
+        }
+        eprintln!("xtask: {e}; trying again");
+        std::thread::sleep(std::time::Duration::from_secs(5));
+    }
+    run(Command::new("hdiutil").arg("verify").arg(&out))?;
+    if let Some(Identity::Named(id)) = &o.sign {
+        run(Command::new("codesign")
+            .args(["--force", "--sign", id, "--timestamp"])
+            .arg(&out))?;
+        run(Command::new("codesign")
+            .args(["--verify", "--strict", "--verbose=2"])
+            .arg(&out))?;
+    }
+    remove_dir(&stage)?;
+    println!("{}: {}", out.display(), megabytes(tree_size(&out)));
+    Ok(())
+}
+
+// MARK: notarize
+
+pub fn notarize(repo: &Repo, o: &NotarizeOptions) -> Result<(), String> {
+    let Some(credentials) = &o.credentials else {
+        println!(
+            "notarize: skipped, no credentials (give --keychain-profile, an API key or an Apple \
+             ID, or set LOW_NOTARY_*)"
+        );
+        return Ok(());
+    };
+    require_macos("notarize")?;
+    let path = o.path.clone().unwrap_or_else(|| repo.dist.join("LOW.dmg"));
+    if !path.exists() {
+        return Err(format!("nothing to notarize at {}", path.display()));
+    }
+    let kind = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default();
+    let upload = match kind {
+        "dmg" | "pkg" | "zip" => path.clone(),
+        // The service takes an app as a zip; the ticket is then stapled to the app.
+        "app" => {
+            let zip = repo.work("notarize").join("LOW.zip");
+            create_dir(zip.parent().unwrap_or(&zip))?;
+            run(Command::new("ditto")
+                .args(["-c", "-k", "--keepParent"])
+                .arg(&path)
+                .arg(&zip))?;
+            zip
+        }
+        _ => return Err("notarize takes a .dmg, .pkg, .zip or .app".into()),
+    };
+    let xcode = Xcode::find();
+    let (login, secrets) = credentials.args();
+    let mut submit = xcode.command("xcrun");
+    submit
+        .args(["notarytool", "submit"])
+        .arg(&upload)
+        .args(["--wait", "--output-format", "json"])
+        .args(&login);
+    let (exit, reply) = capture(&mut submit, &secrets)?;
+    let status = json_string(&reply, "status");
+    let id = json_string(&reply, "id");
+    println!(
+        "notarize: submission {} is {}",
+        id.as_deref().unwrap_or("?"),
+        status.as_deref().unwrap_or("unknown")
+    );
+    if status.as_deref() != Some("Accepted") {
+        if let Some(id) = &id {
+            let mut log = xcode.command("xcrun");
+            log.args(["notarytool", "log", id]).args(&login);
+            let _ = run_redacted(&mut log, &secrets);
+        }
+        return Err(format!("notarization failed ({exit}): {}", reply.trim()));
+    }
+    if kind != "zip" {
+        run(xcode
+            .command("xcrun")
+            .args(["stapler", "staple"])
+            .arg(&path))?;
+        run(xcode
+            .command("xcrun")
+            .args(["stapler", "validate"])
+            .arg(&path))?;
+    }
+    Ok(())
+}
+
+/// The string value of the last `"key"` in flat JSON objects, as `notarytool
+/// --output-format json` prints them (the last is the final word).
+fn json_string(json: &str, key: &str) -> Option<String> {
+    let after = &json[json.rfind(&format!("\"{key}\""))? + key.len() + 2..];
+    let after = after
+        .trim_start()
+        .strip_prefix(':')?
+        .trim_start()
+        .strip_prefix('"')?;
+    let mut out = String::new();
+    let mut chars = after.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Some(out),
+            '\\' => match chars.next()? {
+                'n' => out.push('\n'),
+                't' => out.push('\t'),
+                other => out.push(other),
+            },
+            c => out.push(c),
+        }
+    }
+    None
+}
+
 // MARK: icon
 
 pub fn icon(repo: &Repo, o: &IconOptions) -> Result<(), String> {
@@ -456,6 +605,17 @@ fn set_executable(_: &Path) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(unix)]
+fn symlink(target: &Path, link: &Path) -> Result<(), String> {
+    std::os::unix::fs::symlink(target, link)
+        .map_err(|e| format!("cannot link {}: {e}", link.display()))
+}
+
+#[cfg(not(unix))]
+fn symlink(_: &Path, link: &Path) -> Result<(), String> {
+    Err(format!("cannot link {} here", link.display()))
+}
+
 /// Bytes in a file, or in every file under a folder (links not followed).
 fn tree_size(path: &Path) -> u64 {
     let Ok(meta) = fs::symlink_metadata(path) else {
@@ -477,6 +637,22 @@ fn megabytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_strings_from_notarytool() {
+        let reply = r#"{"message":"Processing complete","id":"2efe2717-52ef-43a5-96dc-0797e4ca1041","status" : "Accepted","path":"a \"b\"\\c"}"#;
+        assert_eq!(
+            json_string(reply, "id").as_deref(),
+            Some("2efe2717-52ef-43a5-96dc-0797e4ca1041")
+        );
+        assert_eq!(json_string(reply, "status").as_deref(), Some("Accepted"));
+        assert_eq!(json_string(reply, "path").as_deref(), Some("a \"b\"\\c"));
+        assert_eq!(json_string(reply, "missing"), None);
+        assert_eq!(json_string(r#"{"status":1}"#, "status"), None);
+        assert_eq!(json_string(r#"{"status":"unterminated"#, "status"), None);
+        let progress = "{\"status\":\"In Progress\"}\n{\"status\":\"Invalid\"}\n";
+        assert_eq!(json_string(progress, "status").as_deref(), Some("Invalid"));
+    }
 
     #[test]
     fn sizes() {

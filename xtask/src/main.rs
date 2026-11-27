@@ -34,6 +34,8 @@ fn main() -> ExitCode {
             Ok(())
         }
         Command::BundleMac(o) => mac::bundle_mac(&repo, &o),
+        Command::Dmg(o) => mac::dmg(&repo, &o),
+        Command::Notarize(o) => mac::notarize(&repo, &o),
         Command::Icon(o) => mac::icon(&repo, &o),
     };
     match result {
