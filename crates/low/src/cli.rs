@@ -110,6 +110,8 @@ pub enum OutputFormat {
 
 #[derive(Clone, Debug, Subcommand)]
 pub enum Cmd {
+    /// Choose where models run (this computer or a cloud API) and write the config.
+    Setup,
     /// Check the installation: paths, hardware, llama-server and providers.
     Doctor,
     /// Open the terminal interface.
@@ -177,12 +179,14 @@ pub enum LocalCmd {
     Ps,
     /// Download a GGUF model from Hugging Face and add it to config.toml.
     #[command(after_help = "Examples:\n  \
+        low local pull bonsai-2.5-27b\n  \
         low local pull prism-ml/Ternary-Bonsai-2.5-27B-GGUF\n  \
         low local pull org/Model-GGUF:Q4_K_M\n  \
         low local pull https://huggingface.co/org/Model-GGUF/blob/main/Model-Q8_0.gguf\n\n\
         Set HF_TOKEN for gated or private models, and HF_ENDPOINT to use a mirror.")]
     Pull {
-        /// `owner/name`, `owner/name:QUANT`, `owner/name:FILE`, or a huggingface.co link.
+        /// A catalog id (`low local catalog`), `owner/name`, `owner/name:QUANT`,
+        /// `owner/name:FILE`, or a huggingface.co link.
         repo: String,
         /// Branch, tag or commit (default: main).
         #[arg(long)]
@@ -203,4 +207,6 @@ pub enum LocalCmd {
     /// List configured and downloaded models.
     #[command(visible_alias = "ls")]
     List,
+    /// Suggested models to download, and whether each fits this machine.
+    Catalog,
 }

@@ -8,7 +8,7 @@ use std::io::{BufRead, IsTerminal, Write};
 use std::process::ExitCode;
 
 /// Read a line from the terminal without echoing it.
-fn read_hidden(prompt: &str) -> anyhow::Result<String> {
+pub fn read_hidden(prompt: &str) -> anyhow::Result<String> {
     eprint!("{prompt}");
     std::io::stderr().flush()?;
     #[cfg(unix)]

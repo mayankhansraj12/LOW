@@ -8,6 +8,7 @@ mod interactive;
 mod local_cmd;
 mod print;
 mod sessions_cmd;
+mod setup;
 mod wiring;
 
 use clap::Parser;
@@ -78,6 +79,7 @@ async fn run(mut cli: Cli, paths: Paths) -> anyhow::Result<ExitCode> {
         return result;
     }
     match cli.command {
+        Some(Cmd::Setup) => setup::run(&paths).await,
         Some(Cmd::Doctor) => doctor::run(&paths, &cfg).await,
         Some(Cmd::Tui) | Some(Cmd::Gui) | None => unreachable!("handled in main"),
         Some(Cmd::Auth { cmd }) => auth_cmd::run(cmd, &paths, &cfg),

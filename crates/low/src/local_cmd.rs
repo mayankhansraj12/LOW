@@ -2,6 +2,7 @@
 
 use crate::cli::LocalCmd;
 use anyhow::bail;
+use low_core::catalog;
 use low_core::config::edit::{self, Added};
 use low_core::config::{Config, Paths};
 use low_core::local::{self, FitOverrides};
@@ -115,6 +116,7 @@ pub async fn run(cmd: LocalCmd, paths: &Paths, cfg: &Config) -> anyhow::Result<E
             .await
         }
         LocalCmd::List => list_models(paths, cfg),
+        LocalCmd::Catalog => catalog_cmd(cfg).await,
         LocalCmd::Ps => {
             let list = local::manager(paths).list();
             if list.is_empty() {
@@ -263,13 +265,27 @@ fn print_plan(p: &local::Prepared) {
     );
 }
 
-struct PullArgs {
-    repo: String,
-    rev: Option<String>,
-    list: bool,
-    yes: bool,
-    id: Option<String>,
-    no_register: bool,
+pub struct PullArgs {
+    pub repo: String,
+    pub rev: Option<String>,
+    pub list: bool,
+    pub yes: bool,
+    pub id: Option<String>,
+    pub no_register: bool,
+}
+
+impl PullArgs {
+    /// Interactive defaults: ask which file, then register it.
+    pub fn new(repo: impl Into<String>) -> Self {
+        Self {
+            repo: repo.into(),
+            rev: None,
+            list: false,
+            yes: false,
+            id: None,
+            no_register: false,
+        }
+    }
 }
 
 /// How the candidates of one repo would run here.
@@ -484,7 +500,40 @@ impl Bar {
 }
 
 async fn pull(paths: &Paths, cfg: &Config, args: PullArgs) -> anyhow::Result<ExitCode> {
-    let spec = hf::parse_spec(&args.repo)?;
+    pull_model(paths, cfg, args)
+        .await
+        .map(|_| ExitCode::SUCCESS)
+}
+
+/// `bonsai-2.5-27b` or `bonsai-2.5-27b:Q2_0` (catalog ids) as Hugging Face specs.
+fn expand_catalog(input: &str) -> anyhow::Result<String> {
+    if input.contains('/') {
+        return Ok(input.to_string());
+    }
+    let (id, sel) = match input.split_once(':') {
+        Some((id, sel)) => (id, Some(sel)),
+        None => (input, None),
+    };
+    match catalog::find(id) {
+        Some(m) => Ok(match sel {
+            Some(sel) => format!("{}:{sel}", m.repo),
+            None => m.repo.clone(),
+        }),
+        None => bail!(
+            "`{input}` is neither a catalog model (see `low local catalog`) nor a Hugging Face \
+             repo (owner/name)"
+        ),
+    }
+}
+
+/// Download a model (asking which file when it matters) and register it. Returns the
+/// model id when it was added to (or already in) config.toml.
+pub async fn pull_model(
+    paths: &Paths,
+    cfg: &Config,
+    args: PullArgs,
+) -> anyhow::Result<Option<String>> {
+    let spec = hf::parse_spec(&expand_catalog(&args.repo)?)?;
     let rev = args
         .rev
         .clone()
@@ -571,7 +620,7 @@ async fn pull(paths: &Paths, cfg: &Config, args: PullArgs) -> anyhow::Result<Exi
     }
     println!();
     if args.list {
-        return Ok(ExitCode::SUCCESS);
+        return Ok(None);
     }
 
     let interactive = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
@@ -595,7 +644,7 @@ async fn pull(paths: &Paths, cfg: &Config, args: PullArgs) -> anyhow::Result<Exi
     };
     let Some(i) = choice else {
         println!("nothing downloaded");
-        return Ok(ExitCode::SUCCESS);
+        return Ok(None);
     };
     let cand = cands[i];
     if let Some(a) = &assessed
@@ -632,7 +681,7 @@ async fn pull(paths: &Paths, cfg: &Config, args: PullArgs) -> anyhow::Result<Exi
     println!("saved {}", Paths::pretty(&path));
     if args.no_register {
         println!("  run:   low local run {}", path.display());
-        return Ok(ExitCode::SUCCESS);
+        return Ok(None);
     }
     let id = args.id.clone().unwrap_or_else(|| model_id_for(cand));
     let source = format!(
@@ -642,32 +691,35 @@ async fn pull(paths: &Paths, cfg: &Config, args: PullArgs) -> anyhow::Result<Exi
         commit,
         cand.first().path
     );
-    match edit::add_local_model(paths, &id, &path, Some(&source)) {
-        Ok(added) => {
-            let id = match added {
-                Added::New(id) => {
-                    println!(
-                        "added local/{id} to {}",
-                        Paths::pretty(&paths.config_file())
-                    );
-                    id
-                }
-                Added::Existing(id) => {
-                    println!("already configured as local/{id}");
-                    id
-                }
-            };
-            println!("  chat:  low -m local/{id}");
-            println!("  plan:  low local plan {id}");
-        }
-        Err(e) => {
-            eprintln!(
-                "could not add the model to config.toml ({e}); add this by hand:\n\n{}",
-                edit::local_model_block(&id, &path, Some(&source))
-            );
-        }
-    }
-    Ok(ExitCode::SUCCESS)
+    Ok(
+        match edit::add_local_model(paths, &id, &path, Some(&source)) {
+            Ok(added) => {
+                let id = match added {
+                    Added::New(id) => {
+                        println!(
+                            "added local/{id} to {}",
+                            Paths::pretty(&paths.config_file())
+                        );
+                        id
+                    }
+                    Added::Existing(id) => {
+                        println!("already configured as local/{id}");
+                        id
+                    }
+                };
+                println!("  chat:  low -m local/{id}");
+                println!("  plan:  low local plan {id}");
+                Some(id)
+            }
+            Err(e) => {
+                eprintln!(
+                    "could not add the model to config.toml ({e}); add this by hand:\n\n{}",
+                    edit::local_model_block(&id, &path, Some(&source))
+                );
+                None
+            }
+        },
+    )
 }
 
 fn scan_models(dir: &Path, depth: usize, out: &mut Vec<(PathBuf, u64)>) {
@@ -736,5 +788,30 @@ fn list_models(paths: &Paths, cfg: &Config) -> anyhow::Result<ExitCode> {
     if cfg.local.models.is_empty() && found.is_empty() {
         println!("  get one with `low local pull <owner/name>` (a Hugging Face GGUF repo)");
     }
+    Ok(ExitCode::SUCCESS)
+}
+
+async fn catalog_cmd(cfg: &Config) -> anyhow::Result<ExitCode> {
+    let (free_mib, machine) = local::machine_budget(cfg).await;
+    let budget = free_mib.saturating_sub(cfg.local.gpu_headroom_mib);
+    println!("Suggested models: official releases, not gated, with tool calls.");
+    println!("this machine: {machine}\n");
+    let width = catalog::models()
+        .iter()
+        .map(|m| m.id.len())
+        .max()
+        .unwrap_or(0);
+    for m in catalog::models() {
+        let fit = if m.likely_fits(budget) {
+            "likely fits"
+        } else {
+            "too big here"
+        };
+        println!(
+            "  {:<width$}  from {:>5.1} GB  {:<12}  {} · {} · {}",
+            m.id, m.smallest_gb, fit, m.name, m.about, m.license
+        );
+    }
+    println!("\nget one:  low local pull <id>   (picks the file that suits this machine)");
     Ok(ExitCode::SUCCESS)
 }

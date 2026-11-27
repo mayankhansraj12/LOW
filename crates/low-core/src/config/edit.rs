@@ -216,6 +216,16 @@ pub fn set_value(
     write_atomic(&file, &new_text).map_err(|e| io_err(&file, e))
 }
 
+/// [`set_value`] with a string.
+pub fn set_string(
+    paths: &Paths,
+    table: Option<&str>,
+    key: &str,
+    value: &str,
+) -> Result<(), ConfigError> {
+    set_value(paths, table, key, toml::Value::String(value.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
