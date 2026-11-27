@@ -38,20 +38,23 @@ LOW is designed around that:
 | llama-server extras: reasoning text, timings, live prompt-reading progress, exact token counts | ✅ |
 | `low doctor`: hardware, GPU budget, llama-server capabilities, providers | ✅ |
 | `low -p`: one-shot prompts with `text`, `json` and `stream-json` output | ✅ |
-| Local model manager: GGUF reader, memory-fit calculator, llama-server lifecycle (`low local inspect/plan/run/stop/ps`) | ✅ |
-| Hugging Face downloads with resume and checksum (`low local pull`) | 🚧 |
+| `low setup`: guided first run for local models, Claude, OpenAI, OpenRouter, Ollama or any OpenAI-compatible server | ✅ |
+| Local model manager: GGUF reader, memory-fit calculator, llama-server lifecycle (`low local inspect/plan/run/stop/ps/ls`) | ✅ |
+| Hugging Face downloads that pick the right file for your machine, resume, and verify checksums (`low local pull`, `low local catalog`) | ✅ |
 | Agent loop with tools (read, write, edit, glob, grep, bash, todo, fetch, ask) and permissions | ✅ |
 | Context system: append-only epochs, reading-speed budgets, spill files, ranged reads, memory files, compaction, `/context` | ✅ |
-| Context extras: re-injected pins, `@file` mentions, prompt pre-warming | 🚧 |
+| Context extras: pins kept across compaction, `@file` mentions, `# note` to remember in `LOW.md` | ✅ |
 | Terminal UI (ratatui) with themes, approvals, slash commands, live context meter | ✅ |
 | GUI (egui) with the same themes; `/gui` and **Terminal ↩** switch live, keeping the session | ✅ (build with `--features gui`) |
 | Claude via the Anthropic API: adaptive thinking, effort, prompt caching, refusal fallbacks, cost | ✅ |
 | Sessions: `low -c`, `--resume`, `/rewind` with file restore, `low export` | ✅ |
-| MCP client, hooks, sub-agents, OS sandboxes, OpenAI Responses API | planned (v0.2) |
+| Release builds for macOS, Linux and Windows (GUI and terminal-only) with checksums | 🚧 (workflow ready, first release pending) |
+| MCP client, hooks, sub-agents, OS sandboxes, OpenAI Responses API, prompt pre-warming | planned (v0.2) |
 
 ## Using it
 
 ```sh
+low setup                # first run: choose a local model or a cloud provider
 low                      # interactive terminal UI in the current project
 low -p "fix the failing test" --mode accept-edits     # one-shot, with tools
 low -p "summarise README.md" --mode plan --output-format json
@@ -72,29 +75,56 @@ lives in `~/.config/low/LOW.md`.
 
 - **Local models:** any GGUF that your llama.cpp build can run (upstream or a fork).
 - **Claude:** with an Anthropic API key (`ANTHROPIC_API_KEY`, or `low auth set anthropic`),
-  then `low --model claude` (Claude Opus 5.5) or `--model anthropic/claude-sonnet-5-5`. Anthropic does not allow
-  third-party apps to offer claude.ai (Pro/Max) login, so LOW does not.
-- **OpenAI:** with an API key (`OPENAI_API_KEY`). Sign-in with a ChatGPT plan is planned
-  only through OpenAI's documented flow for open-source apps.
+  then `low --model claude` (Claude Opus 5.5) or `--model anthropic/claude-sonnet-5-5`.
+  Anthropic does not allow third-party apps to offer claude.ai (Pro/Max) login, so LOW
+  does not.
+- **OpenAI and OpenRouter:** with an API key (`OPENAI_API_KEY` / `OPENROUTER_API_KEY`, or
+  `low auth set`). Sign-in with a ChatGPT plan is planned only through OpenAI's
+  documented flow for open-source apps.
+- **Ollama, LM Studio, vLLM, a remote llama-server:** anything OpenAI-compatible, through
+  `low setup` or a `[providers.<name>]` section.
 - LOW never reuses another app's credentials or pretends to be another client.
 
 ## Install
 
-LOW is not on any package index yet. Build from source:
+From the first tagged version on, each release has archives for macOS (Apple Silicon and
+Intel), Linux (x86_64, arm64, and a static x86_64 build) and Windows: `low-…` includes the
+graphical interface, `low-lite-…` is terminal-only. Check them against `SHA256SUMS`. On
+macOS, clear the download quarantine first: `xattr -d com.apple.quarantine ./low`.
+
+Until then, build from source:
 
 ```sh
 # Rust via rustup (https://rustup.rs); the repo pins the toolchain it needs.
 git clone <this repository> low && cd low
 cargo build --release                  # terminal interface
 cargo build --release --features gui   # terminal + graphical interface
-./target/release/low doctor
+./target/release/low setup
 ```
 
 On Linux the GUI build needs `libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev`.
+Local models also need llama.cpp's `llama-server` (`brew install llama.cpp`,
+`winget install llama.cpp`, or a release from the llama.cpp repository).
 
 ## Quick start
 
-Point LOW at a running llama-server (or any OpenAI-compatible server):
+```sh
+low setup
+```
+
+It looks at your machine, suggests models that fit, downloads the one you pick (or saves
+your API key) and writes the config. Then just run `low`.
+
+Getting local models by hand:
+
+```sh
+low local catalog                  # suggested models: official, ungated, tool calling
+low local pull bonsai-2.5-27b      # picks the file that suits this machine
+low local pull owner/Model-GGUF    # or any GGUF repo on Hugging Face
+low -m local/<id>                  # pull prints the id
+```
+
+Or point LOW at a server you already run (llama-server, or anything OpenAI-compatible):
 
 ```sh
 llama-server -m model.gguf --jinja -c 32768 -np 1 &
@@ -103,30 +133,29 @@ low -p "Summarise this" --base-url http://127.0.0.1:8080/v1 < notes.txt
 low -p "hi" --base-url http://127.0.0.1:8080/v1 --output-format json
 ```
 
-Or let LOW run the model for you. It reads the GGUF, fits context and KV cache to your
-GPU, starts llama-server in the background and reuses it on later runs:
+For a GGUF you already have, LOW reads it, fits context and KV cache to your GPU, starts
+llama-server in the background and reuses it on later runs:
 
 ```sh
 low local inspect ./model.gguf      # what it needs in memory
 low local plan ./model.gguf         # what LOW would run on this machine
 low local run ./model.gguf          # start it (stop with: low local stop --all)
-low -p "hi" --model local/model     # talk to it
 ```
 
-Or configure a default in `~/.config/low/config.toml`:
+## Documentation
 
-```toml
-default_model = "llama/default"
-
-[providers.llama]
-type = "llama-server"
-base_url = "http://127.0.0.1:8080/v1"
-```
+- [Local models](docs/local-models.md): downloading, sizing, running
+- [The context system](docs/context.md): why LOW stays fast on slow hardware
+- [Configuration](docs/config.md): every setting
+- [Themes](docs/themes.md): built-in themes and writing your own
+- [Architecture](docs/architecture.md): for contributors
 
 ## Privacy
 
-No telemetry, ever. Requests go only to the providers you configure. API keys come from
-environment variables or the OS keychain and are never written to config files or logs.
+No telemetry, ever. Requests go only to the providers you configure, plus Hugging Face
+when you download a model. API keys come from environment variables or a credentials file
+readable only by you, never from `config.toml`, and they are never logged. `HF_TOKEN` is
+sent to huggingface.co only.
 
 ## Contributing
 

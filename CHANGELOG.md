@@ -38,3 +38,21 @@ All notable changes to LOW are documented here. The format follows
   live switching between the two without losing the session.
 - Terminal UI with four built-in themes, markdown rendering, approval dialogs, live reading
   progress, context meter and slash commands; UI preferences persist in `<state>/ui.toml`.
+- `low local pull`: Hugging Face downloads that read the remote GGUF header first, show how
+  each file would run on this machine and recommend one; resume interrupted downloads,
+  verify SHA-256, skip draft models, and register the model in `config.toml` (comments
+  kept). `HF_TOKEN` (huggingface.co only) and `HF_ENDPOINT` mirrors are supported.
+- `low local catalog` and `low local ls`: suggested models (official, ungated, with tool
+  calls) and the models already on disk.
+- `low setup`: a guided first run for local models, Claude, OpenAI, OpenRouter, Ollama and
+  other OpenAI-compatible servers; offered automatically the first time `low` starts.
+- Release workflow: macOS, Linux (glibc and static musl) and Windows archives, with and
+  without the GUI, plus `SHA256SUMS`, as a draft release on each tag.
+- Documentation: local models, the context system, configuration, themes, architecture.
+
+### Fixed
+- Saved keys (`low auth set openai|openrouter`) are used for the built-in OpenAI and
+  OpenRouter providers, not just environment variables.
+- `headers` and per-model `context_window` in `[providers.<id>]` now take effect.
+- gpt-oss, Gemma 2/3 and other models whose sliding-window layout llama.cpp hard-codes
+  are sized correctly (half of gpt-oss's layers use full attention, not none).
