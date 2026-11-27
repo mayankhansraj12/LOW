@@ -1,6 +1,6 @@
 //! Markdown -> frontend-agnostic styled blocks (rendered by both the TUI and the GUI).
 
-use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SpanStyle {
@@ -11,10 +11,13 @@ pub struct SpanStyle {
     pub strike: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Span {
     pub text: String,
     pub style: SpanStyle,
+    /// Where a link goes, on link text: the destination as written (reference links
+    /// resolved), with `mailto:` before an email address written as `<name@host>`.
+    pub href: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,7 +42,22 @@ pub enum BlockKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MdBlock {
     pub kind: BlockKind,
+    /// The block's text. A table row has its cells joined with ` │ `, for renderers that
+    /// draw a row as one line.
     pub spans: Vec<Span>,
+    /// Table rows: the spans of each cell, one list per column (empty for an empty cell).
+    /// Empty for other blocks.
+    pub cells: Vec<Vec<Span>>,
+}
+
+impl MdBlock {
+    fn new(kind: BlockKind) -> Self {
+        Self {
+            kind,
+            spans: Vec::new(),
+            cells: Vec::new(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -47,26 +65,48 @@ struct Builder {
     blocks: Vec<MdBlock>,
     cur: Option<MdBlock>,
     style: SpanStyle,
+    /// The target of the link being read.
+    href: Option<String>,
     lists: Vec<Option<u64>>,
     quote: u32,
     code_lang: Option<String>,
     code_buf: String,
     table_header: bool,
     cell_count: usize,
+    /// Text goes into the current row's last cell too.
+    in_cell: bool,
+}
+
+/// Add text to a run of spans, extending the last one when it looks the same.
+fn push_span(spans: &mut Vec<Span>, t: &str, style: SpanStyle, href: &Option<String>) {
+    match spans.last_mut() {
+        Some(last) if last.style == style && last.href == *href => last.text.push_str(t),
+        _ => spans.push(Span {
+            text: t.to_string(),
+            style,
+            href: href.clone(),
+        }),
+    }
+}
+
+/// A link's target as a client can open it.
+fn link_target(kind: LinkType, dest: &str) -> String {
+    if kind == LinkType::Email && !dest.starts_with("mailto:") {
+        format!("mailto:{dest}")
+    } else {
+        dest.to_string()
+    }
 }
 
 impl Builder {
     fn start(&mut self, kind: BlockKind) {
         self.flush();
-        self.cur = Some(MdBlock {
-            kind,
-            spans: Vec::new(),
-        });
+        self.cur = Some(MdBlock::new(kind));
     }
 
     fn flush(&mut self) {
         if let Some(b) = self.cur.take()
-            && (!b.spans.is_empty() || matches!(b.kind, BlockKind::Rule))
+            && (!b.spans.is_empty() || !b.cells.is_empty() || matches!(b.kind, BlockKind::Rule))
         {
             self.blocks.push(b);
         }
@@ -79,19 +119,15 @@ impl Builder {
             } else {
                 BlockKind::Paragraph
             };
-            self.cur = Some(MdBlock {
-                kind,
-                spans: Vec::new(),
-            });
+            self.cur = Some(MdBlock::new(kind));
         }
         let style = self.style;
         let b = self.cur.as_mut().unwrap();
-        match b.spans.last_mut() {
-            Some(last) if last.style == style => last.text.push_str(t),
-            _ => b.spans.push(Span {
-                text: t.to_string(),
-                style,
-            }),
+        push_span(&mut b.spans, t, style, &self.href);
+        if self.in_cell
+            && let Some(cell) = b.cells.last_mut()
+        {
+            push_span(cell, t, style, &self.href);
         }
     }
 }
@@ -160,7 +196,14 @@ pub fn parse(md: &str) -> Vec<MdBlock> {
                 Tag::Emphasis => b.style.italic = true,
                 Tag::Strong => b.style.bold = true,
                 Tag::Strikethrough => b.style.strike = true,
-                Tag::Link { .. } => b.style.link = true,
+                Tag::Link {
+                    link_type,
+                    dest_url,
+                    ..
+                } => {
+                    b.style.link = true;
+                    b.href = Some(link_target(link_type, &dest_url));
+                }
                 Tag::Table(_) => b.flush(),
                 Tag::TableHead => {
                     b.table_header = true;
@@ -179,6 +222,10 @@ pub fn parse(md: &str) -> Vec<MdBlock> {
                         b.style = s;
                     }
                     b.cell_count += 1;
+                    if let Some(row) = b.cur.as_mut() {
+                        row.cells.push(Vec::new());
+                    }
+                    b.in_cell = true;
                 }
                 _ => {}
             },
@@ -204,22 +251,7 @@ pub fn parse(md: &str) -> Vec<MdBlock> {
                 TagEnd::CodeBlock => {
                     let lang = b.code_lang.take().unwrap_or_default();
                     let code = std::mem::take(&mut b.code_buf);
-                    let code_style = SpanStyle {
-                        code: true,
-                        ..Default::default()
-                    };
-                    let spans = code
-                        .trim_end_matches('\n')
-                        .split('\n')
-                        .map(|l| Span {
-                            text: l.to_string(),
-                            style: code_style,
-                        })
-                        .collect();
-                    b.blocks.push(MdBlock {
-                        kind: BlockKind::Code { lang },
-                        spans,
-                    });
+                    b.blocks.push(code_block(lang, &code));
                 }
                 TagEnd::List(_) => {
                     b.flush();
@@ -228,7 +260,11 @@ pub fn parse(md: &str) -> Vec<MdBlock> {
                 TagEnd::Emphasis => b.style.italic = false,
                 TagEnd::Strong => b.style.bold = false,
                 TagEnd::Strikethrough => b.style.strike = false,
-                TagEnd::Link => b.style.link = false,
+                TagEnd::Link => {
+                    b.style.link = false;
+                    b.href = None;
+                }
+                TagEnd::TableCell => b.in_cell = false,
                 TagEnd::Table => b.flush(),
                 _ => {}
             },
@@ -249,10 +285,7 @@ pub fn parse(md: &str) -> Vec<MdBlock> {
             Event::HardBreak => b.text("\n"),
             Event::Rule => {
                 b.flush();
-                b.blocks.push(MdBlock {
-                    kind: BlockKind::Rule,
-                    spans: Vec::new(),
-                });
+                b.blocks.push(MdBlock::new(BlockKind::Rule));
             }
             Event::TaskListMarker(done) => b.text(if done { "[x] " } else { "[ ] " }),
             Event::Html(h) | Event::InlineHtml(h) => b.text(&h),
@@ -261,27 +294,33 @@ pub fn parse(md: &str) -> Vec<MdBlock> {
     }
     // An unterminated code fence while streaming still renders as code.
     if let Some(lang) = b.code_lang.take() {
-        let code_style = SpanStyle {
-            code: true,
-            ..Default::default()
-        };
-        let spans = b
-            .code_buf
+        let block = code_block(lang, &b.code_buf);
+        b.flush();
+        b.blocks.push(block);
+    }
+    b.flush();
+    b.blocks
+}
+
+/// A code block with one span per line.
+fn code_block(lang: String, code: &str) -> MdBlock {
+    let style = SpanStyle {
+        code: true,
+        ..Default::default()
+    };
+    MdBlock {
+        kind: BlockKind::Code { lang },
+        spans: code
             .trim_end_matches('\n')
             .split('\n')
             .map(|l| Span {
                 text: l.to_string(),
-                style: code_style,
+                style,
+                href: None,
             })
-            .collect();
-        b.flush();
-        b.blocks.push(MdBlock {
-            kind: BlockKind::Code { lang },
-            spans,
-        });
+            .collect(),
+        cells: Vec::new(),
     }
-    b.flush();
-    b.blocks
 }
 
 #[cfg(test)]
@@ -345,5 +384,62 @@ mod tests {
         assert_eq!(blocks[0].kind, BlockKind::TableRow { header: true });
         let row: String = blocks[1].spans.iter().map(|s| s.text.as_str()).collect();
         assert_eq!(row, "1 │ 2");
+    }
+
+    fn texts(spans: &[Span]) -> String {
+        spans.iter().map(|s| s.text.as_str()).collect()
+    }
+
+    #[test]
+    fn links_keep_their_target() {
+        let md = "See [the docs](https://docs.rs/parsekit) and [**this** one][r], <https://a.example/x>, <dev@example.org>.\n\n[r]: https://b.example/y\n";
+        let spans = &parse(md)[0].spans;
+        let links: Vec<(&str, Option<&str>)> = spans
+            .iter()
+            .filter(|s| s.style.link)
+            .map(|s| (s.text.as_str(), s.href.as_deref()))
+            .collect();
+        assert_eq!(
+            links,
+            vec![
+                ("the docs", Some("https://docs.rs/parsekit")),
+                ("this", Some("https://b.example/y")),
+                (" one", Some("https://b.example/y")),
+                ("https://a.example/x", Some("https://a.example/x")),
+                ("dev@example.org", Some("mailto:dev@example.org")),
+            ]
+        );
+        assert!(spans[0].href.is_none() && spans[0].text == "See ");
+        // Two links side by side stay two spans; text after a link has no target.
+        let spans = &parse("[a](https://x.example)[b](https://y.example) c")[0].spans;
+        assert_eq!(spans.len(), 3);
+        assert_eq!(spans[1].href.as_deref(), Some("https://y.example"));
+        assert_eq!(spans[2].href, None);
+        assert!(!spans[2].style.link);
+    }
+
+    #[test]
+    fn table_rows_keep_their_cells() {
+        let md = "| name | link |\n|---|---|\n| `parse` | [docs](https://docs.rs) |\n| | **x** |\n";
+        let blocks = parse(md);
+        assert_eq!(blocks.len(), 3);
+        let header = &blocks[0];
+        assert_eq!(header.kind, BlockKind::TableRow { header: true });
+        let cells: Vec<String> = header.cells.iter().map(|c| texts(c)).collect();
+        assert_eq!(cells, ["name", "link"]);
+
+        let row = &blocks[1];
+        assert_eq!(texts(&row.spans), "parse │ docs", "the joined text stays");
+        assert_eq!(row.cells.len(), 2);
+        assert!(row.cells[0][0].style.code && row.cells[0][0].text == "parse");
+        assert_eq!(row.cells[1][0].href.as_deref(), Some("https://docs.rs"));
+        assert!(!row.cells.iter().flatten().any(|s| s.text.contains('│')));
+
+        // An empty cell is kept, so columns line up.
+        let last = &blocks[2];
+        assert_eq!(last.cells.len(), 2);
+        assert!(last.cells[0].is_empty());
+        assert!(last.cells[1][0].style.bold);
+        assert!(parse("Just text.")[0].cells.is_empty());
     }
 }
