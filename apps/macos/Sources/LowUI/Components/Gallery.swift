@@ -1,3 +1,4 @@
+import LowProtocol
 import SwiftUI
 
 /// Every component of ui-spec section 5 in every state, drawn with the look in the
@@ -21,6 +22,8 @@ public struct ComponentGallery: View {
             GalleryFields()
             GalleryToggles()
             GalleryChips()
+            GalleryStatus()
+            GalleryProgress()
         }
         .padding(Tokens.Space.sp32)
         .frame(width: ComponentGallery.width, alignment: .leading)
@@ -487,6 +490,83 @@ private struct GalleryToggles: View {
                 RadioCard("Disabled", detail: "Cannot be chosen now.", isSelected: false) {}
                     .disabled(true)
                     .frame(width: 260)
+            }
+        }
+    }
+}
+
+private struct GalleryStatus: View {
+    @Environment(\.look) private var look
+
+    var body: some View {
+        GallerySection("Status glyphs and the spinner (5.9)") {
+            GalleryRow("Sessions") {
+                ForEach(StatusKind.allCases, id: \.self) { kind in
+                    HStack(spacing: Tokens.Space.sp4) {
+                        StatusGlyph(kind)
+                        Text(kind.word).lowFont(.small).foregroundStyle(look.color(kind.lineRole))
+                    }
+                }
+            }
+            GalleryRow("Tool results") {
+                ForEach(ToolState.allCases, id: \.self) { state in
+                    HStack(spacing: Tokens.Space.sp4) {
+                        StatusGlyph(tool: state)
+                        Text(String(describing: state)).lowFont(.small)
+                    }
+                }
+            }
+            GalleryRow("To-dos") {
+                ForEach([TodoStatus.pending, .inProgress, .done], id: \.self) { status in
+                    HStack(spacing: Tokens.Space.sp8) {
+                        StatusGlyph(todo: status)
+                        Text(status.rawValue).lowFont(.ui)
+                    }
+                }
+            }
+            GalleryRow("Spinner") {
+                Spinner(.row)
+                Spinner(.statusLine)
+                Spinner(.large)
+                HStack(spacing: Tokens.Space.sp8) {
+                    Spinner(.statusLine, isAnimating: true)
+                    Text("Thinking").lowFont(.small)
+                    Text("· 0:09").lowFont(.small, tabular: true).foregroundStyle(
+                        look.color(.textMuted))
+                }
+                HStack(spacing: Tokens.Space.sp8) {
+                    Spinner(.statusLine, isAnimating: true, isReading: true)
+                    Text("Reading 4.1K of 8.1K tok").lowFont(.small)
+                }
+            }
+        }
+    }
+}
+
+private struct GalleryProgress: View {
+    var body: some View {
+        GallerySection("Progress bar and memory-fit bar (5.10)") {
+            GalleryRow("Progress") {
+                ProgressBar("Downloading", value: 0.4).frame(width: 160)
+                ProgressBar("Paused", value: 0.62, state: .paused).frame(width: 160)
+                ProgressBar("Failed", value: 0.3, state: .failed).frame(width: 160)
+                ProgressBar("Reading", value: 0.5, thin: true).frame(width: 160)
+            }
+            GalleryRow("Memory", alignment: .top) {
+                FitBar(
+                    MemoryPlan(weightsMb: 5530, kvCacheMb: 2150, computeMb: 410, budgetMb: 10_854)
+                )
+                .frame(width: 420)
+                VStack(alignment: .leading, spacing: Tokens.Space.sp8) {
+                    FitBar(
+                        MemoryPlan(
+                            weightsMb: 1843, kvCacheMb: 1024, computeMb: 307, budgetMb: 10_854),
+                        form: .plan)
+                    FitBar(
+                        MemoryPlan(
+                            weightsMb: 8900, kvCacheMb: 2000, computeMb: 570, budgetMb: 10_854))
+                }
+                .frame(width: 420)
             }
         }
     }

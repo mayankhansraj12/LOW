@@ -132,6 +132,32 @@ struct ComponentsA11yTests {
                 == A11yDescriptor(.radio, "Ask first", value: "Edits ask.", state: .checked))
     }
 
+    @Test("memory-fit bar: an image named Memory, with the amounts in words")
+    func memory() {
+        let plan = MemoryPlan(weightsMb: 5530, kvCacheMb: 2150, computeMb: 410, budgetMb: 10_854)
+        #expect(
+            FitBar.descriptor(plan)
+                == A11yDescriptor(
+                    .image, "Memory",
+                    value:
+                        "7.9 of 10.6 gigabytes. Weights 5.4, KV cache 2.1, compute 0.4, free 2.7"
+                ))
+    }
+
+    @Test("progress bar: a progress indicator named for what it measures, in percent")
+    func progress() {
+        #expect(
+            ProgressBar.descriptor(A11y.progress("Downloading granite-4.2-8b"), value: 0.62)
+                == A11yDescriptor(
+                    .progressIndicator, "Downloading granite-4.2-8b", value: "62 percent"))
+        #expect(ProgressBar.descriptor("x", value: 1.5).value == "100 percent")
+    }
+
+    @Test("spinner: a progress indicator named Working")
+    func spinner() {
+        #expect(Spinner.descriptor == A11yDescriptor(.progressIndicator, A11y.working))
+    }
+
     @Test("descriptors read as role, name, value and state")
     func description() {
         let d = A11yDescriptor(.row, "api-server, project", value: "2 need you", state: .expanded)

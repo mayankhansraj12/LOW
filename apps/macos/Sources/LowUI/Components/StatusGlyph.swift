@@ -1,0 +1,241 @@
+import LowProtocol
+import SwiftUI
+
+/// The nine states of a session (ui-spec 5.9), by their names in `[status]`. Each has a
+/// glyph, a colour role and a word; the word is what a row's second line starts with and
+/// what a screen reader says.
+public enum StatusKind: String, CaseIterable, Hashable, Sendable {
+    case idle
+    case starting
+    case running
+    case needsApproval = "needs_approval"
+    case asked
+    case failed
+    case finished
+    /// Waiting for a local model another session is using (11.4, D2).
+    case queued
+    /// The engine process is down.
+    case disconnected
+
+    /// The state of a session from the host: its status, or `disconnected` while the host
+    /// is down. A status this app does not know reads as idle.
+    public init(_ status: SessionStatus, connected: Bool = true) {
+        self = connected ? StatusKind(rawValue: status.rawValue) ?? .idle : .disconnected
+    }
+
+    /// The glyph; none for idle, whose column stays empty.
+    public var glyph: Glyph? {
+        Tokens.status[rawValue]?.glyph.flatMap(Glyph.init(rawValue:))
+    }
+
+    /// The colour of the glyph.
+    public var role: ColorRole {
+        Tokens.status[rawValue].flatMap { ColorRole(rawValue: $0.color) } ?? .textMuted
+    }
+
+    /// The word.
+    public var word: String {
+        switch self {
+        case .idle: "Idle"
+        case .starting: "Starting"
+        case .running: "Working"
+        case .needsApproval: "Needs approval"
+        case .asked: "Asked a question"
+        case .failed: "Failed"
+        case .finished: "Finished"
+        case .queued: "Queued"
+        case .disconnected: "Disconnected"
+        }
+    }
+
+    /// The colour of a session row's second line in this state (5.13).
+    public var lineRole: ColorRole {
+        switch self {
+        case .needsApproval, .asked: .warning
+        case .failed: .error
+        case .disconnected: .textDisabled
+        case .idle, .starting, .running, .finished, .queued: .textMuted
+        }
+    }
+}
+
+/// The result of a tool call, as its row marks it (5.9, 5.20).
+public enum ToolState: Hashable, Sendable, CaseIterable {
+    case running
+    case waiting
+    case done
+    case failed
+    case denied
+    case stopped
+
+    /// The glyph: the spinner while running.
+    public var glyph: Glyph {
+        switch self {
+        case .running: .spinner
+        case .waiting: .diamondFilled
+        case .done: .check
+        case .failed: .cross
+        case .denied, .stopped: .dash
+        }
+    }
+
+    /// The colour of the glyph; nil while running, when the spinner takes the colour of
+    /// the text beside it.
+    public var role: ColorRole? {
+        switch self {
+        case .running: nil
+        case .waiting: .warning
+        case .done: .success
+        case .failed: .error
+        case .denied, .stopped: .textMuted
+        }
+    }
+}
+
+extension TodoStatus {
+    /// The glyph of a to-do (5.24).
+    public var glyph: Glyph {
+        switch self {
+        case .inProgress: .todoProgress
+        case .done: .check
+        case .pending, .unknown: .todoPending
+        }
+    }
+
+    /// The colour of the glyph.
+    public var glyphRole: ColorRole {
+        switch self {
+        case .inProgress: .accent
+        case .done: .success
+        case .pending, .unknown: .textMuted
+        }
+    }
+}
+
+/// A status glyph (5.9): 12 x 12, centred in a column 16 wide. Glyphs are still pictures:
+/// they do not spin or pulse. Hidden from assistive technology; the row says the word.
+public struct StatusGlyph: View {
+    private enum Mark {
+        case session(StatusKind)
+        case tool(ToolState)
+        case todo(TodoStatus)
+    }
+
+    private let mark: Mark
+    @Environment(\.look) private var look
+
+    /// The glyph of a session's state; an empty column for idle.
+    public init(_ kind: StatusKind) {
+        mark = .session(kind)
+    }
+
+    /// The glyph of a tool call's result; the still spinner while it runs.
+    public init(tool: ToolState) {
+        mark = .tool(tool)
+    }
+
+    /// The glyph of a to-do, 12 wide.
+    public init(todo: TodoStatus) {
+        mark = .todo(todo)
+    }
+
+    public var body: some View {
+        Group {
+            switch mark {
+            case .session(let kind):
+                if let glyph = kind.glyph {
+                    LowGlyph(glyph).foregroundStyle(look.color(kind.role))
+                }
+            case .tool(let state):
+                if let role = state.role {
+                    LowGlyph(state.glyph).foregroundStyle(look.color(role))
+                } else {
+                    LowGlyph(state.glyph)
+                }
+            case .todo(let status):
+                LowGlyph(status.glyph).foregroundStyle(look.color(status.glyphRole))
+            }
+        }
+        .frame(width: column, height: look.fixed.statusGlyph)
+        .accessibilityHidden(true)
+    }
+
+    private var column: CGFloat {
+        if case .todo = mark { return look.fixed.statusGlyph }
+        return look.scaled(16)
+    }
+}
+
+/// The sizes of the spinner (5.9).
+public enum SpinnerSize: Hashable, Sendable {
+    /// 12, in rows and chips.
+    case row
+    /// 14, in the chat status line, in `accent`.
+    case statusLine
+    /// 16, in buttons and large states.
+    case large
+
+    var glyph: GlyphSize {
+        switch self {
+        case .row: .regular
+        case .statusLine: .statusLine
+        case .large: .large
+        }
+    }
+}
+
+/// The spinner (5.9, 3.8): the `spinner` glyph, three quarters of a ring. Only the chat
+/// status line's spinner turns, and in steps: 45 degrees 8 times a second, or 4 while a
+/// local model reads the prompt and in low-memory mode, with no interpolation. Every other
+/// spinner is the still glyph. With "Reduce motion" it does not turn. Its role is a
+/// progress indicator named "Working". Remove it when nothing runs: its timeline exists
+/// only while it is on screen and turning.
+public struct Spinner: View {
+    let size: SpinnerSize
+    let isAnimating: Bool
+    let isReading: Bool
+    @Environment(\.look) private var look
+
+    public init(_ size: SpinnerSize = .row, isAnimating: Bool = false, isReading: Bool = false) {
+        self.size = size
+        self.isAnimating = isAnimating
+        self.isReading = isReading
+    }
+
+    /// Seconds between two steps: 1/8, or 1/4 while reading or in low-memory mode.
+    public static func interval(look: Look, reading: Bool) -> TimeInterval {
+        1 / Double(look.spinnerFps(reading: reading))
+    }
+
+    /// The rotation in degrees at a moment: a whole number of 45-degree steps.
+    public static func angle(at date: Date, interval: TimeInterval) -> Double {
+        let step = Int((date.timeIntervalSinceReferenceDate / interval).rounded(.down))
+        return Double(step % 8) * 45
+    }
+
+    /// Role and name (8.3).
+    public nonisolated static let descriptor = A11yDescriptor(.progressIndicator, A11y.working)
+
+    public var body: some View {
+        Group {
+            if isAnimating && !look.reduceMotion {
+                let interval = Spinner.interval(look: look, reading: isReading)
+                TimelineView(.periodic(from: .now, by: interval)) { context in
+                    glyph.rotationEffect(
+                        .degrees(Spinner.angle(at: context.date, interval: interval)))
+                }
+            } else {
+                glyph
+            }
+        }
+        .accessibility(Spinner.descriptor, grouping: .combine)
+    }
+
+    @ViewBuilder private var glyph: some View {
+        if size == .statusLine {
+            LowGlyph(.spinner, size: size.glyph).foregroundStyle(look.color(.accent))
+        } else {
+            LowGlyph(.spinner, size: size.glyph)
+        }
+    }
+}
