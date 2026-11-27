@@ -2468,6 +2468,7 @@ dependencies = [
  "egui_kittest",
  "low-core",
  "low-providers",
+ "low-tui",
  "low-types",
  "low-view",
  "sysinfo",
