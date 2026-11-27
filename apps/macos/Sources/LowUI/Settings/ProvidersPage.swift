@@ -1,0 +1,314 @@
+import LowModels
+import LowProtocol
+import SwiftUI
+
+/// Settings › Providers (6.4, mockups/settings-providers.html): a card with a row per
+/// provider, "Add an OpenAI-compatible server", the defaults, and where they are saved.
+struct ProvidersPage: View {
+    @Bindable var model: SettingsModel
+    @Environment(\.look) private var look
+
+    /// The line under the defaults, and its button.
+    static let savedNote = "Saved to config.toml in place; your comments are kept."
+
+    var body: some View {
+        Card {
+            let providers = model.providers
+            ForEach(Array(providers.enumerated()), id: \.element.id) { i, provider in
+                if i > 0 { CardDivider() }
+                ProviderRow(model: model, provider: provider)
+            }
+        }
+        if model.serverDraft != nil {
+            ServerForm(model: model)
+        } else {
+            LowButton("Add an OpenAI-compatible server", icon: .plus) { model.addServer() }
+        }
+        SettingsGroupTitle("Defaults")
+        Card {
+            DefaultModelRow(model: model)
+            CardDivider()
+            CatalogRow(model, "default_effort")
+        }
+        HStack(spacing: Tokens.Space.sp16) {
+            Text(ProvidersPage.savedNote)
+                .lowFont(.small)
+                .foregroundStyle(look.color(.textMuted))
+            Spacer(minLength: 0)
+            if let config = model.files.first {
+                LowButton("Open config.toml", variant: .ghost, icon: .external) {
+                    model.open(config)
+                }
+            }
+        }
+        .task { await model.probe() }
+    }
+}
+
+/// A provider's row (6.4's table): 52 high, the name in `ui_medium`, a status line in
+/// `small` with a glyph, and its actions as small buttons at the right. "Add key" and
+/// "Replace" open the row for a new key.
+private struct ProviderRow: View {
+    let model: SettingsModel
+    let provider: SettingsProvider
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let editing = model.editingKey == provider.id
+        VStack(alignment: .leading, spacing: Tokens.Space.sp12) {
+            HStack(spacing: Tokens.Space.sp16) {
+                VStack(alignment: .leading, spacing: Tokens.Space.sp2) {
+                    HStack(spacing: Tokens.Space.sp8) {
+                        Text(provider.name)
+                            .lowFont(.uiMedium)
+                            .foregroundStyle(look.color(.text))
+                        if let chip = chip { Chip(chip, variant: .quiet) }
+                    }
+                    status
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if !editing {
+                    KeyTestView(test: model.keyTests[provider.id])
+                    actions
+                }
+            }
+            if editing {
+                KeyEditor(model: model, provider: provider.id)
+            }
+        }
+        .padding(.vertical, Tokens.Space.sp8)
+        .padding(.horizontal, Tokens.Space.sp12)
+        .frame(minHeight: look.scaled(SettingsMetrics.providerRow))
+        .settingsHighlight(model.isHighlighted("provider.\(provider.id)"))
+        .id("provider.\(provider.id)")
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(provider.name))
+    }
+
+    private var chip: String? {
+        switch provider.kind {
+        case .keyed(.env, _): "Environment"
+        case .customServer: "OpenAI-compatible"
+        default: nil
+        }
+    }
+
+    /// The status line, with `check` in `success` for a stored key, `dot` in `success` for a
+    /// server found running, and the `error` icon in `error` for a server that does not
+    /// answer.
+    @ViewBuilder private var status: some View {
+        let line = model.statusLine(provider)
+        HStack(spacing: Tokens.Space.sp6) {
+            switch provider.kind {
+            case .keyed(.keychain, _), .keyed(.file, _):
+                LowGlyph(.check).foregroundStyle(look.color(.success))
+            case .localServer:
+                LowGlyph(.dot).foregroundStyle(look.color(.success))
+            case .customServer(_, false):
+                LowIcon(.error, size: .small).foregroundStyle(look.color(.error))
+            default:
+                EmptyView()
+            }
+            Text(line).lowFont(.small)
+        }
+        .foregroundStyle(look.color(isUnreachable ? .error : .textMuted))
+    }
+
+    private var isUnreachable: Bool {
+        if case .customServer(_, false) = provider.kind { return true }
+        return false
+    }
+
+    @ViewBuilder private var actions: some View {
+        HStack(spacing: Tokens.Space.sp8) {
+            switch provider.kind {
+            case .keyed(.missing, _):
+                LowButton("Add key", size: .small) { model.editKey(provider.id) }
+            case .keyed(.env, _):
+                test
+            case .keyed:
+                test
+                LowButton("Replace", size: .small) { model.editKey(provider.id) }
+                LowButton("Remove", variant: .danger, size: .small) {
+                    Task { await model.removeKey(provider.id) }
+                }
+            case .localServer:
+                LowButton("Refresh", size: .small) {
+                    Task { await model.listModels(provider.id) }
+                }
+            case .customServer:
+                LowButton("Edit", size: .small) { model.editServer(provider.id) }
+                LowButton("Retry", size: .small) {
+                    Task { await model.listModels(provider.id) }
+                }
+                LowButton("Remove", variant: .danger, size: .small) {}
+                    .disabled(true, reason: SettingsModel.serverRemovalReason)
+            }
+        }
+        .fixedSize()
+    }
+
+    private var test: some View {
+        LowButton("Test", size: .small, isLoading: model.keyTests[provider.id] == .testing) {
+            Task { await model.testKey(provider.id) }
+        }
+    }
+}
+
+/// The state of a key check at the right of its row: "Testing…" with the still spinner,
+/// then the host's words for the result.
+private struct KeyTestView: View {
+    let test: SettingsKeyTest?
+    @Environment(\.look) private var look
+
+    var body: some View {
+        switch test {
+        case .testing:
+            HStack(spacing: Tokens.Space.sp6) {
+                LowGlyph(.spinner)
+                Text("Testing…").lowFont(.small)
+            }
+            .foregroundStyle(look.color(.textMuted))
+            .accessibilityElement(children: .combine)
+        case .done(let check, let message, _):
+            if check != .works, let message {
+                Text(message)
+                    .lowFont(.small)
+                    .foregroundStyle(look.color(check == .rejected ? .error : .warning))
+                    .lineLimit(2)
+            }
+        case .failed(let message):
+            if let message {
+                Text(message).lowFont(.small).foregroundStyle(look.color(.error)).lineLimit(2)
+            }
+        case nil:
+            EmptyView()
+        }
+    }
+}
+
+/// The open row of a provider taking a new key: a secret field with `eye`, "Save and test"
+/// (primary, small), "Cancel" (ghost), the help line, and the check's state at the right.
+/// The key is never shown back, logged or kept once saved.
+private struct KeyEditor: View {
+    @Bindable var model: SettingsModel
+    let provider: String
+    @Environment(\.look) private var look
+
+    /// The help line (the mockup's words).
+    static let help = "Stored in the system keychain. Never written to config.toml."
+
+    var body: some View {
+        let testing = model.keyTests[provider] == .testing
+        let empty = model.keyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        // The buttons sit on the field's line: its bottom less half of what it is taller.
+        let lift = (look.size.input - LowButton.height(.small, look: look)) / 2
+        VStack(alignment: .leading, spacing: Tokens.Space.sp6) {
+            HStack(alignment: .bottom, spacing: Tokens.Space.sp8) {
+                SecretField("API key", text: $model.keyDraft) { save() }
+                LowButton("Save and test", variant: .primary, size: .small, isLoading: testing) {
+                    save()
+                }
+                .disabled(empty)
+                .padding(.bottom, lift)
+                LowButton("Cancel", variant: .ghost, size: .small) { model.cancelKey() }
+                    .padding(.bottom, lift)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.sp16) {
+                if let error = model.keyError {
+                    HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.sp6) {
+                        LowIcon(.error, size: .small)
+                        Text(error).lowFont(.small)
+                    }
+                    .foregroundStyle(look.color(.error))
+                } else {
+                    Text(KeyEditor.help).lowFont(.small).foregroundStyle(look.color(.textMuted))
+                }
+                Spacer(minLength: 0)
+                KeyTestView(test: model.keyTests[provider])
+            }
+        }
+    }
+
+    private func save() {
+        Task { await model.saveAndTestKey() }
+    }
+}
+
+/// The open row of "Add an OpenAI-compatible server", or of a server being edited: its
+/// name, its address and an optional key.
+private struct ServerForm: View {
+    @Bindable var model: SettingsModel
+    @Environment(\.look) private var look
+
+    var body: some View {
+        if let draft = model.serverDraft {
+            let ready =
+                !draft.name.trimmingCharacters(in: .whitespaces).isEmpty
+                && !draft.address.trimmingCharacters(in: .whitespaces).isEmpty
+            Card(padded: true) {
+                VStack(alignment: .leading, spacing: Tokens.Space.sp12) {
+                    LowField(
+                        "Name", text: binding(\.name), placeholder: "lab",
+                        help: draft.isNew ? "The provider's id in config.toml" : nil,
+                        isReadOnly: !draft.isNew)
+                    LowField(
+                        "Address", text: binding(\.address),
+                        placeholder: "http://10.0.0.5:8000/v1")
+                    SecretField(
+                        "API key", text: binding(\.key), help: "Optional. " + KeyEditor.help,
+                        error: draft.error)
+                    HStack(spacing: Tokens.Space.sp8) {
+                        LowButton("Save", variant: .primary, isLoading: draft.isSaving) {
+                            Task { await model.saveServer() }
+                        }
+                        .disabled(!ready)
+                        LowButton("Cancel", variant: .ghost) { model.cancelServer() }
+                    }
+                }
+            }
+        }
+    }
+
+    private func binding(_ field: WritableKeyPath<SettingsServerDraft, String>) -> Binding<String> {
+        Binding(
+            get: { model.serverDraft?[keyPath: field] ?? "" },
+            set: { model.serverDraft?[keyPath: field] = $0 })
+    }
+}
+
+/// "Default model": an outlined picker of the models the host knows of, grouped as the
+/// model picker groups them.
+private struct DefaultModelRow: View {
+    let model: SettingsModel
+
+    var body: some View {
+        if let row = SettingsCatalog.row("default_model") {
+            let current = model.string("default_model") ?? ""
+            SettingsRow(row.label, detail: row.detail) {
+                LowPicker(current, name: row.label, kind: .outlined, menu: menu(row, current))
+            }
+            .settingsHighlight(model.isHighlighted(row.id))
+            .id(row.id)
+        }
+    }
+
+    private func menu(_ row: SettingRow, _ current: String) -> [MenuEntry] {
+        let choices = model.modelChoices
+        var entries: [MenuEntry] = []
+        for group in SettingsModelChoice.Group.allCases {
+            let models = choices.filter { $0.group == group }
+            guard !models.isEmpty else { continue }
+            entries.append(.head(group.rawValue))
+            for choice in models {
+                entries.append(
+                    .item(
+                        MenuItem(choice.model, isCurrent: choice.model == current, id: choice.model)
+                        {
+                            Task { await model.change(row, to: .string(choice.model)) }
+                        }))
+            }
+        }
+        return entries
+    }
+}
