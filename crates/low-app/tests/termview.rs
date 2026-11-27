@@ -50,6 +50,7 @@ fn snapshot() -> Snapshot {
             ..Default::default()
         },
         todos: Vec::new(),
+        changes: Vec::new(),
         mode: PermissionMode::Ask,
         model: ModelRef::new("mock", "demo"),
         reasoning: None,
