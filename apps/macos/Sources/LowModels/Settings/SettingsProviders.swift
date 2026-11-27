@@ -1,0 +1,291 @@
+import Foundation
+import LowClient
+import LowProtocol
+
+// Settings › Providers (ui-spec 6.4 and mockups/settings-providers.html): a row per provider
+// with where its key comes from, the open row that takes a new key, Ollama when it runs,
+// the custom servers, and the default model and effort.
+
+extension SettingsModel {
+    /// The Providers card, in the mockup's order: the providers that take a key, Ollama when
+    /// it answered, then the custom servers.
+    public var providers: [SettingsProvider] {
+        let custom = Set(customServerIDs)
+        var rows = keys.filter { !custom.contains($0.provider) }.map { status in
+            SettingsProvider(
+                id: status.provider, name: SettingsProvider.displayName(status.provider),
+                kind: .keyed(status.source, variable: status.env))
+        }
+        if case .reachable(let models, let address) = servers["ollama"] {
+            let url = address ?? string("providers.ollama.base_url")
+            rows.append(
+                SettingsProvider(
+                    id: "ollama", name: SettingsProvider.displayName("ollama"),
+                    kind: .localServer(
+                        address: url.map(Self.hostAndPort) ?? Self.ollamaAddress,
+                        models: models.count)))
+        }
+        for id in custom {
+            let address = string("providers.\(id).base_url") ?? ""
+            let reachable: Bool? =
+                switch servers[id] {
+                case .reachable: true
+                case .unreachable: false
+                case .probing, nil: nil
+                }
+            rows.append(
+                SettingsProvider(
+                    id: id, name: id, kind: .customServer(address: address, reachable: reachable)
+                ))
+        }
+        return rows
+    }
+
+    /// Where Ollama answers unless its provider says otherwise (docs/config.md).
+    static let ollamaAddress = "127.0.0.1:11434"
+
+    /// `http://127.0.0.1:11434/v1` as the row shows it: `127.0.0.1:11434`.
+    static func hostAndPort(_ url: String) -> String {
+        guard let parts = URLComponents(string: url), let host = parts.host else { return url }
+        return parts.port.map { "\(host):\($0)" } ?? host
+    }
+
+    /// The status line of a provider's row (6.4's table).
+    public func statusLine(_ provider: SettingsProvider) -> String {
+        let tested = testedToday(provider.id) ? " · last tested today" : ""
+        switch provider.kind {
+        case .keyed(.keychain, _): return "Key in the keychain" + tested
+        case .keyed(.file, _): return "Key in credentials.toml" + tested
+        case .keyed(.env, let variable):
+            return "Key from \(variable ?? "a variable") in your environment"
+        case .keyed(.missing, _): return "No key"
+        case .keyed(.unknown, _): return "Key found" + tested
+        case .localServer(let address, let models):
+            return "\(address) · running · \(models) \(models == 1 ? "model" : "models")"
+        case .customServer(let address, let reachable):
+            return reachable == false ? "\(address) · not reachable" : address
+        }
+    }
+
+    // MARK: Keys
+
+    /// Open a provider's row for a new key ("Add key", "Replace").
+    public func editKey(_ provider: String) {
+        editingKey = provider
+        keyDraft = ""
+        keyError = nil
+    }
+
+    /// "Cancel": close the row; the typed key is dropped.
+    public func cancelKey() {
+        editingKey = nil
+        keyDraft = ""
+        keyError = nil
+    }
+
+    /// "Save and test": store the typed key (`keys.set`), then check it (`validate_key`
+    /// without the key, so the key goes to the host once). The row stays open while the
+    /// check runs and closes when the key works.
+    public func saveAndTestKey() async {
+        guard let provider = editingKey else { return }
+        let key = keyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return }
+        keyError = nil
+        do {
+            try await client.setKey(provider: provider, key: key)
+        } catch {
+            keyError = Self.message(error)
+            return
+        }
+        await refreshKeys()
+        await testKey(provider)
+    }
+
+    /// "Test": check the key the host finds for a provider.
+    public func testKey(_ provider: String) async {
+        keyTests[provider] = .testing
+        do {
+            try await start(.validateKey(provider: provider), for: .keyTest(provider))
+        } catch {
+            keyTests[provider] = .failed(message: Self.message(error))
+        }
+    }
+
+    /// "Remove": take the key out of the keychain and credentials.toml.
+    public func removeKey(_ provider: String) async {
+        writeError = nil
+        do {
+            try await client.removeKey(provider: provider)
+            keyTests[provider] = nil
+        } catch {
+            writeError = Self.message(error)
+        }
+        await refreshKeys()
+    }
+
+    func refreshKeys() async {
+        do {
+            keys = try await client.keyStatus()
+            refreshSearch()
+        } catch {
+            writeError = Self.message(error)
+        }
+    }
+
+    /// The key was checked today and works.
+    public func testedToday(_ provider: String) -> Bool {
+        guard case .done(.works, _, let at) = keyTests[provider] else { return false }
+        return Calendar.current.isDate(at, inSameDayAs: env.clock.now())
+    }
+
+    func followKeyTest(_ job: Job, _ provider: String) {
+        switch job.state {
+        case .done:
+            guard case .validateKey(let result) = job.result else {
+                keyTests[provider] = .failed(message: job.message)
+                return
+            }
+            keyTests[provider] = .done(
+                check: result.check, message: job.message, at: env.clock.now())
+            if !result.models.isEmpty { cloudModels[provider] = result.models }
+            if result.check == .works, editingKey == provider { cancelKey() }
+        case .failed, .cancelled:
+            keyTests[provider] = .failed(message: job.message)
+        default:
+            keyTests[provider] = .testing
+        }
+    }
+
+    // MARK: Servers
+
+    /// Ask Ollama and the custom servers for their models, once per window: the Providers
+    /// page calls it when it first shows.
+    public func probe() async {
+        guard !probed else { return }
+        probed = true
+        for id in ["ollama"] + customServerIDs {
+            await listModels(id)
+        }
+    }
+
+    /// Ask a server for its models: "Refresh", "Retry".
+    public func listModels(_ provider: String) async {
+        servers[provider] = .probing
+        do {
+            try await start(.listModels(provider: provider), for: .serverList(provider))
+        } catch {
+            servers[provider] = .unreachable(message: Self.message(error))
+        }
+    }
+
+    func followServerList(_ job: Job, _ provider: String) {
+        switch job.state {
+        case .done:
+            if case .listModels(let list) = job.result {
+                servers[provider] = .reachable(
+                    models: list.models.map(\.id), address: list.baseUrl)
+            } else {
+                servers[provider] = .unreachable(message: job.message)
+            }
+        case .failed, .cancelled:
+            servers[provider] = .unreachable(message: job.message)
+        default:
+            servers[provider] = .probing
+        }
+        refreshSearch()
+    }
+
+    /// The servers in `[providers]` that are not built in.
+    public var customServerIDs: [String] {
+        let configured = value("providers")?.objectValue ?? [:]
+        return configured.keys.sorted().filter { id in
+            let type = configured[id]?["type"]?.stringValue
+            return type == "openai-compatible" || type == "llama-server"
+        }
+    }
+
+    /// "Add an OpenAI-compatible server": open an empty row.
+    public func addServer() {
+        serverDraft = SettingsServerDraft()
+    }
+
+    /// "Edit": open a custom server's row with its address.
+    public func editServer(_ id: String) {
+        serverDraft = SettingsServerDraft(
+            name: id, address: string("providers.\(id).base_url") ?? "", isNew: false)
+    }
+
+    public func cancelServer() {
+        serverDraft = nil
+    }
+
+    /// Why a custom server cannot be removed here: `settings.set` sets keys and cannot take
+    /// a `[providers.<id>]` table out of config.toml.
+    public static let serverRemovalReason =
+        "Take its [providers] table out of config.toml to remove it."
+
+    /// Save the open server row: `type` first, then `base_url` (the file must parse after
+    /// each write), then the key when one was typed; then ask the server for its models.
+    public func saveServer() async {
+        guard var draft = serverDraft else { return }
+        let name = draft.name.trimmingCharacters(in: .whitespaces)
+        let address = draft.address.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty, !address.isEmpty else { return }
+        draft.isSaving = true
+        draft.error = nil
+        serverDraft = draft
+        do {
+            if draft.isNew {
+                try await client.setSetting("providers.\(name).type", "openai-compatible")
+            }
+            try await client.setSetting("providers.\(name).base_url", .string(address))
+            let key = draft.key.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !key.isEmpty { try await client.setKey(provider: name, key: key) }
+        } catch {
+            draft.isSaving = false
+            draft.key = ""
+            draft.error = Self.message(error)
+            serverDraft = draft
+            return
+        }
+        serverDraft = nil
+        if let fresh = try? await client.settings() {
+            settings = fresh
+            config = SettingsJSON.setting(
+                config, "providers", fresh.value("providers") ?? .object([:]))
+        }
+        await refreshKeys()
+        await listModels(name)
+    }
+
+    // MARK: Defaults
+
+    /// The "Default model" picker's choices, grouped as the model picker groups them (5.17):
+    /// the local models in config.toml, the models key checks listed, and those of the
+    /// servers. The current default comes first when no group has it.
+    public var modelChoices: [SettingsModelChoice] {
+        var choices: [SettingsModelChoice] = []
+        func add(_ model: String, _ group: SettingsModelChoice.Group) {
+            if !choices.contains(where: { $0.model == model }) {
+                choices.append(SettingsModelChoice(model, group))
+            }
+        }
+        if case .array(let models) = value("local.models") {
+            for case .string(let id)? in models.map({ $0["id"] }) { add("local/\(id)", .local) }
+        }
+        for provider in cloudModels.keys.sorted() {
+            for model in cloudModels[provider] ?? [] { add("\(provider)/\(model)", .cloud) }
+        }
+        for provider in servers.keys.sorted() {
+            guard case .reachable(let models, _) = servers[provider] else { continue }
+            for model in models { add("\(provider)/\(model)", .servers) }
+        }
+        if let current = string("default_model"), !choices.contains(where: { $0.model == current })
+        {
+            let group: SettingsModelChoice.Group =
+                current.hasPrefix("local/") ? .local : .cloud
+            choices.insert(SettingsModelChoice(current, group), at: 0)
+        }
+        return choices
+    }
+}

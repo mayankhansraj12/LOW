@@ -3,23 +3,533 @@ import LowClient
 import LowProtocol
 import Observation
 
-/// The Settings window's pages: config.toml, keys, rules, themes. (Package S6.)
+/// The Settings window (ui-spec 6.4): every page's values as the host sends them, and every
+/// change written at once to the place its row names: `settings.set` for config.toml,
+/// `prefs.set` for ui.toml, `keys.*` for API keys, `projects.*` for projects. There is no
+/// Save button. A write that fails puts the host's reason in `writeError`, for the banner
+/// at the top of the page, and the control returns to the value the host last accepted.
+/// (Package M7; the page actions are in the other files of this folder.)
 @MainActor @Observable public final class SettingsModel: AppPart {
-    public private(set) var settings: Settings?
-    public private(set) var keys: [KeyStatus] = []
+    // MARK: What the host sent
 
-    @ObservationIgnored private let client: any LowClient
-    @ObservationIgnored private let env: AppEnvironment
+    /// `settings.get`: the file, whether it exists, and why it does not parse.
+    public internal(set) var settings: Settings?
+    /// The configuration with every change applied: what the controls show.
+    public internal(set) var config: JSONValue = .object([:])
+    public internal(set) var keys: [KeyStatus] = []
+    /// `themes.list`: built-in themes first, then the custom ones.
+    public private(set) var themeNames: [String] = []
+    /// Each theme `themes.get` answered, by name.
+    public internal(set) var themes: [String: Theme] = [:]
+    /// The host's message for a custom theme that does not parse.
+    public private(set) var themeErrors: [String: String] = [:]
+    public internal(set) var projects: [Project] = []
+    /// The llama-server LOW would start, from `models.overview`.
+    public private(set) var serverBinary: String?
+    public private(set) var isLoaded = false
+    /// Why something could not be read.
+    public private(set) var loadError: String?
+
+    // MARK: Navigation and search
+
+    public var section: SettingsSection = .general
+    /// The search field's text. Sections without a match are dimmed and matching rows are
+    /// highlighted for as long as it stands.
+    public var query = "" {
+        didSet {
+            if query != oldValue { refreshSearch() }
+        }
+    }
+    public private(set) var search = SettingsSearchResult.none
+    /// A row the palette opened: highlighted until the section or the query changes.
+    public private(set) var revealed: String?
+
+    // MARK: Saving
+
+    /// The last failed write, for the error banner.
+    public internal(set) var writeError: String?
+
+    // MARK: Pages
+
+    /// The text of each rule card's field, by its list's key.
+    public var ruleDrafts: [String: String] = [:]
+    /// The parser's message for a rule that does not parse, by its list's key.
+    public internal(set) var ruleErrors: [String: String] = [:]
+    /// The field under the memory files.
+    public var memoryFileDraft = ""
+    /// "Fixed" was chosen for the port and no port is set yet.
+    public internal(set) var portDraftFixed = false
+
+    /// The provider whose row is open for a new key.
+    public internal(set) var editingKey: String?
+    /// The key being typed. Never logged or shown back; cleared once saved or cancelled.
+    public var keyDraft = ""
+    /// The host's message when a key could not be saved.
+    public internal(set) var keyError: String?
+    /// Each provider's last key check this run.
+    public internal(set) var keyTests: [String: SettingsKeyTest] = [:]
+    /// Models a key check listed, by provider, for the default model picker.
+    public internal(set) var cloudModels: [String: [String]] = [:]
+    /// Ollama and the custom servers, asked for their models.
+    public internal(set) var servers: [String: SettingsServerProbe] = [:]
+    /// The open "Add an OpenAI-compatible server" row, or a server being edited.
+    public var serverDraft: SettingsServerDraft?
+
+    /// Settings › Keybindings.
+    public let keybindings = SettingsKeybindings()
+
+    /// The project being renamed, and its new name.
+    public var renaming: ProjectID?
+    public var renameDraft = ""
+    /// A project waiting for "Trust" or "Remove from LOW" to be confirmed.
+    public var confirmingTrust: ProjectID?
+    public var confirmingRemoval: ProjectID?
+
+    /// The host answers; false after it stopped, until a new one answers.
+    public private(set) var engineRunning = true
+
+    /// What Settings asks of the rest of the app.
+    @ObservationIgnored public var hooks = SettingsHooks()
+    /// What Settings reads from this computer besides the host.
+    @ObservationIgnored public var system = SettingsSystem.live
+
+    @ObservationIgnored let client: any LowClient
+    @ObservationIgnored public let env: AppEnvironment
+    /// What the host last accepted for each key written since the last load.
+    @ObservationIgnored private var confirmed: [String: JSONValue] = [:]
+    /// Keys with a write on the way, and the newest value waiting behind it.
+    @ObservationIgnored private var writing: Set<String> = []
+    @ObservationIgnored private var waiting: [String: JSONValue] = [:]
+    /// Jobs this window started, and events of key checks and model lists that came before
+    /// their `jobs.start` returned.
+    @ObservationIgnored private var jobs: [JobID: JobPurpose] = [:]
+    @ObservationIgnored private var early: [JobID: Job] = [:]
+    @ObservationIgnored var probed = false
+
+    enum JobPurpose {
+        case keyTest(String)
+        case serverList(String)
+    }
 
     public init(client: any LowClient, env: AppEnvironment) {
         self.client = client
         self.env = env
     }
 
-    public func load() async throws {
-        settings = try await client.settings()
-        keys = try await client.keyStatus()
+    /// What the host said in `hello`, shared with every model.
+    public var info: HostInfo { env.info }
+
+    // MARK: - Loading
+
+    /// Read everything the pages show: the configuration, the keys, the themes and the
+    /// projects. Called when the window opens; each part that fails says why.
+    public func load() async {
+        var problems: [String] = []
+        do {
+            let settings = try await client.settings()
+            self.settings = settings
+            config = settings.config
+            confirmed = [:]
+            portDraftFixed = false
+        } catch {
+            problems.append(Self.message(error))
+        }
+        do {
+            keys = try await client.keyStatus()
+        } catch {
+            problems.append(Self.message(error))
+        }
+        await loadThemes(&problems)
+        do {
+            projects = try await client.projects()
+        } catch {
+            problems.append(Self.message(error))
+        }
+        loadError = problems.isEmpty ? nil : problems.joined(separator: " ")
+        isLoaded = true
+        refreshSearch()
     }
 
-    public func apply(_ event: HostEvent) {}
+    private func loadThemes(_ problems: inout [String]) async {
+        do {
+            themeNames = try await client.themes()
+        } catch {
+            problems.append(Self.message(error))
+            return
+        }
+        for name in themeNames {
+            do {
+                themes[name] = try await client.theme(named: name)
+                themeErrors[name] = nil
+            } catch {
+                themeErrors[name] = Self.message(error)
+            }
+        }
+    }
+
+    /// Read `models.overview` for the llama-server program LOW would start.
+    public func loadOverview() async {
+        serverBinary = try? await client.modelsOverview().machine.serverBinary
+    }
+
+    // MARK: - Host events
+
+    public func apply(_ event: HostEvent) {
+        switch event {
+        case .job(let job):
+            if jobs[job.id] != nil {
+                follow(job)
+            } else {
+                keepEarly(job)
+            }
+        case .app(.projectsChanged):
+            Task { await refreshProjects() }
+        case .disconnected:
+            engineRunning = false
+        case .reconnected:
+            engineRunning = true
+        default:
+            break
+        }
+    }
+
+    // MARK: - Values
+
+    /// The value of a config.toml key, with the changes made here.
+    public func value(_ key: String) -> JSONValue? {
+        SettingsJSON.value(config, key)
+    }
+
+    public func bool(_ key: String) -> Bool {
+        value(key)?.boolValue ?? false
+    }
+
+    public func string(_ key: String) -> String? {
+        value(key)?.stringValue
+    }
+
+    public func int(_ key: String) -> Int? {
+        SettingsJSON.number(value(key)).map { Int($0.rounded()) }
+    }
+
+    public func list(_ key: String) -> [String] {
+        SettingsJSON.strings(value(key))
+    }
+
+    /// The value a row's control shows.
+    public func current(_ row: SettingRow) -> JSONValue? {
+        switch row.store {
+        case .config(let key): value(key)
+        case .prefsTheme: .string(info.theme.name)
+        case .prefsShowThinking: .bool(info.showThinking)
+        case .none, .unavailable: nil
+        }
+    }
+
+    /// Whether a row's toggle is on.
+    public func isOn(_ row: SettingRow) -> Bool {
+        guard case .toggle(let on, _) = row.control else { return false }
+        return current(row) == on
+    }
+
+    /// Why a row cannot be changed, when it cannot.
+    public func unavailableReason(_ row: SettingRow) -> String? {
+        guard case .unavailable(let name) = row.store else { return nil }
+        return "\(name) is not in config.toml yet, so this cannot be changed here."
+    }
+
+    // MARK: - Changing a row
+
+    /// Change a row's control to `value` and write it where the row says.
+    public func change(_ row: SettingRow, to value: JSONValue) async {
+        switch row.store {
+        case .config(let key):
+            await set(key, value)
+        case .prefsTheme:
+            if let name = value.stringValue { await chooseTheme(name) }
+        case .prefsShowThinking:
+            if let on = value.boolValue { await setShowThinking(on) }
+        case .none, .unavailable:
+            break
+        }
+    }
+
+    /// Change a row of the catalog, by its id.
+    public func change(_ id: String, to value: JSONValue) async {
+        guard let row = SettingsCatalog.row(id) else { return }
+        await change(row, to: value)
+    }
+
+    /// Turn a row's toggle on or off.
+    public func toggle(_ row: SettingRow, _ isOn: Bool) async {
+        guard case .toggle(let on, let off) = row.control else { return }
+        await change(row, to: isOn ? on : off)
+    }
+
+    /// Set one key of config.toml. It shows at once and the host writes it in place, keeping
+    /// the file's comments. Writes of one key go one at a time with the newest value last,
+    /// so typing into a number field ends with the number typed.
+    public func set(_ key: String, _ value: JSONValue) async {
+        if confirmed[key] == nil {
+            confirmed[key] = settings?.value(key) ?? .null
+        }
+        config = SettingsJSON.setting(config, key, value)
+        writeError = nil
+        if key == "local.port", value != .null { portDraftFixed = false }
+        guard !writing.contains(key) else {
+            waiting[key] = value
+            return
+        }
+        writing.insert(key)
+        defer { writing.remove(key) }
+        var next: JSONValue? = value
+        while let sent = next {
+            do {
+                try await client.setSetting(key, sent)
+                confirmed[key] = sent
+            } catch {
+                waiting[key] = nil
+                config = SettingsJSON.setting(config, key, confirmed[key] ?? .null)
+                writeError = Self.message(error)
+                return
+            }
+            next = waiting.removeValue(forKey: key)
+        }
+    }
+
+    /// Choose a theme (Appearance › Theme): kept in ui.toml, which the terminal program
+    /// shares, and in effect at once through `HostInfo.theme`.
+    public func chooseTheme(_ name: String) async {
+        let before = info.theme
+        if let theme = themes[name] { info.theme = theme }
+        writeError = nil
+        do {
+            try await client.setPrefs(theme: name)
+            if themes[name] == nil {
+                let theme = try await client.theme(named: name)
+                themes[name] = theme
+                info.theme = theme
+            }
+        } catch {
+            info.theme = before
+            writeError = Self.message(error)
+        }
+    }
+
+    /// Appearance › Show reasoning: kept in ui.toml.
+    public func setShowThinking(_ on: Bool) async {
+        let before = info.showThinking
+        info.showThinking = on
+        writeError = nil
+        do {
+            try await client.setPrefs(showThinking: on)
+        } catch {
+            info.showThinking = before
+            writeError = Self.message(error)
+        }
+    }
+
+    /// Close the error banner.
+    public func dismissError() {
+        writeError = nil
+    }
+
+    // MARK: - Choices that cannot be written back
+
+    /// Why a choice cannot be made, when it cannot. `settings.set` takes a value and has no
+    /// way to take a key out of config.toml, so "Default" (effort) cannot be chosen again
+    /// once a level is set.
+    public func reasonUnavailable(_ choice: SettingChoice, in row: SettingRow) -> String? {
+        guard choice.value == .null, let key = row.key, let current = value(key),
+            current != .null
+        else { return nil }
+        return "Take \(key) out of config.toml to go back to \(choice.label)."
+    }
+
+    /// Local models › Port is "Fixed": a port is set, or Fixed was chosen and a port is
+    /// still to be typed.
+    public var portIsFixed: Bool {
+        portDraftFixed || int("local.port") != nil
+    }
+
+    /// Choose "Automatic" or "Fixed" for the port. Fixed shows the number field and writes
+    /// nothing until a port is typed.
+    public func choosePort(fixed: Bool) {
+        portDraftFixed = fixed && int("local.port") == nil
+    }
+
+    /// Why "Automatic" cannot be chosen for the port: one is set, and `settings.set` cannot
+    /// take it out.
+    public var portAutomaticReason: String? {
+        int("local.port") == nil
+            ? nil : "Take local.port out of config.toml to go back to Automatic."
+    }
+
+    // MARK: - Search and the palette
+
+    /// Every row search looks at: the catalog's, the providers', the shortcuts' and the
+    /// projects'.
+    public var searchRows: [(id: String, section: SettingsSection, words: String)] {
+        var rows = SettingsCatalog.rows.filter { !$0.eguiOnly }.map {
+            (id: $0.id, section: $0.section, words: $0.words)
+        }
+        rows += providers.map { (id: "provider.\($0.id)", section: .providers, words: $0.name) }
+        rows += keybindings.shortcuts.map {
+            (id: "shortcut.\($0.action)", section: .keybindings, words: $0.title)
+        }
+        rows += projects.map {
+            (id: "project.\($0.id.rawValue)", section: .projects, words: $0.name)
+        }
+        return rows
+    }
+
+    func refreshSearch() {
+        search = SettingsSearchResult(query: query, rows: searchRows)
+        if search.isActive { revealed = nil }
+    }
+
+    /// Whether a section's navigation row is dimmed by the query.
+    public func isDimmed(_ section: SettingsSection) -> Bool {
+        search.isDimmed(section)
+    }
+
+    /// Whether a row takes the highlight: it matches the query, or the palette opened it.
+    public func isHighlighted(_ row: String) -> Bool {
+        search.isHighlighted(row) || revealed == row
+    }
+
+    /// Open a section.
+    public func open(_ section: SettingsSection) {
+        if section != self.section { revealed = nil }
+        self.section = section
+    }
+
+    /// Open the section of a row with the row highlighted (the palette's Settings group).
+    public func reveal(_ row: String) {
+        guard let section = searchRows.first(where: { $0.id == row })?.section else { return }
+        self.section = section
+        revealed = row
+    }
+
+    // MARK: - Facts
+
+    /// `NO_COLOR` is set: the mono theme is used.
+    public var noColor: Bool { system.isSet("NO_COLOR") }
+
+    /// `HF_TOKEN` is set in the environment.
+    public var hfTokenSet: Bool { system.isSet("HF_TOKEN") }
+
+    /// The `low` command is installed.
+    public var lowCommandInstalled: Bool {
+        system.fileExists(SettingsCatalog.lowCommandPath)
+    }
+
+    /// Whether low-memory mode is on: as set, or with 8 GB of memory or less.
+    public var lowMemoryOn: Bool {
+        switch string("app.low_memory") {
+        case "on": true
+        case "off": false
+        default: info.lowMemory
+        }
+    }
+
+    /// The state line of "Low-memory mode" (6.4: "On: this computer has 8 GB of memory.").
+    public var lowMemoryState: String {
+        let state = lowMemoryOn ? "On" : "Off"
+        let automatic = (string("app.low_memory") ?? "auto") == "auto"
+        guard automatic, let mb = info.hello?.totalRamMb, mb > 0 else { return "\(state)." }
+        let gb = Int((Double(mb) / 1024).rounded())
+        return "\(state): this computer has \(gb) GB of memory."
+    }
+
+    /// Advanced › Files: config.toml, the themes folder, sessions and logs, and the
+    /// credentials file, which is named but never opened or shown. Empty before `hello`.
+    public var files: [SettingsFile] {
+        guard let paths = info.hello?.paths else { return [] }
+        return [
+            SettingsFile(
+                label: "config.toml", path: settings?.file ?? "\(paths.config)/config.toml"),
+            SettingsFile(label: "The themes folder", path: "\(paths.config)/themes"),
+            SettingsFile(label: "Sessions", path: "\(paths.state)/sessions"),
+            SettingsFile(label: "Logs", path: "\(paths.state)/logs"),
+            SettingsFile(label: "credentials.toml", path: "", canOpen: false),
+        ]
+    }
+
+    /// Local models › Models folder; nil before `hello`.
+    public var modelsFolder: String? {
+        info.hello.map { "\($0.paths.data)/models" }
+    }
+
+    /// Show a file or folder in the file manager. The credentials file is never opened.
+    public func open(_ file: SettingsFile) {
+        guard file.canOpen else { return }
+        openFolder(file.path)
+    }
+
+    /// Show a path in the file manager.
+    public func openFolder(_ path: String) {
+        guard !path.isEmpty else { return }
+        env.urls.open(URL(fileURLWithPath: path))
+    }
+
+    // MARK: - Appearance
+
+    /// What the look is made of, for a window whose system appearance is dark or light:
+    /// the chosen theme, or with "Follow the system" the light or dark one, or `mono` with
+    /// `NO_COLOR`; the density, the text size and low-memory mode.
+    public func appearance(systemIsDark: Bool) -> SettingsAppearance {
+        let name: String
+        if noColor {
+            name = "mono"
+        } else if bool("ui.follow_system") {
+            name =
+                (systemIsDark ? string("ui.theme_dark") : string("ui.theme_light"))
+                ?? info.theme.name
+        } else {
+            name = info.theme.name
+        }
+        let theme = name == info.theme.name ? info.theme : themes[name]
+        let percent = int("app.text_scale") ?? 100
+        return SettingsAppearance(
+            theme: theme, themeName: name, density: string("app.density") ?? "comfortable",
+            textScale: Double(percent) / 100, lowMemory: lowMemoryOn)
+    }
+
+    // MARK: - Jobs
+
+    /// Start a job for this window and follow its events.
+    func start(_ spec: JobSpec, for purpose: JobPurpose) async throws {
+        let job = try await client.startJob(spec)
+        jobs[job.id] = purpose
+        follow(early.removeValue(forKey: job.id) ?? job)
+    }
+
+    private func follow(_ job: Job) {
+        switch jobs[job.id] {
+        case .keyTest(let provider): followKeyTest(job, provider)
+        case .serverList(let provider): followServerList(job, provider)
+        case nil: break
+        }
+    }
+
+    /// Keep an event of a key check or a model list that may be this window's, until its
+    /// `jobs.start` returns; only the last few.
+    private func keepEarly(_ job: Job) {
+        switch job.spec {
+        case .validateKey, .listModels:
+            early[job.id] = job
+            if early.count > 16, let oldest = early.keys.min() { early[oldest] = nil }
+        default:
+            break
+        }
+    }
+
+    // MARK: - Helpers
+
+    /// A failure as people read it: the host's message, or what went wrong on the way.
+    static func message(_ error: any Error) -> String {
+        if let error = error as? LowError { return error.description }
+        return error.localizedDescription
+    }
 }
