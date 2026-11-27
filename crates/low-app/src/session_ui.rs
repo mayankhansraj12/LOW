@@ -150,7 +150,9 @@ impl SessionUi {
             apply_theme(&ctx, &self.theme);
             self.applied = self.theme.name.clone();
         }
-        if self.state.busy {
+        // Nothing moves while the session waits for an answer from the user.
+        let waiting = matches!(self.state.phase, Phase::Waiting);
+        if self.state.busy && !waiting {
             // The elapsed-time label; slower while a local model reads (that can take minutes).
             let ms = if matches!(self.state.phase, Phase::Reading) {
                 250
@@ -360,7 +362,7 @@ impl SessionUi {
                 }
             };
             ui.horizontal(|ui| {
-                if st.busy {
+                if st.busy && !matches!(st.phase, Phase::Waiting) {
                     let fps = if matches!(st.phase, Phase::Reading) {
                         4.0
                     } else {

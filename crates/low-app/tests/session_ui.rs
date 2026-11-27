@@ -6,7 +6,8 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use low_app::{GuiOptions, OpSink, SessionUi};
 use low_types::{
-    ContextMeter, ModelRef, Op, PermissionMode, SessionId, SessionInfo, SessionStats, Snapshot,
+    ApprovalRequest, ContextMeter, Event, ModelRef, Op, PermissionMode, PreviewKind, RequestId,
+    SessionId, SessionInfo, SessionStats, Snapshot, ToolCall, ToolKind,
 };
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -130,4 +131,29 @@ fn a_busy_session_redraws_at_a_few_frames_a_second() {
             .iter()
             .any(|op| matches!(op, Op::Interrupt))
     );
+}
+
+#[test]
+fn a_session_waiting_for_approval_does_not_redraw() {
+    let rec = Recorder::default();
+    let mut h = harness(true, &rec);
+    let request = ApprovalRequest {
+        id: RequestId(1),
+        call: ToolCall {
+            id: "call-1".into(),
+            name: "write".into(),
+            input: serde_json::json!({"path": "notes.txt", "content": "hi"}),
+        },
+        kind: ToolKind::Edit,
+        title: "write notes.txt".into(),
+        preview: Some("+hi".into()),
+        preview_kind: PreviewKind::Diff,
+        risk: Vec::new(),
+        suggested_rule: None,
+    };
+    h.state_mut().apply(&Event::ApprovalRequested(request));
+    h.run();
+    assert!(h.query_by_label("Allow once").is_some(), "approval shown");
+    assert!(h.query_by_label("Working").is_none(), "no spinner");
+    assert_eq!(root_repaint_delay(&h), Duration::MAX, "no timer");
 }

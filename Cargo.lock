@@ -2600,6 +2600,7 @@ dependencies = [
  "low-types",
  "low-view",
  "ratatui",
+ "serde_json",
  "sysinfo",
  "tokio",
 ]
