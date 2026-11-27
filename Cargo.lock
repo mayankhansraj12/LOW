@@ -2625,6 +2625,7 @@ dependencies = [
  "anyhow",
  "low-core",
  "low-types",
+ "low-view",
  "serde",
  "serde_json",
  "tokio",

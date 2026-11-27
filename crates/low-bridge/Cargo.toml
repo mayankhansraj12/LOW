@@ -10,6 +10,7 @@ authors.workspace = true
 [dependencies]
 low-types.workspace = true
 low-core.workspace = true
+low-view.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
