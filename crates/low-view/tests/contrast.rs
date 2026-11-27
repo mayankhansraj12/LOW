@@ -21,13 +21,7 @@ const ACCEPTED: &[(&str, &str)] = &[
 /// Below target as the specification is written, and not among its known exceptions.
 /// Listed so the rest is checked; each must stay below target until the lead changes the
 /// colours or the targets (then it leaves this list).
-const SHORT: &[(&str, &str)] = &[
-    ("high-contrast", "`error` on `surface`"),
-    ("high-contrast", "`error` on `overlay`"),
-    ("high-contrast", "`text_muted` on hovered `overlay` row"),
-    ("high-contrast", "`on_error` on `error`"),
-    ("high-contrast", "`meter_ok` on `border` (track)"),
-];
+const SHORT: &[(&str, &str)] = &[];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {

@@ -164,7 +164,7 @@ Values of the built-in themes:
 | `surface` | `#1d2026` | `#f0f0ea` | `#101010` | `#111111` |
 | `border` | `#30353f` | `#d4d4cc` | `#ffffff` | `#808080` |
 | `text` | `#d8dbe2` | `#24262b` | `#ffffff` | `#ffffff` |
-| `text_muted` | `#99a0ac` | `#5e6471` | `#c8c8c8` | `#a0a0a0` |
+| `text_muted` | `#99a0ac` | `#5e6471` | `#d2d2d2` | `#a0a0a0` |
 | `accent` | `#5fbfa6` | `#136f5d` | `#00e5ff` | `#ffffff` |
 | `user` | `#8fb8ff` | `#2563c9` | `#ffff00` | `#ffffff` |
 | `assistant` | `#d8dbe2` | `#24262b` | `#ffffff` | `#ffffff` |
@@ -172,14 +172,14 @@ Values of the built-in themes:
 | `tool` | `#c9a86a` | `#8a5a00` | `#ffb000` | `#ffffff` |
 | `success` | `#6fcf8f` | `#1a7b42` | `#00ff6a` | `#ffffff` |
 | `warning` | `#e6b450` | `#975f00` | `#ffd000` | `#ffffff` |
-| `error` | `#f17d84` | `#c2353f` | `#ff6b6b` | `#ffffff` |
+| `error` | `#f17d84` | `#c2353f` | `#ff9090` | `#ffffff` |
 | `selection` | `#2b3a4a` | `#d9e8ff` | `#303060` | `#404040` |
 | `code` | `#b8c4d6` | `#3d4452` | `#e0e0ff` | `#ffffff` |
 | `diff_add` | `#6fcf8f` | `#1a7b42` | `#00ff6a` | `#ffffff` |
-| `diff_del` | `#f17d84` | `#c2353f` | `#ff6b6b` | `#a0a0a0` |
+| `diff_del` | `#f17d84` | `#c2353f` | `#ff9090` | `#a0a0a0` |
 | `meter_ok` | `#5fbfa6` | `#136f5d` | `#00e5ff` | `#ffffff` |
 | `meter_warn` | `#e6b450` | `#975f00` | `#ffd000` | `#ffffff` |
-| `meter_crit` | `#f17d84` | `#c2353f` | `#ff6b6b` | `#ffffff` |
+| `meter_crit` | `#f17d84` | `#c2353f` | `#ff9090` | `#ffffff` |
 
 Sixteen of these values differ from `crates/low-view/src/theme.rs` as it is today. They
 are changed so that every text role reaches 4.5 : 1 on every surface it may sit on (3.4).
@@ -196,7 +196,8 @@ slightly stronger colours.
 | low-light | `thinking` | `#7a808c` | `#666c76` |
 | low-light | `success`, `diff_add` | `#1d8a4a` | `#1a7b42` |
 | low-light | `warning`, `meter_warn` | `#a86a00` | `#975f00` |
-| high-contrast | `error`, `diff_del`, `meter_crit` | `#ff4040` | `#ff6b6b` |
+| high-contrast | `error`, `diff_del`, `meter_crit` | `#ff4040` | `#ff9090` |
+| high-contrast | `text_muted` | `#c8c8c8` | `#d2d2d2` |
 
 `mono` is the theme for `NO_COLOR`. In the app it is a true black-and-white theme with
 these values; `terminal_default` only matters to the terminal program.
@@ -247,11 +248,11 @@ Resulting values of the built-in themes (the `derived` tables of the token file)
 | `border_subtle` | `#23262d` | `#e7e7e2` | `#ffffff` | `#404040` |
 | `border_strong` | `#666a73` | `#888987` | `#ffffff` | `#a9a9a9` |
 | `text_strong` | `#eff1f3` | `#0e0f11` | `#ffffff` | `#ffffff` |
-| `text_disabled` | `#5e626b` | `#a4a8ad` | `#8c8c8c` | `#585858` |
+| `text_disabled` | `#5e626b` | `#a4a8ad` | `#939393` | `#585858` |
 | `accent_hover` | `#75c8b2` | `#105f50` | `#24e9ff` | `#ffffff` |
 | `accent_pressed` | `#52a48f` | `#0e5245` | `#00c5db` | `#dbdbdb` |
 | `on_accent` | `#0d1b17` | `#ffffff` | `#002024` | `#242424` |
-| `on_error` | `#221212` | `#ffffff` | `#240f0f` | `#242424` |
+| `on_error` | `#221212` | `#ffffff` | `#241414` | `#242424` |
 
 | Derived role | Used for |
 |---|---|
@@ -427,30 +428,30 @@ outlines listed under `border_strong`; 7 : 1 for all text in `high-contrast`.
 |---|---|---|---|---|
 | `text` #ffffff | 21.0 | 19.0 | 21.0 | 16.7 |
 | `text_strong` #ffffff | 21.0 | 19.0 | 21.0 | 16.7 |
-| `text_muted` #c8c8c8 | 12.6 | 11.4 | 12.6 | 10.0 |
+| `text_muted` #d2d2d2 | 13.9 | 12.6 | 13.9 | 11.0 |
 | `accent` #00e5ff | 13.7 | 12.4 | 13.7 | 10.8 |
 | `user` #ffff00 | 19.6 | 17.7 | 19.6 | 15.5 |
 | `thinking` #bdbdbd | 11.2 | 10.1 | 11.2 | 8.9 |
 | `tool` #ffb000 | 11.5 | 10.4 | 11.5 | 9.1 |
 | `success` #00ff6a | 15.5 | 14.1 | 15.5 | 12.3 |
 | `warning` #ffd000 | 14.3 | 12.9 | 14.3 | 11.3 |
-| `error` #ff6b6b | 7.6 | 6.9 | 7.6 | 6.0 |
+| `error` #ff9090 | 9.6 | 8.7 | 9.6 | 7.7 |
 | `code` #e0e0ff | 16.3 | 14.7 | 16.3 | 12.9 |
 
 | Pair | Ratio |
 |---|---|
 | `text` on `user_bubble` | 14.1 |
 | `text` on selected sidebar row | 14.5 |
-| `text_muted` on selected sidebar row | 8.7 |
-| `text_muted` on hovered `overlay` row | 6.9 |
+| `text_muted` on selected sidebar row | 9.6 |
+| `text_muted` on hovered `overlay` row | 7.6 |
 | `on_accent` on `accent` | 11.1 |
 | `on_accent` on `accent_hover` | 11.5 |
 | `on_accent` on `accent_pressed` | 8.1 |
-| `on_error` on `error` | 6.6 |
+| `on_error` on `error` | 8.1 |
 | `code` on added line (`surface`) | 8.2 |
-| `code` on removed line (`surface`) | 10.2 |
+| `code` on removed line (`surface`) | 9.4 |
 | `text` on `warning_soft` (`surface`) | 10.6 |
-| `text` on `error_soft` (`background`) | 15.4 |
+| `text` on `error_soft` (`background`) | 14.4 |
 | `text` on `accent_soft` (`surface`) | 11.0 |
 | `text` on `selection` | 12.2 |
 
@@ -462,10 +463,10 @@ outlines listed under `border_strong`; 7 : 1 for all text in `high-contrast`.
 | `border_strong` on `surface` | 19.0 |
 | `border` on `background` | 21.0 |
 | `warning` glyph on `sidebar` | 14.3 |
-| `error` glyph on `sidebar` | 7.6 |
+| `error` glyph on `sidebar` | 9.6 |
 | `diff_add` marker on added line | 7.8 |
-| `diff_del` marker on removed line | 4.8 |
-| `meter_ok` on `border` (track) | 1.5 |
+| `diff_del` marker on removed line | 5.6 |
+| `meter_ok` on `surface` (track) | 12.4 |
 
 **`mono`**
 
@@ -1477,7 +1478,9 @@ cost are `text_muted`, tabular, and are the first thing dropped when space is sh
 
 - A bar 56 x 6 with radius 3: track `border`; fill up to `used / window` in `meter_ok`,
   `meter_warn` once `used >= warn_at`, `meter_crit` once `used >= compact_at`; two 1 pt
-  marks in `text_disabled` at `warn_at` and `compact_at`.
+  marks in `text_disabled` at `warn_at` and `compact_at`. In the high-contrast profile
+  the track has no fill and a 1 pt `border` outline, as for the progress bar, so the fill
+  sits on `surface`.
 - A label in `small` `text_muted`, tabular.
 
 | State | Label | Extra cue |

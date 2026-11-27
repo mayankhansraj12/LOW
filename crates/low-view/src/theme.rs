@@ -408,9 +408,10 @@ mod tests {
             (l.diff_add, "#1a7b42"),
             (l.warning, "#975f00"),
             (l.meter_warn, "#975f00"),
-            (h.error, "#ff6b6b"),
-            (h.diff_del, "#ff6b6b"),
-            (h.meter_crit, "#ff6b6b"),
+            (h.error, "#ff9090"),
+            (h.diff_del, "#ff9090"),
+            (h.meter_crit, "#ff9090"),
+            (h.text_muted, "#d2d2d2"),
         ] {
             assert_eq!(got, rgb(want));
         }
