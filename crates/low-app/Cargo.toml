@@ -46,4 +46,5 @@ eframe = { version = "0.37", optional = true, default-features = false, features
 [dev-dependencies]
 egui_kittest = "0.37"
 serde_json.workspace = true
-tokio = { workspace = true, features = ["macros"] }
+# A small HTTP server stands in for the providers in the shell tests.
+tokio = { workspace = true, features = ["macros", "net", "io-util"] }
