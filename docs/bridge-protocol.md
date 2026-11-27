@@ -416,7 +416,9 @@ configuration. `key` is a dotted path of the schema (`default_model`, `ui.theme`
 array of them (a whole number where the schema has a float is written as one).
 `bad_params` for a key that is not a setting or names a table, a value of another kind,
 or when the file would not parse afterwards (a wrong type, a value outside the choices, a
-provider without `type`); the file stays as it was. `io` when it cannot be written.
+provider without `type`); the file stays as it was. `io` when it cannot be written. The
+host's edits of its files (`settings.set`, `prefs.set`, `keys.set`, `keys.remove`) take
+turns, so edits sent together are all kept.
 
 **`prefs.set`** `{"theme":"low-light"}` or `{"show_thinking":true}` → `{}`. Preferences
 shared with the terminal interface (`<state>/ui.toml`). Fields left out stay as they are.
