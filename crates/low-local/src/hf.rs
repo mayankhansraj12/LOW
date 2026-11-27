@@ -126,13 +126,16 @@ impl RepoFile {
         self.path.rsplit('/').next().unwrap_or(&self.path)
     }
 
-    /// A GGUF with model weights (not a vision projector or an adapter).
+    /// A GGUF with a whole model: not a vision projector, adapter or importance matrix,
+    /// and not a draft model for speculative decoding (`mtp-…`, `dflash-…`, `eagle3-…`).
+    /// A full model that also carries MTP layers (`…-mtp.gguf`) still counts.
     pub fn is_model_gguf(&self) -> bool {
         let lower = self.name().to_ascii_lowercase();
         lower.ends_with(".gguf")
-            && !lower.contains("mmproj")
-            && !lower.contains("lora")
-            && !lower.contains("imatrix")
+            && !["mmproj", "lora", "imatrix", "dflash", "eagle", "draft"]
+                .iter()
+                .any(|w| lower.contains(w))
+            && !lower.starts_with("mtp-")
     }
 }
 
@@ -213,6 +216,15 @@ pub fn select<'a>(cands: &'a [Candidate], sel: &str) -> Vec<&'a Candidate> {
         .iter()
         .filter(|c| has_tag(&c.first().name().to_ascii_lowercase(), &tag))
         .collect()
+}
+
+/// Unquantised weights (`F16`, `BF16`, `F32`): meant for conversion, and about twice as
+/// slow to run as `Q8_0` for no visible gain.
+pub fn is_unquantized(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    ["bf16", "f16", "fp16", "f32", "fp32"]
+        .iter()
+        .any(|t| has_tag(&lower, t))
 }
 
 /// `tag` appears in `name` between separators (`q4_k` does not match `q4_k_m`).
@@ -724,6 +736,9 @@ mod tests {
             f("M-Q4_K.gguf", 400),
             f("M-Q4_K_M.gguf", 450),
             f("M-mmproj-F16.gguf", 60),
+            f("mtp-M-Q8_0.gguf", 30),
+            f("dflash-M-Q8_0.gguf", 30),
+            f("eagle3-M-BF16.gguf", 30),
             f("big/M-Q8_0-00002-of-00002.gguf", 500),
             f("big/M-Q8_0-00001-of-00002.gguf", 500),
             f("M-F16-00001-of-00003.gguf", 900), // incomplete set
@@ -746,6 +761,10 @@ mod tests {
         assert_eq!(select(&c, "M-Q4_K_M.gguf")[0].size(), 450);
         assert!(select(&c, "Q5").is_empty());
         assert_eq!(split_part("a-b-00002-of-00010.gguf"), Some(("a-b", 2, 10)));
+        assert!(is_unquantized("granite-4.2-3b-bf16.gguf"));
+        assert!(is_unquantized("Qwen3.5-4B-BF16.gguf"));
+        assert!(!is_unquantized("gpt-oss-20b-MXFP4.gguf"));
+        assert!(!is_unquantized("Model-Q8_0.gguf"));
     }
 
     #[test]

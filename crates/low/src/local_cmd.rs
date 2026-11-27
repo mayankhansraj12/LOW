@@ -209,30 +209,29 @@ fn inspect(cfg: &Config, name: &str) -> anyhow::Result<ExitCode> {
             format!("{} tokens", s.swa_window.unwrap_or(0)),
         );
     }
-    let t = &s.template;
-    if t.present {
-        let mut feats = Vec::new();
-        if t.tools {
-            feats.push("tool calls".to_string());
-        }
-        if t.reasoning_effort {
-            feats.push(format!("reasoning_effort ({})", t.effort_levels.join(", ")));
-        }
-        if t.enable_thinking {
-            feats.push("enable_thinking".into());
-        }
-        row(
-            "chat template",
-            if feats.is_empty() {
-                "plain".into()
-            } else {
-                feats.join(" · ")
-            },
-        );
-    } else {
-        row("chat template", "none (tool calls unlikely to work)");
-    }
+    row("chat template", template_line(&s.template));
     Ok(ExitCode::SUCCESS)
+}
+
+fn template_line(t: &low_local::shape::TemplateInfo) -> String {
+    if !t.present {
+        return "none (tool calls unlikely to work)".into();
+    }
+    let mut feats = Vec::new();
+    if t.tools {
+        feats.push("tool calls".to_string());
+    }
+    if t.reasoning_effort {
+        feats.push(format!("reasoning_effort ({})", t.effort_levels.join(", ")));
+    }
+    if t.enable_thinking {
+        feats.push("enable_thinking".into());
+    }
+    if feats.is_empty() {
+        "plain (no tool calls)".into()
+    } else {
+        feats.join(" · ")
+    }
 }
 
 fn print_plan(p: &local::Prepared) {
@@ -278,6 +277,8 @@ struct Assessment {
     shape: ModelShape,
     machine: String,
     plans: Vec<FitPlan>,
+    /// The context LOW aims for by default with this model.
+    target_ctx: u32,
     /// Smallest context worth recommending (an agent's tools and prompt alone take ~8K).
     min_ctx: u32,
 }
@@ -311,35 +312,52 @@ async fn assess(
             fit::plan(&s, free_mib, &prefs)
         })
         .collect();
-    let min_ctx = 32_768.min(fit::default_target(&shape, None));
+    let target_ctx = fit::default_target(&shape, None);
     Ok(Assessment {
         shape,
         machine,
         plans,
-        min_ctx,
+        target_ctx,
+        min_ctx: 32_768.min(target_ctx),
     })
 }
 
 /// The largest file that runs comfortably with a useful context, then with little margin,
-/// then at any context. Files with MTP heads (extra weights for speculative decoding, which
-/// LOW does not set up yet) are passed over when a plain file exists.
+/// then at any context. Passed over when an alternative exists: unquantised files, and
+/// files with MTP layers (extra weights for speculative decoding, which LOW does not set
+/// up yet).
 fn recommend(cands: &[&Candidate], a: &Assessment) -> Option<usize> {
     let mtp = |c: &Candidate| c.first().name().to_ascii_lowercase().contains("mtp");
+    let unq = |c: &Candidate| hf::is_unquantized(c.first().name());
     let any_plain = cands.iter().any(|c| !mtp(c));
+    let any_quant = cands.iter().any(|c| !unq(c));
     let pool: Vec<usize> = (0..cands.len())
-        .filter(|&i| !(any_plain && mtp(cands[i])))
+        .filter(|&i| !(any_plain && mtp(cands[i])) && !(any_quant && unq(cands[i])))
         .collect();
-    let tiers: [&dyn Fn(&FitPlan) -> bool; 4] = [
-        &|p| p.verdict == Verdict::Fits && p.n_ctx >= a.min_ctx,
-        &|p| p.verdict == Verdict::Tight && p.n_ctx >= a.min_ctx,
-        &|p| p.verdict == Verdict::Fits,
-        &|p| p.verdict == Verdict::Tight,
+    // Bigger weights are not worth a shorter context or a 4-bit KV cache: an agent
+    // re-reads its whole context every turn. When memory is tight, take the most margin.
+    let comfortable = |p: &FitPlan| p.verdict == Verdict::Fits;
+    type Tier<'a> = (&'a dyn Fn(&FitPlan) -> bool, bool);
+    let tiers: [Tier; 5] = [
+        (
+            &|p| comfortable(p) && p.n_ctx >= a.target_ctx && p.ctk != KvType::Q4_0,
+            true,
+        ),
+        (&|p| comfortable(p) && p.n_ctx >= a.min_ctx, true),
+        (
+            &|p| p.verdict == Verdict::Tight && p.n_ctx >= a.min_ctx,
+            false,
+        ),
+        (&|p| comfortable(p), true),
+        (&|p| p.verdict == Verdict::Tight, false),
     ];
-    tiers.iter().find_map(|t| {
-        pool.iter()
-            .copied()
-            .filter(|&i| t(&a.plans[i]))
-            .max_by_key(|&i| cands[i].size())
+    tiers.iter().find_map(|(ok, largest)| {
+        let hits = pool.iter().copied().filter(|&i| ok(&a.plans[i]));
+        if *largest {
+            hits.max_by_key(|&i| cands[i].size())
+        } else {
+            hits.min_by_key(|&i| cands[i].size())
+        }
     })
 }
 
@@ -517,6 +535,7 @@ async fn pull(paths: &Paths, cfg: &Config, args: PullArgs) -> anyhow::Result<Exi
     if let Some(a) = &assessed {
         let name = a.shape.name.clone().unwrap_or_else(|| a.shape.arch.clone());
         row("model", format!("{name} · {}", a.shape.summary()));
+        row("chat template", template_line(&a.shape.template));
         row(
             "this machine",
             format!(
@@ -548,7 +567,7 @@ async fn pull(paths: &Paths, cfg: &Config, args: PullArgs) -> anyhow::Result<Exi
         );
     }
     if rec.is_some() {
-        println!("  (* recommended: the largest that runs well here)");
+        println!("  (* recommended for this machine)");
     }
     println!();
     if args.list {
