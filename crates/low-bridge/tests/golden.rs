@@ -1,0 +1,656 @@
+//! The golden test (layer 4 of the app plan's tests): a scripted mock session through the
+//! real host reproduces the checked-in fixtures in `tests/fixtures/bridge/`.
+//!
+//! Each fixture's requests are sent as recorded, with the fixture's ids and paths turned
+//! into the host's; the host's replies and notifications are turned back and compared with
+//! the fixture's, after normalising what a recording cannot fix: ids the host makes up
+//! (learned from the replies), the temporary home for `/Users/demo`, times, the numbers
+//! the engine computes (context meter, statistics, token counts, costs), the machine's
+//! memory, pids, and syntax classes in code (highlighting is not in the host yet).
+//!
+//! Covered: `hello.jsonl`, `chat_basic.jsonl` and `errors.jsonl` whole, and the part of
+//! `composer.jsonl` the host itself answers (the slash commands' actions, `/plan` and a
+//! mode change). Not covered yet, because the fixtures describe engine behaviour that
+//! differs or does not exist yet (see the report of package R1): the rest of
+//! `composer.jsonl`, `chat_tools_approval.jsonl`, `paging.jsonl`, and `sidebar.jsonl`
+//! (which needs package R4's methods); the jobs, settings and terminal fixtures belong to
+//! packages R2 and R3.
+//!
+//! `LOW_BLESS=1` writes what the host said, in the fixture's ids, to
+//! `<target>/tmp/golden/<name>.jsonl`, to review or adopt by hand.
+
+mod common;
+
+use common::{Client, Home};
+use low_bridge::MockScript;
+use low_bridge::mock::{MockModel, MockReading, MockReply, MockServer};
+use serde_json::{Value, json};
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const DEMO: &str = "/Users/demo";
+
+struct Line {
+    dir: String,
+    msg: Value,
+    note: Option<String>,
+}
+
+fn fixture(name: &str) -> Vec<Line> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/bridge")
+        .join(format!("{name}.jsonl"));
+    std::fs::read_to_string(&path)
+        .unwrap()
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| {
+            let v: Value = serde_json::from_str(l).unwrap();
+            Line {
+                dir: v["dir"].as_str().unwrap().to_string(),
+                msg: v["msg"].clone(),
+                note: v["note"].as_str().map(str::to_string),
+            }
+        })
+        .collect()
+}
+
+fn is_id(s: &str) -> bool {
+    let session = s.len() == 20
+        && s.as_bytes()[8] == b'-'
+        && s.as_bytes()[13] == b'-'
+        && s[..8].bytes().all(|b| b.is_ascii_digit())
+        && s[9..13].bytes().all(|b| b.is_ascii_digit())
+        && s[14..]
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+    let project = s.len() == 12
+        && s.bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
+    session || project
+}
+
+/// The fixture's values and the host's: ids, and `/Users/demo` for the temporary home.
+struct Map {
+    root: String,
+    to_host: HashMap<String, String>,
+    to_fixture: HashMap<String, String>,
+}
+
+impl Map {
+    fn new(root: &Path) -> Self {
+        Self {
+            root: root.display().to_string(),
+            to_host: HashMap::new(),
+            to_fixture: HashMap::new(),
+        }
+    }
+
+    fn pair(&mut self, fixture: &str, host: &str) {
+        self.to_host.insert(fixture.to_string(), host.to_string());
+        self.to_fixture
+            .insert(host.to_string(), fixture.to_string());
+    }
+
+    /// Learn the ids the host chose, where a reply has one and the fixture another.
+    fn learn(&mut self, fixture: &Value, host: &Value) {
+        match (fixture, host) {
+            (Value::Object(f), Value::Object(h)) => {
+                for (k, v) in f {
+                    if let Some(w) = h.get(k) {
+                        self.learn(v, w);
+                    }
+                }
+            }
+            (Value::Array(f), Value::Array(h)) => {
+                for (v, w) in f.iter().zip(h) {
+                    self.learn(v, w);
+                }
+            }
+            (Value::String(f), Value::String(h))
+                if f != h && is_id(f) && is_id(h) && !self.to_host.contains_key(f) =>
+            {
+                self.pair(f, h)
+            }
+            _ => {}
+        }
+    }
+
+    fn rewrite(v: &Value, ids: &HashMap<String, String>, from: &str, to: &str) -> Value {
+        match v {
+            Value::String(s) => match ids.get(s) {
+                Some(id) => Value::String(id.clone()),
+                None => {
+                    // Ids inside a message, e.g. "no open session 20261127-...".
+                    let mut s = s.replace(from, to);
+                    for (a, b) in ids {
+                        if s.contains(a.as_str()) {
+                            s = s.replace(a.as_str(), b);
+                        }
+                    }
+                    Value::String(s)
+                }
+            },
+            Value::Array(a) => {
+                Value::Array(a.iter().map(|x| Self::rewrite(x, ids, from, to)).collect())
+            }
+            Value::Object(o) => Value::Object(
+                o.iter()
+                    .map(|(k, x)| (k.clone(), Self::rewrite(x, ids, from, to)))
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
+    }
+
+    fn host(&self, v: &Value) -> Value {
+        Self::rewrite(v, &self.to_host, DEMO, &self.root)
+    }
+
+    fn fixture(&self, v: &Value) -> Value {
+        Self::rewrite(v, &self.to_fixture, &self.root, DEMO)
+    }
+}
+
+/// `pid 4242` and `pid 1` read the same.
+fn without_pids(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find("pid ") {
+        out.push_str(&rest[..i + 4]);
+        rest = rest[i + 4..].trim_start_matches(|c: char| c.is_ascii_digit());
+        out.push('N');
+    }
+    out.push_str(rest);
+    out
+}
+
+/// What a recording cannot fix: times, the engine's numbers, the machine.
+fn normalise(v: &mut Value) {
+    match v {
+        Value::Object(o) => {
+            for (k, x) in o.iter_mut() {
+                match k.as_str() {
+                    "phase_since_ms" | "last_opened" | "updated" | "started" | "elapsed_ms"
+                    | "tok_per_s" | "cost_usd" | "tokens" | "total_ram_mb"
+                        if x.is_number() =>
+                    {
+                        *x = json!(0)
+                    }
+                    "meter" | "stats" | "last_turn" => *x = json!("(engine)"),
+                    "low_memory" => *x = json!(false),
+                    "message" => {
+                        if let Value::String(s) = x {
+                            *s = without_pids(s);
+                        }
+                    }
+                    _ => normalise(x),
+                }
+            }
+            // Highlighted code: one plain span, as the host sends it until highlighting lands.
+            if o.get("kind").and_then(Value::as_str) == Some("code")
+                && let Some(Value::Array(spans)) = o.get_mut("spans")
+            {
+                let text: String = spans
+                    .iter()
+                    .filter_map(|s| s["t"].as_str())
+                    .collect::<Vec<_>>()
+                    .concat();
+                *spans = vec![json!({"t": text})];
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(normalise),
+        _ => {}
+    }
+}
+
+/// Paths where two JSON values differ.
+fn differences(a: &Value, b: &Value, path: &str, out: &mut Vec<String>) {
+    match (a, b) {
+        (Value::Object(x), Value::Object(y)) => {
+            let keys: BTreeSet<&String> = x.keys().chain(y.keys()).collect();
+            for k in keys {
+                let p = format!("{path}.{k}");
+                match (x.get(k), y.get(k)) {
+                    (Some(v), Some(w)) => differences(v, w, &p, out),
+                    (Some(v), None) => out.push(format!("{p}: fixture has {v}, host has nothing")),
+                    (None, Some(w)) => out.push(format!("{p}: host adds {w}")),
+                    (None, None) => {}
+                }
+            }
+        }
+        (Value::Array(x), Value::Array(y)) if x.len() == y.len() => {
+            for (i, (v, w)) in x.iter().zip(y).enumerate() {
+                differences(v, w, &format!("{path}[{i}]"), out);
+            }
+        }
+        _ if a != b => out.push(format!("{path}: fixture {a}, host {b}")),
+        _ => {}
+    }
+}
+
+fn compare(what: &str, fixture: &Value, host: &Value, map: &Map, problems: &mut Vec<String>) {
+    let mut f = fixture.clone();
+    let mut h = map.fixture(host);
+    normalise(&mut f);
+    normalise(&mut h);
+    let mut out = Vec::new();
+    differences(&f, &h, "", &mut out);
+    for d in out {
+        problems.push(format!("{what}{d}"));
+    }
+}
+
+/// What to compare of one fixture.
+struct Scope {
+    /// Replay the requests up to this id (all when `None`).
+    upto: Option<u64>,
+    /// Replies to compare (all when `None`).
+    replies: Option<Vec<u64>>,
+    /// Compare `session.update`s up to this `seq` (all when `None`).
+    updates: Option<u64>,
+    events: bool,
+}
+
+impl Scope {
+    fn all() -> Self {
+        Self {
+            upto: None,
+            replies: None,
+            updates: None,
+            events: true,
+        }
+    }
+}
+
+/// Wait (a few seconds at most) until the host has sent as many notifications of each
+/// method as the fixture recorded so far.
+async fn sync(c: &mut Client, want: &HashMap<String, usize>) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let behind = want.iter().any(|(m, n)| {
+            c.log
+                .iter()
+                .filter(|g| g.method() == Some(m.as_str()))
+                .count()
+                < *n
+        });
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if !behind || left.is_zero() {
+            return;
+        }
+        if let Some(g) = c.next(left).await {
+            c.queue.push_back(g);
+        }
+    }
+}
+
+/// Replay `name` against the host and compare; panics with every difference.
+async fn check(name: &str, c: &mut Client, map: &mut Map, scope: Scope) {
+    let lines = fixture(name);
+    let mut problems = Vec::new();
+    let mut replies = Vec::new();
+    let mut sent = Vec::new();
+    // Notifications the fixture recorded so far, by method.
+    let mut recorded: HashMap<String, usize> = HashMap::new();
+    for line in &lines {
+        let id = line.msg["id"].as_u64();
+        match (line.dir.as_str(), id) {
+            ("h2c", None) => {
+                let method = line.msg["method"].as_str().unwrap().to_string();
+                let seq = line.msg["params"]["seq"].as_u64();
+                let counted = method != "session.update"
+                    || scope.updates.is_none_or(|n| seq.is_some_and(|s| s <= n));
+                if counted && (method != "app.event" || scope.events) {
+                    *recorded.entry(method).or_default() += 1;
+                }
+            }
+            ("c2h", Some(id)) => {
+                if scope.upto.is_some_and(|u| id > u) {
+                    break;
+                }
+                // The conversation goes on once what came before it has arrived.
+                sync(c, &recorded).await;
+                let method = line.msg["method"].as_str().unwrap();
+                let params = map.host(&line.msg["params"]);
+                sent.push(json!({"id": id, "method": method, "params": params}));
+                c.send_as(id, method, params).await;
+            }
+            ("h2c", Some(id)) => {
+                if scope.upto.is_some_and(|u| id > u) {
+                    continue;
+                }
+                let host = match c.reply(id).await {
+                    Ok(r) => json!({"id": id, "result": r}),
+                    Err(e) => json!({"id": id, "error": e}),
+                };
+                map.learn(&line.msg, &host);
+                replies.push((line, host));
+            }
+            _ => {}
+        }
+    }
+    // Notifications still on their way.
+    c.drain(Duration::from_millis(400)).await;
+
+    for (line, host) in &replies {
+        let id = line.msg["id"].as_u64().unwrap();
+        if scope.replies.as_ref().is_none_or(|r| r.contains(&id)) {
+            compare(&format!("reply {id}"), &line.msg, host, map, &mut problems);
+        }
+    }
+    let notes = |method: &str| -> Vec<Value> {
+        lines
+            .iter()
+            .filter(|l| l.dir == "h2c" && l.msg["method"] == method)
+            .map(|l| l.msg.clone())
+            .collect()
+    };
+    let host_notes = |method: &str| -> Vec<Value> {
+        c.log
+            .iter()
+            .filter(|g| g.method() == Some(method))
+            .map(|g| g.msg.clone())
+            .collect()
+    };
+    let within = |u: &Value| {
+        scope
+            .updates
+            .is_none_or(|n| u["params"]["seq"].as_u64() <= Some(n))
+    };
+    let want: Vec<Value> = notes("session.update").into_iter().filter(within).collect();
+    let got: Vec<Value> = host_notes("session.update")
+        .into_iter()
+        .filter(within)
+        .collect();
+    for (i, (f, h)) in want.iter().zip(&got).enumerate() {
+        compare(&format!("update {}", i + 1), f, h, map, &mut problems);
+    }
+    if want.len() != got.len() {
+        problems.push(format!(
+            "updates: the fixture has {}, the host sent {}",
+            want.len(),
+            got.len()
+        ));
+    }
+    if scope.events {
+        let want = notes("app.event");
+        let got = host_notes("app.event");
+        let show = |v: &[Value], m: &Map, host: bool| -> Vec<String> {
+            v.iter()
+                .map(|e| {
+                    let e = if host { m.fixture(e) } else { e.clone() };
+                    e["params"].to_string()
+                })
+                .collect()
+        };
+        if show(&want, map, false) != show(&got, map, true) {
+            problems.push(format!(
+                "app.event: fixture\n    {}\nhost\n    {}",
+                show(&want, map, false).join("\n    "),
+                show(&got, map, true).join("\n    ")
+            ));
+        }
+    }
+    if std::env::var_os("LOW_BLESS").is_some() {
+        bless(name, &sent, c, map, &lines);
+    }
+    assert!(
+        problems.is_empty(),
+        "{name}.jsonl:\n{}",
+        problems.join("\n")
+    );
+}
+
+/// Write what the host said, in the fixture's ids and paths.
+fn bless(name: &str, sent: &[Value], c: &Client, map: &Map, lines: &[Line]) {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("golden");
+    std::fs::create_dir_all(&dir).unwrap();
+    let notes: HashMap<String, String> = lines
+        .iter()
+        .filter_map(|l| Some((l.msg.to_string(), l.note.clone()?)))
+        .collect();
+    let mut out = String::new();
+    for s in sent {
+        let fixture_form = map.fixture(s);
+        let mut line = json!({"dir": "c2h", "msg": fixture_form});
+        if let Some(n) = notes.get(&fixture_form.to_string()) {
+            line["note"] = json!(n);
+        }
+        out.push_str(&line.to_string());
+        out.push('\n');
+    }
+    for g in &c.log {
+        out.push_str(&json!({"dir": "h2c", "msg": map.fixture(&g.msg)}).to_string());
+        out.push('\n');
+    }
+    let path = dir.join(format!("{name}.jsonl"));
+    std::fs::write(&path, out).unwrap();
+    eprintln!("wrote {}", path.display());
+}
+
+// ---------------------------------------------------------------------------------------
+// The recorded world: two projects and two saved sessions
+// ---------------------------------------------------------------------------------------
+
+const PARSEKIT: &str = "5c1e0a9f3b7d";
+const NOTES: &str = "9a2f61c04e88";
+const ASKED: &str = "20261127-0915-k3f9aq";
+const BENCH: &str = "20261126-1702-p8w2mz";
+
+/// The answer saved in the first session.
+const ABOUT: &str = "`parsekit` is a small parser combinator library for Rust. It builds parsers out of functions:\n\n- **primitives** such as `tag`, `digit1` and `alpha1`\n- **combinators** such as `map`, `pair` and `many0`\n\nEach parser takes `&str` and returns the rest of the input with a value.";
+
+fn granite() -> MockModel {
+    MockModel {
+        model: "local/granite-4.2-3b".into(),
+        window: Some(32_768),
+        server: Some(MockServer {
+            port: 41231,
+            ctx: Some(32_768),
+            model: Some("granite-4.2-3b".into()),
+            ready: true,
+        }),
+        ..Default::default()
+    }
+}
+
+/// A home laid out like a Mac's, with a config naming the default model, the projects
+/// `parsekit` (pinned, trusted) and `notes`, and two saved sessions in `parsekit`. The
+/// sessions are made the real way, through a host with a mock model.
+async fn world(tag: &str) -> (Home, Map) {
+    let home = Home::like_a_mac(tag);
+    std::fs::create_dir_all(&home.paths.config).unwrap();
+    std::fs::write(
+        home.paths.config_file(),
+        "default_model = \"local/granite-4.2-3b\"\n",
+    )
+    .unwrap();
+    let parsekit = home.folder("code/parsekit");
+    let notes = home.folder("notes");
+    let mut map = Map::new(&home.root);
+
+    let replies = ["Which inputs should it cover?", "On it.", "Done.", "Added."]
+        .into_iter()
+        .map(MockReply::text)
+        .chain([MockReply::text(ABOUT)]);
+    let script = MockScript {
+        models: vec![granite()],
+        replies: replies.collect(),
+    };
+    let mut c = Client::start(&home, script);
+    let pk = c
+        .ok("projects.add", json!({"path": parsekit.to_str().unwrap()}))
+        .await;
+    let nt = c
+        .ok("projects.add", json!({"path": notes.to_str().unwrap()}))
+        .await;
+    map.pair(PARSEKIT, pk["id"].as_str().unwrap());
+    map.pair(NOTES, nt["id"].as_str().unwrap());
+    let turns = |texts: &'static [&'static str]| texts;
+    for (fixture_id, model, texts) in [
+        (
+            BENCH,
+            json!("anthropic/claude-sonnet-5"),
+            turns(&[
+                "Add a benchmark for many0",
+                "1 KB and 1 MB of repeated `ab`.",
+                "Run it.",
+                "Thanks.",
+            ]),
+        ),
+        (ASKED, Value::Null, turns(&["What does this project do?"])),
+    ] {
+        let s = c
+            .ok(
+                "session.open",
+                json!({"new": {"project": pk["id"], "model": model}}),
+            )
+            .await;
+        let id = s["id"].as_str().unwrap().to_string();
+        map.pair(fixture_id, &id);
+        let mut m = c.attach(&id, 1).await;
+        for (n, text) in texts.iter().enumerate() {
+            c.ok("session.send", json!({"id": id, "text": text})).await;
+            c.follow(&mut m, |m| {
+                !m.state.status.busy && m.state.total_cells as usize == 2 * (n + 1)
+            })
+            .await;
+        }
+        c.ok("session.close", json!({"id": id})).await;
+        // The older session was written a while ago, so lists show the other first.
+        if fixture_id == BENCH {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let log = home
+                .paths
+                .sessions_dir()
+                .join(low_core::engine::project_key(&parsekit))
+                .join(format!("{id}.jsonl"));
+            let f = std::fs::File::options().append(true).open(&log).unwrap();
+            f.set_modified(std::time::SystemTime::now() - Duration::from_secs(3600))
+                .unwrap();
+        }
+    }
+    c.shutdown().await;
+    // `parsekit` is pinned and trusted (set as the sidebar's menu would, package R4).
+    let file = home.paths.state.join("projects.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let mut doc: toml::Table = toml::from_str(&text).unwrap();
+    for p in doc["project"].as_array_mut().unwrap() {
+        let t = p.as_table_mut().unwrap();
+        let mine = t["id"].as_str() == pk["id"].as_str();
+        t.insert("pinned".into(), mine.into());
+        t.insert("trusted".into(), mine.into());
+    }
+    std::fs::write(&file, toml::to_string(&doc).unwrap()).unwrap();
+    (home, map)
+}
+
+// ---------------------------------------------------------------------------------------
+// The fixtures
+// ---------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn hello() {
+    let (home, mut map) = world("golden-hello").await;
+    let mut c = Client::start(&home, MockScript::default());
+    check("hello", &mut c, &mut map, Scope::all()).await;
+}
+
+#[tokio::test]
+async fn chat_basic() {
+    let (home, mut map) = world("golden-chat").await;
+    // The answer streams in pieces 100 ms apart, so each lands in its own update; the
+    // first waits until reading progress may go out (250 ms after the last update).
+    let reply = MockReply {
+        reading: Some(MockReading {
+            total: 152,
+            cached: 5980,
+            steps: vec![64],
+        }),
+        thinking: vec![
+            "The user wants an example.".into(),
+            " `digit1` matches the digits and `map` turns them into a `u64`.".into(),
+        ],
+        text: vec![
+            "Use `digit1` and map the text to a number:".into(),
+            "\n\n``` rust \nuse parsekit::{digit1, map};\n\nfn number(input: &str) -> IResult<&str, u64> {\n".into(),
+            "    map(digit1, |s: &str| s.parse().unwrap())(input)\n}\n```\nIt returns the rest of the input and the number.".into(),
+        ],
+        wait_ms: 300,
+        delay_ms: 100,
+        ..Default::default()
+    };
+    let script = MockScript {
+        models: vec![granite()],
+        replies: vec![reply],
+    };
+    let mut c = Client::start(&home, script);
+    check("chat_basic", &mut c, &mut map, Scope::all()).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn errors() {
+    let (home, mut map) = world("golden-errors").await;
+    // The saved session is open in a terminal (a live process: pid 1).
+    let log = home
+        .paths
+        .sessions_dir()
+        .join(low_core::engine::project_key(
+            &home.root.join("code/parsekit"),
+        ))
+        .join(format!("{}.lock", map.to_host[BENCH]));
+    std::fs::write(&log, r#"{"pid":1,"owner":"terminal"}"#).unwrap();
+    let script = MockScript {
+        models: vec![
+            granite(),
+            MockModel {
+                model: "anthropic/claude-sonnet-5".into(),
+                error: Some(
+                    "no API key for anthropic: set ANTHROPIC_API_KEY or add a key in Settings"
+                        .into(),
+                ),
+                ..Default::default()
+            },
+            MockModel {
+                model: "local/bonsai-2.5-27b".into(),
+                open_delay_ms: 60_000,
+                ..Default::default()
+            },
+        ],
+        replies: Vec::new(),
+    };
+    let mut c = Client::start(&home, script);
+    check("errors", &mut c, &mut map, Scope::all()).await;
+}
+
+#[tokio::test]
+async fn composer_actions() {
+    let (home, mut map) = world("golden-composer").await;
+    let mut c = Client::start(
+        &home,
+        MockScript {
+            models: vec![granite()],
+            replies: Vec::new(),
+        },
+    );
+    // The fixture starts attached to the saved session.
+    c.ok(
+        "session.open",
+        json!({"resume": {"project": map.to_host[PARSEKIT], "id": map.to_host[ASKED]}}),
+    )
+    .await;
+    c.log.clear();
+    c.queue.clear();
+    // Its attach state starts with a notice the engine does not make, and from request 12
+    // on it expects engine behaviour that differs; the host's own answers are compared.
+    let scope = Scope {
+        upto: Some(11),
+        replies: Some((2..=11).collect()),
+        updates: Some(2),
+        events: false,
+    };
+    check("composer", &mut c, &mut map, scope).await;
+}

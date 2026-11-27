@@ -168,9 +168,15 @@ impl Client {
     pub async fn send(&mut self, method: &str, params: Value) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
+        self.send_as(id, method, params).await;
+        id
+    }
+
+    /// Send a request with the given id (a recorded conversation's own numbering).
+    pub async fn send_as(&mut self, id: u64, method: &str, params: Value) {
+        self.next_id = self.next_id.max(id + 1);
         let line = json!({"id": id, "method": method, "params": params}).to_string();
         self.send_line(&line).await;
-        id
     }
 
     /// The next message, within `wait`.
