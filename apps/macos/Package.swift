@@ -19,6 +19,8 @@ let package = Package(
         .target(name: "LowClient", dependencies: ["LowProtocol"]),
         // @MainActor @Observable models. Foundation and Observation; no SwiftUI or AppKit.
         .target(name: "LowModels", dependencies: ["LowProtocol", "LowClient"]),
+        // SwiftUI views and AppKit wrappers.
+        .target(name: "LowUI", dependencies: ["LowModels", "LowClient", "LowProtocol"]),
         // Replays a fixture on stdin and stdout, for the transport tests.
         .executableTarget(name: "LowFakeHost", dependencies: ["LowClient", "LowProtocol"]),
 
@@ -30,6 +32,10 @@ let package = Package(
         .testTarget(
             name: "LowModelsTests",
             dependencies: ["LowModels", "LowClient", "LowProtocol"]
+        ),
+        .testTarget(
+            name: "LowUITests",
+            dependencies: ["LowUI", "LowModels", "LowClient", "LowProtocol"]
         ),
     ]
 )
