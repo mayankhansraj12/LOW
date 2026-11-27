@@ -13,23 +13,37 @@
 //! benchmarks would.
 //!
 //! Covered whole: `hello.jsonl`, `chat_basic.jsonl`, `errors.jsonl`, `sidebar.jsonl`,
-//! `chat_tools_approval.jsonl`, `composer.jsonl`, `paging.jsonl` and `term_basic.jsonl`.
-//! The jobs and settings fixtures belong to package R2. Proposed fields (protocol section
-//! 16) are not in the fixtures yet and are left out of the comparison: the themes'
-//! `palette`.
+//! `chat_tools_approval.jsonl`, `composer.jsonl`, `paging.jsonl`, `term_basic.jsonl`,
+//! `settings.jsonl` and `jobs_pull.jsonl`.
+//!
+//! Jobs run against a fake Hugging Face and fake providers (`fake_hub`). How many progress
+//! events a download sends depends on timing, so each job's first and last events are
+//! compared, and the ones between must be `running` with `done` never going down; sizes,
+//! speeds, the machine (all but the GPU budget the test fixes) and pids are normalised.
+//! The id config.toml gives a downloaded model is the file's (`granite-4.2-3b-q4_k_m`)
+//! where the fixture has the catalog's (`granite-4.2-3b`): it is mapped like the ids the
+//! host chooses. Proposed fields (protocol section 16) are not in the fixtures yet and are
+//! left out of the comparison: the themes' `palette`.
 //!
 //! `LOW_BLESS=1` writes what the host said, in the fixture's ids, to
 //! `<target>/tmp/golden/<name>.jsonl`, to review or adopt by hand.
 
 mod common;
+mod fake_hub;
 
 use common::{Client, Home};
-use low_bridge::MockScript;
+use fake_hub::FakeHub;
 use low_bridge::mock::{MockModel, MockReading, MockReply, MockServer};
 use low_bridge::wire::PendingView;
+use low_bridge::{BridgeConfig, MockScript};
+use low_core::host::HostConfig;
+use low_core::models::Machine;
+use low_core::secrets::MemoryKeyStore;
+use low_core::setup::Endpoints;
 use serde_json::{Value, json};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 const DEMO: &str = "/Users/demo";
@@ -96,6 +110,13 @@ impl Map {
 
     fn pair(&mut self, fixture: &str, host: &str) {
         self.to_host.insert(fixture.to_string(), host.to_string());
+        self.to_fixture
+            .insert(host.to_string(), fixture.to_string());
+    }
+
+    /// A name the host gives what the fixture calls `fixture`, read one way only: the
+    /// fixture's own name stays what the client sends.
+    fn alias(&mut self, fixture: &str, host: &str) {
         self.to_fixture
             .insert(host.to_string(), fixture.to_string());
     }
@@ -192,12 +213,57 @@ fn without_numbers(s: &str) -> String {
     out
 }
 
-/// What a recording cannot fix: times, the engine's numbers, the machine.
+/// `(2.0 GB)` and `(1 MB)` read the same: the fake files are small.
+fn without_sizes(s: &str) -> String {
+    let size = |t: &str| {
+        t.split_once(' ').is_some_and(|(n, unit)| {
+            !n.is_empty()
+                && n.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+                && matches!(unit, "B" | "KB" | "MB" | "GB")
+        })
+    };
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find('(') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        match after.find(')') {
+            Some(j) if size(&after[..j]) => {
+                out.push_str("(SIZE)");
+                rest = &after[j + 1..];
+            }
+            _ => {
+                out.push('(');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A download's note without its speed (`file.gguf, 18.4 MB/s`).
+fn without_speed(s: &str) -> String {
+    match s.rsplit_once(", ") {
+        Some((note, speed)) if speed.ends_with("B/s") => note.to_string(),
+        _ => s.to_string(),
+    }
+}
+
+/// What a recording cannot fix: times, the engine's numbers, the machine, and the sizes,
+/// speeds and pids of the jobs' fake files and servers.
 fn normalise(v: &mut Value) {
     match v {
         Value::Object(o) => {
             // Proposed, not in the fixtures yet.
             o.remove("palette");
+            let job = ["id", "spec", "title", "state"]
+                .iter()
+                .all(|k| o.contains_key(*k));
+            let sized = (o.get("kind").and_then(Value::as_str) == Some("pull")
+                && o.contains_key("fetched"))
+                || ["model", "path", "fit"].iter().all(|k| o.contains_key(*k));
+            let server = o.contains_key("pid") && o.contains_key("owned");
             for (k, x) in o.iter_mut() {
                 match k.as_str() {
                     "phase_since_ms" | "last_opened" | "updated" | "started" | "elapsed_ms"
@@ -206,11 +272,25 @@ fn normalise(v: &mut Value) {
                     {
                         *x = json!(0)
                     }
+                    "done" | "total" if job && x.is_number() => *x = json!(0),
+                    "bytes" | "fetched" if sized && x.is_number() => *x = json!(0),
+                    "pid" if server && x.is_number() => *x = json!(0),
+                    // The machine is the one the tests run on; the budget is fixed by them.
+                    "machine" => {
+                        if let Value::Object(m) = x {
+                            m.retain(|k, _| k == "budget_mb");
+                        }
+                    }
                     "meter" | "stats" | "last_turn" => *x = json!("(engine)"),
                     "low_memory" => *x = json!(false),
                     "message" => {
                         if let Value::String(s) = x {
-                            *s = without_pids(s);
+                            *s = without_sizes(&without_pids(s));
+                        }
+                    }
+                    "note" if job => {
+                        if let Value::String(s) = x {
+                            *s = without_speed(s);
                         }
                     }
                     _ => normalise(x),
@@ -289,6 +369,9 @@ fn compare(what: &str, fixture: &Value, host: &Value, map: &Map, problems: &mut 
     }
 }
 
+/// A change to the world made before the request with this id is sent.
+type Hook = (u64, Box<dyn FnOnce() + Send>);
+
 /// What to compare of one fixture.
 struct Scope {
     /// Replay the requests up to this id (all when `None`).
@@ -298,6 +381,7 @@ struct Scope {
     /// Compare `session.update`s up to this `seq` (all when `None`).
     updates: Option<u64>,
     events: bool,
+    hooks: Vec<Hook>,
 }
 
 impl Scope {
@@ -307,7 +391,109 @@ impl Scope {
             replies: None,
             updates: None,
             events: true,
+            hooks: Vec::new(),
         }
+    }
+}
+
+/// Of each job the fixture recorded so far: the state of its last event, and whether that
+/// one had bytes (a download under way).
+type JobsSoFar = BTreeMap<u64, (Value, bool)>;
+
+fn has_bytes(job: &Value) -> bool {
+    job["done"].as_u64().is_some_and(|d| d > 0)
+}
+
+/// Wait (a few seconds at most) until every job the fixture recorded so far has reached
+/// the same state on the host, with bytes when the fixture's had them. Job ids are the
+/// host's: both count from 1 in a new home.
+async fn sync_jobs(c: &mut Client, want: &JobsSoFar) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let behind = want.iter().any(|(id, (state, bytes))| {
+            !c.log.iter().any(|g| {
+                let job = &g.msg["params"];
+                g.method() == Some("job.event")
+                    && job["id"] == *id
+                    && job["state"] == *state
+                    && (!bytes || has_bytes(job))
+            })
+        });
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if !behind || left.is_zero() {
+            return;
+        }
+        if let Some(g) = c.next(left).await {
+            c.queue.push_back(g);
+        }
+    }
+}
+
+/// Each job's events: the first and the last compared with the fixture's (how many come
+/// between depends on timing); between them only `running`, and `done` never going down.
+fn compare_jobs(lines: &[Line], c: &Client, map: &Map, problems: &mut Vec<String>) {
+    let by_job = |events: Vec<&Value>| {
+        let mut m: BTreeMap<u64, Vec<Value>> = BTreeMap::new();
+        for e in events {
+            let job = &e["params"];
+            m.entry(job["id"].as_u64().unwrap_or(0))
+                .or_default()
+                .push(json!({"method": "job.event", "params": job}));
+        }
+        m
+    };
+    let want = by_job(
+        lines
+            .iter()
+            .filter(|l| l.dir == "h2c" && l.msg["method"] == "job.event")
+            .map(|l| &l.msg)
+            .collect(),
+    );
+    let got = by_job(
+        c.log
+            .iter()
+            .filter(|g| g.method() == Some("job.event"))
+            .map(|g| &g.msg)
+            .collect(),
+    );
+    for (id, w) in &want {
+        let Some(g) = got.get(id) else {
+            problems.push(format!("job {id}: the host sent no events"));
+            continue;
+        };
+        compare(
+            &format!("job {id}, first event"),
+            &w[0],
+            &g[0],
+            map,
+            problems,
+        );
+        let (w_last, g_last) = (w.last().unwrap(), g.last().unwrap());
+        compare(
+            &format!("job {id}, last event"),
+            w_last,
+            g_last,
+            map,
+            problems,
+        );
+        if w.len() > 1 && g.len() < 2 {
+            problems.push(format!("job {id}: the host sent {} event(s)", g.len()));
+        }
+        for e in g.iter().skip(1).take(g.len().saturating_sub(2)) {
+            if e["params"]["state"] != "running" {
+                problems.push(format!("job {id}: between its first and last: {e}"));
+            }
+        }
+        let dones: Vec<u64> = g
+            .iter()
+            .filter_map(|e| e["params"]["done"].as_u64())
+            .collect();
+        if !dones.windows(2).all(|p| p[0] <= p[1]) {
+            problems.push(format!("job {id}: done went down: {dones:?}"));
+        }
+    }
+    for id in got.keys().filter(|id| !want.contains_key(id)) {
+        problems.push(format!("job {id}: not in the fixture"));
     }
 }
 
@@ -334,16 +520,22 @@ async fn sync(c: &mut Client, want: &HashMap<String, usize>) {
 }
 
 /// Replay `name` against the host and compare; panics with every difference.
-async fn check(name: &str, c: &mut Client, map: &mut Map, scope: Scope) {
+async fn check(name: &str, c: &mut Client, map: &mut Map, mut scope: Scope) {
     let lines = fixture(name);
     let mut problems = Vec::new();
     let mut replies = Vec::new();
     let mut sent = Vec::new();
-    // Notifications the fixture recorded so far, by method.
+    // Notifications the fixture recorded so far, by method; jobs by the state they reached.
     let mut recorded: HashMap<String, usize> = HashMap::new();
+    let mut jobs = JobsSoFar::new();
     for line in &lines {
         let id = line.msg["id"].as_u64();
         match (line.dir.as_str(), id) {
+            ("h2c", None) if line.msg["method"] == "job.event" => {
+                let job = &line.msg["params"];
+                let id = job["id"].as_u64().unwrap();
+                jobs.insert(id, (job["state"].clone(), has_bytes(job)));
+            }
             ("h2c", None) => {
                 let method = line.msg["method"].as_str().unwrap().to_string();
                 let seq = line.msg["params"]["seq"].as_u64();
@@ -361,7 +553,11 @@ async fn check(name: &str, c: &mut Client, map: &mut Map, scope: Scope) {
                 // later: an answer to an approval then reaches the host after its update
                 // interval, so what the answer changes arrives the same way every time.
                 sync(c, &recorded).await;
+                sync_jobs(c, &jobs).await;
                 tokio::time::sleep(THINK).await;
+                while let Some(i) = scope.hooks.iter().position(|(at, _)| *at == id) {
+                    (scope.hooks.remove(i).1)();
+                }
                 let method = line.msg["method"].as_str().unwrap();
                 let params = map.host(&line.msg["params"]);
                 sent.push(json!({"id": id, "method": method, "params": params}));
@@ -437,6 +633,7 @@ async fn check(name: &str, c: &mut Client, map: &mut Map, scope: Scope) {
             got.len()
         ));
     }
+    compare_jobs(&lines, c, map, &mut problems);
     if scope.events {
         let want = notes("app.event");
         let got = host_notes("app.event");
@@ -1191,4 +1388,176 @@ async fn term_basic() {
     c.log.clear();
     c.queue.clear();
     check("term_basic", &mut c, &mut map, Scope::all()).await;
+}
+
+// ---------------------------------------------------------------------------------------
+// Settings and jobs: a host without a mock model, its keychain in memory
+// ---------------------------------------------------------------------------------------
+
+/// The keys in the environment that `settings.jsonl` shows: an OpenAI key there, and no
+/// Anthropic or OpenRouter key, whatever the machine running the tests has.
+fn key_env() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    // SAFETY: done once, before the host that reads them starts; no other test here reads
+    // these variables (the other hosts' models are scripted).
+    ONCE.call_once(|| unsafe {
+        std::env::set_var("OPENAI_API_KEY", "test-env-key-not-real");
+        std::env::remove_var("ANTHROPIC_API_KEY");
+        std::env::remove_var("OPENROUTER_API_KEY");
+    });
+}
+
+/// A host whose jobs reach only `hub`, on the fixtures' 8 GB Mac (5461 MiB for the GPU).
+fn bridge(home: &Home, store: Arc<MemoryKeyStore>, hub: Option<&FakeHub>) -> Client {
+    let mut cfg = HostConfig::new(home.paths.clone());
+    cfg.key_store = Some(store);
+    cfg.machine = Some(Machine {
+        free_mib: 5461,
+        about: "an 8 GB Mac".into(),
+    });
+    if let Some(hub) = hub {
+        cfg.hub = Some(low_local::hf::Hub::new(&hub.url, None));
+        cfg.endpoints = Endpoints::all_at(&hub.url);
+    }
+    Client::start_cfg(
+        BridgeConfig {
+            host: cfg,
+            mock: None,
+        },
+        1 << 20,
+    )
+}
+
+/// config.toml as `settings.jsonl` reads it, with comments the edits must keep.
+const SETTINGS: &str = r#"# LOW configuration.
+default_model = "local/granite-4.2-3b"
+
+[providers.openrouter]
+type = "openrouter"
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+
+[[local.models]]
+id = "granite-4.2-3b"
+path = "MODELS/granite-4.2-3b-Q4_K_M.gguf"
+source = "https://huggingface.co/ibm-granite/granite-4.2-3b-GGUF/blob/5f0e2d1/granite-4.2-3b-Q4_K_M.gguf"
+read_tps = 412.5
+gen_tps = 46.7
+
+[permissions]
+# What runs without asking.
+allow = ["read", "bash(cargo test*)"]
+deny = ["bash(rm -rf*)"]
+"#;
+
+#[tokio::test]
+async fn settings() {
+    use low_core::secrets::KeyStore;
+    key_env();
+    let home = Home::like_a_mac("golden-settings");
+    let mut map = Map::new(&home.root);
+    let models = home.paths.models_dir().display().to_string();
+    home.write(
+        ".config/low/config.toml",
+        &SETTINGS.replace("MODELS", &models),
+    );
+    home.write(
+        ".config/low/themes/sunset.toml",
+        "base = \"low-light\"\n[colors]\naccent = \"#ff6600\"\n",
+    );
+    // Saved before there was a keychain, for a provider no longer configured.
+    home.write(
+        ".config/low/credentials.toml",
+        "[work-proxy]\napi_key = \"test-file-key-not-real\"\n",
+    );
+    let store = Arc::new(MemoryKeyStore::new());
+    store.set("anthropic", "test-chain-key-not-real").unwrap();
+    let mut c = bridge(&home, store.clone(), None);
+    check("settings", &mut c, &mut map, Scope::all()).await;
+
+    // The edits kept the file's comments, and each key went where it belongs.
+    let text = std::fs::read_to_string(home.paths.config_file()).unwrap();
+    assert!(text.starts_with("# LOW configuration.\n"), "{text}");
+    assert!(text.contains("# What runs without asking.\n"), "{text}");
+    assert_eq!(
+        store.saved("openrouter").as_deref(),
+        Some("test-key-not-real")
+    );
+    let creds = std::fs::read_to_string(home.paths.config.join("credentials.toml")).unwrap();
+    assert!(!creds.contains("work-proxy"), "{creds}");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn jobs_pull() {
+    let home = Home::like_a_mac("golden-jobs");
+    let mut map = Map::new(&home.root);
+    let hub = Arc::new(FakeHub::start());
+    let scratch = home.root.join("hub");
+    let model = |name: &str, size| fake_hub::model(name, 32768, size);
+    hub.repo(
+        "ibm-granite/granite-4.2-3b-GGUF",
+        "5f0e2d1",
+        &[(
+            "granite-4.2-3b-Q4_K_M.gguf",
+            model("IBM Granite 4.2 3B", 1_000_000),
+        )],
+        &scratch,
+    );
+    hub.repo(
+        "ibm-granite/granite-4.2-8b-GGUF",
+        "9c4e1aa",
+        &[
+            (
+                "granite-4.2-8b-Q4_K_M.gguf",
+                model("IBM Granite 4.2 8B", 2_000_000),
+            ),
+            (
+                "granite-4.2-8b-Q8_0.gguf",
+                model("IBM Granite 4.2 8B", 3_000_000),
+            ),
+        ],
+        &scratch,
+    );
+    // 32 KB every 40 ms: slow enough for progress to show.
+    hub.pace(32 * 1024, Duration::from_millis(40));
+    hub.claude_models(&["claude-opus-5-5", "claude-sonnet-5"]);
+    hub.ollama_models(&["qwen3.5:4b", "granite4.2:3b"]);
+    map.pair("https://huggingface.co", &hub.url);
+    map.alias("local/granite-4.2-3b", "local/granite-4.2-3b-q4_k_m");
+    map.alias("granite-4.2-3b", "granite-4.2-3b-q4_k_m");
+
+    // The second download stops part of the way and stays open, so it is cancelled while
+    // it runs. Before the last overview the downloaded model's server runs, started by
+    // this host (a child of this process stands in for it).
+    let mut server = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
+    let record = json!({
+        "model_id": "granite-4.2-3b-q4_k_m", "pid": server.id(), "port": 41231,
+        "api_key": "not-a-key", "base_url": "http://127.0.0.1:41231",
+        "model_path": "/models/granite-4.2-3b-Q4_K_M.gguf", "spec_hash": "0123456789abcdef",
+        "log": "/logs/granite.log", "started_unix": 1795773240u64, "n_ctx": 32768
+    });
+    let servers = home.paths.servers_dir();
+    let h = hub.clone();
+    let scope = Scope {
+        hooks: vec![
+            (5, Box::new(move || h.stall_after(Some(768 * 1024)))),
+            (
+                11,
+                Box::new(move || {
+                    std::fs::create_dir_all(&servers).unwrap();
+                    let file = servers.join("granite-4.2-3b-q4_k_m.json");
+                    std::fs::write(file, record.to_string()).unwrap();
+                }),
+            ),
+        ],
+        ..Scope::all()
+    };
+    let mut c = bridge(&home, Arc::new(MemoryKeyStore::new()), Some(&hub));
+    check("jobs_pull", &mut c, &mut map, scope).await;
+    let _ = server.kill();
+    let _ = server.wait();
 }
