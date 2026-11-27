@@ -428,6 +428,11 @@ impl AppState {
                 self.pending.push_back(Pending::Ask(r.clone()));
                 self.set_phase(Phase::Waiting);
             }
+            Event::ApprovalDecided {
+                request,
+                call,
+                allowed,
+            } => self.decided(*request, call, *allowed),
             Event::ToolStarted { call, title, .. } => {
                 if !self.busy {
                     // Outside a turn: the user's own `!` command.
@@ -585,6 +590,22 @@ impl AppState {
                 self.last_turn = Some(stats.clone());
                 self.set_phase(Phase::Idle);
             }
+        }
+    }
+
+    /// An approval was answered: it leaves `pending`, and an allowed call shows as running
+    /// from now on (a denied one finishes next).
+    pub fn decided(&mut self, request: low_types::RequestId, call: &str, allowed: bool) {
+        self.pending
+            .retain(|p| !matches!(p, Pending::Approval(a) if a.id == request));
+        if allowed
+            && let Some(i) = self
+                .cells
+                .iter()
+                .rposition(|c| c.call.as_deref() == Some(call))
+        {
+            let title = self.cells[i].title.clone();
+            self.set_phase(Phase::Tool(title));
         }
     }
 
@@ -922,6 +943,63 @@ mod tests {
         let control = ReasoningControl::levels([ReasoningLevel::Off, ReasoningLevel::Medium]);
         sn.reasoning_control = Some(control.clone());
         assert_eq!(AppState::new(&sn, false).reasoning_control, Some(control));
+    }
+
+    #[test]
+    fn an_allowed_call_shows_as_running_at_once_and_its_approval_leaves_pending() {
+        let started = |call: &str, title: &str| Event::ToolStarted {
+            call: call.into(),
+            name: "bash".into(),
+            title: title.into(),
+        };
+        let approval = |id, call: &str| {
+            Event::ApprovalRequested(low_types::ApprovalRequest {
+                id: low_types::RequestId(id),
+                call: low_types::ToolCall {
+                    id: call.into(),
+                    name: "bash".into(),
+                    input: serde_json::json!({}),
+                },
+                kind: low_types::ToolKind::Execute,
+                title: format!("bash {call}"),
+                preview: None,
+                preview_kind: low_types::PreviewKind::Command,
+                risk: Vec::new(),
+                suggested_rule: None,
+            })
+        };
+        let decided = |id, call: &str, allowed| Event::ApprovalDecided {
+            request: low_types::RequestId(id),
+            call: call.into(),
+            allowed,
+        };
+        let mut s = AppState::new(&snap(), false);
+        s.apply(&Event::TurnStarted { turn: 1 });
+        s.apply(&started("c1", "bash cargo test"));
+        s.apply(&approval(1, "c1"));
+        assert_eq!(s.phase, Phase::Waiting);
+        assert_eq!(s.pending.len(), 1);
+        s.apply(&decided(1, "c1", true));
+        assert_eq!(s.phase, Phase::Tool("bash cargo test".into()));
+        assert!(s.pending.is_empty());
+        assert!(s.cells.last().unwrap().streaming, "it runs");
+
+        // Denied: it is not shown running; it finishes next.
+        s.apply(&started("c2", "bash git push --force"));
+        s.apply(&approval(2, "c2"));
+        s.apply(&decided(2, "c2", false));
+        assert!(s.pending.is_empty());
+        assert_eq!(s.phase, Phase::Waiting);
+        s.apply(&Event::ToolFinished {
+            call: "c2".into(),
+            summary: ToolSummary {
+                ok: false,
+                title: "bash git push --force".into(),
+                detail: Some("denied".into()),
+                ..Default::default()
+            },
+        });
+        assert_eq!(s.phase, Phase::Reading);
     }
 
     fn compaction(in_turn: bool) -> Event {

@@ -667,6 +667,11 @@ The answers, as `session.op`:
 | Stop | `{"type":"interrupt"}` |
 | Answer | `{"type":"ask_answer","data":{"request":2,"answer":"All tests"}}` |
 
+The answer leaves `pending` in the next update. An allowed call runs from then on: the same
+update has the phase `tool`, with the call's title as `phase_label`, and the session's
+`status` event goes back to `running` with the call's words (`Running cargo test`), before
+the call prints anything. A denied call finishes next, its summary saying `denied`.
+
 ### 9.7 Changes and diffs
 
 `changes` lists the files the session changed and has not reverted, in the order it first
@@ -966,7 +971,7 @@ may come out of order (`errors.jsonl` shows it).
 | `hello.jsonl` | `hello`, `ui.visible`, `shutdown` |
 | `sidebar.jsonl` | Projects and saved sessions (list, add, update, remove, rename, archive); a session running in the background (its row's `detail`, its turn failing, the re-list); open and close; the `notice` of a config.toml that does not parse; every `app.event` but `open_failed` |
 | `chat_basic.jsonl` | The demo: hello, the sidebar, resume and attach, a streamed answer (reading progress, reasoning with `append` and `elapsed_ms`, markdown `blocks` from a tail), status events, `seen`, `detach` |
-| `chat_tools_approval.jsonl` | A new session, `@` completion and a mention, tool cells with their approvals, a plan (`todo`), an edit approval with a diff, a question (`ask`), an "always" approval and a command's streamed output, a risky command denied with feedback, changes, highlighted code, links, `cell_text`, `diff` |
+| `chat_tools_approval.jsonl` | A new session, `@` completion and a mention, tool cells with their approvals (an allowed call runs at once, as phase `tool`), a plan (`todo`), an edit approval with a diff, a question (`ask`), an "always" approval and a command's streamed output, a risky command denied with feedback, changes, highlighted code, links, `cell_text`, `diff` |
 | `composer.jsonl` | Every `session.send` action and every `Op` and `Command`, with the cells and status they cause: dividers, reports, notices (`set_model` gets a warning), a compaction (busy while it runs, then a divider and a notice), interrupt, rewind |
 | `paging.jsonl` | A 3-cell window of 10, three pages of older cells (the last one short), a cut tool output, tool cells replayed from the log, a table, `/rewind` and a rewind that truncates and restores files |
 | `jobs_pull.jsonl` | Onboarding on an 8 GB machine: `models.overview`, a download with progress, a cancelled and a failed download, a key check, a model list, `jobs.list` |

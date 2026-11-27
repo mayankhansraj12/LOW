@@ -50,7 +50,9 @@ use crate::{BridgeConfig, changes, jobs, settings, term};
 use low_core::host::{Host, HostError};
 use low_core::models::Machine;
 use low_core::secrets::{self, Keys};
-use low_types::{AppEvent, Op, OpenSession, Project, ProjectId, SessionId, SessionStatus};
+use low_types::{
+    AppEvent, Decision, Op, OpenSession, Project, ProjectId, SessionId, SessionStatus,
+};
 use low_view::slash::{self, UiCommand};
 use serde::Serialize;
 use std::any::{Any, TypeId};
@@ -688,9 +690,11 @@ impl Ctx {
                     "session.op: use session.close to stop a session",
                 ));
             }
-            Op::Approval { request, .. } | Op::AskAnswer { request, .. } => {
-                self.views.answered(&p.id, *request);
+            Op::Approval { request, decision } => {
+                let allowed = !matches!(decision, Decision::Deny { .. });
+                self.views.decided(&p.id, *request, allowed);
             }
+            Op::AskAnswer { request, .. } => self.views.answered(&p.id, *request),
             _ => {}
         }
         engine.send(p.op.clone());

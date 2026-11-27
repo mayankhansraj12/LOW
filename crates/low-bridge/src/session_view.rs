@@ -12,8 +12,8 @@
 //!   streamed (`elapsed_ms`), known only for cells that streamed while attached;
 //! - user cells replayed from a session log get their transcript item back, so the app
 //!   can rewind to them;
-//! - an answered approval or question leaves `pending` at once, and so does a question
-//!   whose tool call ended;
+//! - an answered approval or question leaves `pending` at once (and an allowed call shows
+//!   as running), and so does a question whose tool call ended;
 //! - the local server's status, which `AppState` does not keep;
 //! - each answer to `Op::RewindPreview`, sent once in the next update (`rewind_preview`).
 
@@ -432,7 +432,7 @@ impl SessionView {
             Event::ToolFinished { call, .. } => {
                 if let Some(i) = self.asks.iter().position(|(c, _)| c == call) {
                     let (_, id) = self.asks.remove(i);
-                    self.answered(id);
+                    self.answered(id, None);
                 }
             }
             Event::Server(e) => self.server_event(e),
@@ -464,15 +464,24 @@ impl SessionView {
         }
     }
 
-    /// The user answered an approval or a question: it leaves `pending`.
-    pub fn answered(&mut self, request: RequestId) -> bool {
+    /// The user answered an approval (`allowed` says how) or a question: it leaves
+    /// `pending`, and an allowed call shows as running, as the engine's
+    /// `Event::ApprovalDecided` will say a moment later.
+    pub fn answered(&mut self, request: RequestId, allowed: Option<bool>) -> bool {
         self.flush();
-        let before = self.state.pending.len();
-        self.state.pending.retain(|p| match p {
-            Pending::Approval(a) => a.id != request,
-            Pending::Ask(a) => a.id != request,
+        let before = (self.state.pending.len(), self.state.phase.clone());
+        let call = self.state.pending.iter().find_map(|p| match p {
+            Pending::Approval(a) if a.id == request => Some(a.call.id.clone()),
+            _ => None,
         });
-        before != self.state.pending.len()
+        match (call, allowed) {
+            (Some(call), Some(allowed)) => self.state.decided(request, &call, allowed),
+            _ => self.state.pending.retain(|p| match p {
+                Pending::Approval(a) => a.id != request,
+                Pending::Ask(a) => a.id != request,
+            }),
+        }
+        before != (self.state.pending.len(), self.state.phase.clone())
     }
 
     fn server_event(&mut self, e: &ServerEvent) {
@@ -768,7 +777,8 @@ enum Cmd {
         index: u32,
         reply: oneshot::Sender<Option<String>>,
     },
-    Answered(RequestId),
+    /// An approval (with whether it was allowed) or a question was answered.
+    Answered(RequestId, Option<bool>),
     Pause(bool),
     Stop,
 }
@@ -889,7 +899,15 @@ impl Views {
     /// moves on.
     pub fn answered(&self, id: &SessionId, request: RequestId) {
         if let Some(tx) = self.sender(id) {
-            let _ = tx.send(Cmd::Answered(request));
+            let _ = tx.send(Cmd::Answered(request, None));
+        }
+    }
+
+    /// The user answered the approval `request`: [`Self::answered`], and when `allowed` the
+    /// call shows as running at once, in the same update.
+    pub fn decided(&self, id: &SessionId, request: RequestId, allowed: bool) {
+        if let Some(tx) = self.sender(id) {
+            let _ = tx.send(Cmd::Answered(request, Some(allowed)));
         }
     }
 
@@ -972,8 +990,8 @@ impl ViewTask {
                     Some(Cmd::CellText { index, reply }) => {
                         let _ = reply.send(self.view.cell_text(index));
                     }
-                    Some(Cmd::Answered(r)) => {
-                        if self.view.answered(r) {
+                    Some(Cmd::Answered(r, allowed)) => {
+                        if self.view.answered(r, allowed) {
                             mark(&mut dirty, Some(Urgency::Major));
                         }
                     }

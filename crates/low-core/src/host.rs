@@ -164,6 +164,7 @@ pub fn next_status(event: &Event, current: SessionStatus) -> Option<SessionStatu
         Event::ApprovalRequested(_) => Some(NeedsApproval),
         Event::AskRequested(_) => Some(Asked),
         Event::ToolStarted { .. }
+        | Event::ApprovalDecided { .. }
         | Event::TextDelta { .. }
         | Event::ThinkingDelta { .. }
         | Event::ReadProgress(_)
@@ -296,7 +297,9 @@ impl Row {
                 self.tool = Some(title.clone());
                 tool_words(title)
             }
-            Event::ToolOutput { .. } => self.tool.as_deref().and_then(tool_words),
+            Event::ToolOutput { .. } | Event::ApprovalDecided { allowed: true, .. } => {
+                self.tool.as_deref().and_then(tool_words)
+            }
             Event::ToolFinished { .. } => {
                 self.tool = None;
                 self.waiting()
@@ -1240,6 +1243,76 @@ mod tests {
     }
 
     #[test]
+    fn an_allowed_call_runs_again_at_once_and_a_denied_one_waits_for_the_model() {
+        use SessionStatus::*;
+        let started = |call: &str, title: &str| Event::ToolStarted {
+            call: call.into(),
+            name: "bash".into(),
+            title: title.into(),
+        };
+        let approval = |id, call: &str, title: &str| {
+            Event::ApprovalRequested(low_types::ApprovalRequest {
+                id: low_types::RequestId(id),
+                call: low_types::ToolCall {
+                    id: call.into(),
+                    name: "bash".into(),
+                    input: serde_json::json!({}),
+                },
+                kind: low_types::ToolKind::Execute,
+                title: title.into(),
+                preview: None,
+                preview_kind: low_types::PreviewKind::Command,
+                risk: Vec::new(),
+                suggested_rule: None,
+            })
+        };
+        let decided = |id, call: &str, allowed| Event::ApprovalDecided {
+            request: low_types::RequestId(id),
+            call: call.into(),
+            allowed,
+        };
+        let done = |call: &str| Event::ToolFinished {
+            call: call.into(),
+            summary: Default::default(),
+        };
+        let mut row = Row::default();
+        let mut now = (Idle, None);
+        let got = changes(
+            &mut row,
+            &mut now,
+            [
+                Event::TurnStarted { turn: 1 },
+                started("c1", "bash cargo test"),
+                approval(1, "c1", "bash cargo test"),
+                decided(1, "c1", true),
+                Event::ToolOutput {
+                    call: "c1".into(),
+                    chunk: "ok\n".into(),
+                },
+                done("c1"),
+                started("c2", "bash git push --force"),
+                approval(2, "c2", "bash git push --force"),
+                decided(2, "c2", false),
+                done("c2"),
+            ],
+        );
+        assert_eq!(
+            got,
+            [
+                said(Running, "Waiting for the model"),
+                said(Running, "Running cargo test"),
+                said(NeedsApproval, "bash cargo test"),
+                // Before its first output.
+                said(Running, "Running cargo test"),
+                said(Running, "Waiting for the model"),
+                said(Running, "Running git push --force"),
+                said(NeedsApproval, "bash git push --force"),
+                said(Running, "Waiting for the model"),
+            ]
+        );
+    }
+
+    #[test]
     fn a_compaction_runs_like_a_turn_and_ends_idle_unless_a_turn_goes_on() {
         use SessionStatus::*;
         let compaction = |in_turn| {
@@ -1333,6 +1406,8 @@ mod tests {
                 said(Running, "Writing"),
                 said(Running, "Running edit a.txt"),
                 said(NeedsApproval, "edit a.txt"),
+                // Allowed: it runs again at once, before it ends.
+                said(Running, "Running edit a.txt"),
                 said(Running, "Waiting for the model"),
                 said(Running, "Writing"),
                 said(

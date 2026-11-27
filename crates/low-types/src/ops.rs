@@ -508,6 +508,14 @@ pub enum Event {
     ItemCommitted(TranscriptItem),
     ApprovalRequested(ApprovalRequest),
     AskRequested(AskRequest),
+    /// The user answered an approval ([`Op::Approval`]), which no longer waits. When
+    /// `allowed`, the call runs from now on: frontends show it running at once, not at its
+    /// first output. A call denied finishes next.
+    ApprovalDecided {
+        request: RequestId,
+        call: ToolCallId,
+        allowed: bool,
+    },
     ToolStarted {
         call: ToolCallId,
         name: String,

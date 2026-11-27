@@ -906,7 +906,7 @@ mod property {
             view.apply(&e);
             if g.rng.u8(..12) == 0 && !g.requests.is_empty() {
                 let r = g.requests.swap_remove(g.rng.usize(..g.requests.len()));
-                view.answered(r);
+                view.answered(r, g.rng.bool().then(|| g.rng.bool()));
             }
             if g.rng.u8(..3) == 0 {
                 if let Some(u) = view.update() {

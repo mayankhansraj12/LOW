@@ -1702,6 +1702,17 @@ impl Engine {
         }
     }
 
+    /// Tell frontends an approval was answered (not when the turn was stopped instead).
+    fn decided(&mut self, request: RequestId, call: &str, decision: Option<&Decision>) {
+        if let Some(d) = decision {
+            self.emit(Event::ApprovalDecided {
+                request,
+                call: call.to_string(),
+                allowed: !matches!(d, Decision::Deny { .. }),
+            });
+        }
+    }
+
     async fn wait_answer(&mut self, id: RequestId, cancel: &CancellationToken) -> Option<String> {
         loop {
             tokio::select! {
@@ -1858,6 +1869,7 @@ impl Engine {
                 let d = self.wait_decision(id, cancel).await;
                 self.pending
                     .retain(|p| !matches!(p, Pending::Approval(a) if a.id == id));
+                self.decided(id, &call.id, d.as_ref());
                 return match d {
                     Some(Decision::AllowSession) | Some(Decision::AllowProject) => {
                         self.apply_mode(PermissionMode::AcceptEdits);
@@ -2049,6 +2061,7 @@ impl Engine {
         let decision = self.wait_decision(id, cancel).await;
         self.pending
             .retain(|p| !matches!(p, Pending::Approval(a) if a.id == id));
+        self.decided(id, &call.id, decision.as_ref());
         match decision {
             Some(Decision::AllowOnce) => Permit::Allow,
             Some(d @ (Decision::AllowSession | Decision::AllowProject)) => {
@@ -2607,6 +2620,83 @@ mod tests {
         assert!(!view.busy && view.phase == Phase::Idle);
         assert!(view.cells.iter().all(|c| !c.streaming));
         assert!(!handle.attach().await.unwrap().0.busy);
+    }
+
+    #[tokio::test]
+    async fn an_approved_call_shows_as_running_as_soon_as_it_is_allowed() {
+        use low_view::state::Phase;
+        let dir = tmp("approved");
+        let mock = Arc::new(MockProvider::new([
+            MockReply::tool(
+                "b1",
+                "bash",
+                json!({"command": "touch made.txt && sleep 0.2"}),
+            ),
+            MockReply::tool("b2", "bash", json!({"command": "touch other.txt"})),
+            MockReply::text("done"),
+        ]));
+        let handle = spawn(config(mock, dir.clone(), false, PermissionMode::Ask));
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage {
+            text: "make two files".into(),
+        });
+        let mut events = until(&mut rx, |e| matches!(e, Event::ApprovalRequested(_))).await;
+        let Some(Event::ApprovalRequested(first)) = events.last().cloned() else {
+            unreachable!()
+        };
+        assert_eq!(
+            view_of(&snap, &events).phase,
+            Phase::Waiting,
+            "waiting for the user"
+        );
+        handle.send(Op::Approval {
+            request: first.id,
+            decision: Decision::AllowOnce,
+        });
+        let decided = until(&mut rx, |e| matches!(e, Event::ApprovalDecided { .. })).await;
+        assert_eq!(
+            decided.last(),
+            Some(&Event::ApprovalDecided {
+                request: first.id,
+                call: "b1".into(),
+                allowed: true,
+            })
+        );
+        events.extend(decided);
+        // The command runs from here on, before it prints anything or ends.
+        let view = view_of(&snap, &events);
+        assert_eq!(
+            view.phase,
+            Phase::Tool("bash touch made.txt && sleep 0.2".into())
+        );
+        assert!(view.pending.is_empty());
+        let rest = until(&mut rx, |e| matches!(e, Event::ApprovalRequested(_))).await;
+        assert!(rest.iter().any(
+            |e| matches!(e, Event::ToolFinished { call, summary } if call == "b1" && summary.ok)
+        ));
+        assert!(dir.join("made.txt").exists());
+        events.extend(rest);
+
+        // A denied call never shows as running: it finishes at once.
+        let Some(Event::ApprovalRequested(second)) = events.last().cloned() else {
+            unreachable!()
+        };
+        handle.send(Op::Approval {
+            request: second.id,
+            decision: Decision::Deny { feedback: None },
+        });
+        let denied = until(&mut rx, |e| matches!(e, Event::ToolFinished { .. })).await;
+        assert!(denied.contains(&Event::ApprovalDecided {
+            request: second.id,
+            call: "b2".into(),
+            allowed: false,
+        }));
+        events.extend(denied);
+        let view = view_of(&snap, &events);
+        assert_eq!(view.phase, Phase::Reading);
+        assert!(view.pending.is_empty());
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        assert!(!dir.join("other.txt").exists());
     }
 
     #[tokio::test]
