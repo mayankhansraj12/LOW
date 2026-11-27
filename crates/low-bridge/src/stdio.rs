@@ -263,7 +263,7 @@ struct Forwarder {
     /// Ready to send, in order.
     queue: VecDeque<AppEvent>,
     /// Background statuses waiting for their slot: the status and when it may go.
-    held: HashMap<SessionId, (SessionStatus, Instant)>,
+    held: HashMap<SessionId, ((SessionStatus, Option<String>), Instant)>,
     /// When each session's status was last sent.
     last: HashMap<SessionId, Instant>,
     barriers: Vec<oneshot::Sender<()>>,
@@ -321,7 +321,7 @@ impl Forwarder {
         match &e {
             // Jobs report as `job.event` (package R2), never as `app.event`.
             AppEvent::Job { .. } => {}
-            AppEvent::Status { id, status } => {
+            AppEvent::Status { id, status, detail } => {
                 let now = Instant::now();
                 let free = self
                     .last
@@ -336,7 +336,8 @@ impl Forwarder {
                         .last
                         .get(id)
                         .map_or(now, |t| *t + BACKGROUND_STATUS_INTERVAL);
-                    self.held.insert(id.clone(), (*status, at));
+                    self.held
+                        .insert(id.clone(), ((*status, detail.clone()), at));
                 }
             }
             AppEvent::SessionClosed { id } => {
@@ -356,9 +357,10 @@ impl Forwarder {
             .map(|(id, _)| id.clone())
             .collect();
         for id in due {
-            if let Some((status, _)) = self.held.remove(&id) {
+            if let Some(((status, detail), _)) = self.held.remove(&id) {
                 self.last.insert(id.clone(), now);
-                self.queue.push_back(AppEvent::Status { id, status });
+                self.queue
+                    .push_back(AppEvent::Status { id, status, detail });
             }
         }
     }

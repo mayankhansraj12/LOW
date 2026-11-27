@@ -513,6 +513,7 @@ impl Ctx {
                     self.events.raise(AppEvent::Status {
                         id: id.clone(),
                         status: SessionStatus::Starting,
+                        detail: Some("Opening".into()),
                     });
                     starting = Some(id);
                     opening.await
@@ -523,13 +524,14 @@ impl Ctx {
         if let Some(id) = starting {
             // After the host's own events (`session_opened`).
             self.events.barrier().await;
-            let status = match &opened {
-                Ok(h) => self.host.status(&h.id),
-                Err(_) => SessionStatus::Idle,
+            let (status, detail) = match &opened {
+                Ok(h) => (self.host.status(&h.id), self.host.detail(&h.id)),
+                Err(_) => (SessionStatus::Idle, None),
             };
             self.events.raise(AppEvent::Status {
                 id: id.clone(),
                 status,
+                detail,
             });
         }
         match opened {
