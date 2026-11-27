@@ -1,0 +1,12 @@
+[package]
+name = "low-types"
+description = "Shared data types for the LOW AI harness (no IO)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

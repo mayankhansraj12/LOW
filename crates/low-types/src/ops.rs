@@ -1,0 +1,445 @@
+//! The engine <-> frontend contract.
+//!
+//! Frontends send [`Op`]s and receive [`Event`]s. On attach they get a [`Snapshot`].
+//! Everything here is serialisable so the same types serve JSONL sessions,
+//! `--output-format stream-json` and (later) a socket protocol.
+
+use crate::{
+    BlockKind, CheckpointId, ItemId, Message, ModelRef, ReasoningLevel, RequestId, SessionId,
+    SessionStats, StopReason, Timings, ToolCall, ToolCallId, ToolKind, ToolSummary, TurnStats,
+    Usage,
+};
+use serde::{Deserialize, Serialize};
+use std::fmt;
+use std::str::FromStr;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PermissionMode {
+    /// Read-only exploration; edits and commands are denied with an explanation.
+    Plan,
+    /// Edits and commands ask first (default).
+    #[default]
+    Ask,
+    /// Edits inside the workspace are allowed; commands still ask.
+    AcceptEdits,
+    /// Everything allowed except high-risk actions. Requires an explicit opt-in.
+    Auto,
+}
+
+impl PermissionMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PermissionMode::Plan => "plan",
+            PermissionMode::Ask => "ask",
+            PermissionMode::AcceptEdits => "accept-edits",
+            PermissionMode::Auto => "auto",
+        }
+    }
+
+    /// Shift+Tab cycling order. `auto` is only reachable when it was enabled at startup.
+    pub fn next(self, auto_allowed: bool) -> Self {
+        match self {
+            PermissionMode::Ask => PermissionMode::AcceptEdits,
+            PermissionMode::AcceptEdits => PermissionMode::Plan,
+            PermissionMode::Plan if auto_allowed => PermissionMode::Auto,
+            PermissionMode::Plan | PermissionMode::Auto => PermissionMode::Ask,
+        }
+    }
+}
+
+impl fmt::Display for PermissionMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for PermissionMode {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.to_ascii_lowercase().replace('_', "-").as_str() {
+            "plan" => Ok(PermissionMode::Plan),
+            "ask" | "default" => Ok(PermissionMode::Ask),
+            "accept-edits" | "acceptedits" | "edits" => Ok(PermissionMode::AcceptEdits),
+            "auto" => Ok(PermissionMode::Auto),
+            other => Err(format!("unknown mode `{other}` (use plan, ask, accept-edits or auto)")),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+pub enum Decision {
+    AllowOnce,
+    /// Allow matching calls for the rest of the session.
+    AllowSession,
+    /// Persist an allow rule in the project settings.
+    AllowProject,
+    Deny {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        feedback: Option<String>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewKind {
+    Diff,
+    Command,
+    Text,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ApprovalRequest {
+    pub id: RequestId,
+    pub call: ToolCall,
+    pub kind: ToolKind,
+    /// e.g. `edit src/lib.rs` or `bash cargo test`
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
+    pub preview_kind: PreviewKind,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub risk: Vec<String>,
+    /// Rule that "allow for session/project" would add, e.g. `bash(cargo test*)`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_rule: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AskRequest {
+    pub id: RequestId,
+    pub question: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+pub enum Command {
+    Compact,
+    Clear,
+    Pin { text: String },
+    Unpin { id: u32 },
+    MemoryReload,
+    ContextReport,
+    Stats,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+pub enum Op {
+    UserMessage { text: String },
+    Interrupt,
+    Approval { request: RequestId, decision: Decision },
+    AskAnswer { request: RequestId, answer: String },
+    SetMode { mode: PermissionMode },
+    SetModel { model: ModelRef },
+    SetReasoning { level: Option<ReasoningLevel> },
+    Command { command: Command },
+    Rewind { to: ItemId, conversation: bool, files: bool },
+    /// Flush and stop at the next safe point (used for the TUI <-> GUI handover).
+    Suspend,
+    Shutdown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin {
+    User,
+    Assistant,
+    ToolResults,
+    Reminder,
+    Summary,
+    Pin,
+    Mention,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenCount {
+    pub n: u32,
+    /// True once reconciled against provider-reported usage.
+    pub exact: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TranscriptItem {
+    pub id: ItemId,
+    pub epoch: u32,
+    pub turn: u32,
+    pub origin: Origin,
+    pub message: Message,
+    pub tokens: TokenCount,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Categories {
+    pub system: u32,
+    pub tools: u32,
+    pub memory: u32,
+    pub pins: u32,
+    pub user: u32,
+    pub assistant: u32,
+    pub thinking: u32,
+    pub tool_results: u32,
+    pub images: u32,
+}
+
+impl Categories {
+    pub fn total(&self) -> u32 {
+        self.system
+            + self.tools
+            + self.memory
+            + self.pins
+            + self.user
+            + self.assistant
+            + self.thinking
+            + self.tool_results
+            + self.images
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ContextMeter {
+    /// Effective window (server n_ctx locally, capped model window in the cloud).
+    pub window: u32,
+    pub used: u32,
+    pub reserved_output: u32,
+    pub free: u32,
+    pub by: Categories,
+    /// Tokens known to be served from cache on the next request.
+    pub cached_prefix: u32,
+    /// Measured or assumed prompt-reading speed.
+    pub read_tps: f32,
+    /// Seconds to re-read the whole context from scratch (what a compaction costs locally).
+    pub full_reread_secs: f32,
+    pub warn_at: u32,
+    pub compact_at: u32,
+    pub epoch: u32,
+}
+
+impl ContextMeter {
+    pub fn percent(&self) -> f32 {
+        if self.window == 0 { 0.0 } else { self.used as f32 * 100.0 / self.window as f32 }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TodoStatus {
+    Pending,
+    InProgress,
+    Done,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Todo {
+    pub text: String,
+    pub status: TodoStatus,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Level {
+    Info,
+    Warn,
+    Error,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+pub enum ServerEvent {
+    Loading { model: String },
+    /// The server's own memory projection, read from its log before weights load.
+    Projection { needed_mib: u64, free_mib: u64 },
+    Ready { ctx: u32, port: u16 },
+    Log { line: String },
+    Exited { code: Option<i32> },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServerStatus {
+    pub model: String,
+    pub port: u16,
+    pub ctx: u32,
+    pub ready: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EpochReason {
+    Start,
+    Compaction,
+    MemoryReload,
+    ModelChange,
+    ReasoningChange,
+    Clear,
+    Resume,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionInfo {
+    pub id: SessionId,
+    pub cwd: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub created: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ReadProgressInfo {
+    pub processed: u32,
+    pub total: u32,
+    pub cached: u32,
+    pub tok_per_s: f32,
+}
+
+/// The in-flight part of a turn (what is streaming right now).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LiveTurn {
+    pub turn: u32,
+    pub text: String,
+    pub thinking: String,
+    pub tool_input: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reading: Option<ReadProgressInfo>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+pub enum Pending {
+    Approval(ApprovalRequest),
+    Ask(AskRequest),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub session: SessionInfo,
+    pub items: Vec<TranscriptItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<LiveTurn>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending: Vec<Pending>,
+    pub meter: ContextMeter,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub todos: Vec<Todo>,
+    pub mode: PermissionMode,
+    pub model: ModelRef,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<ReasoningLevel>,
+    pub stats: SessionStats,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<ServerStatus>,
+    /// The turn is in progress (frontends disable sending).
+    #[serde(default)]
+    pub busy: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+pub enum Event {
+    TurnStarted {
+        turn: u32,
+    },
+    ReadProgress(ReadProgressInfo),
+    BlockStart {
+        index: u32,
+        kind: BlockKind,
+    },
+    TextDelta {
+        index: u32,
+        text: String,
+    },
+    ThinkingDelta {
+        index: u32,
+        text: String,
+    },
+    ToolInputDelta {
+        index: u32,
+        json: String,
+    },
+    ItemCommitted(TranscriptItem),
+    ApprovalRequested(ApprovalRequest),
+    AskRequested(AskRequest),
+    ToolStarted {
+        call: ToolCallId,
+        name: String,
+        title: String,
+    },
+    ToolOutput {
+        call: ToolCallId,
+        chunk: String,
+    },
+    ToolFinished {
+        call: ToolCallId,
+        summary: ToolSummary,
+    },
+    Usage {
+        usage: Usage,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timings: Option<Timings>,
+    },
+    Context(ContextMeter),
+    Todos {
+        todos: Vec<Todo>,
+    },
+    ModeChanged {
+        mode: PermissionMode,
+    },
+    ModelChanged {
+        model: ModelRef,
+    },
+    ReasoningChanged {
+        level: Option<ReasoningLevel>,
+    },
+    EpochStarted {
+        epoch: u32,
+        reason: EpochReason,
+    },
+    CheckpointCreated {
+        id: CheckpointId,
+        item: ItemId,
+    },
+    Server(ServerEvent),
+    Notice {
+        level: Level,
+        text: String,
+    },
+    /// Text report for commands such as `/context` or `/stats`.
+    Report {
+        title: String,
+        body: String,
+    },
+    Rewound {
+        to: ItemId,
+    },
+    TurnFinished {
+        reason: StopReason,
+        stats: TurnStats,
+    },
+    Suspended,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn events_serialise_with_type_and_data() {
+        let e = Event::Todos { todos: vec![Todo { text: "x".into(), status: TodoStatus::Done }] };
+        let s = serde_json::to_string(&e).unwrap();
+        assert!(s.starts_with("{\"type\":\"todos\""));
+        let back: Event = serde_json::from_str(&s).unwrap();
+        assert_eq!(back, e);
+        let op = Op::SetMode { mode: PermissionMode::AcceptEdits };
+        let s = serde_json::to_string(&op).unwrap();
+        assert!(s.contains("accept-edits"));
+    }
+
+    #[test]
+    fn mode_cycle_skips_auto_unless_allowed() {
+        assert_eq!(PermissionMode::Plan.next(false), PermissionMode::Ask);
+        assert_eq!(PermissionMode::Plan.next(true), PermissionMode::Auto);
+        assert_eq!("accept_edits".parse::<PermissionMode>().unwrap(), PermissionMode::AcceptEdits);
+    }
+}
