@@ -38,17 +38,60 @@ default_model = "local/bonsai-2.5-27b"   # provider/model
 `--model` (`-m`) overrides it for one run, and `--base-url` talks to an OpenAI-compatible
 server directly without any configuration.
 
+```toml
+default_effort = "medium"   # how hard new sessions' models think: off, low, medium, high, xhigh or max
+```
+
+Leave `default_effort` out to let each model decide. It matters only for models whose
+reasoning can be set; a level the model lacks becomes the nearest one below it. `--effort`
+overrides it for one run, and `/effort` changes it within a session.
+
 ## `[ui]`
 
 ```toml
 [ui]
-frontend = "tui"        # what plain `low` opens: "tui" (terminal) or "gui" (window)
-theme = "low-dark"      # low-dark, low-light, high-contrast, mono, or a custom theme
-show_thinking = false   # show the model's reasoning by default
+frontend = "tui"          # what plain `low` opens: "tui" (terminal) or "gui" (window)
+theme = "low-dark"        # low-dark, low-light, high-contrast, mono, or a custom theme
+show_thinking = false     # show the model's reasoning by default
+follow_system = false     # follow the system's light or dark appearance with the two below
+theme_light = "low-light" # the theme in light mode, when follow_system is on
+theme_dark = "low-dark"   # the theme in dark mode
 ```
 
 Switching theme or reasoning display in the app (`/theme`, Ctrl+T) is remembered in the
 state folder's `ui.toml`, which wins over these defaults. See [themes.md](themes.md).
+
+## `[app]` and `[app.notify]`
+
+How the desktop app looks and behaves. Its Settings pages write these for you, in place.
+
+```toml
+[app]
+default_view = "rich"     # what a session opens in: "rich" (the app's own view) or "terminal"
+on_start = "reopen"       # "reopen": the sessions open when the app quit; "new": a new session
+send_key = "enter"        # "enter" sends and Shift+Enter adds a line, or "mod_enter":
+                          # Cmd+Enter (Ctrl+Enter on Windows and Linux) sends and Enter adds a line
+density = "comfortable"   # or "compact": shorter rows and less padding
+text_scale = 100          # text size in percent: 85, 92, 100, 110, 125 or 150
+wide_transcript = false   # a transcript column 960 points wide instead of 760
+tool_steps = "grouped"    # "grouped": runs of read-only steps fold into one row;
+                          # "each": a row per step; "open": a row per step, output shown
+wrap_code = false         # wrap long lines in code blocks instead of scrolling sideways
+reduce_motion = false     # no animations (on macOS the system's setting decides)
+low_memory = "auto"       # "auto": on with 8 GB of memory or less; "on"; "off"
+
+[app.notify]
+finished = true           # a session finished its turn
+needs_user = true         # a session needs an approval or asks a question
+failed = true             # a session stopped with an error
+downloads = true          # a model download finished or failed
+background_only = true    # use the system's notifications only while LOW is in the
+                          # background, and a message in the window otherwise
+sound = false             # play a sound with each notification
+```
+
+Low-memory mode keeps fewer messages in memory and turns off code highlighting and
+animations. The app never notifies you about the session you are looking at.
 
 ## `[local]` and `[[local.models]]`
 

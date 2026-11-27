@@ -129,11 +129,48 @@ fn key_of(line: &str) -> Option<&str> {
     t.split_once('=').map(|(k, _)| k.trim().trim_matches('"'))
 }
 
-/// `text` with `key = value` set at the top level (`table = None`) or in `[table]`.
-fn with_value(text: &str, table: Option<&str>, key: &str, value: &toml::Value) -> String {
-    let line = format!("{key} = {value}");
-    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
-    let section = match table {
+/// The offset just past the string that opens at `b[i]`. `None` for a string that does
+/// not end on its line, and for multi-line strings, which these edits do not follow.
+fn skip_string(b: &[u8], i: usize) -> Option<usize> {
+    let q = b[i];
+    if b.get(i + 1) == Some(&q) && b.get(i + 2) == Some(&q) {
+        return None;
+    }
+    let mut j = i + 1;
+    while j < b.len() {
+        match b[j] {
+            b'\\' if q == b'"' => j += 2,
+            b'\n' => return None,
+            c if c == q => return Some(j + 1),
+            _ => j += 1,
+        }
+    }
+    None
+}
+
+/// The trailing ` # comment` of a `key = value` line (with the space before it), so a
+/// new value can keep it.
+fn trailing_comment(line: &str) -> &str {
+    let b = line.as_bytes();
+    let Some(mut i) = line.find('=').map(|i| i + 1) else {
+        return "";
+    };
+    while i < b.len() {
+        match b[i] {
+            b'"' | b'\'' => match skip_string(b, i) {
+                Some(end) => i = end,
+                None => return "",
+            },
+            b'#' => return &line[line[..i].trim_end().len()..],
+            _ => i += 1,
+        }
+    }
+    ""
+}
+
+/// The lines `start..end` of `[table]` (after its header), or of the top level.
+fn section(lines: &[String], table: Option<&str>) -> Option<(usize, usize)> {
+    match table {
         None => Some((
             0,
             lines
@@ -151,8 +188,15 @@ fn with_value(text: &str, table: Option<&str>, key: &str, value: &toml::Value) -
                     .map_or(lines.len(), |p| h + 1 + p);
                 (h + 1, end)
             }),
-    };
-    let Some((start, end)) = section else {
+    }
+}
+
+/// `text` with `key = value` set at the top level (`table = None`) or in `[table]`. A
+/// line that already sets it keeps its indentation and its trailing comment.
+fn with_value(text: &str, table: Option<&str>, key: &str, value: &toml::Value) -> String {
+    let line = format!("{key} = {value}");
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let Some((start, end)) = section(&lines, table) else {
         // A new table at the end of the file.
         let mut out = text.to_string();
         if !out.is_empty() {
@@ -165,7 +209,9 @@ fn with_value(text: &str, table: Option<&str>, key: &str, value: &toml::Value) -
         return out;
     };
     if let Some(i) = (start..end).find(|&i| key_of(&lines[i]) == Some(key)) {
-        lines[i] = line;
+        let old = &lines[i];
+        let indent = &old[..old.len() - old.trim_start().len()];
+        lines[i] = format!("{indent}{line}{}", trailing_comment(old));
     } else {
         let mut at = end;
         while at > start && lines[at - 1].trim().is_empty() {
@@ -368,6 +414,123 @@ mod tests {
             .is_err()
         );
         assert_eq!(std::fs::read_to_string(p.config_file()).unwrap(), before);
+        let _ = std::fs::remove_dir_all(p.config.parent().unwrap());
+    }
+
+    #[test]
+    fn a_changed_value_keeps_its_comment_and_indent() {
+        let s = |v: &str| toml::Value::String(v.into());
+        let t = "[app]\n  density = \"comfortable\"   # roomy # really\nwrap_code = true\n";
+        assert_eq!(
+            with_value(t, Some("app"), "density", &s("compact")),
+            "[app]\n  density = \"compact\"   # roomy # really\nwrap_code = true\n"
+        );
+        // A `#` inside a string is not a comment.
+        let t = "[ui]\ntheme = \"#1 theme\" # mine\n";
+        assert_eq!(
+            with_value(t, Some("ui"), "theme", &s("low-light")),
+            "[ui]\ntheme = \"low-light\" # mine\n"
+        );
+        let t = "[ui]\ntheme = 'it''s # here'\n";
+        assert_eq!(
+            with_value(t, Some("ui"), "theme", &s("x")),
+            "[ui]\ntheme = \"x\"\n"
+        );
+    }
+
+    #[test]
+    fn every_app_and_ui_key_is_set_in_place() {
+        use super::super::{
+            Config, DefaultView, Density, LowMemory, NotifyConfig, OnStart, SendKey, TextScale,
+            ToolSteps,
+        };
+        let p = paths("app-keys");
+        std::fs::create_dir_all(&p.config).unwrap();
+        let original = "# my settings\ndefault_model = \"local/a\" # keep me\n\n[app]\n# how it looks\ndensity = \"comfortable\" # the default\n";
+        std::fs::write(p.config_file(), original).unwrap();
+        let s = |v: &str| toml::Value::String(v.into());
+        let b = toml::Value::Boolean;
+        let cases = [
+            (None, "default_effort", s("high")),
+            (Some("ui"), "follow_system", b(true)),
+            (Some("ui"), "theme_light", s("paper")),
+            (Some("ui"), "theme_dark", s("ink")),
+            (Some("app"), "default_view", s("terminal")),
+            (Some("app"), "on_start", s("new")),
+            (Some("app"), "send_key", s("mod_enter")),
+            (Some("app"), "density", s("compact")),
+            (Some("app"), "text_scale", toml::Value::Integer(110)),
+            (Some("app"), "wide_transcript", b(true)),
+            (Some("app"), "tool_steps", s("each")),
+            (Some("app"), "wrap_code", b(true)),
+            (Some("app"), "reduce_motion", b(true)),
+            (Some("app"), "low_memory", s("off")),
+            (Some("app.notify"), "finished", b(false)),
+            (Some("app.notify"), "needs_user", b(false)),
+            (Some("app.notify"), "failed", b(false)),
+            (Some("app.notify"), "downloads", b(false)),
+            (Some("app.notify"), "background_only", b(false)),
+            (Some("app.notify"), "sound", b(true)),
+        ];
+        // Twice: the second time every key is replaced where it is.
+        for _ in 0..2 {
+            for (table, key, value) in &cases {
+                set_value(&p, *table, key, value.clone()).unwrap();
+            }
+        }
+        let text = std::fs::read_to_string(p.config_file()).unwrap();
+        for kept in [
+            "# my settings\n",
+            "# keep me\n",
+            "# how it looks\n",
+            "# the default\n",
+        ] {
+            assert!(text.contains(kept), "{kept}: {text}");
+        }
+        for (_, key, _) in &cases {
+            let set = text.lines().filter(|l| l.starts_with(&format!("{key} = ")));
+            assert_eq!(set.count(), 1, "{key}: {text}");
+        }
+        let cfg = super::super::load_user(&p).unwrap();
+        let mut want = Config {
+            default_model: Some("local/a".into()),
+            default_effort: Some(low_types::ReasoningLevel::High),
+            ..Config::default()
+        };
+        want.ui.follow_system = true;
+        want.ui.theme_light = "paper".into();
+        want.ui.theme_dark = "ink".into();
+        let a = &mut want.app;
+        a.default_view = DefaultView::Terminal;
+        a.on_start = OnStart::New;
+        a.send_key = SendKey::ModEnter;
+        a.density = Density::Compact;
+        a.text_scale = TextScale::new(110).unwrap();
+        a.wide_transcript = true;
+        a.tool_steps = ToolSteps::Each;
+        a.wrap_code = true;
+        a.reduce_motion = true;
+        a.low_memory = LowMemory::Off;
+        a.notify = NotifyConfig {
+            finished: false,
+            needs_user: false,
+            failed: false,
+            downloads: false,
+            background_only: false,
+            sound: true,
+        };
+        assert_eq!(cfg, want);
+
+        // Values outside the choices leave the file as it was.
+        for (table, key, value) in [
+            (Some("app"), "text_scale", toml::Value::Integer(105)),
+            (Some("app"), "density", s("dense")),
+            (Some("app.notify"), "sound", s("loud")),
+            (None, "default_effort", s("extreme")),
+        ] {
+            assert!(set_value(&p, table, key, value).is_err(), "{key}");
+        }
+        assert_eq!(std::fs::read_to_string(p.config_file()).unwrap(), text);
         let _ = std::fs::remove_dir_all(p.config.parent().unwrap());
     }
 }

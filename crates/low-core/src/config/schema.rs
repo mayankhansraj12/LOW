@@ -1,7 +1,7 @@
 //! `config.toml` schema. Every section has defaults so an empty file is valid.
 
 use low_types::{PermissionMode, ReasoningLevel, Sampling};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -12,7 +12,11 @@ pub type Kwargs = BTreeMap<String, serde_json::Value>;
 pub struct Config {
     /// `provider/model`, e.g. `local/bonsai-2.5-27b`.
     pub default_model: Option<String>,
+    /// How hard new sessions' models think, when the model lets it be set; `None` leaves
+    /// it to the model. `--effort` wins for one run.
+    pub default_effort: Option<ReasoningLevel>,
     pub ui: UiConfig,
+    pub app: AppConfig,
     pub providers: BTreeMap<String, ProviderConfig>,
     pub local: LocalConfig,
     pub context: ContextConfig,
@@ -35,6 +39,11 @@ pub struct UiConfig {
     pub frontend: Frontend,
     pub theme: String,
     pub show_thinking: bool,
+    /// Follow the system's light or dark appearance, with `theme_light` and `theme_dark`
+    /// instead of `theme`.
+    pub follow_system: bool,
+    pub theme_light: String,
+    pub theme_dark: String,
 }
 
 impl Default for UiConfig {
@@ -43,6 +52,167 @@ impl Default for UiConfig {
             frontend: Frontend::Tui,
             theme: "low-dark".into(),
             show_thinking: false,
+            follow_system: false,
+            theme_light: "low-light".into(),
+            theme_dark: "low-dark".into(),
+        }
+    }
+}
+
+/// `[app]`: how the desktop app looks and behaves (its Settings pages write these).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppConfig {
+    /// What a session opens in.
+    pub default_view: DefaultView,
+    /// What the app shows when it starts.
+    pub on_start: OnStart,
+    /// The key that sends a message; the other one adds a line.
+    pub send_key: SendKey,
+    pub density: Density,
+    /// Text size in percent.
+    pub text_scale: TextScale,
+    /// The transcript column is 960 points wide instead of 760.
+    pub wide_transcript: bool,
+    /// How the model's tool calls are shown in the transcript.
+    pub tool_steps: ToolSteps,
+    /// Long lines in code blocks wrap instead of scrolling sideways.
+    pub wrap_code: bool,
+    /// No animations. On macOS the system's setting decides instead.
+    pub reduce_motion: bool,
+    /// Low-memory mode: fewer cells kept, no code highlighting, no animations.
+    pub low_memory: LowMemory,
+    pub notify: NotifyConfig,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DefaultView {
+    /// The app's own transcript and composer.
+    #[default]
+    Rich,
+    /// The terminal interface, drawn in the window.
+    Terminal,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OnStart {
+    /// Reopen the sessions that were open when the app quit.
+    #[default]
+    Reopen,
+    /// Start with a new session.
+    New,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SendKey {
+    /// Enter sends; Shift+Enter adds a line.
+    #[default]
+    Enter,
+    /// Cmd+Enter (Ctrl+Enter elsewhere) sends; Enter adds a line.
+    ModEnter,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Density {
+    #[default]
+    Comfortable,
+    Compact,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolSteps {
+    /// Runs of read-only steps fold into one row.
+    #[default]
+    Grouped,
+    /// Each step on its own row.
+    Each,
+    /// Each step on its own row, with its output shown.
+    Open,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LowMemory {
+    /// On when the computer has 8 GB of memory or less.
+    #[default]
+    Auto,
+    On,
+    Off,
+}
+
+/// A text size in percent: one of [`TextScale::STEPS`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(transparent)]
+pub struct TextScale(u16);
+
+impl TextScale {
+    pub const STEPS: [u16; 6] = [85, 92, 100, 110, 125, 150];
+
+    /// `None` unless `percent` is one of the steps.
+    pub fn new(percent: u16) -> Option<Self> {
+        Self::STEPS.contains(&percent).then_some(Self(percent))
+    }
+
+    pub fn percent(self) -> u16 {
+        self.0
+    }
+
+    /// The size as a factor, e.g. 1.25.
+    pub fn factor(self) -> f32 {
+        f32::from(self.0) / 100.0
+    }
+}
+
+impl Default for TextScale {
+    fn default() -> Self {
+        Self(100)
+    }
+}
+
+impl<'de> Deserialize<'de> for TextScale {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let n = i64::deserialize(d)?;
+        u16::try_from(n).ok().and_then(Self::new).ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "text_scale is a percentage: 85, 92, 100, 110, 125 or 150, not {n}"
+            ))
+        })
+    }
+}
+
+/// `[app.notify]`: what the app tells you about sessions you are not looking at.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NotifyConfig {
+    /// A session finished its turn.
+    pub finished: bool,
+    /// A session needs an approval or asks a question.
+    pub needs_user: bool,
+    /// A session stopped with an error.
+    pub failed: bool,
+    /// A model download finished or failed.
+    pub downloads: bool,
+    /// Use the system's notifications only while LOW is not the front application; a
+    /// toast in the window otherwise.
+    pub background_only: bool,
+    /// Play a sound with each notification.
+    pub sound: bool,
+}
+
+impl Default for NotifyConfig {
+    fn default() -> Self {
+        Self {
+            finished: true,
+            needs_user: true,
+            failed: true,
+            downloads: true,
+            background_only: true,
+            sound: false,
         }
     }
 }
@@ -394,5 +564,125 @@ top_k = 20
         let c: Config = toml::from_str("").unwrap();
         assert_eq!(c, Config::default());
         assert_eq!(c.permissions.default_mode, PermissionMode::Ask);
+    }
+
+    #[test]
+    fn app_and_ui_keys_default_as_the_settings_pages_show_them() {
+        let c: Config = toml::from_str("").unwrap();
+        let a = &c.app;
+        assert_eq!(a.default_view, DefaultView::Rich);
+        assert_eq!(a.on_start, OnStart::Reopen);
+        assert_eq!(a.send_key, SendKey::Enter);
+        assert_eq!(a.density, Density::Comfortable);
+        assert_eq!(a.text_scale.percent(), 100);
+        assert!(!a.wide_transcript);
+        assert_eq!(a.tool_steps, ToolSteps::Grouped);
+        assert!(!a.wrap_code);
+        assert!(!a.reduce_motion);
+        assert_eq!(a.low_memory, LowMemory::Auto);
+        let n = &a.notify;
+        assert!(n.finished && n.needs_user && n.failed && n.downloads);
+        assert!(n.background_only);
+        assert!(!n.sound);
+        assert!(!c.ui.follow_system);
+        assert_eq!(c.ui.theme_light, "low-light");
+        assert_eq!(c.ui.theme_dark, "low-dark");
+        assert_eq!(c.default_effort, None);
+    }
+
+    #[test]
+    fn app_and_ui_keys_parse() {
+        let c: Config = toml::from_str(
+            r#"
+default_effort = "xhigh"
+
+[ui]
+follow_system = true
+theme_light = "paper"
+theme_dark = "ink"
+
+[app]
+default_view = "terminal"
+on_start = "new"
+send_key = "mod_enter"
+density = "compact"
+text_scale = 125
+wide_transcript = true
+tool_steps = "open"
+wrap_code = true
+reduce_motion = true
+low_memory = "on"
+
+[app.notify]
+finished = false
+needs_user = false
+failed = false
+downloads = false
+background_only = false
+sound = true
+"#,
+        )
+        .unwrap();
+        assert_eq!(c.default_effort, Some(ReasoningLevel::XHigh));
+        assert!(c.ui.follow_system);
+        assert_eq!(
+            (c.ui.theme_light.as_str(), c.ui.theme_dark.as_str()),
+            ("paper", "ink")
+        );
+        let a = &c.app;
+        assert_eq!(a.default_view, DefaultView::Terminal);
+        assert_eq!(a.on_start, OnStart::New);
+        assert_eq!(a.send_key, SendKey::ModEnter);
+        assert_eq!(a.density, Density::Compact);
+        assert_eq!(a.text_scale, TextScale::new(125).unwrap());
+        assert_eq!(a.text_scale.factor(), 1.25);
+        assert!(a.wide_transcript && a.wrap_code && a.reduce_motion);
+        assert_eq!(a.tool_steps, ToolSteps::Open);
+        assert_eq!(a.low_memory, LowMemory::On);
+        assert_eq!(
+            a.notify,
+            NotifyConfig {
+                finished: false,
+                needs_user: false,
+                failed: false,
+                downloads: false,
+                background_only: false,
+                sound: true,
+            }
+        );
+        // The bridge's settings.get sends the same keys, defaults filled in.
+        let json = serde_json::to_value(Config::default()).unwrap();
+        assert_eq!(json["app"]["text_scale"], 100);
+        assert_eq!(json["app"]["send_key"], "enter");
+        assert_eq!(json["app"]["notify"]["background_only"], true);
+        assert_eq!(json["ui"]["theme_dark"], "low-dark");
+    }
+
+    #[test]
+    fn app_values_outside_the_choices_are_refused() {
+        for bad in [
+            "[app]\ntext_scale = 105",
+            "[app]\ntext_scale = 1.25",
+            "[app]\ntext_scale = -100",
+            "[app]\ndensity = \"dense\"",
+            "[app]\nlow_memory = \"maybe\"",
+            "[app]\nsend_key = \"space\"",
+            "[app]\ntool_steps = \"hidden\"",
+            "[app]\ndefault_view = \"web\"",
+            "[app]\non_start = \"last\"",
+            "[app.notify]\nsound = \"loud\"",
+            "default_effort = \"extreme\"",
+        ] {
+            assert!(toml::from_str::<Config>(bad).is_err(), "{bad}");
+        }
+        let e = toml::from_str::<Config>("[app]\ntext_scale = 105").unwrap_err();
+        assert!(
+            e.to_string().contains("85, 92, 100, 110, 125 or 150"),
+            "{e}"
+        );
+        for step in TextScale::STEPS {
+            let c: Config = toml::from_str(&format!("[app]\ntext_scale = {step}")).unwrap();
+            assert_eq!(c.app.text_scale.percent(), step);
+        }
     }
 }

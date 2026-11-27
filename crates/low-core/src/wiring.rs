@@ -286,6 +286,7 @@ pub struct SessionOptions {
     /// `auto` mode may be chosen (there is no OS sandbox yet).
     pub auto_allowed: bool,
     pub max_output: u32,
+    /// Reasoning effort; `None` uses `default_effort`, else the model's own default.
     pub reasoning: Option<ReasoningLevel>,
     pub max_steps: u32,
     pub system_extra: Option<String>,
@@ -335,7 +336,7 @@ pub fn engine_config(
         max_output: opts.max_output,
         thinking: target.thinking.clone(),
         sampling: target.sampling.clone(),
-        reasoning: opts.reasoning,
+        reasoning: opts.reasoning.or(cfg.default_effort),
         mode,
         auto_allowed: opts.auto_allowed,
         cwd: opts.cwd.clone(),
@@ -350,4 +351,44 @@ pub fn engine_config(
         resume,
         pricing: target.pricing.clone(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use low_providers::mock::MockProvider;
+
+    fn mock_target() -> Target {
+        Target {
+            provider: Arc::new(MockProvider::new([])),
+            model: "demo".into(),
+            kind: ProviderKind::Mock,
+            label: "mock/demo".into(),
+            thinking: None,
+            sampling: SamplingProfiles::default(),
+            window: 32_768,
+            read_tps: None,
+            server: None,
+            owned_server: None,
+            pricing: None,
+        }
+    }
+
+    #[test]
+    fn the_default_effort_applies_unless_one_is_asked_for() {
+        let paths = Paths::from_env(|_| None, Some(PathBuf::from("/nowhere")));
+        let mut cfg = Config::default();
+        let opts = SessionOptions::new(PathBuf::from("/p"));
+        let ec = engine_config(&opts, &cfg, &paths, &mock_target(), None).unwrap();
+        assert_eq!(ec.reasoning, None, "the model decides");
+        cfg.default_effort = Some(ReasoningLevel::High);
+        let ec = engine_config(&opts, &cfg, &paths, &mock_target(), None).unwrap();
+        assert_eq!(ec.reasoning, Some(ReasoningLevel::High));
+        let opts = SessionOptions {
+            reasoning: Some(ReasoningLevel::Low),
+            ..opts
+        };
+        let ec = engine_config(&opts, &cfg, &paths, &mock_target(), None).unwrap();
+        assert_eq!(ec.reasoning, Some(ReasoningLevel::Low), "--effort wins");
+    }
 }
