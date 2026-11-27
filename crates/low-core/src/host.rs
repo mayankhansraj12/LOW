@@ -108,11 +108,11 @@ fn append_title(log: &Path, title: &str) -> Result<(), HostError> {
     crate::session::SessionLog::open(log)?.append(&crate::session::Record::Title {
         title: title.to_string(),
     })?;
-    if let Some(t) = modified {
-        std::fs::File::options()
-            .append(true)
-            .open(log)?
-            .set_modified(t)?;
+    // Best effort: the title is saved either way.
+    if let Some(t) = modified
+        && let Ok(f) = std::fs::File::options().append(true).open(log)
+    {
+        let _ = f.set_modified(t);
     }
     Ok(())
 }
