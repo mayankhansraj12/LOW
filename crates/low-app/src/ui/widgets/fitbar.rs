@@ -172,15 +172,22 @@ impl Widget for FitBar<'_> {
                 let mut x = bar.left();
                 let mut first = true;
                 for (sw, col) in parts.widths(w).into_iter().zip(colors) {
+                    // Rounded parts and the gaps between them can add up to a little more
+                    // than the track when the model nearly fills the budget.
+                    let sw = sw.min(bar.right() - x);
                     if sw <= 0.0 {
                         continue;
                     }
                     let seg = Rect::from_min_size(pos2(x, bar.top()), vec2(sw, bar_h));
-                    let corners = if first {
+                    let mut corners = if first {
                         left
                     } else {
                         egui::CornerRadius::ZERO
                     };
+                    if seg.right() >= bar.right() - 0.5 {
+                        corners.ne = rr;
+                        corners.se = rr;
+                    }
                     p.rect_filled(seg, corners, col);
                     first = false;
                     x += sw + gap;
@@ -287,5 +294,37 @@ mod tests {
         );
         let none = MemoryParts::default();
         assert_eq!(none.widths(100.0), [0.0; 3]);
+    }
+
+    #[test]
+    fn segments_stay_inside_the_track_when_the_model_nearly_fills_it() {
+        let parts = MemoryParts {
+            weights: 600,
+            kv_cache: 300,
+            compute: 99,
+            budget: 1000,
+        };
+        // The rounded parts fill the track; the gaps between them would push past it.
+        assert_eq!(parts.widths(400.0).iter().sum::<f32>(), 400.0);
+        let ctx = egui::Context::default();
+        theme::apply(&ctx, theme::Look::new(&low_view::theme::low_dark()));
+        let mut bar = Rect::NOTHING;
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            bar = ui
+                .allocate_ui(vec2(400.0, 200.0), |ui| ui.add(FitBar::new(parts)))
+                .inner
+                .rect;
+        });
+        out.textures_delta.clear();
+        let right = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) => Some(r.rect.right()),
+                _ => None,
+            })
+            .fold(f32::MIN, f32::max);
+        assert_eq!(bar.width(), 400.0);
+        assert!(right <= bar.right() + 0.01, "{right} > {}", bar.right());
     }
 }
