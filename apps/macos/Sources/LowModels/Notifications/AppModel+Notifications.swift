@@ -7,7 +7,8 @@ extension AppModel {
     /// session on screen and its order of use follow the selection; notes name sessions by
     /// the sidebar's titles and projects; a click on a note selects its session; toasts
     /// stand in for notes while LOW is in front; the notify settings are read. Call once,
-    /// after creating the model.
+    /// right after `start()`: the lists are loaded by then, so a click that started LOW,
+    /// held until now, finds its session.
     public func connectNotifications() {
         notifications.subject = { [weak self] id in self?.noteSubject(id) }
         notifications.onOpen = { [weak self] id in

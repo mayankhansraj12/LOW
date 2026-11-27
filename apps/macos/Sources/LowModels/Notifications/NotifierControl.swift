@@ -16,6 +16,9 @@ import LowProtocol
     var onOpen: (@MainActor (SessionID) -> Void)? { get set }
     /// LOW came to the front (true) or left it (false).
     var onFrontmost: (@MainActor (Bool) -> Void)? { get set }
+    /// The system's answer when LOW asked to notify, the first time a note was sent: false
+    /// when notifications are turned off for LOW in the system's settings.
+    var onPermission: (@MainActor (Bool) -> Void)? { get set }
 }
 
 /// The notify settings (6.4 General, `[app.notify]`).

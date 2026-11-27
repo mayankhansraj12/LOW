@@ -13,6 +13,7 @@ import Testing
     var isFrontmost = true
     var onOpen: (@MainActor (SessionID) -> Void)?
     var onFrontmost: (@MainActor (Bool) -> Void)?
+    var onPermission: (@MainActor (Bool) -> Void)?
 
     func post(_ note: UserNote) { posted.append(note) }
     func setBadge(_ count: Int) { badges.append(count) }
@@ -283,6 +284,20 @@ struct NotificationPolicyTests {
         policy.apply(.app(.titled(id: "y", title: "Bench many0")))
         policy.apply(status("y", .asked))
         #expect(notifier.posted.map(\.body) == ["New session", "Bench many0"])
+    }
+
+    @Test("a click that started LOW waits for the app; a refusal is remembered for Settings")
+    func earlyClickAndRefusal() {
+        let notifier = FakeNotifier()
+        let policy = NotificationPolicy(client: FakeHost(), env: environment(notifier))
+        notifier.click("s2")
+        var opened: [SessionID] = []
+        policy.onOpen = { opened.append($0) }
+        notifier.click("s3")
+        #expect(opened == ["s2", "s3"])
+        #expect(!policy.turnedOff)
+        notifier.onPermission?(false)
+        #expect(policy.turnedOff)
     }
 
     @Test("the notify settings come from config.toml, with the sound for the notifier")

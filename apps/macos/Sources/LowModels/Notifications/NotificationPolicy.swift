@@ -87,17 +87,28 @@ public struct NoteSubject: Hashable, Sendable {
     public private(set) var isFrontmost = true
     /// The sessions that need the user, whose number the Dock badge shows.
     public private(set) var waiting: Set<SessionID> = []
+    /// The system refused to show LOW's notifications: Settings › General says so (6.7
+    /// rule 6).
+    public private(set) var turnedOff = false
 
     /// Names a session for its note: its title and project, from the app's lists.
     @ObservationIgnored public var subject: (@MainActor (SessionID) -> NoteSubject?)?
-    /// The user clicked a note: bring the session on screen.
-    @ObservationIgnored public var onOpen: (@MainActor (SessionID) -> Void)?
+    /// The user clicked a note: bring the session on screen. A click that came before this
+    /// was set (LOW was started by it) is handed over when it is.
+    @ObservationIgnored public var onOpen: (@MainActor (SessionID) -> Void)? {
+        didSet {
+            guard let onOpen, let clicked else { return }
+            self.clicked = nil
+            onOpen(clicked)
+        }
+    }
     /// Shows a toast in place of a note while LOW is in front.
     @ObservationIgnored public var onToast: (@MainActor (InAppNote) -> Void)?
 
     @ObservationIgnored private let client: any LowClient
     @ObservationIgnored private let env: AppEnvironment
     @ObservationIgnored private var control: NotifierControl?
+    @ObservationIgnored private var clicked: SessionID?
     @ObservationIgnored private var statuses: [SessionID: SessionStatus] = [:]
     @ObservationIgnored private var titles: [SessionID: String] = [:]
     /// When each active session's turn started, for "Finished · 4 min".
@@ -114,8 +125,18 @@ public struct NoteSubject: Hashable, Sendable {
             self.control = control
             isFrontmost = control.isFrontmost
             control.playsSound = prefs.sound
-            control.onOpen = { [weak self] id in self?.onOpen?(id) }
+            control.onOpen = { [weak self] id in self?.opened(id) }
             control.onFrontmost = { [weak self] front in self?.setFrontmost(front) }
+            control.onPermission = { [weak self] allowed in self?.turnedOff = !allowed }
+        }
+    }
+
+    /// A note about `session` was clicked.
+    public func opened(_ session: SessionID) {
+        if let onOpen {
+            onOpen(session)
+        } else {
+            clicked = session
         }
     }
 
