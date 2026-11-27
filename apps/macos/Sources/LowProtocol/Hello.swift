@@ -101,12 +101,19 @@ public struct Theme: Codable, Hashable, Sendable {
     /// Use the system's own text and background colours (the `mono` theme).
     public var terminalDefault: Bool
     public var colors: ThemeColors
+    /// Every colour of the theme as the host resolves it (proposed, protocol section 16).
+    /// Left out by a host that does not send it; the app then uses a built-in palette.
+    public var palette: ThemePalette?
 
-    public init(name: String, dark: Bool, terminalDefault: Bool = false, colors: ThemeColors) {
+    public init(
+        name: String, dark: Bool, terminalDefault: Bool = false, colors: ThemeColors,
+        palette: ThemePalette? = nil
+    ) {
         self.name = name
         self.dark = dark
         self.terminalDefault = terminalDefault
         self.colors = colors
+        self.palette = palette
     }
 
     enum CodingKeys: String, CodingKey {
@@ -114,6 +121,7 @@ public struct Theme: Codable, Hashable, Sendable {
         case dark
         case terminalDefault = "terminal_default"
         case colors
+        case palette
     }
 
     /// The built-in `low-dark` theme, for previews and before `hello` answers.
@@ -198,6 +206,116 @@ public struct ThemeColors: Codable, Hashable, Sendable {
         case meterOk = "meter_ok"
         case meterWarn = "meter_warn"
         case meterCrit = "meter_crit"
+    }
+}
+
+/// `Theme.palette` (proposed, protocol section 16): every colour of a theme as
+/// `low_view::Palette` serialises it, colours as `#rrggbb`. LowUI's generated `Palette`
+/// decodes the same shape, but LowProtocol stays Foundation-only and cannot see it, so this
+/// mirror carries the values and LowUI converts them.
+public struct ThemePalette: Codable, Hashable, Sendable {
+    /// The 20 base roles, as in `colors`.
+    public var base: ThemeColors
+    public var sidebar: String
+    public var overlay: String
+    public var userBubble: String
+    public var borderSubtle: String
+    public var borderStrong: String
+    public var textStrong: String
+    public var textDisabled: String
+    public var accentHover: String
+    public var accentPressed: String
+    public var onAccent: String
+    public var onError: String
+    public var hover: ThemeLayer
+    public var pressed: ThemeLayer
+    public var selected: ThemeLayer
+    public var accentSoft: ThemeLayer
+    public var successSoft: ThemeLayer
+    public var warningSoft: ThemeLayer
+    public var errorSoft: ThemeLayer
+    public var diffAddBg: ThemeLayer
+    public var diffDelBg: ThemeLayer
+    public var scrim: ThemeLayer
+    public var shadow: ThemeLayer
+    public var highContrast: Bool
+    public var dark: Bool
+
+    public init(
+        base: ThemeColors, sidebar: String, overlay: String, userBubble: String,
+        borderSubtle: String, borderStrong: String, textStrong: String, textDisabled: String,
+        accentHover: String, accentPressed: String, onAccent: String, onError: String,
+        hover: ThemeLayer, pressed: ThemeLayer, selected: ThemeLayer, accentSoft: ThemeLayer,
+        successSoft: ThemeLayer, warningSoft: ThemeLayer, errorSoft: ThemeLayer,
+        diffAddBg: ThemeLayer, diffDelBg: ThemeLayer, scrim: ThemeLayer, shadow: ThemeLayer,
+        highContrast: Bool, dark: Bool
+    ) {
+        self.base = base
+        self.sidebar = sidebar
+        self.overlay = overlay
+        self.userBubble = userBubble
+        self.borderSubtle = borderSubtle
+        self.borderStrong = borderStrong
+        self.textStrong = textStrong
+        self.textDisabled = textDisabled
+        self.accentHover = accentHover
+        self.accentPressed = accentPressed
+        self.onAccent = onAccent
+        self.onError = onError
+        self.hover = hover
+        self.pressed = pressed
+        self.selected = selected
+        self.accentSoft = accentSoft
+        self.successSoft = successSoft
+        self.warningSoft = warningSoft
+        self.errorSoft = errorSoft
+        self.diffAddBg = diffAddBg
+        self.diffDelBg = diffDelBg
+        self.scrim = scrim
+        self.shadow = shadow
+        self.highContrast = highContrast
+        self.dark = dark
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case base
+        case sidebar
+        case overlay
+        case userBubble = "user_bubble"
+        case borderSubtle = "border_subtle"
+        case borderStrong = "border_strong"
+        case textStrong = "text_strong"
+        case textDisabled = "text_disabled"
+        case accentHover = "accent_hover"
+        case accentPressed = "accent_pressed"
+        case onAccent = "on_accent"
+        case onError = "on_error"
+        case hover
+        case pressed
+        case selected
+        case accentSoft = "accent_soft"
+        case successSoft = "success_soft"
+        case warningSoft = "warning_soft"
+        case errorSoft = "error_soft"
+        case diffAddBg = "diff_add_bg"
+        case diffDelBg = "diff_del_bg"
+        case scrim
+        case shadow
+        case highContrast = "high_contrast"
+        case dark
+    }
+}
+
+/// A colour drawn at an opacity over whatever is below it: `{color, alpha}`.
+public struct ThemeLayer: Codable, Hashable, Sendable {
+    /// `#rrggbb`.
+    public var color: String
+    /// 0 to 1.
+    public var alpha: Double
+
+    public init(color: String, alpha: Double) {
+        self.color = color
+        self.alpha = alpha
     }
 }
 
