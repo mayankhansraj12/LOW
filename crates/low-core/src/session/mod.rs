@@ -63,6 +63,11 @@ pub enum Record {
         to: ItemId,
         files: bool,
     },
+    /// Files went back to checkpoint `to` while the conversation stayed. Older readers skip
+    /// this record.
+    RewindFiles {
+        to: ItemId,
+    },
     Title {
         title: String,
     },
@@ -216,6 +221,15 @@ pub fn load(path: &Path) -> std::io::Result<LoadedSession> {
                         s.changes.truncate(s.checkpoints[cp].1);
                     }
                     s.checkpoints.truncate(cp);
+                }
+            }
+            Record::RewindFiles { to } => {
+                if let Some(cp) = s.checkpoints.iter().position(|c| c.0 == to) {
+                    let keep = s.checkpoints[cp].1;
+                    s.changes.truncate(keep);
+                    for c in &mut s.checkpoints {
+                        c.1 = c.1.min(keep);
+                    }
                 }
             }
             Record::Title { title } => {
@@ -394,6 +408,51 @@ mod tests {
         assert!(md.contains("## LOW\n\nanswer one"));
         let listed = list(&dir);
         assert!(listed.iter().any(|x| x.id == "s1" && x.turns == 1));
+    }
+
+    #[test]
+    fn a_files_only_rewind_keeps_the_conversation() {
+        let dir = std::env::temp_dir().join(format!("low-sess-files-{}", std::process::id()));
+        let path = dir.join("s2.jsonl");
+        let _ = std::fs::remove_file(&path);
+        let mut log = SessionLog::open(&path).unwrap();
+        let change = |p: &str| Record::Change {
+            path: p.into(),
+            pre: None,
+            call_id: "c".into(),
+            revert: false,
+        };
+        log.write(&Record::Item {
+            item: item(1, Origin::User, "first"),
+        });
+        log.write(&Record::Checkpoint {
+            item: ItemId(1),
+            changes: 0,
+        });
+        log.write(&change("/p/a"));
+        log.write(&Record::Item {
+            item: item(2, Origin::User, "second"),
+        });
+        log.write(&Record::Checkpoint {
+            item: ItemId(2),
+            changes: 1,
+        });
+        log.write(&change("/p/b"));
+        log.write(&Record::RewindFiles { to: ItemId(2) });
+        drop(log);
+        let s = load(&path).unwrap();
+        assert_eq!(s.items.len(), 2);
+        assert_eq!(s.changes.len(), 1);
+        assert_eq!(s.checkpoints, vec![(ItemId(1), 0), (ItemId(2), 1)]);
+
+        let mut log = SessionLog::open(&path).unwrap();
+        log.write(&Record::RewindFiles { to: ItemId(1) });
+        drop(log);
+        let s = load(&path).unwrap();
+        assert_eq!(s.items.len(), 2);
+        assert!(s.changes.is_empty());
+        // The later checkpoint's files are gone too, so it now ends where the rewind did.
+        assert_eq!(s.checkpoints, vec![(ItemId(1), 0), (ItemId(2), 0)]);
     }
 
     #[test]

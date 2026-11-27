@@ -957,6 +957,7 @@ impl Engine {
 
     fn rewind(&mut self, to: low_types::ItemId, conversation: bool, files: bool) {
         let cp = self.checkpoints.iter().position(|c| c.0 == to);
+        let mut restored = Vec::new();
         if files && let Some(keep) = cp.map(|i| self.checkpoints[i].1) {
             let store = self.snapshot_dir();
             let (restores, mut failed, undone) = {
@@ -967,11 +968,14 @@ impl Engine {
                 (restores, failed, undone)
             };
             self.logged_changes = self.logged_changes.min(keep);
-            let mut restored = 0;
+            // Later checkpoints cannot get their files back; rewinding to one now ends here.
+            for c in &mut self.checkpoints {
+                c.1 = c.1.min(keep);
+            }
             for r in &restores {
                 self.forget_reads(&r.path);
                 match crate::changes::put_back(&r.path, r.then.as_deref()) {
-                    Ok(()) => restored += 1,
+                    Ok(()) => restored.push(tools::display(&r.path, &self.cfg.cwd)),
                     Err(e) => failed.push((r.path.clone(), e)),
                 }
             }
@@ -983,13 +987,14 @@ impl Engine {
                 self.notice(
                     Level::Warn,
                     format!(
-                        "restored {restored} of {} file(s); could not restore {}",
-                        restored + failed.len(),
+                        "restored {} of {} file(s); could not restore {}",
+                        restored.len(),
+                        restored.len() + failed.len(),
                         list.join(", ")
                     ),
                 );
-            } else if restored > 0 {
-                self.notice(Level::Info, format!("restored {restored} file(s)"));
+            } else if !restored.is_empty() {
+                self.notice(Level::Info, format!("restored {} file(s)", restored.len()));
             }
             if undone {
                 let files = self.change_summaries();
@@ -1005,6 +1010,16 @@ impl Engine {
             self.emit(Event::Rewound { to });
             let meter = self.ctx.meter();
             self.emit(Event::Context(meter));
+        } else if files && cp.is_some() {
+            // Only the files went back, so the log must say so and the model's memory of its
+            // edits no longer matches the disk.
+            self.log(crate::session::Record::RewindFiles { to });
+            if !restored.is_empty() {
+                self.ctx.queue_reminder(format!(
+                    "The user rewound these files to an earlier state, undoing your later changes to them: {}. Read them again before you edit them.",
+                    restored.join(", ")
+                ));
+            }
         }
     }
 
@@ -2932,5 +2947,119 @@ mod tests {
             .expect("the turn finished first");
         assert!(finished < events.len() - 1);
         assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "a0\n");
+    }
+
+    #[tokio::test]
+    async fn a_files_only_rewind_is_logged_told_to_the_model_and_survives_resume() {
+        let dir = tmp("files-rewind");
+        for n in ["a", "b", "c", "d"] {
+            std::fs::write(dir.join(format!("{n}.txt")), format!("{n}0\n")).unwrap();
+        }
+        let edit = |id: &str, n: &str| {
+            MockReply::tool(
+                id,
+                "edit",
+                json!({"path": format!("{n}.txt"), "old": format!("{n}0"), "new": format!("{n}1")}),
+            )
+        };
+        let mock = Arc::new(MockProvider::new([
+            calls(&[
+                ("r1", "read", json!({"path": "a.txt"})),
+                ("r2", "read", json!({"path": "b.txt"})),
+                ("r3", "read", json!({"path": "c.txt"})),
+                ("r4", "read", json!({"path": "d.txt"})),
+            ]),
+            edit("e1", "a"),
+            MockReply::text("one"),
+            edit("e2", "b"),
+            MockReply::text("two"),
+            edit("e3", "c"),
+            MockReply::text("three"),
+            edit("e4", "d"),
+            MockReply::text("four"),
+        ]));
+        let cfg = config(mock.clone(), dir.clone(), true, PermissionMode::AcceptEdits);
+        let paths = cfg.paths.clone();
+        let handle = spawn(cfg);
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        let mut turns = Vec::new();
+        for text in ["one", "two", "three"] {
+            handle.send(Op::UserMessage { text: text.into() });
+            turns.push(user_items(&run_until_finished(&mut rx, &handle, |_| None).await)[0]);
+        }
+        let (second, third) = (turns[1], turns[2]);
+
+        // Put the files back as they were at the second turn, keeping the conversation.
+        handle.send(Op::Rewind {
+            to: second,
+            conversation: false,
+            files: true,
+        });
+        let events = until(&mut rx, |e| matches!(e, Event::Changes { .. })).await;
+        assert!(!events.iter().any(|e| matches!(e, Event::Rewound { .. })));
+        assert_eq!(
+            events.last(),
+            Some(&Event::Changes {
+                files: vec![row("a.txt", false, 1, 1, 1)]
+            })
+        );
+        assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "b0\n");
+        assert_eq!(std::fs::read_to_string(dir.join("c.txt")).unwrap(), "c0\n");
+
+        handle.send(Op::UserMessage {
+            text: "four".into(),
+        });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        {
+            let reqs = mock.requests.lock().unwrap();
+            let sent = reqs[reqs.len() - 2].messages.last().unwrap().text();
+            assert!(
+                sent.contains("The user rewound these files to an earlier state, undoing your later changes to them: b.txt, c.txt."),
+                "{sent}"
+            );
+        }
+        // The third turn's files are gone, so rewinding to it now undoes only what came
+        // after the rewind.
+        handle.send(Op::RewindPreview { to: third });
+        let events = until(&mut rx, |e| matches!(e, Event::RewindPreview { .. })).await;
+        let expected = Event::RewindPreview {
+            to: third,
+            files: vec![row("d.txt", false, 1, 1, 1)],
+        };
+        assert_eq!(events.last(), Some(&expected));
+        handle.send(Op::Shutdown);
+
+        let log = paths
+            .sessions_dir()
+            .join(project_key(&dir))
+            .join(format!("{}.jsonl", snap.session.id.0));
+        let loaded = crate::session::load(&log).unwrap();
+        assert_eq!(
+            loaded
+                .items
+                .iter()
+                .filter(|i| i.origin == low_types::Origin::User)
+                .count(),
+            4
+        );
+        let counts: Vec<usize> = loaded.checkpoints.iter().map(|c| c.1).collect();
+        assert_eq!(counts, vec![0, 1, 1, 1]);
+        let h2 = spawn(EngineConfig {
+            resume: Some(loaded),
+            ..config(
+                Arc::new(MockProvider::new([])),
+                dir.clone(),
+                true,
+                PermissionMode::AcceptEdits,
+            )
+        });
+        let (snap2, mut rx2) = h2.attach().await.unwrap();
+        assert_eq!(
+            snap2.changes,
+            vec![row("a.txt", false, 1, 1, 1), row("d.txt", false, 1, 1, 1)]
+        );
+        h2.send(Op::RewindPreview { to: third });
+        let events = until(&mut rx2, |e| matches!(e, Event::RewindPreview { .. })).await;
+        assert_eq!(events.last(), Some(&expected));
     }
 }
