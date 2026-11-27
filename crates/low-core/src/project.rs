@@ -5,7 +5,7 @@
 
 use crate::config::Paths;
 use crate::session::index::SessionIndex;
-use low_types::{Project, ProjectId};
+use low_types::{Project, ProjectFlags, ProjectId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -105,6 +105,29 @@ impl Projects {
         }
     }
 
+    /// Rename, pin or trust a project. `None` when there is no such project, else the
+    /// project as it is now and whether anything changed. Names are kept on one line; an
+    /// empty one goes back to the folder's name.
+    pub fn update(&mut self, id: &ProjectId, flags: &ProjectFlags) -> Option<(Project, bool)> {
+        let p = self.list.iter_mut().find(|p| &p.id == id)?;
+        let before = p.clone();
+        if let Some(pinned) = flags.pinned {
+            p.pinned = pinned;
+        }
+        if let Some(trusted) = flags.trusted {
+            p.trusted = trusted;
+        }
+        if let Some(name) = &flags.name {
+            let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+            p.name = if name.is_empty() {
+                display_name(&p.path)
+            } else {
+                name
+            };
+        }
+        Some((p.clone(), *p != before))
+    }
+
     pub fn remove(&mut self, id: &ProjectId) -> bool {
         let n = self.list.len();
         self.list.retain(|p| &p.id != id);
@@ -196,6 +219,33 @@ mod tests {
         assert_eq!(again.list().len(), 2);
         assert!(again.get(&pb.id).unwrap().pinned);
         assert!(p.add(&home.join("missing")).is_err());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn updates_the_name_pin_and_trust() {
+        let (home, paths) = home("update");
+        let a = home.join("alpha");
+        std::fs::create_dir_all(&a).unwrap();
+        let mut p = Projects::load(&paths);
+        let pa = p.add(&a).unwrap();
+        let flags = ProjectFlags {
+            pinned: Some(true),
+            trusted: Some(true),
+            name: Some("  Alpha\n  app ".into()),
+        };
+        let (now, changed) = p.update(&pa.id, &flags).unwrap();
+        assert!(changed && now.pinned && now.trusted);
+        assert_eq!(now.name, "Alpha app", "kept on one line");
+        assert!(!p.update(&pa.id, &flags).unwrap().1, "nothing new");
+        let reset = ProjectFlags {
+            name: Some(" ".into()),
+            ..Default::default()
+        };
+        let (now, _) = p.update(&pa.id, &reset).unwrap();
+        assert_eq!(now.name, "alpha", "the folder's name again");
+        assert!(now.pinned && now.trusted, "fields left out stay");
+        assert!(p.update(&ProjectId("missing".into()), &flags).is_none());
         let _ = std::fs::remove_dir_all(&home);
     }
 

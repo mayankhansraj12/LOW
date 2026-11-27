@@ -17,8 +17,8 @@ use crate::setup::Endpoints;
 use crate::wiring::{self, ModelRequest, SessionOptions, Target};
 use low_local::hf::Hub;
 use low_types::{
-    AppEvent, Event, JobId, JobSpec, Level, OpenSession, Project, ProjectId, SessionId,
-    SessionMeta, SessionStatus, StopReason, UnfinishedJob,
+    AppEvent, Event, JobId, JobSpec, Level, OpenSession, Project, ProjectFlags, ProjectId,
+    SessionId, SessionMeta, SessionStatus, StopReason, UnfinishedJob,
 };
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -224,6 +224,27 @@ impl Host {
         if removed {
             self.emit(AppEvent::ProjectsChanged);
         }
+    }
+
+    /// Rename, pin or trust a project (fields left out stay as they are) and return it as it
+    /// is now. Sends [`AppEvent::ProjectsChanged`] when anything changed.
+    pub fn set_project_flags(
+        &self,
+        id: &ProjectId,
+        flags: ProjectFlags,
+    ) -> Result<Project, HostError> {
+        let (project, changed) = {
+            let mut ps = self.inner.projects.lock().unwrap();
+            let (p, changed) = ps.update(id, &flags).ok_or(HostError::UnknownProject)?;
+            if changed {
+                ps.save()?;
+            }
+            (p, changed)
+        };
+        if changed {
+            self.emit(AppEvent::ProjectsChanged);
+        }
+        Ok(project)
     }
 
     fn sessions_dir_of(&self, project: &Project) -> PathBuf {
@@ -495,15 +516,20 @@ mod tests {
         }
     }
 
+    /// A host whose sessions answer "done", with everything under `home`.
+    fn start(home: &Path) -> (Host, mpsc::UnboundedReceiver<AppEvent>) {
+        let h = home.to_path_buf();
+        let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+        let mut cfg = HostConfig::new(paths);
+        cfg.targets = Some(Arc::new(|_req: &ModelRequest| Ok(mock_target("done"))));
+        Host::start(cfg)
+    }
+
     fn host(tag: &str) -> (PathBuf, Host, mpsc::UnboundedReceiver<AppEvent>) {
         let home = std::env::temp_dir().join(format!("low-host-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
-        let h = home.clone();
-        let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
-        let mut cfg = HostConfig::new(paths);
-        cfg.targets = Some(Arc::new(|_req: &ModelRequest| Ok(mock_target("done"))));
-        let (host, rx) = Host::start(cfg);
+        let (host, rx) = start(&home);
         (home, host, rx)
     }
 
@@ -611,6 +637,50 @@ mod tests {
         assert_eq!(snap.session.id, sa.id);
         assert!(!snap.items.is_empty(), "history restored");
         host.shutdown().await;
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[tokio::test]
+    async fn project_flags_change_persist_and_are_announced() {
+        let (home, host, mut rx) = host("flags");
+        let dir = home.join("parsekit");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = host.add_project(&dir).unwrap();
+        wait_for(&mut rx, |e| matches!(e, AppEvent::ProjectsChanged)).await;
+        assert!(!p.pinned && !p.trusted);
+
+        let flags = ProjectFlags {
+            pinned: Some(true),
+            trusted: Some(true),
+            name: Some("Parser kit".into()),
+        };
+        let now = host.set_project_flags(&p.id, flags.clone()).unwrap();
+        assert!(now.pinned && now.trusted);
+        assert_eq!(now.name, "Parser kit");
+        wait_for(&mut rx, |e| matches!(e, AppEvent::ProjectsChanged)).await;
+        assert_eq!(host.projects(), vec![now.clone()]);
+        // Only the name changes; the flags stay.
+        let renamed = host
+            .set_project_flags(
+                &p.id,
+                ProjectFlags {
+                    name: Some(String::new()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(renamed.name, "parsekit", "back to the folder's name");
+        assert!(renamed.pinned && renamed.trusted);
+        assert!(matches!(
+            host.set_project_flags(&ProjectId("000000000000".into()), flags),
+            Err(HostError::UnknownProject)
+        ));
+
+        // Saved: a host started later reads them back.
+        host.shutdown().await;
+        drop(host);
+        let (again, _rx) = start(&home);
+        assert_eq!(again.project(&p.id), Some(renamed));
         let _ = std::fs::remove_dir_all(&home);
     }
 
