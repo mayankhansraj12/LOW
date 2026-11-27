@@ -1,4 +1,4 @@
-//! Slash commands typed in the composer.
+//! Slash commands, `# note` and `!command` typed in the composer.
 
 use low_types::{Command, Op, PermissionMode, ReasoningLevel};
 
@@ -77,7 +77,7 @@ pub fn completions(prefix: &str) -> Vec<&'static (&'static str, &'static str, &'
         .collect()
 }
 
-/// Parse a composer line. `None` when it is not a slash command.
+/// Parse a composer line. `None` when it is not a slash command, `# note` or `!command`.
 pub fn parse(input: &str) -> Option<UiCommand> {
     let line = input.trim();
     // `# note` appends to the project's LOW.md.
@@ -90,6 +90,27 @@ pub fn parse(input: &str) -> Option<UiCommand> {
                 text: note.trim().to_string(),
             },
         }));
+    }
+    // `!command` runs a shell command and sends its output with the next message;
+    // `!!command` runs it for the user alone.
+    if let Some(rest) = line.strip_prefix('!') {
+        let (command, add_to_context) = match rest.strip_prefix('!') {
+            Some(c) => (c.trim(), false),
+            None => (rest.trim(), true),
+        };
+        return Some(if command.is_empty() {
+            UiCommand::Note(
+                "usage: !<command> runs it and shows the model its output; !!<command> runs it just for you"
+                    .into(),
+            )
+        } else {
+            UiCommand::Op(Op::Command {
+                command: Command::RunShell {
+                    command: command.to_string(),
+                    add_to_context,
+                },
+            })
+        });
     }
     if !line.starts_with('/') || line.starts_with("//") {
         return None;
@@ -219,5 +240,27 @@ mod tests {
             }))
         );
         assert_eq!(parse("#notaheading"), None);
+    }
+
+    #[test]
+    fn bang_runs_a_shell_command() {
+        let shell = |command: &str, add_to_context| {
+            Some(UiCommand::Op(Op::Command {
+                command: Command::RunShell {
+                    command: command.into(),
+                    add_to_context,
+                },
+            }))
+        };
+        assert_eq!(parse("!cargo test"), shell("cargo test", true));
+        assert_eq!(parse("  ! git status  "), shell("git status", true));
+        assert_eq!(parse("!!ls -la"), shell("ls -la", false));
+        assert_eq!(
+            parse("!for f in *.rs; do\n  wc -l $f\ndone"),
+            shell("for f in *.rs; do\n  wc -l $f\ndone", true)
+        );
+        assert!(matches!(parse("!"), Some(UiCommand::Note(_))));
+        assert!(matches!(parse("!! "), Some(UiCommand::Note(_))));
+        assert_eq!(parse("run !this"), None);
     }
 }
