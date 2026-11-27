@@ -1,0 +1,291 @@
+//! The memory-fit bar and the fit chip (ui-spec.md 5.10): what a local model takes of this
+//! machine's memory budget, by part.
+//!
+//! ```text
+//! Memory                                                        7.9 of 10.6 GB
+//! [==== weights =====================|== KV cache ====|=c=|                  ]
+//!  # Weights 5.4 GB   # KV cache 2.1 GB   # Compute 412 MB   # Free 2.7 GB
+//! ```
+
+use super::chip::Chip;
+use super::painter;
+use crate::ui::icons::{Glyph, Icon};
+use crate::ui::theme::{self, Fit, Type, look};
+use egui::{Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, Widget, WidgetInfo, pos2, vec2};
+use low_view::format;
+
+/// A model's memory, in MiB, against the budget (GPU memory free minus the headroom).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MemoryParts {
+    pub weights: u64,
+    pub kv_cache: u64,
+    pub compute: u64,
+    pub budget: u64,
+}
+
+impl MemoryParts {
+    pub fn used(&self) -> u64 {
+        self.weights + self.kv_cache + self.compute
+    }
+
+    pub fn free(&self) -> u64 {
+        self.budget.saturating_sub(self.used())
+    }
+
+    pub fn over(&self) -> bool {
+        self.used() > self.budget
+    }
+
+    /// The segment widths of a bar `width` wide: `round(part / budget * width)` each, in
+    /// the order weights, KV cache, compute (ui-spec.md 5.10, 12.4 E8).
+    pub fn widths(&self, width: f32) -> [f32; 3] {
+        let of = |part: u64| {
+            if self.budget == 0 {
+                0.0
+            } else {
+                (part as f64 / self.budget as f64 * f64::from(width)).round() as f32
+            }
+        };
+        [of(self.weights), of(self.kv_cache), of(self.compute)]
+    }
+
+    /// What a screen reader says: "7.9 of 10.6 gigabytes. Weights 5.4, KV cache 2.1,
+    /// compute 0.4, free 2.7".
+    pub fn spoken(&self) -> String {
+        let gb = |mib: u64| format!("{:.1}", mib as f64 / 1024.0);
+        format!(
+            "{} of {} gigabytes. Weights {}, KV cache {}, compute {}, free {}",
+            gb(self.used()),
+            gb(self.budget),
+            gb(self.weights),
+            gb(self.kv_cache),
+            gb(self.compute),
+            gb(self.free())
+        )
+    }
+}
+
+/// The bar is 8 high with radius 4; the thin plan form 4; over budget its last 8 pt are
+/// `error` (ui-spec.md 5.10).
+const BAR: f32 = 8.0;
+const THIN: f32 = 4.0;
+const OVER: f32 = 8.0;
+/// Legend squares: 8 x 8, radius 2.
+const SQUARE: f32 = 8.0;
+
+/// The memory-fit bar.
+pub struct FitBar<'a> {
+    parts: MemoryParts,
+    plan: Option<&'a str>,
+}
+
+impl<'a> FitBar<'a> {
+    /// The full form: label row, bar and legend.
+    pub fn new(parts: MemoryParts) -> Self {
+        Self { parts, plan: None }
+    }
+
+    /// The thin form for a model that is not running: segments at 60 %, no legend, one
+    /// line of text ("would use 3.1 of 10.6 GB at 64K context").
+    pub fn plan(parts: MemoryParts, text: &'a str) -> Self {
+        Self {
+            parts,
+            plan: Some(text),
+        }
+    }
+}
+
+impl Widget for FitBar<'_> {
+    fn ui(self, ui: &mut Ui) -> Response {
+        let look = look(ui);
+        let t = look.tokens();
+        let c = look.colors();
+        let w = ui.available_width();
+        let parts = self.parts;
+        let small = look.line(Type::Small);
+        let thin = self.plan.is_some();
+        let bar_h = if thin { THIN } else { BAR };
+        let label_h = if thin { 0.0 } else { small + t.space.sp4 };
+        let legend_h = if thin { 0.0 } else { t.space.sp8 + small };
+        let plan_h = if thin { t.space.sp4 + small } else { 0.0 };
+        let over_text = parts.over().then(|| {
+            format!(
+                "needs {}, {} more than this computer has for models",
+                format::memory(parts.used()),
+                format::memory(parts.used() - parts.budget)
+            )
+        });
+        let over_h = if over_text.is_some() && !thin {
+            t.space.sp4 + small
+        } else {
+            0.0
+        };
+        let h = label_h + bar_h + legend_h + plan_h + over_h;
+        let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+        if ui.is_rect_visible(rect) {
+            let p = painter(ui);
+            let mut y = rect.top();
+            if !thin {
+                let g = look.layout(ui.ctx(), "Memory", Type::Small, c.text, Fit::Extend);
+                p.galley(pos2(rect.left(), y), g, c.text);
+                let total = format::memory_of(parts.used(), parts.budget);
+                let g =
+                    look.layout_numbers(ui.ctx(), total, Type::Small, c.text_muted, Fit::Extend);
+                p.galley(pos2(rect.right() - g.size().x, y), g, c.text_muted);
+                y += label_h;
+            }
+            let bar = Rect::from_min_size(pos2(rect.left(), y), vec2(w, bar_h));
+            let r = theme::corner(bar_h / 2.0);
+            if look.palette.high_contrast {
+                p.rect_stroke(
+                    bar,
+                    r,
+                    Stroke::new(t.stroke.hairline, c.border),
+                    StrokeKind::Inside,
+                );
+            } else {
+                p.rect_filled(bar, r, c.border);
+            }
+            let alpha = if thin { 0.6 } else { 1.0 };
+            let colors = [c.accent, c.user, c.tool].map(|col| col.gamma_multiply(alpha));
+            let gap = t.stroke.hairline;
+            // Rounded only at the bar's ends.
+            let rr = (bar_h / 2.0).round() as u8;
+            let left = egui::CornerRadius {
+                nw: rr,
+                sw: rr,
+                ne: 0,
+                se: 0,
+            };
+            let right = egui::CornerRadius {
+                nw: 0,
+                sw: 0,
+                ne: rr,
+                se: rr,
+            };
+            if parts.over() {
+                let solid = Rect::from_min_size(bar.min, vec2((w - OVER).max(0.0), bar_h));
+                p.rect_filled(solid, left, colors[0]);
+                let tail = Rect::from_min_max(pos2(bar.right() - OVER, bar.top()), bar.max);
+                p.rect_filled(tail, right, c.error);
+            } else {
+                let mut x = bar.left();
+                let mut first = true;
+                for (sw, col) in parts.widths(w).into_iter().zip(colors) {
+                    if sw <= 0.0 {
+                        continue;
+                    }
+                    let seg = Rect::from_min_size(pos2(x, bar.top()), vec2(sw, bar_h));
+                    let corners = if first {
+                        left
+                    } else {
+                        egui::CornerRadius::ZERO
+                    };
+                    p.rect_filled(seg, corners, col);
+                    first = false;
+                    x += sw + gap;
+                }
+            }
+            y += bar_h;
+            if let Some(text) = self.plan {
+                let g = look.layout(ui.ctx(), text, Type::Small, c.text_muted, Fit::Truncate(w));
+                p.galley(pos2(rect.left(), y + t.space.sp4), g, c.text_muted);
+            } else {
+                y += t.space.sp8;
+                let mut x = rect.left();
+                let legend = [
+                    ("Weights", parts.weights, c.accent),
+                    ("KV cache", parts.kv_cache, c.user),
+                    ("Compute", parts.compute, c.tool),
+                    ("Free", parts.free(), c.border),
+                ];
+                for (name, mib, col) in legend {
+                    let sq = Rect::from_min_size(
+                        pos2(x, y + (small - SQUARE) / 2.0),
+                        vec2(SQUARE, SQUARE),
+                    );
+                    p.rect_filled(sq, theme::corner(2.0), col);
+                    x += SQUARE + t.space.sp4;
+                    let g = look.layout(ui.ctx(), name, Type::Small, c.text_muted, Fit::Extend);
+                    let gw = g.size().x;
+                    p.galley(pos2(x, y), g, c.text_muted);
+                    x += gw + t.space.sp4;
+                    let g = look.layout_numbers(
+                        ui.ctx(),
+                        format::memory(mib),
+                        Type::Small,
+                        c.text,
+                        Fit::Extend,
+                    );
+                    let gw = g.size().x;
+                    p.galley(pos2(x, y), g, c.text);
+                    x += gw + t.space.sp16;
+                }
+                y += small;
+                if let Some(text) = &over_text {
+                    let g = look.layout(
+                        ui.ctx(),
+                        text.as_str(),
+                        Type::Small,
+                        c.error,
+                        Fit::Truncate(w),
+                    );
+                    p.galley(pos2(rect.left(), y + t.space.sp4), g, c.error);
+                }
+            }
+        }
+        let spoken = parts.spoken();
+        resp.widget_info(|| WidgetInfo::labeled(Role::Image, true, "Memory"));
+        ui.ctx()
+            .accesskit_node_builder(resp.id, |n| n.set_value(spoken));
+        resp
+    }
+}
+
+/// The verdict of the fit planner as a chip (ui-spec.md 5.10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FitChip {
+    Fits,
+    Tight,
+    TooBig,
+    /// While a file's header is read.
+    Checking,
+    /// With no network.
+    Unknown,
+}
+
+impl Widget for FitChip {
+    fn ui(self, ui: &mut Ui) -> Response {
+        let chip = match self {
+            FitChip::Fits => Chip::new("Fits").ok().glyph(Glyph::Check),
+            FitChip::Tight => Chip::new("Tight").warn().icon(Icon::Alert),
+            FitChip::TooBig => Chip::new("Too big").err().glyph(Glyph::Cross),
+            FitChip::Checking => Chip::new("Checking").quiet().spinner(),
+            FitChip::Unknown => Chip::new("Unknown").quiet(),
+        };
+        ui.add(chip)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn segments_are_their_share_of_the_budget_rounded() {
+        let p = MemoryParts {
+            weights: 5530,
+            kv_cache: 2150,
+            compute: 410,
+            budget: 10854,
+        };
+        assert_eq!(p.widths(400.0), [204.0, 79.0, 15.0]);
+        assert!(!p.over());
+        assert_eq!(
+            p.spoken(),
+            "7.9 of 10.6 gigabytes. Weights 5.4, KV cache 2.1, compute 0.4, free 2.7"
+        );
+        let none = MemoryParts::default();
+        assert_eq!(none.widths(100.0), [0.0; 3]);
+    }
+}

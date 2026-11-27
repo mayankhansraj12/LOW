@@ -13,10 +13,13 @@ pub mod button;
 pub mod card;
 pub mod chip;
 pub mod field;
+pub mod fitbar;
 pub mod icon_button;
 pub mod picker;
+pub mod progress;
 pub mod scroll;
 pub mod segmented;
+pub mod skeleton;
 pub mod status;
 pub mod tabs;
 pub mod toggle;
@@ -27,9 +30,12 @@ pub use button::Button;
 pub use card::Card;
 pub use chip::{Badge, Chip, KeyCap, Keycap, Keys};
 pub use field::{NumberField, ShortcutField, TextField};
+pub use fitbar::{FitBar, FitChip, MemoryParts};
 pub use icon_button::IconButton;
 pub use picker::{Menu, MenuEntry, MenuItem, Picker};
+pub use progress::ProgressBar;
 pub use segmented::{Segment, Segmented};
+pub use skeleton::Skeleton;
 pub use status::{SessionState, Spinner, StatusGlyph, ToolState};
 pub use tabs::{Tab, Tabs};
 pub use toggle::{Checkbox, Radio, RadioCard, RadioGroup, Toggle};
@@ -139,4 +145,9 @@ pub(crate) fn focus_ring(painter: &Painter, rect: Rect, radius: f32, look: &Look
 /// The point to draw a galley of `height` at so it is centred on `y`, starting at `x`.
 pub(crate) fn text_pos(x: f32, y: f32, height: f32) -> Pos2 {
     Pos2::new(x, y - height / 2.0)
+}
+
+/// Rounds a length to whole points (bars gain a point at a time, ui-spec.md 5.10).
+pub(crate) fn whole(v: f32) -> f32 {
+    v.round()
 }
