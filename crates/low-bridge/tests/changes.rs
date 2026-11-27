@@ -1,13 +1,13 @@
 //! Package R4 end to end: the real server on a `tokio::io::duplex`, `MockProvider` as the
-//! model. Changed files follow the agent's edits, `session.diff` numbers its lines, and
-//! the sidebar's renames, archives and project flags show in the lists, with their
-//! errors.
+//! model. Changed files follow the agent's edits, `session.diff` numbers its lines, a
+//! revert puts a file back, and the sidebar's renames, archives and project flags show in
+//! the lists, with their errors.
 
 mod common;
 
 use common::{Client, Home, Mirror};
 use low_bridge::BridgeConfig;
-use low_bridge::wire::{ChangedFile, DiffKind, DiffLine};
+use low_bridge::wire::{CellKind, ChangedFile, DiffKind, DiffLine};
 use low_core::host::HostConfig;
 use low_core::wiring::{ModelRequest, Target};
 use low_providers::mock::{MockProvider, MockReply};
@@ -71,6 +71,10 @@ async fn accept_edits(c: &mut Client, id: &str) {
 async fn send(c: &mut Client, id: &str, text: &str) {
     let r = c.ok("session.send", json!({"id": id, "text": text})).await;
     assert_eq!(r["action"], "sent");
+}
+
+async fn op(c: &mut Client, id: &str, op: Value) {
+    c.ok("session.op", json!({"id": id, "op": op})).await;
 }
 
 fn idle_with(m: &Mirror, files: usize) -> bool {
@@ -305,6 +309,72 @@ async fn session_diff_numbers_lines_and_shows_created_binary_and_deleted_files()
         }
     }
     assert_eq!(m.state.total_cells, cells);
+    c.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reverting_a_file_restores_it_and_drops_its_row() {
+    let home = Home::new("changes-revert");
+    let dir = home.folder("proj");
+    std::fs::write(dir.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+    let mut c = start(
+        &home,
+        vec![
+            tool("c1", "read", json!({"path": "a.txt"})),
+            tool(
+                "c2",
+                "edit",
+                json!({"path": "a.txt", "old": "two", "new": "TWO"}),
+            ),
+            tool(
+                "c3",
+                "write",
+                json!({"path": "made.txt", "content": "made\n"}),
+            ),
+            MockReply::text("Done."),
+        ],
+    );
+    c.hello().await;
+    let (_, id) = c.new_session(&dir).await;
+    let mut m = c.attach(&id, 200).await;
+    accept_edits(&mut c, &id).await;
+    send(&mut c, &id, "Edit a.txt and make a file.").await;
+    c.follow(&mut m, |m| idle_with(m, 2)).await;
+
+    // The row goes, the file is as it was, and the transcript says so.
+    let revert = |path: &str| json!({"type": "revert_file", "data": {"path": path}});
+    op(&mut c, &id, revert("a.txt")).await;
+    c.follow(&mut m, |m| idle_with(m, 1)).await;
+    assert_eq!(m.state.changes, [file("made.txt", true, 1, 0, 1)]);
+    assert_eq!(read(&dir, "a.txt"), "one\ntwo\nthree\n");
+    c.follow(&mut m, |m| {
+        m.state.cells.iter().any(|c| {
+            c.kind == CellKind::Notice
+                && c.text == "reverted a.txt to its state before this session"
+        })
+    })
+    .await;
+    let (kind, _) = c
+        .fails("session.diff", json!({"id": id, "path": "a.txt"}))
+        .await;
+    assert_eq!(kind, "bad_params");
+
+    // A file the session created is deleted.
+    op(&mut c, &id, revert("made.txt")).await;
+    c.follow(&mut m, |m| idle_with(m, 0)).await;
+    assert!(!dir.join("made.txt").exists());
+
+    // Nothing left to revert: the engine says so in the transcript.
+    op(&mut c, &id, revert("a.txt")).await;
+    c.follow(&mut m, |m| {
+        m.last().is_some_and(|c| {
+            c.kind == CellKind::Notice
+                && c.text == "a.txt has no changes from this session to revert"
+        })
+    })
+    .await;
+    let again = c.attach(&id, 200).await;
+    assert!(again.state.changes.is_empty());
     c.shutdown().await;
 }
 

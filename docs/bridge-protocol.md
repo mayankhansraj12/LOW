@@ -644,6 +644,14 @@ one at the end), a revert removes it, and a rewind that puts files back replaces
 The counts are those of the file's last change: a file edited outside the session is
 counted again at the next attach.
 
+**Reverting** is the engine's own `Op`, through `session.op`:
+`{"type":"revert_file","data":{"path":"src/parse.rs"}}` → `{}`. The file goes back to its
+content before the session first changed it (a file the session created is deleted), the
+model is told, the row leaves `changes`, and a notice cell says `reverted src/parse.rs to
+its state before this session`. During a turn the revert waits for the turn to end. A file
+with nothing to revert gets a notice cell instead (`src/parse.rs has no changes from this
+session to revert`).
+
 `session.diff` returns the change as `DiffLine`s:
 
 | `DiffLine` field | | |
@@ -937,7 +945,7 @@ Not part of version 1. Listed so the shapes can be agreed before anyone builds o
 
 | Proposal | Shape | Why, and status |
 |---|---|---|
-| Revert a changed file | `Op` `{"type":"revert_file","data":{"path":"src/a.rs"}}` | The Changes tab's Revert (S5). The engine work (agent d) uses this shape. The Swift `Op` already has `revertFile(path:)`; until the engine has it the host answers `bad_params`. |
+| Revert a changed file | `Op` `{"type":"revert_file","data":{"path":"src/a.rs"}}` | The Changes tab's Revert (S5). The engine has it and the host passes it through `session.op` (R4; section 9.7 says what follows). The Swift `Op` already has `revertFile(path:)`. |
 | `!command` | `Op` `command` `{"type":"run_shell","data":{"command":"ls"}}` | The composer's `!` (S4), once the engine has `Command::RunShell`. |
 | Open progress | `app.event` `{"type":"opening","data":{"project":…,"label":"loading granite-4.2-3b (2.0 GB)"}}` | Shown while `session.open` waits for a local model. |
 | Models to choose | `models.list {}` → `{"models":[{"model":"local/granite-4.2-3b","name":"IBM Granite 4.2 3B","local":true}]}` | The composer's model picker (S4) without starting jobs. |
