@@ -5,7 +5,8 @@ import LowProtocol
 import Testing
 
 /// Every job event maps to a download state of ui-spec 6.5, with its bar, facts and
-/// buttons.
+/// buttons, and the buttons go through the right calls.
+@MainActor
 @Suite("Onboarding: download states from job events")
 struct OnboardingDownloadTests {
     typealias Phase = OnboardingModel.DownloadPhase
@@ -17,9 +18,9 @@ struct OnboardingDownloadTests {
         _ state: JobState, done: Int = 0, total: Int = 0, note: String? = nil,
         message: String? = nil, result: JobResult? = nil, at: Int = 0
     ) -> Job {
-        Job(
-            id: 1, spec: spec, title: "Download granite-4.2-3b", state: state, done: done,
-            total: total, note: note, message: message, result: result, started: 0, updated: at)
+        ScriptedJobs.job(
+            1, spec, state, done: done, total: total, note: note, message: message,
+            result: result, at: at)
     }
 
     @Test("each job state maps to its download state")
@@ -117,5 +118,90 @@ struct OnboardingDownloadTests {
                 "1.6 of 2.0 GB · 18 MB/s · about 23 s left",
                 "Finished · 2.0 GB · added as local/granite-4.2-3b",
             ])
+    }
+
+    @Test("Pause, Resume, Cancel, Retry and Remove go through the host")
+    func buttons() async throws {
+        let h = try OnboardingHarness()
+        let jobs = ScriptedJobs(on: h.host)
+        h.model.getStarted()
+        await h.drain()
+        await h.model.local.download("granite-4.2-3b")
+        let spec = JobSpec.pull(spec: "granite-4.2-3b")
+        let total = 4_600_000_000
+        h.host.emit(
+            .job(ScriptedJobs.job(1, spec, .running, done: 100_000_000, total: total, at: 5)))
+        await h.drain()
+        #expect(h.model.local.download?.actions == [.pause, .cancel])
+
+        // Pause: the host cancels the job, and the row reads as paused.
+        await h.model.local.perform(.pause)
+        #expect(h.host.params(of: "jobs.cancel") == [["job": 1]])
+        h.host.emit(
+            .job(ScriptedJobs.job(1, spec, .cancelled, done: 1_200_000_000, total: total, at: 9)))
+        await h.drain()
+        #expect(h.model.local.download?.phase == .paused(done: 1_200_000_000, total: total))
+        #expect(h.model.local.download?.facts == "Paused at 1.2 of 4.6 GB")
+        #expect(h.model.local.download?.actions == [.resume, .cancel])
+
+        // Resume: the same spec again; the host goes on from the part it kept.
+        await h.model.local.perform(.resume)
+        #expect(jobs.specs == [spec, spec])
+        h.host.emit(
+            .job(ScriptedJobs.job(2, spec, .running, done: 1_300_000_000, total: total, at: 12)))
+        await h.drain()
+        #expect(h.model.local.download?.phase == .downloading(done: 1_300_000_000, total: total))
+        // A late event of the paused job changes nothing.
+        h.host.emit(.job(ScriptedJobs.job(1, spec, .failed, message: "late", at: 13)))
+        await h.drain()
+        #expect(h.model.local.download?.phase == .downloading(done: 1_300_000_000, total: total))
+
+        // Fails: Retry starts it again; Remove takes the row away.
+        h.host.emit(.job(ScriptedJobs.job(2, spec, .failed, message: "Connection lost", at: 20)))
+        await h.drain()
+        #expect(h.model.local.download?.phase == .failed(reason: "Connection lost"))
+        await h.model.local.perform(.retry)
+        #expect(jobs.specs.count == 3)
+        h.host.emit(.job(ScriptedJobs.job(3, spec, .failed, message: "Connection lost", at: 30)))
+        await h.drain()
+        await h.model.local.perform(.remove)
+        #expect(h.model.local.download == nil)
+
+        // Cancel while it runs: the row goes away once the host says so.
+        await h.model.local.download("granite-4.2-3b")
+        h.host.emit(.job(ScriptedJobs.job(4, spec, .running, done: 10, total: 1000, at: 40)))
+        await h.drain()
+        await h.model.local.perform(.cancel)
+        #expect(h.host.params(of: "jobs.cancel").last == ["job": 4])
+        #expect(h.model.local.download != nil)
+        h.host.emit(.job(ScriptedJobs.job(4, spec, .cancelled, done: 10, total: 1000, at: 41)))
+        await h.drain()
+        #expect(h.model.local.download == nil)
+    }
+
+    @Test("events that arrive before jobs.start answers are kept and replayed")
+    func early() async throws {
+        let h = try OnboardingHarness()
+        let spec = JobSpec.pull(spec: "granite-4.2-3b")
+        let pulled = PulledModel(
+            model: "local/granite-4.2-3b", path: "/m/g.gguf", bytes: 100, fetched: 100,
+            source: "https://huggingface.co/x")
+        // The host answers late: the job has run and finished by then.
+        h.host.on(RPC.JobsStart.self) { [host = h.host] params in
+            host.emit(.job(ScriptedJobs.job(9, params.spec, .running, done: 50, total: 100)))
+            host.emit(
+                .job(
+                    ScriptedJobs.job(
+                        9, params.spec, .done, done: 100, total: 100, result: .pull(pulled))))
+            await host.settle()
+            return JobStarted(job: ScriptedJobs.job(9, params.spec, .queued))
+        }
+        h.model.getStarted()
+        await h.drain()
+        await h.model.local.download("granite-4.2-3b")
+        await h.drain()
+        #expect(h.model.local.download?.spec == spec)
+        #expect(
+            h.model.local.download?.phase == .finished(bytes: 100, model: "local/granite-4.2-3b"))
     }
 }

@@ -2,10 +2,12 @@ import Foundation
 import LowModels
 import Testing
 
-/// The numbers onboarding prints follow `low_view::format` (its tests' vectors).
+/// The numbers onboarding prints follow `low_view::format` (its tests' vectors) and the
+/// rules of `low_core` it mirrors.
 @Suite("Onboarding: words and numbers")
 struct OnboardingFormatTests {
     typealias F = OnboardingFormat
+    typealias Local = OnboardingModel.LocalPath
 
     @Test("sizes, memory, rates and percentages")
     func numbers() {
@@ -48,5 +50,21 @@ struct OnboardingFormatTests {
         let now = Date(timeIntervalSince1970: 1_795_780_800)
         #expect(F.ago(now.addingTimeInterval(-2 * 86_400), now: now) == "2 days ago")
         #expect(F.ago(now.addingTimeInterval(-21 * 86_400), now: now) == "3 weeks ago")
+    }
+
+    @Test("the fit guess and the suggestion of low-core")
+    func lowCoreRules() {
+        // `likely_fits`: the smallest file plus 1.5 GiB of room.
+        #expect(Local.likelyFits(gb: 3.0, budgetMb: 4437))
+        #expect(!Local.likelyFits(gb: 3.4, budgetMb: 4437))
+        #expect(Local.need(gb: 3.4) == 4779)
+        // `default_pick`: the largest within 60 % of the budget, else the smallest.
+        let sizes = [1.5, 2.0, 3.0]
+        #expect(Local.defaultPick(sizes, budgetMb: 4437) == 1)
+        #expect(Local.defaultPick([3.0], budgetMb: 4437) == 0)
+        #expect(Local.defaultPick([], budgetMb: 4437) == nil)
+        #expect(
+            Local.tooBig(needMb: 14_950, budgetMb: 10_854)
+                == "Needs 14.6 GB; this computer has 10.6 GB for models.")
     }
 }
