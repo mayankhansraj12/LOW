@@ -707,7 +707,7 @@ slow client gets the latest picture once rather than a backlog, and a hidden win
 (`ui.visible`) gets no frames until it shows again, then one.
 
 ```json
-{"method":"term.frame","params":{"id":"20261127-0915-k3f9aq","seq":2,"cols":80,"rows":24,"cursor":[5,21],"full":false,"lines":[{"y":21,"runs":[{"x":0,"t":"│","fg":"#30353f"},{"x":2,"t":">","fg":"#5fbfa6","a":1},{"x":4,"t":"h","fg":"#d8dbe2"},{"x":79,"t":"│","fg":"#30353f"}]}]}}
+{"method":"term.frame","params":{"id":"20261127-0915-k3f9aq","seq":5,"cols":80,"rows":24,"cursor":[5,21],"full":false,"lines":[{"y":21,"runs":[{"x":0,"t":"│","fg":"#5fbfa6"},{"x":2,"t":"> h"},{"x":5,"t":"漢"},{"x":7,"t":"字"},{"x":79,"t":"│","fg":"#5fbfa6"}]}]}}
 ```
 
 | `TermFrame` field | | |
@@ -923,7 +923,7 @@ may come out of order (`errors.jsonl` shows it).
 | `composer.jsonl` | Every `session.send` action and every `Op` and `Command`, with the cells and status they cause: dividers, reports, notices (`set_model` gets a warning), a compaction, interrupt, rewind |
 | `paging.jsonl` | A 3-cell window of 10, three pages of older cells (the last one short), a cut tool output, tool cells replayed from the log, a table, `/rewind` and a rewind that truncates and restores files |
 | `jobs_pull.jsonl` | Onboarding on an 8 GB machine: `models.overview`, a download with progress, a cancelled and a failed download, a key check, a model list, `jobs.list` |
-| `term_basic.jsonl` | `term.open` with wide glyphs, every input form, partial and full frames, resize, close |
+| `term_basic.jsonl` | The saved session in the terminal view, recorded from the host: `term.open`, wide glyphs from an input method, every input form, changed rows, a frame where only the cursor moved, inputs that change nothing, a full frame after a resize, close |
 | `settings.jsonl` | `settings.get` and `.set`, `prefs.set`, themes, keys, `rules.check` |
 | `errors.jsonl` | Every error kind, an unknown method, bad params, a protocol mismatch, `cancelled` at shutdown, out-of-order replies |
 
