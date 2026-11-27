@@ -52,6 +52,9 @@ All notable changes to LOW are documented here. The format follows
 - API keys are saved in the OS keychain (macOS Keychain, Windows Credential Manager, the
   Secret Service on Linux), with `credentials.toml` as the fallback; `low auth status`
   shows where each key comes from, and `LOW_KEYCHAIN=off` keeps keys in the file.
+- Background jobs in the session host for the app: model downloads with progress that
+  pause (cancel) and resume, and survive a restart (`<state>/jobs.json`); API key checks
+  and provider model lists. Setup and pull logic now live in `low-core`, shared by the CLI.
 
 ### Fixed
 - Saved keys (`low auth set openai|openrouter`) are used for the built-in OpenAI and

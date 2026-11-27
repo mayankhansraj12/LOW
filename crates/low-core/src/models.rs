@@ -763,7 +763,7 @@ mod tests {
                 while !fake.has_stalled() {
                     tokio::time::sleep(std::time::Duration::from_millis(10)).await;
                 }
-                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
             } => {}
         }
         let dest = destinations(&paths, &plan, 1).remove(0);

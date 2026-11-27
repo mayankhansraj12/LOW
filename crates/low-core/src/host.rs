@@ -3,20 +3,27 @@
 //! It owns the project list, the session index and one engine per open session, and turns
 //! each engine's events into [`AppEvent`]s (status dots, "needs approval", finished) for the
 //! app's sidebar. Frontends still talk to an open session through its [`EngineHandle`];
-//! the host only watches.
+//! the host only watches. It also runs background jobs (downloads, key checks, model
+//! lists; see [`crate::jobs`]) and reports them as [`AppEvent::Job`].
 
 use crate::config::{self, Config, Paths};
 use crate::engine::{self, EngineHandle};
+use crate::jobs::{JobEnv, Jobs};
+use crate::models::{self, Machine, PullPlan};
 use crate::project::Projects;
+use crate::secrets::{KeyStore, Keys};
 use crate::session::index::SessionIndex;
+use crate::setup::Endpoints;
 use crate::wiring::{self, ModelRequest, SessionOptions, Target};
+use low_local::hf::Hub;
 use low_types::{
-    AppEvent, Event, Level, OpenSession, Project, ProjectId, SessionId, SessionMeta, SessionStatus,
-    StopReason,
+    AppEvent, Event, JobId, JobSpec, Level, OpenSession, Project, ProjectId, SessionId,
+    SessionMeta, SessionStatus, StopReason, UnfinishedJob,
 };
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::sync::mpsc;
 
 /// Builds the model for a session instead of the normal resolution (tests, self-test).
@@ -27,6 +34,15 @@ pub struct HostConfig {
     /// `auto` permission mode may be chosen (there is no OS sandbox yet).
     pub auto_allowed: bool,
     pub targets: Option<TargetFactory>,
+    /// Hugging Face endpoint for downloads; `None` reads `HF_ENDPOINT` and `HF_TOKEN`.
+    pub hub: Option<Hub>,
+    /// Provider addresses for key checks and model lists.
+    pub endpoints: Endpoints,
+    /// Where jobs read saved keys; `None` uses the process default
+    /// (see [`crate::secrets::use_os_keychain`], called before the host starts).
+    pub key_store: Option<Arc<dyn KeyStore>>,
+    /// The GPU budget for fit verdicts; `None` probes the machine.
+    pub machine: Option<Machine>,
 }
 
 impl HostConfig {
@@ -35,6 +51,10 @@ impl HostConfig {
             paths,
             auto_allowed: false,
             targets: None,
+            hub: None,
+            endpoints: Endpoints::default(),
+            key_store: None,
+            machine: None,
         }
     }
 }
@@ -75,6 +95,7 @@ struct Inner {
     slots: Mutex<HashMap<SessionId, Slot>>,
     /// Local servers started by sessions of this process; stopped at shutdown.
     owned_servers: Mutex<BTreeSet<String>>,
+    jobs: Arc<Jobs>,
     tx: mpsc::UnboundedSender<AppEvent>,
 }
 
@@ -127,6 +148,17 @@ impl Host {
             let _ = projects.save();
         }
         let _ = index.save();
+        let keys = match cfg.key_store {
+            Some(store) => Keys::with_store(&cfg.paths, Some(store)),
+            None => Keys::new(&cfg.paths),
+        };
+        let env = JobEnv {
+            hub: cfg.hub,
+            endpoints: cfg.endpoints,
+            keys,
+            machine: cfg.machine,
+        };
+        let jobs = Jobs::new(cfg.paths.clone(), env, tx.clone());
         let host = Host {
             inner: Arc::new(Inner {
                 paths: cfg.paths,
@@ -137,6 +169,7 @@ impl Host {
                 index: Mutex::new(index),
                 slots: Mutex::new(HashMap::new()),
                 owned_servers: Mutex::new(BTreeSet::new()),
+                jobs,
                 tx,
             }),
         };
@@ -372,8 +405,52 @@ impl Host {
         }
     }
 
-    /// Close every session and stop the local servers this process started.
+    /// Start a background job and return its id at once; it reports as
+    /// [`AppEvent::Job`]. Starting a download that is already running returns that job.
+    /// A finished download is added to config.toml and the host's config reloaded.
+    pub fn start_job(&self, spec: JobSpec) -> JobId {
+        let host = self.clone();
+        self.inner.jobs.start(spec, self.config(), move |changed| {
+            if changed {
+                let _ = host.reload_config();
+            }
+        })
+    }
+
+    /// Stop a job. A download keeps what it fetched (`.part` files) and is listed in
+    /// [`Host::unfinished_jobs`]; starting its spec again resumes it.
+    pub fn cancel_job(&self, id: JobId) {
+        self.inner.jobs.cancel(id);
+    }
+
+    /// Jobs running now, oldest first.
+    pub fn running_jobs(&self) -> Vec<(JobId, JobSpec)> {
+        self.inner.jobs.running()
+    }
+
+    /// Downloads that stopped before they were done (cancelled, failed, or cut off when
+    /// the app last quit), kept in `<state>/jobs.json`.
+    pub fn unfinished_jobs(&self) -> Vec<UnfinishedJob> {
+        self.inner.jobs.unfinished()
+    }
+
+    /// Forget an unfinished download and delete its partial files.
+    pub fn discard_job(&self, id: JobId) -> bool {
+        self.inner.jobs.discard(id)
+    }
+
+    /// What a model repo offers and how each file would run here, to choose from before
+    /// starting a [`JobSpec::Pull`] with that file.
+    pub async fn plan_pull(&self, spec: &str) -> anyhow::Result<PullPlan> {
+        let env = self.inner.jobs.env();
+        let hub = env.hub.clone().unwrap_or_else(Hub::from_env);
+        models::plan(&self.config(), &hub, spec, None, env.machine.clone()).await
+    }
+
+    /// Close every session, stop running jobs (downloads stay resumable) and the local
+    /// servers this process started.
     pub async fn shutdown(&self) {
+        self.inner.jobs.stop_all(Duration::from_secs(3)).await;
         for id in self.open_sessions() {
             self.close(&id);
         }

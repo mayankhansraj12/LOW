@@ -7,6 +7,7 @@ pub mod config;
 pub mod context;
 pub mod engine;
 pub mod host;
+pub mod jobs;
 pub mod local;
 pub mod memory;
 pub mod models;
