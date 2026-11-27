@@ -62,7 +62,9 @@ impl FromStr for PermissionMode {
             "ask" | "default" => Ok(PermissionMode::Ask),
             "accept-edits" | "acceptedits" | "edits" => Ok(PermissionMode::AcceptEdits),
             "auto" => Ok(PermissionMode::Auto),
-            other => Err(format!("unknown mode `{other}` (use plan, ask, accept-edits or auto)")),
+            other => Err(format!(
+                "unknown mode `{other}` (use plan, ask, accept-edits or auto)"
+            )),
         }
     }
 }
@@ -129,15 +131,35 @@ pub enum Command {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum Op {
-    UserMessage { text: String },
+    UserMessage {
+        text: String,
+    },
     Interrupt,
-    Approval { request: RequestId, decision: Decision },
-    AskAnswer { request: RequestId, answer: String },
-    SetMode { mode: PermissionMode },
-    SetModel { model: ModelRef },
-    SetReasoning { level: Option<ReasoningLevel> },
-    Command { command: Command },
-    Rewind { to: ItemId, conversation: bool, files: bool },
+    Approval {
+        request: RequestId,
+        decision: Decision,
+    },
+    AskAnswer {
+        request: RequestId,
+        answer: String,
+    },
+    SetMode {
+        mode: PermissionMode,
+    },
+    SetModel {
+        model: ModelRef,
+    },
+    SetReasoning {
+        level: Option<ReasoningLevel>,
+    },
+    Command {
+        command: Command,
+    },
+    Rewind {
+        to: ItemId,
+        conversation: bool,
+        files: bool,
+    },
     /// Flush and stop at the next safe point (used for the TUI <-> GUI handover).
     Suspend,
     Shutdown,
@@ -220,7 +242,11 @@ pub struct ContextMeter {
 
 impl ContextMeter {
     pub fn percent(&self) -> f32 {
-        if self.window == 0 { 0.0 } else { self.used as f32 * 100.0 / self.window as f32 }
+        if self.window == 0 {
+            0.0
+        } else {
+            self.used as f32 * 100.0 / self.window as f32
+        }
     }
 }
 
@@ -249,12 +275,24 @@ pub enum Level {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum ServerEvent {
-    Loading { model: String },
+    Loading {
+        model: String,
+    },
     /// The server's own memory projection, read from its log before weights load.
-    Projection { needed_mib: u64, free_mib: u64 },
-    Ready { ctx: u32, port: u16 },
-    Log { line: String },
-    Exited { code: Option<i32> },
+    Projection {
+        needed_mib: u64,
+        free_mib: u64,
+    },
+    Ready {
+        ctx: u32,
+        port: u16,
+    },
+    Log {
+        line: String,
+    },
+    Exited {
+        code: Option<i32>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -426,12 +464,19 @@ mod tests {
 
     #[test]
     fn events_serialise_with_type_and_data() {
-        let e = Event::Todos { todos: vec![Todo { text: "x".into(), status: TodoStatus::Done }] };
+        let e = Event::Todos {
+            todos: vec![Todo {
+                text: "x".into(),
+                status: TodoStatus::Done,
+            }],
+        };
         let s = serde_json::to_string(&e).unwrap();
         assert!(s.starts_with("{\"type\":\"todos\""));
         let back: Event = serde_json::from_str(&s).unwrap();
         assert_eq!(back, e);
-        let op = Op::SetMode { mode: PermissionMode::AcceptEdits };
+        let op = Op::SetMode {
+            mode: PermissionMode::AcceptEdits,
+        };
         let s = serde_json::to_string(&op).unwrap();
         assert!(s.contains("accept-edits"));
     }
@@ -440,6 +485,9 @@ mod tests {
     fn mode_cycle_skips_auto_unless_allowed() {
         assert_eq!(PermissionMode::Plan.next(false), PermissionMode::Ask);
         assert_eq!(PermissionMode::Plan.next(true), PermissionMode::Auto);
-        assert_eq!("accept_edits".parse::<PermissionMode>().unwrap(), PermissionMode::AcceptEdits);
+        assert_eq!(
+            "accept_edits".parse::<PermissionMode>().unwrap(),
+            PermissionMode::AcceptEdits
+        );
     }
 }

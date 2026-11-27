@@ -109,7 +109,10 @@ impl Message {
     }
 
     pub fn assistant_text(text: impl Into<String>) -> Self {
-        Self::new(Role::Assistant, vec![ContentBlock::Text { text: text.into() }])
+        Self::new(
+            Role::Assistant,
+            vec![ContentBlock::Text { text: text.into() }],
+        )
     }
 
     /// Concatenated visible text of the message.
@@ -136,15 +139,17 @@ impl Message {
 
     pub fn tool_uses(&self) -> impl Iterator<Item = (&str, &str, &serde_json::Value)> {
         self.content.iter().filter_map(|b| match b {
-            ContentBlock::ToolUse { id, name, input, .. } => {
-                Some((id.as_str(), name.as_str(), input))
-            }
+            ContentBlock::ToolUse {
+                id, name, input, ..
+            } => Some((id.as_str(), name.as_str(), input)),
             _ => None,
         })
     }
 
     pub fn has_tool_uses(&self) -> bool {
-        self.content.iter().any(|b| matches!(b, ContentBlock::ToolUse { .. }))
+        self.content
+            .iter()
+            .any(|b| matches!(b, ContentBlock::ToolUse { .. }))
     }
 }
 

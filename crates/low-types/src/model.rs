@@ -12,7 +12,10 @@ pub struct ModelRef {
 
 impl ModelRef {
     pub fn new(provider: impl Into<String>, model: impl Into<String>) -> Self {
-        Self { provider: provider.into(), model: model.into() }
+        Self {
+            provider: provider.into(),
+            model: model.into(),
+        }
     }
 }
 
@@ -214,7 +217,13 @@ mod tests {
 
     #[test]
     fn reasoning_level_parses_and_serialises() {
-        assert_eq!("xhigh".parse::<ReasoningLevel>().unwrap(), ReasoningLevel::XHigh);
-        assert_eq!(serde_json::to_string(&ReasoningLevel::XHigh).unwrap(), "\"xhigh\"");
+        assert_eq!(
+            "xhigh".parse::<ReasoningLevel>().unwrap(),
+            ReasoningLevel::XHigh
+        );
+        assert_eq!(
+            serde_json::to_string(&ReasoningLevel::XHigh).unwrap(),
+            "\"xhigh\""
+        );
     }
 }
