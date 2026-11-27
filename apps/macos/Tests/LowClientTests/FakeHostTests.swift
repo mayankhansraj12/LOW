@@ -123,32 +123,18 @@ struct FakeHostTests {
 /// LowFakeHost speaks the protocol over real pipes, as `low host --stdio` would.
 @Suite("LowFakeHost")
 struct LowFakeHostTests {
-    /// The built binary, wherever this SwiftPM build system put it.
-    static let binary: URL? = {
-        var package = URL(fileURLWithPath: #filePath)
-        for _ in 0..<3 { package.deleteLastPathComponent() }
-        let candidates = [
-            ".build/out/Products/Debug/LowFakeHost", ".build/debug/LowFakeHost",
-            ".build/arm64-apple-macosx/debug/LowFakeHost",
-            ".build/x86_64-apple-macosx/debug/LowFakeHost",
-        ]
-        return candidates.map { package.appendingPathComponent($0) }
-            .first { FileManager.default.isExecutableFile(atPath: $0.path) }
-    }()
-
-    @Test(
-        "answers hello and shutdown on stdio",
-        .enabled(if: binary != nil, "LowFakeHost is not built"))
+    @Test("answers hello and shutdown on stdio")
     func stdio() throws {
+        let binary = try #require(FakeHostBinary.url, "LowFakeHost is not built")
         let process = Process()
-        process.executableURL = Self.binary
+        process.executableURL = binary
         process.arguments = ["hello"]
         let input = Pipe()
         let output = Pipe()
         process.standardInput = input
         process.standardOutput = output
         try process.run()
-        var reader = LineReader(output.fileHandleForReading)
+        var reader = Lines(output.fileHandleForReading)
 
         let hello = try Wire.requestLine(
             id: 41, method: "hello",
@@ -176,22 +162,19 @@ struct LowFakeHostTests {
 }
 
 /// Blocking line reads for the test.
-private struct LineReader {
+private struct Lines {
     let handle: FileHandle
-    var buffer = Data()
+    var reader = LineReader()
+    var ready: [Data] = []
 
     init(_ handle: FileHandle) { self.handle = handle }
 
     mutating func next() -> Data? {
-        while true {
-            if let newline = buffer.firstIndex(of: 0x0A) {
-                let line = buffer[buffer.startIndex..<newline]
-                buffer.removeSubrange(buffer.startIndex...newline)
-                return Data(line)
-            }
+        while ready.isEmpty {
             let more = handle.availableData
-            if more.isEmpty { return nil }
-            buffer.append(more)
+            if more.isEmpty { return reader.finish() }
+            ready = reader.feed(more)
         }
+        return ready.removeFirst()
     }
 }
