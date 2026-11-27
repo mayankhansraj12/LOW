@@ -49,6 +49,8 @@ pub struct EngineConfig {
     pub server: Option<ServerStatus>,
     /// Continue a saved session.
     pub resume: Option<crate::session::LoadedSession>,
+    /// Prices for cost tracking (cloud models).
+    pub pricing: Option<low_types::Pricing>,
 }
 
 type AttachReply = oneshot::Sender<(Snapshot, mpsc::UnboundedReceiver<Event>)>;
@@ -1198,6 +1200,9 @@ impl Engine {
 
             self.ctx.observe_usage(&streamed.usage, included);
             stats.usage.add(&streamed.usage);
+            if let Some(p) = &self.cfg.pricing {
+                *stats.cost_usd.get_or_insert(0.0) += p.cost(&streamed.usage);
+            }
             stats.requests += 1;
             if let Some(t) = &streamed.timings {
                 stats.read_ms += t.prompt_ms;
@@ -1743,6 +1748,7 @@ mod tests {
             system_extra: None,
             server: None,
             resume: None,
+            pricing: None,
         }
     }
 
