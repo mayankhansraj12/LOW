@@ -40,13 +40,33 @@ LOW is designed around that:
 | `low -p`: one-shot prompts with `text`, `json` and `stream-json` output | ✅ |
 | Local model manager: GGUF reader, memory-fit calculator, llama-server lifecycle (`low local inspect/plan/run/stop/ps`) | ✅ |
 | Hugging Face downloads with resume and checksum (`low local pull`) | 🚧 |
-| Agent loop with tools (read, write, edit, glob, grep, bash, todo, fetch) and permissions | 🚧 |
-| Context system: budgets, spill files, ranged reads, memory files, pins, compaction, rewind | 🚧 |
-| Terminal UI (ratatui) with themes | 🚧 |
+| Agent loop with tools (read, write, edit, glob, grep, bash, todo, fetch, ask) and permissions | ✅ |
+| Context system: append-only epochs, reading-speed budgets, spill files, ranged reads, memory files, compaction, `/context` | ✅ |
+| Context extras: re-injected pins, `@file` mentions, prompt pre-warming | 🚧 |
+| Terminal UI (ratatui) with themes, approvals, slash commands, live context meter | ✅ |
 | GUI (egui) with the same themes, switchable from the TUI | 🚧 |
 | Anthropic Messages API (prompt caching, adaptive thinking) | 🚧 |
 | Sessions: resume, rewind with file snapshots, export | 🚧 |
 | MCP client, hooks, sub-agents, OS sandboxes, OpenAI Responses API | planned (v0.2) |
+
+## Using it
+
+```sh
+low                      # interactive terminal UI in the current project
+low -p "fix the failing test" --mode accept-edits     # one-shot, with tools
+low -p "summarise README.md" --mode plan --output-format json
+```
+
+Permission modes: `plan` (read-only), `ask` (default: edits and commands ask first),
+`accept-edits`, and `auto` (needs `--dangerously-auto`). Allow specific commands with
+`--allow 'bash(cargo test*)'` or in `[permissions]` in the config.
+
+In the TUI: **Enter** sends, **Alt+Enter** adds a line, **Esc** stops, **Shift+Tab** cycles
+the mode, **Ctrl+T** shows reasoning, **Ctrl+O** expands tool output, **/** opens commands
+(`/context`, `/compact`, `/effort`, `/theme`, `/stats`, `/help`, …).
+
+Project instructions go in `LOW.md` (or `AGENTS.md`) at the repository root; a global one
+lives in `~/.config/low/LOW.md`.
 
 ## Accounts and providers
 

@@ -19,3 +19,13 @@ All notable changes to LOW are documented here. The format follows
   abort, adoption across processes and clean stop (`low local inspect|plan|run|stop|ps`).
 - Chat-template sniffing: tool support and thinking controls (`reasoning_effort`,
   `enable_thinking`) are detected automatically.
+- Agent engine: streaming tool loop with approvals, interrupts, retries, loop detection,
+  tool-call repair and compaction; tools `read`, `write`, `edit`, `glob`, `grep`, `bash`,
+  `todo`, `fetch`, `ask`, `exit_plan`.
+- Permission system: plan / ask / accept-edits / auto modes, allow-ask-deny rules, a path
+  guard for credential folders, and a shell classifier for risky commands.
+- Context engine: append-only epochs (prefix-cache friendly), tool-result caps sized to the
+  model's reading speed with spill files, usage reconciliation, `/context` report, memory
+  files (`LOW.md`, `AGENTS.md`, imports).
+- Terminal UI with four built-in themes, markdown rendering, approval dialogs, live reading
+  progress, context meter and slash commands; UI preferences persist in `<state>/ui.toml`.
