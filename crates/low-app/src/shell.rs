@@ -1,0 +1,317 @@
+//! The app shell: the model, one view per open session, and the frame loop.
+//!
+//! One frame: drain the inbox (host events, effect results, opened sessions) into the
+//! reducer, hand each session view its events, draw with [`crate::ui::frame`], reduce the
+//! UI's actions, and run the effects. Plain egui, so tests drive it without a window.
+
+use crate::bus::{Bus, Feed, Inbound, OpenedView};
+use crate::effects::{Executor, Picker};
+use crate::persist::Persister;
+use crate::session_ui::{GuiOptions, SessionUi, apply_theme};
+use crate::setup::Setup;
+use low_core::host::Host;
+use low_types::{AppEvent, SessionId};
+use low_view::app::{AppAction, AppModel, Effect, Outcome, Route, SavedState, UiAction, reduce};
+use low_view::{CellKind, Theme, UiPrefs};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
+use tokio::sync::mpsc::UnboundedReceiver;
+
+/// What session views are created with.
+#[derive(Clone)]
+pub struct ShellOptions {
+    pub theme: Theme,
+    pub themes_dir: PathBuf,
+    pub prefs: UiPrefs,
+    pub prefs_file: PathBuf,
+    pub auto_allowed: bool,
+}
+
+/// Everything the shell runs against.
+pub struct ShellParts {
+    pub host: Host,
+    pub host_events: UnboundedReceiver<AppEvent>,
+    pub rt: tokio::runtime::Handle,
+    pub setup: Arc<Setup>,
+    pub picker: Arc<dyn Picker>,
+    pub options: ShellOptions,
+    /// Where `app.toml` is written (`None`: nowhere).
+    pub state_file: Option<PathBuf>,
+}
+
+struct View {
+    ui: SessionUi,
+    feed: Arc<Feed>,
+    /// The sidebar has its title (from the first message).
+    titled: bool,
+}
+
+/// A session's title as the saved list will have it: the first line of the first message.
+fn first_message_title(ui: &SessionUi) -> Option<String> {
+    let cell = ui.state.cells.iter().find(|c| c.kind == CellKind::User)?;
+    let line: String = cell.text.lines().next()?.chars().take(60).collect();
+    (!line.trim().is_empty()).then_some(line)
+}
+
+pub struct Shell {
+    model: AppModel,
+    views: HashMap<SessionId, View>,
+    inbox: mpsc::Receiver<Inbound>,
+    bus: Bus,
+    exec: Executor,
+    persister: Option<Persister>,
+    options: ShellOptions,
+    theme: Theme,
+    /// Effects from start-up, run on the first frame (when the window exists).
+    queued: Vec<Effect>,
+    started: bool,
+    /// The window title last set.
+    title: String,
+}
+
+impl Shell {
+    pub fn new(mut model: AppModel, saved: &SavedState, parts: ShellParts) -> Self {
+        let (bus, inbox) = Bus::new();
+        bus.forward_host(&parts.rt, parts.host_events);
+        let exec = Executor::new(parts.host, parts.rt, bus.clone(), parts.setup, parts.picker);
+        let queued = model.start(saved);
+        Self {
+            model,
+            views: HashMap::new(),
+            inbox,
+            bus,
+            exec,
+            persister: parts
+                .state_file
+                .map(|f| Persister::start(f, Persister::INTERVAL)),
+            theme: parts.options.theme.clone(),
+            options: parts.options,
+            queued,
+            started: false,
+            title: String::new(),
+        }
+    }
+
+    pub fn model(&self) -> &AppModel {
+        &self.model
+    }
+
+    pub fn host(&self) -> &Host {
+        self.exec.host()
+    }
+
+    /// The view of the session on screen.
+    pub fn active_view(&mut self) -> Option<&mut SessionUi> {
+        let id = self.model.active.clone()?;
+        self.views.get_mut(&id).map(|v| &mut v.ui)
+    }
+
+    pub fn view(&mut self, id: &SessionId) -> Option<&mut SessionUi> {
+        self.views.get_mut(id).map(|v| &mut v.ui)
+    }
+
+    /// Sessions with a view (open and running).
+    pub fn view_count(&self) -> usize {
+        self.views.len()
+    }
+
+    /// Feed an action from outside the frame loop (start-up arguments, tests). Its effects
+    /// run on the next frame.
+    pub fn dispatch(&mut self, action: AppAction) {
+        let fx = reduce(&mut self.model, action);
+        self.queued.extend(fx);
+        self.bus.waker().now();
+    }
+
+    /// Draw one frame.
+    pub fn show(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        if !self.started {
+            self.started = true;
+            self.bus.waker().set(&ctx);
+            apply_theme(&ctx, &self.theme);
+        }
+        let queued = std::mem::take(&mut self.queued);
+        self.run(queued, &ctx);
+        let now = ctx.input(|i| i.time);
+        self.apply(AppAction::Tick { now }, &ctx);
+        self.drain(&ctx);
+        if let Some(r) = ctx.input(|i| i.viewport().inner_rect) {
+            self.apply(
+                AppAction::Ui(UiAction::WindowSize {
+                    width: r.width().round(),
+                    height: r.height().round(),
+                }),
+                &ctx,
+            );
+        }
+
+        let active = self.model.active.clone();
+        let view = active
+            .as_ref()
+            .and_then(|id| self.views.get_mut(id))
+            .map(|v| &mut v.ui);
+        let actions = crate::ui::frame(ui, &self.model, &self.theme, view);
+
+        if let Some(v) = active.as_ref().and_then(|id| self.views.get(id))
+            && v.ui.theme().name != self.theme.name
+        {
+            // The theme was changed in the session on screen: use it everywhere.
+            self.theme = v.ui.theme().clone();
+            for other in self.views.values_mut() {
+                other.ui.use_theme(self.theme.clone());
+            }
+        }
+        if !actions.is_empty() {
+            for a in actions {
+                self.apply(AppAction::Ui(a), &ctx);
+            }
+            // Draw the result (a different session, a new page) right away.
+            ctx.request_repaint();
+        }
+        self.update_visibility();
+        if let Some(t) = self.model.next_expiry() {
+            ctx.request_repaint_after(Duration::from_secs_f64((t - now).max(0.0)));
+        }
+        let title = match self.model.heading() {
+            Some((project, session)) => format!("{session} · {project} · LOW"),
+            None => "LOW".to_string(),
+        };
+        if title != self.title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
+    }
+
+    fn apply(&mut self, action: AppAction, ctx: &egui::Context) {
+        let fx = reduce(&mut self.model, action);
+        self.run(fx, ctx);
+    }
+
+    fn drain(&mut self, ctx: &egui::Context) {
+        while let Ok(msg) = self.inbox.try_recv() {
+            match msg {
+                Inbound::Action(a) => self.apply(a, ctx),
+                Inbound::Opened(v) => self.opened(*v, ctx),
+            }
+        }
+        let mut titled = Vec::new();
+        for (id, v) in self.views.iter_mut() {
+            for e in v.feed.take() {
+                v.ui.apply(&e);
+            }
+            if !v.titled
+                && let Some(title) = first_message_title(&v.ui)
+            {
+                v.titled = true;
+                titled.push(AppEvent::Titled {
+                    id: id.clone(),
+                    title,
+                });
+            }
+        }
+        for e in titled {
+            self.apply(AppAction::Host(e), ctx);
+        }
+        self.update_visibility();
+    }
+
+    fn opened(&mut self, v: OpenedView, ctx: &egui::Context) {
+        let OpenedView {
+            request,
+            id,
+            project,
+            model,
+            engine,
+            snapshot,
+            events,
+        } = v;
+        self.apply(
+            AppAction::Done(Outcome::Opened {
+                request,
+                id: id.clone(),
+                project,
+                model,
+            }),
+            ctx,
+        );
+        if !self.model.is_live(&id) {
+            // Closed while it was opening; the reducer has stopped it.
+            return;
+        }
+        let o = &self.options;
+        let mut ui = SessionUi::new(
+            &snapshot,
+            Box::new(engine),
+            GuiOptions {
+                theme: self.theme.clone(),
+                themes_dir: o.themes_dir.clone(),
+                prefs: o.prefs.clone(),
+                prefs_file: o.prefs_file.clone(),
+                auto_allowed: o.auto_allowed,
+                can_switch_to_tui: false,
+            },
+        );
+        ui.set_embedded(true);
+        let feed = Feed::start(self.exec.runtime(), self.bus.waker().clone(), events);
+        self.views.insert(
+            id,
+            View {
+                ui,
+                feed,
+                titled: false,
+            },
+        );
+    }
+
+    /// Only the session on screen asks for frames.
+    fn update_visibility(&mut self) {
+        let shown = (self.model.route == Route::Workspace)
+            .then(|| self.model.active.clone())
+            .flatten();
+        for (id, v) in &self.views {
+            let on = shown.as_ref() == Some(id);
+            if v.feed.is_visible() != on {
+                v.feed.set_visible(on);
+            }
+        }
+    }
+
+    fn run(&mut self, effects: Vec<Effect>, ctx: &egui::Context) {
+        for e in effects {
+            let now = match e {
+                Effect::SaveState => {
+                    if let Some(p) = &self.persister {
+                        p.save(self.model.saved());
+                    }
+                    None
+                }
+                Effect::Close(id) => {
+                    self.views.remove(&id);
+                    self.exec.run(Effect::Close(id), ctx)
+                }
+                e => self.exec.run(e, ctx),
+            };
+            // Answers known at once (a dialog's choice, a job's id) are reduced before any
+            // event that follows from them.
+            if let Some(o) = now {
+                self.apply(AppAction::Done(o), ctx);
+            }
+        }
+    }
+
+    /// Write the final state; call once the window has closed.
+    pub fn finish(&mut self) {
+        if let Some(p) = self.persister.take() {
+            p.finish(self.model.saved());
+        }
+    }
+}
+
+impl Drop for Shell {
+    fn drop(&mut self) {
+        self.finish();
+    }
+}
