@@ -357,26 +357,57 @@ impl Engine {
         }
     }
 
-    /// Record file changes made by tools since the last call.
+    /// Record file changes made since the last call, and tell frontends about tool changes.
     fn log_changes(&mut self) {
-        let new: Vec<crate::tools::FileChange> = {
+        let (new, all) = {
             let st = self.tool_state.lock().unwrap();
-            st.changes[self.logged_changes.min(st.changes.len())..].to_vec()
+            let new = &st.changes[self.logged_changes.min(st.changes.len())..];
+            if new.is_empty() {
+                return;
+            }
+            (new.to_vec(), st.changes.clone())
         };
         self.logged_changes += new.len();
+        let store = self.snapshot_dir();
         for c in new {
             self.log(crate::session::Record::Change {
-                path: c.path,
-                pre: c.pre,
-                call_id: c.call_id,
+                path: c.path.clone(),
+                pre: c.pre.clone(),
+                call_id: c.call_id.clone(),
                 revert: c.revert,
             });
+            if c.revert {
+                continue;
+            }
+            if let Some(s) = crate::changes::summary(&all, &c.path, &store, &self.cfg.cwd) {
+                self.emit(Event::FileChanged {
+                    path: s.path,
+                    call: c.call_id,
+                    created: s.created,
+                    added: s.added,
+                    removed: s.removed,
+                });
+            }
         }
     }
 
     /// Where file contents are saved before the session changes them.
     fn snapshot_dir(&self) -> PathBuf {
         self.session_dir.join("snapshots")
+    }
+
+    /// Files the session changed and has not reverted, with line counts against disk now.
+    fn change_summaries(&self) -> Vec<low_types::FileChangeSummary> {
+        let changes = self.tool_state.lock().unwrap().changes.clone();
+        crate::changes::summaries(&changes, &self.snapshot_dir(), &self.cfg.cwd)
+    }
+
+    /// The session's record of a file it changed and has not reverted.
+    fn changed(&self, path: &std::path::Path) -> Option<crate::changes::Changed> {
+        let st = self.tool_state.lock().unwrap();
+        crate::changes::changed_files(&st.changes)
+            .into_iter()
+            .find(|f| f.path == path)
     }
 
     /// The file changed under the model, so it has to read it again before editing it (a
@@ -458,6 +489,7 @@ impl Engine {
             pending: self.pending.clone(),
             meter: self.ctx.meter(),
             todos: self.todos.clone(),
+            changes: self.change_summaries(),
             mode: self.perms.mode,
             model: self.cfg.model_ref.clone(),
             reasoning: self.reasoning,
@@ -572,6 +604,7 @@ impl Engine {
                 conversation,
                 files,
             } => self.rewind(to, conversation, files),
+            Op::RevertFile { path } => self.revert_file(&path),
             Op::Suspend => self.emit(Event::Suspended),
             Op::Shutdown => self.shutdown = true,
             Op::Interrupt | Op::Approval { .. } | Op::AskAnswer { .. } => {}
@@ -921,11 +954,12 @@ impl Engine {
         let cp = self.checkpoints.iter().position(|c| c.0 == to);
         if files && let Some(keep) = cp.map(|i| self.checkpoints[i].1) {
             let store = self.snapshot_dir();
-            let (restores, mut failed) = {
+            let (restores, mut failed, undone) = {
                 let mut st = self.tool_state.lock().unwrap();
-                let plan = crate::changes::rewind_plan(&st.changes, keep, &store);
+                let (restores, failed) = crate::changes::rewind_plan(&st.changes, keep, &store);
+                let undone = st.changes.len() > keep;
                 st.changes.truncate(keep);
-                plan
+                (restores, failed, undone)
             };
             self.logged_changes = self.logged_changes.min(keep);
             let mut restored = 0;
@@ -952,6 +986,10 @@ impl Engine {
             } else if restored > 0 {
                 self.notice(Level::Info, format!("restored {restored} file(s)"));
             }
+            if undone {
+                let files = self.change_summaries();
+                self.emit(Event::Changes { files });
+            }
         }
         if conversation && self.ctx.rewind_to(to) {
             if let Some(i) = cp {
@@ -963,6 +1001,60 @@ impl Engine {
             let meter = self.ctx.meter();
             self.emit(Event::Context(meter));
         }
+    }
+
+    /// `Op::RevertFile`: put a file back as it was before the session first changed it.
+    fn revert_file(&mut self, path: &str) {
+        let full = tools::resolve(&self.cfg.cwd, path);
+        let shown = tools::display(&full, &self.cfg.cwd);
+        let Some(file) = self.changed(&full) else {
+            self.notice(
+                Level::Warn,
+                format!("{shown} has no changes from this session to revert"),
+            );
+            return;
+        };
+        let store = self.snapshot_dir();
+        // What is there now is saved first, so a rewind past this revert brings it back.
+        let reverted = crate::changes::stored(&store, file.base.as_deref()).and_then(|before| {
+            let now = crate::changes::save(&store, &full)?;
+            crate::changes::put_back(&full, before.as_deref())?;
+            Ok(now)
+        });
+        let now = match reverted {
+            Ok(now) => now,
+            Err(e) => {
+                self.notice(Level::Error, format!("cannot revert {shown}: {e}"));
+                return;
+            }
+        };
+        self.tool_state
+            .lock()
+            .unwrap()
+            .changes
+            .push(crate::tools::FileChange {
+                path: full.clone(),
+                pre: now,
+                call_id: "revert".into(),
+                revert: true,
+            });
+        self.forget_reads(&full);
+        self.log_changes();
+        self.ctx.queue_reminder(match file.base {
+            Some(_) => format!(
+                "The user reverted {shown} to its state before your changes. Read it again before you edit it."
+            ),
+            None => format!(
+                "The user reverted {shown} to its state before your changes: you had created it, so it no longer exists."
+            ),
+        });
+        self.emit(Event::FileReverted {
+            path: shown.clone(),
+        });
+        self.notice(
+            Level::Info,
+            format!("reverted {shown} to its state before this session"),
+        );
     }
 
     async fn compact(&mut self, cancel: &CancellationToken) -> Result<(), String> {
@@ -2174,5 +2266,374 @@ mod tests {
         let sent = serde_json::to_string(&*reqs[0].messages).unwrap();
         assert!(sent.contains("make it v1") && sent.contains("first done"));
         assert!(!sent.contains("make it v2"));
+    }
+
+    /// One model reply that makes several tool calls in a row.
+    fn calls(list: &[(&str, &str, Value)]) -> MockReply {
+        MockReply {
+            blocks: list
+                .iter()
+                .map(|(id, name, input)| ContentBlock::ToolUse {
+                    id: (*id).into(),
+                    name: (*name).into(),
+                    raw: Some(input.to_string()),
+                    input: input.clone(),
+                })
+                .collect(),
+            stop: StopReason::ToolUse,
+        }
+    }
+
+    /// Events up to and including the first one `stop` accepts.
+    async fn until(
+        rx: &mut mpsc::UnboundedReceiver<Event>,
+        stop: impl Fn(&Event) -> bool,
+    ) -> Vec<Event> {
+        let mut seen = Vec::new();
+        loop {
+            let e = tokio::time::timeout(Duration::from_secs(20), rx.recv())
+                .await
+                .expect("timed out waiting for an engine event")
+                .expect("the engine stopped");
+            let done = stop(&e);
+            seen.push(e);
+            if done {
+                return seen;
+            }
+        }
+    }
+
+    fn row(
+        path: &str,
+        created: bool,
+        added: u32,
+        removed: u32,
+        edits: u32,
+    ) -> low_types::FileChangeSummary {
+        low_types::FileChangeSummary {
+            path: path.into(),
+            created,
+            added,
+            removed,
+            edits,
+        }
+    }
+
+    fn user_items(events: &[Event]) -> Vec<low_types::ItemId> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                Event::ItemCommitted(i) if i.origin == low_types::Origin::User => Some(i.id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The paths of a kind of event, in order.
+    fn paths_of(events: &[Event], pick: fn(&Event) -> Option<&String>) -> Vec<String> {
+        events.iter().filter_map(pick).cloned().collect()
+    }
+
+    fn reverted(e: &Event) -> Option<&String> {
+        match e {
+            Event::FileReverted { path } => Some(path),
+            _ => None,
+        }
+    }
+
+    fn warning(e: &Event) -> Option<&String> {
+        match e {
+            Event::Notice {
+                level: Level::Warn,
+                text,
+            } => Some(text),
+            _ => None,
+        }
+    }
+
+    const A0: &str = "one\ntwo\nthree\n";
+    /// A byte-order mark, CRLF line ends and no final newline, which a revert must keep.
+    const B0: &str = "\u{feff}alpha\r\nbeta\r\ngamma";
+
+    /// A session after a turn that edited three files (one of them twice) and created one.
+    struct Edited {
+        dir: PathBuf,
+        handle: EngineHandle,
+        rx: mpsc::UnboundedReceiver<Event>,
+        mock: Arc<MockProvider>,
+        /// Events of that turn.
+        events: Vec<Event>,
+        /// `dir/new.txt` as the engine shows it.
+        new_txt: String,
+    }
+
+    async fn edited(name: &str) -> Edited {
+        let dir = tmp(name);
+        std::fs::write(dir.join("a.txt"), A0).unwrap();
+        std::fs::write(dir.join("b.txt"), B0).unwrap();
+        std::fs::write(dir.join("c.txt"), "keep\nold\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let exec = std::fs::Permissions::from_mode(0o755);
+            std::fs::set_permissions(dir.join("b.txt"), exec).unwrap();
+        }
+        let mock = Arc::new(MockProvider::new([
+            calls(&[
+                ("r1", "read", json!({"path": "a.txt"})),
+                ("r2", "read", json!({"path": "b.txt"})),
+                ("r3", "read", json!({"path": "c.txt"})),
+            ]),
+            calls(&[
+                (
+                    "e1",
+                    "edit",
+                    json!({"path": "a.txt", "old": "two", "new": "TWO\nTWO-AND-A-HALF"}),
+                ),
+                (
+                    "e2",
+                    "edit",
+                    json!({"path": "b.txt", "old": "beta", "new": "BETA"}),
+                ),
+                (
+                    "w1",
+                    "write",
+                    json!({"path": "c.txt", "content": "keep\nnew\nmore\n"}),
+                ),
+                (
+                    "w2",
+                    "write",
+                    json!({"path": "dir/new.txt", "content": "hello\nworld\n"}),
+                ),
+            ]),
+            MockReply::tool(
+                "e3",
+                "edit",
+                json!({"path": "a.txt", "old": "three", "new": "3"}),
+            ),
+            MockReply::text("done"),
+            MockReply::text("ok"),
+        ]));
+        let handle = spawn(config(
+            mock.clone(),
+            dir.clone(),
+            true,
+            PermissionMode::AcceptEdits,
+        ));
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        assert!(snap.changes.is_empty());
+        handle.send(Op::UserMessage {
+            text: "change things".into(),
+        });
+        let events = run_until_finished(&mut rx, &handle, |_| None).await;
+        let new_txt = tools::display(&tools::resolve(&dir, "dir/new.txt"), &dir);
+        Edited {
+            dir,
+            handle,
+            rx,
+            mock,
+            events,
+            new_txt,
+        }
+    }
+
+    #[tokio::test]
+    async fn file_changes_are_counted_from_before_the_session() {
+        let s = edited("changes").await;
+        let changed: Vec<(String, String, bool, u32, u32)> = s
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                Event::FileChanged {
+                    path,
+                    call,
+                    created,
+                    added,
+                    removed,
+                } => Some((path.clone(), call.clone(), *created, *added, *removed)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            changed,
+            vec![
+                ("a.txt".into(), "e1".into(), false, 2, 1),
+                ("b.txt".into(), "e2".into(), false, 1, 1),
+                ("c.txt".into(), "w1".into(), false, 2, 1),
+                (s.new_txt.clone(), "w2".into(), true, 2, 0),
+                // Counted from before the session, not from the previous edit.
+                ("a.txt".into(), "e3".into(), false, 3, 2),
+            ]
+        );
+        let (snap, _) = s.handle.attach().await.unwrap();
+        assert_eq!(
+            snap.changes,
+            vec![
+                row("a.txt", false, 3, 2, 2),
+                row("b.txt", false, 1, 1, 1),
+                row("c.txt", false, 2, 1, 1),
+                row(&s.new_txt, true, 2, 0, 1),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn reverts_restore_exact_bytes_and_tell_the_model() {
+        let Edited {
+            dir,
+            handle,
+            mut rx,
+            mock,
+            new_txt,
+            ..
+        } = edited("revert").await;
+        // Revert an edited file and the created one; refuse a file the session never
+        // changed and one it already reverted.
+        handle.send(Op::RevertFile {
+            path: "b.txt".into(),
+        });
+        handle.send(Op::RevertFile {
+            path: "dir/new.txt".into(),
+        });
+        handle.send(Op::RevertFile {
+            path: "never.txt".into(),
+        });
+        handle.send(Op::RevertFile {
+            path: dir.join("b.txt").display().to_string(),
+        });
+        let events = until(&mut rx, |e| warning(e).is_some_and(|t| t.contains("b.txt"))).await;
+        assert_eq!(
+            paths_of(&events, reverted),
+            vec!["b.txt".into(), new_txt.clone()]
+        );
+        let warnings = paths_of(&events, warning);
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(warnings[0].contains("never.txt"), "{warnings:?}");
+        assert!(!dir.join("never.txt").exists());
+        assert_eq!(
+            std::fs::read(dir.join("b.txt")).unwrap(),
+            B0.as_bytes(),
+            "byte for byte"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(dir.join("b.txt")).unwrap().permissions();
+            assert_eq!(mode.mode() & 0o777, 0o755, "permissions kept");
+        }
+        assert!(
+            !dir.join("dir").join("new.txt").exists(),
+            "created file deleted"
+        );
+        let (snap, _) = handle.attach().await.unwrap();
+        assert_eq!(
+            snap.changes,
+            vec![row("a.txt", false, 3, 2, 2), row("c.txt", false, 2, 1, 1)]
+        );
+
+        // The model hears about both reverts with the next message, and nothing else.
+        handle.send(Op::UserMessage {
+            text: "next".into(),
+        });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        let reqs = mock.requests.lock().unwrap();
+        let sent = reqs.last().unwrap().messages.last().unwrap().text();
+        assert!(
+            sent.contains("The user reverted b.txt to its state before your changes"),
+            "{sent}"
+        );
+        assert!(
+            sent.contains(&format!(
+                "The user reverted {new_txt} to its state before your changes"
+            )),
+            "{sent}"
+        );
+        assert!(!sent.contains("never.txt"), "{sent}");
+    }
+
+    #[tokio::test]
+    async fn a_revert_survives_resume_and_a_rewind_can_undo_it() {
+        let dir = tmp("revert-resume");
+        std::fs::write(dir.join("a.txt"), "a0\n").unwrap();
+        std::fs::write(dir.join("b.txt"), "b0\n").unwrap();
+        let mock = Arc::new(MockProvider::new([
+            calls(&[
+                ("r1", "read", json!({"path": "a.txt"})),
+                ("r2", "read", json!({"path": "b.txt"})),
+                (
+                    "e1",
+                    "edit",
+                    json!({"path": "a.txt", "old": "a0", "new": "a1"}),
+                ),
+            ]),
+            MockReply::text("first done"),
+            MockReply::tool(
+                "e2",
+                "edit",
+                json!({"path": "b.txt", "old": "b0", "new": "b1"}),
+            ),
+            MockReply::text("second done"),
+        ]));
+        let cfg = config(mock, dir.clone(), true, PermissionMode::AcceptEdits);
+        let paths = cfg.paths.clone();
+        let handle = spawn(cfg);
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage {
+            text: "change a".into(),
+        });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        handle.send(Op::UserMessage {
+            text: "change b".into(),
+        });
+        let second = user_items(&run_until_finished(&mut rx, &handle, |_| None).await)[0];
+        handle.send(Op::RevertFile {
+            path: "a.txt".into(),
+        });
+        until(&mut rx, |e| reverted(e).is_some()).await;
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "a0\n");
+        handle.send(Op::Shutdown);
+
+        let log = paths
+            .sessions_dir()
+            .join(project_key(&dir))
+            .join(format!("{}.jsonl", snap.session.id.0));
+        let loaded = crate::session::load(&log).unwrap();
+        assert_eq!(
+            loaded.changes.iter().map(|c| c.revert).collect::<Vec<_>>(),
+            vec![false, false, true]
+        );
+        let mock2 = Arc::new(MockProvider::new([MockReply::text("resumed")]));
+        let mut cfg2 = config(mock2, dir.clone(), true, PermissionMode::AcceptEdits);
+        cfg2.resume = Some(loaded);
+        let h2 = spawn(cfg2);
+        let (snap2, mut rx2) = h2.attach().await.unwrap();
+        assert_eq!(snap2.changes, vec![row("b.txt", false, 1, 1, 1)]);
+        h2.send(Op::RevertFile {
+            path: "a.txt".into(),
+        });
+        let events = until(&mut rx2, |e| warning(e).is_some()).await;
+        assert!(
+            warning(events.last().unwrap()).unwrap().contains("a.txt"),
+            "{events:?}"
+        );
+
+        // Rewinding to the start of the second turn goes back to how things were then: the
+        // revert came later, so `a` gets the model's edit back and `b` loses its edit.
+        h2.send(Op::Rewind {
+            to: second,
+            conversation: true,
+            files: true,
+        });
+        let events = until(&mut rx2, |e| matches!(e, Event::Rewound { .. })).await;
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "a1\n");
+        assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "b0\n");
+        let lists: Vec<&Vec<low_types::FileChangeSummary>> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Changes { files } => Some(files),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lists, vec![&vec![row("a.txt", false, 1, 1, 1)]]);
     }
 }

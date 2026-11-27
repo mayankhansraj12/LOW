@@ -2,9 +2,9 @@
 
 use crate::markdown::{self, MdBlock};
 use low_types::{
-    BlockKind, ContentBlock, ContextMeter, EpochReason, Event, Level, Origin, Pending,
-    PermissionMode, ReadProgressInfo, ReasoningLevel, SessionInfo, SessionStats, Snapshot, Timings,
-    Todo, ToolSummary, TurnStats, result_text,
+    BlockKind, ContentBlock, ContextMeter, EpochReason, Event, FileChangeSummary, Level, Origin,
+    Pending, PermissionMode, ReadProgressInfo, ReasoningLevel, SessionInfo, SessionStats, Snapshot,
+    Timings, Todo, ToolSummary, TurnStats, result_text,
 };
 use std::collections::VecDeque;
 use std::time::Instant;
@@ -79,6 +79,9 @@ pub struct AppState {
     pub model: String,
     pub reasoning: Option<ReasoningLevel>,
     pub todos: Vec<Todo>,
+    /// Files the session changed and has not reverted (the Changes panel), in the order it
+    /// first changed them.
+    pub changes: Vec<FileChangeSummary>,
     pub pending: VecDeque<Pending>,
     pub stats: SessionStats,
     pub last_turn: Option<TurnStats>,
@@ -135,6 +138,7 @@ impl AppState {
             model: snap.model.to_string(),
             reasoning: snap.reasoning,
             todos: snap.todos.clone(),
+            changes: snap.changes.clone(),
             pending: snap.pending.iter().cloned().collect(),
             stats: snap.stats.clone(),
             last_turn: None,
@@ -456,6 +460,29 @@ impl AppState {
                 }
                 self.push(Cell::new(CellKind::Divider, "rewound"));
             }
+            Event::FileChanged {
+                path,
+                created,
+                added,
+                removed,
+                ..
+            } => match self.changes.iter_mut().find(|c| c.path == *path) {
+                Some(c) => {
+                    c.created = *created;
+                    c.added = *added;
+                    c.removed = *removed;
+                    c.edits += 1;
+                }
+                None => self.changes.push(FileChangeSummary {
+                    path: path.clone(),
+                    created: *created,
+                    added: *added,
+                    removed: *removed,
+                    edits: 1,
+                }),
+            },
+            Event::FileReverted { path } => self.changes.retain(|c| c.path != *path),
+            Event::Changes { files } => self.changes = files.clone(),
             Event::TurnFinished { stats, .. } => {
                 self.busy = false;
                 self.reading = None;
@@ -531,6 +558,7 @@ mod tests {
             pending: Vec::new(),
             meter: ContextMeter::default(),
             todos: Vec::new(),
+            changes: Vec::new(),
             mode: PermissionMode::Ask,
             model: ModelRef::new("local", "m"),
             reasoning: None,
@@ -649,5 +677,45 @@ mod tests {
         assert_eq!(s.cells[1].title, "glob *.rs");
         assert_eq!(s.cells[1].text, "a.rs");
         assert!(s.cells[1].summary.as_ref().unwrap().ok);
+    }
+
+    #[test]
+    fn file_events_keep_the_changes_list() {
+        let row = |path: &str, created, added, removed, edits| FileChangeSummary {
+            path: path.into(),
+            created,
+            added,
+            removed,
+            edits,
+        };
+        let mut sn = snap();
+        sn.changes = vec![row("a.rs", false, 1, 1, 1)];
+        let mut s = AppState::new(&sn, false);
+        assert_eq!(s.changes, sn.changes);
+        let changed = |path: &str, created, added, removed| Event::FileChanged {
+            path: path.into(),
+            call: "c1".into(),
+            created,
+            added,
+            removed,
+        };
+        s.apply(&changed("a.rs", false, 3, 1));
+        s.apply(&changed("new.rs", true, 4, 0));
+        assert_eq!(
+            s.changes,
+            vec![row("a.rs", false, 3, 1, 2), row("new.rs", true, 4, 0, 1)]
+        );
+
+        s.apply(&changed("new.rs", true, 5, 0));
+
+        s.apply(&Event::FileReverted {
+            path: "a.rs".into(),
+        });
+        assert_eq!(s.changes, vec![row("new.rs", true, 5, 0, 2)]);
+
+        s.apply(&Event::Changes {
+            files: vec![row("b.rs", false, 0, 2, 1)],
+        });
+        assert_eq!(s.changes, vec![row("b.rs", false, 0, 2, 1)]);
     }
 }

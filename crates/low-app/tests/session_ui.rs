@@ -33,6 +33,7 @@ fn snapshot(busy: bool) -> Snapshot {
         pending: Vec::new(),
         meter: ContextMeter::default(),
         todos: Vec::new(),
+        changes: Vec::new(),
         mode: PermissionMode::Ask,
         model: ModelRef::new("mock", "demo"),
         reasoning: None,

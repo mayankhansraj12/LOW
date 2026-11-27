@@ -168,6 +168,13 @@ pub enum Op {
         conversation: bool,
         files: bool,
     },
+    /// Put a file the session changed back to its content before the session first changed
+    /// it (delete it if the session created it), and tell the model. Paths are relative to the
+    /// session's folder or absolute. Answered by [`Event::FileReverted`], or a notice if the
+    /// session never changed that file. Waits for a running turn to finish.
+    RevertFile {
+        path: String,
+    },
     /// Flush and stop at the next safe point (used for the TUI <-> GUI handover).
     Suspend,
     Shutdown,
@@ -384,6 +391,9 @@ pub struct Snapshot {
     pub meter: ContextMeter,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub todos: Vec<Todo>,
+    /// Files the session has changed and not reverted, in the order it first changed them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<FileChangeSummary>,
     pub mode: PermissionMode,
     pub model: ModelRef,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -474,6 +484,25 @@ pub enum Event {
     Rewound {
         to: ItemId,
     },
+    /// A tool changed a file. `created`, `added` and `removed` compare the file now with its
+    /// content before the session first changed it, the same numbers as its
+    /// [`Snapshot::changes`] entry, so a frontend can replace its row.
+    FileChanged {
+        path: String,
+        call: ToolCallId,
+        created: bool,
+        added: u32,
+        removed: u32,
+    },
+    /// The user reverted a file ([`Op::RevertFile`]); it is no longer among the changes.
+    FileReverted {
+        path: String,
+    },
+    /// The whole list of changed files, sent when it changes all at once (a rewind that
+    /// restored files).
+    Changes {
+        files: Vec<FileChangeSummary>,
+    },
     TurnFinished {
         reason: StopReason,
         stats: TurnStats,
@@ -502,6 +531,74 @@ mod tests {
         };
         let s = serde_json::to_string(&op).unwrap();
         assert!(s.contains("accept-edits"));
+    }
+
+    #[test]
+    fn file_change_messages_round_trip_and_old_snapshots_load() {
+        let row = FileChangeSummary {
+            path: "src/a.rs".into(),
+            created: false,
+            added: 3,
+            removed: 1,
+            edits: 2,
+        };
+        for e in [
+            Event::FileChanged {
+                path: "src/a.rs".into(),
+                call: "c1".into(),
+                created: true,
+                added: 4,
+                removed: 0,
+            },
+            Event::FileReverted {
+                path: "src/a.rs".into(),
+            },
+            Event::Changes {
+                files: vec![row.clone()],
+            },
+        ] {
+            let s = serde_json::to_string(&e).unwrap();
+            assert_eq!(serde_json::from_str::<Event>(&s).unwrap(), e);
+        }
+        let op = Op::RevertFile {
+            path: "src/a.rs".into(),
+        };
+        let s = serde_json::to_string(&op).unwrap();
+        assert_eq!(s, r#"{"type":"revert_file","data":{"path":"src/a.rs"}}"#);
+        assert_eq!(serde_json::from_str::<Op>(&s).unwrap(), op);
+
+        let mut snap = Snapshot {
+            session: SessionInfo {
+                id: SessionId("s".into()),
+                cwd: "/p".into(),
+                title: None,
+                created: "now".into(),
+            },
+            items: Vec::new(),
+            live: None,
+            pending: Vec::new(),
+            meter: ContextMeter::default(),
+            todos: Vec::new(),
+            changes: Vec::new(),
+            mode: PermissionMode::Ask,
+            model: ModelRef::new("local", "m"),
+            reasoning: None,
+            stats: SessionStats::default(),
+            server: None,
+            busy: false,
+        };
+        // Written the way an older version wrote it: no `changes` key at all.
+        let old = serde_json::to_string(&snap).unwrap();
+        assert!(!old.contains("\"changes\""), "{old}");
+        assert!(
+            serde_json::from_str::<Snapshot>(&old)
+                .unwrap()
+                .changes
+                .is_empty()
+        );
+        snap.changes.push(row);
+        let s = serde_json::to_string(&snap).unwrap();
+        assert_eq!(serde_json::from_str::<Snapshot>(&s).unwrap(), snap);
     }
 
     #[test]

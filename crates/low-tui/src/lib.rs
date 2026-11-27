@@ -226,6 +226,7 @@ mod tests {
                 ..Default::default()
             },
             todos: Vec::new(),
+            changes: Vec::new(),
             mode: PermissionMode::Ask,
             model: ModelRef::new("local", "bonsai"),
             reasoning: None,
