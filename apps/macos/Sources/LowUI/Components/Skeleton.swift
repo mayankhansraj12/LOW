@@ -36,21 +36,14 @@ public struct Skeleton: View {
             if look.lowMemory {
                 Text(Skeleton.word).lowFont(.small).foregroundStyle(look.color(.textMuted))
             } else {
-                GeometryReader { proxy in
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(0..<lines, id: \.self) { i in
-                            RoundedRectangle(cornerRadius: Tokens.Radius.xs, style: .continuous)
-                                .fill(look.layer(.hover))
-                                .frame(
-                                    width: (proxy.size.width
-                                        * Skeleton.widths[i % Skeleton.widths.count]).rounded(),
-                                    height: 12
-                                )
-                                .frame(height: look.size.bodyLine)
-                        }
+                SkeletonLayout(
+                    fractions: Skeleton.widths, lineHeight: look.size.bodyLine, barHeight: 12
+                ) {
+                    ForEach(0..<lines, id: \.self) { _ in
+                        RoundedRectangle(cornerRadius: Tokens.Radius.xs, style: .continuous)
+                            .fill(look.layer(.hover))
                     }
                 }
-                .frame(height: look.size.bodyLine * CGFloat(lines))
             }
         }
         .opacity(shown || !delayed ? 1 : 0)

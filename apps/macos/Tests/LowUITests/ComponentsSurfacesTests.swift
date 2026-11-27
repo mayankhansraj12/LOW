@@ -1,3 +1,4 @@
+import AppKit
 import LowProtocol
 import SwiftUI
 import Testing
@@ -146,6 +147,53 @@ struct ComponentsSurfacesTests {
         let size = try #require(
             renderedSize(Skeleton(lines: 3, delayed: false).frame(width: 200), Look()))
         #expect(size.height == 3 * Look().size.bodyLine)
+    }
+
+    @Test("floating surfaces cast their shadow outside their edge; high contrast casts none")
+    func shadows() throws {
+        func belowAndCorner(_ look: Look) throws -> (below: [UInt8], corner: [UInt8]) {
+            let surface = TooltipView("Sidebar", keycap: .action(.sidebar))
+            let size = try #require(renderedSize(surface, look))
+            let renderer = ImageRenderer(
+                content: surface.padding(24).background(look.color(.background)).look(look))
+            renderer.scale = 1
+            let rep = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+            func pixel(_ x: Int, _ y: Int) -> [UInt8] {
+                var samples = [Int](repeating: 0, count: max(4, rep.samplesPerPixel))
+                rep.getPixel(&samples, atX: x, y: y)
+                return samples.prefix(3).map { UInt8(clamping: $0) }
+            }
+            // 4 below the surface's bottom edge, under its middle: where the shadow falls.
+            let below = pixel(24 + Int(size.width) / 2, 24 + Int(size.height) + 4)
+            return (below, pixel(1, 1))
+        }
+        let dark = try belowAndCorner(Look())
+        #expect(dark.corner == [0x15, 0x17, 0x1b])
+        #expect(dark.below.reduce(0) { $0 + Int($1) } < dark.corner.reduce(0) { $0 + Int($1) })
+        let contrast = try belowAndCorner(Look(palette: .highContrast))
+        #expect(contrast.below == contrast.corner)
+        let lowMemory = try belowAndCorner(Look(lowMemory: true))
+        #expect(lowMemory.below == lowMemory.corner)
+    }
+
+    @Test("a progress bar's fill is the rounded fraction of its width")
+    func progressFill() throws {
+        let look = Look()
+        let renderer = ImageRenderer(
+            content: ProgressBar("x", value: 0.5).frame(width: 100).look(look))
+        renderer.scale = 1
+        let rep = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+        func pixel(_ x: Int) -> [UInt8] {
+            var samples = [Int](repeating: 0, count: max(4, rep.samplesPerPixel))
+            rep.getPixel(&samples, atX: x, y: 2)
+            return samples.prefix(3).map { UInt8(clamping: $0) }
+        }
+        let accent = look.palette.base.accent
+        let border = look.palette.base.border
+        #expect(pixel(25) == [accent.r, accent.g, accent.b])
+        #expect(pixel(48) == [accent.r, accent.g, accent.b])
+        #expect(pixel(52) == [border.r, border.g, border.b])
+        #expect(pixel(75) == [border.r, border.g, border.b])
     }
 
     @Test("shells: dialogs 440, popovers 320, tooltips at most 280, empty-state text 360")

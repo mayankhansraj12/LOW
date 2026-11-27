@@ -202,7 +202,9 @@ private struct FloatingSurface: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
         let shadow = elevation.shadow
+        // The content is clipped to the shape; the shadow, outside it, is not.
         content
+            .clipShape(shape)
             .background {
                 if look.shadows {
                     shape.fill(look.color(.overlay))
@@ -220,92 +222,37 @@ private struct FloatingSurface: ViewModifier {
                 )
                 .allowsHitTesting(false)
             }
-            .clipShape(shape)
-            .compositingGroup()
     }
 }
 
-/// Sizes its content to the content's own width, but never wider than `max` nor than the
-/// width offered: a label in it is cut with an ellipsis instead of overflowing (an inline
-/// picker is at most 220 wide, a tooltip 280).
-struct CappedWidth: Layout {
-    let max: CGFloat
-
-    init(_ max: CGFloat) {
-        self.max = max
+extension View {
+    /// Lets a control smaller than `hit_min` (24 x 24) be clicked over at least that much,
+    /// centred on it, without changing its size in the layout (5.1: "Every pointer target is
+    /// at least 24 x 24").
+    func hitTarget(width: CGFloat, height: CGFloat, look: Look) -> some View {
+        let minimum = look.fixed.hitMin
+        return contentShape(
+            HitArea(dx: max(0, (minimum - width) / 2), dy: max(0, (minimum - height) / 2)))
     }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard let child = subviews.first else { return .zero }
-        let ideal = child.sizeThatFits(ProposedViewSize(width: nil, height: proposal.height))
-        let width = Swift.min(ideal.width, max, proposal.width ?? .infinity)
-        return child.sizeThatFits(ProposedViewSize(width: width, height: proposal.height))
-    }
-
-    func placeSubviews(
-        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
-    ) {
-        subviews.first?.place(
-            at: bounds.origin,
-            proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+    /// Enter activates the focused control, as Space does (5.1). On macOS a focused button
+    /// takes Space only; Return goes to the window's default button unless a control
+    /// takes it, as every LOW control does.
+    public func activatesOnEnter(_ action: @escaping () -> Void) -> some View {
+        onKeyPress(.return) {
+            action()
+            return .handled
+        }
     }
 }
 
-/// Lays its children out in lines, left to right, starting a new line when the next one
-/// does not fit: each child at its own size, `spacing` apart, lines `lineSpacing` apart (the
-/// legend of the memory-fit bar, rows of chips).
-struct FlowLayout: Layout {
-    var spacing: CGFloat
-    var lineSpacing: CGFloat
+/// A rectangle grown by `dx` and `dy` beyond its frame, where a click still lands.
+private struct HitArea: Shape {
+    let dx: CGFloat
+    let dy: CGFloat
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let lines = arrange(subviews, width: proposal.width ?? .infinity)
-        let width = lines.map(\.width).max() ?? 0
-        let height =
-            lines.map(\.height).reduce(0, +) + lineSpacing * CGFloat(max(0, lines.count - 1))
-        return CGSize(width: width, height: height)
-    }
-
-    func placeSubviews(
-        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
-    ) {
-        var y = bounds.minY
-        for line in arrange(subviews, width: bounds.width) {
-            var x = bounds.minX
-            for (index, size) in zip(line.indices, line.sizes) {
-                subviews[index].place(
-                    at: CGPoint(x: x, y: y + (line.height - size.height) / 2),
-                    proposal: ProposedViewSize(size))
-                x += size.width + spacing
-            }
-            y += line.height + lineSpacing
-        }
-    }
-
-    private struct Line {
-        var indices: [Int] = []
-        var sizes: [CGSize] = []
-        var width: CGFloat = 0
-        var height: CGFloat = 0
-    }
-
-    private func arrange(_ subviews: Subviews, width: CGFloat) -> [Line] {
-        var lines: [Line] = []
-        var line = Line()
-        for (index, subview) in subviews.enumerated() {
-            let size = subview.sizeThatFits(.unspecified)
-            let needed = line.indices.isEmpty ? size.width : line.width + spacing + size.width
-            if !line.indices.isEmpty && needed > width {
-                lines.append(line)
-                line = Line()
-            }
-            line.width = line.indices.isEmpty ? size.width : line.width + spacing + size.width
-            line.indices.append(index)
-            line.sizes.append(size)
-            line.height = max(line.height, size.height)
-        }
-        if !line.indices.isEmpty { lines.append(line) }
-        return lines
+    func path(in rect: CGRect) -> Path {
+        Path(rect.insetBy(dx: -dx, dy: -dy))
     }
 }
 

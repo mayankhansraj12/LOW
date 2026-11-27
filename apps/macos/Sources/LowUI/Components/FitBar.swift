@@ -149,27 +149,22 @@ public struct FitBar: View {
     }
 
     private func bar(height: CGFloat, corner: CGFloat, opacity: Double) -> some View {
-        GeometryReader { proxy in
-            let widths = FitBar.segmentWidths(plan, width: proxy.size.width)
-            ZStack(alignment: .leading) {
-                Track(highContrast: look.palette.highContrast, corner: corner)
-                HStack(spacing: Tokens.Stroke.hairline) {
-                    ForEach(Array(FitBar.parts(plan).enumerated()), id: \.offset) { i, part in
-                        if widths[i] > 0 {
-                            Rectangle().fill(look.color(part.role)).frame(width: widths[i])
-                        }
-                    }
-                }
-                .opacity(opacity)
-                if plan.isOverBudget {
-                    Rectangle()
-                        .fill(look.color(.error))
-                        .frame(width: 8)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
+        ZStack(alignment: .leading) {
+            Track(highContrast: look.palette.highContrast, corner: corner)
+            FitPartsLayout(plan: plan, gap: Tokens.Stroke.hairline) {
+                ForEach(FitBar.parts(plan), id: \.name) { part in
+                    Rectangle().fill(look.color(part.role))
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+            .opacity(opacity)
+            if plan.isOverBudget {
+                Rectangle()
+                    .fill(look.color(.error))
+                    .frame(width: 8)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
         }
+        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         .frame(height: height)
     }
 

@@ -51,16 +51,15 @@ public struct ProgressBar: View {
 
     public var body: some View {
         let height = thin ? Tokens.Size.fixed.progress / 2 : Tokens.Size.fixed.progress
-        GeometryReader { proxy in
-            ZStack(alignment: .leading) {
-                Track(highContrast: look.palette.highContrast)
-                Capsule()
-                    .fill(look.color(state.fill))
-                    .frame(width: ProgressBar.filledWidth(value, of: proxy.size.width))
-            }
+        FillLayout(fraction: value) {
+            Track(highContrast: look.palette.highContrast)
+            Capsule().fill(look.color(state.fill))
         }
         .frame(height: height)
-        .accessibility(ProgressBar.descriptor(name, value: value), grouping: .combine)
+        // A progress indicator for assistive technology, its value in percent (8.3).
+        .accessibilityRepresentation {
+            ProgressView(name, value: min(max(value, 0), 1))
+        }
     }
 }
 
