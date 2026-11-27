@@ -14,6 +14,11 @@ public struct TooltipView: View {
         self.keycap = keycap
     }
 
+    /// Role and name: text. It never contains anything to click.
+    public nonisolated static func descriptor(_ text: String) -> A11yDescriptor {
+        A11yDescriptor(.text, text)
+    }
+
     public var body: some View {
         CappedWidth(Tokens.Layout.tooltipMaxW) {
             HStack(spacing: Tokens.Space.sp6) {
@@ -27,6 +32,7 @@ public struct TooltipView: View {
         }
         .foregroundStyle(look.color(.text))
         .floatingSurface(.overlay, corner: Tokens.Radius.sm)
+        .accessibility(TooltipView.descriptor(text), grouping: .combine)
     }
 }
 

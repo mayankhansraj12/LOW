@@ -187,8 +187,12 @@ public struct RadioCardGroup<Value: Hashable>: View {
             }
             return .handled
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(name))
+        .accessibility(RadioCardGroup.descriptor(name), grouping: .contain)
+    }
+
+    /// Role and name: a radio group whose radios are the cards.
+    public nonisolated static func descriptor(_ name: String) -> A11yDescriptor {
+        A11yDescriptor(.radioGroup, name)
     }
 
     private var cards: some View {

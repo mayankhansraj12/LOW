@@ -177,9 +177,11 @@ public struct LowButton: View {
                 action()
             }
         } label: {
-            Interactive(isSelected: menuOpen, isLoading: isLoading) { state in content(state) }
+            parts
         }
-        .buttonStyle(PressReporting())
+        .buttonStyle(
+            LowButtonStyle(variant, size: size, isLoading: isLoading, isActive: menuOpen)
+        )
         .focusEffectDisabled()
         .background {
             if menuOpen, let menu {
@@ -192,21 +194,14 @@ public struct LowButton: View {
                 isEnabled: isEnabled))
     }
 
-    private func content(_ state: ControlState) -> some View {
-        var state = state
-        if menuOpen { state.isHovered = true }
-        let a = LowButton.appearance(variant, state: state)
-        let small = size == .small
-        let font = (
-            role: small ? TypeRole.small : .uiMedium, weight: a.weight ?? (small ? .medium : nil)
-        )
-        let parts = HStack(spacing: Tokens.Space.sp6) {
+    private var parts: some View {
+        HStack(spacing: Tokens.Space.sp6) {
             if let icon {
                 LowIcon(icon)
             }
-            Text(title).lowFont(font.role, weight: font.weight).lineLimit(1)
+            Text(title).lineLimit(1)
             if let keycap {
-                Keycap(keycap).environment(\.keycapOnFill, variant.isFilled && state.isEnabled)
+                Keycap(keycap)
             }
             if menu != nil {
                 LowIcon(.chevronDown, size: .mini)
@@ -214,19 +209,85 @@ public struct LowButton: View {
         }
         // Loading keeps the button's width: the spinner and the label are laid over the
         // parts they replace, and the label is cut if they do not fit.
-        return parts.opacity(state.isLoading ? 0 : 1)
-            .overlay {
-                if state.isLoading {
-                    HStack(spacing: Tokens.Space.sp6) {
-                        LowGlyph(.spinner, size: .large)
-                        Text(title).lowFont(font.role, weight: font.weight).lineLimit(1)
-                    }
+        .opacity(isLoading ? 0 : 1)
+        .overlay {
+            if isLoading {
+                HStack(spacing: Tokens.Space.sp6) {
+                    LowGlyph(.spinner, size: .large)
+                    Text(title).lineLimit(1)
                 }
             }
-            .padding(.horizontal, size.padding)
-            .frame(height: LowButton.height(size, look: look))
-            .frame(minWidth: inDialog ? 72 : nil)
-            .paint(a, corner: Tokens.Radius.sm)
-            .focusRing(state.isFocused, corner: Tokens.Radius.sm)
+        }
+    }
+}
+
+/// The chrome of a button (5.2) around any label: its height, side padding, radius, fill,
+/// outline, text colour and weight, hover, pressed, disabled and the focus ring. `LowButton`
+/// uses it; a screen uses it for a button whose label is its own (the header's changes chip,
+/// a rule in the mono font):
+///
+///     Button(action: open) { changes }.lowButtonStyle(.ghost)
+public struct LowButtonStyle: ButtonStyle {
+    let variant: ButtonVariant
+    let size: ButtonSize
+    let isLoading: Bool
+    let isActive: Bool
+
+    public init(_ variant: ButtonVariant = .secondary, size: ButtonSize = .medium) {
+        self.init(variant, size: size, isLoading: false, isActive: false)
+    }
+
+    /// - Parameter isActive: drawn as hovered, as while its menu is open.
+    init(_ variant: ButtonVariant, size: ButtonSize, isLoading: Bool, isActive: Bool) {
+        self.variant = variant
+        self.size = size
+        self.isLoading = isLoading
+        self.isActive = isActive
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        ButtonChrome(
+            label: configuration.label, variant: variant, size: size, isLoading: isLoading,
+            isActive: isActive
+        )
+        .environment(\.controlPressed, configuration.isPressed)
+    }
+}
+
+extension View {
+    /// Draws a `Button` as a LOW button of a variant and size, without the system's focus
+    /// effect: the focus ring is LOW's.
+    public func lowButtonStyle(_ variant: ButtonVariant = .secondary, size: ButtonSize = .medium)
+        -> some View
+    {
+        buttonStyle(LowButtonStyle(variant, size: size)).focusEffectDisabled()
+    }
+}
+
+private struct ButtonChrome<Label: View>: View {
+    let label: Label
+    let variant: ButtonVariant
+    let size: ButtonSize
+    let isLoading: Bool
+    let isActive: Bool
+    @Environment(\.look) private var look
+    @Environment(\.inDialogActions) private var inDialog
+
+    var body: some View {
+        Interactive(isLoading: isLoading) { state in
+            var state = state
+            if isActive { state.isHovered = true }
+            let a = LowButton.appearance(variant, state: state)
+            let small = size == .small
+            return
+                label
+                .lowFont(small ? .small : .uiMedium, weight: a.weight ?? (small ? .medium : nil))
+                .environment(\.keycapOnFill, variant.isFilled && state.isEnabled && !isLoading)
+                .padding(.horizontal, size.padding)
+                .frame(height: LowButton.height(size, look: look))
+                .frame(minWidth: inDialog ? 72 : nil)
+                .paint(a, corner: Tokens.Radius.sm)
+                .focusRing(state.isFocused, corner: Tokens.Radius.sm)
+        }
     }
 }

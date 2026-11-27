@@ -294,6 +294,11 @@ public struct ShowMoreRow: View {
         "Show \(count) more"
     }
 
+    /// Role and name: a button.
+    public nonisolated static func descriptor(_ count: Int) -> A11yDescriptor {
+        A11yDescriptor(.button, label(count))
+    }
+
     public var body: some View {
         Button(action: action) {
             Interactive { state in
@@ -309,7 +314,7 @@ public struct ShowMoreRow: View {
         }
         .buttonStyle(PressReporting())
         .focusEffectDisabled()
-        .accessibility(A11yDescriptor(.button, ShowMoreRow.label(count)))
+        .accessibility(ShowMoreRow.descriptor(count))
     }
 }
 
@@ -540,14 +545,21 @@ public struct SettingsRow<Control: View>: View {
         self.control = control()
     }
 
+    /// Role, name and value: a group named by its label, its description the value, with
+    /// its control inside.
+    public nonisolated static func descriptor(_ label: String, detail: String?) -> A11yDescriptor {
+        A11yDescriptor(.group, label, value: detail ?? "")
+    }
+
     public var body: some View {
         HStack(spacing: Tokens.Space.sp16) {
-            SettingsLabel(label: label, detail: detail)
+            SettingsLabel(label: label, detail: detail).accessibilityHidden(true)
             control
         }
         .padding(.vertical, Tokens.Space.sp8)
         .padding(.horizontal, Tokens.Space.sp12)
         .frame(minHeight: look.scaled(48))
+        .accessibility(SettingsRow.descriptor(label, detail: detail), grouping: .contain)
     }
 }
 
@@ -574,6 +586,9 @@ public struct SettingsToggleRow: View {
         .frame(minHeight: look.scaled(48))
         .contentShape(Rectangle())
         .onTapGesture { isOn.toggle() }
+        // One target: assistive technology sees one toggle named by the row's label.
+        .accessibility(LowToggle.descriptor(label, isOn: isOn), grouping: .combine)
+        .accessibilityAction { isOn.toggle() }
     }
 }
 

@@ -38,6 +38,12 @@ public struct EmptyState: View {
     /// The widest the text runs.
     public static let textWidth: CGFloat = 360
 
+    /// Role, name and value: a group named by its title, its text the value; its buttons
+    /// are read on their own.
+    public nonisolated static func descriptor(_ title: String, message: String?) -> A11yDescriptor {
+        A11yDescriptor(.group, title, value: message ?? "")
+    }
+
     public var body: some View {
         VStack(spacing: 0) {
             if let icon {
@@ -73,5 +79,6 @@ public struct EmptyState: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibility(EmptyState.descriptor(title, message: message), grouping: .contain)
     }
 }

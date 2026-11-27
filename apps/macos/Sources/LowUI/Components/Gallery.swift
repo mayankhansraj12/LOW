@@ -154,8 +154,41 @@ private struct GalleryButtons: View {
                 }
                 .environment(\.inDialogActions, true)
             }
+            GalleryRow("Own labels") {
+                ForEach(GalleryState.allCases) { state in
+                    Button {
+                    } label: {
+                        HStack(spacing: Tokens.Space.sp6) {
+                            Text("+18").foregroundStyle(look.color(.diffAdd))
+                            Text("\u{2212}4").foregroundStyle(look.color(.diffDel))
+                        }
+                        .lowFont(.codeSmall, weight: .medium)
+                    }
+                    .lowButtonStyle(.ghost)
+                    .galleryState(state)
+                }
+                Button {
+                } label: {
+                    HStack(spacing: Tokens.Space.sp6) {
+                        Keycap("1")
+                        Text("cargo test")
+                    }
+                }
+                .lowButtonStyle(.secondary, size: .large)
+                Button {
+                } label: {
+                    HStack(spacing: Tokens.Space.sp6) {
+                        Text("Always allow")
+                        Text("edit(tests/*)").lowFont(.codeSmall, weight: .medium)
+                        LowIcon(.chevronDown, size: .mini)
+                    }
+                }
+                .lowButtonStyle()
+            }
         }
     }
+
+    @Environment(\.look) private var look
 }
 
 private struct GalleryIconButtons: View {

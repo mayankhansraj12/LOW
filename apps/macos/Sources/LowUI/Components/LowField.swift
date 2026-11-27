@@ -236,7 +236,16 @@ public struct LowField: View {
             .onExitCommand {
                 text = valueAtFocus
             }
-            .accessibilityLabel(Text(name))
+            .accessibility(LowField.descriptor(name, value: text, multiline: multiline))
+    }
+
+    /// Role, name and value (8.3): a text field, or a multi-line one, named by its label.
+    public nonisolated static func descriptor(
+        _ name: String, value: String, multiline: Bool = false
+    )
+        -> A11yDescriptor
+    {
+        FieldLook.descriptor(name, value: value, multiline: multiline)
     }
 }
 
@@ -259,6 +268,11 @@ public struct SearchField: View {
         self.name = name
         self._text = text
         self.placeholder = placeholder ?? name
+    }
+
+    /// Role, name and value (8.3: the sidebar search is a text field "Search sessions").
+    public nonisolated static func descriptor(_ name: String, value: String) -> A11yDescriptor {
+        FieldLook.descriptor(name, value: value)
     }
 
     public var body: some View {
@@ -293,7 +307,7 @@ public struct SearchField: View {
                             text = ""
                         }
                     }
-                    .accessibilityLabel(Text(name))
+                    .accessibility(SearchField.descriptor(name, value: text))
                 if !text.isEmpty {
                     IconButton(.close, name: "Clear", size: .small) { text = "" }
                         .padding(.trailing, -6)
@@ -330,6 +344,13 @@ public struct NumberField: View {
         self.unit = unit
         self.help = help
         self._text = State(initialValue: String(value.wrappedValue))
+    }
+
+    /// Role, name and value: a text field whose value is the number and its unit.
+    public nonisolated static func descriptor(_ label: String, text: String, unit: String)
+        -> A11yDescriptor
+    {
+        FieldLook.descriptor(label, value: text.isEmpty ? "" : "\(text) \(unit)")
     }
 
     /// The value after Up or Down, with or without Shift, kept in range.
@@ -378,7 +399,7 @@ public struct NumberField: View {
                         .onChange(of: text) { _, new in
                             if let n = Int(new), range.contains(n) { value = n }
                         }
-                        .accessibilityLabel(Text(label))
+                        .accessibility(NumberField.descriptor(label, text: text, unit: unit))
                     Text(unit)
                         .lowFont(.ui)
                         .foregroundStyle(look.color(isEnabled ? .textMuted : .textDisabled))

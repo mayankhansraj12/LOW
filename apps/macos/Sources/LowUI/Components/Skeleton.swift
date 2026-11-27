@@ -28,6 +28,9 @@ public struct Skeleton: View {
     /// The word shown in low-memory mode.
     public nonisolated static let word = "Loading"
 
+    /// Role and name: a status, "Loading".
+    public nonisolated static let descriptor = A11yDescriptor(.status, word)
+
     public var body: some View {
         Group {
             if look.lowMemory {
@@ -56,7 +59,6 @@ public struct Skeleton: View {
             try? await Task.sleep(for: Skeleton.delay)
             shown = true
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(Skeleton.word))
+        .accessibility(Skeleton.descriptor, grouping: .combine)
     }
 }

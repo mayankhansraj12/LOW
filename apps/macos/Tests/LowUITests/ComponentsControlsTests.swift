@@ -95,6 +95,24 @@ struct ComponentsControlsTests {
         }
     }
 
+    @Test("a button with its own label has the same chrome and height")
+    func ownLabel() throws {
+        for look in sampleLooks {
+            for size in ButtonSize.allCases {
+                let button = Button {
+                } label: {
+                    HStack {
+                        Keycap("1")
+                        Text("cargo test")
+                    }
+                }
+                .lowButtonStyle(.secondary, size: size)
+                let rendered = try #require(renderedSize(button, look))
+                #expect(rendered.height == LowButton.height(size, look: look), "\(size)")
+            }
+        }
+    }
+
     @Test("a loading button keeps its width")
     func loadingWidth() throws {
         let look = Look()

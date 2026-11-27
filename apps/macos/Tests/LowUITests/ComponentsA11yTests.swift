@@ -240,6 +240,39 @@ struct ComponentsA11yTests {
         #expect(DialogShell<EmptyView, EmptyView>.descriptor("Revert all files?").role == .dialog)
     }
 
+    @Test("every other component that is read has a descriptor")
+    func others() {
+        #expect(
+            SearchField.descriptor(A11y.searchSessions, value: "par")
+                == A11yDescriptor(.textField, "Search sessions", value: "par"))
+        #expect(
+            LowField.descriptor("Server address", value: "x")
+                == A11yDescriptor(.textField, "Server address", value: "x"))
+        #expect(
+            NumberField.descriptor("Context window", text: "32768", unit: "tokens").value
+                == "32768 tokens")
+        #expect(SecretField.descriptor("API key") == A11yDescriptor(.textField, "API key"))
+        #expect(Skeleton.descriptor == A11yDescriptor(.status, "Loading"))
+        #expect(ShowMoreRow.descriptor(7) == A11yDescriptor(.button, "Show 7 more"))
+        #expect(
+            EmptyState.descriptor("No changes yet", message: "Files appear here.")
+                == A11yDescriptor(.group, "No changes yet", value: "Files appear here."))
+        #expect(
+            SettingsRow<EmptyView>.descriptor("Default model", detail: nil)
+                == A11yDescriptor(.group, "Default model"))
+        #expect(RadioCardGroup<Int>.descriptor("Where should the model run?").role == .radioGroup)
+        #expect(TooltipView.descriptor("Sidebar (⌘B)") == A11yDescriptor(.text, "Sidebar (⌘B)"))
+        let current = MenuItem("Ask", detail: "Edits and commands ask first.", isCurrent: true) {}
+        #expect(
+            current.descriptor
+                == A11yDescriptor(
+                    .button, "Ask", value: "Edits and commands ask first.", state: .checked))
+        let off = MenuItem("claude-sonnet", isEnabled: false, reason: "No key") {}
+        #expect(
+            off.descriptor
+                == A11yDescriptor(.button, "claude-sonnet", value: "No key", state: .disabled))
+    }
+
     @Test("descriptors read as role, name, value and state")
     func description() {
         let d = A11yDescriptor(.row, "api-server, project", value: "2 need you", state: .expanded)

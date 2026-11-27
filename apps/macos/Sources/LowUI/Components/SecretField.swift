@@ -28,6 +28,11 @@ public struct SecretField: View {
         self.error = error
     }
 
+    /// Role and name: a text field whose value is never exposed.
+    public nonisolated static func descriptor(_ label: String) -> A11yDescriptor {
+        FieldLook.descriptor(label, value: "", isSecret: true)
+    }
+
     /// The name of the eye button: what pressing it does.
     public nonisolated static func eyeName(shown: Bool) -> String {
         shown ? "Hide" : "Show"
@@ -63,8 +68,7 @@ public struct SecretField: View {
                                 .accessibilityHidden(true)
                         }
                     }
-                    .accessibilityLabel(Text(label))
-                    .accessibilityValue(Text(""))
+                    .accessibility(SecretField.descriptor(label))
                     IconButton(
                         shown ? .eyeOff : .eye, name: SecretField.eyeName(shown: shown),
                         isOn: $shown, size: .small

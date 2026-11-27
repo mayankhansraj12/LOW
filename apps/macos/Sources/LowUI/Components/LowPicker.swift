@@ -45,6 +45,15 @@ public struct MenuItem: Identifiable {
         self.isDestructive = isDestructive
         self.action = action
     }
+
+    /// Role, name, value and state of a drawn menu's item: a button, its description the
+    /// value, checked when it is the current value, disabled with its reason as the value.
+    public var descriptor: A11yDescriptor {
+        var state: A11yState = isCurrent ? .checked : []
+        if !isEnabled { state.insert(.disabled) }
+        let value = !isEnabled ? reason ?? "" : detail ?? ""
+        return A11yDescriptor(.button, title, value: value, state: state)
+    }
 }
 
 /// One line of a menu (5.5). Menus are flat: no submenus.
@@ -472,10 +481,7 @@ struct MenuRow: View {
         .buttonStyle(PressReporting())
         .focusEffectDisabled()
         .disabled(!item.isEnabled)
-        .accessibility(
-            A11yDescriptor(
-                .button, item.title, value: item.isCurrent ? "current" : "",
-                state: item.isEnabled ? [] : .disabled))
+        .accessibility(item.descriptor)
     }
 
     private func content(_ state: ControlState) -> some View {
