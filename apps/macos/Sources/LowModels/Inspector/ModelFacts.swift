@@ -67,7 +67,12 @@ public struct ModelFacts: Equatable, Sendable {
         if !cwd.isEmpty { rows.append(ContextFacts.Fact("Folder", cwd)) }
         session = rows
         sessionID = id.rawValue
-        resumeCommand = "low --resume \(id.rawValue)"
+        resumeCommand = ModelFacts.resumeCommand(id)
+    }
+
+    /// The command that resumes a session in a terminal (6.1.2): `low --resume <id>`.
+    public static func resumeCommand(_ id: SessionID) -> String {
+        "low --resume \(id.rawValue)"
     }
 
     /// The model runs on this computer: a local server is behind the session, or the model

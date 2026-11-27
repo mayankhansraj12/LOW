@@ -287,6 +287,16 @@ public enum DiffLoad: Equatable, Sendable {
         env.clipboard.copy(path)
     }
 
+    /// The Model tab's copy button beside the session's id.
+    public func copySessionID() {
+        env.clipboard.copy(session.rawValue)
+    }
+
+    /// "Copy resume command": `low --resume <id>`.
+    public func copyResumeCommand() {
+        env.clipboard.copy(ModelFacts.resumeCommand(session))
+    }
+
     /// "Open the file" with the system's default application.
     public func openFile(_ path: String) {
         let base = URL(fileURLWithPath: cwd.isEmpty ? "/" : cwd, isDirectory: true)
