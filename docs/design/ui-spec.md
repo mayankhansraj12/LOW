@@ -3434,7 +3434,9 @@ package changes models, host calls or wire types except through 11.4.
 | **X1** | Parity and performance (the lead) | The outline fixtures; `--self-test` in both apps; `docs/app-perf.md`; fixes at the seams; `RootView.swift`, `SessionScreen.swift`, `ui/mod.rs` after E1 | all |
 
 Each package also owns the tests that mirror its files. The lead alone edits
-`docs/design/`, `README.md`, `CHANGELOG.md`, and the files frozen by the macOS plan.
+`docs/design/ui-spec.md`, `docs/design/tokens.toml`, the mockup pages, `README.md`,
+`CHANGELOG.md`, and the files frozen by the macOS plan. A package that finds the
+specification wrong or silent says so to the lead; it does not improvise a value.
 
 ### 12.2 Order
 
