@@ -25,6 +25,40 @@ pub struct Target {
     pub server: Option<low_types::ServerStatus>,
     /// A local server this process started (stopped at exit unless `keep_alive = "always"`).
     pub owned_server: Option<String>,
+    /// Prices for cost tracking.
+    pub pricing: Option<low_types::Pricing>,
+}
+
+fn anthropic_target(
+    id: &str,
+    model: String,
+    base_url: Option<&str>,
+    env_var: Option<&str>,
+    cfg: &Config,
+) -> anyhow::Result<Target> {
+    let paths = low_core::config::Paths::resolve();
+    let (key, _) =
+        secrets::lookup(id, ProviderType::Anthropic, env_var, &paths).ok_or_else(|| {
+            anyhow::anyhow!(
+                "no Anthropic API key: set ANTHROPIC_API_KEY or run `low auth set {id}`"
+            )
+        })?;
+    let fallbacks = cfg.anthropic.fallbacks != "off";
+    let info = low_providers::anthropic::model_info(&model);
+    let p = low_providers::anthropic::Anthropic::new(id, key, base_url, fallbacks);
+    Ok(Target {
+        provider: Arc::new(p),
+        label: format!("{id}/{model}"),
+        model,
+        kind: ProviderKind::Anthropic,
+        thinking: None,
+        sampling: SamplingProfiles::default(),
+        window: info.context_window,
+        read_tps: None,
+        server: None,
+        owned_server: None,
+        pricing: info.pricing,
+    })
 }
 
 const DEFAULT_LOCAL_URL: &str = "http://127.0.0.1:8080/v1";
@@ -41,6 +75,10 @@ pub async fn resolve(cli: &Cli, cfg: &Config) -> anyhow::Result<Target> {
     }
 
     let model_ref: Option<ModelRef> = match cli.model.as_ref().or(cfg.default_model.as_ref()) {
+        Some(s) if s == "anthropic" || s == "claude" => Some(ModelRef::new(
+            "anthropic",
+            low_providers::anthropic::DEFAULT_MODEL,
+        )),
         Some(s) => Some(
             s.parse()
                 .map_err(anyhow::Error::msg)
@@ -69,7 +107,15 @@ pub async fn resolve(cli: &Cli, cfg: &Config) -> anyhow::Result<Target> {
             ProviderType::Openai => Dialect::OpenAi,
             ProviderType::Openrouter => Dialect::OpenRouter,
             ProviderType::OpenaiCompatible => Dialect::Generic,
-            ProviderType::Anthropic => bail!("the Anthropic adapter is not wired up yet"),
+            ProviderType::Anthropic => {
+                return anthropic_target(
+                    &r.provider,
+                    r.model,
+                    pc.base_url.as_deref(),
+                    pc.api_key_env.as_deref(),
+                    cfg,
+                );
+            }
         };
         let url = pc
             .base_url
@@ -138,7 +184,7 @@ pub async fn resolve(cli: &Cli, cfg: &Config) -> anyhow::Result<Target> {
             });
             Ok(t)
         }
-        "anthropic" => bail!("the Anthropic adapter is not wired up yet"),
+        "anthropic" => anthropic_target("anthropic", r.model, None, None, cfg),
         other => {
             bail!("unknown provider `{other}`; add it under [providers.{other}] in config.toml")
         }
@@ -190,5 +236,6 @@ async fn from_compat(p: OpenAiCompat, model: Option<String>) -> anyhow::Result<T
         read_tps: None,
         server: None,
         owned_server: None,
+        pricing: None,
     })
 }

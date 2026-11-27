@@ -79,6 +79,19 @@ pub struct Cli {
     pub command: Option<Cmd>,
 }
 
+#[derive(Clone, Debug, Subcommand)]
+pub enum AuthCmd {
+    /// Save an API key (read without echo; or pipe it on stdin).
+    Set {
+        /// Provider id, e.g. anthropic, openai, openrouter.
+        provider: String,
+    },
+    /// Show which providers have a key and where it comes from.
+    Status,
+    /// Remove a saved key.
+    Rm { provider: String },
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum ExportFormat {
     Md,
@@ -103,6 +116,11 @@ pub enum Cmd {
     Tui,
     /// Open the graphical interface.
     Gui,
+    /// Store or check API keys (kept out of config.toml).
+    Auth {
+        #[command(subcommand)]
+        cmd: AuthCmd,
+    },
     /// List saved sessions for this folder.
     Sessions,
     /// Export a session as Markdown or JSON.

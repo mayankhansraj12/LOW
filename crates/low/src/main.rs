@@ -1,6 +1,7 @@
 //! `low`: a lean AI agent harness for low-end machines.
 
 mod agent_print;
+mod auth_cmd;
 mod cli;
 mod doctor;
 mod local_cmd;
@@ -68,6 +69,7 @@ async fn run(mut cli: Cli, paths: Paths) -> anyhow::Result<ExitCode> {
     match cli.command {
         Some(Cmd::Doctor) => doctor::run(&paths, &cfg).await,
         Some(Cmd::Tui) | None => tui_cmd::run(&cli, &cfg, &paths, resume).await,
+        Some(Cmd::Auth { cmd }) => auth_cmd::run(cmd, &paths, &cfg),
         Some(Cmd::Sessions) => sessions_cmd::list(&paths),
         Some(Cmd::Export { id, format }) => sessions_cmd::export(&paths, &id, format),
         Some(Cmd::Gui) => {

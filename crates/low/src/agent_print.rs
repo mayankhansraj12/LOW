@@ -13,9 +13,37 @@ use std::process::ExitCode;
 const DIM: &str = "\x1b[2m";
 const RESET: &str = "\x1b[0m";
 
+/// Whether stdin has data (or EOF) to read without blocking forever.
+/// Regular files are read; pipes and sockets are read only if they deliver data or close
+/// within a short wait, so a stdin that stays open but empty (cron, CI, IDE tasks) can't hang.
+fn stdin_ready() -> bool {
+    #[cfg(unix)]
+    unsafe {
+        let mut st: libc::stat = std::mem::zeroed();
+        if libc::fstat(0, &mut st) != 0 {
+            return false;
+        }
+        let kind = st.st_mode & libc::S_IFMT;
+        if kind == libc::S_IFREG || kind == libc::S_IFCHR {
+            return true;
+        }
+        let mut pfd = libc::pollfd {
+            fd: 0,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let n = libc::poll(&mut pfd, 1, 200);
+        n > 0 && (pfd.revents & (libc::POLLIN | libc::POLLHUP)) != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
 /// Read piped stdin (if any) and append it to the prompt.
 pub fn with_stdin(prompt: String) -> anyhow::Result<String> {
-    if std::io::stdin().is_terminal() {
+    if std::io::stdin().is_terminal() || !stdin_ready() {
         return Ok(prompt);
     }
     let mut piped = String::new();
@@ -63,10 +91,11 @@ pub fn engine_config(
         headless,
         max_steps: cli.max_steps,
         read_tps: target.read_tps,
-        strict_history: false,
+        strict_history: target.kind == low_types::ProviderKind::Anthropic,
         system_extra: cli.system.clone(),
         server: target.server.clone(),
         resume,
+        pricing: target.pricing.clone(),
     })
 }
 
