@@ -339,11 +339,7 @@ impl Engine {
         self.stats = saved.stats;
         {
             let mut st = self.tool_state.lock().unwrap();
-            st.changes = saved
-                .changes
-                .into_iter()
-                .map(|(path, pre, call_id)| crate::tools::FileChange { path, pre, call_id })
-                .collect();
+            st.changes = saved.changes;
             self.logged_changes = st.changes.len();
             st.todos = self.todos.clone();
         }
@@ -373,6 +369,7 @@ impl Engine {
                 path: c.path,
                 pre: c.pre,
                 call_id: c.call_id,
+                revert: c.revert,
             });
         }
     }

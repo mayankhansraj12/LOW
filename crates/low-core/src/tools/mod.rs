@@ -62,6 +62,8 @@ pub struct FileChange {
     /// sha256 of the content before the change (`None` = the file did not exist).
     pub pre: Option<String>,
     pub call_id: String,
+    /// The user put the file back as it was before the session changed it.
+    pub revert: bool,
 }
 
 #[derive(Default)]
@@ -115,6 +117,7 @@ impl ToolCx {
             path: path.to_path_buf(),
             pre,
             call_id: self.call_id.clone(),
+            revert: false,
         });
         Ok(())
     }

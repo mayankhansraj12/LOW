@@ -50,6 +50,10 @@ pub enum Record {
         path: PathBuf,
         pre: Option<String>,
         call_id: String,
+        /// The user reverted the file. Readers that predate this field see an ordinary
+        /// change, which rewinds the same way.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        revert: bool,
     },
     Checkpoint {
         item: ItemId,
@@ -114,7 +118,7 @@ pub struct LoadedSession {
     pub epoch_id: u32,
     pub todos: Vec<Todo>,
     pub pins: Vec<String>,
-    pub changes: Vec<(PathBuf, Option<String>, String)>,
+    pub changes: Vec<crate::tools::FileChange>,
     pub checkpoints: Vec<(ItemId, usize)>,
     pub stats: SessionStats,
     pub path: PathBuf,
@@ -190,7 +194,17 @@ pub fn load(path: &Path) -> std::io::Result<LoadedSession> {
             Record::Turn { stats } => s.stats.absorb(&stats),
             Record::Todos { todos } => s.todos = todos,
             Record::Pins { pins } => s.pins = pins,
-            Record::Change { path, pre, call_id } => s.changes.push((path, pre, call_id)),
+            Record::Change {
+                path,
+                pre,
+                call_id,
+                revert,
+            } => s.changes.push(crate::tools::FileChange {
+                path,
+                pre,
+                call_id,
+                revert,
+            }),
             Record::Checkpoint { item, changes } => s.checkpoints.push((item, changes)),
             Record::Rewind { to, files } => {
                 if let Some(pos) = s.items.iter().position(|i| i.id == to) {
@@ -349,6 +363,7 @@ mod tests {
             path: "/p/a.rs".into(),
             pre: Some("abc".into()),
             call_id: "c1".into(),
+            revert: false,
         });
         log.write(&Record::Item {
             item: item(4, Origin::Assistant, "answer two"),
@@ -379,5 +394,30 @@ mod tests {
         assert!(md.contains("## LOW\n\nanswer one"));
         let listed = list(&dir);
         assert!(listed.iter().any(|x| x.id == "s1" && x.turns == 1));
+    }
+
+    #[test]
+    fn change_records_are_unchanged_on_disk_unless_they_are_reverts() {
+        let old = r#"{"t":"change","path":"/p/a.rs","pre":"abc","call_id":"c1"}"#;
+        let rec: Record = serde_json::from_str(old).unwrap();
+        assert_eq!(
+            rec,
+            Record::Change {
+                path: "/p/a.rs".into(),
+                pre: Some("abc".into()),
+                call_id: "c1".into(),
+                revert: false,
+            }
+        );
+        assert_eq!(serde_json::to_string(&rec).unwrap(), old);
+        let revert = Record::Change {
+            path: "/p/a.rs".into(),
+            pre: Some("def".into()),
+            call_id: "revert".into(),
+            revert: true,
+        };
+        let s = serde_json::to_string(&revert).unwrap();
+        assert!(s.ends_with(r#","revert":true}"#), "{s}");
+        assert_eq!(serde_json::from_str::<Record>(&s).unwrap(), revert);
     }
 }
