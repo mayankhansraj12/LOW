@@ -14,11 +14,11 @@ pub mod toasts;
 pub mod widgets;
 
 use crate::session_ui::SessionUi;
-use crate::spinner::Spinner;
 use egui::{Color32, RichText};
 use low_types::SessionStatus;
 use low_view::app::{AppModel, Route, Starting, UiAction};
 use low_view::{Rgb, Theme};
+use widgets::Spinner;
 
 pub(crate) fn color(rgb: Rgb) -> Color32 {
     Color32::from_rgb(rgb.0, rgb.1, rgb.2)
@@ -113,7 +113,7 @@ fn no_model_banner(root: &mut egui::Ui, theme: &Theme, out: &mut Vec<UiAction>) 
 fn waiting(ui: &mut egui::Ui, text: String, theme: &Theme) {
     ui.add_space(40.0);
     ui.horizontal(|ui| {
-        ui.add(Spinner::new().fps(4.0));
+        ui.add(Spinner::row());
         ui.label(RichText::new(text).color(color(theme.colors.text_muted)));
     });
 }

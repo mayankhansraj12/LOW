@@ -1,7 +1,7 @@
 //! First run: welcome, where models run, the first project folder.
 
 use super::color;
-use crate::spinner::Spinner;
+use super::widgets::Spinner;
 use egui::RichText;
 use low_view::Theme;
 use low_view::app::{
@@ -118,7 +118,7 @@ fn check_line(ui: &mut egui::Ui, check: &Check, ok: &str, theme: &Theme) {
         Check::Idle => {}
         Check::Running => {
             ui.horizontal(|ui| {
-                ui.add(Spinner::new());
+                ui.add(Spinner::row());
                 ui.label(RichText::new("Checking…").color(color(k.text_muted)));
             });
         }
@@ -247,7 +247,7 @@ fn local(ui: &mut egui::Ui, model: &AppModel, theme: &Theme, out: &mut Vec<UiAct
     let l = &model.onboarding.local;
     let Some(info) = &l.info else {
         ui.horizontal(|ui| {
-            ui.add(Spinner::new());
+            ui.add(Spinner::row());
             ui.label("Looking at this computer and its models…");
         });
         return;
@@ -289,7 +289,7 @@ fn local(ui: &mut egui::Ui, model: &AppModel, theme: &Theme, out: &mut Vec<UiAct
             send(out, A::AddModelFile);
         }
         if l.adding {
-            ui.add(Spinner::new());
+            ui.add(Spinner::row());
         }
     });
     if let Some(e) = &l.error {
@@ -393,7 +393,7 @@ fn cloud(ui: &mut egui::Ui, model: &AppModel, theme: &Theme, out: &mut Vec<UiAct
     check_line(ui, &c.check, "The key works.", theme);
     if c.listing {
         ui.horizontal(|ui| {
-            ui.add(Spinner::new());
+            ui.add(Spinner::row());
             ui.label("Loading the model list…");
         });
     }

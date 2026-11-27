@@ -4,7 +4,7 @@
 //! [`Op`]s through an [`OpSink`] (an engine handle in the app, a recorder in tests) and
 //! repaints only when events arrive or, during a turn, a few times a second for the timer.
 
-use crate::spinner::Spinner;
+use crate::ui::widgets::Spinner;
 use egui::{Color32, FontId, RichText, Stroke, text::LayoutJob};
 use low_core::engine::EngineHandle;
 use low_types::{
@@ -387,12 +387,8 @@ impl SessionUi {
             };
             ui.horizontal(|ui| {
                 if st.busy && !matches!(st.phase, Phase::Waiting) {
-                    let fps = if matches!(st.phase, Phase::Reading) {
-                        4.0
-                    } else {
-                        8.0
-                    };
-                    ui.add(Spinner::new().fps(fps));
+                    let reading = matches!(st.phase, Phase::Reading);
+                    ui.add(Spinner::status_line().reading(reading));
                 }
                 ui.label(RichText::new(activity).color(muted).size(12.0));
             });

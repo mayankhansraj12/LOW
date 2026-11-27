@@ -15,7 +15,6 @@ pub mod persist;
 pub mod session_ui;
 pub mod setup;
 pub mod shell;
-pub mod spinner;
 pub mod term;
 pub mod ui;
 
