@@ -157,6 +157,10 @@ struct Engine {
     /// Notes re-injected verbatim into every new epoch.
     pins: Vec<String>,
     log: Option<crate::session::SessionLog>,
+    /// Marks this process as the session's only writer; released when the engine stops.
+    _lock: Option<crate::session::lock::SessionLock>,
+    /// Another process has this session open, so nothing here is saved.
+    lock_notice: Option<String>,
     logged_changes: usize,
     /// (user item, number of file changes before it) for rewind.
     checkpoints: Vec<(low_types::ItemId, usize)>,
@@ -243,11 +247,32 @@ impl Engine {
             },
         };
         let log_path = project_dir.join(format!("{}.jsonl", id.0));
-        let mut log = match crate::session::SessionLog::open(&log_path) {
-            Ok(l) => Some(l),
+        let owner = if cfg.headless {
+            "headless"
+        } else {
+            "interactive"
+        };
+        let (lock, lock_notice) = match crate::session::lock::SessionLock::acquire(&log_path, owner)
+        {
+            Ok(l) => (Some(l), None),
+            Err(e @ crate::session::lock::LockError::Held { .. }) => (
+                None,
+                Some(format!("{e}; nothing in this window will be saved to it")),
+            ),
             Err(e) => {
-                tracing::warn!("sessions will not be saved: {e}");
-                None
+                tracing::warn!("cannot lock the session log: {e}");
+                (None, None)
+            }
+        };
+        let mut log = if lock_notice.is_some() {
+            None
+        } else {
+            match crate::session::SessionLog::open(&log_path) {
+                Ok(l) => Some(l),
+                Err(e) => {
+                    tracing::warn!("sessions will not be saved: {e}");
+                    None
+                }
             }
         };
         if let Some(l) = log.as_mut() {
@@ -291,6 +316,8 @@ impl Engine {
             denials: 0,
             pins: Vec::new(),
             log,
+            _lock: lock,
+            lock_notice,
             logged_changes: 0,
             checkpoints: Vec::new(),
             title_logged: false,
@@ -432,6 +459,13 @@ impl Engine {
 
     fn handle_attach(&mut self, tx: AttachReply) {
         let (etx, erx) = mpsc::unbounded_channel();
+        if let Some(text) = &self.lock_notice {
+            // Every window that shows this session should know it is not being saved.
+            let _ = etx.send(Event::Notice {
+                level: Level::Warn,
+                text: text.clone(),
+            });
+        }
         if tx.send((self.snapshot(), erx)).is_ok() {
             self.subscribers.push(etx);
         }
@@ -1987,6 +2021,64 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(dir.join("LOW.md")).unwrap(),
             "- run cargo fmt before committing\n"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_session_open_in_another_process_is_not_written_to() {
+        let dir = tmp("locked");
+        let mock = Arc::new(MockProvider::new([MockReply::text("first")]));
+        let cfg = config(mock, dir.clone(), true, PermissionMode::Ask);
+        let paths = cfg.paths.clone();
+        let handle = spawn(cfg);
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage { text: "hi".into() });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        let log = paths
+            .sessions_dir()
+            .join(project_key(&dir))
+            .join(format!("{}.jsonl", snap.session.id.0));
+        assert!(
+            crate::session::lock::lock_path(&log).exists(),
+            "locked while open"
+        );
+        handle.send(Op::Shutdown);
+        // The lock goes when the engine stops.
+        for _ in 0..100 {
+            if !crate::session::lock::lock_path(&log).exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(!crate::session::lock::lock_path(&log).exists(), "released");
+
+        // Pretend another live process (pid 1 always exists) has it open.
+        std::fs::write(
+            crate::session::lock::lock_path(&log),
+            r#"{"pid":1,"owner":"terminal"}"#,
+        )
+        .unwrap();
+        let before = std::fs::read_to_string(&log).unwrap();
+        let mock2 = Arc::new(MockProvider::new([MockReply::text("second")]));
+        let mut cfg2 = config(mock2, dir.clone(), true, PermissionMode::Ask);
+        cfg2.resume = Some(crate::session::load(&log).unwrap());
+        let h2 = spawn(cfg2);
+        let (_snap, mut rx2) = h2.attach().await.unwrap();
+        let first = rx2.recv().await.unwrap();
+        assert!(
+            matches!(&first, Event::Notice { level: Level::Warn, text } if text.contains("already open")),
+            "{first:?}"
+        );
+        h2.send(Op::UserMessage {
+            text: "again".into(),
+        });
+        run_until_finished(&mut rx2, &h2, |_| None).await;
+        h2.send(Op::Shutdown);
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            before,
+            "log untouched"
         );
     }
 
