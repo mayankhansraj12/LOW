@@ -6,6 +6,7 @@
 pub mod binary;
 pub mod fit;
 pub mod gguf;
+pub mod hf;
 pub mod hw;
 pub mod logparse;
 pub mod server;
