@@ -99,16 +99,17 @@ impl SessionLog {
     }
 
     pub fn write(&mut self, r: &Record) {
-        if let Ok(mut line) = serde_json::to_string(r) {
-            line.push('\n');
-            if let Err(e) = self
-                .file
-                .write_all(line.as_bytes())
-                .and_then(|_| self.file.flush())
-            {
-                tracing::warn!("cannot write session log: {e}");
-            }
+        if let Err(e) = self.append(r) {
+            tracing::warn!("cannot write session log: {e}");
         }
+    }
+
+    /// [`Self::write`], reporting a failure instead of logging it.
+    pub fn append(&mut self, r: &Record) -> std::io::Result<()> {
+        let mut line = serde_json::to_string(r).map_err(std::io::Error::other)?;
+        line.push('\n');
+        self.file.write_all(line.as_bytes())?;
+        self.file.flush()
     }
 }
 

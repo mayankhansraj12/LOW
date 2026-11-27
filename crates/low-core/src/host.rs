@@ -63,10 +63,57 @@ impl HostConfig {
 pub enum HostError {
     #[error("unknown project")]
     UnknownProject,
+    /// No such saved session in the project.
+    #[error("unknown session")]
+    UnknownSession,
+    /// Another LOW process has the session open.
+    #[error("{0}")]
+    Locked(String),
+    /// The request cannot be carried out as given, e.g. an empty title.
+    #[error("{0}")]
+    Invalid(String),
     #[error("{0}")]
     Open(String),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+}
+
+/// The longest session title kept, in characters.
+const MAX_TITLE: usize = 200;
+
+/// A title as lists show it: on one line, at most [`MAX_TITLE`] characters.
+fn clean_title(title: &str) -> String {
+    let one_line = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    one_line.chars().take(MAX_TITLE).collect()
+}
+
+fn held_by(h: &crate::session::lock::LockInfo) -> String {
+    format!(
+        "this session is open in another LOW process ({}, pid {}); close it there first",
+        h.owner, h.pid
+    )
+}
+
+/// Name a session that is not open here, in its log. A rename is not new work, so the log
+/// keeps its time and the session its place in the list.
+fn append_title(log: &Path, title: &str) -> Result<(), HostError> {
+    if !log.is_file() {
+        return Err(HostError::UnknownSession);
+    }
+    if let Some(h) = crate::session::lock::holder(log) {
+        return Err(HostError::Locked(held_by(&h)));
+    }
+    let modified = std::fs::metadata(log)?.modified().ok();
+    crate::session::SessionLog::open(log)?.append(&crate::session::Record::Title {
+        title: title.to_string(),
+    })?;
+    if let Some(t) = modified {
+        std::fs::File::options()
+            .append(true)
+            .open(log)?
+            .set_modified(t)?;
+    }
+    Ok(())
 }
 
 /// An open session.
@@ -254,6 +301,11 @@ impl Host {
             .join(engine::project_key(&project.path))
     }
 
+    fn log_path(&self, project: &Project, id: &SessionId) -> PathBuf {
+        self.sessions_dir_of(project)
+            .join(format!("{}.jsonl", id.0))
+    }
+
     /// Saved sessions of a project, newest first.
     pub fn sessions(&self, project: &ProjectId) -> Vec<SessionMeta> {
         let Some(p) = self.project(project) else {
@@ -264,6 +316,47 @@ impl Host {
         let list = idx.project(&dir);
         let _ = idx.save();
         list
+    }
+
+    /// Rename a saved session, open or not; the title is kept on one line. An open
+    /// session's engine writes it to the log (its first message then no longer names it);
+    /// a closed one's log gets it here. Lists show it at once. Sends [`AppEvent::Titled`]
+    /// and [`AppEvent::SessionsChanged`].
+    pub fn rename_session(
+        &self,
+        project: &ProjectId,
+        id: &SessionId,
+        title: &str,
+    ) -> Result<(), HostError> {
+        let title = clean_title(title);
+        if title.is_empty() {
+            return Err(HostError::Invalid("a session title cannot be empty".into()));
+        }
+        let p = self.project(project).ok_or(HostError::UnknownProject)?;
+        let log = self.log_path(&p, id);
+        let open = self
+            .inner
+            .slots
+            .lock()
+            .unwrap()
+            .get(id)
+            .filter(|s| &s.project == project)
+            .map(|s| s.engine.clone());
+        match open {
+            Some(engine) => engine.send(low_types::Op::SetTitle {
+                title: title.clone(),
+            }),
+            None => append_title(&log, &title)?,
+        }
+        self.inner.index.lock().unwrap().set_title(&log, &title);
+        self.emit(AppEvent::Titled {
+            id: id.clone(),
+            title,
+        });
+        self.emit(AppEvent::SessionsChanged {
+            project: project.clone(),
+        });
+        Ok(())
     }
 
     pub fn status(&self, id: &SessionId) -> SessionStatus {
@@ -331,14 +424,9 @@ impl Host {
                         engine: slot.engine.clone(),
                     });
                 }
-                let log = self
-                    .sessions_dir_of(&project)
-                    .join(format!("{}.jsonl", id.0));
+                let log = self.log_path(&project, id);
                 if let Some(h) = crate::session::lock::holder(&log) {
-                    return Err(HostError::Open(format!(
-                        "this session is open in another LOW process ({}, pid {}); close it there first",
-                        h.owner, h.pid
-                    )));
+                    return Err(HostError::Locked(held_by(&h)));
                 }
                 let loaded = crate::session::load(&log)?;
                 let model = loaded.model.contains('/').then(|| loaded.model.clone());
@@ -718,6 +806,83 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn renames_open_and_closed_sessions_and_keeps_them_after_reopening() {
+        let (home, host, mut rx) = host("rename");
+        let dir = home.join("proj");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = host.add_project(&dir).unwrap();
+        let s = host
+            .open(OpenSession::New {
+                project: p.id.clone(),
+                model: None,
+            })
+            .await
+            .unwrap();
+        s.engine.send(Op::UserMessage {
+            text: "fix the parser".into(),
+        });
+        wait_for(&mut rx, |e| matches!(e, AppEvent::SessionsChanged { .. })).await;
+        assert_eq!(host.sessions(&p.id)[0].title, "fix the parser");
+
+        // Open: the engine writes it, and the list shows it at once.
+        host.rename_session(&p.id, &s.id, "  Parser\n fixes ")
+            .unwrap();
+        assert_eq!(
+            wait_for(&mut rx, |e| matches!(e, AppEvent::Titled { .. })).await,
+            AppEvent::Titled {
+                id: s.id.clone(),
+                title: "Parser fixes".into()
+            }
+        );
+        wait_for(&mut rx, |e| matches!(e, AppEvent::SessionsChanged { .. })).await;
+        assert_eq!(host.sessions(&p.id)[0].title, "Parser fixes");
+        host.close(&s.id);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let listed = host.sessions(&p.id);
+        assert_eq!(listed[0].title, "Parser fixes", "in the log now");
+
+        // Closed: appended to the log, which keeps its time.
+        let log = host.log_path(&p, &s.id);
+        let old = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        std::fs::File::options()
+            .append(true)
+            .open(&log)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        host.rename_session(&p.id, &s.id, "Parser and lexer")
+            .unwrap();
+        let listed = host.sessions(&p.id);
+        assert_eq!(listed[0].title, "Parser and lexer");
+        assert_eq!(listed[0].updated, 1_700_000_000);
+
+        let again = host
+            .open(OpenSession::Resume {
+                project: p.id.clone(),
+                id: s.id.clone(),
+            })
+            .await
+            .unwrap();
+        let (snap, _rx) = again.engine.attach().await.unwrap();
+        assert_eq!(snap.session.title.as_deref(), Some("Parser and lexer"));
+
+        assert!(matches!(
+            host.rename_session(&p.id, &s.id, " \n "),
+            Err(HostError::Invalid(_))
+        ));
+        assert!(matches!(
+            host.rename_session(&ProjectId("000000000000".into()), &s.id, "x"),
+            Err(HostError::UnknownProject)
+        ));
+        assert!(matches!(
+            host.rename_session(&p.id, &SessionId("20250101-0000-zzzzzz".into()), "x"),
+            Err(HostError::UnknownSession)
+        ));
+        host.shutdown().await;
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[tokio::test]
     async fn project_flags_change_persist_and_are_announced() {
         let (home, host, mut rx) = host("flags");
         let dir = home.join("parsekit");
@@ -804,7 +969,15 @@ mod tests {
             .await
             .err()
             .expect("refused");
+        assert!(matches!(err, HostError::Locked(_)), "{err:?}");
         assert!(err.to_string().contains("another LOW process"), "{err}");
+        // Its log is not written to by a rename either.
+        let before = std::fs::read_to_string(&log).unwrap();
+        let err = host
+            .rename_session(&proj.id, &s.id, "Mine now")
+            .unwrap_err();
+        assert!(matches!(err, HostError::Locked(_)), "{err:?}");
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), before);
         let _ = std::fs::remove_dir_all(&home);
     }
 }

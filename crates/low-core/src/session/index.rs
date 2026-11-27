@@ -7,7 +7,7 @@
 use crate::config::Paths;
 use low_types::{Origin, SessionId, SessionMeta};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -29,6 +29,9 @@ pub struct SessionIndex {
     file: PathBuf,
     data: IndexFile,
     dirty: bool,
+    /// Titles given by a rename that a log may not show yet (an open session's engine
+    /// writes the record a moment later), by log. Dropped once the log has it.
+    renamed: HashMap<PathBuf, String>,
 }
 
 fn stamp(path: &Path) -> Option<(u64, i64)> {
@@ -80,7 +83,14 @@ impl SessionIndex {
             file,
             data,
             dirty: false,
+            renamed: HashMap::new(),
         }
+    }
+
+    /// List the session saved at `log` under `title` from now on, even before its log
+    /// says so.
+    pub fn set_title(&mut self, log: &Path, title: &str) {
+        self.renamed.insert(log.to_path_buf(), title.to_string());
     }
 
     /// The sessions saved for a project folder (`<state>/sessions/<key>/`), newest first.
@@ -102,6 +112,9 @@ impl SessionIndex {
                     .get(&path)
                     .is_some_and(|en| en.size == size && en.mtime == mtime);
                 if !fresh && let Some(entry) = summarise(&path, size, mtime) {
+                    if self.renamed.get(&path) == Some(&entry.meta.title) {
+                        self.renamed.remove(&path);
+                    }
                     self.data.entries.insert(path.clone(), entry);
                     self.dirty = true;
                 }
@@ -117,6 +130,7 @@ impl SessionIndex {
             .collect();
         for p in gone {
             self.data.entries.remove(&p);
+            self.renamed.remove(&p);
             self.dirty = true;
         }
         let mut out: Vec<SessionMeta> = self
@@ -124,7 +138,13 @@ impl SessionIndex {
             .entries
             .iter()
             .filter(|(p, _)| p.parent() == Some(project_dir))
-            .map(|(_, e)| e.meta.clone())
+            .map(|(p, e)| {
+                let mut meta = e.meta.clone();
+                if let Some(title) = self.renamed.get(p) {
+                    meta.title = title.clone();
+                }
+                meta
+            })
             .collect();
         out.sort_by_key(|m| std::cmp::Reverse(m.updated));
         out
@@ -222,6 +242,31 @@ mod tests {
         let list = again.project(&dir);
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].title, "add a test");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_rename_is_listed_before_its_log_has_it() {
+        let home = std::env::temp_dir().join(format!("low-index-rename-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let paths = Paths::from_env(|k| (k == "LOW_HOME").then(|| home.clone()), None);
+        let dir = paths.sessions_dir().join("-projects-demo");
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = write_session(&dir, "a", "fix the parser");
+        let mut idx = SessionIndex::open(&paths);
+        assert_eq!(idx.project(&dir)[0].title, "fix the parser");
+
+        idx.set_title(&a, "Parser fixes");
+        assert_eq!(idx.project(&dir)[0].title, "Parser fixes");
+        // The log grows before the title record lands: the new title still shows.
+        let mut log = SessionLog::open(&a).unwrap();
+        log.write(&Record::Pins { pins: Vec::new() });
+        assert_eq!(idx.project(&dir)[0].title, "Parser fixes");
+        log.write(&Record::Title {
+            title: "Parser fixes".into(),
+        });
+        assert_eq!(idx.project(&dir)[0].title, "Parser fixes");
+        assert!(idx.renamed.is_empty(), "the log has it now");
         let _ = std::fs::remove_dir_all(&home);
     }
 }
