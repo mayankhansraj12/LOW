@@ -10,6 +10,8 @@ import LowProtocol
 //   LowApp --demo               the app on FakeHost and a fixture: no Rust, no model
 //   LowApp --demo --self-test   open the window, replay the fixture, measure, print one
 //                               line of JSON and exit (0 when the numbers are good)
+//   LowApp --self-test          the same against the real `low host --stdio` with a mock
+//                               model, in a temporary LOW_HOME
 //
 // More flags: --fixture NAME|PATH (default chat_basic), --pace-ms N (default 30).
 
@@ -47,9 +49,6 @@ struct LaunchOptions: Sendable {
             default: o.problem = "unknown argument \(arg)"
             }
         }
-        if o.selfTest && !o.demo {
-            o.problem = "--self-test needs --demo until the host connection is built"
-        }
         return o
     }
 
@@ -57,7 +56,9 @@ struct LaunchOptions: Sendable {
         usage: LowApp [--demo [--fixture NAME|PATH] [--pace-ms N]] [--self-test]
 
           --demo        run on a recorded conversation (tests/fixtures/bridge), without the host
-          --self-test   with --demo: open the window, replay, print timings and memory as JSON
+          --self-test   open the window, run a scripted session, print timings and memory as JSON
+                        (with --demo on a recorded conversation, otherwise on the real host
+                        with a mock model)
           --fixture     the fixture to replay: a name such as chat_basic, or a .jsonl path
           --pace-ms     milliseconds between replayed notifications (default 30)
         """
@@ -72,7 +73,18 @@ enum Launch {
 @MainActor func makeClient(_ options: LaunchOptions) -> any LowClient {
     guard options.demo else {
         // `low host --stdio`, found by HostLocator, restarted by its supervisor if it exits.
-        return HostConnection()
+        var configuration = HostConnection.Configuration()
+        if options.selfTest {
+            do {
+                // A temporary LOW_HOME and a mock model, so no real setting or key is used.
+                configuration.arguments += try SelfTest.prepareHost()
+            } catch {
+                FileHandle.standardError.write(
+                    Data("LowApp: cannot prepare the self-test: \(error)\n".utf8))
+                exit(2)
+            }
+        }
+        return HostConnection(configuration)
     }
     do {
         let fixture: Fixture
@@ -87,28 +99,6 @@ enum Launch {
     } catch {
         FileHandle.standardError.write(Data("LowApp: cannot load the fixture: \(error)\n".utf8))
         exit(2)
-    }
-}
-
-/// A client for when there is no host: every call fails, and the app shows why.
-final class UnavailableHost: LowClient {
-    let reason: String
-
-    init(reason: String) {
-        self.reason = reason
-    }
-
-    func call<P: Encodable & Sendable, R: Decodable & Sendable>(
-        _ method: String, _ params: P, as: R.Type, timeout: Duration
-    ) async throws -> R {
-        throw LowError.disconnected(reason)
-    }
-
-    func start(deliver: @escaping @MainActor @Sendable ([HostEvent]) -> Void) {
-        let reason = reason
-        DispatchQueue.main.async {
-            MainActor.assumeIsolated { deliver([.disconnected(reason: reason, stderrTail: [])]) }
-        }
     }
 }
 
