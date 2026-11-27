@@ -3,27 +3,414 @@ import LowClient
 import LowProtocol
 import Observation
 
-/// The status bar and the context meter. (Package S4.)
+// The chat status line and the context meter (ui-spec 5.18). The texts mirror
+// `crates/low-view/src/format.rs`, so both apps say the same things; the tests check them
+// against the same tables.
+
+// MARK: - The status line (5.18)
+
+/// What a session is doing, as the left side of the chat status line tells it.
+public enum ChatActivity: Hashable, Sendable {
+    /// Idle, and nothing was sent yet (or the last turn's totals are not known).
+    case fresh
+    /// Idle after a turn.
+    case done(TurnStats)
+    /// A local model loads; what it needs of the memory budget in MiB, when known.
+    case loading(model: String, needsMib: Int?, budgetMib: Int?)
+    /// A local model reads the prompt.
+    case reading(ReadProgressInfo)
+    /// A cloud model has the request and has not answered yet.
+    case waiting
+    case thinking
+    /// Writing the reply, at this speed when known.
+    case writing(tokPerS: Double?)
+    /// Running a tool, by the title of its cell (`bash cargo test parser`).
+    case tool(String)
+    /// A tool waits for the user's decision.
+    case approval
+    /// The model asked the user something.
+    case question
+
+    /// What a session's status says it is doing. A local server that is not ready yet is
+    /// a model loading; the host does not say how much memory it needs (proposed
+    /// `ServerStatus.memory_mb`), nor how fast a reply is written right now.
+    public static func of(_ status: Status, pending: [PendingView]) -> ChatActivity {
+        if let server = status.server, !server.ready {
+            return .loading(model: server.model, needsMib: nil, budgetMib: nil)
+        }
+        switch status.phase {
+        case .idle, .unknown:
+            return status.lastTurn.map(ChatActivity.done) ?? .fresh
+        case .reading:
+            return status.reading.map(ChatActivity.reading) ?? .waiting
+        case .thinking:
+            return .thinking
+        case .writing:
+            return .writing(tokPerS: nil)
+        case .tool:
+            return .tool(status.phaseLabel ?? "")
+        case .waiting:
+            if case .ask = pending.first { return .question }
+            return .approval
+        }
+    }
+
+    /// The line shows a time that counts from the phase's start, so it changes every
+    /// second while it is on screen.
+    public var showsClock: Bool {
+        switch self {
+        case .waiting, .thinking, .writing, .tool, .approval: true
+        case .fresh, .done, .loading, .reading, .question: false
+        }
+    }
+}
+
+/// The glyph before the status line's text.
+public enum ChatStatusGlyph: Hashable, Sendable {
+    /// The spinner, 14, in `accent`, 8 steps a second.
+    case spinner
+    /// The spinner, 4 steps a second, while a local model reads the prompt.
+    case spinnerReading
+    /// `diamond_filled` in `warning`.
+    case approval
+    /// `diamond_dot` in `warning`.
+    case question
+}
+
+/// The left side of the chat status line (5.18).
+public struct ChatStatusLine: Hashable, Sendable {
+    public var glyph: ChatStatusGlyph?
+    /// Drawn in `text`.
+    public var text: String
+    /// Drawn after it in `text_muted`; it starts with " · " when there is text before it.
+    public var detail: String
+    /// The turn can be stopped: the line ends with the keycap Esc and "stops".
+    public var stops: Bool
+
+    public init(glyph: ChatStatusGlyph?, text: String, detail: String, stops: Bool) {
+        self.glyph = glyph
+        self.text = text
+        self.detail = detail
+        self.stops = stops
+    }
+
+    /// The line as one string: the status element's accessible name (8.3).
+    public var spoken: String { text + detail }
+
+    /// The line for an activity, `elapsed` seconds after its phase began.
+    public static func of(_ activity: ChatActivity, elapsed: Double) -> ChatStatusLine {
+        let clock = " · " + StatusFormat.elapsed(elapsed)
+        switch activity {
+        case .fresh:
+            return ChatStatusLine(
+                glyph: nil, text: "",
+                detail:
+                    "Enter to send · Shift+Enter for a new line · / for commands · @ for files",
+                stops: false)
+        case .done(let stats):
+            return ChatStatusLine(
+                glyph: nil, text: "", detail: "Last turn " + StatusFormat.turnSummary(stats),
+                stops: false)
+        case .loading(let model, let needs, let budget):
+            var detail = ""
+            if let needs, let budget {
+                detail = " · needs " + StatusFormat.memory(needs, of: budget)
+            }
+            return ChatStatusLine(
+                glyph: .spinner, text: "Loading \(model)", detail: detail, stops: true)
+        case .reading(let r):
+            var detail = ""
+            if r.tokPerS > 0 {
+                detail = " · " + StatusFormat.speed(r.tokPerS)
+                if r.total > r.processed {
+                    let left = Double(r.total - r.processed) / r.tokPerS
+                    detail += " · about \(StatusFormat.estimate(left)) left"
+                }
+            }
+            let text =
+                "Reading \(StatusFormat.tokens(r.processed)) of \(StatusFormat.tokens(r.total)) tok"
+            return ChatStatusLine(glyph: .spinnerReading, text: text, detail: detail, stops: true)
+        case .waiting:
+            return ChatStatusLine(
+                glyph: .spinner, text: "Waiting for the model", detail: clock, stops: true)
+        case .thinking:
+            return ChatStatusLine(glyph: .spinner, text: "Thinking", detail: clock, stops: true)
+        case .writing(let tps):
+            let rate = tps.map { " · " + StatusFormat.speed($0) } ?? ""
+            return ChatStatusLine(
+                glyph: .spinner, text: "Writing", detail: clock + rate, stops: true)
+        case .tool(let title):
+            // A command is named by itself; other tools by their whole title.
+            let trimmed = title.trimmingCharacters(in: .whitespaces)
+            var what = trimmed
+            if let space = trimmed.firstIndex(of: " "), trimmed[..<space] == "bash" {
+                what = trimmed[trimmed.index(after: space)...]
+                    .trimmingCharacters(in: .whitespaces)
+            }
+            return ChatStatusLine(
+                glyph: .spinner, text: "Running \(what)", detail: clock, stops: true)
+        case .approval:
+            return ChatStatusLine(
+                glyph: .approval, text: "Waiting for your approval", detail: clock + " this turn",
+                stops: false)
+        case .question:
+            return ChatStatusLine(
+                glyph: .question, text: "Waiting for your answer", detail: "", stops: false)
+        }
+    }
+}
+
+// MARK: - The context meter (5.18)
+
+/// How full the context is: the meter's colour and cue.
+public enum ContextMeterState: Hashable, Sendable {
+    /// Below `warn_at`: `meter_ok`.
+    case ok
+    /// From `warn_at`: `meter_warn`, an `alert` glyph in `warning`, the label in `text`.
+    case warning
+    /// From `compact_at`: `meter_crit`, an `alert` glyph in `error`, the label in `text`.
+    case critical
+
+    /// The state of a meter. A mark of 0 is not known and never reached.
+    public static func of(_ m: ContextMeter) -> ContextMeterState {
+        if m.compactAt > 0 && m.used >= m.compactAt { return .critical }
+        if m.warnAt > 0 && m.used >= m.warnAt { return .warning }
+        return .ok
+    }
+}
+
+/// What the context meter shows.
+public struct ContextMeterReading: Hashable, Sendable {
+    public var state: ContextMeterState
+    /// The bar's fill: `used / window`, 0 to 1.
+    public var fill: Double
+    /// Where the 1 pt marks go, as fractions of the bar, when known.
+    public var warnMark: Double?
+    public var compactMark: Double?
+    /// `18.2K / 64K · re-read ~2.5 min`.
+    public var label: String
+    /// The accessible value: `28 percent used, 18.2K of 64K tokens, re-reading takes about
+    /// 2.5 minutes`.
+    public var spoken: String
+
+    /// The meter of a context. `local`: the model runs on this computer, so re-reading the
+    /// context is a cost worth stating. `autoCompact`: `context.auto_compact` is on.
+    public static func of(_ m: ContextMeter, local: Bool, autoCompact: Bool)
+        -> ContextMeterReading
+    {
+        let state = ContextMeterState.of(m)
+        func fraction(_ n: Int) -> Double? {
+            m.window > 0 ? min(max(Double(n) / Double(m.window), 0), 1) : nil
+        }
+        let used = StatusFormat.tokens(m.used)
+        let window = StatusFormat.tokens(m.window)
+        let reread: Double? =
+            local && m.readTps > 0 && m.fullRereadSecs > 0 ? m.fullRereadSecs : nil
+        var extra = ""
+        var extraSpoken = ""
+        switch state {
+        case .ok:
+            if let reread {
+                extra = " · re-read ~" + StatusFormat.estimate(reread)
+                extraSpoken = ", re-reading takes about " + StatusFormat.estimateSpoken(reread)
+            }
+        case .warning:
+            extra = " · compacts at " + StatusFormat.tokens(m.compactAt)
+            extraSpoken = ", compacts at " + StatusFormat.tokens(m.compactAt)
+        case .critical:
+            let next = autoCompact ? "compacting next turn" : "compact now"
+            extra = " · " + next
+            extraSpoken = ", " + next
+        }
+        let percent = StatusFormat.percent(Double(m.used), of: Double(m.window))
+        return ContextMeterReading(
+            state: state, fill: fraction(m.used) ?? 0,
+            warnMark: m.warnAt > 0 ? fraction(m.warnAt) : nil,
+            compactMark: m.compactAt > 0 ? fraction(m.compactAt) : nil,
+            label: "\(used) / \(window)\(extra)",
+            spoken: "\(percent) percent used, \(used) of \(window) tokens\(extraSpoken)")
+    }
+}
+
+/// One row of the context popover: a non-zero category of `ContextMeter.by`.
+public struct ContextCategoryRow: Hashable, Sendable, Identifiable {
+    public var name: String
+    public var tokens: Int
+    /// Its share of the largest row, 0 to 1: the length of its bar.
+    public var share: Double
+
+    public var id: String { name }
+}
+
+/// What the context popover says (5.18).
+public struct ContextSummary: Hashable, Sendable {
+    /// `epoch 2`.
+    public var epoch: String
+    /// `18.2K of 64K tokens · 28 %`.
+    public var total: String
+    /// The non-zero categories, largest first.
+    public var rows: [ContextCategoryRow]
+    /// Lines in `small` `text_muted`: the cache and reading speed, the re-read time (local
+    /// models), and what is free.
+    public var facts: [String]
+    /// What the confirmation of "Compact…" says (6.1.5); the sentence about time is left
+    /// out for a cloud model.
+    public var compactQuestion: String
+
+    /// The names of the categories, in the order of `Categories`. The spec names six
+    /// (5.18); pins, reasoning and images take the words the rest of the spec uses.
+    public static func names(_ by: Categories) -> [(String, Int)] {
+        [
+            ("System prompt", by.system), ("Tool definitions", by.tools),
+            ("Memory and summary", by.memory), ("Pinned notes", by.pins),
+            ("Your messages", by.user), ("Replies", by.assistant), ("Reasoning", by.thinking),
+            ("Tool results", by.toolResults), ("Images", by.images),
+        ]
+    }
+
+    public static func of(_ m: ContextMeter, local: Bool) -> ContextSummary {
+        let named = names(m.by).filter { $0.1 > 0 }
+        // Largest first; equal ones keep the order of `Categories`.
+        let sorted = named.enumerated().sorted {
+            $0.element.1 != $1.element.1 ? $0.element.1 > $1.element.1 : $0.offset < $1.offset
+        }
+        let largest = Double(sorted.first?.element.1 ?? 0)
+        let rows = sorted.map {
+            ContextCategoryRow(
+                name: $0.element.0, tokens: $0.element.1,
+                share: largest > 0 ? Double($0.element.1) / largest : 0)
+        }
+        var facts: [String] = []
+        var cache = "Cached on the server \(StatusFormat.tokens(m.cachedPrefix))"
+        if local && m.readTps > 0 { cache += " · reads " + StatusFormat.speed(m.readTps) }
+        facts.append(cache)
+        let reread = local && m.readTps > 0 && m.fullRereadSecs > 0
+        if reread {
+            facts.append("Re-reading everything: about " + StatusFormat.estimate(m.fullRereadSecs))
+        }
+        // `free` leaves out what is kept for the reply; the popover counts it in.
+        let free = StatusFormat.tokens(m.free + m.reservedOutput)
+        facts.append(
+            "\(free) free, \(StatusFormat.tokens(m.reservedOutput)) of it kept for the reply")
+        var question = "Compact the conversation? LOW writes a summary and carries on from it."
+        if reread {
+            question +=
+                " Re-reading everything now would take about "
+                + StatusFormat.estimate(m.fullRereadSecs) + "; after compacting it takes less."
+        }
+        let percent = StatusFormat.percent(Double(m.used), of: Double(m.window))
+        return ContextSummary(
+            epoch: "epoch \(m.epoch)",
+            total:
+                "\(StatusFormat.tokens(m.used)) of \(StatusFormat.tokens(m.window)) tokens · \(percent) %",
+            rows: rows, facts: facts, compactQuestion: question)
+    }
+}
+
+// MARK: - The model
+
+/// The chat status line and the context meter of one session (5.18): what the session is
+/// doing, its speeds or cost, and how full its context is. The time in the line counts from
+/// `Status.phase_since_ms`; the view redraws it once a second, and only while the line
+/// shows a time (`ticks`). Nothing here runs on a timer.
 @MainActor @Observable public final class StatusModel: SessionPart {
     public private(set) var status: Status?
+    /// Approvals and questions waiting, oldest first: whether `waiting` is for an approval
+    /// or an answer.
+    public private(set) var pending: [PendingView] = []
+    /// `context.auto_compact`: a full context compacts by itself next turn. The app sets
+    /// it from the settings; it is on by default, as in config.toml.
+    public var autoCompact = true
+    /// "Open the Context tab" in the context popover: the app opens the inspector there.
+    @ObservationIgnored public var onOpenContext: (@MainActor () -> Void)?
 
     @ObservationIgnored private let session: SessionID
     @ObservationIgnored private let client: any LowClient
     @ObservationIgnored private let env: AppEnvironment
+    @ObservationIgnored private let link: SessionLink
 
     public init(session: SessionID, client: any LowClient, env: AppEnvironment) {
         self.session = session
         self.client = client
         self.env = env
+        link = SessionLink.of(session, env: env)
+        link.status = self
     }
 
     public var busy: Bool { status?.busy ?? false }
 
+    /// What the session is doing.
+    public var activity: ChatActivity? {
+        status.map { ChatActivity.of($0, pending: pending) }
+    }
+
+    /// When the current phase began.
+    public var phaseSince: Date {
+        Date(timeIntervalSince1970: Double(status?.phaseSinceMs ?? 0) / 1000)
+    }
+
+    /// The line shows a time that changes every second.
+    public var ticks: Bool { activity?.showsClock ?? false }
+
+    /// The left side of the line at a moment.
+    public func line(at now: Date) -> ChatStatusLine? {
+        guard let activity else { return nil }
+        var line = ChatStatusLine.of(activity, elapsed: now.timeIntervalSince(phaseSince))
+        // Esc stops a turn only while one runs.
+        line.stops = line.stops && busy
+        return line
+    }
+
+    /// What the composer has to say instead of the line's own text: "Enter saves this line
+    /// to LOW.md", "Drop to mention 2 files".
+    public var hint: String? { link.composer?.statusHint }
+
+    /// The model runs on this computer.
+    public var isLocal: Bool {
+        guard let status else { return false }
+        return status.server != nil || ModelPlace.of(status.model) == .computer
+    }
+
+    /// The right side before the meter: for a local model with known speeds "read 118
+    /// tok/s · wrote 12.4 tok/s"; for a cloud model with a cost, the session's cost.
+    public var rates: String? {
+        guard let status else { return nil }
+        let stats = status.stats
+        if isLocal {
+            var parts: [String] = []
+            if let read = stats.lastReadTps, read > 0 {
+                parts.append("read " + StatusFormat.speed(read))
+            }
+            if let wrote = stats.lastGenTps, wrote > 0 {
+                parts.append("wrote " + StatusFormat.speed(wrote))
+            }
+            return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        }
+        return stats.costUsd > 0 ? StatusFormat.money(stats.costUsd) : nil
+    }
+
+    /// The context meter.
+    public var meter: ContextMeterReading? {
+        status.map { ContextMeterReading.of($0.meter, local: isLocal, autoCompact: autoCompact) }
+    }
+
+    /// The context popover.
+    public var context: ContextSummary? {
+        status.map { ContextSummary.of($0.meter, local: isLocal) }
+    }
+
+    /// "Compact" in the context popover, after it asked.
+    public func compact() async throws {
+        try await client.op(session, .command(.compact))
+    }
+
     public func reset(_ state: SessionState) {
         status = state.status
+        pending = state.pending
     }
 
     public func apply(_ update: SessionUpdate) {
         if let status = update.status { self.status = status }
+        if let pending = update.pending { self.pending = pending }
     }
 }
