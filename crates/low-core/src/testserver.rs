@@ -1,6 +1,7 @@
 //! A small HTTP/1.1 server for tests: every request is answered by a closure, and the
 //! requests are kept so a test can check what was sent.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -160,5 +161,139 @@ pub async fn serve(handler: impl Fn(&Request) -> Response + Send + Sync + 'stati
     TestServer {
         url: format!("http://{addr}"),
         seen,
+    }
+}
+
+/// The repo [`fake_hub`] serves.
+pub const REPO: &str = "org/Model-GGUF";
+
+/// A Hugging Face repo, [`REPO`] at commit `c0ffee`, with two model files
+/// (`Model-Q4_K.gguf` and the larger `Model-Q8_0.gguf`) and a README.
+pub struct FakeHub {
+    pub server: TestServer,
+    pub small: Arc<Vec<u8>>,
+    pub large: Arc<Vec<u8>>,
+    stall: Arc<Mutex<Option<usize>>>,
+    stalled: Arc<AtomicBool>,
+}
+
+/// A small GGUF whose header parses and whose last weights are not zero.
+pub fn model_bytes(extra_weights: u64) -> Vec<u8> {
+    use low_local::gguf::builder::{Builder, V};
+    let tokens: Vec<String> = (0..3000).map(|i| format!("tok{i}")).collect();
+    let mut data = Builder::new()
+        .kv("general.architecture", V::Str("llama".into()))
+        .kv("general.name", V::Str("Tiny Test".into()))
+        .kv("llama.block_count", V::U32(2))
+        .kv("llama.context_length", V::U32(4096))
+        .kv("llama.embedding_length", V::U32(256))
+        .kv("llama.attention.head_count", V::U32(4))
+        .kv("llama.attention.head_count_kv", V::U32(2))
+        .kv("tokenizer.ggml.tokens", V::ArrStr(tokens))
+        .tensor("token_embd.weight", &[256, 3000], 0, 96_000)
+        .tensor(
+            "blk.0.attn_q.weight",
+            &[256, 256],
+            0,
+            65_536 + extra_weights,
+        )
+        .build();
+    let n = data.len();
+    for (i, b) in data[n - 1000..].iter_mut().enumerate() {
+        *b = (i % 251) as u8;
+    }
+    data
+}
+
+fn sha_hex(b: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(b)
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect()
+}
+
+impl FakeHub {
+    pub fn hub(&self) -> low_local::hf::Hub {
+        low_local::hf::Hub::new(&self.server.url, None)
+    }
+
+    /// Cut every whole-file download off after `n` bytes; the connection then hangs.
+    pub fn stall_after(&self, n: Option<usize>) {
+        *self.stall.lock().unwrap() = n;
+    }
+
+    /// A download has been cut off.
+    pub fn has_stalled(&self) -> bool {
+        self.stalled.load(Ordering::SeqCst)
+    }
+
+    pub fn seen(&self) -> Vec<Request> {
+        self.server.seen()
+    }
+}
+
+pub async fn fake_hub() -> FakeHub {
+    let small = Arc::new(model_bytes(0));
+    let large = Arc::new(model_bytes(200_000));
+    let stall: Arc<Mutex<Option<usize>>> = Arc::new(Mutex::new(None));
+    let stalled = Arc::new(AtomicBool::new(false));
+    let entry = |name: &str, data: &[u8]| {
+        format!(
+            r#"{{"rfilename":"{name}","size":{n},"lfs":{{"sha256":"{sha}","size":{n}}}}}"#,
+            n = data.len(),
+            sha = sha_hex(data)
+        )
+    };
+    let listing = format!(
+        r#"{{"sha":"c0ffee","siblings":[{{"rfilename":"README.md","size":10}},{},{}]}}"#,
+        entry("Model-Q4_K.gguf", &small),
+        entry("Model-Q8_0.gguf", &large)
+    );
+    let (s, l, st, sd) = (small.clone(), large.clone(), stall.clone(), stalled.clone());
+    let server = serve(move |req: &Request| {
+        let file = match req.path.as_str() {
+            "/api/models/org/Model-GGUF/revision/main?blobs=true" => {
+                return Response::json(&listing);
+            }
+            "/org/Model-GGUF/resolve/c0ffee/Model-Q4_K.gguf" => &s,
+            "/org/Model-GGUF/resolve/c0ffee/Model-Q8_0.gguf" => &l,
+            _ => return Response::status(404),
+        };
+        let len = file.len();
+        let range = req
+            .header("range")
+            .and_then(|r| r.strip_prefix("bytes="))
+            .map(|r| {
+                let (a, b) = r.split_once('-').unwrap_or((r, ""));
+                (a.parse::<usize>().unwrap_or(0), b.parse::<usize>().ok())
+            });
+        match range {
+            Some((start, _)) if start >= len => {
+                Response::status(416).header("content-range", format!("bytes */{len}"))
+            }
+            Some((start, end)) => {
+                let end = end.unwrap_or(len - 1).min(len - 1);
+                Response::new(206, file[start..=end].to_vec())
+                    .header("content-range", format!("bytes {start}-{end}/{len}"))
+            }
+            None => {
+                let mut r = Response::new(200, file.to_vec());
+                if let Some(n) = *st.lock().unwrap() {
+                    let flag = sd.clone();
+                    r.stall_after = Some(n);
+                    r.on_stall = Some(Arc::new(move || flag.store(true, Ordering::SeqCst)));
+                }
+                r
+            }
+        }
+    })
+    .await;
+    FakeHub {
+        server,
+        small,
+        large,
+        stall,
+        stalled,
     }
 }

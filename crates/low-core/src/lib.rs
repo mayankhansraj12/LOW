@@ -9,6 +9,7 @@ pub mod engine;
 pub mod host;
 pub mod local;
 pub mod memory;
+pub mod models;
 pub mod permissions;
 pub mod project;
 pub mod prompt;
