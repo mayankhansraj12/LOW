@@ -1,44 +1,365 @@
-//! The stdio transport: one reader of stdin, one writer of stdout (package R1 refines it:
-//! one task per request, with the operations of one session kept in order).
+//! The transport (package R1): one reader task parsing the client's lines (each request
+//! runs in its own task, with the operations of one session kept in order by `dispatch`),
+//! one writer task that owns the output and is fed by a bounded channel, and the forwarder
+//! that turns the host's [`AppEvent`]s into `app.event` notifications.
+//!
+//! Library code never prints to stdout: it carries nothing but protocol lines.
 
+use crate::session_view::Views;
+use crate::wire::Notification;
 use crate::{Bridge, BridgeConfig};
+use low_types::{AppEvent, SessionId, SessionStatus};
+use std::collections::{HashMap, VecDeque};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::sync::mpsc;
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, BufWriter};
+use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::time::Instant;
 
-/// Lines waiting for stdout. Bounded, so a client that stops reading holds the host back
-/// instead of growing its memory.
+/// Lines waiting for the writer. Bounded, so a client that stops reading holds the host
+/// back instead of growing its memory.
 const OUT_QUEUE: usize = 256;
+
+/// Status changes of a session that is not attached go out at most this often.
+pub(crate) const BACKGROUND_STATUS_INTERVAL: Duration = Duration::from_millis(250);
+
+/// How long the host waits for its last lines to be written when it stops.
+const LAST_WRITE: Duration = Duration::from_secs(2);
+
+/// One line for the writer, and who wants to know once it was written.
+pub(crate) struct Line {
+    pub text: String,
+    pub written: Option<oneshot::Sender<()>>,
+}
+
+/// Where lines for the client go.
+///
+/// `Acked` is the stdio writer, which reports when a line was written, so a session view
+/// keeps at most one update in flight: a stalled client gets the latest state once, not a
+/// backlog. `Plain` is a channel the embedder reads ([`Bridge::start`]); a line counts as
+/// written once it is queued.
+#[derive(Clone)]
+pub(crate) enum Out {
+    Plain(mpsc::Sender<String>),
+    Acked(mpsc::Sender<Line>),
+}
+
+pub(crate) type Reserve = Pin<Box<dyn Future<Output = Option<Permit>> + Send>>;
+
+impl Out {
+    /// Queue a line (a reply or a notification). False when the writer is gone.
+    pub async fn send(&self, text: String) -> bool {
+        match self {
+            Out::Plain(tx) => tx.send(text).await.is_ok(),
+            Out::Acked(tx) => tx
+                .send(Line {
+                    text,
+                    written: None,
+                })
+                .await
+                .is_ok(),
+        }
+    }
+
+    /// Wait for room in the writer's queue. `None` when the writer is gone.
+    pub fn reserve(&self) -> Reserve {
+        let out = self.clone();
+        Box::pin(async move {
+            match out {
+                Out::Plain(tx) => tx.reserve_owned().await.ok().map(Permit::Plain),
+                Out::Acked(tx) => tx.reserve_owned().await.ok().map(Permit::Acked),
+            }
+        })
+    }
+
+    /// Resolves once every line queued so far was written (or the writer is gone).
+    pub async fn flushed(&self) {
+        if let Out::Acked(tx) = self {
+            let (done, wait) = oneshot::channel();
+            let line = Line {
+                text: String::new(),
+                written: Some(done),
+            };
+            if tx.send(line).await.is_ok() {
+                let _ = wait.await;
+            }
+        }
+    }
+}
+
+/// A reserved place in the writer's queue.
+pub(crate) enum Permit {
+    Plain(mpsc::OwnedPermit<String>),
+    Acked(mpsc::OwnedPermit<Line>),
+}
+
+impl Permit {
+    /// Queue the line; the receiver resolves once it was written.
+    pub fn send(self, text: String) -> oneshot::Receiver<()> {
+        let (done, wait) = oneshot::channel();
+        match self {
+            Permit::Plain(p) => {
+                p.send(text);
+                let _ = done.send(());
+            }
+            Permit::Acked(p) => {
+                p.send(Line {
+                    text,
+                    written: Some(done),
+                });
+            }
+        }
+        wait
+    }
+}
 
 /// Serve the protocol on stdin and stdout until stdin closes or `shutdown` is answered,
 /// then close every session. stdout carries only protocol lines; logs go to stderr.
 pub async fn serve_stdio(cfg: BridgeConfig) -> anyhow::Result<()> {
-    let (tx, mut rx) = mpsc::channel::<String>(OUT_QUEUE);
-    let bridge = Bridge::start(cfg, tx);
-    let writer = tokio::spawn(async move {
-        let mut out = tokio::io::stdout();
-        while let Some(mut line) = rx.recv().await {
-            line.push('\n');
-            if out.write_all(line.as_bytes()).await.is_err() || out.flush().await.is_err() {
+    serve(cfg, tokio::io::stdin(), tokio::io::stdout()).await
+}
+
+/// [`serve_stdio`] on any pair of streams (tests use `tokio::io::duplex`).
+pub async fn serve<R, W>(cfg: BridgeConfig, input: R, output: W) -> anyhow::Result<()>
+where
+    R: AsyncRead + Unpin + Send + 'static,
+    W: AsyncWrite + Unpin + Send + 'static,
+{
+    let (tx, rx) = mpsc::channel::<Line>(OUT_QUEUE);
+    let out = Out::Acked(tx);
+    let bridge = Bridge::start_with(cfg, out.clone());
+    tokio::spawn(write_lines(rx, output));
+    let mut input = BufReader::new(input);
+    let mut stopped = bridge.stopped();
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        let read = tokio::select! {
+            r = input.read_until(b'\n', &mut buf) => r,
+            _ = stopped.wait_for(|s| *s) => break,
+        };
+        match read {
+            Ok(0) => break,
+            Ok(_) => match std::str::from_utf8(&buf) {
+                Ok(line) if line.trim().is_empty() => {}
+                Ok(line) => bridge.submit(line.trim_end_matches(['\n', '\r'])),
+                Err(_) => tracing::warn!("ignoring a line that is not UTF-8"),
+            },
+            Err(e) => {
+                tracing::warn!("cannot read the client's input: {e}");
                 break;
             }
         }
-    });
-    let mut lines = BufReader::new(tokio::io::stdin()).lines();
-    while let Some(line) = lines.next_line().await? {
-        if line.trim().is_empty() {
-            continue;
-        }
-        bridge.handle(&line).await;
-        if bridge.is_shut_down() {
-            break;
-        }
     }
     if !bridge.is_shut_down() {
+        // End of input: the same as `shutdown`, without the reply.
         bridge.shutdown().await;
     }
     drop(bridge);
-    // The last replies are queued; give the writer a moment to flush them.
-    let _ = tokio::time::timeout(Duration::from_millis(500), writer).await;
+    let _ = tokio::time::timeout(LAST_WRITE, out.flushed()).await;
     Ok(())
+}
+
+/// The writer: everything queued so far, then one flush, then the acknowledgements.
+async fn write_lines<W: AsyncWrite + Unpin>(mut rx: mpsc::Receiver<Line>, output: W) {
+    let mut out = BufWriter::with_capacity(64 * 1024, output);
+    let mut acks = Vec::new();
+    while let Some(first) = rx.recv().await {
+        let mut next = Some(first);
+        let mut failed = false;
+        while let Some(line) = next.take() {
+            if !line.text.is_empty() {
+                let r = async {
+                    out.write_all(line.text.as_bytes()).await?;
+                    out.write_all(b"\n").await
+                };
+                if r.await.is_err() {
+                    failed = true;
+                    break;
+                }
+            }
+            acks.extend(line.written);
+            if acks.len() < 64 {
+                next = rx.try_recv().ok();
+            }
+        }
+        if failed || out.flush().await.is_err() {
+            break;
+        }
+        for a in acks.drain(..) {
+            let _ = a.send(());
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// app.event
+// ---------------------------------------------------------------------------------------
+
+/// What reaches the forwarder besides the host's own events.
+pub(crate) enum Ctl {
+    /// An event the bridge itself raises (`open_failed`, a status after `session.seen`).
+    Event(AppEvent),
+    /// Send every event raised so far, then answer: a reply waits for this, so the events a
+    /// request caused reach the client before its reply.
+    Barrier(oneshot::Sender<()>),
+}
+
+/// The forwarder's handle.
+#[derive(Clone)]
+pub(crate) struct Events {
+    ctl: mpsc::UnboundedSender<Ctl>,
+    bus: broadcast::Sender<AppEvent>,
+}
+
+impl Events {
+    pub fn raise(&self, e: AppEvent) {
+        let _ = self.ctl.send(Ctl::Event(e));
+    }
+
+    /// Resolves once every event raised so far was queued for the client.
+    pub async fn barrier(&self) {
+        let (tx, rx) = oneshot::channel();
+        if self.ctl.send(Ctl::Barrier(tx)).is_ok() {
+            let _ = rx.await;
+        }
+    }
+
+    /// Every event the host raises, `job` events included, for modules that need them.
+    pub fn subscribe(&self) -> broadcast::Receiver<AppEvent> {
+        self.bus.subscribe()
+    }
+}
+
+/// Start the forwarder: host events become `app.event` lines; `job` events go only to
+/// subscribers (jobs have their own notification); status changes of sessions that are not
+/// attached are sent at most every [`BACKGROUND_STATUS_INTERVAL`], the latest one winning.
+pub(crate) fn forward(
+    host: mpsc::UnboundedReceiver<AppEvent>,
+    out: Out,
+    views: Arc<Views>,
+) -> Events {
+    let (ctl, ctl_rx) = mpsc::unbounded_channel();
+    let (bus, _) = broadcast::channel(256);
+    let f = Forwarder {
+        out,
+        views,
+        bus: bus.clone(),
+        queue: VecDeque::new(),
+        held: HashMap::new(),
+        last: HashMap::new(),
+        barriers: Vec::new(),
+    };
+    tokio::spawn(f.run(host, ctl_rx));
+    Events { ctl, bus }
+}
+
+struct Forwarder {
+    out: Out,
+    views: Arc<Views>,
+    bus: broadcast::Sender<AppEvent>,
+    /// Ready to send, in order.
+    queue: VecDeque<AppEvent>,
+    /// Background statuses waiting for their slot: the status and when it may go.
+    held: HashMap<SessionId, (SessionStatus, Instant)>,
+    /// When each session's status was last sent.
+    last: HashMap<SessionId, Instant>,
+    barriers: Vec<oneshot::Sender<()>>,
+}
+
+impl Forwarder {
+    async fn run(
+        mut self,
+        mut host: mpsc::UnboundedReceiver<AppEvent>,
+        mut ctl: mpsc::UnboundedReceiver<Ctl>,
+    ) {
+        let mut reserve: Option<crate::stdio::Reserve> = None;
+        let mut host_open = true;
+        loop {
+            if self.queue.is_empty() {
+                for b in self.barriers.drain(..) {
+                    let _ = b.send(());
+                }
+            } else if reserve.is_none() {
+                reserve = Some(self.out.reserve());
+            }
+            let due = self.held.values().map(|(_, at)| *at).min();
+            tokio::select! {
+                biased;
+                permit = async { reserve.as_mut().expect("reserving").await }, if reserve.is_some() => {
+                    reserve = None;
+                    let Some(permit) = permit else { return };
+                    if let Some(e) = self.queue.pop_front() {
+                        drop(permit.send(Notification::AppEvent(e).to_line()));
+                    }
+                }
+                c = ctl.recv() => match c {
+                    Some(Ctl::Event(e)) => self.take(e),
+                    Some(Ctl::Barrier(done)) => {
+                        while let Ok(e) = host.try_recv() {
+                            self.take(e);
+                        }
+                        self.barriers.push(done);
+                    }
+                    None => return,
+                },
+                e = host.recv(), if host_open => match e {
+                    Some(e) => self.take(e),
+                    None => host_open = false,
+                },
+                _ = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
+                    self.release(Instant::now());
+                }
+            }
+        }
+    }
+
+    fn take(&mut self, e: AppEvent) {
+        let _ = self.bus.send(e.clone());
+        match &e {
+            // Jobs report as `job.event` (package R2), never as `app.event`.
+            AppEvent::Job { .. } => {}
+            AppEvent::Status { id, status } => {
+                let now = Instant::now();
+                let free = self
+                    .last
+                    .get(id)
+                    .is_none_or(|t| now >= *t + BACKGROUND_STATUS_INTERVAL);
+                if self.views.is_attached(id) || (free && !self.held.contains_key(id)) {
+                    self.held.remove(id);
+                    self.last.insert(id.clone(), now);
+                    self.queue.push_back(e);
+                } else {
+                    let at = self
+                        .last
+                        .get(id)
+                        .map_or(now, |t| *t + BACKGROUND_STATUS_INTERVAL);
+                    self.held.insert(id.clone(), (*status, at));
+                }
+            }
+            AppEvent::SessionClosed { id } => {
+                self.held.remove(id);
+                self.last.remove(id);
+                self.queue.push_back(e);
+            }
+            _ => self.queue.push_back(e),
+        }
+    }
+
+    fn release(&mut self, now: Instant) {
+        let due: Vec<SessionId> = self
+            .held
+            .iter()
+            .filter(|(_, (_, at))| *at <= now)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in due {
+            if let Some((status, _)) = self.held.remove(&id) {
+                self.last.insert(id.clone(), now);
+                self.queue.push_back(AppEvent::Status { id, status });
+            }
+        }
+    }
 }

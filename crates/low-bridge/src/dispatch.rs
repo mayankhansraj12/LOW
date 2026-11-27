@@ -1,3 +1,1010 @@
 //! Typed requests to [`low_core::host::Host`] calls (package R1): the match over
 //! [`crate::wire::Request`], host errors mapped to error kinds (`locked`, `open_failed`,
 //! `unknown_session`, ...), and the rule that operations on one session run in order.
+//!
+//! # Plugging in a module
+//!
+//! Methods owned by other packages go, whole, to one function per module, with this
+//! signature:
+//!
+//! ```ignore
+//! pub(crate) async fn handle(ctx: &Arc<Ctx>, req: &Request) -> Option<Reply>
+//! ```
+//!
+//! | Module | Package | Requests it is given |
+//! |---|---|---|
+//! | `jobs` | R2 | `jobs.start`, `jobs.cancel`, `jobs.list` |
+//! | `settings` | R2 | `models.overview`, `settings.get`, `settings.set`, `prefs.set`, `themes.list`, `themes.get`, `keys.status`, `keys.set`, `keys.remove`, `rules.check` |
+//! | `term` | R3 | `term.open`, `term.input`, `term.resize`, `term.close` |
+//! | `changes` | R4 | `session.diff`, `projects.update`, `sessions.rename`, `sessions.archive` |
+//!
+//! Returning `None` means "not implemented": the client gets `unsupported`. Otherwise the
+//! [`Reply`] carries the result or the error; [`Reply::then`] runs right after the reply
+//! is queued, which is where notifications that must follow it start (frames after
+//! `term.open`, as updates follow `session.attach`).
+//!
+//! A module keeps its own state in [`Ctx::state`], and finds everything else on [`Ctx`]:
+//! the host, [`Ctx::notify`] for notifications, [`Ctx::events`] for the host's
+//! [`AppEvent`]s (job progress included), [`Ctx::visible`] for `ui.visible`, and
+//! [`Ctx::views`] to pause a session's updates.
+//!
+//! # Order and cancellation
+//!
+//! Every request runs in its own task. Requests that name a session (`session.*` but
+//! `session.diff`, `term.*`, and `session.open` of a saved session) run one after another
+//! in the order they arrived; the rest run at once. Events a request causes reach the
+//! client before its reply. At `shutdown` (or the end of input) the requests read before
+//! it get a moment to finish; those still running then are answered `cancelled`, and so is
+//! anything that arrives later, before the host stops its sessions and answers `shutdown`.
+
+use crate::mock::Mock;
+use crate::session_view::Views;
+use crate::stdio::{self, Events, Out};
+use crate::wire::{
+    self, AttachParams, CellList, CellRef, CellText, CellsQuery, CommandInfo, Empty, Envelope,
+    ErrorKind, FileItem, FileList, FilesQuery, Hello, HelloParams, HostPaths, KeyBinding,
+    Notification, OpParams, PROTOCOL, ProjectList, Request, RpcError, SendAction, SendParams,
+    SendResult, SessionList, SessionOpened, SessionRow, SessionsQuery,
+};
+use crate::{BridgeConfig, changes, jobs, settings, term};
+use low_core::host::{Host, HostError};
+use low_types::{AppEvent, Op, OpenSession, Project, ProjectId, SessionId, SessionStatus};
+use low_view::slash::{self, UiCommand};
+use serde::Serialize;
+use std::any::{Any, TypeId};
+use std::collections::HashMap;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+use tokio::sync::{mpsc, oneshot, watch};
+
+/// The answer to one request.
+pub(crate) struct Reply {
+    /// The result as JSON (written as the types order their fields), or the error.
+    pub result: Result<String, RpcError>,
+    /// Runs as soon as the reply is queued for the client.
+    pub then: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl Reply {
+    pub fn ok<T: Serialize>(value: &T) -> Self {
+        Self {
+            result: Ok(serde_json::to_string(value).expect("results always serialise")),
+            then: None,
+        }
+    }
+
+    pub fn empty() -> Self {
+        Self::ok(&Empty {})
+    }
+
+    pub fn err(e: RpcError) -> Self {
+        Self {
+            result: Err(e),
+            then: None,
+        }
+    }
+
+    pub fn error(kind: ErrorKind, message: impl Into<String>) -> Self {
+        Self::err(RpcError::new(kind, message))
+    }
+
+    /// Run `f` once this reply is queued.
+    pub fn then(mut self, f: impl FnOnce() + Send + 'static) -> Self {
+        self.then = Some(Box::new(f));
+        self
+    }
+}
+
+impl From<RpcError> for Reply {
+    fn from(e: RpcError) -> Self {
+        Self::err(e)
+    }
+}
+
+pub(crate) fn unknown_session(id: &SessionId) -> Reply {
+    Reply::error(ErrorKind::UnknownSession, format!("no open session {id}"))
+}
+
+pub(crate) fn not_attached(id: &SessionId) -> Reply {
+    Reply::error(
+        ErrorKind::NotAttached,
+        format!("session {id} is not attached"),
+    )
+}
+
+pub(crate) fn unknown_project() -> Reply {
+    Reply::error(ErrorKind::UnknownProject, "unknown project")
+}
+
+fn cancelled() -> Reply {
+    Reply::error(ErrorKind::Cancelled, "the host is shutting down")
+}
+
+/// A host error as the client sees it.
+pub(crate) fn host_error(e: HostError) -> Reply {
+    match e {
+        HostError::UnknownProject => unknown_project(),
+        HostError::UnknownSession => Reply::error(ErrorKind::UnknownSession, "unknown session"),
+        HostError::Locked(message) => Reply::error(ErrorKind::Locked, message),
+        HostError::Invalid(message) => Reply::err(RpcError::bad_params(message)),
+        HostError::Open(message) => Reply::error(ErrorKind::OpenFailed, message),
+        HostError::Io(e) => Reply::error(ErrorKind::Io, e.to_string()),
+    }
+}
+
+type Job = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// What every handler gets.
+pub(crate) struct Ctx {
+    pub host: Host,
+    /// Where replies and notifications go.
+    pub out: Out,
+    /// The attached sessions.
+    pub views: Arc<Views>,
+    events: Events,
+    visible: watch::Sender<bool>,
+    auto_allowed: bool,
+    mock: Option<Arc<Mock>>,
+    /// The project and model of each session this host opened.
+    opened: Mutex<HashMap<SessionId, (ProjectId, String)>>,
+    lanes: Mutex<HashMap<SessionId, mpsc::UnboundedSender<Job>>>,
+    /// Requests not answered yet.
+    inflight: watch::Sender<usize>,
+    /// Requests are numbered as they arrive.
+    submitted: AtomicU64,
+    /// Requests numbered above this arrived after `shutdown` (or the end of input), and
+    /// are answered `cancelled`.
+    cutoff: AtomicU64,
+    /// Set when shutting down: requests still running answer `cancelled`.
+    stopping: watch::Sender<bool>,
+    /// Set once `shutdown` was answered: the reader stops.
+    stopped: watch::Sender<bool>,
+    shut_down: AtomicBool,
+    states: Mutex<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
+    files: FileCache,
+}
+
+impl Ctx {
+    /// Start the host (with the mock model when there is one) and the event forwarder.
+    pub fn start(cfg: BridgeConfig, out: Out) -> Arc<Ctx> {
+        let BridgeConfig { mut host, mock } = cfg;
+        let mock = mock.map(|script| Arc::new(Mock::new(script, host.paths.clone())));
+        if let Some(m) = &mock {
+            host.targets = Some(m.factory());
+        }
+        let auto_allowed = host.auto_allowed;
+        let (host, host_events) = Host::start(host);
+        let views = Arc::new(Views::default());
+        let events = stdio::forward(host_events, out.clone(), views.clone());
+        Arc::new(Ctx {
+            host,
+            out,
+            views,
+            events,
+            visible: watch::Sender::new(true),
+            auto_allowed,
+            mock,
+            opened: Mutex::new(HashMap::new()),
+            lanes: Mutex::new(HashMap::new()),
+            inflight: watch::Sender::new(0),
+            submitted: AtomicU64::new(0),
+            cutoff: AtomicU64::new(u64::MAX),
+            stopping: watch::Sender::new(false),
+            stopped: watch::Sender::new(false),
+            shut_down: AtomicBool::new(false),
+            states: Mutex::new(HashMap::new()),
+            files: FileCache::default(),
+        })
+    }
+
+    // -----------------------------------------------------------------------------------
+    // For modules
+    // -----------------------------------------------------------------------------------
+
+    /// State a module keeps for the life of the host, made on first use.
+    #[allow(dead_code)]
+    pub fn state<T: Default + Send + Sync + 'static>(&self) -> Arc<T> {
+        let mut m = self.states.lock().unwrap();
+        let any = m
+            .entry(TypeId::of::<T>())
+            .or_insert_with(|| Arc::new(T::default()))
+            .clone();
+        any.downcast::<T>().expect("one value per type")
+    }
+
+    /// Send a notification. False when the client is gone.
+    #[allow(dead_code)]
+    pub async fn notify(&self, n: Notification) -> bool {
+        self.out.send(n.to_line()).await
+    }
+
+    /// The host's events, from now on (`job` events included; `app.event` never carries
+    /// those).
+    #[allow(dead_code)]
+    pub fn events(&self) -> tokio::sync::broadcast::Receiver<AppEvent> {
+        self.events.subscribe()
+    }
+
+    /// Send an `app.event` (in order with the host's own).
+    #[allow(dead_code)]
+    pub fn raise(&self, e: AppEvent) {
+        self.events.raise(e);
+    }
+
+    /// Whether the app's window is on screen (`ui.visible`).
+    #[allow(dead_code)]
+    pub fn visible(&self) -> watch::Receiver<bool> {
+        self.visible.subscribe()
+    }
+
+    /// The engine of an open session, or the `unknown_session` reply.
+    #[allow(dead_code)]
+    pub fn engine(&self, id: &SessionId) -> Result<low_core::engine::EngineHandle, Reply> {
+        self.host.engine(id).ok_or_else(|| unknown_session(id))
+    }
+
+    /// The project of a session this host opened.
+    pub fn project_of(&self, id: &SessionId) -> Option<Project> {
+        let project = self.opened.lock().unwrap().get(id)?.0.clone();
+        self.host.project(&project)
+    }
+
+    // -----------------------------------------------------------------------------------
+    // Requests
+    // -----------------------------------------------------------------------------------
+
+    /// Take one line from the client: run it in its own task (in its session's lane when
+    /// it names one). The receiver resolves once the reply is queued. A line that is not a
+    /// request with an id is logged and dropped: there is no id to answer.
+    pub fn submit(self: &Arc<Self>, line: &str) -> Option<oneshot::Receiver<()>> {
+        let env: Envelope = match serde_json::from_str(line) {
+            Ok(e) => e,
+            Err(e) => {
+                tracing::warn!("ignoring a line that is not a message: {e}");
+                return None;
+            }
+        };
+        let (Some(id), Some(method)) = (env.id, env.method.as_deref()) else {
+            tracing::warn!("ignoring a message without both an id and a method");
+            return None;
+        };
+        let parsed = Request::parse(method, env.params);
+        let lane = parsed.as_ref().ok().and_then(lane_of);
+        let (done, wait) = oneshot::channel();
+        self.inflight.send_modify(|n| *n += 1);
+        let number = self.submitted.fetch_add(1, Ordering::SeqCst) + 1;
+        let ctx = self.clone();
+        let job: Job = Box::pin(async move {
+            ctx.run(id, number, parsed).await;
+            ctx.inflight.send_modify(|n| *n -= 1);
+            let _ = done.send(());
+        });
+        match lane {
+            Some(key) => self.enqueue(key, job),
+            None => {
+                tokio::spawn(job);
+            }
+        }
+        Some(wait)
+    }
+
+    fn enqueue(&self, key: SessionId, job: Job) {
+        let mut lanes = self.lanes.lock().unwrap();
+        let tx = lanes.entry(key).or_insert_with(|| {
+            let (tx, mut rx) = mpsc::unbounded_channel::<Job>();
+            tokio::spawn(async move {
+                while let Some(job) = rx.recv().await {
+                    job.await;
+                }
+            });
+            tx
+        });
+        if let Err(e) = tx.send(job) {
+            tokio::spawn(e.0);
+        }
+    }
+
+    async fn run(self: &Arc<Self>, id: u64, number: u64, parsed: Result<Request, RpcError>) {
+        let reply = match parsed {
+            Err(e) => Reply::err(e),
+            Ok(Request::Shutdown(_)) => self.shutdown_request(number).await,
+            Ok(_) if number > self.cutoff.load(Ordering::SeqCst) || *self.stopping.borrow() => {
+                cancelled()
+            }
+            Ok(req) => {
+                let mut stopping = self.stopping.subscribe();
+                tokio::select! {
+                    biased;
+                    _ = stopping.wait_for(|s| *s) => cancelled(),
+                    r = dispatch(self, req) => r,
+                }
+            }
+        };
+        self.events.barrier().await;
+        let line = match reply.result {
+            Ok(json) => format!("{{\"id\":{id},\"result\":{json}}}"),
+            Err(e) => Envelope::err(id, e).to_line(),
+        };
+        self.out.send(line).await;
+        if let Some(then) = reply.then {
+            then();
+        }
+    }
+
+    /// Let the requests that arrived up to `last` finish for up to `grace`, answer the
+    /// rest `cancelled`, and wait until only `keep` are left.
+    async fn wind_down(&self, last: u64, grace: Duration, keep: usize) {
+        self.cutoff.fetch_min(last, Ordering::SeqCst);
+        let mut n = self.inflight.subscribe();
+        let _ = tokio::time::timeout(grace, n.wait_for(|n| *n <= keep)).await;
+        self.stopping.send_replace(true);
+        let _ = n.wait_for(|n| *n <= keep).await;
+    }
+
+    /// The end of input: what `shutdown` does, without the reply. Requests read before it
+    /// may still finish (a script piped in gets its answers).
+    pub async fn stop(&self) {
+        let last = self.submitted.load(Ordering::SeqCst);
+        self.wind_down(last, EOF_GRACE, 0).await;
+        self.views.detach_all();
+        self.host.shutdown().await;
+    }
+
+    async fn shutdown_request(self: &Arc<Self>, number: u64) -> Reply {
+        // Every other request is answered first; those still running after a moment get
+        // `cancelled`.
+        self.wind_down(number, SHUTDOWN_GRACE, 1).await;
+        self.views.detach_all();
+        self.host.shutdown().await;
+        let ctx = self.clone();
+        Reply::empty().then(move || {
+            ctx.shut_down.store(true, Ordering::SeqCst);
+            ctx.stopped.send_replace(true);
+        })
+    }
+
+    pub fn is_shut_down(&self) -> bool {
+        self.shut_down.load(Ordering::SeqCst)
+    }
+
+    pub fn stopped(&self) -> watch::Receiver<bool> {
+        self.stopped.subscribe()
+    }
+
+    // -----------------------------------------------------------------------------------
+    // R1's methods
+    // -----------------------------------------------------------------------------------
+
+    fn hello(&self, p: &HelloParams) -> Reply {
+        if p.protocol != PROTOCOL {
+            return Reply::error(
+                ErrorKind::Unsupported,
+                format!(
+                    "this host speaks protocol {PROTOCOL}, not {}; update LOW",
+                    p.protocol
+                ),
+            );
+        }
+        let cfg = self.host.config();
+        let paths = self.host.paths();
+        let prefs_file = paths.state.join("ui.toml");
+        let prefs = low_view::UiPrefs::load(&prefs_file);
+        let name = prefs.theme.clone().unwrap_or_else(|| cfg.ui.theme.clone());
+        let theme = low_view::theme::load(&paths.themes_dir(), &name)
+            .unwrap_or_else(|_| low_view::theme::low_dark());
+        let total_ram_mb = total_ram_mb();
+        let show = |p: &Path| p.display().to_string();
+        Reply::ok(&Hello {
+            protocol: PROTOCOL,
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            has_config: paths.config_file().exists(),
+            default_model: cfg.default_model.clone(),
+            auto_allowed: self.auto_allowed,
+            low_memory: total_ram_mb > 0 && total_ram_mb <= LOW_MEMORY_MB,
+            total_ram_mb,
+            paths: HostPaths {
+                config: show(&paths.config),
+                data: show(&paths.data),
+                state: show(&paths.state),
+                cache: show(&paths.cache),
+            },
+            theme: wire_theme(&theme),
+            show_thinking: if prefs_file.exists() {
+                prefs.show_thinking
+            } else {
+                cfg.ui.show_thinking
+            },
+            commands: slash::COMMANDS
+                .iter()
+                .map(|(name, args, about)| CommandInfo {
+                    name: name.to_string(),
+                    args: args.to_string(),
+                    about: about.to_string(),
+                })
+                .collect(),
+            keymap: KEYMAP
+                .iter()
+                .map(|(action, chord)| KeyBinding {
+                    action: action.to_string(),
+                    chord: chord.to_string(),
+                })
+                .collect(),
+        })
+    }
+
+    fn add_project(&self, path: &str) -> Reply {
+        let p = Path::new(path);
+        match std::fs::metadata(p) {
+            Err(e) => return Reply::error(ErrorKind::Io, format!("{path}: {e}")),
+            Ok(m) if !m.is_dir() => {
+                return Reply::error(ErrorKind::Io, format!("{path} is not a folder"));
+            }
+            Ok(_) => {}
+        }
+        match self.host.add_project(p) {
+            Ok(project) => Reply::ok(&project),
+            Err(e) => Reply::error(ErrorKind::Io, format!("{path}: {e}")),
+        }
+    }
+
+    fn sessions(&self, q: &SessionsQuery) -> Reply {
+        if self.host.project(&q.project).is_none() {
+            return unknown_project();
+        }
+        let saved = if q.archived == Some(true) {
+            self.host.sessions_archived(&q.project)
+        } else {
+            self.host.sessions(&q.project)
+        };
+        let sessions = saved
+            .into_iter()
+            .map(|meta| SessionRow {
+                status: self.host.status(&meta.id),
+                meta,
+            })
+            .collect();
+        Reply::ok(&SessionList { sessions })
+    }
+
+    async fn open(&self, req: &OpenSession) -> Reply {
+        let Some(project) = self.host.project(req.project()) else {
+            return unknown_project();
+        };
+        let resume = match req {
+            OpenSession::Resume { id, .. } => Some(id.clone()),
+            OpenSession::New { .. } => None,
+        };
+        if let Some(id) = &resume
+            && self.host.engine(id).is_some()
+        {
+            let model = self.model_of(id).await;
+            return Reply::ok(&SessionOpened {
+                id: id.clone(),
+                project: project.id.clone(),
+                model,
+            });
+        }
+        let opening = async {
+            if let Some(mock) = &self.mock {
+                let model = match req {
+                    OpenSession::New { model, .. } => model.clone(),
+                    OpenSession::Resume { id, .. } => self
+                        .host
+                        .sessions(&project.id)
+                        .into_iter()
+                        .find(|m| m.id == *id)
+                        .map(|m| m.model),
+                };
+                tokio::time::sleep(mock.open_delay(model.as_deref())).await;
+            }
+            self.host.open(req.clone()).await
+        };
+        tokio::pin!(opening);
+        // A saved session that takes a while (a local model loading) shows as starting.
+        let mut starting = None;
+        let opened = match &resume {
+            Some(id) => tokio::select! {
+                r = &mut opening => r,
+                _ = tokio::time::sleep(STARTING_AFTER) => {
+                    self.events.raise(AppEvent::Status {
+                        id: id.clone(),
+                        status: SessionStatus::Starting,
+                    });
+                    starting = Some(id);
+                    opening.await
+                }
+            },
+            None => opening.await,
+        };
+        if let Some(id) = starting {
+            // After the host's own events (`session_opened`).
+            self.events.barrier().await;
+            let status = match &opened {
+                Ok(h) => self.host.status(&h.id),
+                Err(_) => SessionStatus::Idle,
+            };
+            self.events.raise(AppEvent::Status {
+                id: id.clone(),
+                status,
+            });
+        }
+        match opened {
+            Ok(h) => {
+                let model = if h.model.is_empty() {
+                    self.model_of(&h.id).await
+                } else {
+                    h.model.clone()
+                };
+                self.opened
+                    .lock()
+                    .unwrap()
+                    .insert(h.id.clone(), (h.project.clone(), model.clone()));
+                Reply::ok(&SessionOpened {
+                    id: h.id,
+                    project: h.project,
+                    model,
+                })
+            }
+            Err(HostError::Io(e)) => {
+                Reply::error(ErrorKind::Io, format!("cannot read the session log: {e}"))
+            }
+            Err(HostError::Open(message)) => {
+                self.events.raise(AppEvent::OpenFailed {
+                    project: project.id.clone(),
+                    error: message.clone(),
+                });
+                Reply::error(ErrorKind::OpenFailed, message)
+            }
+            Err(e) => host_error(e),
+        }
+    }
+
+    /// `provider/model` of an open session.
+    async fn model_of(&self, id: &SessionId) -> String {
+        if let Some((_, m)) = self.opened.lock().unwrap().get(id) {
+            return m.clone();
+        }
+        match self.host.engine(id) {
+            Some(e) => e
+                .attach()
+                .await
+                .map(|(snap, _)| snap.model.to_string())
+                .unwrap_or_default(),
+            None => String::new(),
+        }
+    }
+
+    fn close(&self, id: &SessionId) -> Reply {
+        self.views.detach(id);
+        self.host.close(id);
+        self.opened.lock().unwrap().remove(id);
+        Reply::empty()
+    }
+
+    async fn attach(&self, p: &AttachParams) -> Reply {
+        let Some(engine) = self.host.engine(&p.id) else {
+            return unknown_session(&p.id);
+        };
+        let visible = self.visible.subscribe();
+        match self
+            .views
+            .attach(&engine, p.window, self.out.clone(), visible)
+            .await
+        {
+            Some((state, start)) => Reply::ok(&state).then(start),
+            None => unknown_session(&p.id),
+        }
+    }
+
+    async fn cells(&self, q: &CellsQuery) -> Reply {
+        if !(1..=MAX_PAGE).contains(&q.limit) {
+            return Reply::err(RpcError::bad_params(format!(
+                "session.cells: limit must be 1 to {MAX_PAGE}"
+            )));
+        }
+        match self.views.cells(&q.id, q.before, q.limit).await {
+            Some((cells, queued)) => Reply::ok(&CellList { cells }).then(move || drop(queued)),
+            None => not_attached(&q.id),
+        }
+    }
+
+    async fn cell_text(&self, r: &CellRef) -> Reply {
+        match self.views.cell_text(&r.id, r.index).await {
+            Some(Some(text)) => Reply::ok(&CellText { text }),
+            Some(None) => Reply::err(RpcError::bad_params(format!(
+                "session.cell_text: there is no cell {}",
+                r.index
+            ))),
+            None => not_attached(&r.id),
+        }
+    }
+
+    fn send(&self, p: &SendParams) -> Reply {
+        let Some(engine) = self.host.engine(&p.id) else {
+            return unknown_session(&p.id);
+        };
+        if p.text.trim().is_empty() {
+            return Reply::err(RpcError::bad_params("session.send: nothing to send"));
+        }
+        let (action, arg) = match slash::parse(&p.text) {
+            None => {
+                engine.send(Op::UserMessage {
+                    text: p.text.clone(),
+                });
+                (SendAction::Sent, None)
+            }
+            Some(UiCommand::Op(op)) => {
+                engine.send(op);
+                (SendAction::Sent, None)
+            }
+            Some(UiCommand::Help) => (SendAction::Help, None),
+            Some(UiCommand::Quit) => (SendAction::Quit, None),
+            Some(UiCommand::Theme(name)) => (SendAction::Theme, name),
+            Some(UiCommand::ToggleThinking) => (SendAction::ToggleThinking, None),
+            Some(UiCommand::SwitchUi) => (SendAction::SwitchUi, None),
+            Some(UiCommand::Rewind(n)) => (SendAction::Rewind, Some(n.to_string())),
+            Some(UiCommand::Note(text)) => (SendAction::Note, Some(text)),
+        };
+        Reply::ok(&SendResult { action, arg })
+    }
+
+    fn op(&self, p: &OpParams) -> Reply {
+        let Some(engine) = self.host.engine(&p.id) else {
+            return unknown_session(&p.id);
+        };
+        match &p.op {
+            Op::Suspend | Op::Shutdown => {
+                return Reply::err(RpcError::bad_params(
+                    "session.op: use session.close to stop a session",
+                ));
+            }
+            Op::Approval { request, .. } | Op::AskAnswer { request, .. } => {
+                self.views.answered(&p.id, *request);
+            }
+            _ => {}
+        }
+        engine.send(p.op.clone());
+        Reply::empty()
+    }
+
+    fn seen(&self, id: &SessionId) -> Reply {
+        // A `finished` session goes back to `idle`; the host sends the status.
+        self.host.mark_seen(id);
+        Reply::empty()
+    }
+
+    async fn complete(&self, q: &FilesQuery) -> Reply {
+        if self.host.engine(&q.id).is_none() {
+            return unknown_session(&q.id);
+        }
+        let Some(project) = self.project_of(&q.id) else {
+            return unknown_session(&q.id);
+        };
+        let files = self.files.list(&project.path).await;
+        Reply::ok(&FileList {
+            items: complete(&files, &q.query, q.limit),
+        })
+    }
+}
+
+/// The largest page `session.cells` returns.
+const MAX_PAGE: u32 = 500;
+
+/// How long `shutdown` lets the requests still running finish before answering them
+/// `cancelled`.
+const SHUTDOWN_GRACE: Duration = Duration::from_millis(250);
+/// A saved session still opening after this long shows as `starting`.
+const STARTING_AFTER: Duration = Duration::from_millis(300);
+/// The same at the end of input.
+const EOF_GRACE: Duration = Duration::from_secs(2);
+
+/// 8 GB or less: smaller windows, no highlighting, no animations.
+const LOW_MEMORY_MB: u64 = 8 * 1024;
+
+/// The app's default keys (`Hello.keymap`).
+const KEYMAP: &[(&str, &str)] = &[
+    ("send", "enter"),
+    ("newline", "shift+enter"),
+    ("interrupt", "esc"),
+    ("cycle_mode", "shift+tab"),
+    ("toggle_thinking", "ctrl+t"),
+    ("palette", "cmd+k"),
+    ("new_session", "cmd+n"),
+    ("terminal_view", "f2"),
+    ("inspector", "cmd+alt+i"),
+    ("settings", "cmd+,"),
+];
+
+fn total_ram_mb() -> u64 {
+    static TOTAL: OnceLock<u64> = OnceLock::new();
+    *TOTAL.get_or_init(|| {
+        use sysinfo::{MemoryRefreshKind, RefreshKind, System};
+        System::new_with_specifics(
+            RefreshKind::nothing().with_memory(MemoryRefreshKind::nothing().with_ram()),
+        )
+        .map_or(0, |sys| sys.total_memory() / (1024 * 1024))
+    })
+}
+
+/// A `low_view` theme as the wire carries it.
+pub(crate) fn wire_theme(t: &low_view::Theme) -> wire::Theme {
+    let c = &t.colors;
+    wire::Theme {
+        name: t.name.clone(),
+        dark: t.dark,
+        terminal_default: t.terminal_default,
+        colors: wire::ThemeColors {
+            background: c.background.hex(),
+            surface: c.surface.hex(),
+            border: c.border.hex(),
+            text: c.text.hex(),
+            text_muted: c.text_muted.hex(),
+            accent: c.accent.hex(),
+            user: c.user.hex(),
+            assistant: c.assistant.hex(),
+            thinking: c.thinking.hex(),
+            tool: c.tool.hex(),
+            success: c.success.hex(),
+            warning: c.warning.hex(),
+            error: c.error.hex(),
+            selection: c.selection.hex(),
+            code: c.code.hex(),
+            diff_add: c.diff_add.hex(),
+            diff_del: c.diff_del.hex(),
+            meter_ok: c.meter_ok.hex(),
+            meter_warn: c.meter_warn.hex(),
+            meter_crit: c.meter_crit.hex(),
+        },
+    }
+}
+
+/// The session whose lane a request runs in, if any.
+fn lane_of(req: &Request) -> Option<SessionId> {
+    use Request as R;
+    let id = match req {
+        R::SessionOpen(OpenSession::Resume { id, .. }) => id,
+        R::SessionClose(p) | R::SessionDetach(p) | R::SessionSeen(p) | R::TermClose(p) => &p.id,
+        R::SessionAttach(p) => &p.id,
+        R::SessionCells(p) => &p.id,
+        R::SessionCellText(p) => &p.id,
+        R::SessionSend(p) => &p.id,
+        R::SessionOp(p) => &p.id,
+        R::TermOpen(p) | R::TermResize(p) => &p.id,
+        R::TermInput(p) => &p.id,
+        _ => return None,
+    };
+    Some(id.clone())
+}
+
+/// A module's answer, or `unsupported` when it has none.
+fn routed(reply: Option<Reply>, req: &Request) -> Reply {
+    reply.unwrap_or_else(|| Reply::err(RpcError::unsupported(req.method())))
+}
+
+/// Run one request.
+pub(crate) async fn dispatch(ctx: &Arc<Ctx>, req: Request) -> Reply {
+    use Request as R;
+    match &req {
+        R::Hello(p) => ctx.hello(p),
+        // Answered in `Ctx::run`, which waits for the other requests first.
+        R::Shutdown(_) => Reply::empty(),
+        R::UiVisible(p) => {
+            ctx.visible.send_replace(p.visible);
+            Reply::empty()
+        }
+        R::ProjectsList(_) => Reply::ok(&ProjectList {
+            projects: ctx.host.projects(),
+        }),
+        R::ProjectsAdd(p) => ctx.add_project(&p.path),
+        R::ProjectsRemove(p) => {
+            ctx.host.remove_project(&p.id);
+            Reply::empty()
+        }
+        R::SessionsList(q) => ctx.sessions(q),
+        R::SessionOpen(p) => ctx.open(p).await,
+        R::SessionClose(p) => ctx.close(&p.id),
+        R::SessionAttach(p) => ctx.attach(p).await,
+        R::SessionDetach(p) => {
+            ctx.views.detach(&p.id);
+            Reply::empty()
+        }
+        R::SessionCells(q) => ctx.cells(q).await,
+        R::SessionCellText(r) => ctx.cell_text(r).await,
+        R::SessionSend(p) => ctx.send(p),
+        R::SessionOp(p) => ctx.op(p),
+        R::SessionSeen(p) => ctx.seen(&p.id),
+        R::CompleteFiles(q) => ctx.complete(q).await,
+
+        R::JobsStart(_) | R::JobsCancel(_) | R::JobsList(_) => {
+            routed(jobs::handle(ctx, &req).await, &req)
+        }
+        R::ModelsOverview(_)
+        | R::SettingsGet(_)
+        | R::SettingsSet(_)
+        | R::PrefsSet(_)
+        | R::ThemesList(_)
+        | R::ThemesGet(_)
+        | R::KeysStatus(_)
+        | R::KeysSet(_)
+        | R::KeysRemove(_)
+        | R::RulesCheck(_) => routed(settings::handle(ctx, &req).await, &req),
+        R::TermOpen(_) | R::TermInput(_) | R::TermResize(_) | R::TermClose(_) => {
+            routed(term::handle(ctx, &req).await, &req)
+        }
+        R::SessionDiff(_) | R::ProjectsUpdate(_) | R::SessionsRename(_) | R::SessionsArchive(_) => {
+            routed(changes::handle(ctx, &req).await, &req)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// `@` completion
+// ---------------------------------------------------------------------------------------
+
+/// A project's files are walked again after this long.
+const FILES_TTL: Duration = Duration::from_secs(10);
+/// At most this many paths are kept per project.
+const MAX_FILES: usize = 50_000;
+
+/// A project's paths (folders end in `/`) and whether each is a folder, sorted.
+type Files = Arc<Vec<(String, bool)>>;
+
+#[derive(Default)]
+struct FileCache {
+    map: Mutex<HashMap<PathBuf, (std::time::Instant, Files)>>,
+}
+
+impl FileCache {
+    async fn list(&self, root: &Path) -> Files {
+        if let Some((at, files)) = self.map.lock().unwrap().get(root)
+            && at.elapsed() < FILES_TTL
+        {
+            return files.clone();
+        }
+        let dir = root.to_path_buf();
+        let files = Arc::new(
+            tokio::task::spawn_blocking(move || walk(&dir))
+                .await
+                .unwrap_or_default(),
+        );
+        self.map.lock().unwrap().insert(
+            root.to_path_buf(),
+            (std::time::Instant::now(), files.clone()),
+        );
+        files
+    }
+}
+
+/// The project's files and folders, relative, with `/` and a trailing `/` on folders,
+/// sorted; ignored and hidden files left out, as the agent's own tools see the project.
+fn walk(root: &Path) -> Vec<(String, bool)> {
+    let mut out = Vec::new();
+    let walker = ignore::WalkBuilder::new(root)
+        .hidden(true)
+        .git_ignore(true)
+        .git_global(true)
+        .git_exclude(true)
+        .parents(true)
+        .follow_links(false)
+        .build();
+    for entry in walker.flatten() {
+        if entry.depth() == 0 {
+            continue;
+        }
+        let Ok(rel) = entry.path().strip_prefix(root) else {
+            continue;
+        };
+        let dir = entry.file_type().is_some_and(|t| t.is_dir());
+        let mut path = rel.to_string_lossy().replace('\\', "/");
+        if dir {
+            path.push('/');
+        }
+        out.push((path, dir));
+        if out.len() >= MAX_FILES {
+            break;
+        }
+    }
+    out.sort();
+    out
+}
+
+fn subsequence(needle: &str, hay: &str) -> bool {
+    let mut hay = hay.chars();
+    needle.chars().all(|c| hay.any(|h| h == c))
+}
+
+/// Path-prefix matches first, then subsequence matches, each in path order.
+fn complete(files: &[(String, bool)], query: &str, limit: u32) -> Vec<FileItem> {
+    let q = query.to_lowercase();
+    let limit = limit.min(MAX_PAGE) as usize;
+    let (mut prefix, mut other) = (Vec::new(), Vec::new());
+    for (path, dir) in files {
+        let lower = path.to_lowercase();
+        if lower.starts_with(&q) {
+            if prefix.len() < limit {
+                prefix.push((path, dir));
+            }
+        } else if other.len() < limit && subsequence(&q, &lower) {
+            other.push((path, dir));
+        }
+    }
+    prefix
+        .into_iter()
+        .chain(other)
+        .take(limit)
+        .map(|(path, dir)| FileItem {
+            path: path.clone(),
+            dir: *dir,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn completion_puts_prefix_matches_first() {
+        let files: Vec<(String, bool)> = [
+            ("README.md", false),
+            ("src/", true),
+            ("src/lib.rs", false),
+            ("src/parse.rs", false),
+            ("src/parser/", true),
+            ("src/parser/number.rs", false),
+            ("tests/parse_all.rs", false),
+        ]
+        .iter()
+        .map(|(p, d)| (p.to_string(), *d))
+        .collect();
+        let paths = |q: &str, n: u32| -> Vec<String> {
+            complete(&files, q, n).into_iter().map(|i| i.path).collect()
+        };
+        assert_eq!(
+            paths("src/pa", 20),
+            ["src/parse.rs", "src/parser/", "src/parser/number.rs"]
+        );
+        assert_eq!(
+            paths("pars", 20),
+            [
+                "src/parse.rs",
+                "src/parser/",
+                "src/parser/number.rs",
+                "tests/parse_all.rs"
+            ]
+        );
+        assert_eq!(paths("READ", 1), ["README.md"]);
+        assert_eq!(paths("zzz", 5), Vec::<String>::new());
+    }
+
+    #[test]
+    fn every_method_has_a_route_and_session_methods_have_a_lane() {
+        for m in wire::METHODS {
+            let params = match *m {
+                "session.open" => serde_json::json!({"resume": {"project": "p", "id": "s"}}),
+                _ => serde_json::json!({}),
+            };
+            // Methods whose params cannot be empty are skipped; the point is the lanes.
+            if let Ok(req) = Request::parse(m, Some(params)) {
+                let laned = lane_of(&req).is_some();
+                assert_eq!(laned, *m == "session.open", "{m}");
+            }
+        }
+        let attach = Request::parse(
+            "session.attach",
+            Some(serde_json::json!({"id": "s", "window": 1})),
+        )
+        .unwrap();
+        assert_eq!(lane_of(&attach), Some(SessionId("s".into())));
+        let diff = Request::parse(
+            "session.diff",
+            Some(serde_json::json!({"id": "s", "path": "a"})),
+        )
+        .unwrap();
+        assert_eq!(lane_of(&diff), None);
+    }
+}

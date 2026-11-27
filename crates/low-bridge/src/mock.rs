@@ -48,8 +48,6 @@
 //!
 //! When the replies run out, a request fails with "the mock script has no more replies".
 
-#![allow(dead_code)]
-
 use anyhow::Context;
 use async_trait::async_trait;
 use low_core::config::Paths;

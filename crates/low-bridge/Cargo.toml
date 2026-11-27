@@ -17,8 +17,12 @@ async-trait.workspace = true
 futures-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sysinfo.workspace = true
 tracing.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "io-util", "io-std", "macros", "time"] }
+# `@` completion walks the project the way the agent's own tools do (low-core uses it too).
+ignore = "0.4.35"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+fastrand.workspace = true

@@ -4,8 +4,6 @@
 //! The host parses markdown with `low_view` (the same parser as the terminal interface)
 //! and sends the result; the app never parses markdown itself.
 
-#![cfg_attr(not(test), allow(dead_code))]
-
 use crate::wire::{self, Block, BlockKind, Span};
 use low_view::markdown::{self as md, MdBlock};
 

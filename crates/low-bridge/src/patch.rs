@@ -7,8 +7,6 @@
 //! (hashes, not copies), so it can send the smallest patch next time. Every patch takes a
 //! new version from one counter per attach, so a cell's version changes with each patch.
 
-#![allow(dead_code)]
-
 use crate::wire::{Block, BlockKind, Cell, CellKind, CellPatch, Span, TOOL_TEXT_TAIL};
 use low_types::ToolSummary;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -491,6 +489,471 @@ mod tests {
                 },
             ] => assert_eq!(blocks.len(), 2),
             other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// The property: whatever the engine sends, the client's cells after applying every update
+/// equal the host's cells, field for field (versions included). Random event sequences
+/// drive a real [`crate::session_view::SessionView`], with a window and paging.
+#[cfg(test)]
+mod property {
+    use super::*;
+    use crate::session_view::SessionView;
+    use crate::wire::SessionUpdate;
+    use fastrand::Rng;
+    use low_types::{
+        ApprovalRequest, AskRequest, BlockKind as StreamBlock, ContentBlock, ContextMeter,
+        EpochReason, Event, FileChangeSummary, ItemId, Level, Message, ModelRef, Origin,
+        PermissionMode, PreviewKind, ProviderKind, ReadProgressInfo, RequestId, ResultPart, Role,
+        SessionId, SessionInfo, SessionStats, Snapshot, StopReason, Todo, TodoStatus, TokenCount,
+        ToolCall, ToolKind, TranscriptItem, TurnStats,
+    };
+
+    const FRAGMENTS: &[&str] = &[
+        "Hello ",
+        "**bold** ",
+        "_it_ ",
+        "`code` ",
+        "\n\n",
+        "\n",
+        "# Title\n",
+        "- item\n",
+        "  - nested\n",
+        "1. one\n",
+        "```rust\n",
+        "```\n",
+        "fn main() {}\n",
+        "| a | b |\n|---|---|\n| 1 | **2** |\n",
+        "> quote\n",
+        "---\n",
+        "é",
+        "漢字",
+        "🙂 ",
+        "[link](https://example.com) ",
+        "~~gone~~ ",
+        "- [ ] task\n",
+    ];
+
+    fn text(rng: &mut Rng) -> String {
+        (0..rng.usize(1..4))
+            .map(|_| FRAGMENTS[rng.usize(..FRAGMENTS.len())])
+            .collect()
+    }
+
+    fn output(rng: &mut Rng) -> String {
+        let unit = ["line\n", "é漢\n", "ok "][rng.usize(..3)];
+        let n = if rng.u8(..10) == 0 {
+            rng.usize(800..2500)
+        } else {
+            rng.usize(1..30)
+        };
+        unit.repeat(n)
+    }
+
+    fn item(id: u64, origin: Origin, message: Message) -> TranscriptItem {
+        TranscriptItem {
+            id: ItemId(id),
+            epoch: 0,
+            turn: 1,
+            origin,
+            message,
+            tokens: TokenCount::default(),
+        }
+    }
+
+    fn assistant(blocks: Vec<ContentBlock>) -> Message {
+        Message::new(Role::Assistant, blocks)
+    }
+
+    /// A saved session to start from: a few turns with reasoning and a tool call.
+    fn snapshot(rng: &mut Rng) -> Snapshot {
+        let mut items = Vec::new();
+        for t in 0..rng.u64(0..5) {
+            let id = t * 10;
+            items.push(item(id + 1, Origin::User, Message::user_text(text(rng))));
+            let call = format!("old{t}");
+            items.push(item(
+                id + 2,
+                Origin::Assistant,
+                assistant(vec![
+                    ContentBlock::Thinking {
+                        text: text(rng),
+                        signature: None,
+                        origin: ProviderKind::Mock,
+                    },
+                    ContentBlock::Text { text: text(rng) },
+                    ContentBlock::ToolUse {
+                        id: call.clone(),
+                        name: "bash".into(),
+                        input: serde_json::json!({"command": "ls"}),
+                        raw: None,
+                    },
+                ]),
+            ));
+            items.push(item(
+                id + 3,
+                Origin::ToolResults,
+                Message::new(
+                    Role::User,
+                    vec![ContentBlock::ToolResult {
+                        tool_use_id: call,
+                        content: vec![ResultPart::text(output(rng))],
+                        is_error: rng.bool(),
+                    }],
+                ),
+            ));
+        }
+        Snapshot {
+            session: SessionInfo {
+                id: SessionId("s".into()),
+                cwd: "/p".into(),
+                title: None,
+                created: "now".into(),
+            },
+            items,
+            live: None,
+            pending: Vec::new(),
+            meter: ContextMeter::default(),
+            todos: Vec::new(),
+            changes: Vec::new(),
+            mode: PermissionMode::Ask,
+            model: ModelRef::new("mock", "m"),
+            reasoning: None,
+            stats: SessionStats::default(),
+            server: None,
+            busy: false,
+        }
+    }
+
+    struct Gen {
+        rng: Rng,
+        next_item: u64,
+        users: Vec<ItemId>,
+        calls: Vec<String>,
+        requests: Vec<RequestId>,
+        next_request: u64,
+    }
+
+    impl Gen {
+        fn call(&mut self) -> String {
+            let i = self.rng.usize(..self.calls.len().max(1));
+            self.calls.get(i).cloned().unwrap_or_else(|| "none".into())
+        }
+
+        fn event(&mut self) -> Event {
+            match self.rng.u8(..30) {
+                0..=1 => {
+                    self.next_item += 1;
+                    let id = ItemId(self.next_item);
+                    self.users.push(id);
+                    Event::ItemCommitted(item(
+                        id.0,
+                        Origin::User,
+                        Message::user_text(text(&mut self.rng)),
+                    ))
+                }
+                2 => Event::TurnStarted { turn: 1 },
+                3 => Event::ReadProgress(ReadProgressInfo {
+                    processed: self.rng.u32(..100),
+                    total: 100,
+                    cached: 0,
+                    tok_per_s: 10.0,
+                }),
+                4 => Event::BlockStart {
+                    index: 0,
+                    kind: StreamBlock::Thinking,
+                },
+                5 => Event::BlockStart {
+                    index: 1,
+                    kind: StreamBlock::Text,
+                },
+                6..=8 => Event::TextDelta {
+                    index: 1,
+                    text: text(&mut self.rng),
+                },
+                9..=10 => Event::ThinkingDelta {
+                    index: 0,
+                    text: text(&mut self.rng),
+                },
+                11 => {
+                    self.next_item += 1;
+                    let blocks = if self.rng.bool() {
+                        vec![ContentBlock::Text {
+                            text: text(&mut self.rng),
+                        }]
+                    } else {
+                        Vec::new()
+                    };
+                    Event::ItemCommitted(item(self.next_item, Origin::Assistant, assistant(blocks)))
+                }
+                12 => {
+                    let c = format!("c{}", self.calls.len());
+                    self.calls.push(c.clone());
+                    let name = ["read", "bash", "ask"][self.rng.usize(..3)];
+                    Event::ToolStarted {
+                        call: c,
+                        name: name.into(),
+                        title: format!("{name} {}", self.rng.u8(..9)),
+                    }
+                }
+                13..=15 => Event::ToolOutput {
+                    call: self.call(),
+                    chunk: output(&mut self.rng),
+                },
+                16 => Event::ToolFinished {
+                    call: self.call(),
+                    summary: low_types::ToolSummary {
+                        ok: self.rng.bool(),
+                        title: "t".into(),
+                        detail: self.rng.bool().then(|| "detail".into()),
+                        tokens: self.rng.u32(..100),
+                        elapsed_ms: self.rng.u64(..100),
+                        spilled: None,
+                    },
+                },
+                17 => {
+                    self.next_item += 1;
+                    Event::ItemCommitted(item(
+                        self.next_item,
+                        Origin::ToolResults,
+                        Message::new(
+                            Role::User,
+                            vec![ContentBlock::ToolResult {
+                                tool_use_id: self.call(),
+                                content: vec![ResultPart::text(output(&mut self.rng))],
+                                is_error: self.rng.bool(),
+                            }],
+                        ),
+                    ))
+                }
+                18 => {
+                    self.next_request += 1;
+                    let id = RequestId(self.next_request);
+                    self.requests.push(id);
+                    Event::ApprovalRequested(ApprovalRequest {
+                        id,
+                        call: ToolCall {
+                            id: self.call(),
+                            name: "edit".into(),
+                            input: serde_json::json!({}),
+                        },
+                        kind: ToolKind::Edit,
+                        title: "edit a.rs".into(),
+                        preview: Some("--- a.rs\n+++ a.rs\n@@ -1,2 +1,2 @@\n a\n-b\n+c\n".into()),
+                        preview_kind: PreviewKind::Diff,
+                        risk: Vec::new(),
+                        suggested_rule: None,
+                    })
+                }
+                19 => {
+                    self.next_request += 1;
+                    let id = RequestId(self.next_request);
+                    self.requests.push(id);
+                    Event::AskRequested(AskRequest {
+                        id,
+                        question: "which?".into(),
+                        options: vec!["a".into(), "b".into()],
+                    })
+                }
+                20 => Event::Todos {
+                    todos: vec![Todo {
+                        text: text(&mut self.rng),
+                        status: TodoStatus::InProgress,
+                    }],
+                },
+                21 => Event::ModeChanged {
+                    mode: PermissionMode::Plan,
+                },
+                22 => Event::Notice {
+                    level: [Level::Info, Level::Warn, Level::Error][self.rng.usize(..3)],
+                    text: text(&mut self.rng),
+                },
+                23 => Event::Report {
+                    title: "Stats".into(),
+                    body: text(&mut self.rng),
+                },
+                24 => Event::EpochStarted {
+                    epoch: 2,
+                    reason: EpochReason::Compaction,
+                },
+                25 => match self.users.len() {
+                    0 => Event::Rewound { to: ItemId(999) },
+                    n => {
+                        let i = self.rng.usize(..n);
+                        let to = self.users[i];
+                        self.users.truncate(i);
+                        Event::Rewound { to }
+                    }
+                },
+                26 => Event::FileChanged {
+                    path: format!("f{}.rs", self.rng.u8(..3)),
+                    call: self.call(),
+                    created: self.rng.bool(),
+                    added: self.rng.u32(..9),
+                    removed: self.rng.u32(..9),
+                },
+                27 => Event::Changes {
+                    files: vec![FileChangeSummary {
+                        path: "g.rs".into(),
+                        ..Default::default()
+                    }],
+                },
+                28 => Event::Context(ContextMeter {
+                    used: self.rng.u32(..1000),
+                    ..Default::default()
+                }),
+                _ => Event::TurnFinished {
+                    reason: StopReason::EndTurn,
+                    stats: TurnStats::default(),
+                },
+            }
+        }
+    }
+
+    /// The client: the cells it holds (a contiguous run ending at the newest) and the
+    /// total count.
+    struct Client {
+        cells: Vec<Cell>,
+        total: u32,
+        seq: u64,
+    }
+
+    impl Client {
+        fn apply(&mut self, u: &SessionUpdate, seen: &mut Seen) {
+            seen.count(u);
+            assert_eq!(u.seq, self.seq + 1, "updates are numbered one by one");
+            self.seq = u.seq;
+            apply(&mut self.cells, &mut self.total, u);
+        }
+
+        fn check(&self, host: &[Cell], step: usize, seed: u64) {
+            assert_eq!(
+                self.total as usize,
+                host.len(),
+                "seed {seed} step {step}: count"
+            );
+            for c in &self.cells {
+                let h = &host[c.index as usize];
+                assert_eq!(c, h, "seed {seed} step {step}: cell {}", c.index);
+            }
+            if let Some(first) = self.cells.first() {
+                let held = host.len() - first.index as usize;
+                assert_eq!(
+                    self.cells.len(),
+                    held,
+                    "seed {seed} step {step}: contiguous"
+                );
+            }
+        }
+    }
+
+    /// How often each kind of change happened, to show the test reaches them all.
+    #[derive(Default)]
+    struct Seen {
+        put: usize,
+        append: usize,
+        blocks: usize,
+        meta: usize,
+        truncate: usize,
+        pages: usize,
+    }
+
+    impl Seen {
+        fn count(&mut self, u: &SessionUpdate) {
+            self.truncate += usize::from(u.truncate.is_some());
+            for p in &u.cells {
+                match p {
+                    CellPatch::Put { .. } => self.put += 1,
+                    CellPatch::Append { .. } => self.append += 1,
+                    CellPatch::Blocks { .. } => self.blocks += 1,
+                    CellPatch::Meta { .. } => self.meta += 1,
+                }
+            }
+        }
+    }
+
+    fn run(seed: u64, seen: &mut Seen) {
+        let mut rng = Rng::with_seed(seed);
+        let snap = snapshot(&mut rng);
+        let window = rng.u32(0..8);
+        let (mut view, state) = SessionView::new(&snap, window);
+        let mut client = Client {
+            cells: state.cells.clone(),
+            total: state.total_cells,
+            seq: state.seq,
+        };
+        client.check(&view.wire_cells(), 0, seed);
+        let mut g = Gen {
+            next_item: 1000,
+            users: snap
+                .items
+                .iter()
+                .filter(|i| i.origin == Origin::User)
+                .map(|i| i.id)
+                .collect(),
+            calls: Vec::new(),
+            requests: Vec::new(),
+            next_request: 0,
+            rng,
+        };
+        for step in 1..=250 {
+            let e = g.event();
+            view.apply(&e);
+            if g.rng.u8(..12) == 0 && !g.requests.is_empty() {
+                let r = g.requests.swap_remove(g.rng.usize(..g.requests.len()));
+                view.answered(r);
+            }
+            if g.rng.u8(..3) == 0 {
+                if let Some(u) = view.update() {
+                    client.apply(&u, seen);
+                }
+                client.check(&view.wire_cells(), step, seed);
+            }
+            if g.rng.u8(..15) == 0 {
+                // "Show earlier": page in cells before the first one held, sometimes
+                // while changes (a rewind, say) are still waiting to be sent.
+                if g.rng.bool()
+                    && let Some(u) = view.update()
+                {
+                    client.apply(&u, seen);
+                }
+                if let Some(before) = client.cells.first().map(|c| c.index).filter(|i| *i > 0) {
+                    let page = view.cells(before, g.rng.u32(1..6));
+                    seen.pages += usize::from(!page.is_empty());
+                    assert!(page.windows(2).all(|w| w[0].index + 1 == w[1].index));
+                    let mut cells = page;
+                    cells.append(&mut client.cells);
+                    client.cells = cells;
+                    if let Some(u) = view.update() {
+                        client.apply(&u, seen);
+                    }
+                    client.check(&view.wire_cells(), step, seed);
+                }
+            }
+        }
+        if let Some(u) = view.update() {
+            client.apply(&u, seen);
+        }
+        client.check(&view.wire_cells(), usize::MAX, seed);
+        assert!(view.update().is_none(), "nothing left to send");
+    }
+
+    #[test]
+    fn applying_the_patches_gives_the_hosts_cells() {
+        let mut seen = Seen::default();
+        for seed in 0..400 {
+            run(seed, &mut seen);
+        }
+        for (what, n) in [
+            ("put", seen.put),
+            ("append", seen.append),
+            ("blocks", seen.blocks),
+            ("meta", seen.meta),
+            ("truncate", seen.truncate),
+            ("page", seen.pages),
+        ] {
+            assert!(n > 50, "only {n} of {what}");
         }
     }
 }
