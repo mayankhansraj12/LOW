@@ -36,6 +36,8 @@ pub struct Cell {
     pub md: Vec<MdBlock>,
     /// Bumped on every change; renderers cache by it.
     pub version: u64,
+    /// Transcript item behind a user cell (used by rewind).
+    pub item: Option<low_types::ItemId>,
 }
 
 impl Cell {
@@ -50,6 +52,7 @@ impl Cell {
             expanded: false,
             md: Vec::new(),
             version: 0,
+            item: None,
         }
     }
 }
@@ -320,7 +323,9 @@ impl AppState {
                 Origin::User | Origin::Mention => {
                     let t = user_text(&item.message);
                     if !t.trim().is_empty() {
-                        self.push(Cell::new(CellKind::User, t));
+                        let mut c = Cell::new(CellKind::User, t);
+                        c.item = Some(item.id);
+                        self.push(c);
                     }
                 }
                 Origin::Assistant => {
@@ -446,7 +451,10 @@ impl AppState {
                 self.push(c);
             }
             Event::Rewound { to } => {
-                self.push(Cell::new(CellKind::Divider, format!("rewound to {to}")));
+                if let Some(i) = self.cells.iter().position(|c| c.item == Some(*to)) {
+                    self.cells.truncate(i);
+                }
+                self.push(Cell::new(CellKind::Divider, "rewound"));
             }
             Event::TurnFinished { stats, .. } => {
                 self.busy = false;
@@ -488,6 +496,16 @@ impl AppState {
             return None;
         }
         Some((r.total - r.processed) as f32 / r.tok_per_s)
+    }
+
+    /// The user cell `n` turns back (1 = the last one): (item id, text).
+    pub fn user_turn_back(&self, n: usize) -> Option<(low_types::ItemId, String)> {
+        self.cells
+            .iter()
+            .rev()
+            .filter(|c| c.kind == CellKind::User && c.item.is_some())
+            .nth(n.saturating_sub(1))
+            .map(|c| (c.item.unwrap(), c.text.clone()))
     }
 
     pub fn note(&mut self, level: Level, text: impl Into<String>) {

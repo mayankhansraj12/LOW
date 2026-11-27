@@ -265,6 +265,23 @@ impl App {
                 self.save_prefs();
             }
             Some(UiCommand::SwitchUi) => self.exit = Some(TuiExit::SwitchToGui),
+            Some(UiCommand::Rewind(n)) => {
+                if self.state.busy {
+                    self.state.note(
+                        Level::Warn,
+                        "wait for the current turn to finish (or press Esc) before rewinding",
+                    );
+                } else if let Some((id, text)) = self.state.user_turn_back(n) {
+                    h.send(Op::Rewind {
+                        to: id,
+                        conversation: true,
+                        files: true,
+                    });
+                    self.composer.set_text(&text);
+                } else {
+                    self.state.note(Level::Info, "nothing to rewind");
+                }
+            }
             Some(UiCommand::Theme(None)) => {
                 let names = low_view::theme::available(&self.themes_dir);
                 self.state.note(

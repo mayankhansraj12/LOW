@@ -10,6 +10,8 @@ pub enum UiCommand {
     Theme(Option<String>),
     ToggleThinking,
     SwitchUi,
+    /// Undo the last `n` turns (conversation and files).
+    Rewind(usize),
     /// Feedback to show the user (e.g. unknown command).
     Note(String),
 }
@@ -155,6 +157,14 @@ pub fn parse(input: &str) -> Option<UiCommand> {
         },
         "/theme" => Some(UiCommand::Theme((!arg.is_empty()).then(|| arg.to_string()))),
         "/thinking" => Some(UiCommand::ToggleThinking),
+        "/rewind" | "/undo" => match if arg.is_empty() {
+            Ok(1)
+        } else {
+            arg.parse::<usize>()
+        } {
+            Ok(n) if n >= 1 => Some(UiCommand::Rewind(n)),
+            _ => Some(UiCommand::Note("usage: /rewind [number of turns]".into())),
+        },
         "/gui" | "/tui" => Some(UiCommand::SwitchUi),
         other => Some(UiCommand::Note(format!(
             "unknown command {other} (type /help)"
