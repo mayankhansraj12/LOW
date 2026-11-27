@@ -27,7 +27,7 @@ low-tui.workspace = true
 low-app = { workspace = true, optional = true }
 low-view.workspace = true
 low-bridge.workspace = true
-tokio ={ workspace = true, features = ["rt-multi-thread", "macros", "signal", "time", "io-util", "io-std"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time", "io-util", "io-std"] }
 futures-util.workspace = true
 clap.workspace = true
 anyhow.workspace = true
