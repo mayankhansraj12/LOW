@@ -3,6 +3,7 @@
 
 pub mod app;
 pub mod format;
+pub mod fuzzy;
 pub mod group;
 pub mod markdown;
 pub mod prefs;
