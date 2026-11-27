@@ -97,6 +97,125 @@ pub fn add_local_model(
     Ok(Added::New(unique))
 }
 
+fn read_or_empty(file: &Path) -> Result<String, ConfigError> {
+    match std::fs::read_to_string(file) {
+        Ok(t) => Ok(t),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(io_err(file, e)),
+    }
+}
+
+fn is_header(line: &str) -> bool {
+    line.trim_start().starts_with('[')
+}
+
+/// `[a.b]` -> `a.b`; array-of-tables headers never match a plain table name.
+fn header_name(line: &str) -> Option<String> {
+    let t = line.trim();
+    let t = t.split('#').next().unwrap_or(t).trim();
+    if t.starts_with("[[") {
+        return None;
+    }
+    t.strip_prefix('[')?
+        .strip_suffix(']')
+        .map(|s| s.split('.').map(str::trim).collect::<Vec<_>>().join("."))
+}
+
+fn key_of(line: &str) -> Option<&str> {
+    let t = line.trim_start();
+    if t.starts_with('#') || t.starts_with('[') {
+        return None;
+    }
+    t.split_once('=').map(|(k, _)| k.trim().trim_matches('"'))
+}
+
+/// `text` with `key = value` set at the top level (`table = None`) or in `[table]`.
+fn with_value(text: &str, table: Option<&str>, key: &str, value: &toml::Value) -> String {
+    let line = format!("{key} = {value}");
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let section = match table {
+        None => Some((
+            0,
+            lines
+                .iter()
+                .position(|l| is_header(l))
+                .unwrap_or(lines.len()),
+        )),
+        Some(t) => lines
+            .iter()
+            .position(|l| header_name(l).as_deref() == Some(t))
+            .map(|h| {
+                let end = lines[h + 1..]
+                    .iter()
+                    .position(|l| is_header(l))
+                    .map_or(lines.len(), |p| h + 1 + p);
+                (h + 1, end)
+            }),
+    };
+    let Some((start, end)) = section else {
+        // A new table at the end of the file.
+        let mut out = text.to_string();
+        if !out.is_empty() {
+            if !out.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push('\n');
+        }
+        out.push_str(&format!("[{}]\n{line}\n", table.unwrap_or_default()));
+        return out;
+    };
+    if let Some(i) = (start..end).find(|&i| key_of(&lines[i]) == Some(key)) {
+        lines[i] = line;
+    } else {
+        let mut at = end;
+        while at > start && lines[at - 1].trim().is_empty() {
+            at -= 1;
+        }
+        let before_header = at < lines.len() && is_header(&lines[at]);
+        lines.insert(at, line);
+        if before_header {
+            lines.insert(at + 1, String::new());
+        }
+    }
+    let mut out = lines.join("\n");
+    out.push('\n');
+    out
+}
+
+/// Set `key = value` at the top level of config.toml (`table = None`) or in `[table]`,
+/// keeping everything else as it is. The file must parse afterwards, or nothing changes.
+pub fn set_value(
+    paths: &Paths,
+    table: Option<&str>,
+    key: &str,
+    value: toml::Value,
+) -> Result<(), ConfigError> {
+    let file = real_target(&paths.config_file());
+    let text = read_or_empty(&file)?;
+    let mut new_text = with_value(&text, table, key, &value);
+    if text.is_empty() {
+        new_text =
+            format!("# LOW configuration. See docs/config.md for every setting.\n{new_text}");
+    }
+    let bad = |message: String| ConfigError::Parse {
+        path: file.display().to_string(),
+        message,
+    };
+    let doc: toml::Table = toml::from_str(&new_text).map_err(|e| bad(e.to_string()))?;
+    let mut t = &doc;
+    for part in table.into_iter().flat_map(|t| t.split('.')) {
+        t = t
+            .get(part)
+            .and_then(toml::Value::as_table)
+            .ok_or_else(|| bad(format!("could not set {key}; edit the file by hand")))?;
+    }
+    if t.get(key) != Some(&value) {
+        return Err(bad(format!("could not set {key}; edit the file by hand")));
+    }
+    parse(&new_text, &file)?;
+    write_atomic(&file, &new_text).map_err(|e| io_err(&file, e))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -162,6 +281,83 @@ mod tests {
             std::fs::read_to_string(p.config_file()).unwrap(),
             "[local]\nmodels = []\n"
         );
+        let _ = std::fs::remove_dir_all(p.config.parent().unwrap());
+    }
+
+    #[test]
+    fn sets_values_in_place() {
+        let s = |v: &str| toml::Value::String(v.into());
+        // Top level: inserted after leading comments, before the first table.
+        let t = "# hello\n\n[local]\ngpu_headroom_mib = 2048\n";
+        let out = with_value(t, None, "default_model", &s("local/a"));
+        assert_eq!(
+            out,
+            "# hello\ndefault_model = \"local/a\"\n\n[local]\ngpu_headroom_mib = 2048\n"
+        );
+        // Replaced, not duplicated.
+        let out2 = with_value(&out, None, "default_model", &s("anthropic/x"));
+        assert_eq!(out2.matches("default_model").count(), 1);
+        assert!(out2.contains("default_model = \"anthropic/x\""));
+        // Inside an existing table, and a new table at the end.
+        let out3 = with_value(
+            &out2,
+            Some("local"),
+            "server_binary",
+            &s("/bin/llama-server"),
+        );
+        assert!(
+            out3.contains(
+                "[local]\ngpu_headroom_mib = 2048\nserver_binary = \"/bin/llama-server\"\n"
+            )
+        );
+        let out4 = with_value(
+            &out3,
+            Some("providers.lab"),
+            "type",
+            &s("openai-compatible"),
+        );
+        assert!(
+            out4.ends_with("\n[providers.lab]\ntype = \"openai-compatible\"\n"),
+            "{out4}"
+        );
+        // A [[local.models]] entry is not the [local] table.
+        let t = "[[local.models]]\nid = \"m\"\npath = \"/m.gguf\"\n";
+        let out5 = with_value(t, Some("local"), "port", &toml::Value::Integer(8090));
+        assert!(out5.ends_with("\n[local]\nport = 8090\n"), "{out5}");
+    }
+
+    #[test]
+    fn set_value_writes_and_validates() {
+        let p = paths("set");
+        set_value(
+            &p,
+            None,
+            "default_model",
+            toml::Value::String("local/m".into()),
+        )
+        .unwrap();
+        set_value(
+            &p,
+            Some("ui"),
+            "frontend",
+            toml::Value::String("gui".into()),
+        )
+        .unwrap();
+        let cfg = super::super::load_user(&p).unwrap();
+        assert_eq!(cfg.default_model.as_deref(), Some("local/m"));
+        assert_eq!(cfg.ui.frontend, super::super::Frontend::Gui);
+        // A value the schema rejects leaves the file alone.
+        let before = std::fs::read_to_string(p.config_file()).unwrap();
+        assert!(
+            set_value(
+                &p,
+                Some("ui"),
+                "frontend",
+                toml::Value::String("hologram".into())
+            )
+            .is_err()
+        );
+        assert_eq!(std::fs::read_to_string(p.config_file()).unwrap(), before);
         let _ = std::fs::remove_dir_all(p.config.parent().unwrap());
     }
 }
