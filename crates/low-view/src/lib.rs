@@ -3,6 +3,7 @@
 
 pub mod app;
 pub mod format;
+pub mod group;
 pub mod markdown;
 pub mod prefs;
 pub mod slash;

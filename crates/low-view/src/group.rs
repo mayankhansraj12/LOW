@@ -1,0 +1,654 @@
+//! What goes together and where: read-only tool steps folded into one row, and which tool
+//! row waits for approval (ui-spec.md, 5.20); which side panes a window of some width
+//! docks (4.5); how many terminal cells fit the chat area (6.2).
+
+use crate::format;
+use crate::state::{Cell, CellKind};
+use crate::tokens::Tokens;
+use low_types::Pending;
+use std::ops::Range;
+
+// ---------------------------------------------------------------------------------------
+// Tool rows and groups (5.20)
+
+/// The verbs of steps that only read, which fold into a group.
+pub const READ_ONLY: [&str; 4] = ["read", "glob", "grep", "fetch"];
+
+/// The verb and the argument of a tool row: the first word of the cell's title and the
+/// rest (`read`, `tests/parser.rs:1-150`).
+pub fn verb_and_argument(title: &str) -> (&str, &str) {
+    let title = title.trim();
+    match title.split_once(char::is_whitespace) {
+        Some((verb, arg)) => (verb, arg.trim_start()),
+        None => (title, ""),
+    }
+}
+
+/// The state of a tool row: its glyph and what its details say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolState {
+    /// The still spinner; the time so far.
+    Running,
+    /// `diamond_filled` in `warning`; "waiting for approval".
+    Waiting,
+    /// `check` in `success`.
+    Done,
+    /// `cross` in `error`; the details in `error`.
+    Failed,
+    /// `dash` in `text_muted`; "denied".
+    Denied,
+    /// `dash` in `text_muted`; "stopped".
+    Stopped,
+}
+
+/// The state of a tool cell. A tool waits for approval when its cell is still streaming
+/// and the session's first pending request is an approval.
+pub fn tool_state(cell: &Cell, first_pending: Option<&Pending>) -> ToolState {
+    if cell.streaming {
+        return match first_pending {
+            Some(Pending::Approval(_)) => ToolState::Waiting,
+            _ => ToolState::Running,
+        };
+    }
+    match &cell.summary {
+        Some(s) if s.ok => ToolState::Done,
+        Some(s) => match s.detail.as_deref() {
+            Some("denied") => ToolState::Denied,
+            Some("interrupted") => ToolState::Stopped,
+            _ => ToolState::Failed,
+        },
+        // It never finished: the turn was stopped before it ended.
+        None => ToolState::Stopped,
+    }
+}
+
+/// The details of a tool row in a state: the time so far while it runs (`elapsed_secs`
+/// since it started), the state's word, else what its summary says.
+pub fn tool_details(cell: &Cell, state: ToolState, elapsed_secs: f64) -> String {
+    match state {
+        ToolState::Running => format::elapsed(elapsed_secs),
+        ToolState::Waiting => "waiting for approval".into(),
+        ToolState::Denied => "denied".into(),
+        ToolState::Stopped => "stopped".into(),
+        ToolState::Done | ToolState::Failed => cell
+            .summary
+            .as_ref()
+            .map(format::tool_details)
+            .unwrap_or_default(),
+    }
+}
+
+fn is_read_only(cell: &Cell) -> bool {
+    cell.kind == CellKind::Tool && READ_ONLY.contains(&verb_and_argument(&cell.title).0)
+}
+
+/// A read-only step that finished well, so it folds.
+fn folds(cell: &Cell) -> bool {
+    is_read_only(cell) && !cell.streaming && cell.summary.as_ref().is_some_and(|s| s.ok)
+}
+
+/// Two or more read-only steps in a row, drawn as one "explored" row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolGroup {
+    /// The steps' cells.
+    pub cells: Range<usize>,
+    /// Distinct paths read.
+    pub files: usize,
+    /// `glob` and `grep` steps.
+    pub searches: usize,
+    /// `fetch` steps.
+    pub pages: usize,
+    /// Tokens the finished steps added to the context.
+    pub tokens: u64,
+    /// The newest step still runs; it is the last of `cells`.
+    pub running: bool,
+}
+
+impl ToolGroup {
+    /// The verb of a group row.
+    pub const VERB: &'static str = "explored";
+
+    fn of(cells: &[Cell], range: Range<usize>, running: bool) -> ToolGroup {
+        let done = range.start..range.end - usize::from(running);
+        let mut paths: Vec<&str> = Vec::new();
+        let (mut searches, mut pages, mut total) = (0, 0, 0u64);
+        for cell in &cells[done] {
+            let (verb, arg) = verb_and_argument(&cell.title);
+            match verb {
+                "read" => {
+                    let path = strip_lines(arg);
+                    if !paths.contains(&path) {
+                        paths.push(path);
+                    }
+                }
+                "glob" | "grep" => searches += 1,
+                _ => pages += 1,
+            }
+            total += cell.summary.as_ref().map_or(0, |s| u64::from(s.tokens));
+        }
+        ToolGroup {
+            cells: range,
+            files: paths.len(),
+            searches,
+            pages,
+            tokens: total,
+            running,
+        }
+    }
+
+    /// What was explored, zero counts left out: `4 files, 2 searches`. It is also the
+    /// group row's accessible value.
+    pub fn counts(&self) -> String {
+        let kinds = [
+            (self.files, "file", "files"),
+            (self.searches, "search", "searches"),
+            (self.pages, "page", "pages"),
+        ];
+        let parts: Vec<String> = kinds
+            .iter()
+            .filter(|(n, _, _)| *n > 0)
+            .map(|(n, one, many)| format!("{n} {}", if *n == 1 { one } else { many }))
+            .collect();
+        parts.join(", ")
+    }
+
+    /// The row's argument: the counts, or while the newest step runs, its title.
+    pub fn argument(&self, cells: &[Cell]) -> String {
+        match self.running {
+            true => cells[self.cells.end - 1].title.clone(),
+            false => self.counts(),
+        }
+    }
+
+    /// The row's details: the steps' tokens and, for a local model whose reading speed is
+    /// known, the time they take to read (`6.3K tok · 51 s to read`); while the newest step
+    /// runs, its number (`step 3`).
+    pub fn details(&self, read_tps: Option<f32>) -> String {
+        if self.running {
+            return format!("step {}", self.cells.len());
+        }
+        if self.tokens == 0 {
+            return String::new();
+        }
+        let mut s = format!("{} tok", format::tokens(self.tokens));
+        if let Some(tps) = read_tps.filter(|t| *t > 0.0) {
+            s += &format!(
+                " · {} to read",
+                format::estimate(self.tokens as f64 / f64::from(tps))
+            );
+        }
+        s
+    }
+}
+
+/// `src/lib.rs:1-150` -> `src/lib.rs`.
+fn strip_lines(arg: &str) -> &str {
+    match arg.rsplit_once(':') {
+        Some((path, lines))
+            if !lines.is_empty() && lines.chars().all(|c| c.is_ascii_digit() || c == '-') =>
+        {
+            path
+        }
+        _ => arg,
+    }
+}
+
+/// One row of the transcript: a cell, or a group of read-only steps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Row {
+    Cell(usize),
+    Group(ToolGroup),
+}
+
+/// The transcript's rows with read-only steps folded (Settings › Tool steps › Grouped).
+/// A run of two or more tool cells in a row whose verbs are all `read`, `glob`, `grep` or
+/// `fetch`, each finished without error, is one group; so is such a run whose newest step
+/// still runs. A step that fails, is denied or waits for approval is not folded: it ends
+/// the group and gets its own row.
+pub fn rows(cells: &[Cell], first_pending: Option<&Pending>) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let mut i = 0;
+    while i < cells.len() {
+        let mut end = i;
+        while end < cells.len() && folds(&cells[end]) {
+            end += 1;
+        }
+        let running = end > i
+            && end < cells.len()
+            && is_read_only(&cells[end])
+            && tool_state(&cells[end], first_pending) == ToolState::Running;
+        let end = end + usize::from(running);
+        if end - i >= 2 {
+            rows.push(Row::Group(ToolGroup::of(cells, i..end, running)));
+            i = end;
+        } else {
+            rows.push(Row::Cell(i));
+            i += 1;
+        }
+    }
+    rows
+}
+
+// ---------------------------------------------------------------------------------------
+// Panes (4.5)
+
+/// The classes of window width of 4.5, by the width of the window's content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WidthClass {
+    /// From `layout.breakpoint_wide`: sidebar and inspector may both be docked.
+    Wide,
+    /// From `layout.breakpoint_narrow`: one side pane at a time.
+    Medium,
+    /// Below it: in egui a side pane opens as a drawer over the chat area.
+    Narrow,
+    /// Below `layout.breakpoint_compact` (egui): labels give way to icons as well.
+    Compact,
+}
+
+impl WidthClass {
+    pub fn of(width: f32) -> WidthClass {
+        let l = &Tokens::get().layout;
+        if width >= l.breakpoint_wide {
+            Self::Wide
+        } else if width >= l.breakpoint_narrow {
+            Self::Medium
+        } else if width >= l.breakpoint_compact {
+            Self::Narrow
+        } else {
+            Self::Compact
+        }
+    }
+
+    /// Opening a side pane closes the other.
+    pub fn one_pane_at_a_time(self) -> bool {
+        self != Self::Wide
+    }
+}
+
+/// Which app draws the window: the macOS app keeps its panes docked in narrow windows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Toolkit {
+    Egui,
+    SwiftUi,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pane {
+    Sidebar,
+    Inspector,
+}
+
+/// How a side pane is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaneShown {
+    Closed,
+    Docked,
+    /// Over the chat area, above `scrim`, as wide as [`drawer_width`].
+    Drawer,
+}
+
+/// How both side panes are shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Panes {
+    pub sidebar: PaneShown,
+    pub inspector: PaneShown,
+}
+
+/// How the side panes the user has open are shown at a width (4.5). Wide windows dock
+/// both. Narrower ones show one: the inspector gives way to the sidebar, and returns when
+/// the window is wide again because it is still open. Below `breakpoint_narrow` the egui
+/// app shows that one as a drawer; the macOS app keeps it docked.
+pub fn panes(width: f32, toolkit: Toolkit, sidebar_open: bool, inspector_open: bool) -> Panes {
+    let class = WidthClass::of(width);
+    let shown = match (class, toolkit) {
+        (WidthClass::Wide | WidthClass::Medium, _) | (_, Toolkit::SwiftUi) => PaneShown::Docked,
+        _ => PaneShown::Drawer,
+    };
+    let inspector_fits = class == WidthClass::Wide || !sidebar_open;
+    Panes {
+        sidebar: if sidebar_open {
+            shown
+        } else {
+            PaneShown::Closed
+        },
+        inspector: if inspector_open && inspector_fits {
+            shown
+        } else {
+            PaneShown::Closed
+        },
+    }
+}
+
+/// The width of a pane shown as a drawer: its default width, less when the window would
+/// keep under `layout.drawer_margin` of the chat area.
+pub fn drawer_width(pane: Pane, window_width: f32) -> f32 {
+    let l = &Tokens::get().layout;
+    let default = match pane {
+        Pane::Sidebar => l.sidebar_default,
+        Pane::Inspector => l.inspector_default,
+    };
+    default.min(window_width - l.drawer_margin).max(0.0)
+}
+
+// ---------------------------------------------------------------------------------------
+// The terminal grid (6.2)
+
+/// The smallest grid the terminal view draws, in columns and rows.
+pub const TERM_MIN: (u16, u16) = (20, 5);
+
+/// The terminal view's grid for an area of the chat area and a cell's size: the columns
+/// and rows that fit 8 in from each side (`space.sp8`), or `None` when fewer than
+/// [`TERM_MIN`] fit and the view asks for a larger window.
+pub fn term_grid(width: f32, height: f32, cell_width: f32, cell_height: f32) -> Option<(u16, u16)> {
+    if cell_width <= 0.0 || cell_height <= 0.0 {
+        return None;
+    }
+    let pad = 2.0 * Tokens::get().space.sp8;
+    let fit =
+        |len: f32, cell: f32| ((len - pad) / cell).floor().clamp(0.0, f32::from(u16::MAX)) as u16;
+    let (cols, rows) = (fit(width, cell_width), fit(height, cell_height));
+    (cols >= TERM_MIN.0 && rows >= TERM_MIN.1).then_some((cols, rows))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::AppState;
+    use low_types::{
+        ApprovalRequest, AskRequest, ContextMeter, Event, Level, ModelRef, PermissionMode,
+        PreviewKind, RequestId, SessionId, SessionInfo, SessionStats, Snapshot, ToolCall, ToolKind,
+        ToolSummary,
+    };
+
+    fn state() -> AppState {
+        let snap = Snapshot {
+            session: SessionInfo {
+                id: SessionId("s".into()),
+                cwd: "/p".into(),
+                title: None,
+                created: "now".into(),
+            },
+            items: Vec::new(),
+            live: None,
+            pending: Vec::new(),
+            meter: ContextMeter::default(),
+            todos: Vec::new(),
+            changes: Vec::new(),
+            mode: PermissionMode::Ask,
+            model: ModelRef::new("local", "m"),
+            reasoning: None,
+            stats: SessionStats::default(),
+            server: None,
+            busy: true,
+        };
+        AppState::new(&snap, false)
+    }
+
+    /// Step outcomes: still running, finished well, failed, denied.
+    #[derive(Clone, Copy)]
+    enum Step {
+        Runs,
+        Ok(u32),
+        Fails,
+        Denied,
+    }
+
+    /// Cells as the session state builds them from events.
+    fn cells(steps: &[(&str, Step)]) -> Vec<Cell> {
+        let mut s = state();
+        for (i, (title, step)) in steps.iter().enumerate() {
+            if *title == "note" {
+                s.note(Level::Info, "a note");
+                continue;
+            }
+            let call = format!("c{i}");
+            s.apply(&Event::ToolStarted {
+                call: call.clone(),
+                name: verb_and_argument(title).0.into(),
+                title: title.to_string(),
+            });
+            let (ok, tokens, detail) = match step {
+                Step::Runs => continue,
+                Step::Ok(t) => (true, *t, None),
+                Step::Fails => (false, 0, Some("exit 2")),
+                Step::Denied => (false, 0, Some("denied")),
+            };
+            s.apply(&Event::ToolFinished {
+                call,
+                summary: ToolSummary {
+                    ok,
+                    title: title.to_string(),
+                    detail: detail.map(String::from),
+                    tokens,
+                    ..Default::default()
+                },
+            });
+        }
+        s.cells
+    }
+
+    fn approval() -> Pending {
+        Pending::Approval(ApprovalRequest {
+            id: RequestId(1),
+            call: ToolCall {
+                id: "c9".into(),
+                name: "fetch".into(),
+                input: serde_json::json!({}),
+            },
+            kind: ToolKind::Network,
+            title: "fetch example.com".into(),
+            preview: None,
+            preview_kind: PreviewKind::Text,
+            risk: Vec::new(),
+            suggested_rule: None,
+        })
+    }
+
+    /// A row as letters: `c` a cell of its own, `g3` a group of three, `r` running.
+    fn shape(rows: &[Row]) -> String {
+        rows.iter()
+            .map(|r| match r {
+                Row::Cell(_) => "c".to_string(),
+                Row::Group(g) if g.running => format!("g{}r", g.cells.len()),
+                Row::Group(g) => format!("g{}", g.cells.len()),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[test]
+    fn read_only_steps_fold_as_section_5_20_says() {
+        use Step::*;
+        let cases: &[(&[(&str, Step)], &str)] = &[
+            // Two or more finished read-only steps fold.
+            (&[("read a.rs", Ok(10)), ("grep foo", Ok(5))], "g2"),
+            (&[("read a.rs", Ok(10))], "c"),
+            // A failed one ends the group and has its own row.
+            (
+                &[
+                    ("read a.rs", Ok(1)),
+                    ("glob *.rs", Ok(1)),
+                    ("read b.rs", Fails),
+                ],
+                "g2 c",
+            ),
+            (
+                &[
+                    ("read a.rs", Ok(1)),
+                    ("read b.rs", Fails),
+                    ("read c.rs", Ok(1)),
+                ],
+                "c c c",
+            ),
+            // Other verbs and other cells break the run.
+            (
+                &[
+                    ("read a.rs", Ok(1)),
+                    ("edit a.rs", Ok(1)),
+                    ("read a.rs", Ok(1)),
+                ],
+                "c c c",
+            ),
+            (
+                &[("read a.rs", Ok(1)), ("note", Ok(0)), ("read b.rs", Ok(1))],
+                "c c c",
+            ),
+            (&[("bash ls", Ok(1)), ("bash ls", Ok(1))], "c c"),
+            // A running last step joins the group; alone it is a row.
+            (
+                &[("read a.rs", Ok(1)), ("grep x", Ok(1)), ("read c.rs", Runs)],
+                "g3r",
+            ),
+            (&[("read a.rs", Ok(1)), ("fetch x.org", Runs)], "g2r"),
+            (&[("read a.rs", Runs)], "c"),
+            (&[("fetch x.org", Denied), ("read a.rs", Ok(1))], "c c"),
+        ];
+        for (steps, want) in cases {
+            let cells = cells(steps);
+            assert_eq!(shape(&rows(&cells, None)), *want, "{:?}", titles(steps));
+        }
+    }
+
+    fn titles<'a>(steps: &[(&'a str, Step)]) -> Vec<&'a str> {
+        steps.iter().map(|s| s.0).collect()
+    }
+
+    #[test]
+    fn a_step_that_waits_for_approval_is_not_folded() {
+        let cells = cells(&[("read a.rs", Step::Ok(1)), ("fetch x.org", Step::Runs)]);
+        let pending = approval();
+        assert_eq!(shape(&rows(&cells, Some(&pending))), "c c");
+        assert_eq!(tool_state(&cells[1], Some(&pending)), ToolState::Waiting);
+        assert_eq!(
+            tool_details(&cells[1], ToolState::Waiting, 0.0),
+            "waiting for approval"
+        );
+        let ask = Pending::Ask(AskRequest {
+            id: RequestId(2),
+            question: "?".into(),
+            options: Vec::new(),
+        });
+        assert_eq!(tool_state(&cells[1], Some(&ask)), ToolState::Running);
+    }
+
+    #[test]
+    fn groups_count_files_searches_and_pages() {
+        use Step::*;
+        let steps = cells(&[
+            ("read src/lib.rs:1-150", Ok(1400)),
+            ("read src/lib.rs:150-212", Ok(600)),
+            ("read tests/parser.rs", Ok(2000)),
+            ("grep peek", Ok(300)),
+            ("glob src/**/*.rs", Ok(200)),
+            ("read src/lexer.rs", Ok(1800)),
+            ("read Cargo.toml", Ok(0)),
+        ]);
+        let Row::Group(g) = &rows(&steps, None)[0] else {
+            panic!("a group")
+        };
+        assert_eq!((g.files, g.searches, g.pages, g.tokens), (4, 2, 0, 6300));
+        assert_eq!(g.argument(&steps), "4 files, 2 searches");
+        assert_eq!(g.details(Some(123.5)), "6.3K tok · 51 s to read");
+        assert_eq!(g.details(None), "6.3K tok");
+        let one = cells_group(&[("fetch a.org", Ok(5)), ("grep x", Ok(5))]);
+        assert_eq!(one.counts(), "1 search, 1 page");
+
+        let running = cells(&[("read a.rs", Ok(5)), ("grep x", Ok(5)), ("read b.rs", Runs)]);
+        let Row::Group(g) = &rows(&running, None)[0] else {
+            panic!("a group")
+        };
+        assert_eq!(g.argument(&running), "read b.rs");
+        assert_eq!(g.details(Some(100.0)), "step 3");
+        assert_eq!(g.counts(), "1 file, 1 search");
+    }
+
+    fn cells_group(steps: &[(&str, Step)]) -> ToolGroup {
+        match rows(&cells(steps), None).remove(0) {
+            Row::Group(g) => g,
+            Row::Cell(_) => panic!("not a group"),
+        }
+    }
+
+    #[test]
+    fn tool_rows_state_their_outcome() {
+        use Step::*;
+        let cells = cells(&[
+            ("read a.rs", Ok(1432)),
+            ("bash cargo test", Fails),
+            ("fetch x.org", Denied),
+            ("bash sleep 9", Runs),
+        ]);
+        let states: Vec<ToolState> = cells.iter().map(|c| tool_state(c, None)).collect();
+        type S = ToolState;
+        assert_eq!(states, [S::Done, S::Failed, S::Denied, S::Running]);
+        assert_eq!(tool_details(&cells[0], S::Done, 0.0), "1.4K tok");
+        assert_eq!(tool_details(&cells[1], S::Failed, 0.0), "exit 2");
+        assert_eq!(tool_details(&cells[2], S::Denied, 0.0), "denied");
+        assert_eq!(tool_details(&cells[3], S::Running, 3.4), "0:03");
+        let mut stopped = cells[3].clone();
+        stopped.streaming = false;
+        assert_eq!(tool_state(&stopped, None), S::Stopped);
+        assert_eq!(tool_details(&stopped, S::Stopped, 0.0), "stopped");
+        assert_eq!(
+            verb_and_argument("read  tests/parser.rs:1-150"),
+            ("read", "tests/parser.rs:1-150")
+        );
+        assert_eq!(verb_and_argument("todo"), ("todo", ""));
+    }
+
+    /// 4.5 at the widths of the E2 and M2 checks: 1280, 1000, 700 and 600.
+    #[test]
+    fn panes_follow_section_4_5() {
+        use PaneShown::*;
+        use Toolkit::*;
+        assert_eq!(WidthClass::of(1280.0), WidthClass::Wide);
+        assert_eq!(WidthClass::of(1180.0), WidthClass::Wide);
+        assert_eq!(WidthClass::of(1000.0), WidthClass::Medium);
+        assert_eq!(WidthClass::of(760.0), WidthClass::Medium);
+        assert_eq!(WidthClass::of(700.0), WidthClass::Narrow);
+        assert_eq!(WidthClass::of(600.0), WidthClass::Compact);
+        assert!(!WidthClass::Wide.one_pane_at_a_time() && WidthClass::Medium.one_pane_at_a_time());
+        let p = |sidebar, inspector| Panes { sidebar, inspector };
+        for (width, toolkit, open, want) in [
+            (1280.0, Egui, (true, true), p(Docked, Docked)),
+            (1280.0, SwiftUi, (true, true), p(Docked, Docked)),
+            (1000.0, Egui, (true, true), p(Docked, Closed)),
+            (1000.0, Egui, (false, true), p(Closed, Docked)),
+            (1000.0, SwiftUi, (true, true), p(Docked, Closed)),
+            (700.0, Egui, (true, true), p(Drawer, Closed)),
+            (700.0, Egui, (false, true), p(Closed, Drawer)),
+            (700.0, SwiftUi, (false, true), p(Closed, Docked)),
+            (600.0, Egui, (true, false), p(Drawer, Closed)),
+            (600.0, Egui, (false, false), p(Closed, Closed)),
+        ] {
+            assert_eq!(
+                panes(width, toolkit, open.0, open.1),
+                want,
+                "{width} {toolkit:?} {open:?}"
+            );
+        }
+        assert_eq!(drawer_width(Pane::Sidebar, 700.0), 264.0);
+        assert_eq!(drawer_width(Pane::Inspector, 400.0), 344.0);
+        assert_eq!(drawer_width(Pane::Sidebar, 300.0), 244.0);
+    }
+
+    /// 6.2: `floor((width - 16) / cell width)` by `floor((height - 16) / cell height)`,
+    /// nothing below 20 x 5.
+    #[test]
+    fn the_terminal_grid_follows_section_6_2() {
+        for (area, cell, want) in [
+            ((816.0, 1096.0), (8.0, 20.0), Some((100, 54))),
+            ((816.5, 1095.9), (8.0, 20.0), Some((100, 53))),
+            ((176.0, 116.0), (8.0, 20.0), Some((20, 5))),
+            ((175.9, 116.0), (8.0, 20.0), None),
+            ((800.0, 115.0), (8.0, 20.0), None),
+            ((800.0, 600.0), (0.0, 20.0), None),
+        ] {
+            assert_eq!(
+                term_grid(area.0, area.1, cell.0, cell.1),
+                want,
+                "{area:?} {cell:?}"
+            );
+        }
+    }
+}
