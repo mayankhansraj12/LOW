@@ -1,0 +1,225 @@
+//! Scripted provider for engine and agent-loop tests.
+
+use crate::{
+    CacheKind, CacheProfile, CancellationToken, ChatRequest, EventStream, Provider, ProviderError,
+};
+use async_trait::async_trait;
+use low_types::{
+    BlockKind, ContentBlock, ModelInfo, ProviderKind, StopReason, StreamEvent, Timings, Usage,
+};
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+
+/// One scripted model reply.
+#[derive(Clone, Debug)]
+pub struct MockReply {
+    pub blocks: Vec<ContentBlock>,
+    pub stop: StopReason,
+}
+
+impl MockReply {
+    pub fn text(text: impl Into<String>) -> Self {
+        Self {
+            blocks: vec![ContentBlock::Text { text: text.into() }],
+            stop: StopReason::EndTurn,
+        }
+    }
+
+    pub fn tool(id: &str, name: &str, input: serde_json::Value) -> Self {
+        Self {
+            blocks: vec![ContentBlock::ToolUse {
+                id: id.into(),
+                name: name.into(),
+                raw: Some(input.to_string()),
+                input,
+            }],
+            stop: StopReason::ToolUse,
+        }
+    }
+
+    pub fn with_thinking(mut self, text: impl Into<String>) -> Self {
+        self.blocks.insert(
+            0,
+            ContentBlock::Thinking {
+                text: text.into(),
+                signature: None,
+                origin: ProviderKind::Mock,
+            },
+        );
+        self
+    }
+}
+
+pub struct MockProvider {
+    id: String,
+    script: Mutex<VecDeque<MockReply>>,
+    /// Every request received, for assertions.
+    pub requests: Arc<Mutex<Vec<ChatRequest>>>,
+    pub context_window: u32,
+    pub cache: CacheKind,
+}
+
+impl MockProvider {
+    pub fn new(replies: impl IntoIterator<Item = MockReply>) -> Self {
+        Self {
+            id: "mock".into(),
+            script: Mutex::new(replies.into_iter().collect()),
+            requests: Arc::new(Mutex::new(Vec::new())),
+            context_window: 32_768,
+            cache: CacheKind::LocalKv,
+        }
+    }
+
+    pub fn push(&self, reply: MockReply) {
+        self.script.lock().unwrap().push_back(reply);
+    }
+
+    pub fn request_count(&self) -> usize {
+        self.requests.lock().unwrap().len()
+    }
+}
+
+fn rough_tokens(req: &ChatRequest) -> u64 {
+    let bytes = req.system.len()
+        + req
+            .messages
+            .iter()
+            .map(|m| serde_json::to_string(m).map(|s| s.len()).unwrap_or(0))
+            .sum::<usize>();
+    (bytes / 4) as u64
+}
+
+#[async_trait]
+impl Provider for MockProvider {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn kind(&self) -> ProviderKind {
+        ProviderKind::Mock
+    }
+
+    async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
+        Ok(vec![ModelInfo::simple("mock-model", self.context_window)])
+    }
+
+    async fn stream(
+        &self,
+        req: ChatRequest,
+        _cancel: CancellationToken,
+    ) -> Result<EventStream, ProviderError> {
+        let prompt = rough_tokens(&req);
+        self.requests.lock().unwrap().push(req);
+        let reply = self
+            .script
+            .lock()
+            .unwrap()
+            .pop_front()
+            .ok_or_else(|| ProviderError::Other("mock script exhausted".into()))?;
+        let mut events = vec![StreamEvent::Started {
+            model: "mock-model".into(),
+        }];
+        let mut out_tokens = 0u64;
+        for (i, b) in reply.blocks.iter().enumerate() {
+            let index = i as u32;
+            match b {
+                ContentBlock::Text { text } => {
+                    events.push(StreamEvent::BlockStart {
+                        index,
+                        kind: BlockKind::Text,
+                    });
+                    events.push(StreamEvent::TextDelta {
+                        index,
+                        text: text.clone(),
+                    });
+                    out_tokens += (text.len() / 4) as u64 + 1;
+                }
+                ContentBlock::Thinking { text, .. } => {
+                    events.push(StreamEvent::BlockStart {
+                        index,
+                        kind: BlockKind::Thinking,
+                    });
+                    events.push(StreamEvent::ThinkingDelta {
+                        index,
+                        text: text.clone(),
+                    });
+                    out_tokens += (text.len() / 4) as u64 + 1;
+                }
+                ContentBlock::ToolUse {
+                    id,
+                    name,
+                    raw,
+                    input,
+                } => {
+                    events.push(StreamEvent::BlockStart {
+                        index,
+                        kind: BlockKind::ToolUse {
+                            id: id.clone(),
+                            name: name.clone(),
+                        },
+                    });
+                    let json = raw.clone().unwrap_or_else(|| input.to_string());
+                    out_tokens += (json.len() / 4) as u64 + 1;
+                    events.push(StreamEvent::ToolInputDelta { index, json });
+                }
+                _ => {}
+            }
+            events.push(StreamEvent::BlockStop {
+                index,
+                block: b.clone(),
+            });
+        }
+        events.push(StreamEvent::Finished {
+            stop: reply.stop,
+            usage: Usage {
+                input: prompt,
+                output: out_tokens,
+                ..Default::default()
+            },
+            timings: Some(Timings {
+                prompt_n: prompt as u32,
+                prompt_ms: 10.0,
+                predicted_n: out_tokens as u32,
+                predicted_ms: 10.0,
+                cache_n: 0,
+                ttft_ms: Some(10.0),
+            }),
+            notes: Vec::new(),
+        });
+        Ok(Box::pin(futures_util::stream::iter(
+            events.into_iter().map(Ok),
+        )))
+    }
+
+    fn cache_profile(&self) -> CacheProfile {
+        CacheProfile {
+            kind: self.cache,
+            read_tps: 1000.0,
+            strict_history: false,
+            recurrent: false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use low_types::Message;
+
+    #[tokio::test]
+    async fn replays_script_and_records_requests() {
+        let p = MockProvider::new([MockReply::text("hi").with_thinking("hmm")]);
+        let s = p
+            .stream(
+                ChatRequest::simple("m", vec![Message::user_text("x")]),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let (msg, stop, _, _) = crate::collect(s).await.unwrap();
+        assert_eq!(msg.text(), "hi");
+        assert_eq!(msg.thinking(), "hmm");
+        assert_eq!(stop, StopReason::EndTurn);
+        assert_eq!(p.request_count(), 1);
+    }
+}

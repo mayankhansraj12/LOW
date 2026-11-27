@@ -1,0 +1,1148 @@
+//! OpenAI-compatible Chat Completions adapter.
+//!
+//! One adapter serves llama.cpp `llama-server` (and forks), Ollama, LM Studio, OpenRouter,
+//! Groq and OpenAI itself. Differences are captured by [`Dialect`], probed once.
+
+use crate::http::{self, Secret};
+use crate::sse::SseParser;
+use crate::{
+    CacheKind, CacheProfile, CancellationToken, ChatRequest, EventStream, Provider, ProviderError,
+    ServerInfo,
+};
+use async_trait::async_trait;
+use futures_util::StreamExt;
+use low_types::{
+    BlockKind, ContentBlock, Message, ModelInfo, ProviderKind, ReasoningLevel, Role, StopReason,
+    StreamEvent, Timings, Usage, result_text,
+};
+use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dialect {
+    LlamaServer,
+    Ollama,
+    OpenAi,
+    OpenRouter,
+    Generic,
+}
+
+impl Dialect {
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s.to_ascii_lowercase().as_str() {
+            "llama" | "llama-server" | "llama.cpp" | "llamacpp" => Dialect::LlamaServer,
+            "ollama" => Dialect::Ollama,
+            "openai" => Dialect::OpenAi,
+            "openrouter" => Dialect::OpenRouter,
+            "generic" | "openai-compatible" | "compat" => Dialect::Generic,
+            _ => return None,
+        })
+    }
+
+    pub fn kind(self) -> ProviderKind {
+        match self {
+            Dialect::LlamaServer => ProviderKind::LlamaServer,
+            Dialect::Ollama => ProviderKind::Ollama,
+            Dialect::OpenAi => ProviderKind::OpenAi,
+            Dialect::OpenRouter | Dialect::Generic => ProviderKind::OpenAiCompat,
+        }
+    }
+
+    fn guess_from_url(url: &str) -> Option<Self> {
+        if url.contains("api.openai.com") {
+            Some(Dialect::OpenAi)
+        } else if url.contains("openrouter.ai") {
+            Some(Dialect::OpenRouter)
+        } else {
+            None
+        }
+    }
+}
+
+pub struct OpenAiCompat {
+    id: String,
+    base_url: String,
+    api_key: Option<Secret>,
+    http: reqwest::Client,
+    dialect: Dialect,
+    recurrent: bool,
+    read_tps: Arc<Mutex<f32>>,
+}
+
+/// Normalise a base URL: trim the trailing slash and add `/v1` when no path was given.
+pub fn normalize_base_url(url: &str) -> String {
+    let url = url.trim().trim_end_matches('/');
+    let after_scheme = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
+    if after_scheme.contains('/') {
+        url.to_string()
+    } else {
+        format!("{url}/v1")
+    }
+}
+
+impl OpenAiCompat {
+    pub fn new(
+        id: impl Into<String>,
+        base_url: &str,
+        api_key: Option<Secret>,
+        dialect: Dialect,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            base_url: normalize_base_url(base_url),
+            api_key: api_key.filter(|k| !k.is_empty()),
+            http: http::client(Duration::from_secs(10)),
+            dialect,
+            recurrent: false,
+            read_tps: Arc::new(Mutex::new(match dialect {
+                Dialect::LlamaServer | Dialect::Ollama => 100.0,
+                _ => 20_000.0,
+            })),
+        }
+    }
+
+    /// Build a provider, probing the server to find its dialect.
+    pub async fn detect(id: impl Into<String>, base_url: &str, api_key: Option<Secret>) -> Self {
+        let mut p = Self::new(id, base_url, api_key, Dialect::Generic);
+        if let Some(d) = Dialect::guess_from_url(&p.base_url) {
+            p.dialect = d;
+        } else if p.get_json(&format!("{}/props", p.root())).await.is_ok() {
+            p.dialect = Dialect::LlamaServer;
+        } else if p
+            .get_json(&format!("{}/api/version", p.root()))
+            .await
+            .is_ok()
+        {
+            p.dialect = Dialect::Ollama;
+        }
+        if matches!(p.dialect, Dialect::LlamaServer | Dialect::Ollama) {
+            *p.read_tps.lock().unwrap() = 100.0;
+        }
+        p
+    }
+
+    pub fn dialect(&self) -> Dialect {
+        self.dialect
+    }
+
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+
+    /// Mark the served model as hybrid-recurrent (affects rollback/caching policy).
+    pub fn set_recurrent(&mut self, recurrent: bool) {
+        self.recurrent = recurrent;
+    }
+
+    /// Seed the measured prompt-reading speed (e.g. from `low local bench`).
+    pub fn set_read_tps(&self, tps: f32) {
+        if tps.is_finite() && tps > 0.0 {
+            *self.read_tps.lock().unwrap() = tps;
+        }
+    }
+
+    /// Server root without the `/v1` suffix (llama-server's native endpoints live here).
+    pub fn root(&self) -> String {
+        self.base_url
+            .strip_suffix("/v1")
+            .unwrap_or(&self.base_url)
+            .to_string()
+    }
+
+    fn auth(&self, rb: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        match &self.api_key {
+            Some(k) => rb.bearer_auth(k.expose()),
+            None => rb,
+        }
+    }
+
+    async fn get_json(&self, url: &str) -> Result<Value, ProviderError> {
+        let resp = self
+            .auth(self.http.get(url))
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .map_err(|e| connect_err(url, e))?;
+        if !resp.status().is_success() {
+            return Err(error_from_response(resp).await);
+        }
+        resp.json()
+            .await
+            .map_err(|e| ProviderError::Decode(e.to_string()))
+    }
+
+    async fn post_json(&self, url: &str, body: &Value) -> Result<Value, ProviderError> {
+        let resp = self
+            .auth(self.http.post(url))
+            .json(body)
+            .timeout(Duration::from_secs(60))
+            .send()
+            .await
+            .map_err(|e| connect_err(url, e))?;
+        if !resp.status().is_success() {
+            return Err(error_from_response(resp).await);
+        }
+        resp.json()
+            .await
+            .map_err(|e| ProviderError::Decode(e.to_string()))
+    }
+}
+
+fn connect_err(url: &str, e: reqwest::Error) -> ProviderError {
+    ProviderError::Connect {
+        url: url.to_string(),
+        detail: e.to_string(),
+    }
+}
+
+async fn error_from_response(resp: reqwest::Response) -> ProviderError {
+    let status = resp.status().as_u16();
+    let retry_after = http::retry_after(resp.headers());
+    let body = resp.text().await.unwrap_or_default();
+    classify_error(status, &body, retry_after)
+}
+
+fn classify_error(status: u16, body: &str, retry_after: Option<u64>) -> ProviderError {
+    let lower = body.to_ascii_lowercase();
+    let message = serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| {
+            v.pointer("/error/message")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| body.chars().take(500).collect());
+    if lower.contains("exceed_context_size")
+        || lower.contains("context length")
+        || lower.contains("context_length_exceeded")
+        || lower.contains("maximum context")
+    {
+        return ProviderError::ContextOverflow(message);
+    }
+    match status {
+        401 | 403 => ProviderError::Auth(message),
+        _ => ProviderError::Http {
+            status,
+            body: message,
+            retry_after,
+        },
+    }
+}
+
+fn effort_word(level: ReasoningLevel) -> &'static str {
+    match level {
+        ReasoningLevel::Off => "none",
+        ReasoningLevel::Low => "low",
+        ReasoningLevel::Medium => "medium",
+        ReasoningLevel::High | ReasoningLevel::XHigh | ReasoningLevel::Max => "high",
+    }
+}
+
+/// Build the request body. Pure and deterministic: identical requests serialise to
+/// identical bytes (serde_json maps are sorted), which keeps prefix caches warm.
+pub fn build_body(req: &ChatRequest, dialect: Dialect) -> Value {
+    let mut messages: Vec<Value> = Vec::with_capacity(req.messages.len() + 1);
+    if !req.system.is_empty() {
+        messages.push(json!({"role": "system", "content": &*req.system}));
+    }
+    for m in req.messages.iter() {
+        convert_message(m, req.echo_reasoning, &mut messages);
+    }
+
+    let mut body = Map::new();
+    body.insert("model".into(), json!(req.model));
+    body.insert("messages".into(), Value::Array(messages));
+    body.insert("stream".into(), json!(true));
+    body.insert("stream_options".into(), json!({"include_usage": true}));
+    let max_key = if dialect == Dialect::OpenAi {
+        "max_completion_tokens"
+    } else {
+        "max_tokens"
+    };
+    body.insert(max_key.into(), json!(req.max_output));
+
+    if !req.tools.is_empty() {
+        let tools: Vec<Value> = req
+            .tools
+            .iter()
+            .map(|t| {
+                json!({"type": "function", "function": {
+                    "name": t.name, "description": t.description, "parameters": t.input_schema
+                }})
+            })
+            .collect();
+        body.insert("tools".into(), Value::Array(tools));
+        if dialect == Dialect::LlamaServer {
+            body.insert("parallel_tool_calls".into(), json!(false));
+        }
+    }
+
+    let reasoning_on_openai = dialect == Dialect::OpenAi && req.reasoning.level.is_some();
+    if let Some(s) = &req.sampling {
+        if !reasoning_on_openai {
+            if let Some(v) = s.temperature {
+                body.insert("temperature".into(), json!(v));
+            }
+            if let Some(v) = s.top_p {
+                body.insert("top_p".into(), json!(v));
+            }
+            if let Some(v) = s.presence_penalty {
+                body.insert("presence_penalty".into(), json!(v));
+            }
+        }
+        if matches!(
+            dialect,
+            Dialect::LlamaServer | Dialect::Ollama | Dialect::OpenRouter
+        ) {
+            if let Some(v) = s.top_k {
+                body.insert("top_k".into(), json!(v));
+            }
+            if let Some(v) = s.min_p {
+                body.insert("min_p".into(), json!(v));
+            }
+        }
+    }
+
+    if let Some(level) = req.reasoning.level {
+        match dialect {
+            // Chat Completions cannot combine tools with reasoning on current OpenAI models.
+            Dialect::OpenAi if req.tools.is_empty() => {
+                body.insert("reasoning_effort".into(), json!(effort_word(level)));
+            }
+            Dialect::OpenRouter => {
+                let r = if level == ReasoningLevel::Off {
+                    json!({"enabled": false})
+                } else {
+                    json!({"effort": effort_word(level)})
+                };
+                body.insert("reasoning".into(), r);
+            }
+            // llama-server: chat_template_kwargs arrive via `extra` (the model profile knows
+            // the template's keys). Ollama/generic: no portable control.
+            _ => {}
+        }
+    }
+
+    if dialect == Dialect::LlamaServer {
+        body.insert("cache_prompt".into(), json!(true));
+        body.insert("return_progress".into(), json!(true));
+    }
+    for (k, v) in &req.extra {
+        body.insert(k.clone(), v.clone());
+    }
+    Value::Object(body)
+}
+
+fn convert_message(m: &Message, echo_reasoning: bool, out: &mut Vec<Value>) {
+    match m.role {
+        Role::System => out.push(json!({"role": "system", "content": m.text()})),
+        Role::User => {
+            let mut texts: Vec<&str> = Vec::new();
+            let mut images: Vec<(&str, &str)> = Vec::new();
+            for b in &m.content {
+                match b {
+                    ContentBlock::ToolResult {
+                        tool_use_id,
+                        content,
+                        is_error,
+                    } => {
+                        let mut text = result_text(content);
+                        if *is_error && !text.starts_with("Error") {
+                            text = format!("Error: {text}");
+                        }
+                        out.push(
+                            json!({"role": "tool", "tool_call_id": tool_use_id, "content": text}),
+                        );
+                    }
+                    ContentBlock::Text { text } => texts.push(text),
+                    ContentBlock::Image { media_type, data } => images.push((media_type, data)),
+                    _ => {}
+                }
+            }
+            if images.is_empty() {
+                if !texts.is_empty() {
+                    out.push(json!({"role": "user", "content": texts.join("\n\n")}));
+                }
+            } else {
+                let mut parts: Vec<Value> = texts
+                    .iter()
+                    .map(|t| json!({"type": "text", "text": t}))
+                    .collect();
+                for (mt, data) in images {
+                    parts.push(json!({"type": "image_url",
+                        "image_url": {"url": format!("data:{mt};base64,{data}")}}));
+                }
+                out.push(json!({"role": "user", "content": parts}));
+            }
+        }
+        Role::Assistant => {
+            let mut obj = Map::new();
+            obj.insert("role".into(), json!("assistant"));
+            obj.insert("content".into(), json!(m.text()));
+            if echo_reasoning {
+                let thinking = m.thinking();
+                if !thinking.is_empty() {
+                    obj.insert("reasoning_content".into(), json!(thinking));
+                }
+            }
+            let calls: Vec<Value> = m
+                .content
+                .iter()
+                .filter_map(|b| match b {
+                    ContentBlock::ToolUse {
+                        id,
+                        name,
+                        input,
+                        raw,
+                    } => {
+                        let args = raw
+                            .clone()
+                            .unwrap_or_else(|| serde_json::to_string(input).unwrap_or_default());
+                        Some(json!({"id": id, "type": "function",
+                            "function": {"name": name, "arguments": args}}))
+                    }
+                    _ => None,
+                })
+                .collect();
+            if !calls.is_empty() {
+                obj.insert("tool_calls".into(), Value::Array(calls));
+            }
+            out.push(Value::Object(obj));
+        }
+    }
+}
+
+enum Acc {
+    Text(String),
+    Thinking(String),
+    Tool {
+        id: String,
+        name: String,
+        args: String,
+    },
+}
+
+/// Turns Chat Completions chunks into normalised [`StreamEvent`]s.
+pub struct ChatStreamState {
+    model: String,
+    origin: ProviderKind,
+    blocks: Vec<Acc>,
+    thinking: Option<usize>,
+    text: Option<usize>,
+    tools: BTreeMap<u64, usize>,
+    finish: Option<String>,
+    usage: Option<Usage>,
+    timings: Option<Timings>,
+    started: bool,
+    sent_at: Instant,
+    first_token_at: Option<Instant>,
+}
+
+impl ChatStreamState {
+    pub fn new(model: impl Into<String>, origin: ProviderKind) -> Self {
+        Self {
+            model: model.into(),
+            origin,
+            blocks: Vec::new(),
+            thinking: None,
+            text: None,
+            tools: BTreeMap::new(),
+            finish: None,
+            usage: None,
+            timings: None,
+            started: false,
+            sent_at: Instant::now(),
+            first_token_at: None,
+        }
+    }
+
+    pub fn on_chunk(&mut self, v: &Value, out: &mut Vec<StreamEvent>) {
+        if !self.started {
+            self.started = true;
+            let model = v
+                .get("model")
+                .and_then(Value::as_str)
+                .unwrap_or(&self.model)
+                .to_string();
+            out.push(StreamEvent::Started { model });
+        }
+        if let Some(p) = v.get("prompt_progress").filter(|p| p.is_object()) {
+            let n = |k: &str| p.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+            out.push(StreamEvent::ReadProgress {
+                processed: n("processed") as u32,
+                total: n("total") as u32,
+                cached: n("cache") as u32,
+                ms: n("time_ms"),
+            });
+        }
+        if let Some(u) = v.get("usage").filter(|u| u.is_object()) {
+            self.usage = Some(parse_usage(u));
+        }
+        if let Some(t) = v.get("timings").filter(|t| t.is_object()) {
+            self.timings = Some(parse_timings(t));
+        }
+        let Some(choices) = v.get("choices").and_then(Value::as_array) else {
+            return;
+        };
+        for choice in choices {
+            if let Some(d) = choice.get("delta") {
+                let reasoning = d
+                    .get("reasoning_content")
+                    .or_else(|| d.get("reasoning"))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty());
+                if let Some(r) = reasoning {
+                    self.mark_first_token();
+                    let idx = self.block_for(BlockSlot::Thinking, out);
+                    if let Acc::Thinking(s) = &mut self.blocks[idx] {
+                        s.push_str(r);
+                    }
+                    out.push(StreamEvent::ThinkingDelta {
+                        index: idx as u32,
+                        text: r.to_string(),
+                    });
+                }
+                if let Some(c) = d
+                    .get("content")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    self.mark_first_token();
+                    let idx = self.block_for(BlockSlot::Text, out);
+                    if let Acc::Text(s) = &mut self.blocks[idx] {
+                        s.push_str(c);
+                    }
+                    out.push(StreamEvent::TextDelta {
+                        index: idx as u32,
+                        text: c.to_string(),
+                    });
+                }
+                if let Some(calls) = d.get("tool_calls").and_then(Value::as_array) {
+                    for tc in calls {
+                        self.mark_first_token();
+                        self.on_tool_delta(tc, out);
+                    }
+                }
+            }
+            if let Some(f) = choice.get("finish_reason").and_then(Value::as_str) {
+                self.finish = Some(f.to_string());
+            }
+        }
+    }
+
+    fn mark_first_token(&mut self) {
+        if self.first_token_at.is_none() {
+            self.first_token_at = Some(Instant::now());
+        }
+    }
+
+    fn block_for(&mut self, slot: BlockSlot, out: &mut Vec<StreamEvent>) -> usize {
+        let existing = match slot {
+            BlockSlot::Thinking => self.thinking,
+            BlockSlot::Text => self.text,
+        };
+        if let Some(i) = existing {
+            return i;
+        }
+        let i = self.blocks.len();
+        let (acc, kind) = match slot {
+            BlockSlot::Thinking => (Acc::Thinking(String::new()), BlockKind::Thinking),
+            BlockSlot::Text => (Acc::Text(String::new()), BlockKind::Text),
+        };
+        self.blocks.push(acc);
+        match slot {
+            BlockSlot::Thinking => self.thinking = Some(i),
+            BlockSlot::Text => self.text = Some(i),
+        }
+        out.push(StreamEvent::BlockStart {
+            index: i as u32,
+            kind,
+        });
+        i
+    }
+
+    fn on_tool_delta(&mut self, tc: &Value, out: &mut Vec<StreamEvent>) {
+        let tool_index = tc.get("index").and_then(Value::as_u64).unwrap_or(0);
+        let func = tc.get("function");
+        let name_part = func
+            .and_then(|f| f.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let args_part = func
+            .and_then(|f| f.get("arguments"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let idx = match self.tools.get(&tool_index) {
+            Some(&i) => {
+                if let Acc::Tool { name, .. } = &mut self.blocks[i] {
+                    if name.is_empty() {
+                        name.push_str(name_part);
+                    }
+                }
+                i
+            }
+            None => {
+                let i = self.blocks.len();
+                let id = tc
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("call_{}", i));
+                self.blocks.push(Acc::Tool {
+                    id: id.clone(),
+                    name: name_part.to_string(),
+                    args: String::new(),
+                });
+                self.tools.insert(tool_index, i);
+                out.push(StreamEvent::BlockStart {
+                    index: i as u32,
+                    kind: BlockKind::ToolUse {
+                        id,
+                        name: name_part.to_string(),
+                    },
+                });
+                i
+            }
+        };
+        if !args_part.is_empty() {
+            if let Acc::Tool { args, .. } = &mut self.blocks[idx] {
+                args.push_str(args_part);
+            }
+            out.push(StreamEvent::ToolInputDelta {
+                index: idx as u32,
+                json: args_part.into(),
+            });
+        }
+    }
+
+    /// Emit the block stops and the final event.
+    pub fn finish(self, out: &mut Vec<StreamEvent>) {
+        let mut has_tools = false;
+        for (i, acc) in self.blocks.into_iter().enumerate() {
+            let block = match acc {
+                Acc::Text(text) => ContentBlock::Text { text },
+                Acc::Thinking(text) => ContentBlock::Thinking {
+                    text,
+                    signature: None,
+                    origin: self.origin,
+                },
+                Acc::Tool { id, name, args } => {
+                    has_tools = true;
+                    let input = if args.trim().is_empty() {
+                        json!({})
+                    } else {
+                        serde_json::from_str(&args).unwrap_or_else(|_| Value::String(args.clone()))
+                    };
+                    ContentBlock::ToolUse {
+                        id,
+                        name,
+                        input,
+                        raw: Some(args),
+                    }
+                }
+            };
+            out.push(StreamEvent::BlockStop {
+                index: i as u32,
+                block,
+            });
+        }
+        let stop = match self.finish.as_deref() {
+            _ if has_tools => StopReason::ToolUse,
+            Some("stop") | None => StopReason::EndTurn,
+            Some("tool_calls") | Some("function_call") => StopReason::ToolUse,
+            Some("length") => StopReason::MaxTokens,
+            Some("content_filter") => StopReason::Refusal { category: None },
+            Some(other) => StopReason::Other {
+                detail: other.to_string(),
+            },
+        };
+        let (usage, timings) = match self.timings {
+            Some(t) => {
+                let mut ttft = t.clone();
+                ttft.ttft_ms = self
+                    .first_token_at
+                    .map(|f| (f - self.sent_at).as_secs_f64() * 1000.0);
+                let usage = Usage {
+                    input: t.prompt_n as u64,
+                    cache_read: t.cache_n as u64,
+                    cache_write: 0,
+                    output: t.predicted_n as u64,
+                    reasoning: None,
+                };
+                (usage, Some(ttft))
+            }
+            None => {
+                let usage = self.usage.unwrap_or_default();
+                let now = Instant::now();
+                let first = self.first_token_at.unwrap_or(now);
+                let timings = Timings {
+                    prompt_n: usage.input as u32,
+                    prompt_ms: (first - self.sent_at).as_secs_f64() * 1000.0,
+                    predicted_n: usage.output as u32,
+                    predicted_ms: (now - first).as_secs_f64() * 1000.0,
+                    cache_n: usage.cache_read as u32,
+                    ttft_ms: Some((first - self.sent_at).as_secs_f64() * 1000.0),
+                };
+                (usage, Some(timings))
+            }
+        };
+        out.push(StreamEvent::Finished {
+            stop,
+            usage,
+            timings,
+            notes: Vec::new(),
+        });
+    }
+}
+
+#[derive(Clone, Copy)]
+enum BlockSlot {
+    Thinking,
+    Text,
+}
+
+fn parse_usage(u: &Value) -> Usage {
+    let n = |p: &str| u.pointer(p).and_then(Value::as_u64).unwrap_or(0);
+    let prompt = n("/prompt_tokens");
+    let cached = n("/prompt_tokens_details/cached_tokens");
+    let reasoning = u
+        .pointer("/completion_tokens_details/reasoning_tokens")
+        .and_then(Value::as_u64);
+    Usage {
+        input: prompt.saturating_sub(cached),
+        cache_read: cached,
+        cache_write: 0,
+        output: n("/completion_tokens"),
+        reasoning,
+    }
+}
+
+fn parse_timings(t: &Value) -> Timings {
+    let f = |k: &str| t.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+    Timings {
+        prompt_n: f("prompt_n") as u32,
+        prompt_ms: f("prompt_ms"),
+        predicted_n: f("predicted_n") as u32,
+        predicted_ms: f("predicted_ms"),
+        cache_n: f("cache_n") as u32,
+        ttft_ms: None,
+    }
+}
+
+#[async_trait]
+impl Provider for OpenAiCompat {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn kind(&self) -> ProviderKind {
+        self.dialect.kind()
+    }
+
+    async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
+        let v = self.get_json(&format!("{}/models", self.base_url)).await?;
+        let n_ctx = if self.dialect == Dialect::LlamaServer {
+            self.server_info().await.ok().and_then(|i| i.n_ctx)
+        } else {
+            None
+        };
+        let models = v
+            .get("data")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|m| {
+                        let id = m.get("id").and_then(Value::as_str)?;
+                        let ctx = n_ctx
+                            .or_else(|| {
+                                m.get("context_length")
+                                    .and_then(Value::as_u64)
+                                    .map(|c| c.min(u32::MAX as u64) as u32)
+                            })
+                            .unwrap_or(8192);
+                        Some(ModelInfo::simple(id, ctx))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(models)
+    }
+
+    async fn stream(
+        &self,
+        req: ChatRequest,
+        cancel: CancellationToken,
+    ) -> Result<EventStream, ProviderError> {
+        let body = build_body(&req, self.dialect);
+        let url = format!("{}/chat/completions", self.base_url);
+        let send = self.auth(self.http.post(&url)).json(&body).send();
+        let sent_at = Instant::now();
+        let resp = tokio::select! {
+            r = send => r.map_err(|e| connect_err(&url, e))?,
+            _ = cancel.cancelled() => return Err(ProviderError::Cancelled),
+        };
+        if !resp.status().is_success() {
+            return Err(error_from_response(resp).await);
+        }
+
+        let (tx, rx) = mpsc::channel::<Result<StreamEvent, ProviderError>>(256);
+        let origin = self.dialect.kind();
+        let read_tps = self.read_tps.clone();
+        let model = req.model.clone();
+        tokio::spawn(async move {
+            let mut bytes = resp.bytes_stream();
+            let mut sse = SseParser::new();
+            let mut state = ChatStreamState::new(model, origin);
+            state.sent_at = sent_at;
+            let mut out = Vec::new();
+            'read: loop {
+                let chunk = tokio::select! {
+                    c = bytes.next() => c,
+                    _ = cancel.cancelled() => {
+                        let _ = tx.send(Err(ProviderError::Cancelled)).await;
+                        return;
+                    }
+                };
+                let (events, eof) = match chunk {
+                    Some(Ok(b)) => (sse.push(&b), false),
+                    Some(Err(e)) => {
+                        let _ = tx
+                            .send(Err(ProviderError::Other(format!("stream broke: {e}"))))
+                            .await;
+                        return;
+                    }
+                    None => (sse.finish().into_iter().collect::<Vec<_>>(), true),
+                };
+                for ev in events {
+                    let data = ev.data.trim();
+                    if data.is_empty() {
+                        continue;
+                    }
+                    if data == "[DONE]" {
+                        break 'read;
+                    }
+                    let v: Value = match serde_json::from_str(data) {
+                        Ok(v) => v,
+                        Err(e) => {
+                            tracing::warn!("skipping malformed chunk: {e}");
+                            continue;
+                        }
+                    };
+                    if let Some(err) = v.get("error") {
+                        let body = err.to_string();
+                        let status = err.get("code").and_then(Value::as_u64).unwrap_or(500) as u16;
+                        let _ = tx.send(Err(classify_error(status, &body, None))).await;
+                        return;
+                    }
+                    state.on_chunk(&v, &mut out);
+                    for e in out.drain(..) {
+                        if tx.send(Ok(e)).await.is_err() {
+                            return; // receiver dropped: stop reading (closes the connection)
+                        }
+                    }
+                }
+                if eof {
+                    break;
+                }
+            }
+            let measured = state.timings.as_ref().and_then(Timings::read_tps);
+            state.finish(&mut out);
+            if let Some(tps) = measured {
+                *read_tps.lock().unwrap() = tps;
+            }
+            for e in out.drain(..) {
+                if tx.send(Ok(e)).await.is_err() {
+                    return;
+                }
+            }
+        });
+        Ok(Box::pin(futures_util::stream::unfold(
+            rx,
+            |mut rx| async move { rx.recv().await.map(|item| (item, rx)) },
+        )))
+    }
+
+    async fn count_tokens(&self, req: &ChatRequest) -> Result<Option<u32>, ProviderError> {
+        if self.dialect != Dialect::LlamaServer {
+            return Ok(None);
+        }
+        let mut body = build_body(req, self.dialect);
+        if let Some(obj) = body.as_object_mut() {
+            for k in [
+                "stream",
+                "stream_options",
+                "cache_prompt",
+                "return_progress",
+                "max_tokens",
+            ] {
+                obj.remove(k);
+            }
+        }
+        let rendered = self
+            .post_json(&format!("{}/apply-template", self.root()), &body)
+            .await?;
+        let Some(prompt) = rendered.get("prompt").and_then(Value::as_str) else {
+            return Ok(None);
+        };
+        let toks = self
+            .post_json(
+                &format!("{}/tokenize", self.root()),
+                &json!({"content": prompt, "add_special": true, "parse_special": true}),
+            )
+            .await?;
+        Ok(toks
+            .get("tokens")
+            .and_then(Value::as_array)
+            .map(|a| a.len() as u32))
+    }
+
+    async fn server_info(&self) -> Result<ServerInfo, ProviderError> {
+        if self.dialect != Dialect::LlamaServer {
+            return Ok(ServerInfo::default());
+        }
+        let v = self.get_json(&format!("{}/props", self.root())).await?;
+        Ok(ServerInfo {
+            n_ctx: v
+                .pointer("/default_generation_settings/n_ctx")
+                .and_then(Value::as_u64)
+                .map(|n| n as u32),
+            model_path: v
+                .get("model_path")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            chat_template: v
+                .get("chat_template")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            build: v
+                .get("build_info")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+        })
+    }
+
+    fn cache_profile(&self) -> CacheProfile {
+        let read_tps = *self.read_tps.lock().unwrap();
+        let kind = match self.dialect {
+            Dialect::LlamaServer | Dialect::Ollama => CacheKind::LocalKv,
+            Dialect::OpenAi | Dialect::OpenRouter => CacheKind::AutoPrefix,
+            Dialect::Generic => CacheKind::None,
+        };
+        CacheProfile {
+            kind,
+            read_tps,
+            strict_history: false,
+            recurrent: self.recurrent,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use low_types::{ReasoningConfig, ResultPart, Sampling, ToolSpec};
+
+    fn req_with_history() -> ChatRequest {
+        let mut r = ChatRequest::simple(
+            "bonsai",
+            vec![
+                Message::user_text("list files"),
+                Message::new(
+                    Role::Assistant,
+                    vec![
+                        ContentBlock::Thinking {
+                            text: "use glob".into(),
+                            signature: None,
+                            origin: ProviderKind::LlamaServer,
+                        },
+                        ContentBlock::ToolUse {
+                            id: "c1".into(),
+                            name: "glob".into(),
+                            input: json!({"pattern": "*"}),
+                            raw: Some("{\"pattern\": \"*\"}".into()),
+                        },
+                    ],
+                ),
+                Message::new(
+                    Role::User,
+                    vec![ContentBlock::ToolResult {
+                        tool_use_id: "c1".into(),
+                        content: vec![ResultPart::text("a.rs\nb.rs")],
+                        is_error: false,
+                    }],
+                ),
+            ],
+        );
+        r.system = Arc::from("You are low.");
+        r.tools = Arc::from(vec![ToolSpec {
+            name: "glob".into(),
+            description: "Find files".into(),
+            input_schema: json!({"type": "object"}),
+        }]);
+        r.sampling = Some(Sampling {
+            temperature: Some(1.0),
+            top_k: Some(20),
+            ..Default::default()
+        });
+        r.reasoning = ReasoningConfig {
+            level: Some(ReasoningLevel::Medium),
+        };
+        r.extra.insert(
+            "chat_template_kwargs".into(),
+            json!({"reasoning_effort": "medium"}),
+        );
+        r
+    }
+
+    #[test]
+    fn llama_body_has_cache_fields_raw_args_and_no_reasoning_echo() {
+        let b = build_body(&req_with_history(), Dialect::LlamaServer);
+        assert_eq!(b["cache_prompt"], json!(true));
+        assert_eq!(b["return_progress"], json!(true));
+        assert_eq!(b["top_k"], json!(20));
+        assert_eq!(b["chat_template_kwargs"]["reasoning_effort"], "medium");
+        let msgs = b["messages"].as_array().unwrap();
+        assert_eq!(msgs[0]["role"], "system");
+        assert_eq!(
+            msgs[2]["tool_calls"][0]["function"]["arguments"],
+            "{\"pattern\": \"*\"}"
+        );
+        assert!(msgs[2].get("reasoning_content").is_none());
+        assert_eq!(msgs[3]["role"], "tool");
+        assert_eq!(msgs[3]["tool_call_id"], "c1");
+    }
+
+    #[test]
+    fn body_is_deterministic() {
+        let a = serde_json::to_string(&build_body(&req_with_history(), Dialect::LlamaServer));
+        let b = serde_json::to_string(&build_body(&req_with_history(), Dialect::LlamaServer));
+        assert_eq!(a.unwrap(), b.unwrap());
+    }
+
+    #[test]
+    fn openai_drops_sampling_with_reasoning_and_uses_completion_tokens() {
+        let mut r = req_with_history();
+        r.tools = Arc::from(Vec::new());
+        let b = build_body(&r, Dialect::OpenAi);
+        assert!(b.get("temperature").is_none());
+        assert!(b.get("top_k").is_none());
+        assert_eq!(b["reasoning_effort"], "medium");
+        assert!(b.get("max_completion_tokens").is_some());
+    }
+
+    fn run(chunks: &[&str]) -> Vec<StreamEvent> {
+        let mut st = ChatStreamState::new("m", ProviderKind::LlamaServer);
+        let mut out = Vec::new();
+        for c in chunks {
+            st.on_chunk(&serde_json::from_str(c).unwrap(), &mut out);
+        }
+        st.finish(&mut out);
+        out
+    }
+
+    #[test]
+    fn llama_stream_with_reasoning_text_and_timings() {
+        let ev = run(&[
+            r#"{"choices":[{"delta":{"role":"assistant","reasoning_content":"think"}}],"model":"bonsai"}"#,
+            r#"{"choices":[{"delta":{"content":"Hello"}}]}"#,
+            r#"{"choices":[{"delta":{"content":", world"},"finish_reason":"stop"}],"timings":{"cache_n":10,"prompt_n":18,"prompt_ms":150.0,"predicted_n":7,"predicted_ms":470.0}}"#,
+        ]);
+        assert!(matches!(&ev[0], StreamEvent::Started { model } if model == "bonsai"));
+        let stops: Vec<&ContentBlock> = ev
+            .iter()
+            .filter_map(|e| match e {
+                StreamEvent::BlockStop { block, .. } => Some(block),
+                _ => None,
+            })
+            .collect();
+        assert!(matches!(stops[0], ContentBlock::Thinking { text, .. } if text == "think"));
+        assert!(matches!(stops[1], ContentBlock::Text { text } if text == "Hello, world"));
+        match ev.last().unwrap() {
+            StreamEvent::Finished {
+                stop,
+                usage,
+                timings,
+                ..
+            } => {
+                assert_eq!(*stop, StopReason::EndTurn);
+                assert_eq!(usage.cache_read, 10);
+                assert_eq!(usage.input, 18);
+                assert_eq!(timings.as_ref().unwrap().predicted_n, 7);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn tool_call_arguments_are_assembled_and_kept_raw() {
+        let ev = run(&[
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_a","type":"function","function":{"name":"read","arguments":"{\"pa"}}]}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"th\":\"x.rs\"}"}}]}}]}"#,
+            r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#,
+        ]);
+        let tool = ev
+            .iter()
+            .find_map(|e| match e {
+                StreamEvent::BlockStop {
+                    block: b @ ContentBlock::ToolUse { .. },
+                    ..
+                } => Some(b),
+                _ => None,
+            })
+            .unwrap();
+        match tool {
+            ContentBlock::ToolUse {
+                id,
+                name,
+                input,
+                raw,
+            } => {
+                assert_eq!(id, "call_a");
+                assert_eq!(name, "read");
+                assert_eq!(input["path"], "x.rs");
+                assert_eq!(raw.as_deref(), Some("{\"path\":\"x.rs\"}"));
+            }
+            _ => unreachable!(),
+        }
+        assert!(matches!(
+            ev.last(),
+            Some(StreamEvent::Finished {
+                stop: StopReason::ToolUse,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn errors_are_classified() {
+        assert!(matches!(
+            classify_error(400, r#"{"error":{"type":"exceed_context_size_error","message":"too long"}}"#, None),
+            ProviderError::ContextOverflow(m) if m == "too long"
+        ));
+        assert!(matches!(
+            classify_error(401, "nope", None),
+            ProviderError::Auth(_)
+        ));
+        assert!(classify_error(503, "busy", Some(2)).retryable());
+    }
+
+    #[test]
+    fn base_urls_are_normalised() {
+        assert_eq!(
+            normalize_base_url("http://127.0.0.1:8080"),
+            "http://127.0.0.1:8080/v1"
+        );
+        assert_eq!(
+            normalize_base_url("http://127.0.0.1:8080/v1/"),
+            "http://127.0.0.1:8080/v1"
+        );
+        assert_eq!(
+            normalize_base_url("https://openrouter.ai/api/v1"),
+            "https://openrouter.ai/api/v1"
+        );
+    }
+}
