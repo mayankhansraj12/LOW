@@ -100,9 +100,120 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # The SwiftUI app for macOS 14 and later, one universal disk image. It is signed with a
+  # Developer ID and notarized when the secrets below exist, and signed ad hoc otherwise:
+  #   MACOS_CERTIFICATE_P12        the Developer ID Application certificate, a base64 .p12
+  #   MACOS_CERTIFICATE_PASSWORD   its password
+  #   NOTARY_KEY_P8, NOTARY_KEY_ID, NOTARY_ISSUER   an App Store Connect API key
+  # The repository variable LOW_BUNDLE_ID sets the bundle identifier (default: a placeholder).
+  macos-app:
+    name: LOW.app (universal)
+    runs-on: macos-26
+    env:
+      LOW_BUNDLE_ID: ${{ vars.LOW_BUNDLE_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Xcode and Rust targets
+        run: |
+          echo "DEVELOPER_DIR=$(xcode-select -p)" >> "$GITHUB_ENV"
+          xcodebuild -version
+          rustup toolchain install
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-app
+
+      - name: Signing identity
+        id: identity
+        env:
+          CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          if [ -z "$CERTIFICATE_P12" ]; then
+            echo "No MACOS_CERTIFICATE_P12 secret: the app is signed ad hoc and not notarized."
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password="$(uuidgen)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "$CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" \
+            -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          identity="$(security find-identity -v -p codesigning "$keychain" \
+            | sed -n 's/.*"\(Developer ID Application: .*\)"$/\1/p' | head -n 1)"
+          if [ -z "$identity" ]; then
+            echo "The certificate holds no Developer ID Application identity." >&2
+            exit 1
+          fi
+          echo "LOW_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Bundle
+        run: cargo xtask bundle-mac --release --universal
+
+      - name: Disk image
+        id: dmg
+        run: |
+          path="dist/LOW-${GITHUB_REF_NAME//\//-}-macos-universal.dmg"
+          cargo xtask dmg --out "$path"
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+
+      - name: Notarize
+        if: steps.identity.outputs.signed == 'true'
+        env:
+          DMG: ${{ steps.dmg.outputs.path }}
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+          LOW_NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          LOW_NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: |
+          if [ -n "$NOTARY_KEY_P8" ]; then
+            export LOW_NOTARY_KEY="$RUNNER_TEMP/notary-key.p8"
+            trap 'rm -f "$LOW_NOTARY_KEY"' EXIT
+            printf '%s\n' "$NOTARY_KEY_P8" > "$LOW_NOTARY_KEY"
+          fi
+          cargo xtask notarize "$DMG"
+
+      - name: Smoke test
+        env:
+          DMG: ${{ steps.dmg.outputs.path }}
+        run: |
+          scripts/smoke-mac.sh --dmg "$DMG"
+          ls -l "$DMG" | awk '{print "LOW.app disk image:", $5, "bytes"}' >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: low-macos-app
+          path: dist/*.dmg
+          if-no-files-found: error
+
+      - name: Remove the signing keychain
+        if: always() && steps.identity.outputs.signed == 'true'
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db"
+
+  # The same disk image on an Intel Mac, so the x86_64 half runs too.
+  macos-app-intel:
+    name: LOW.app on Intel
+    needs: macos-app
+    runs-on: macos-26-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: low-macos-app
+          path: dist
+      - name: Smoke test
+        run: scripts/smoke-mac.sh --dmg dist/LOW-*-macos-universal.dmg
+
   release:
     name: Draft release
-    needs: build
+    needs: [build, macos-app, macos-app-intel]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -129,6 +240,11 @@ jobs:
           Which download: `low-…` includes the graphical interface; `low-lite-…` is
           terminal-only and smaller. The `x86_64-unknown-linux-musl` build is static and runs
           on any Linux.
+
+          On a Mac with macOS 14 or later, `LOW-…-macos-universal.dmg` is the app: open it
+          and drag LOW to Applications. If macOS says Apple could not verify that LOW is
+          free of malware, this build is not notarized: click Done, open System Settings,
+          Privacy & Security, and click Open Anyway next to the message about LOW.
 
           Check a download: `sha256sum -c SHA256SUMS --ignore-missing`
           (macOS: `shasum -a 256 -c SHA256SUMS --ignore-missing`).
