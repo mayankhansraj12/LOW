@@ -5,9 +5,9 @@
 //! `--output-format stream-json` and (later) a socket protocol.
 
 use crate::{
-    BlockKind, CheckpointId, ItemId, Message, ModelRef, QueueId, ReasoningLevel, RequestId,
-    SessionId, SessionStats, StopReason, Timings, ToolCall, ToolCallId, ToolKind, ToolSummary,
-    TurnStats, Usage,
+    BlockKind, CheckpointId, ItemId, Message, ModelRef, QueueId, ReasoningControl, ReasoningLevel,
+    RequestId, SessionId, SessionStats, StopReason, Timings, ToolCall, ToolCallId, ToolKind,
+    ToolSummary, TurnStats, Usage,
 };
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -452,6 +452,10 @@ pub struct Snapshot {
     pub model: ModelRef,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<ReasoningLevel>,
+    /// What the model accepts for [`Op::SetReasoning`]; `None` when that is not known, and
+    /// frontends offer every level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_control: Option<ReasoningControl>,
     pub stats: SessionStats,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<ServerStatus>,
@@ -678,6 +682,7 @@ mod tests {
             mode: PermissionMode::Ask,
             model: ModelRef::new("local", "m"),
             reasoning: None,
+            reasoning_control: None,
             stats: SessionStats::default(),
             server: None,
             busy: false,
@@ -715,6 +720,7 @@ mod tests {
             mode: PermissionMode::Ask,
             model: ModelRef::new("local", "m"),
             reasoning: None,
+            reasoning_control: None,
             stats: SessionStats::default(),
             server: None,
             busy: false,

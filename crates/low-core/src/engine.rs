@@ -12,9 +12,10 @@ use low_providers::{CancellationToken, ChatRequest, Provider, ProviderError};
 use low_types::{
     ApprovalRequest, AskRequest, Command, ContentBlock, Decision, EpochReason, Event, Level,
     LiveTurn, Message, ModelRef, Op, Pending, PermissionMode, PreviewKind, ProviderKind, QueueId,
-    QueuedMessage, ReadProgressInfo, ReasoningConfig, ReasoningLevel, RequestId, ResultPart, Role,
-    Sampling, ServerStatus, SessionId, SessionInfo, SessionStats, Snapshot, StopReason,
-    StreamEvent, Timings, Todo, ToolCall, ToolSummary, TurnStats, Usage,
+    QueuedMessage, ReadProgressInfo, ReasoningConfig, ReasoningControl, ReasoningKind,
+    ReasoningLevel, RequestId, ResultPart, Role, Sampling, ServerStatus, SessionId, SessionInfo,
+    SessionStats, Snapshot, StopReason, StreamEvent, Timings, Todo, ToolCall, ToolSummary,
+    TurnStats, Usage,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
@@ -111,6 +112,56 @@ pub fn template_kwargs(
         l => m.insert("reasoning_effort".into(), json!(l.as_str())),
     };
     Some(m)
+}
+
+/// What an effort picker may offer for a session's model: from its thinking profile for a
+/// local model, and from what LOW sends to each cloud provider. `None` when that is not
+/// known (a local model without a profile, a model LOW does not list).
+pub fn reasoning_control(cfg: &EngineConfig) -> Option<ReasoningControl> {
+    use crate::config::{ProviderType, ThinkingStyle};
+    use ReasoningLevel::*;
+    let without_off = |levels: Vec<ReasoningLevel>| levels.into_iter().filter(|l| *l != Off);
+    match cfg.kind {
+        ProviderKind::LlamaServer => {
+            let p = cfg.thinking.as_ref()?;
+            Some(match p.style {
+                // `off` works only through the profile's own kwargs for it.
+                ThinkingStyle::TemplateKwargs => ReasoningControl::levels(
+                    without_off(p.levels.clone()).chain(p.off.is_some().then_some(Off)),
+                ),
+                ThinkingStyle::AlwaysOn | ThinkingStyle::None => ReasoningControl::fixed(),
+            })
+        }
+        ProviderKind::Anthropic => {
+            let info = low_providers::anthropic::models()
+                .into_iter()
+                .find(|m| m.id == cfg.model)?;
+            Some(match info.caps.reasoning {
+                ReasoningKind::Effort { levels } | ReasoningKind::TemplateKwargs { levels } => {
+                    ReasoningControl::levels(levels)
+                }
+                ReasoningKind::AlwaysOn { levels } => ReasoningControl::levels(without_off(levels)),
+                ReasoningKind::None => ReasoningControl::fixed(),
+            })
+        }
+        ProviderKind::OpenAiCompat => {
+            let openrouter = match cfg.config.providers.get(&cfg.model_ref.provider) {
+                Some(p) => p.kind == ProviderType::Openrouter,
+                None => cfg.model_ref.provider == "openrouter",
+            };
+            // OpenRouter takes an effort of low, medium or high (higher levels send high)
+            // and can turn reasoning off; other servers get no portable control.
+            Some(if openrouter {
+                ReasoningControl::levels([Off, Low, Medium, High])
+            } else {
+                ReasoningControl::fixed()
+            })
+        }
+        // Chat Completions takes no effort together with tools, and LOW always sends tools;
+        // Ollama has no portable control.
+        ProviderKind::OpenAi | ProviderKind::Ollama => Some(ReasoningControl::fixed()),
+        ProviderKind::Mock => None,
+    }
 }
 
 const COMPACT_INSTRUCTION: &str = "The conversation history is about to be cleared to free context. \
@@ -502,6 +553,7 @@ impl Engine {
             mode: self.perms.mode,
             model: self.cfg.model_ref.clone(),
             reasoning: self.reasoning,
+            reasoning_control: reasoning_control(&self.cfg),
             stats: self.stats.clone(),
             server: self.cfg.server.clone(),
             busy: self.busy,
@@ -2589,6 +2641,125 @@ mod tests {
         };
         assert!(at("first") < at("alpha-message") && at("alpha-message") < at("charlie-message"));
         assert!(!sent.contains("bravo-message"), "{sent}");
+    }
+
+    fn template_profile(levels: Vec<ReasoningLevel>, off: bool) -> ThinkingProfile {
+        ThinkingProfile {
+            style: crate::config::ThinkingStyle::TemplateKwargs,
+            levels,
+            level_key: "reasoning_effort".into(),
+            default: None,
+            off: off.then(|| [("enable_thinking".to_string(), json!(false))].into()),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_snapshot_says_which_reasoning_levels_a_template_or_cloud_model_takes() {
+        use ReasoningLevel::*;
+        let mock = || Arc::new(MockProvider::new([]));
+        let mut local = config(mock(), tmp("effort-local"), true, PermissionMode::Ask);
+        local.kind = ProviderKind::LlamaServer;
+        local.model_ref = ModelRef::new("local", "bonsai-2.5-27b");
+        local.thinking = Some(template_profile(vec![Low, Medium, XHigh], true));
+        let (snap, _rx) = spawn(local).attach().await.unwrap();
+        assert_eq!(
+            snap.reasoning_control,
+            Some(ReasoningControl {
+                adjustable: true,
+                levels: vec![Off, Low, Medium, XHigh],
+            })
+        );
+
+        let mut cloud = config(mock(), tmp("effort-cloud"), true, PermissionMode::Ask);
+        cloud.kind = ProviderKind::Anthropic;
+        cloud.model = "claude-opus-5-5".into();
+        cloud.model_ref = ModelRef::new("anthropic", "claude-opus-5-5");
+        let (snap, _rx) = spawn(cloud).attach().await.unwrap();
+        assert_eq!(
+            snap.reasoning_control,
+            Some(ReasoningControl {
+                adjustable: true,
+                levels: vec![Low, Medium, High, XHigh, Max],
+            })
+        );
+    }
+
+    #[test]
+    fn reasoning_controls_follow_the_profile_or_the_provider() {
+        use crate::config::{ProviderConfig, ProviderType, ThinkingStyle};
+        use ReasoningLevel::*;
+        let with = |kind, provider: &str, model: &str, thinking: Option<ThinkingProfile>| {
+            let mut c = config(
+                Arc::new(MockProvider::new([])),
+                PathBuf::from("/nowhere"),
+                true,
+                PermissionMode::Ask,
+            );
+            c.kind = kind;
+            c.model = model.into();
+            c.model_ref = ModelRef::new(provider, model);
+            c.thinking = thinking;
+            c.config.providers.insert(
+                "router".into(),
+                ProviderConfig {
+                    kind: ProviderType::Openrouter,
+                    base_url: None,
+                    api_key_env: None,
+                    headers: Default::default(),
+                    models: Vec::new(),
+                },
+            );
+            c.config.providers.insert(
+                "lab".into(),
+                ProviderConfig {
+                    kind: ProviderType::OpenaiCompatible,
+                    base_url: None,
+                    api_key_env: None,
+                    headers: Default::default(),
+                    models: Vec::new(),
+                },
+            );
+            reasoning_control(&c)
+        };
+        let fixed = Some(ReasoningControl::fixed());
+        let levels = |l: &[ReasoningLevel]| Some(ReasoningControl::levels(l.iter().copied()));
+        let llama = ProviderKind::LlamaServer;
+        // Local models: what the template's profile can send.
+        assert_eq!(
+            with(llama, "local", "m", None),
+            None,
+            "no profile: not known"
+        );
+        let always = ThinkingProfile {
+            style: ThinkingStyle::AlwaysOn,
+            ..template_profile(vec![Low], true)
+        };
+        assert_eq!(with(llama, "local", "m", Some(always)), fixed);
+        let on_off = template_profile(Vec::new(), true);
+        assert_eq!(with(llama, "local", "m", Some(on_off)), levels(&[Off]));
+        let no_off = template_profile(vec![High, Off, Low], false);
+        assert_eq!(
+            with(llama, "local", "m", Some(no_off)),
+            levels(&[Low, High])
+        );
+        let nothing = template_profile(Vec::new(), false);
+        assert_eq!(with(llama, "local", "m", Some(nothing)), fixed);
+        assert_eq!(with(ProviderKind::Ollama, "ollama", "qwen3", None), fixed);
+        // Cloud models: what LOW sends to their provider.
+        let compat = ProviderKind::OpenAiCompat;
+        let routed = levels(&[Off, Low, Medium, High]);
+        assert_eq!(with(compat, "openrouter", "vendor/m", None), routed);
+        assert_eq!(with(compat, "router", "vendor/m", None), routed);
+        assert_eq!(with(compat, "lab", "m", None), fixed);
+        assert_eq!(with(compat, "direct", "m", None), fixed);
+        assert_eq!(with(ProviderKind::OpenAi, "openai", "m", None), fixed);
+        let anthropic = ProviderKind::Anthropic;
+        assert_eq!(
+            with(anthropic, "anthropic", "claude-haiku-5-5", None),
+            levels(&[Low, Medium, High, XHigh, Max])
+        );
+        assert_eq!(with(anthropic, "anthropic", "claude-unknown-9", None), None);
+        assert_eq!(with(ProviderKind::Mock, "mock", "m", None), None);
     }
 
     #[tokio::test]

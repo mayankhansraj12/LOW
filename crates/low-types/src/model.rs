@@ -107,6 +107,38 @@ pub enum ReasoningKind {
     AlwaysOn { levels: Vec<ReasoningLevel> },
 }
 
+/// How far a session's model lets its reasoning be set: what an effort picker offers for
+/// [`crate::Op::SetReasoning`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReasoningControl {
+    /// The effort can be set. `false`: setting it changes nothing for this model, so
+    /// frontends hide the picker.
+    pub adjustable: bool,
+    /// The levels the model accepts, lowest first, with `off` when its reasoning can be
+    /// turned off; empty when it is not adjustable. Frontends offer these and the model's
+    /// own default (no level).
+    #[serde(default)]
+    pub levels: Vec<ReasoningLevel>,
+}
+
+impl ReasoningControl {
+    /// A model whose reasoning cannot be set.
+    pub fn fixed() -> Self {
+        Self::default()
+    }
+
+    /// A model that accepts these levels (none at all: it cannot be set).
+    pub fn levels(levels: impl IntoIterator<Item = ReasoningLevel>) -> Self {
+        let mut levels: Vec<ReasoningLevel> = levels.into_iter().collect();
+        levels.sort();
+        levels.dedup();
+        Self {
+            adjustable: !levels.is_empty(),
+            levels,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ReasoningConfig {
     /// `None` means "provider default".
@@ -224,6 +256,27 @@ mod tests {
         assert_eq!(r.provider, "openrouter");
         assert_eq!(r.model, "meta-llama/llama-4");
         assert!("nope".parse::<ModelRef>().is_err());
+    }
+
+    #[test]
+    fn reasoning_controls_list_levels_lowest_first() {
+        use ReasoningLevel::*;
+        let c = ReasoningControl::levels([XHigh, Low, Off, Low]);
+        assert_eq!(c.levels, [Off, Low, XHigh]);
+        assert!(c.adjustable);
+        let s = serde_json::to_string(&c).unwrap();
+        assert_eq!(s, r#"{"adjustable":true,"levels":["off","low","xhigh"]}"#);
+        assert_eq!(serde_json::from_str::<ReasoningControl>(&s).unwrap(), c);
+        let none = ReasoningControl::levels([]);
+        assert_eq!(none, ReasoningControl::fixed());
+        assert_eq!(
+            serde_json::to_string(&none).unwrap(),
+            r#"{"adjustable":false,"levels":[]}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<ReasoningControl>(r#"{"adjustable":false}"#).unwrap(),
+            none
+        );
     }
 
     #[test]

@@ -232,6 +232,7 @@ mod tests {
             mode: PermissionMode::Ask,
             model: ModelRef::new("local", "bonsai"),
             reasoning: None,
+            reasoning_control: None,
             stats: SessionStats::default(),
             server: None,
             busy: false,

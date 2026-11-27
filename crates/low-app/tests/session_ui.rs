@@ -40,6 +40,7 @@ fn snapshot(busy: bool) -> Snapshot {
         mode: PermissionMode::Ask,
         model: ModelRef::new("mock", "demo"),
         reasoning: None,
+        reasoning_control: None,
         stats: SessionStats::default(),
         server: None,
         busy,

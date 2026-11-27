@@ -3,8 +3,9 @@
 use crate::markdown::{self, MdBlock};
 use low_types::{
     BlockKind, ContentBlock, ContextMeter, EpochReason, Event, FileChangeSummary, Level, Origin,
-    Pending, PermissionMode, Pin, QueuedMessage, ReadProgressInfo, ReasoningLevel, SessionInfo,
-    SessionStats, Snapshot, Timings, Todo, ToolSummary, TurnStats, result_text,
+    Pending, PermissionMode, Pin, QueuedMessage, ReadProgressInfo, ReasoningControl,
+    ReasoningLevel, SessionInfo, SessionStats, Snapshot, Timings, Todo, ToolSummary, TurnStats,
+    result_text,
 };
 use std::collections::VecDeque;
 use std::time::Instant;
@@ -78,6 +79,9 @@ pub struct AppState {
     pub mode: PermissionMode,
     pub model: String,
     pub reasoning: Option<ReasoningLevel>,
+    /// What the model accepts for `Op::SetReasoning`: the effort picker's levels, or no
+    /// picker when it is not adjustable. `None` when not known: offer every level.
+    pub reasoning_control: Option<ReasoningControl>,
     pub todos: Vec<Todo>,
     /// Files the session changed and has not reverted (the Changes panel), in the order it
     /// first changed them.
@@ -150,6 +154,7 @@ impl AppState {
             mode: snap.mode,
             model: snap.model.to_string(),
             reasoning: snap.reasoning,
+            reasoning_control: snap.reasoning_control.clone(),
             todos: snap.todos.clone(),
             changes: snap.changes.clone(),
             diff: None,
@@ -620,6 +625,7 @@ mod tests {
             mode: PermissionMode::Ask,
             model: ModelRef::new("local", "m"),
             reasoning: None,
+            reasoning_control: None,
             stats: SessionStats::default(),
             server: None,
             busy: false,
@@ -871,5 +877,14 @@ mod tests {
             messages: vec![queued(2, "and commit")],
         });
         assert_eq!(s.queued, vec![queued(2, "and commit")]);
+    }
+
+    #[test]
+    fn the_reasoning_levels_come_from_the_snapshot() {
+        assert_eq!(AppState::new(&snap(), false).reasoning_control, None);
+        let mut sn = snap();
+        let control = ReasoningControl::levels([ReasoningLevel::Off, ReasoningLevel::Medium]);
+        sn.reasoning_control = Some(control.clone());
+        assert_eq!(AppState::new(&sn, false).reasoning_control, Some(control));
     }
 }
