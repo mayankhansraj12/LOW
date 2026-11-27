@@ -532,11 +532,12 @@ impl Engine {
         }
     }
 
-    /// Ops that arrive while a turn runs: mode changes and questions about files are answered
-    /// now, the rest wait.
+    /// Ops that arrive while a turn runs: mode changes, renames and questions about files are
+    /// answered now, the rest wait.
     fn defer(&mut self, op: Op) {
         match op {
             Op::SetMode { mode } => self.apply_mode(mode),
+            Op::SetTitle { title } => self.set_title(title),
             Op::FileDiff { path } => self.file_diff(&path),
             Op::RewindPreview { to } => self.rewind_preview(to),
             Op::Interrupt | Op::Approval { .. } | Op::AskAnswer { .. } => {}
@@ -559,6 +560,13 @@ impl Engine {
         self.ctx
             .queue_reminder(format!("The permission mode is now `{mode}`."));
         self.emit(Event::ModeChanged { mode });
+    }
+
+    /// The user named the session; the first message no longer does.
+    fn set_title(&mut self, title: String) {
+        self.info.title = Some(title.clone());
+        self.title_logged = true;
+        self.log(crate::session::Record::Title { title });
     }
 
     async fn handle_op(&mut self, op: Op) {
@@ -601,6 +609,7 @@ impl Engine {
             Op::SetModel { model } => {
                 self.notice(Level::Warn, format!("switching to {model} inside a session is not supported yet; start a new session with --model"));
             }
+            Op::SetTitle { title } => self.set_title(title),
             Op::Command { command } => self.command(command).await,
             Op::Rewind {
                 to,
@@ -2184,6 +2193,62 @@ mod tests {
             std::fs::read_to_string(dir.join("LOW.md")).unwrap(),
             "- run cargo fmt before committing\n"
         );
+    }
+
+    #[tokio::test]
+    async fn renames_are_logged_at_once_and_outlive_the_first_message() {
+        let dir = tmp("title");
+        let mock = Arc::new(MockProvider::new([
+            MockReply::text("hello"),
+            MockReply::tool("w1", "write", json!({"path": "b.txt", "content": "new\n"})),
+            MockReply::text("ok"),
+        ]));
+        let cfg = config(mock, dir.clone(), false, PermissionMode::Ask);
+        let paths = cfg.paths.clone();
+        let handle = spawn(cfg);
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        let log = paths
+            .sessions_dir()
+            .join(project_key(&dir))
+            .join(format!("{}.jsonl", snap.session.id.0));
+        let title = || crate::session::load(&log).unwrap().title();
+
+        // Named before the first message: that message does not name it.
+        handle.send(Op::SetTitle {
+            title: "Parser fixes".into(),
+        });
+        handle.send(Op::UserMessage {
+            text: "fix the parser".into(),
+        });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        assert_eq!(title(), "Parser fixes");
+
+        // Renamed while the turn waits for an approval: written before the turn goes on.
+        handle.send(Op::UserMessage {
+            text: "write b.txt".into(),
+        });
+        let asked = until(&mut rx, |e| matches!(e, Event::ApprovalRequested(_))).await;
+        let Some(Event::ApprovalRequested(req)) = asked.last() else {
+            unreachable!()
+        };
+        handle.send(Op::SetTitle {
+            title: "Parser and b.txt".into(),
+        });
+        for _ in 0..200 {
+            if title() == "Parser and b.txt" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(title(), "Parser and b.txt");
+        handle.send(Op::Approval {
+            request: req.id,
+            decision: Decision::Deny { feedback: None },
+        });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        let (snap, _rx) = handle.attach().await.unwrap();
+        assert_eq!(snap.session.title.as_deref(), Some("Parser and b.txt"));
+        handle.send(Op::Shutdown);
     }
 
     #[cfg(unix)]

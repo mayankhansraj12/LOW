@@ -160,6 +160,11 @@ pub enum Op {
     SetReasoning {
         level: Option<ReasoningLevel>,
     },
+    /// Rename the session (written to its log, so lists show it from now on). Applied at
+    /// once, also while a turn runs.
+    SetTitle {
+        title: String,
+    },
     Command {
         command: Command,
     },
@@ -640,6 +645,16 @@ mod tests {
         snap.changes.push(row);
         let s = serde_json::to_string(&snap).unwrap();
         assert_eq!(serde_json::from_str::<Snapshot>(&s).unwrap(), snap);
+    }
+
+    #[test]
+    fn titles_round_trip() {
+        let op = Op::SetTitle {
+            title: "Parser fixes".into(),
+        };
+        let s = serde_json::to_string(&op).unwrap();
+        assert_eq!(s, r#"{"type":"set_title","data":{"title":"Parser fixes"}}"#);
+        assert_eq!(serde_json::from_str::<Op>(&s).unwrap(), op);
     }
 
     #[test]
