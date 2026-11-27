@@ -28,7 +28,23 @@ pub fn prefs_file(paths: &Paths) -> std::path::PathBuf {
 }
 
 pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::Result<ExitCode> {
-    let cfg = config::load_user(&paths)?;
+    let mut cfg = config::load_user(&paths)?;
+    let first_run = !paths.config_file().exists()
+        && cli.model.is_none()
+        && cli.base_url.is_none()
+        && cli.resume.is_none()
+        && !cli.continue_last;
+    if first_run && std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+        println!("Welcome to LOW. No model is set up yet.");
+        if crate::setup::yes("Set one up now?", true)? {
+            let _ = rt.block_on(crate::setup::run(&paths))?;
+            cfg = config::load_user(&paths)?;
+            if cfg.default_model.is_none() {
+                return Ok(ExitCode::SUCCESS);
+            }
+            println!();
+        }
+    }
     let resume = crate::sessions_cmd::resume_target(&cli, &paths)?;
     if let Some(r) = &resume
         && cli.model.is_none()
