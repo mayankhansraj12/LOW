@@ -3,5 +3,6 @@
 
 pub mod config;
 pub mod local;
+pub mod permissions;
 pub mod secrets;
 pub mod tools;
