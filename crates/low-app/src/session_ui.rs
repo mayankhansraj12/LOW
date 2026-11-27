@@ -88,6 +88,8 @@ pub struct SessionUi {
     can_switch_to_tui: bool,
     side: bool,
     feedback: String,
+    /// Inside the app shell, whose header names the project and session.
+    embedded: bool,
 }
 
 /// Give a drop-down an accessible name (screen readers, and the UI tests find it by name).
@@ -124,6 +126,24 @@ impl SessionUi {
             can_switch_to_tui: opts.can_switch_to_tui,
             side: true,
             feedback: String::new(),
+            embedded: false,
+        }
+    }
+
+    /// Leave the "LOW" mark and the folder out of the top bar (the shell shows them).
+    pub fn set_embedded(&mut self, on: bool) {
+        self.embedded = on;
+    }
+
+    pub fn theme(&self) -> &Theme {
+        &self.theme
+    }
+
+    /// Switch to a theme another view chose (it is applied on the next frame).
+    pub fn use_theme(&mut self, theme: Theme) {
+        if theme.name != self.theme.name {
+            self.theme = theme;
+            self.applied.clear();
         }
     }
 
@@ -259,9 +279,13 @@ impl SessionUi {
         let muted = self.col(self.theme.colors.text_muted);
         egui::Panel::top("top").show(root, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("LOW").strong().color(accent).size(16.0));
+                if !self.embedded {
+                    ui.label(RichText::new("LOW").strong().color(accent).size(16.0));
+                }
                 ui.label(RichText::new(&self.state.model));
-                ui.label(RichText::new(&self.state.session.cwd).color(muted));
+                if !self.embedded {
+                    ui.label(RichText::new(&self.state.session.cwd).color(muted));
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if self.can_switch_to_tui
                         && ui
