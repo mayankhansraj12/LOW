@@ -242,6 +242,18 @@ pub struct TranscriptItem {
     pub tokens: TokenCount,
 }
 
+/// A compaction: the model sums up the conversation so far, and a new epoch starts from
+/// that summary.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Compaction {
+    /// The tokens of conversation it sums up.
+    pub tokens: u32,
+    /// It runs inside a turn (before the message it makes room for, or when the model found
+    /// the context full), which goes on after it. Otherwise it is [`Command::Compact`], and
+    /// the session is busy only until it ends.
+    pub in_turn: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Categories {
     pub system: u32,
@@ -389,6 +401,10 @@ pub struct LiveTurn {
     pub tool_input: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reading: Option<ReadProgressInfo>,
+    /// The model writes a compaction's summary ([`Event::CompactionStarted`]). `text` and
+    /// `thinking` stay empty meanwhile: the summary is not an answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compaction: Option<Compaction>,
 }
 
 /// What the session changed in one file, measured from a baseline: the file's content before
@@ -535,6 +551,16 @@ pub enum Event {
     EpochStarted {
         epoch: u32,
         reason: EpochReason,
+    },
+    /// The model starts summing up the conversation for a new epoch. Until
+    /// [`Event::CompactionFinished`], the reading progress and block starts that come are
+    /// that summary's (its text is not sent: it is not an answer), so frontends show them as
+    /// the compaction's progress and add no cells for them.
+    CompactionStarted(Compaction),
+    /// The compaction ended: when `ok`, [`Event::EpochStarted`] came just before; otherwise
+    /// a notice says why it failed. Unless it ran in a turn, the session is idle again.
+    CompactionFinished {
+        ok: bool,
     },
     CheckpointCreated {
         id: CheckpointId,

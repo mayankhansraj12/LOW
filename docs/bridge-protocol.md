@@ -465,9 +465,10 @@ sessions that are not attached are limited to 4 a second.
 
 A `status` event may carry `detail`: a few words (at most 60 characters) about what the
 session is doing, for the second line of its sidebar row, such as `Waiting for the model`,
-`Reading 4.1K of 8.1K`, `Thinking`, `Writing`, `Running cargo test`, the pending request's
-title, the error's first line, or `2 files changed` after a turn. It is sent whenever the
-status or its words change, so a `running` session sends several `status` events per turn.
+`Reading 4.1K of 8.1K`, `Thinking`, `Writing`, `Running cargo test`, `Compacting the
+conversation`, the pending request's title, the error's first line, or `2 files changed`
+after a turn. It is sent whenever the status or its words change, so a `running` session
+sends several `status` events per turn; a `/compact` is `running` until it ends, then `idle`.
 It is optional; a session row (`sessions.list`) may carry the same `detail`.
 
 **`session.update`**, **`term.frame`** and **`job.event`**: sections 9, 10 and 11.
@@ -572,6 +573,13 @@ A typical turn: `put` of the user cell; `put` of a thinking cell, `append`s, `me
 each tool call `put` (streaming, in the same update as its approval when it needs one),
 `append`s of output (a command's as it runs, another tool's result when the call ends),
 `meta` with its `summary`.
+
+A compaction (`/compact`, or before a message when the context is nearly full): `put` of a
+notice (`Compacting 58000 tokens (summary first, then ~40s to re-read the result).`), with
+`busy` true and the phase going through `reading`, `thinking` and `writing` as the model
+writes the summary. The summary is for the model: no cell shows it. Then `put`s of a divider
+(`context compacted · epoch 2`) and a notice (`Compacted 58000 → 2100 tokens.`), and after
+`/compact` the session is idle again; one before a message goes on with that message's turn.
 
 ### 9.4 Markdown
 
@@ -959,7 +967,7 @@ may come out of order (`errors.jsonl` shows it).
 | `sidebar.jsonl` | Projects and saved sessions (list, add, update, remove, rename, archive); a session running in the background (its row's `detail`, its turn failing, the re-list); open and close; the `notice` of a config.toml that does not parse; every `app.event` but `open_failed` |
 | `chat_basic.jsonl` | The demo: hello, the sidebar, resume and attach, a streamed answer (reading progress, reasoning with `append` and `elapsed_ms`, markdown `blocks` from a tail), status events, `seen`, `detach` |
 | `chat_tools_approval.jsonl` | A new session, `@` completion and a mention, tool cells with their approvals, a plan (`todo`), an edit approval with a diff, a question (`ask`), an "always" approval and a command's streamed output, a risky command denied with feedback, changes, highlighted code, links, `cell_text`, `diff` |
-| `composer.jsonl` | Every `session.send` action and every `Op` and `Command`, with the cells and status they cause: dividers, reports, notices (`set_model` gets a warning), a compaction, interrupt, rewind |
+| `composer.jsonl` | Every `session.send` action and every `Op` and `Command`, with the cells and status they cause: dividers, reports, notices (`set_model` gets a warning), a compaction (busy while it runs, then a divider and a notice), interrupt, rewind |
 | `paging.jsonl` | A 3-cell window of 10, three pages of older cells (the last one short), a cut tool output, tool cells replayed from the log, a table, `/rewind` and a rewind that truncates and restores files |
 | `jobs_pull.jsonl` | Onboarding on an 8 GB machine: `models.overview`, a download with progress, a cancelled and a failed download, a key check, a model list, `jobs.list` |
 | `term_basic.jsonl` | The saved session in the terminal view, recorded from the host: `term.open`, wide glyphs from an input method, every input form, changed rows, a frame where only the cursor moved, inputs that change nothing, a full frame after a resize, close |

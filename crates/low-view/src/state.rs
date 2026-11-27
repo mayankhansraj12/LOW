@@ -2,8 +2,8 @@
 
 use crate::markdown::{self, MdBlock};
 use low_types::{
-    BlockKind, ContentBlock, ContextMeter, EpochReason, Event, FileChangeSummary, Level, Origin,
-    Pending, PermissionMode, Pin, QueuedMessage, ReadProgressInfo, ReasoningControl,
+    BlockKind, Compaction, ContentBlock, ContextMeter, EpochReason, Event, FileChangeSummary,
+    Level, Origin, Pending, PermissionMode, Pin, QueuedMessage, ReadProgressInfo, ReasoningControl,
     ReasoningLevel, SessionInfo, SessionStats, Snapshot, Timings, Todo, ToolSummary, TurnStats,
     result_text,
 };
@@ -107,6 +107,9 @@ pub struct AppState {
     /// The call of the user's own `!` command while it runs outside a turn (the session is
     /// busy until it ends, so it can be stopped).
     shell: Option<String>,
+    /// The compaction that runs now: the session is busy, the phase follows the summary as
+    /// the model reads and writes it, and no cell shows it. A divider and a notice follow.
+    pub compaction: Option<Compaction>,
 }
 
 /// First text block of a user message (reminders are separate blocks and not shown).
@@ -169,21 +172,27 @@ impl AppState {
             show_thinking,
             generation: 1,
             shell: None,
+            compaction: None,
         };
         for item in &snap.items {
             s.replay_item(item);
         }
-        if let Some(live) = &snap.live {
-            if !live.thinking.is_empty() {
-                let mut c = Cell::new(CellKind::Thinking, live.thinking.clone());
-                c.streaming = true;
-                s.push(c);
+        match &snap.live {
+            // A compaction's summary is no answer: no cells for it.
+            Some(live) if live.compaction.is_some() => s.compaction = live.compaction,
+            Some(live) => {
+                if !live.thinking.is_empty() {
+                    let mut c = Cell::new(CellKind::Thinking, live.thinking.clone());
+                    c.streaming = true;
+                    s.push(c);
+                }
+                if !live.text.is_empty() {
+                    let mut c = Cell::new(CellKind::Assistant, live.text.clone());
+                    c.streaming = true;
+                    s.push(c);
+                }
             }
-            if !live.text.is_empty() {
-                let mut c = Cell::new(CellKind::Assistant, live.text.clone());
-                c.streaming = true;
-                s.push(c);
-            }
+            None => {}
         }
         s
     }
@@ -302,6 +311,15 @@ impl AppState {
                 self.reading = Some(p.clone());
                 self.set_phase(Phase::Reading);
             }
+            // A compaction's summary: its progress shows in the phase, not in cells.
+            Event::BlockStart { kind, .. } if self.compaction.is_some() => {
+                self.reading = None;
+                self.set_phase(match kind {
+                    BlockKind::Thinking => Phase::Thinking,
+                    _ => Phase::Writing,
+                });
+            }
+            Event::TextDelta { .. } | Event::ThinkingDelta { .. } if self.compaction.is_some() => {}
             Event::BlockStart { kind, .. } => {
                 self.reading = None;
                 match kind {
@@ -357,7 +375,8 @@ impl AppState {
                     }
                 }
                 Origin::Assistant => {
-                    let mut saw_text = false;
+                    // The last answer cell that streamed until now, if any.
+                    let mut streamed = None;
                     let mut saw_thinking = false;
                     for i in 0..self.cells.len() {
                         if self.cells[i].streaming
@@ -366,18 +385,17 @@ impl AppState {
                                 CellKind::Assistant | CellKind::Thinking
                             )
                         {
-                            saw_text |= self.cells[i].kind == CellKind::Assistant;
+                            if self.cells[i].kind == CellKind::Assistant {
+                                streamed = Some(i);
+                            }
                             saw_thinking |= self.cells[i].kind == CellKind::Thinking;
                             self.cells[i].streaming = false;
                             self.bump(i);
                         }
                     }
+                    let saw_text = streamed.is_some();
                     let text = item.message.text();
-                    if let Some(i) = self
-                        .cells
-                        .iter()
-                        .rposition(|c| c.kind == CellKind::Assistant)
-                        && saw_text
+                    if let Some(i) = streamed
                         && self.cells[i].text != text
                         && !text.is_empty()
                     {
@@ -469,6 +487,24 @@ impl AppState {
             Event::ModeChanged { mode } => self.mode = *mode,
             Event::ModelChanged { model } => self.model = model.to_string(),
             Event::ReasoningChanged { level } => self.reasoning = *level,
+            Event::CompactionStarted(c) => {
+                self.compaction = Some(*c);
+                self.busy = true;
+                self.reading = None;
+                self.set_phase(Phase::Reading);
+            }
+            Event::CompactionFinished { .. } => {
+                if let Some(c) = self.compaction.take() {
+                    self.reading = None;
+                    if c.in_turn {
+                        // The turn goes on: the model reads the new epoch next.
+                        self.set_phase(Phase::Reading);
+                    } else {
+                        self.busy = false;
+                        self.set_phase(Phase::Idle);
+                    }
+                }
+            }
             Event::EpochStarted { epoch, reason } => {
                 let what = match reason {
                     EpochReason::Compaction => format!("context compacted · epoch {epoch}"),
@@ -886,5 +922,125 @@ mod tests {
         let control = ReasoningControl::levels([ReasoningLevel::Off, ReasoningLevel::Medium]);
         sn.reasoning_control = Some(control.clone());
         assert_eq!(AppState::new(&sn, false).reasoning_control, Some(control));
+    }
+
+    fn compaction(in_turn: bool) -> Event {
+        Event::CompactionStarted(Compaction {
+            tokens: 1940,
+            in_turn,
+        })
+    }
+
+    /// A compaction's summary as the engine streams it: reading, then block starts.
+    fn summary_progress(s: &mut AppState) {
+        s.apply(&Event::ReadProgress(ReadProgressInfo {
+            processed: 40,
+            total: 80,
+            cached: 0,
+            tok_per_s: 120.0,
+        }));
+        assert_eq!(s.phase, Phase::Reading);
+        s.apply(&Event::BlockStart {
+            index: 0,
+            kind: BlockKind::Thinking,
+        });
+        assert_eq!(s.phase, Phase::Thinking);
+        s.apply(&Event::BlockStart {
+            index: 1,
+            kind: BlockKind::Text,
+        });
+        assert_eq!(s.phase, Phase::Writing);
+        // Deltas the engine does not send while compacting change nothing either.
+        s.apply(&Event::TextDelta {
+            index: 1,
+            text: "## Goal".into(),
+        });
+    }
+
+    #[test]
+    fn a_compaction_shows_progress_then_a_divider_and_no_cell_of_its_summary() {
+        let mut s = AppState::new(&snap(), false);
+        s.apply(&compaction(false));
+        assert!(s.busy, "a message sent now waits, and Esc stops it");
+        assert_eq!(s.phase, Phase::Reading);
+        let before = s.cells.len();
+        summary_progress(&mut s);
+        assert_eq!(s.cells.len(), before, "no cell for the summary");
+        s.apply(&Event::EpochStarted {
+            epoch: 2,
+            reason: EpochReason::Compaction,
+        });
+        s.note(Level::Info, "Compacted 1940 → 1906 tokens.");
+        s.apply(&Event::CompactionFinished { ok: true });
+        assert!(!s.busy);
+        assert_eq!(s.phase, Phase::Idle);
+        assert!(s.compaction.is_none() && s.reading.is_none());
+        let kinds: Vec<CellKind> = s.cells.iter().map(|c| c.kind).collect();
+        assert_eq!(kinds, [CellKind::Divider, CellKind::Notice(Level::Info)]);
+        assert_eq!(s.cells[0].text, "context compacted · epoch 2");
+
+        // The next turn's interrupted answer gets a cell of its own.
+        s.apply(&Event::ItemCommitted(item(
+            Origin::User,
+            Message::user_text("Summarise the README."),
+        )));
+        s.apply(&Event::TurnStarted { turn: 2 });
+        s.apply(&Event::ItemCommitted(item(
+            Origin::Assistant,
+            Message::assistant_text("(interrupted)"),
+        )));
+        s.apply(&Event::TurnFinished {
+            reason: StopReason::Interrupted,
+            stats: TurnStats::default(),
+        });
+        let last = s.cells.last().unwrap();
+        assert_eq!(
+            (last.kind, last.text.as_str()),
+            (CellKind::Assistant, "(interrupted)")
+        );
+        assert_eq!(s.cells[0].text, "context compacted · epoch 2");
+        assert!(s.cells.iter().all(|c| !c.streaming));
+    }
+
+    #[test]
+    fn a_compaction_in_a_turn_leaves_the_turn_going() {
+        let mut s = AppState::new(&snap(), false);
+        // Before the message it makes room for: the turn has not started yet.
+        s.apply(&compaction(true));
+        assert!(s.busy);
+        summary_progress(&mut s);
+        s.apply(&Event::CompactionFinished { ok: true });
+        assert!(s.busy, "the turn goes on");
+        assert_eq!(s.phase, Phase::Reading);
+        s.apply(&Event::TurnStarted { turn: 1 });
+        assert!(s.cells.is_empty());
+        // A failed one too.
+        s.apply(&compaction(true));
+        s.apply(&Event::CompactionFinished { ok: false });
+        assert!(s.busy && s.compaction.is_none());
+    }
+
+    #[test]
+    fn attaching_during_a_compaction_shows_no_summary_and_ends_idle() {
+        let mut sn = snap();
+        sn.busy = true;
+        sn.live = Some(low_types::LiveTurn {
+            compaction: Some(Compaction {
+                tokens: 1940,
+                in_turn: false,
+            }),
+            ..Default::default()
+        });
+        let mut s = AppState::new(&sn, false);
+        assert!(s.busy && s.compaction.is_some());
+        assert!(s.cells.is_empty());
+        s.apply(&Event::BlockStart {
+            index: 0,
+            kind: BlockKind::Text,
+        });
+        assert!(s.cells.is_empty());
+        s.apply(&Event::CompactionFinished { ok: true });
+        assert!(!s.busy);
+        assert_eq!(s.phase, Phase::Idle);
     }
 }

@@ -10,9 +10,9 @@ use crate::tools::{self, Profile, Tool, ToolCx, ToolError, ToolState};
 use futures_util::StreamExt;
 use low_providers::{CancellationToken, ChatRequest, Provider, ProviderError};
 use low_types::{
-    ApprovalRequest, AskRequest, Command, ContentBlock, Decision, EpochReason, Event, Level,
-    LiveTurn, Message, ModelRef, Op, Pending, PermissionMode, PreviewKind, ProviderKind, QueueId,
-    QueuedMessage, ReadProgressInfo, ReasoningConfig, ReasoningControl, ReasoningKind,
+    ApprovalRequest, AskRequest, Command, Compaction, ContentBlock, Decision, EpochReason, Event,
+    Level, LiveTurn, Message, ModelRef, Op, Pending, PermissionMode, PreviewKind, ProviderKind,
+    QueueId, QueuedMessage, ReadProgressInfo, ReasoningConfig, ReasoningControl, ReasoningKind,
     ReasoningLevel, RequestId, ResultPart, Role, Sampling, ServerStatus, SessionId, SessionInfo,
     SessionStats, Snapshot, StopReason, StreamEvent, Timings, Todo, ToolCall, ToolSummary,
     TurnStats, Usage,
@@ -205,6 +205,8 @@ struct Engine {
     live: Option<LiveTurn>,
     pending: Vec<Pending>,
     busy: bool,
+    /// The compaction that runs now: what the model streams is its summary, not an answer.
+    compacting: Option<Compaction>,
     shutdown: bool,
     info: SessionInfo,
     session_dir: PathBuf,
@@ -368,6 +370,7 @@ impl Engine {
             live: None,
             pending: Vec::new(),
             busy: false,
+            compacting: None,
             shutdown: false,
             info,
             session_dir,
@@ -1258,11 +1261,40 @@ impl Engine {
         self.emit(Event::RewindPreview { to, files });
     }
 
+    /// Sum the conversation up and start a new epoch from the summary. Frontends hear of it
+    /// as [`Event::CompactionStarted`] and [`Event::CompactionFinished`] around it; outside
+    /// a turn the session is busy meanwhile (messages wait, an interrupt stops it).
     async fn compact(&mut self, cancel: &CancellationToken) -> Result<(), String> {
         if self.ctx.epoch_items().is_empty() {
             return Ok(());
         }
         let before = self.ctx.meter();
+        let compaction = Compaction {
+            tokens: before.used,
+            in_turn: self.busy,
+        };
+        self.busy = true;
+        self.compacting = Some(compaction);
+        self.live = Some(LiveTurn {
+            turn: self.ctx.turn,
+            compaction: Some(compaction),
+            ..Default::default()
+        });
+        self.emit(Event::CompactionStarted(compaction));
+        let done = self.summarise(before, cancel).await;
+        self.compacting = None;
+        self.live = None;
+        self.busy = compaction.in_turn;
+        self.emit(Event::CompactionFinished { ok: done.is_ok() });
+        done
+    }
+
+    /// The compaction itself: the summary request, then the new epoch.
+    async fn summarise(
+        &mut self,
+        before: low_types::ContextMeter,
+        cancel: &CancellationToken,
+    ) -> Result<(), String> {
         self.notice(
             Level::Info,
             format!(
@@ -1367,8 +1399,12 @@ impl Engine {
         };
         self.stats.requests += 1;
         let mut blocks: BTreeMap<u32, ContentBlock> = BTreeMap::new();
+        // A compaction's summary is not an answer: its text stays here, and only its progress
+        // (reading, block starts) goes out.
+        let compaction = self.compacting;
         let mut live = LiveTurn {
             turn: self.ctx.turn,
+            compaction,
             ..Default::default()
         };
         loop {
@@ -1387,6 +1423,9 @@ impl Engine {
                             live.reading = None;
                             self.emit(Event::BlockStart { index, kind });
                         }
+                        StreamEvent::TextDelta { .. }
+                        | StreamEvent::ThinkingDelta { .. }
+                        | StreamEvent::ToolInputDelta { .. } if compaction.is_some() => {}
                         StreamEvent::TextDelta { index, text } => {
                             live.text.push_str(&text);
                             self.live = Some(live.clone());
@@ -2431,6 +2470,143 @@ mod tests {
             }
         }
         assert!(saw_epoch);
+    }
+
+    /// What a frontend shows after the attach snapshot and then `events`.
+    fn view_of(snap: &Snapshot, events: &[Event]) -> low_view::AppState {
+        let mut view = low_view::AppState::new(snap, false);
+        for e in events {
+            view.apply(e);
+        }
+        view
+    }
+
+    #[tokio::test]
+    async fn compaction_shows_its_progress_then_a_divider_and_leaves_the_session_idle() {
+        use low_view::state::{CellKind, Phase};
+        let dir = tmp("compact-view");
+        let summary = "## Goal\nSay hello back, then go on with whatever the user asks next.";
+        let mock = Arc::new(MockProvider::new([
+            MockReply::text("Hello."),
+            MockReply::text(summary).with_thinking("Sum up the greeting."),
+            MockReply::text("It is a small parser library."),
+            // Too short to be a summary: this compaction fails.
+            MockReply::text("ok"),
+        ]));
+        let handle = spawn(config(mock.clone(), dir, false, PermissionMode::Ask));
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage {
+            text: "hello".into(),
+        });
+        let mut events = run_until_finished(&mut rx, &handle, |_| None).await;
+        handle.send(Op::Command {
+            command: Command::Compact,
+        });
+        let compaction = until(&mut rx, |e| matches!(e, Event::CompactionFinished { .. })).await;
+        assert!(
+            matches!(
+                compaction.first(),
+                Some(Event::CompactionStarted(Compaction { in_turn: false, tokens })) if *tokens > 0
+            ),
+            "{compaction:?}"
+        );
+        assert!(matches!(
+            compaction.last(),
+            Some(Event::CompactionFinished { ok: true })
+        ));
+        // The summary is for the model: only its progress comes out, not its text.
+        assert!(
+            compaction
+                .iter()
+                .any(|e| matches!(e, Event::BlockStart { .. }))
+        );
+        assert!(!compaction.iter().any(|e| matches!(
+            e,
+            Event::TextDelta { .. } | Event::ThinkingDelta { .. } | Event::ItemCommitted(_)
+        )));
+        assert!(compaction.iter().any(|e| matches!(
+            e,
+            Event::EpochStarted {
+                reason: EpochReason::Compaction,
+                ..
+            }
+        )));
+        // What the model reads from now on starts with the summary (append-only).
+        handle.send(Op::UserMessage {
+            text: "what is it?".into(),
+        });
+        let turn = run_until_finished(&mut rx, &handle, |_| None).await;
+        {
+            let reqs = mock.requests.lock().unwrap();
+            let next = serde_json::to_string(&*reqs[2].messages).unwrap();
+            assert!(
+                next.contains("Say hello back") && !next.contains("Hello."),
+                "{next}"
+            );
+        }
+        events.extend(compaction.iter().cloned());
+
+        // A frontend saw the session busy while it ran, then a divider and a notice, and no
+        // cell of the summary; the answer after it got a cell of its own.
+        let during = view_of(&snap, &events[..events.len() - 1]);
+        assert!(during.busy && during.compaction.is_some());
+        assert!(matches!(during.phase, Phase::Writing), "{:?}", during.phase);
+        events.extend(turn);
+        let after = view_of(&snap, &events);
+        assert!(!after.busy && after.compaction.is_none());
+        assert_eq!(after.phase, Phase::Idle);
+        assert!(after.cells.iter().all(|c| !c.streaming));
+        assert!(
+            !after
+                .cells
+                .iter()
+                .any(|c| c.text.contains("Say hello back"))
+        );
+        let shown: Vec<(CellKind, &str)> = after
+            .cells
+            .iter()
+            .map(|c| (c.kind, c.text.as_str()))
+            .collect();
+        assert_eq!(shown[0], (CellKind::User, "hello"));
+        assert_eq!(shown[1], (CellKind::Assistant, "Hello."));
+        assert!(
+            matches!(shown[2], (CellKind::Notice(Level::Info), t) if t.starts_with("Compacting "))
+        );
+        assert_eq!(shown[3], (CellKind::Divider, "context compacted · epoch 1"));
+        assert!(
+            matches!(shown[4], (CellKind::Notice(Level::Info), t) if t.starts_with("Compacted "))
+        );
+        assert_eq!(shown[5], (CellKind::User, "what is it?"));
+        assert_eq!(
+            shown[6],
+            (CellKind::Assistant, "It is a small parser library.")
+        );
+        assert_eq!(shown.len(), 7);
+
+        // A failed compaction says why, and leaves the session idle too.
+        handle.send(Op::Command {
+            command: Command::Compact,
+        });
+        let failed = until(&mut rx, |e| {
+            matches!(
+                e,
+                Event::Notice {
+                    level: Level::Error,
+                    ..
+                }
+            )
+        })
+        .await;
+        assert!(
+            failed
+                .iter()
+                .any(|e| matches!(e, Event::CompactionFinished { ok: false }))
+        );
+        events.extend(failed);
+        let view = view_of(&snap, &events);
+        assert!(!view.busy && view.phase == Phase::Idle);
+        assert!(view.cells.iter().all(|c| !c.streaming));
+        assert!(!handle.attach().await.unwrap().0.busy);
     }
 
     #[tokio::test]

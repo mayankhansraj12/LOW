@@ -235,6 +235,8 @@ struct Row {
     tool: Option<String>,
     /// Files the running turn changed.
     files: BTreeSet<String>,
+    /// A compaction runs; `true` when inside a turn, which goes on after it.
+    compaction: Option<bool>,
 }
 
 impl Row {
@@ -252,9 +254,24 @@ impl Row {
         said: Option<&str>,
     ) -> (SessionStatus, Option<String>) {
         use SessionStatus::*;
-        let new = status_after(event, status, self.in_turn).unwrap_or(status);
+        let new = match event {
+            // Busy while it runs, like a turn; idle after, unless a turn goes on.
+            Event::CompactionStarted(_) => Running,
+            Event::CompactionFinished { .. } if self.compaction == Some(false) => Idle,
+            _ => status_after(event, status, self.in_turn).unwrap_or(status),
+        };
         // Words for a running session, from what it does now; `None`: no news.
         let doing = match event {
+            Event::CompactionStarted(c) => {
+                self.compaction = Some(c.in_turn);
+                Some("Compacting the conversation".into())
+            }
+            Event::CompactionFinished { .. } => {
+                self.compaction = None;
+                self.waiting()
+            }
+            // The summary's progress: the words stay.
+            Event::ReadProgress(_) | Event::BlockStart { .. } if self.compaction.is_some() => None,
             Event::TurnStarted { .. } => {
                 self.in_turn = true;
                 self.tool = None;
@@ -1220,6 +1237,51 @@ mod tests {
         let mut now = (Finished, Some("2 files changed".into()));
         let got = changes(&mut row, &mut now, [started("bash ls"), done]);
         assert_eq!(got, [said(Running, "Running ls"), (Idle, None)]);
+    }
+
+    #[test]
+    fn a_compaction_runs_like_a_turn_and_ends_idle_unless_a_turn_goes_on() {
+        use SessionStatus::*;
+        let compaction = |in_turn| {
+            Event::CompactionStarted(low_types::Compaction {
+                tokens: 1940,
+                in_turn,
+            })
+        };
+        let progress = [
+            Event::ReadProgress(low_types::ReadProgressInfo {
+                processed: 100,
+                total: 200,
+                cached: 0,
+                tok_per_s: 120.0,
+            }),
+            Event::BlockStart {
+                index: 0,
+                kind: low_types::BlockKind::Text,
+            },
+        ];
+        let finished = Event::CompactionFinished { ok: true };
+        // `/compact`: running while the summary is written, idle after.
+        let mut row = Row::default();
+        let mut now = (Finished, Some("1 file changed".into()));
+        let events = std::iter::once(compaction(false))
+            .chain(progress.clone())
+            .chain([finished.clone()]);
+        assert_eq!(
+            changes(&mut row, &mut now, events),
+            [said(Running, "Compacting the conversation"), (Idle, None)]
+        );
+        // Before a message: the turn goes on after it.
+        let events = std::iter::once(compaction(true))
+            .chain(progress)
+            .chain([finished, Event::TurnStarted { turn: 2 }]);
+        assert_eq!(
+            changes(&mut row, &mut now, events),
+            [
+                said(Running, "Compacting the conversation"),
+                said(Running, "Waiting for the model"),
+            ]
+        );
     }
 
     #[tokio::test]

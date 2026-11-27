@@ -36,6 +36,8 @@ keyring = { version = "4.2.0", default-features = false, features = ["v1"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }
+# What a frontend makes of the engine's events, for the tests that check what it shows.
+low-view.workspace = true
 
 [target."cfg(unix)".dependencies]
 libc = "0.2.191"

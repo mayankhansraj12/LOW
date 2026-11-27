@@ -2659,6 +2659,7 @@ dependencies = [
  "low-local",
  "low-providers",
  "low-types",
+ "low-view",
  "regex",
  "reqwest",
  "serde",
