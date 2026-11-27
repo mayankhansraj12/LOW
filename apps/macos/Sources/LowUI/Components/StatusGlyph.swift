@@ -140,7 +140,9 @@ public struct StatusGlyph: View {
     }
 
     public var body: some View {
-        Group {
+        // The column keeps its width when it is empty (idle).
+        ZStack {
+            Color.clear
             switch mark {
             case .session(let kind):
                 if let glyph = kind.glyph {

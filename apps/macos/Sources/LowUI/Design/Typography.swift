@@ -115,6 +115,24 @@ extension View {
     }
 }
 
+extension View {
+    /// Gives a line of text at least the line height of its step (18 for `ui`), with the
+    /// glyphs centred in it, as a line box does: rows built of lines then measure what the
+    /// anatomy adds up to.
+    public func lineBox(_ role: TypeRole) -> some View {
+        modifier(LineBox(role: role))
+    }
+}
+
+private struct LineBox: ViewModifier {
+    let role: TypeRole
+    @Environment(\.look) private var look
+
+    func body(content: Content) -> some View {
+        content.frame(minHeight: look.lineHeight(role))
+    }
+}
+
 private struct LowFont: ViewModifier {
     let role: TypeRole
     let weight: Font.Weight?

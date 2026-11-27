@@ -158,6 +158,88 @@ struct ComponentsA11yTests {
         #expect(Spinner.descriptor == A11yDescriptor(.progressIndicator, A11y.working))
     }
 
+    @Test("project row: an expandable row '{name}, project', '{n} need you' when so")
+    func projectRow() {
+        #expect(
+            ProjectListRow.descriptor(name: "api-server", isOpen: true, needYou: 0)
+                == A11yDescriptor(.row, "api-server, project", state: .expanded))
+        #expect(
+            ProjectListRow.descriptor(name: "notes-site", isOpen: false, needYou: 2)
+                == A11yDescriptor(
+                    .row, "notes-site, project", value: "2 need you", state: .collapsed))
+    }
+
+    @Test("session row: a row '{title}'; value '{state word}, {detail}, {project}, {time}'")
+    func sessionRow() {
+        #expect(
+            SessionListRow.descriptor(
+                title: "Fix flaky parser test", state: .needsApproval,
+                detail: "edit tests/parser.rs", project: "api-server", time: "now",
+                isSelected: true)
+                == A11yDescriptor(
+                    .row, "Fix flaky parser test",
+                    value: "Needs approval, edit tests/parser.rs, api-server, now",
+                    state: .selected))
+        #expect(
+            SessionListRow.descriptor(
+                title: "Explain the build", state: .idle, detail: nil, project: "api-server",
+                time: "3d", isSelected: false
+            ).value == "Idle, api-server, 3d")
+    }
+
+    @Test("navigation rows: buttons Local models and Settings, selected")
+    func navigationRows() {
+        #expect(
+            NavRow.descriptor(A11y.localModels, isSelected: false)
+                == A11yDescriptor(.button, "Local models"))
+        #expect(
+            NavRow.descriptor(A11y.settings, isSelected: true)
+                == A11yDescriptor(.button, "Settings", state: .selected))
+    }
+
+    @Test("file row: a row '{path}', 'changed (or created), 18 added, 4 removed, reviewed'")
+    func fileRow() {
+        #expect(
+            FileRow.descriptor(
+                path: "src/lexer.rs", change: .changed, added: 18, removed: 4, isReviewed: true,
+                isSelected: false)
+                == A11yDescriptor(
+                    .row, "src/lexer.rs", value: "changed, 18 added, 4 removed, reviewed"))
+        #expect(
+            FileRow.descriptor(
+                path: "tests/lexer_peek.rs", change: .created, added: 24, removed: 0,
+                isReviewed: false, isSelected: true
+            ).value == "created, 24 added, 0 removed")
+    }
+
+    @Test("reasoning and group rows: expandable buttons with their value")
+    func disclosures() {
+        #expect(
+            Disclosure<EmptyView, EmptyView>.descriptor(
+                name: A11y.reasoning, value: "96 words", isExpanded: false)
+                == A11yDescriptor(.button, "Reasoning", value: "96 words", state: .collapsed))
+        #expect(
+            Disclosure<EmptyView, EmptyView>.descriptor(
+                name: A11y.explored, value: "4 files, 2 searches", isExpanded: true
+            ).state == .expanded)
+    }
+
+    @Test("toasts and banners: alerts for errors and warnings, else status; named by text")
+    func notices() {
+        #expect(
+            ToastView.descriptor(title: "The download failed", message: "Try again.", kind: .error)
+                == A11yDescriptor(.alert, "The download failed. Try again."))
+        #expect(ToastView.descriptor(title: "Added", message: nil, kind: .warning).role == .alert)
+        #expect(ToastView.descriptor(title: "Added", message: nil, kind: .success).role == .status)
+        #expect(ToastView.descriptor(title: "Added", message: nil, kind: .info).role == .status)
+        #expect(
+            Banner.descriptor("No model is set up.", kind: .neutral)
+                == A11yDescriptor(.status, "No model is set up."))
+        #expect(Banner.descriptor("No connection.", kind: .warning).role == .alert)
+        #expect(Banner.descriptor("The engine stopped.", kind: .error).role == .alert)
+        #expect(DialogShell<EmptyView, EmptyView>.descriptor("Revert all files?").role == .dialog)
+    }
+
     @Test("descriptors read as role, name, value and state")
     func description() {
         let d = A11yDescriptor(.row, "api-server, project", value: "2 need you", state: .expanded)

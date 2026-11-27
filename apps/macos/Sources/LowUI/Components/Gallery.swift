@@ -24,6 +24,10 @@ public struct ComponentGallery: View {
             GalleryChips()
             GalleryStatus()
             GalleryProgress()
+            GalleryShells()
+            GalleryRows()
+            GalleryDisclosure()
+            GalleryNotices()
         }
         .padding(Tokens.Space.sp32)
         .frame(width: ComponentGallery.width, alignment: .leading)

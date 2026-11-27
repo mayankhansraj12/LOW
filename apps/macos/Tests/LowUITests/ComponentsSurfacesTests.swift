@@ -1,0 +1,168 @@
+import LowProtocol
+import SwiftUI
+import Testing
+
+@testable import LowModels
+@testable import LowUI
+
+@MainActor
+@Suite("Rows, disclosures, shells, toasts, banners, skeletons, empty states")
+struct ComponentsSurfacesTests {
+    @Test("rows take the hover, pressed and selected layers; high contrast outlines selected")
+    func rowLook() {
+        #expect(
+            RowLook.appearance(state: .normal, highContrast: false) == Appearance(foreground: .text)
+        )
+        #expect(RowLook.appearance(state: .hovered, highContrast: false).layers == [.hover])
+        #expect(RowLook.appearance(state: .pressed, highContrast: false).layers == [.pressed])
+        #expect(
+            RowLook.appearance(state: .selected, highContrast: false)
+                == Appearance(layers: [.selected], foreground: .text))
+        #expect(
+            RowLook.appearance(state: .selected, highContrast: true)
+                == Appearance(layers: [.selected], outline: .border, foreground: .text))
+        let both = ControlState(isHovered: true, isSelected: true)
+        #expect(RowLook.appearance(state: both, highContrast: false).layers == [.selected, .hover])
+    }
+
+    @Test("session rows are session_row high: two lines, or one in compact density")
+    func sessionRows() throws {
+        #expect(SessionListRow.titleStyle(isSelected: false, isUnread: false) == (.ui, .text))
+        #expect(
+            SessionListRow.titleStyle(isSelected: true, isUnread: false) == (.uiMedium, .textStrong)
+        )
+        #expect(
+            SessionListRow.titleStyle(isSelected: false, isUnread: true) == (.uiStrong, .textStrong)
+        )
+        for look in sampleLooks {
+            let row = SessionListRow(
+                title: "Fix flaky parser test", state: .needsApproval,
+                line2: "Needs approval · edit tests/parser.rs", time: "now", project: "api-server"
+            ) {}
+            .frame(width: 248)
+            #expect(try #require(renderedSize(row, look)).height == look.size.sessionRow)
+            let project = ProjectListRow(name: "api-server", isOpen: .constant(true), sessions: 4) {
+            }
+            .frame(width: 248)
+            #expect(try #require(renderedSize(project, look)).height == look.size.projectRow)
+            let more = ShowMoreRow(count: 7) {}.frame(width: 248)
+            #expect(try #require(renderedSize(more, look)).height == look.size.row)
+            let nav = NavRow(A11y.settings, icon: .settings) {}.frame(width: 220)
+            #expect(try #require(renderedSize(nav, look)).height == look.size.row)
+            let file = FileRow(
+                path: "src/lexer.rs", change: .changed, added: 18, removed: 4, onRevert: {},
+                action: {}
+            )
+            .frame(width: 340)
+            #expect(try #require(renderedSize(file, look)).height == look.scaled(32))
+        }
+        #expect(ProjectListRow.newSessionName("api-server") == "New session in api-server")
+        #expect(ShowMoreRow.label(7) == "Show 7 more")
+    }
+
+    @Test("navigation rows: text_muted, text when hovered, text_strong when selected")
+    func navRows() {
+        #expect(NavRow.foreground(state: .normal) == .textMuted)
+        #expect(NavRow.foreground(state: .hovered) == .text)
+        #expect(NavRow.foreground(state: .selected) == .textStrong)
+        #expect(NavRow.foreground(state: .disabled) == .textDisabled)
+    }
+
+    @Test("file rows split the path and show the counts that are not zero")
+    func fileRows() {
+        #expect(FileRow.split("src/lexer.rs") == ("src/", "lexer.rs"))
+        #expect(FileRow.split("README.md") == ("", "README.md"))
+        #expect(FileRow.counts(added: 18, removed: 4).map(\.0) == ["+18", "\u{2212}4"])
+        #expect(FileRow.counts(added: 24, removed: 0).map(\.0) == ["+24"])
+        #expect(FileRow.counts(added: 0, removed: 3).map(\.0) == ["\u{2212}3"])
+        #expect(FileRow.counts(added: 0, removed: 0).map(\.0) == ["+0"])
+        #expect(FileRow.counts(added: 1, removed: 1).map(\.1) == [.diffAdd, .diffDel])
+        #expect(
+            FileChange.changed.mark.letter == "M" && FileChange.changed.mark.fill == .warningSoft)
+        #expect(FileChange.created.mark.letter == "A" && FileChange.created.mark.color == .success)
+    }
+
+    @Test("settings rows are at least 48 high, list rows at least 40")
+    func formRows() throws {
+        for look in sampleLooks {
+            let settings = SettingsRow("Default model") { Text("x") }.frame(width: 400)
+            #expect(try #require(renderedSize(settings, look)).height == look.scaled(48))
+            let toggle = SettingsToggleRow("Low-memory mode", isOn: .constant(true)).frame(
+                width: 400)
+            #expect(try #require(renderedSize(toggle, look)).height == look.scaled(48))
+            let list = ListRow { Text("Anthropic") }.frame(width: 400)
+            #expect(try #require(renderedSize(list, look)).height == look.scaled(40))
+        }
+    }
+
+    @Test("disclosures swap their chevron")
+    func disclosure() {
+        #expect(Disclosure<EmptyView, EmptyView>.chevron(isExpanded: false) == .chevronRight)
+        #expect(Disclosure<EmptyView, EmptyView>.chevron(isExpanded: true) == .chevronDown)
+    }
+
+    @Test("toasts: kinds, three at most with the newest lowest, errors stay")
+    func toasts() throws {
+        #expect(ToastKind.info.icon == (.info, .textMuted))
+        #expect(ToastKind.success.icon == (.check, .success))
+        #expect(ToastKind.warning.icon == (.alert, .warning))
+        #expect(ToastKind.error.icon == (.error, .error))
+        #expect(ToastKind.error.staysUntilClosed && !ToastKind.info.staysUntilClosed)
+        #expect(ToastKind(Level.warn) == .warning)
+        #expect(ToastKind(Level.error) == .error)
+        #expect(ToastKind(Level.info) == .info)
+        #expect(ToastStack.shown([1, 2, 3, 4]) == [2, 3, 4])
+        #expect(ToastStack.shown([1, 2]) == [1, 2])
+        let content = ToastContent(Toast(id: 7, level: .error, text: "The engine stopped."))
+        #expect(content.id == 7 && content.title == "The engine stopped." && content.kind == .error)
+        let size = try #require(
+            renderedSize(
+                ToastView(ToastContent(id: 1, title: "Added api-server"), onClose: {}), Look()))
+        #expect(size.width == Tokens.Layout.toastW)
+    }
+
+    @Test("banners: an error outranks a warning, which outranks a neutral banner")
+    func banners() throws {
+        #expect(Banner.shown([]) == nil)
+        #expect(Banner.shown([.neutral, .warning, .neutral]) == 1)
+        #expect(Banner.shown([.warning, .error, .neutral]) == 1)
+        #expect(Banner.shown([.neutral, .neutral]) == 0)
+        #expect(Banner.shown([.warning, .warning]) == 0)
+        #expect(BannerKind.neutral.fill == (.surface, nil))
+        #expect(BannerKind.warning.fill == (.background, .warningSoft))
+        #expect(BannerKind.error.fill == (.background, .errorSoft))
+        #expect(BannerKind.warning.icon == (.alert, .warning))
+        for look in sampleLooks {
+            let banner = Banner("No model is set up.").frame(width: 600)
+            #expect(try #require(renderedSize(banner, look)).height >= look.scaled(36))
+        }
+    }
+
+    @Test("skeletons: 60, 85 and 40 % lines after 150 ms; Loading in low-memory mode")
+    func skeleton() throws {
+        #expect(Skeleton.widths == [0.6, 0.85, 0.4])
+        #expect(Skeleton.delay == .milliseconds(150))
+        #expect(Skeleton.word == "Loading")
+        let size = try #require(
+            renderedSize(Skeleton(lines: 3, delayed: false).frame(width: 200), Look()))
+        #expect(size.height == 3 * Look().size.bodyLine)
+    }
+
+    @Test("shells: dialogs 440, popovers 320, tooltips at most 280, empty-state text 360")
+    func shells() throws {
+        let dialog = try #require(
+            renderedSize(
+                DialogShell("Revert all files?") {
+                    EmptyView()
+                } actions: {
+                    EmptyView()
+                }, Look()))
+        #expect(dialog.width == Tokens.Layout.dialogW)
+        let popover = try #require(renderedSize(PopoverShell { Text("x") }, Look()))
+        #expect(popover.width == Tokens.Layout.popoverW)
+        let tooltip = try #require(
+            renderedSize(TooltipView(String(repeating: "A long tooltip ", count: 10)), Look()))
+        #expect(tooltip.width <= Tokens.Layout.tooltipMaxW)
+        #expect(EmptyState.textWidth == 360)
+    }
+}
