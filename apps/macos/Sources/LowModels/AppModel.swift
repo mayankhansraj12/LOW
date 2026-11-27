@@ -11,22 +11,234 @@ public enum HostState: Equatable, Sendable {
     case disconnected(reason: String, stderrTail: [String])
 }
 
-/// A short message at the bottom of the window.
+/// A short message at the bottom right of the window (ui-spec 5.15).
 public struct Toast: Identifiable, Hashable, Sendable {
+    public enum Kind: Hashable, Sendable {
+        case info
+        case success
+        case warning
+        case error
+    }
+
+    /// The one thing a toast offers (6.7).
+    public enum Action: Hashable, Sendable {
+        /// "Show": open the session.
+        case show(SessionID)
+        /// "Undo": bring an archived session back.
+        case unarchive(OpenRef)
+        /// "New session" in a project just added.
+        case newSession(ProjectID)
+
+        /// The button's words.
+        public var label: String {
+            switch self {
+            case .show: "Show"
+            case .unarchive: "Undo"
+            case .newSession: "New session"
+            }
+        }
+    }
+
     public let id: Int
-    public var level: Level
-    public var text: String
+    public var kind: Kind
+    public var title: String
+    /// At most three lines under the title.
+    public var message: String?
+    public var action: Action?
+
+    public init(
+        id: Int, kind: Kind, title: String, message: String? = nil, action: Action? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.message = message
+        self.action = action
+    }
+
+    /// A toast that only says something, by a notice's level.
+    public init(id: Int, level: Level, text: String) {
+        let kind: Kind =
+            switch level {
+            case .warn: .warning
+            case .error: .error
+            case .info, .unknown: .info
+            }
+        self.init(id: id, kind: kind, title: text)
+    }
+
+    /// The title, as earlier code reads it.
+    public var text: String { title }
+
+    /// The kind as a notice level.
+    public var level: Level {
+        switch kind {
+        case .info, .success: .info
+        case .warning: .warn
+        case .error: .error
+        }
+    }
+
+    /// An error stays until it is closed; any other toast goes after five seconds, or
+    /// longer while the pointer is on it.
+    public var staysUntilClosed: Bool { kind == .error }
 }
 
-/// The whole app: projects and their sessions, the selection, the attached sessions and
+/// How the engine (the host process) has been stopping (6.11).
+public struct EngineHealth: Hashable, Sendable {
+    /// Restarts the supervisor makes within a minute (`Supervisor.limit`).
+    public static let restartLimit = 3
+    /// When the engine stopped, within a minute of the last stop.
+    public var stops: [Date] = []
+    /// Why it stopped last, and the last lines it printed.
+    public var reason: String?
+    public var tail: [String] = []
+
+    public init() {}
+
+    /// The restart under way, 1 to 3.
+    public var attempt: Int { min(stops.count, EngineHealth.restartLimit) }
+
+    /// It stopped more often in a minute than the supervisor restarts it: it waits now.
+    public var keepsStopping: Bool { stops.count > EngineHealth.restartLimit }
+
+    mutating func stopped(at date: Date, reason: String, tail: [String]) {
+        stops = stops.filter { date.timeIntervalSince($0) < 60 } + [date]
+        self.reason = reason
+        self.tail = tail
+    }
+}
+
+/// A banner across the top of the chat area for the whole app (5.15, 6.11).
+public enum AppBanner: Hashable, Sendable {
+    /// "LOW's engine stopped. Restarting (attempt 2 of 3)." Error.
+    case engineStopped(attempt: Int, limit: Int)
+    /// "No model is set up." with "Set up a model". Neutral.
+    case noModel
+}
+
+/// A banner across the top of the chat area for the session on screen (6.11).
+public enum SessionBanner: Hashable, Sendable {
+    /// "The folder ~/code/api-server was not found." Warning; the composer is disabled.
+    case folderMissing(path: String)
+    /// "bonsai-2.5-27b could not be loaded." Error.
+    case couldNotLoad(model: String)
+    /// The session could not be opened; the host's words. Error.
+    case openFailed(String)
+}
+
+/// Why the selected session is not shown.
+public enum SessionProblem: Hashable, Sendable {
+    /// Open in another LOW process (`locked`); the host's words name it.
+    case elsewhere(String)
+    /// A local model could not be loaded (`open_failed`).
+    case couldNotLoad(String)
+    /// Anything else; the host's words.
+    case failed(String)
+
+    init(_ error: Error) {
+        let text = "\(error)"
+        switch (error as? LowError)?.kind {
+        case .locked: self = .elsewhere(text)
+        case .openFailed: self = .couldNotLoad(text)
+        default: self = .failed(text)
+        }
+    }
+}
+
+/// What the chat area shows (6.1, 6.11, 6.12).
+public enum ChatArea: Hashable, Sendable {
+    /// The engine keeps stopping, or never started: the error state.
+    case engineFailure
+    /// "Open a project folder".
+    case noProjects
+    /// "Start a session in api-server": nothing is selected.
+    case pickSession(ProjectID?)
+    /// The session is on its way (opening a local model, attaching).
+    case opening(SessionID)
+    /// The session cannot be shown.
+    case problem(SessionID, SessionProblem)
+    case session(SessionID)
+}
+
+/// What the header shows for the session on screen (6.1.2).
+public struct HeaderInfo: Hashable, Sendable {
+    public var session: SessionID
+    public var project: ProjectID?
+    public var projectName: String?
+    public var projectPath: String?
+    /// As the host has it; empty until the session has a title.
+    public var title: String
+    /// A new session that has not started yet.
+    public var isPlaceholder: Bool
+}
+
+/// A question the app asks before it acts (4.3: archiving a working session, removing a
+/// project).
+public enum Confirmation: Hashable, Sendable, Identifiable {
+    case archiveWorking(SessionID)
+    case removeProject(ProjectID, name: String)
+
+    public var id: String {
+        switch self {
+        case .archiveWorking(let s): "archive:" + s.rawValue
+        case .removeProject(let p, _): "remove:" + p.rawValue
+        }
+    }
+
+    public var title: String {
+        switch self {
+        case .archiveWorking: AppModel.stillWorking(1)
+        case .removeProject(_, let name): "Remove \(name) from LOW?"
+        }
+    }
+
+    public var message: String {
+        switch self {
+        case .archiveWorking: "It stops now and can be resumed later."
+        case .removeProject: "The folder and its sessions stay on disk."
+        }
+    }
+
+    /// The button that acts; "Cancel" is the other.
+    public var actionLabel: String {
+        switch self {
+        case .archiveWorking: "Archive"
+        case .removeProject: "Remove"
+        }
+    }
+}
+
+/// Text size and density, kept by the app until config.toml has keys for them (11.4, D13).
+public struct DisplayPrefs: Codable, Hashable, Sendable {
+    /// The six steps of the text size setting (3.5), as `Tokens.TextScale.steps`.
+    public static let textScaleSteps: [Double] = [0.85, 0.92, 1, 1.1, 1.25, 1.5]
+    public var textScale: Double = 1
+    public var compact = false
+
+    public init(textScale: Double = 1, compact: Bool = false) {
+        self.textScale = textScale
+        self.compact = compact
+    }
+
+    /// The next step up or down (⌘= and ⌘−), stopping at the ends.
+    public static func step(_ scale: Double, up: Bool) -> Double {
+        let steps = textScaleSteps
+        if up { return steps.first { $0 > scale + 0.001 } ?? steps.last! }
+        return steps.last { $0 < scale - 0.001 } ?? steps.first!
+    }
+}
+
+/// The whole app: the route, the selection, the attached sessions, the window's layout and
 /// the app-level parts. One per window.
 @MainActor @Observable public final class AppModel {
-    public var route: Route = .workspace
-    public private(set) var projects: [Project] = []
-    public private(set) var sessionsByProject: [ProjectID: [SessionRow]] = [:]
+    public var route: Route = .workspace {
+        didSet { window.setRoute(route) }
+    }
     public private(set) var selection: SessionID?
     public let sessions: SessionStore
     public let sidebar: SidebarModel
+    public let window: WindowModel
     public let jobs: JobsModel
     public let models: ModelsModel
     public let onboarding: OnboardingModel
@@ -35,6 +247,23 @@ public struct Toast: Identifiable, Hashable, Sendable {
     public var palette: PaletteModel?
     public private(set) var toasts: [Toast] = []
     public private(set) var host: HostState = .connecting
+    public private(set) var engine = EngineHealth()
+    /// Why a session could not be shown, while it is selected.
+    public private(set) var problems: [SessionID: SessionProblem] = [:]
+    /// A question waiting in a dialog.
+    public var confirmation: Confirmation?
+    /// The session whose title is edited in the header.
+    public var renaming: SessionID?
+    public private(set) var display: DisplayPrefs
+    /// Changes when the window gains focus, so relative times are drawn again (5.13).
+    public private(set) var clockTick = 0
+    /// Ask the sidebar to focus its search field (⇧⌘F) or open the projects menu (⇧⌘N).
+    public private(set) var searchFocusSerial = 0
+    public private(set) var projectMenuSerial = 0
+    /// LOW is the front application; the main window is key; it is on screen.
+    public private(set) var isFrontmost = true
+    public private(set) var isKeyWindow = true
+    public private(set) var isVisible = true
 
     @ObservationIgnored public let client: any LowClient
     @ObservationIgnored public let env: AppEnvironment
@@ -42,18 +271,40 @@ public struct Toast: Identifiable, Hashable, Sendable {
     @ObservationIgnored public private(set) var batchesApplied = 0
     @ObservationIgnored public private(set) var eventsApplied = 0
     @ObservationIgnored private var started = false
+    @ObservationIgnored private var everConnected = false
+    @ObservationIgnored private var restored = false
     @ObservationIgnored private var nextToast = 1
+    @ObservationIgnored private var badge = 0
+    /// Projects with a `session.open` of ours under way: its failure is ours to show.
+    @ObservationIgnored private var opening: [ProjectID: Int] = [:]
+    @ObservationIgnored private var focusedPane: Pane?
+
+    /// The defaults key of `display`.
+    public static let displayKey = "display"
 
     public init(client: any LowClient, env: AppEnvironment) {
         self.client = client
         self.env = env
         sessions = SessionStore(client: client, env: env)
         sidebar = SidebarModel(client: client, env: env)
+        window = WindowModel(defaults: env.defaults)
         jobs = JobsModel(client: client, env: env)
         models = ModelsModel(client: client, env: env)
         onboarding = OnboardingModel(client: client, env: env)
         settings = SettingsModel(client: client, env: env)
         notifications = NotificationPolicy(client: client, env: env)
+        display =
+            env.defaults.value(DisplayPrefs.self, forKey: AppModel.displayKey) ?? DisplayPrefs()
+        let window = window
+        sessions.didMake = { model in
+            model.viewMode = window.view(for: model.id)
+            let draft = window.draft(for: model.id)
+            if !draft.isEmpty { model.composer.draft = draft }
+        }
+        sessions.willLeave = { model in
+            window.setDraft(model.composer.draft, for: model.id)
+            window.setView(model.viewMode, for: model.id)
+        }
     }
 
     /// Every app-level part, in the order events reach them.
@@ -66,107 +317,639 @@ public struct Toast: Identifiable, Hashable, Sendable {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
     }
 
-    /// Start event delivery, say hello, and list projects and sessions. Call once.
+    // MARK: Projects and sessions, for code written before the sidebar model
+
+    public var projects: [Project] { sidebar.projects }
+    public var sessionsByProject: [ProjectID: [SessionRow]] { sidebar.sessionsByProject }
+
+    /// The project a listed session belongs to.
+    public func project(of session: SessionID) -> ProjectID? {
+        sidebar.project(of: session)
+    }
+
+    // MARK: Starting
+
+    /// Start event delivery, say hello, list projects and sessions, and restore the window's
+    /// selection. Call once.
     public func start() async {
         guard !started else { return }
         started = true
         client.start { [weak self] events in self?.apply(events) }
         await connect()
+        await restore()
     }
 
-    private func connect() async {
+    @discardableResult
+    private func connect() async -> Bool {
         do {
             let info = ClientInfo(name: "LOW.app", version: Self.clientVersion)
             let hello = try await client.hello(client: info)
             env.info.update(hello)
             host = .connected
+            everConnected = true
             if !hello.hasConfig { route = .onboarding }
             await refreshProjects()
+            return true
         } catch {
             host = .disconnected(reason: "\(error)", stderrTail: [])
+            return false
         }
+    }
+
+    /// The selection and the route the window had when the app last quit.
+    private func restore() async {
+        guard !restored, host == .connected else { return }
+        restored = true
+        let savedRoute = window.savedRoute
+        if let saved = window.savedSelection, sidebar.row(saved.id) != nil {
+            await select(saved.id)
+        }
+        if savedRoute == "models" && route == .workspace { route = .models }
     }
 
     public func refreshProjects() async {
         do {
-            projects = try await client.projects()
-            for project in projects { await refreshSessions(project.id) }
+            try await sidebar.refresh()
         } catch {
-            toast("\(error)", level: .error)
+            toast(error)
         }
+        updateBadge()
     }
 
     public func refreshSessions(_ project: ProjectID) async {
         do {
-            sessionsByProject[project] = try await client.sessions(in: project)
+            try await sidebar.refreshSessions(project)
         } catch {
-            toast("\(error)", level: .error)
+            toast(error)
         }
+        updateBadge()
     }
 
-    /// The project a listed session belongs to.
-    public func project(of session: SessionID) -> ProjectID? {
-        sessionsByProject.first { $0.value.contains { $0.id == session } }?.key
-    }
+    // MARK: Selecting
 
-    /// Select a session: open it if needed, attach, mark it seen. `nil` clears the selection.
+    /// Select a session: open it if the host does not have it open, attach, mark it seen.
+    /// The session left behind is detached. `nil` clears the selection.
     public func select(_ id: SessionID?) async {
         let previous = selection
         selection = id
-        if let id, let project = project(of: id) {
-            do {
-                _ = try await sessions.show(id, project: project)
-                try? await client.seen(id)
-            } catch {
-                toast("\(error)", level: .error)
+        renaming = nil
+        if route == .models, id != nil { route = .workspace }
+        if let id { withdrawToasts(for: id) }
+        if let id, !sidebar.isPlaceholder(id) {
+            let project = sidebar.project(of: id)
+            window.setSelection(project.map { OpenRef(project: $0, id: id) })
+            if let project {
+                problems[id] = nil
+                do {
+                    _ = try await sessions.show(id, project: project)
+                    if selection == id { try? await client.seen(id) }
+                } catch {
+                    if selection == id { problems[id] = SessionProblem(error) }
+                }
             }
+        } else if id == nil {
+            window.setSelection(nil)
         }
-        if let previous, previous != id {
+        if let previous, previous != id, !sidebar.isPlaceholder(previous) {
             await sessions.leave(previous)
         }
     }
 
+    /// Show the session again after a problem ("Try again").
+    public func retry() async {
+        guard let selection else { return }
+        problems[selection] = nil
+        await select(selection)
+    }
+
+    /// The session on screen in the focused window: no notification, and a finished turn
+    /// counts as seen.
+    public func isOnScreen(_ id: SessionID) -> Bool {
+        selection == id && route == .workspace && isKeyWindow && isVisible
+    }
+
+    // MARK: New sessions and projects
+
+    /// "New session" (⌘N): in the project of the selected session, else in the most
+    /// recently used one; with no project, the folder chooser first.
+    public func newSession(in project: ProjectID? = nil) async {
+        guard host == .connected else { return }
+        let target =
+            project ?? selection.flatMap { sidebar.project(of: $0) }
+            ?? sidebar.mostRecentProject?.id
+        guard let target else {
+            await addProject(thenStartSession: true)
+            return
+        }
+        let model = env.info.hello?.defaultModel ?? ""
+        let placeholder = sidebar.addPlaceholder(project: target, model: model, now: now)
+        route = .workspace
+        await select(placeholder.id)
+        opening[target, default: 0] += 1
+        defer { opening[target, default: 1] -= 1 }
+        do {
+            let opened = try await client.openSession(.new(project: target))
+            sessions.markOpened(opened.id)
+            sidebar.addOpened(opened.id, project: opened.project, model: opened.model, now: now)
+            sidebar.removePlaceholder(placeholder.id)
+            if selection == placeholder.id { await select(opened.id) }
+        } catch {
+            sidebar.removePlaceholder(placeholder.id)
+            if selection == placeholder.id { selection = nil }
+            toast(error)
+        }
+    }
+
+    /// ⇧⌘N: the sidebar opens its menu of projects.
+    public func newSessionIn() {
+        window.setSidebar(true)
+        projectMenuSerial += 1
+    }
+
+    /// "Add a project…": the folder chooser, then `projects.add`.
+    public func addProject(thenStartSession: Bool = false) async {
+        guard let url = await env.folders.pickFolder(prompt: "Add project") else { return }
+        await addProject(path: url.path, thenStartSession: thenStartSession)
+    }
+
+    /// A folder chosen or dropped becomes a project (7.4).
+    public func addProject(path: String, thenStartSession: Bool = false) async {
+        do {
+            let project = try await sidebar.add(path: path)
+            sidebar.setOpen(project.id, true)
+            if thenStartSession {
+                await newSession(in: project.id)
+            } else {
+                toast(
+                    Toast(
+                        id: 0, kind: .success, title: "Added \(project.name)",
+                        action: .newSession(project.id)))
+            }
+        } catch {
+            toast(error)
+        }
+    }
+
+    // MARK: Acting on sessions and projects
+
+    public func startRename(_ id: SessionID) async {
+        if selection != id { await select(id) }
+        renaming = id
+    }
+
+    /// Enter in the header's title field: rename through the host. Esc cancels.
+    public func commitRename(_ title: String) async {
+        guard let id = renaming else { return }
+        renaming = nil
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, title != sidebar.row(id)?.title else { return }
+        do {
+            try await sidebar.rename(id, to: title)
+            sessions.model(for: id)?.title = title
+        } catch {
+            toast(error)
+        }
+    }
+
+    public func cancelRename() {
+        renaming = nil
+    }
+
+    /// "Archive" (and Backspace on a row): a working session asks first (7.8).
+    public func requestArchive(_ id: SessionID) async {
+        if sidebar.row(id)?.status.isActive == true {
+            confirmation = .archiveWorking(id)
+        } else {
+            await archive(id)
+        }
+    }
+
+    public func requestRemove(_ project: ProjectID) {
+        guard let p = sidebar.project(project) else { return }
+        confirmation = .removeProject(project, name: p.name)
+    }
+
+    /// The dialog's action button.
+    public func confirm() async {
+        guard let confirmation else { return }
+        self.confirmation = nil
+        switch confirmation {
+        case .archiveWorking(let id):
+            try? await client.closeSession(id)
+            await archive(id)
+        case .removeProject(let project, _):
+            do {
+                let gone = sidebar.sessionsByProject[project]?.map(\.id) ?? []
+                try await sidebar.remove(project)
+                if let selection, gone.contains(selection) { await select(nil) }
+                for id in gone { window.forget(id) }
+            } catch {
+                toast(error)
+            }
+        }
+    }
+
+    private func archive(_ id: SessionID) async {
+        guard let project = sidebar.project(of: id) else { return }
+        do {
+            try await sidebar.archive(id)
+            if selection == id { await select(nil) }
+            toast(
+                Toast(
+                    id: 0, kind: .info, title: "Session archived",
+                    action: .unarchive(OpenRef(project: project, id: id))))
+        } catch {
+            toast(error)
+        }
+    }
+
+    public func unarchive(_ ref: OpenRef) async {
+        do {
+            try await client.archiveSession(ref.id, in: ref.project, archived: false)
+            try await sidebar.refreshSessions(ref.project)
+        } catch {
+            toast(error)
+        }
+    }
+
+    public func setPinned(_ project: ProjectID, _ pinned: Bool) async {
+        do {
+            try await sidebar.setPinned(project, pinned)
+        } catch {
+            toast(error)
+        }
+    }
+
+    /// "Copy resume command": `low --resume <id>`.
+    public func copyResumeCommand(_ id: SessionID) {
+        copy("low --resume \(id.rawValue)")
+    }
+
+    public func copyPath(_ project: ProjectID) {
+        guard let p = sidebar.project(project) else { return }
+        copy(p.path)
+    }
+
+    /// "Show in the file manager".
+    public func reveal(_ project: ProjectID) {
+        guard let p = sidebar.project(project) else { return }
+        env.urls.open(URL(fileURLWithPath: p.path, isDirectory: true))
+    }
+
+    private func copy(_ text: String) {
+        env.clipboard.copy(text)
+        toast(Toast(id: 0, kind: .success, title: "Copied"))
+    }
+
+    /// Session › Stop.
+    public func stopTurn() async {
+        guard let model = selection.flatMap({ sessions.model(for: $0) }) else { return }
+        try? await model.composer.interrupt()
+    }
+
+    /// Session › Next Mode: the next permission mode, as Shift+Tab in the composer.
+    public func nextMode() async {
+        guard let model = selection.flatMap({ sessions.model(for: $0) }),
+            let mode = model.status.status?.mode
+        else { return }
+        let next = ModeCycle.next(after: mode, autoAllowed: env.info.hello?.autoAllowed ?? false)
+        do {
+            try await client.op(model.id, .setMode(next))
+        } catch {
+            toast(error)
+        }
+    }
+
+    // MARK: Moving between sessions
+
+    /// The session rows as the sidebar draws them, top to bottom.
+    public var sessionOrder: [SessionID] {
+        sidebar.content(now: now, connected: host == .connected, selection: selection)
+            .sessions.filter { !$0.isPlaceholder }.map(\.id)
+    }
+
+    /// ⇧⌘[ and ⇧⌘]: the session above or below.
+    public func selectAdjacent(_ delta: Int) async {
+        guard let id = SessionNavigation.step(sessionOrder, from: selection, by: delta) else {
+            return
+        }
+        await select(id)
+    }
+
+    /// ⌘1 to ⌘9.
+    public func selectNumber(_ n: Int) async {
+        guard let id = SessionNavigation.nth(sessionOrder, n) else { return }
+        await select(id)
+    }
+
+    /// ⇧⌘A: the next session that needs the user.
+    public func selectNextWaiting() async {
+        let order = sidebar.allSessions.map { (id: $0.id, waits: RowState($0.status).needsUser) }
+        guard let id = SessionNavigation.nextWaiting(order, after: selection) else { return }
+        await select(id)
+    }
+
+    /// A quick ⌃Tab: the session used before this one.
+    public func selectPrevious() async {
+        let recent = window.recent.map(\.id).filter { $0 != selection && sidebar.row($0) != nil }
+        guard let id = recent.last else { return }
+        await select(id)
+    }
+
+    // MARK: The window's panes and views
+
+    public func toggleSidebar() { window.toggleSidebar() }
+    public func toggleInspector() { window.toggleInspector() }
+
+    /// The changes chip and ⇧⌘D.
+    public func toggleChanges() { window.toggleChanges(for: selection) }
+
+    /// ⇧⌘F: the sidebar's search field.
+    public func focusSearch() {
+        window.setSidebar(true)
+        searchFocusSerial += 1
+    }
+
+    /// F6 and Shift+F6: the next open region.
+    public func focusPane(forward: Bool) {
+        var open: [Pane] = [.transcript]
+        if window.sidebarOpen { open.insert(.sidebar, at: 0) }
+        if selection.flatMap({ sessions.model(for: $0) })?.viewMode != .terminal {
+            open.append(.composer)
+        }
+        if window.inspectorOpen { open.append(.inspector) }
+        guard let pane = PaneCycle.next(after: focusedPane, open: open, forward: forward) else {
+            return
+        }
+        focusedPane = pane
+        window.requestFocus(pane)
+    }
+
+    /// The view switch and F2.
+    public func setView(_ mode: ViewMode, for id: SessionID) {
+        guard let model = sessions.model(for: id) else { return }
+        model.viewMode = mode
+        window.setView(mode, for: id)
+    }
+
+    public func toggleTerminalView() {
+        guard let id = selection, let model = sessions.model(for: id) else { return }
+        setView(model.viewMode == .rich ? .terminal : .rich, for: id)
+    }
+
+    public func setInspectorTab(_ tab: InspectorTab) {
+        window.setTab(tab, for: selection)
+    }
+
+    /// ⌘K: open or close the command palette.
+    public func togglePalette() {
+        palette = palette == nil ? PaletteModel(client: client, env: env) : nil
+    }
+
+    /// ⇧⌘M.
+    public func openModels() {
+        guard route != .onboarding else { return }
+        route = .models
+    }
+
+    /// Esc on another route: back to the sessions.
+    public func back() {
+        if route == .models { route = .workspace }
+    }
+
+    // MARK: Text size and density
+
+    public func zoom(in up: Bool) {
+        setDisplay(
+            DisplayPrefs(
+                textScale: DisplayPrefs.step(display.textScale, up: up), compact: display.compact))
+    }
+
+    public func zoomReset() {
+        setDisplay(DisplayPrefs(textScale: 1, compact: display.compact))
+    }
+
+    public func setCompact(_ compact: Bool) {
+        setDisplay(DisplayPrefs(textScale: display.textScale, compact: compact))
+    }
+
+    private func setDisplay(_ prefs: DisplayPrefs) {
+        guard prefs != display else { return }
+        display = prefs
+        env.defaults.setValue(prefs, forKey: AppModel.displayKey)
+    }
+
+    // MARK: The window and the app
+
+    /// The main window became key or stopped being key.
+    public func windowFocusChanged(_ key: Bool) {
+        guard key != isKeyWindow else { return }
+        isKeyWindow = key
+        if key {
+            clockTick += 1
+            markSeenIfFinished()
+        }
+    }
+
+    /// LOW became the front application, or another one did.
+    public func appActiveChanged(_ active: Bool) {
+        guard active != isFrontmost else { return }
+        isFrontmost = active
+    }
+
+    /// The window was covered or minimised, or is on screen again: the host stops or
+    /// resumes sending updates (10.4).
+    public func windowVisibilityChanged(_ visible: Bool) {
+        guard visible != isVisible else { return }
+        isVisible = visible
+        Task { try? await client.setVisible(visible) }
+        if visible { markSeenIfFinished() }
+    }
+
+    /// The window's content width changed.
+    public func windowResized(to width: Double) {
+        window.resized(to: width)
+    }
+
+    private func markSeenIfFinished() {
+        guard let id = selection, isOnScreen(id), sidebar.row(id)?.status == .finished else {
+            return
+        }
+        Task { try? await client.seen(id) }
+    }
+
+    /// Sessions with a turn at work, for the question before quitting (7.8).
+    public var workingCount: Int { sidebar.workingCount }
+
+    /// "2 sessions are still working." (7.8)
+    public nonisolated static func stillWorking(_ count: Int) -> String {
+        count == 1 ? "1 session is still working." : "\(count) sessions are still working."
+    }
+
+    // MARK: What the window shows
+
+    public var chatArea: ChatArea {
+        if case .disconnected = host, engine.keepsStopping || !everConnected {
+            return .engineFailure
+        }
+        if sidebar.projectsLoaded && sidebar.projects.isEmpty { return .noProjects }
+        guard let selection else {
+            return .pickSession(sidebar.mostRecentProject?.id)
+        }
+        if let problem = problems[selection] { return .problem(selection, problem) }
+        if sessions.model(for: selection) != nil { return .session(selection) }
+        return .opening(selection)
+    }
+
+    public var header: HeaderInfo? {
+        guard let selection else { return nil }
+        let project = sidebar.project(of: selection).flatMap { sidebar.project($0) }
+        let title = sidebar.row(selection)?.title ?? sessions.model(for: selection)?.title ?? ""
+        return HeaderInfo(
+            session: selection, project: project?.id, projectName: project?.name,
+            projectPath: project?.path, title: title,
+            isPlaceholder: sidebar.isPlaceholder(selection))
+    }
+
+    public var appBanner: AppBanner? {
+        switch host {
+        case .disconnected, .connecting:
+            if !engine.stops.isEmpty && !engine.keepsStopping && everConnected {
+                return .engineStopped(attempt: engine.attempt, limit: EngineHealth.restartLimit)
+            }
+            return nil
+        case .connected:
+            if let hello = env.info.hello, hello.hasConfig, hello.defaultModel == nil {
+                return .noModel
+            }
+            return nil
+        }
+    }
+
+    public func sessionBanner(for id: SessionID) -> SessionBanner? {
+        if let problem = problems[id] {
+            switch problem {
+            case .couldNotLoad:
+                return .couldNotLoad(model: RowText.modelName(sidebar.row(id)?.model ?? ""))
+            case .failed(let text):
+                return .openFailed(text)
+            case .elsewhere:
+                return nil
+            }
+        }
+        if let project = sidebar.project(of: id), sidebar.missing.contains(project),
+            let p = sidebar.project(project)
+        {
+            return .folderMissing(path: p.path)
+        }
+        return nil
+    }
+
+    /// "Try again" in the engine's error state: start a new host now.
+    public func restartEngine() {
+        (client as? HostConnection)?.restart()
+    }
+
+    /// "Copy details" in the engine's error state.
+    public func copyEngineDetails() {
+        let lines = [engine.reason ?? hostReason].compactMap { $0 } + engine.tail
+        copy(lines.joined(separator: "\n"))
+    }
+
+    /// "Open the logs folder": `<state>/logs`.
+    public func openLogs() {
+        guard let state = env.info.hello?.paths.state else { return }
+        env.urls.open(URL(fileURLWithPath: state, isDirectory: true).appendingPathComponent("logs"))
+    }
+
+    private var hostReason: String? {
+        if case .disconnected(let reason, _) = host { return reason }
+        return nil
+    }
+
+    /// What the engine printed last, for the error state.
+    public var engineTail: [String] {
+        if case .disconnected(_, let tail) = host, !tail.isEmpty { return tail }
+        return engine.tail
+    }
+
+    // MARK: Toasts
+
     public func toast(_ text: String, level: Level = .info) {
-        toasts.append(Toast(id: nextToast, level: level, text: text))
+        toast(Toast(id: 0, level: level, text: text))
+    }
+
+    /// Show a toast; its `id` is replaced. Three are shown at most: a fourth removes the
+    /// oldest.
+    public func toast(_ toast: Toast) {
+        var toast = toast
+        toast = Toast(
+            id: nextToast, kind: toast.kind, title: toast.title, message: toast.message,
+            action: toast.action)
         nextToast += 1
+        toasts.append(toast)
+        if toasts.count > 3 { toasts.removeFirst(toasts.count - 3) }
+    }
+
+    private func toast(_ error: Error) {
+        toast(Toast(id: 0, kind: .error, title: "\(error)"))
     }
 
     public func dismissToast(_ id: Toast.ID) {
         toasts.removeAll { $0.id == id }
     }
 
+    /// The toast's button.
+    public func perform(_ action: Toast.Action, from toast: Toast.ID) async {
+        dismissToast(toast)
+        switch action {
+        case .show(let id):
+            route = .workspace
+            await select(id)
+        case .unarchive(let ref):
+            await unarchive(ref)
+        case .newSession(let project):
+            await newSession(in: project)
+        }
+    }
+
+    /// Viewing a session withdraws what was said about it (6.7 rule 3).
+    private func withdrawToasts(for id: SessionID) {
+        toasts.removeAll { $0.action == .show(id) }
+    }
+
+    // MARK: Host events
+
     /// Apply one batch of host events (what `LowClient.start` delivers).
     public func apply(_ events: [HostEvent]) {
         batchesApplied += 1
         for event in events {
             eventsApplied += 1
+            let before: SessionRow? =
+                if case .app(.status(let id, _, _)) = event { sidebar.row(id) } else { nil }
             switch event {
             case .app(let e):
                 apply(e)
             case .disconnected(let reason, let tail):
                 host = .disconnected(reason: reason, stderrTail: tail)
+                engine.stopped(at: env.clock.now(), reason: reason, tail: tail)
             case .reconnected:
                 host = .connecting
-                Task {
-                    await connect()
-                    if let selection { await select(selection) }
-                }
+                Task { await reconnect() }
             case .session, .term, .job:
                 break
             }
             for part in parts { part.apply(event) }
+            if case .app(.status(let id, let status, let detail)) = event {
+                statusChanged(id, from: before?.status, to: status, detail: detail)
+            }
         }
+        updateBadge()
     }
 
     private func apply(_ event: AppEvent) {
         switch event {
-        case .status(let id, let status, let detail):
-            updateRow(id) {
-                $0.status = status
-                $0.detail = detail
-            }
         case .titled(let id, let title):
-            updateRow(id) { $0.title = title }
             sessions.model(for: id)?.title = title
         case .sessionsChanged(let project):
             Task { await refreshSessions(project) }
@@ -174,17 +957,62 @@ public struct Toast: Identifiable, Hashable, Sendable {
             Task { await refreshProjects() }
         case .notice(let level, let text):
             toast(text, level: level)
-        case .openFailed(_, let error):
-            toast(error, level: .error)
-        case .sessionOpened, .sessionClosed, .unknown:
+        case .openFailed(let project, let error):
+            // The `session.open` that failed reports it too; ours are shown where they were
+            // asked for.
+            if opening[project, default: 0] == 0 { toast(error, level: .error) }
+        case .status, .sessionOpened, .sessionClosed, .unknown:
             break
         }
     }
 
-    private func updateRow(_ id: SessionID, _ change: (inout SessionRow) -> Void) {
-        for (project, rows) in sessionsByProject {
-            guard let i = rows.firstIndex(where: { $0.id == id }) else { continue }
-            change(&sessionsByProject[project]![i])
-        }
+    private func reconnect() async {
+        await sessions.hostRestarted()
+        guard await connect() else { return }
+        toast(
+            Toast(
+                id: 0, kind: .success, title: "Engine restarted. Your sessions were resumed."))
+        if let selection { await select(selection) }
     }
+
+    /// A session's state changed: mark it seen when it finished on screen, and tell the
+    /// user in a toast when a session that is not on screen needs them or failed, while LOW
+    /// is in front (6.7; in the background the notifier posts instead).
+    private func statusChanged(
+        _ id: SessionID, from old: SessionStatus?, to new: SessionStatus, detail: String?
+    ) {
+        if new == .finished && isOnScreen(id) {
+            Task { try? await client.seen(id) }
+        }
+        guard old != new else { return }
+        // A later word about the same session replaces the earlier one.
+        toasts.removeAll { $0.action == .show(id) }
+        guard [.needsApproval, .asked, .failed].contains(new), isFrontmost, !isOnScreen(id)
+        else { return }
+        let row = sidebar.row(id)
+        let title = row.map { $0.title.isEmpty ? "New session" : $0.title } ?? "A session"
+        let project = sidebar.project(of: id).flatMap { sidebar.project($0) }?.name
+        var message = project.map { "\(title) (\($0))" } ?? title
+        if let detail, !detail.isEmpty {
+            message += ": " + (new == .asked ? String(detail.prefix(80)) : detail)
+        }
+        let heading: String
+        let kind: Toast.Kind
+        switch new {
+        case .needsApproval: (heading, kind) = ("Approval needed", .warning)
+        case .asked: (heading, kind) = ("LOW has a question", .warning)
+        default: (heading, kind) = ("Session failed", .error)
+        }
+        toast(Toast(id: 0, kind: kind, title: heading, message: message, action: .show(id)))
+    }
+
+    /// The Dock badge: the sessions that need the user (6.7 rule 5).
+    private func updateBadge() {
+        let count = sidebar.needYouCount
+        guard count != badge else { return }
+        badge = count
+        env.notifier.setBadge(count)
+    }
+
+    private var now: Int { Int(env.clock.now().timeIntervalSince1970) }
 }

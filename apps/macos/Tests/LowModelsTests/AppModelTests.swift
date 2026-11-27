@@ -212,5 +212,326 @@ struct AppModelTests {
             return
         }
         #expect(reason.contains("hello"))
+        #expect(app.chatArea == .engineFailure)
+    }
+}
+
+@MainActor
+@Suite("AppModel: selecting, restoring, notifying and the window's panes")
+struct AppModelShellTests {
+    let api: ProjectID = "api"
+    let notes: ProjectID = "notes"
+
+    private func app(
+        _ host: ScriptedHost, defaults: MemoryDefaults = MemoryDefaults()
+    ) async -> AppModel {
+        var env = AppEnvironment.testing(now: Date(timeIntervalSince1970: TimeInterval(shellNow)))
+        env.defaults = defaults
+        let app = AppModel(client: host.fake, env: env)
+        await app.start()
+        return app
+    }
+
+    private func twoSessions() -> ScriptedHost {
+        ScriptedHost(
+            projects: [project(api, "api-server", opened: 0), project(notes, "notes", opened: 60)],
+            sessions: [
+                api: [session("s1", "Fix flaky parser test"), session("s2", "Add retry")],
+                notes: [session("n1", "Draft the changelog")],
+            ])
+    }
+
+    @Test("selecting sends open, attach and seen; leaving detaches; a kept one is not reopened")
+    func selecting() async throws {
+        let host = twoSessions()
+        let app = await app(host)
+        host.fake.clearCalls()
+        await app.select("s1")
+        #expect(host.methods() == ["session.open", "session.attach", "session.seen"])
+        #expect(app.chatArea == .session("s1"))
+        host.fake.clearCalls()
+        await app.select("s2")
+        #expect(
+            host.methods() == ["session.open", "session.attach", "session.seen", "session.detach"])
+        #expect(host.fake.params(of: "session.detach").first?["id"] == "s1")
+        host.fake.clearCalls()
+        await app.select("s1")
+        #expect(host.methods() == ["session.attach", "session.seen", "session.detach"])
+        // A session the host said was open is attached without opening it.
+        app.apply([.app(.sessionOpened(id: "n1", project: notes, model: "local/granite-4.2-3b"))])
+        host.fake.clearCalls()
+        await app.select("n1")
+        #expect(host.methods().prefix(2) == ["session.attach", "session.seen"])
+        #expect(app.header?.projectName == "notes" && app.header?.title == "Draft the changelog")
+    }
+
+    @Test("three session models are kept, one in low-memory mode")
+    func keepsThree() async throws {
+        let host = ScriptedHost(
+            projects: [project(api, "api")],
+            sessions: [api: (1...5).map { session(SessionID("s\($0)"), "S\($0)") }])
+        let app = await app(host)
+        for n in 1...5 { await app.select(SessionID("s\(n)")) }
+        #expect(app.sessions.recent == ["s3", "s4", "s5"])
+        #expect(app.sessions.model(for: "s1") == nil)
+        app.sessions.keep = 1
+        await app.select("s1")
+        #expect(app.sessions.recent == ["s1"])
+    }
+
+    @Test("a restart restores the selection, the route and each session's view and draft")
+    func restoring() async throws {
+        let defaults = MemoryDefaults()
+        let host = twoSessions()
+        let first = await app(host, defaults: defaults)
+        await first.select("s2")
+        let model = try #require(first.sessions.model(for: "s2"))
+        model.composer.draft = "Not sent yet"
+        first.setView(.terminal, for: "s2")
+        await first.select("n1")
+        first.openModels()
+
+        host.fake.clearCalls()
+        let second = await app(host, defaults: defaults)
+        #expect(second.selection == "n1")
+        #expect(second.route == .models)
+        #expect(host.methods().suffix(3) == ["session.open", "session.attach", "session.seen"])
+        await second.select("s2")
+        #expect(second.route == .workspace)
+        let restored = try #require(second.sessions.model(for: "s2"))
+        #expect(restored.composer.draft == "Not sent yet")
+        #expect(restored.viewMode == .terminal)
+        // A saved session that is no longer listed is not restored.
+        let gone = MemoryDefaults()
+        var saved = WindowState()
+        saved.selection = OpenRef(project: api, id: "archived-long-ago")
+        gone.setValue(saved, forKey: WindowModel.key)
+        let third = await app(twoSessions(), defaults: gone)
+        #expect(third.selection == nil)
+        #expect(third.chatArea == .pickSession(api))
+    }
+
+    @Test("a background session that needs the user gets a toast while LOW is in front")
+    func notifying() async throws {
+        let host = twoSessions()
+        let app = await app(host)
+        await app.select("s1")
+        app.apply([
+            .app(.status(id: "s2", status: .needsApproval, detail: "edit tests/parser.rs"))
+        ])
+        let toast = try #require(app.toasts.last)
+        #expect(toast.title == "Approval needed")
+        #expect(toast.message == "Add retry (api-server): edit tests/parser.rs")
+        #expect(toast.kind == .warning && toast.action == .show("s2"))
+        // Once per change of state; a later one replaces it; viewing withdraws it.
+        app.apply([
+            .app(.status(id: "s2", status: .needsApproval, detail: "edit tests/parser.rs"))
+        ])
+        #expect(app.toasts.count == 1)
+        app.apply([.app(.status(id: "s2", status: .failed, detail: "the server closed"))])
+        #expect(app.toasts.map(\.title) == ["Session failed"])
+        #expect(app.toasts.last?.staysUntilClosed == true)
+        await app.select("s2")
+        #expect(app.toasts.isEmpty)
+        // Never for the session on screen; in the background the notifier speaks instead.
+        app.apply([.app(.status(id: "s2", status: .asked, detail: "Which runner?"))])
+        #expect(app.toasts.isEmpty)
+        app.appActiveChanged(false)
+        app.apply([.app(.status(id: "n1", status: .needsApproval))])
+        #expect(app.toasts.isEmpty)
+        app.appActiveChanged(true)
+        app.apply([.app(.status(id: "n1", status: .asked, detail: "Which one?"))])
+        #expect(app.toasts.last?.title == "LOW has a question")
+        #expect(app.toasts.last?.message == "Draft the changelog (notes): Which one?")
+        // The Dock badge counts the sessions that need the user.
+        let notifier = try #require(app.env.notifier as? RecordingNotifier)
+        #expect(notifier.badge == 2)
+        app.apply([.app(.status(id: "n1", status: .idle))])
+        #expect(notifier.badge == 1)
+    }
+
+    @Test("a turn that finishes on screen is marked seen; off screen it stays unread")
+    func seen() async throws {
+        let host = twoSessions()
+        let app = await app(host)
+        await app.select("s1")
+        host.fake.clearCalls()
+        app.apply([.app(.status(id: "s1", status: .finished))])
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(host.fake.params(of: "session.seen").map { $0["id"] } == ["s1"])
+        host.fake.clearCalls()
+        app.windowFocusChanged(false)
+        app.apply([.app(.status(id: "s1", status: .finished))])
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(host.fake.params(of: "session.seen").isEmpty)
+        app.windowFocusChanged(true)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(host.fake.params(of: "session.seen").map { $0["id"] } == ["s1"])
+    }
+
+    @Test("a new session shows Starting, then opens, attaches and is selected")
+    func newSession() async throws {
+        let host = twoSessions()
+        let app = await app(host)
+        await app.select("n1")
+        host.fake.clearCalls()
+        await app.newSession()
+        #expect(app.selection == "new-1")
+        #expect(app.sidebar.project(of: "new-1") == notes)
+        #expect(app.sidebar.placeholders.isEmpty)
+        #expect(
+            host.methods() == [
+                "session.detach", "session.open", "session.attach", "session.seen",
+            ])
+        #expect(host.fake.params(of: "session.open").first?["new"]?["project"] == "notes")
+        #expect(app.header?.title == "")
+        // With nothing selected: the most recently used project.
+        await app.select(nil)
+        await app.newSession()
+        #expect(app.sidebar.project(of: "new-2") == api)
+        // Without projects the folder chooser asks first.
+        let empty = await self.app(ScriptedHost(projects: []))
+        #expect(empty.chatArea == .noProjects)
+        await empty.newSession()
+        let picker = try #require(empty.env.folders as? FixedFolderPicker)
+        #expect(picker.asked == 1)
+    }
+
+    @Test("archiving offers Undo; a working session asks first")
+    func archiving() async throws {
+        let host = twoSessions()
+        let app = await app(host)
+        await app.select("s1")
+        await app.requestArchive("s1")
+        #expect(app.selection == nil)
+        #expect(app.sidebar.row("s1") == nil)
+        let toast = try #require(app.toasts.last)
+        #expect(toast.title == "Session archived" && toast.action?.label == "Undo")
+        await app.perform(try #require(toast.action), from: toast.id)
+        #expect(app.sidebar.row("s1") != nil)
+
+        app.apply([.app(.status(id: "s2", status: .running, detail: "Writing"))])
+        await app.requestArchive("s2")
+        #expect(app.confirmation == .archiveWorking("s2"))
+        #expect(app.confirmation?.title == "1 session is still working.")
+        #expect(app.confirmation?.message == "It stops now and can be resumed later.")
+        await app.confirm()
+        #expect(host.methods().contains("session.close"))
+        #expect(app.sidebar.row("s2") == nil)
+        #expect(AppModel.stillWorking(2) == "2 sessions are still working.")
+    }
+
+    @Test("the panes follow the keys and the width; the chip opens Changes")
+    func panes() async throws {
+        let app = await app(twoSessions())
+        await app.select("s1")
+        app.windowResized(to: 1280)
+        #expect(app.window.sidebarOpen && !app.window.inspectorOpen)
+        app.toggleSidebar()
+        #expect(!app.window.sidebarOpen)
+        app.toggleSidebar()
+        app.toggleInspector()
+        #expect(app.window.sidebarOpen && app.window.inspectorOpen)
+        app.windowResized(to: 1000)
+        #expect(app.window.sidebarOpen && !app.window.inspectorOpen)
+        app.windowResized(to: 1280)
+        #expect(app.window.inspectorOpen)
+        app.setInspectorTab(.context)
+        app.toggleChanges()
+        #expect(app.window.inspectorOpen && app.window.tab(for: "s1") == .changes)
+        app.toggleChanges()
+        #expect(!app.window.inspectorOpen)
+        app.toggleTerminalView()
+        #expect(app.sessions.model(for: "s1")?.viewMode == .terminal)
+        app.toggleTerminalView()
+        #expect(app.sessions.model(for: "s1")?.viewMode == .rich)
+    }
+
+    @Test("keys move through the sidebar's sessions")
+    func moving() async throws {
+        let app = await app(twoSessions())
+        await app.selectNumber(3)
+        #expect(app.selection == "n1")
+        await app.selectAdjacent(-1)
+        #expect(app.selection == "s2")
+        await app.selectAdjacent(-1)
+        await app.selectAdjacent(-1)
+        #expect(app.selection == "s1")
+        app.apply([.app(.status(id: "n1", status: .asked))])
+        await app.selectNextWaiting()
+        #expect(app.selection == "n1")
+        await app.selectPrevious()
+        #expect(app.selection == "s1")
+    }
+
+    @Test("the engine stopping: a banner while it restarts, the error state when it persists")
+    func engine() async throws {
+        let app = await app(twoSessions())
+        #expect(app.appBanner == nil)
+        app.apply([.disconnected(reason: "the host exited with code 1", stderrTail: ["panic"])])
+        #expect(app.appBanner == .engineStopped(attempt: 1, limit: 3))
+        let rows = app.sidebar.content(now: shellNow, connected: false).sessions
+        #expect(rows.allSatisfy { $0.state == .disconnected })
+        app.apply([.disconnected(reason: "again", stderrTail: [])])
+        app.apply([.disconnected(reason: "again", stderrTail: [])])
+        #expect(app.appBanner == .engineStopped(attempt: 3, limit: 3))
+        app.apply([.disconnected(reason: "again", stderrTail: ["last words"])])
+        #expect(app.appBanner == nil)
+        #expect(app.chatArea == .engineFailure)
+        #expect(app.engineTail == ["last words"])
+        app.copyEngineDetails()
+        #expect((app.env.clipboard as? MemoryClipboard)?.contents == "again\nlast words")
+    }
+
+    @Test("no default model: a neutral banner; a missing folder: the session's banner")
+    func banners() async throws {
+        let host = ScriptedHost(
+            projects: [project(api, "api")], sessions: [api: [session("s1", "One")]],
+            hello: .shellTest(defaultModel: nil))
+        let app = await app(host)
+        #expect(app.appBanner == .noModel)
+        #expect(app.sessionBanner(for: "s1") == nil)
+
+        var env = AppEnvironment.testing(now: Date(timeIntervalSince1970: TimeInterval(shellNow)))
+        env.defaults = MemoryDefaults()
+        let missing = AppModel(client: twoSessions().fake, env: env)
+        missing.sidebar.folderExists = { _ in false }
+        await missing.start()
+        #expect(
+            missing.sessionBanner(for: "s1") == .folderMissing(path: "/home/demo/code/api-server"))
+    }
+
+    @Test("a session open elsewhere shows why; Try again asks again")
+    func openElsewhere() async throws {
+        let host = twoSessions()
+        host.fake.fail("session.open", .locked, "It is in use by low in a terminal (process 4242).")
+        let app = await app(host)
+        await app.select("s1")
+        #expect(
+            app.chatArea
+                == .problem("s1", .elsewhere("It is in use by low in a terminal (process 4242)."))
+        )
+        host.fake.fail("session.open", .openFailed, "bonsai-2.5-27b could not be loaded")
+        await app.retry()
+        #expect(app.sessionBanner(for: "s1") == .couldNotLoad(model: "granite-4.2-3b"))
+    }
+
+    @Test("text size moves through the six steps of 3.5, and it and density are kept")
+    func display() async throws {
+        #expect(DisplayPrefs.step(1, up: true) == 1.1)
+        #expect(DisplayPrefs.step(1, up: false) == 0.92)
+        #expect(DisplayPrefs.step(1.5, up: true) == 1.5)
+        #expect(DisplayPrefs.step(0.85, up: false) == 0.85)
+        #expect(DisplayPrefs.step(1.05, up: true) == 1.1)
+        let defaults = MemoryDefaults()
+        let app = await app(twoSessions(), defaults: defaults)
+        app.zoom(in: true)
+        app.zoom(in: true)
+        app.setCompact(true)
+        #expect(app.display == DisplayPrefs(textScale: 1.25, compact: true))
+        let again = await self.app(twoSessions(), defaults: defaults)
+        #expect(again.display.textScale == 1.25 && again.display.compact)
+        again.zoomReset()
+        #expect(again.display.textScale == 1)
     }
 }
