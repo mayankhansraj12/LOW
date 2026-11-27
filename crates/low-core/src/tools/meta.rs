@@ -1,6 +1,6 @@
 //! `ask` and `exit_plan`: tools the engine handles itself (they need the user).
 
-use super::{Profile, Tool, ToolCx, ToolError, ToolOutput, str_field};
+use super::{Profile, Tool, ToolCx, ToolError, ToolOutput};
 use async_trait::async_trait;
 use low_types::{ToolKind, ToolSpec};
 use serde_json::{Value, json};
@@ -39,10 +39,6 @@ impl Tool for Ask {
             }),
         }
     }
-    fn title(&self, input: &Value) -> String {
-        let q: String = str_field(input, "question").chars().take(60).collect();
-        format!("ask {q}")
-    }
     async fn run(&self, _input: Value, _cx: &ToolCx) -> Result<ToolOutput, ToolError> {
         Err(ToolError::Failed("ask is handled by the engine".into()))
     }
@@ -75,9 +71,6 @@ impl Tool for ExitPlan {
                 "required": ["plan"]
             }),
         }
-    }
-    fn title(&self, _input: &Value) -> String {
-        "exit_plan".into()
     }
     async fn run(&self, _input: Value, _cx: &ToolCx) -> Result<ToolOutput, ToolError> {
         Err(ToolError::Failed(

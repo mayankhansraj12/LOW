@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// A tool as advertised to the model.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -43,4 +44,119 @@ pub struct ToolSummary {
     /// Path of the spill file holding the full output, if it was capped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spilled: Option<String>,
+}
+
+/// A tool call's title, as transcripts and status lines show it: `read src/lib.rs:1-150`,
+/// `bash cargo test`, `todo (2 items)`. The engine titles each call it runs this way, and
+/// frontends title a call rebuilt from a session log the same way. Arguments that came as a
+/// string of JSON are read as the object it holds.
+pub fn tool_title(name: &str, input: &Value) -> String {
+    let parsed = match input {
+        Value::String(s) => serde_json::from_str::<Value>(s)
+            .ok()
+            .filter(Value::is_object),
+        _ => None,
+    };
+    let input = parsed.as_ref().unwrap_or(input);
+    let text = |key: &str| input.get(key).and_then(Value::as_str).unwrap_or("");
+    match name {
+        "read" => {
+            let path = text("path");
+            match (
+                input.get("offset").and_then(Value::as_u64),
+                input.get("limit").and_then(Value::as_u64),
+            ) {
+                (Some(o), Some(l)) => format!("read {path}:{o}-{}", o + l.saturating_sub(1)),
+                (Some(o), None) => format!("read {path}:{o}-"),
+                _ => format!("read {path}"),
+            }
+        }
+        "write" | "edit" => format!("{name} {}", text("path")),
+        "glob" | "grep" => format!("{name} {}", text("pattern")),
+        "fetch" => format!("fetch {}", text("url")),
+        "bash" => {
+            let first: String = text("command")
+                .lines()
+                .next()
+                .unwrap_or("")
+                .chars()
+                .take(80)
+                .collect();
+            format!("bash {first}")
+        }
+        "ask" => {
+            let question: String = text("question").chars().take(60).collect();
+            format!("ask {question}")
+        }
+        "todo" => {
+            let n = input
+                .get("todos")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            format!("todo ({n} items)")
+        }
+        _ => name.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn titles_name_what_a_call_works_on() {
+        for (name, input, title) in [
+            ("read", json!({"path": "src/lib.rs"}), "read src/lib.rs"),
+            (
+                "read",
+                json!({"path": "src/lib.rs", "offset": 40, "limit": 13}),
+                "read src/lib.rs:40-52",
+            ),
+            ("read", json!({"path": "a.rs", "offset": 7}), "read a.rs:7-"),
+            ("edit", json!({"path": "src/parse.rs"}), "edit src/parse.rs"),
+            (
+                "write",
+                json!({"path": "benches/x.rs"}),
+                "write benches/x.rs",
+            ),
+            ("grep", json!({"pattern": "fn main"}), "grep fn main"),
+            ("glob", json!({"pattern": "**/*.rs"}), "glob **/*.rs"),
+            (
+                "fetch",
+                json!({"url": "https://docs.rs"}),
+                "fetch https://docs.rs",
+            ),
+            (
+                "bash",
+                json!({"command": "cargo test\ncargo bench"}),
+                "bash cargo test",
+            ),
+            (
+                "todo",
+                json!({"todos": [{"text": "a"}, {"text": "b"}]}),
+                "todo (2 items)",
+            ),
+            ("todo", json!({}), "todo (0 items)"),
+            ("ask", json!({"question": "All tests?"}), "ask All tests?"),
+            ("exit_plan", json!({"plan": "…"}), "exit_plan"),
+            ("frobnicate", json!({"path": "a"}), "frobnicate"),
+        ] {
+            assert_eq!(tool_title(name, &input), title, "{name} {input}");
+        }
+        // Long commands and questions are cut; arguments sent as a string of JSON are read.
+        let long = "x".repeat(100);
+        assert_eq!(
+            tool_title("bash", &json!({ "command": long })).len(),
+            "bash ".len() + 80
+        );
+        assert_eq!(
+            tool_title("ask", &json!({ "question": long })).len(),
+            "ask ".len() + 60
+        );
+        assert_eq!(
+            tool_title("read", &json!(r#"{"path": "a.rs"}"#)),
+            "read a.rs"
+        );
+    }
 }

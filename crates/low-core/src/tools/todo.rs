@@ -89,14 +89,6 @@ impl Tool for TodoTool {
             }),
         }
     }
-    fn title(&self, input: &Value) -> String {
-        let n = input
-            .get("todos")
-            .and_then(Value::as_array)
-            .map(|a| a.len())
-            .unwrap_or(0);
-        format!("todo ({n} items)")
-    }
     async fn run(&self, input: Value, cx: &ToolCx) -> Result<ToolOutput, ToolError> {
         let a: TodoIn = parse_input(
             &input,

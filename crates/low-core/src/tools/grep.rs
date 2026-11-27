@@ -1,9 +1,7 @@
 //! `grep`: regex search over the workspace, respecting .gitignore.
 
 use super::fs::walker;
-use super::{
-    Profile, Tool, ToolCx, ToolError, ToolOutput, display, parse_input, resolve, str_field,
-};
+use super::{Profile, Tool, ToolCx, ToolError, ToolOutput, display, parse_input, resolve};
 use async_trait::async_trait;
 use low_types::{ToolKind, ToolSpec};
 use serde::Deserialize;
@@ -68,9 +66,6 @@ impl Tool for Grep {
                 "required": ["pattern"]
             }),
         }
-    }
-    fn title(&self, input: &Value) -> String {
-        format!("grep {}", str_field(input, "pattern"))
     }
     fn paths(&self, input: &Value, cwd: &Path) -> Vec<PathBuf> {
         vec![resolve(

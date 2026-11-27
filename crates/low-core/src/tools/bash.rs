@@ -76,11 +76,6 @@ impl Tool for Bash {
             }),
         }
     }
-    fn title(&self, input: &Value) -> String {
-        let c = str_field(input, "command");
-        let first: String = c.lines().next().unwrap_or("").chars().take(80).collect();
-        format!("bash {first}")
-    }
     fn paths(&self, input: &Value, cwd: &Path) -> Vec<PathBuf> {
         input
             .get("cwd")

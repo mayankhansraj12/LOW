@@ -147,23 +147,6 @@ fn user_cell(item: &low_types::TranscriptItem) -> Option<Cell> {
     Some(c)
 }
 
-fn short_args(name: &str, input: &serde_json::Value) -> String {
-    let key = match name {
-        "read" | "write" | "edit" => "path",
-        "bash" => "command",
-        "grep" | "glob" => "pattern",
-        "fetch" => "url",
-        _ => "",
-    };
-    let v = input.get(key).and_then(|v| v.as_str()).unwrap_or("");
-    let first: String = v.lines().next().unwrap_or("").chars().take(80).collect();
-    if first.is_empty() {
-        name.to_string()
-    } else {
-        format!("{name} {first}")
-    }
-}
-
 impl AppState {
     pub fn new(snap: &Snapshot, show_thinking: bool) -> Self {
         let mut s = Self {
@@ -245,7 +228,8 @@ impl AppState {
                             id, name, input, ..
                         } => {
                             let mut c = Cell::new(CellKind::Tool, "");
-                            c.title = short_args(name, input);
+                            // As the engine titles the call it runs.
+                            c.title = low_types::tool_title(name, input);
                             c.call = Some(id.clone());
                             self.push(c);
                         }
@@ -820,6 +804,64 @@ mod tests {
         assert_eq!(s.cells[1].title, "glob *.rs");
         assert_eq!(s.cells[1].text, "a.rs");
         assert!(s.cells[1].summary.as_ref().unwrap().ok);
+    }
+
+    /// An answer that calls `todo` and `read`, then its results.
+    fn answer_with_calls() -> (TranscriptItem, TranscriptItem) {
+        let call = |id: &str, name: &str, input| ContentBlock::ToolUse {
+            id: id.into(),
+            name: name.into(),
+            input,
+            raw: None,
+        };
+        let answer = item(
+            Origin::Assistant,
+            Message::new(
+                Role::Assistant,
+                vec![
+                    call(
+                        "t1",
+                        "todo",
+                        serde_json::json!({"todos": [{"text": "a"}, {"text": "b"}]}),
+                    ),
+                    call(
+                        "r1",
+                        "read",
+                        serde_json::json!({"path": "src/lib.rs", "offset": 40, "limit": 13}),
+                    ),
+                ],
+            ),
+        );
+        let result = |id: &str, text: &str| ContentBlock::ToolResult {
+            tool_use_id: id.into(),
+            content: vec![low_types::ResultPart::text(text)],
+            is_error: false,
+        };
+        let results = item(
+            Origin::ToolResults,
+            Message::new(
+                Role::User,
+                vec![
+                    result("t1", "Task list updated"),
+                    result("r1", "    40\tfn a() {}"),
+                ],
+            ),
+        );
+        (answer, results)
+    }
+
+    #[test]
+    fn replayed_calls_are_titled_as_the_engine_titles_them() {
+        // From a log without summaries: titled as live, and summed up from the results.
+        let (answer, results) = answer_with_calls();
+        let mut sn = snap();
+        sn.items = vec![answer, results];
+        let s = AppState::new(&sn, false);
+        let titles: Vec<&str> = s.cells.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(titles, ["todo (2 items)", "read src/lib.rs:40-52"]);
+        let summary = s.cells[1].summary.clone().unwrap();
+        assert!(summary.ok && summary.detail.is_none() && summary.tokens == 0);
+        assert_eq!(summary.title, "read src/lib.rs:40-52");
     }
 
     #[test]

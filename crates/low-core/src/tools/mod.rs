@@ -197,8 +197,11 @@ pub trait Tool: Send + Sync {
     fn name(&self) -> &'static str;
     fn kind(&self) -> ToolKind;
     fn spec(&self, profile: Profile) -> ToolSpec;
-    /// e.g. `read src/lib.rs:1-150`
-    fn title(&self, input: &Value) -> String;
+    /// e.g. `read src/lib.rs:1-150`; frontends title a call rebuilt from a session log the
+    /// same way ([`low_types::tool_title`]).
+    fn title(&self, input: &Value) -> String {
+        low_types::tool_title(self.name(), input)
+    }
     /// Paths this call touches, for the permission path guard.
     fn paths(&self, _input: &Value, _cwd: &Path) -> Vec<PathBuf> {
         Vec::new()

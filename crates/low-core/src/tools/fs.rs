@@ -69,17 +69,6 @@ impl Tool for Read {
             }),
         }
     }
-    fn title(&self, input: &Value) -> String {
-        let path = str_field(input, "path");
-        match (
-            input.get("offset").and_then(Value::as_u64),
-            input.get("limit").and_then(Value::as_u64),
-        ) {
-            (Some(o), Some(l)) => format!("read {path}:{o}-{}", o + l.saturating_sub(1)),
-            (Some(o), None) => format!("read {path}:{o}-"),
-            _ => format!("read {path}"),
-        }
-    }
     fn paths(&self, input: &Value, cwd: &Path) -> Vec<PathBuf> {
         vec![resolve(cwd, str_field(input, "path"))]
     }
@@ -260,9 +249,6 @@ impl Tool for Write {
             }),
         }
     }
-    fn title(&self, input: &Value) -> String {
-        format!("write {}", str_field(input, "path"))
-    }
     fn paths(&self, input: &Value, cwd: &Path) -> Vec<PathBuf> {
         vec![resolve(cwd, str_field(input, "path"))]
     }
@@ -363,9 +349,6 @@ impl Tool for Glob {
                 "required": ["pattern"]
             }),
         }
-    }
-    fn title(&self, input: &Value) -> String {
-        format!("glob {}", str_field(input, "pattern"))
     }
     fn paths(&self, input: &Value, cwd: &Path) -> Vec<PathBuf> {
         vec![resolve(

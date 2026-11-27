@@ -160,9 +160,6 @@ impl Tool for Edit {
             }),
         }
     }
-    fn title(&self, input: &Value) -> String {
-        format!("edit {}", str_field(input, "path"))
-    }
     fn paths(&self, input: &Value, cwd: &Path) -> Vec<PathBuf> {
         vec![resolve(cwd, str_field(input, "path"))]
     }

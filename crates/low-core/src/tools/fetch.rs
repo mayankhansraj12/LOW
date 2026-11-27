@@ -1,6 +1,6 @@
 //! `fetch`: GET a public web page as text.
 
-use super::{Profile, Tool, ToolCx, ToolError, ToolOutput, parse_input, str_field};
+use super::{Profile, Tool, ToolCx, ToolError, ToolOutput, parse_input};
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use low_types::{ToolKind, ToolSpec};
@@ -126,9 +126,6 @@ impl Tool for Fetch {
                 "required": ["url"]
             }),
         }
-    }
-    fn title(&self, input: &Value) -> String {
-        format!("fetch {}", str_field(input, "url"))
     }
     async fn run(&self, input: Value, cx: &ToolCx) -> Result<ToolOutput, ToolError> {
         let a: FetchIn = parse_input(&input, r#"{"url": "https://docs.rs/serde"}"#)?;
