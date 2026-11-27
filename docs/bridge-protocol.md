@@ -410,32 +410,45 @@ are not listed.
 
 **`settings.set`** `{"key":"permissions.default_mode","value":"accept-edits"}` → `{}`. Sets
 one key of config.toml in place, keeping comments and layout, and reloads the
-configuration. `key` is a dotted path (`default_model`, `ui.theme`, `context.warn_pct`);
-`value` is a string, a number, a boolean or an array of them. `bad_params` when the file
-would not parse afterwards (an unknown key, a wrong type); `io` when it cannot be written.
+configuration. `key` is a dotted path of the schema (`default_model`, `ui.theme`,
+`context.warn_pct`, `app.notify.sound`; for a provider `providers.<id>.type`, `.base_url`,
+`.api_key_env` and `.headers.<name>`); `value` is a string, a number, a boolean or an
+array of them (a whole number where the schema has a float is written as one).
+`bad_params` for a key that is not a setting or names a table, a value of another kind,
+or when the file would not parse afterwards (a wrong type, a value outside the choices, a
+provider without `type`); the file stays as it was. `io` when it cannot be written.
 
 **`prefs.set`** `{"theme":"low-light"}` or `{"show_thinking":true}` → `{}`. Preferences
 shared with the terminal interface (`<state>/ui.toml`). Fields left out stay as they are.
-`bad_params` for an unknown theme.
+`bad_params` for an unknown theme; an alias (`light`) is saved by the theme's name. A new
+`ui.toml` starts from what is in effect, so choosing a theme keeps config.toml's
+`show_thinking`.
 
 **`themes.list`** `{}` → `{"names":["low-dark","low-light","high-contrast","mono","sunset"]}`:
-built-in themes first, then the custom ones in `<config>/themes/`.
+built-in themes first, then the custom ones in `<config>/themes/` by name (a file named
+like a built-in theme is never loaded, so it is not listed).
 
 **`themes.get`** `{"name":"low-light"}` → `Theme`. `bad_params` for an unknown theme (the
-message lists the built-in ones).
+message lists the built-in ones) or a custom one that does not parse (the message says
+where).
 
 **`keys.status`** `{}` → `{"keys":[KeyStatus]}`: where each provider's API key comes
-from. Never the key itself.
+from, never the key itself: the built-in providers that take a key (`anthropic`,
+`openai`, `openrouter`), then those in `[providers]` (all but Ollama's, which take none),
+then any other with a key in `credentials.toml`.
 
 **`keys.set`** `{"provider":"openrouter","key":"…"}` → `{}`. Stores the key in the keychain
 (or `credentials.toml`, mode 0600). The key is never logged, echoed or written to
-config.toml. `io` when it cannot be stored.
+config.toml. `bad_params` for an empty key, or a provider id that is not letters, digits,
+`-` and `_`; `io` when it cannot be stored.
 
-**`keys.remove`** `{"provider":"work-proxy"}` → `{}`.
+**`keys.remove`** `{"provider":"work-proxy"}` → `{}`: from the keychain and
+`credentials.toml`. Removing a key that is not there is not an error.
 
 **`rules.check`** `{"rule":"bash(cargo test*)"}` → `{"ok":true}`, or
 ``{"ok":false,"error":"missing `)` at the end of `bash(cargo test`"}``. Checks a permission
-rule without saving it.
+rule as the engine reads it, without saving it. A rule that names no tool (`(src/**)`,
+`cargo test*`) fails too: it would never match.
 
 ## 8. Notifications
 
@@ -818,7 +831,7 @@ provider that takes none.
 | `ram_total_mb`, `ram_available_mb` | int | |
 | `apple_silicon` | bool | |
 | `gpus` | `[{name, backend, total_mb, free_mb, unified}]` | `backend`: `metal`, `cuda`, `vulkan`, `rocm`, `sycl`, `cpu` or `other`. `unified`: shares memory with the CPU. |
-| `budget_mb` | int | Memory a local model may use, after the headroom left for the system. |
+| `budget_mb` | int | Memory a local model may use: the GPU's free memory (llama-server's own device list when a server binary is known), less `local.gpu_headroom_mib`. |
 | `server_binary` | string? | The llama-server LOW would start, if one was found. |
 
 | `installed` entry | | |
@@ -826,15 +839,19 @@ provider that takes none.
 | `id` | string | The id in config.toml, e.g. `granite-4.2-3b`. |
 | `model` | string | The model to choose, e.g. `local/granite-4.2-3b`. |
 | `path`, `bytes`, `source`? | | The file, its size, where it came from. |
-| `fit` | `fits`, `tight`, `no_fit`, `unknown` | Whether it fits this machine. |
-| `ctx` | int? | The context the fit planner would choose. |
+| `fit` | `fits`, `tight`, `no_fit`, `unknown` | Whether it fits this machine, planned from the file's own header against the budget as starting it would be; `unknown` when the file cannot be read. |
+| `ctx` | int? | The context the fit planner would choose; left out when it does not fit or is not known. |
 
 `running` entries: `{model, pid, port, ctx?, started, owned}`; `owned`: started by this
-host, so it stops at shutdown unless `keep_alive = "always"`.
+host (the server is its child process), so it stops at shutdown unless
+`keep_alive = "always"`.
 
 `catalog` entries: `{id, name, about, license, repo, smallest_gb, fit, installed}` for the
-official, ungated, permissively licensed models LOW suggests, smallest first. `fit` is
-`unknown` until the model's header was read.
+official, ungated, permissively licensed models LOW suggests, smallest first. `fit` is the
+guess `low setup` makes before any header is read: the smallest file and room for a
+modest context against `budget_mb`, `tight` when that would not fit in 95% of it, and
+`unknown` when nothing is known of the memory. `installed`: a configured model came from
+its repo.
 
 **`Settings`**: `{file, exists, config, error?}`. `config` is the whole configuration as
 JSON with the defaults filled in, with the same keys as config.toml (see
@@ -846,7 +863,8 @@ defaults.
 `tool`, `success`, `warning`, `error`, `selection`, `code`, `diff_add`, `diff_del`,
 `meter_ok`, `meter_warn` and `meter_crit`, each `#rrggbb`. `terminal_default` (the `mono`
 theme): use the system's own text and background colours. The fields are those of
-`low_view::Theme` (`docs/themes.md`).
+`low_view::Theme` (`docs/themes.md`); the host also sends the resolved `palette`
+(proposed, section 16).
 
 **`KeyStatus`**: `{provider, source, env?}`; `source` is `env` (`env` names the variable),
 `keychain`, `file` (`credentials.toml`) or `missing`.
