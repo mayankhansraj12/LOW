@@ -26,8 +26,8 @@ use crate::wire::{
 };
 use low_core::engine::EngineHandle;
 use low_types::{
-    ContentBlock, Event, FileChangeSummary, ItemId, Origin, Pending, PreviewKind, RequestId,
-    ServerEvent, ServerStatus, SessionId, Snapshot, Todo,
+    Event, FileChangeSummary, ItemId, Origin, Pending, PreviewKind, RequestId, ServerEvent,
+    ServerStatus, SessionId, Snapshot, Todo,
 };
 use low_view::AppState;
 use low_view::state as vs;
@@ -123,6 +123,7 @@ fn wire_cell(index: usize, c: &vs::Cell, ov: &Overlay) -> Cell {
         item: c.item,
         summary: c.summary.clone(),
         elapsed_ms: elapsed(c, ov),
+        attachments: c.attachments.clone(),
     }
 }
 
@@ -245,14 +246,6 @@ pub(crate) fn diff_lines(unified: &str) -> Vec<DiffLine> {
     out
 }
 
-/// The first text of a message, as `low_view` shows a user message.
-fn first_text(m: &low_types::Message) -> Option<&str> {
-    m.content.iter().find_map(|b| match b {
-        ContentBlock::Text { text } => Some(text.as_str()),
-        _ => None,
-    })
-}
-
 /// Give user cells replayed from the transcript their item ids (`low_view` keeps them only
 /// for messages sent while it watches), so the app can rewind to them.
 fn restore_items(state: &mut AppState, snap: &Snapshot) {
@@ -260,7 +253,7 @@ fn restore_items(state: &mut AppState, snap: &Snapshot) {
         .items
         .iter()
         .filter(|i| matches!(i.origin, Origin::User | Origin::Mention))
-        .filter(|i| first_text(&i.message).is_some_and(|t| !t.trim().is_empty()))
+        .filter(|i| !vs::typed_text(i).trim().is_empty())
         .map(|i| i.id)
         .collect();
     let users: Vec<usize> = (0..state.cells.len())

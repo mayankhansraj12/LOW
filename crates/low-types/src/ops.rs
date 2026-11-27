@@ -240,6 +240,41 @@ pub struct TranscriptItem {
     pub origin: Origin,
     pub message: Message,
     pub tokens: TokenCount,
+    /// How frontends show the item where that is more than its message; never sent to the
+    /// model. Left out when there is nothing, and by older versions.
+    #[serde(default, skip_serializing_if = "Shown::is_empty")]
+    pub shown: Shown,
+}
+
+/// What frontends show of a [`TranscriptItem`] beside, or instead of, its message.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Shown {
+    /// A user message with `@` mentions: the text as the user typed it, for its bubble. The
+    /// message the model reads is this text with the attached files after it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// The files and lines those mentions attached, in the order typed: the bubble's file
+    /// chips.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
+}
+
+impl Shown {
+    pub fn is_empty(&self) -> bool {
+        self.text.is_none() && self.attachments.is_empty()
+    }
+}
+
+/// A file, or some of its lines, that an `@` mention attached to a user message.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attachment {
+    /// As mentioned: relative to the session's folder (`src/lib.rs`), or absolute.
+    pub path: String,
+    /// The first and last line attached, when they are not the whole file (`[40, 52]`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<[u32; 2]>,
+    /// How many lines were attached.
+    pub lines: u32,
 }
 
 /// A compaction: the model sums up the conversation so far, and a new epoch starts from

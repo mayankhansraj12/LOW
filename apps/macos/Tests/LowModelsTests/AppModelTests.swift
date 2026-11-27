@@ -117,12 +117,16 @@ struct AppModelTests {
 
         #expect(model.approvals.pending.isEmpty)
         #expect(model.inspector.todos.allSatisfy { $0.status == .done })
-        // The mention's notice comes before the message; the plan, the question and each
-        // command have a tool cell of their own.
+        // The message shows as typed, with the mentioned file as an attachment, and the
+        // mention's notice under it; the plan, the question and each command have a tool cell
+        // of their own.
         #expect(
             model.transcript.cells.map(\.kind) == [
-                .notice, .user, .tool, .assistant, .tool, .tool, .tool, .tool, .tool, .assistant,
+                .user, .notice, .tool, .assistant, .tool, .tool, .tool, .tool, .tool, .assistant,
             ])
+        let message = try #require(model.transcript.cell(at: 0))
+        #expect(message.text.hasSuffix("fails in @src/parse.rs. Fix it."))
+        #expect(message.textLen == message.text.utf8.count)
         let tool = try #require(model.transcript.cell(at: 6))
         #expect(tool.title == "bash cargo test")
         #expect(tool.summary?.detail == "exit 0 · 8 lines")

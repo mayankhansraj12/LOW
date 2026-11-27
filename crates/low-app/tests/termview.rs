@@ -105,6 +105,7 @@ fn reply(text: &str, mode: PermissionMode) -> Vec<low_types::Event> {
         origin,
         message,
         tokens: TokenCount::default(),
+        shown: Default::default(),
     };
     vec![
         E::ModeChanged { mode },

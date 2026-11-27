@@ -150,6 +150,16 @@ pub struct ToolOutput {
     /// Short detail for the transcript, e.g. `212 lines`.
     pub detail: Option<String>,
     pub todos: Option<Vec<Todo>>,
+    /// A read of a file's lines: which ones it shows.
+    pub lines: Option<Lines>,
+}
+
+/// The lines of a file a read shows: the first and last (from 1), and how many it has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lines {
+    pub first: usize,
+    pub last: usize,
+    pub total: usize,
 }
 
 impl ToolOutput {
@@ -161,6 +171,10 @@ impl ToolOutput {
     }
     pub fn with_detail(mut self, d: impl Into<String>) -> Self {
         self.detail = Some(d.into());
+        self
+    }
+    pub fn with_lines(mut self, first: usize, last: usize, total: usize) -> Self {
+        self.lines = Some(Lines { first, last, total });
         self
     }
 }

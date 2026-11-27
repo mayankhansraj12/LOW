@@ -341,6 +341,7 @@ mod tests {
             origin,
             message: m,
             tokens: TokenCount::default(),
+            shown: Default::default(),
         }
     }
 
@@ -480,5 +481,36 @@ mod tests {
         let s = serde_json::to_string(&revert).unwrap();
         assert!(s.ends_with(r#","revert":true}"#), "{s}");
         assert_eq!(serde_json::from_str::<Record>(&s).unwrap(), revert);
+    }
+
+    #[test]
+    fn messages_keep_how_they_are_shown_and_older_items_load_without_it() {
+        // An item as older versions wrote it: no `shown`.
+        let old = r#"{"t":"item","item":{"id":3,"epoch":0,"turn":1,"origin":"user","message":{"role":"user","content":[{"type":"text","text":"Fix @a.rs\n\n<file path=\"a.rs\">\n     1\tfn a() {}\n</file>"}]},"tokens":{"n":20,"exact":false}}}"#;
+        let Record::Item { item: loaded } = serde_json::from_str::<Record>(old).unwrap() else {
+            panic!("not an item")
+        };
+        assert!(loaded.shown.is_empty());
+        assert_eq!(
+            serde_json::to_string(&Record::Item { item: loaded }).unwrap(),
+            old
+        );
+
+        let mut mentioned = item(4, Origin::User, "Fix @a.rs\n\n<file path=\"a.rs\">…</file>");
+        mentioned.shown = low_types::Shown {
+            text: Some("Fix @a.rs".into()),
+            attachments: vec![low_types::Attachment {
+                path: "a.rs".into(),
+                range: Some([1, 1]),
+                lines: 1,
+            }],
+        };
+        let rec = Record::Item { item: mentioned };
+        let s = serde_json::to_string(&rec).unwrap();
+        assert!(
+            s.ends_with(r#""shown":{"text":"Fix @a.rs","attachments":[{"path":"a.rs","range":[1,1],"lines":1}]}}}"#),
+            "{s}"
+        );
+        assert_eq!(serde_json::from_str::<Record>(&s).unwrap(), rec);
     }
 }

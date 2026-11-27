@@ -541,12 +541,13 @@ Rules:
 | `item` | int? | User cells: the transcript item, for `Op` `rewind`. |
 | `summary` | `ToolSummary`? | Tool cells, once the call finished. A cell replayed from a session log has only `ok` and `title` of it: `detail` and `spilled` are left out and `tokens` and `elapsed_ms` are 0, because the log does not keep them. |
 | `elapsed_ms` | int? | How long the cell streamed ("thought for 4 s"), once it stopped; left out when not known (cells replayed from a session log). |
+| `attachments` | `[Attachment]`? | User cells: the files and lines the message's `@` mentions attached, in the order typed, for its file chips (`{"path":"src/lexer.rs","range":[40,52],"lines":13}`). Left out when there are none. |
 
 What `text` holds:
 
 | Kind | `text` |
 |---|---|
-| `user` | The message. |
+| `user` | The message as typed. The model also reads the files its `@` mentions attached, after it; `attachments` lists them, and a notice cell after the message says what was attached. |
 | `assistant` | `""`: the content is in `blocks`, the markdown source via `session.cell_text`. |
 | `thinking` | The reasoning, growing by `append`. |
 | `tool` | The last 4096 bytes of output (see `append`); all of it via `session.cell_text`. |
@@ -936,6 +937,7 @@ Structs (optional fields marked `?`):
 | Type | Fields |
 |---|---|
 | `Todo` | `text`, `status` |
+| `Attachment` | `path` (as mentioned, relative to the project), `range`? (`[first, last]` line attached, when not the whole file), `lines` (how many were attached) |
 | `ToolSummary` | `ok`, `title` (e.g. `read src/lib.rs:1-150`), `detail`? (e.g. `212 lines, 60 shown`), `tokens` (added to the context), `elapsed_ms`, `spilled`? (where the full output was saved when capped) |
 | `ContextMeter` | `window`, `used`, `reserved_output`, `free`, `by` (`Categories`), `cached_prefix`, `read_tps` (float), `full_reread_secs` (float: what re-reading the context costs locally), `warn_at`, `compact_at`, `epoch` |
 | `Categories` | `system`, `tools`, `memory`, `pins`, `user`, `assistant`, `thinking`, `tool_results`, `images` |
@@ -971,7 +973,7 @@ may come out of order (`errors.jsonl` shows it).
 | `hello.jsonl` | `hello`, `ui.visible`, `shutdown` |
 | `sidebar.jsonl` | Projects and saved sessions (list, add, update, remove, rename, archive); a session running in the background (its row's `detail`, its turn failing, the re-list); open and close; the `notice` of a config.toml that does not parse; every `app.event` but `open_failed` |
 | `chat_basic.jsonl` | The demo: hello, the sidebar, resume and attach, a streamed answer (reading progress, reasoning with `append` and `elapsed_ms`, markdown `blocks` from a tail), status events, `seen`, `detach` |
-| `chat_tools_approval.jsonl` | A new session, `@` completion and a mention, tool cells with their approvals (an allowed call runs at once, as phase `tool`), a plan (`todo`), an edit approval with a diff, a question (`ask`), an "always" approval and a command's streamed output, a risky command denied with feedback, changes, highlighted code, links, `cell_text`, `diff` |
+| `chat_tools_approval.jsonl` | A new session, `@` completion and a mention (the message as typed with its file in `attachments`, then the notice), tool cells with their approvals (an allowed call runs at once, as phase `tool`), a plan (`todo`), an edit approval with a diff, a question (`ask`), an "always" approval and a command's streamed output, a risky command denied with feedback, changes, highlighted code, links, `cell_text`, `diff` |
 | `composer.jsonl` | Every `session.send` action and every `Op` and `Command`, with the cells and status they cause: dividers, reports, notices (`set_model` gets a warning), a compaction (busy while it runs, then a divider and a notice), interrupt, rewind |
 | `paging.jsonl` | A 3-cell window of 10, three pages of older cells (the last one short), a cut tool output, tool cells replayed from the log, a table, `/rewind` and a rewind that truncates and restores files |
 | `jobs_pull.jsonl` | Onboarding on an 8 GB machine: `models.overview`, a download with progress, a cancelled and a failed download, a key check, a model list, `jobs.list` |

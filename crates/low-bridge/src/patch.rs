@@ -43,7 +43,7 @@ pub(crate) struct Sent {
 
 #[derive(Clone, Debug)]
 struct Held {
-    /// Kind, level, title and item: anything that only a `Put` can change.
+    /// Kind, level, title, item and attachments: anything that only a `Put` can change.
     head: u64,
     text_len: u32,
     /// The host's full text (tool output before the tail is cut).
@@ -226,6 +226,11 @@ fn head_hash(cell: &Cell) -> u64 {
     h.write_u8(level);
     cell.title.hash(&mut h);
     cell.item.hash(&mut h);
+    for a in &cell.attachments {
+        a.path.hash(&mut h);
+        a.range.hash(&mut h);
+        a.lines.hash(&mut h);
+    }
     h.finish()
 }
 
@@ -359,6 +364,7 @@ mod tests {
             item: None,
             summary: None,
             elapsed_ms: None,
+            attachments: Vec::new(),
         }
     }
 
@@ -560,6 +566,7 @@ mod property {
             origin,
             message,
             tokens: TokenCount::default(),
+            shown: Default::default(),
         }
     }
 

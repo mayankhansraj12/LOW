@@ -14,7 +14,7 @@ use low_providers::ChatRequest;
 use low_providers::tokens::{self, Calibrator};
 use low_types::{
     Categories, ContentBlock, ContextMeter, EpochReason, ItemId, Message, Origin, ReasoningConfig,
-    ResultPart, Role, Sampling, TokenCount, ToolSpec, TranscriptItem, Usage,
+    ResultPart, Role, Sampling, Shown, TokenCount, ToolSpec, TranscriptItem, Usage,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -264,6 +264,10 @@ impl ContextEngine {
     }
 
     fn push(&mut self, origin: Origin, message: Message) -> TranscriptItem {
+        self.push_shown(origin, message, Shown::default())
+    }
+
+    fn push_shown(&mut self, origin: Origin, message: Message, shown: Shown) -> TranscriptItem {
         let tokens = TokenCount {
             n: self.estimate(&message),
             exact: false,
@@ -275,6 +279,7 @@ impl ContextEngine {
             origin,
             message,
             tokens,
+            shown,
         };
         self.next_id += 1;
         self.items.push(item.clone());
@@ -295,10 +300,15 @@ impl ContextEngine {
     }
 
     pub fn push_user(&mut self, text: String) -> TranscriptItem {
+        self.push_user_shown(text, Shown::default())
+    }
+
+    /// [`Self::push_user`], with how frontends show it (the text as typed, attachments).
+    pub fn push_user_shown(&mut self, text: String, shown: Shown) -> TranscriptItem {
         self.turn += 1;
         let mut content = vec![ContentBlock::Text { text }];
         self.take_reminders(&mut content);
-        self.push(Origin::User, Message::new(Role::User, content))
+        self.push_shown(Origin::User, Message::new(Role::User, content), shown)
     }
 
     pub fn push_assistant(&mut self, msg: Message) -> TranscriptItem {

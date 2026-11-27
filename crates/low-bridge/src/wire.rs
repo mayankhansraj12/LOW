@@ -15,9 +15,9 @@
 //!   few places (`OpenSession::New::model`, `Op::SetReasoning::level`).
 
 use low_types::{
-    AppEvent, ContextMeter, ItemId, Level, Op, OpenSession, PermissionMode, PreviewKind, Project,
-    ProjectId, ReadProgressInfo, ReasoningLevel, RequestId, ServerStatus, SessionId, SessionMeta,
-    SessionStats, SessionStatus, Todo, ToolKind, ToolSummary, TurnStats,
+    AppEvent, Attachment, ContextMeter, ItemId, Level, Op, OpenSession, PermissionMode,
+    PreviewKind, Project, ProjectId, ReadProgressInfo, ReasoningLevel, RequestId, ServerStatus,
+    SessionId, SessionMeta, SessionStats, SessionStatus, Todo, ToolKind, ToolSummary, TurnStats,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -737,6 +737,10 @@ pub struct Cell {
     /// known, e.g. for cells replayed from a session log.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub elapsed_ms: Option<u64>,
+    /// User cells: the files and lines the message's `@` mentions attached, for its file
+    /// chips; `text` is the message as typed, without them. Left out when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

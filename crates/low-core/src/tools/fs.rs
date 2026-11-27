@@ -160,7 +160,8 @@ impl Tool for Read {
                 return Ok(ToolOutput::ok(format!(
                     "Lines {start}-{end} of {shown} are unchanged since your earlier read ({call}); not repeated."
                 ))
-                .with_detail("unchanged"));
+                .with_detail("unchanged")
+                .with_lines(start, end, total));
             }
             if let Some(s) = stamp.clone() {
                 st.reads.insert(key, (s, cx.call_id.clone()));
@@ -180,7 +181,9 @@ impl Tool for Read {
         } else if start > 1 {
             out.push_str(&format!("(lines {start}-{end} of {total})"));
         }
-        Ok(ToolOutput::ok(out).with_detail(format!("{} of {total} lines", end - start + 1)))
+        Ok(ToolOutput::ok(out)
+            .with_detail(format!("{} of {total} lines", end - start + 1))
+            .with_lines(start, end, total))
     }
 }
 

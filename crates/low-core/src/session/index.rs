@@ -208,6 +208,7 @@ mod tests {
                 tokens: Default::default(),
                 epoch: 0,
                 turn: 1,
+                shown: Default::default(),
             },
         });
         path

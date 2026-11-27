@@ -10,12 +10,12 @@ use crate::tools::{self, Profile, Tool, ToolCx, ToolError, ToolState};
 use futures_util::StreamExt;
 use low_providers::{CancellationToken, ChatRequest, Provider, ProviderError};
 use low_types::{
-    ApprovalRequest, AskRequest, Command, Compaction, ContentBlock, Decision, EpochReason, Event,
-    Level, LiveTurn, Message, ModelRef, Op, Pending, PermissionMode, PreviewKind, ProviderKind,
-    QueueId, QueuedMessage, ReadProgressInfo, ReasoningConfig, ReasoningControl, ReasoningKind,
-    ReasoningLevel, RequestId, ResultPart, Role, Sampling, ServerStatus, SessionId, SessionInfo,
-    SessionStats, Snapshot, StopReason, StreamEvent, Timings, Todo, ToolCall, ToolSummary,
-    TurnStats, Usage,
+    ApprovalRequest, AskRequest, Attachment, Command, Compaction, ContentBlock, Decision,
+    EpochReason, Event, Level, LiveTurn, Message, ModelRef, Op, Pending, PermissionMode,
+    PreviewKind, ProviderKind, QueueId, QueuedMessage, ReadProgressInfo, ReasoningConfig,
+    ReasoningControl, ReasoningKind, ReasoningLevel, RequestId, ResultPart, Role, Sampling,
+    ServerStatus, SessionId, SessionInfo, SessionStats, Shown, Snapshot, StopReason, StreamEvent,
+    Timings, Todo, ToolCall, ToolSummary, TurnStats, Usage,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
@@ -788,8 +788,10 @@ impl Engine {
     }
 
     /// Attach `@path` / `@path:a-b` mentions as numbered file excerpts.
-    async fn expand_mentions(&mut self, text: &str) -> String {
-        let mut attachments = String::new();
+    async fn expand_mentions(&mut self, text: &str) -> Mentioned {
+        let mut files = String::new();
+        let mut attachments = Vec::new();
+        let mut notices = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for word in text.split_whitespace() {
             let Some(raw) = word.strip_prefix('@') else {
@@ -821,7 +823,7 @@ impl Engine {
                 input = json!({ "path": path, "offset": a, "limit": b - a + 1 });
             }
             if let Verdict::Deny { reason } = self.perms.check(&read, &input) {
-                self.notice(Level::Warn, format!("not attaching @{raw}: {reason}"));
+                notices.push((Level::Warn, format!("not attaching @{raw}: {reason}")));
                 continue;
             }
             let cx = ToolCx {
@@ -838,19 +840,32 @@ impl Engine {
             };
             match read.run(input, &cx).await {
                 Ok(out) => {
-                    attachments.push_str(&format!(
+                    files.push_str(&format!(
                         "\n\n<file path=\"{path}\">\n{}\n</file>",
                         out.text.trim_end()
                     ));
-                    self.notice(
+                    attachments.push(attachment(path, out.lines));
+                    notices.push((
                         Level::Info,
                         format!("attached @{raw} ({})", out.detail.unwrap_or_default()),
-                    );
+                    ));
                 }
-                Err(e) => self.notice(Level::Warn, format!("cannot attach @{raw}: {e}")),
+                Err(e) => notices.push((Level::Warn, format!("cannot attach @{raw}: {e}"))),
             }
         }
-        format!("{text}{attachments}")
+        let shown = if attachments.is_empty() {
+            Shown::default()
+        } else {
+            Shown {
+                text: Some(text.to_string()),
+                attachments,
+            }
+        };
+        Mentioned {
+            text: format!("{text}{files}"),
+            shown,
+            notices,
+        }
     }
 
     fn carry_over_text(&self) -> String {
@@ -1495,8 +1510,8 @@ impl Engine {
             self.notice(Level::Warn, format!("automatic compaction failed: {e}"));
         }
 
-        let text = self.expand_mentions(&text).await;
-        let item = self.ctx.push_user(text);
+        let mentioned = self.expand_mentions(&text).await;
+        let item = self.ctx.push_user_shown(mentioned.text, mentioned.shown);
         let n_changes = self.tool_state.lock().unwrap().changes.len();
         self.checkpoints.push((item.id, n_changes));
         self.log(crate::session::Record::Checkpoint {
@@ -1511,6 +1526,10 @@ impl Engine {
         }
         let turn = self.ctx.turn;
         self.emit(Event::ItemCommitted(item));
+        // What the mentions attached, or why not, under the message.
+        for (level, text) in mentioned.notices {
+            self.notice(level, text);
+        }
         self.emit(Event::TurnStarted { turn });
 
         let mut recent: VecDeque<String> = VecDeque::new();
@@ -2249,6 +2268,31 @@ impl Engine {
     }
 }
 
+/// What `@` mentions in a message attach.
+struct Mentioned {
+    /// The message as the model reads it: the text, then each file attached.
+    text: String,
+    /// How frontends show it: as typed, with the attachments (empty when there are none).
+    shown: Shown,
+    /// What was attached, or why not, for notices after the message.
+    notices: Vec<(Level, String)>,
+}
+
+/// An attachment for the lines a mention's read showed (none: an empty or binary file).
+fn attachment(path: &str, lines: Option<tools::Lines>) -> Attachment {
+    let n = |x: usize| u32::try_from(x).unwrap_or(u32::MAX);
+    let (range, lines) = match lines {
+        Some(l) if l.first <= 1 && l.last >= l.total => (None, n(l.total)),
+        Some(l) => (Some([n(l.first), n(l.last)]), n(l.last + 1 - l.first)),
+        None => (None, 0),
+    };
+    Attachment {
+        path: path.to_string(),
+        range,
+        lines,
+    }
+}
+
 /// How the permission check of a tool call came out.
 enum Permit {
     Allow,
@@ -2697,6 +2741,97 @@ mod tests {
         assert!(view.pending.is_empty());
         run_until_finished(&mut rx, &handle, |_| None).await;
         assert!(!dir.join("other.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn a_mention_shows_as_typed_with_its_files_while_the_model_reads_them() {
+        use low_view::state::CellKind;
+        let dir = tmp("chips");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            "pub mod parse;\n\npub use parse::number;\n",
+        )
+        .unwrap();
+        let notes: String = (1..=300).map(|i| format!("note {i}\n")).collect();
+        std::fs::write(dir.join("notes.md"), &notes).unwrap();
+        let mock = Arc::new(MockProvider::new([MockReply::text("Read them.")]));
+        let cfg = config(mock.clone(), dir.clone(), false, PermissionMode::Ask);
+        let paths = cfg.paths.clone();
+        let handle = spawn(cfg);
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        let typed = "Explain @src/lib.rs with @notes.md:10-12, not @missing.rs.";
+        handle.send(Op::UserMessage { text: typed.into() });
+        let events = run_until_finished(&mut rx, &handle, |_| None).await;
+
+        // The model reads what it always read: the message, then each file.
+        let expected = format!(
+            "{typed}\n\n<file path=\"src/lib.rs\">\n     1\tpub mod parse;\n     2\t\n     3\tpub use parse::number;\n</file>\n\n<file path=\"notes.md\">\n    10\tnote 10\n    11\tnote 11\n    12\tnote 12\n… 288 more lines (showing 10-12 of 300). Continue with offset=13.\n</file>"
+        );
+        {
+            let reqs = mock.requests.lock().unwrap();
+            assert_eq!(
+                reqs[0].messages.last().unwrap().content,
+                [ContentBlock::Text {
+                    text: expected.clone()
+                }]
+            );
+        }
+        // Frontends get the text as typed, and what was attached.
+        let Some(Event::ItemCommitted(item)) = events
+            .iter()
+            .find(|e| matches!(e, Event::ItemCommitted(i) if i.origin == low_types::Origin::User))
+        else {
+            panic!("no message in {events:?}")
+        };
+        assert_eq!(item.message.text(), expected);
+        assert_eq!(item.shown.text.as_deref(), Some(typed));
+        let chips = vec![
+            Attachment {
+                path: "src/lib.rs".into(),
+                range: None,
+                lines: 3,
+            },
+            Attachment {
+                path: "notes.md".into(),
+                range: Some([10, 12]),
+                lines: 3,
+            },
+        ];
+        assert_eq!(item.shown.attachments, chips);
+        // The notices say what was attached, under the message.
+        let at = |pick: &dyn Fn(&Event) -> bool| events.iter().position(pick).unwrap();
+        let message = at(&|e| matches!(e, Event::ItemCommitted(i) if i.id == item.id));
+        let notice = at(
+            &|e| matches!(e, Event::Notice { text, .. } if text.starts_with("attached @src/lib.rs")),
+        );
+        assert!(message < notice);
+        let view = view_of(&snap, &events);
+        let (bubble, next) = (&view.cells[0], &view.cells[1]);
+        assert_eq!((bubble.kind, bubble.text.as_str()), (CellKind::User, typed));
+        assert_eq!(bubble.attachments, chips);
+        assert_eq!(next.kind, CellKind::Notice(Level::Info));
+        assert_eq!(next.text, "attached @src/lib.rs (3 of 3 lines)");
+        handle.send(Op::Shutdown);
+
+        // A resumed session shows the message the same way; the model reads the same.
+        let log = paths
+            .sessions_dir()
+            .join(project_key(&dir))
+            .join(format!("{}.jsonl", snap.session.id.0));
+        let loaded = crate::session::load(&log).unwrap();
+        let mut cfg = config(
+            Arc::new(MockProvider::new([])),
+            dir.clone(),
+            false,
+            PermissionMode::Ask,
+        );
+        cfg.resume = Some(loaded);
+        let (resumed, _rx) = spawn(cfg).attach().await.unwrap();
+        assert_eq!(resumed.items[0].message.text(), expected);
+        let view = low_view::AppState::new(&resumed, false);
+        assert_eq!(view.cells[0].text, typed);
+        assert_eq!(view.cells[0].attachments, chips);
     }
 
     #[tokio::test]

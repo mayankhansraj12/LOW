@@ -2,10 +2,10 @@
 
 use crate::markdown::{self, MdBlock};
 use low_types::{
-    BlockKind, Compaction, ContentBlock, ContextMeter, EpochReason, Event, FileChangeSummary,
-    Level, Origin, Pending, PermissionMode, Pin, QueuedMessage, ReadProgressInfo, ReasoningControl,
-    ReasoningLevel, SessionInfo, SessionStats, Snapshot, Timings, Todo, ToolSummary, TurnStats,
-    result_text,
+    Attachment, BlockKind, Compaction, ContentBlock, ContextMeter, EpochReason, Event,
+    FileChangeSummary, Level, Origin, Pending, PermissionMode, Pin, QueuedMessage,
+    ReadProgressInfo, ReasoningControl, ReasoningLevel, SessionInfo, SessionStats, Snapshot,
+    Timings, Todo, ToolSummary, TurnStats, result_text,
 };
 use std::collections::VecDeque;
 use std::time::Instant;
@@ -39,6 +39,9 @@ pub struct Cell {
     pub version: u64,
     /// Transcript item behind a user cell (used by rewind).
     pub item: Option<low_types::ItemId>,
+    /// User cells: the files and lines the message's `@` mentions attached (its file
+    /// chips). The cell's text is the message as typed, without them.
+    pub attachments: Vec<Attachment>,
 }
 
 impl Cell {
@@ -54,6 +57,7 @@ impl Cell {
             md: Vec::new(),
             version: 0,
             item: None,
+            attachments: Vec::new(),
         }
     }
 }
@@ -121,6 +125,26 @@ fn user_text(m: &low_types::Message) -> String {
             _ => None,
         })
         .unwrap_or_default()
+}
+
+/// A user message as its bubble shows it: as typed, without the files its mentions
+/// attached (the message the model reads has them after the text).
+pub fn typed_text(item: &low_types::TranscriptItem) -> String {
+    item.shown
+        .text
+        .clone()
+        .unwrap_or_else(|| user_text(&item.message))
+}
+
+/// The cell of a user message, with its attachments; `None` when it has no text to show.
+fn user_cell(item: &low_types::TranscriptItem) -> Option<Cell> {
+    let text = typed_text(item);
+    if text.trim().is_empty() {
+        return None;
+    }
+    let mut c = Cell::new(CellKind::User, text);
+    c.attachments = item.shown.attachments.clone();
+    Some(c)
 }
 
 fn short_args(name: &str, input: &serde_json::Value) -> String {
@@ -200,9 +224,8 @@ impl AppState {
     fn replay_item(&mut self, item: &low_types::TranscriptItem) {
         match item.origin {
             Origin::User | Origin::Mention => {
-                let t = user_text(&item.message);
-                if !t.trim().is_empty() {
-                    self.push(Cell::new(CellKind::User, t));
+                if let Some(c) = user_cell(item) {
+                    self.push(c);
                 }
             }
             Origin::Summary => self.push(Cell::new(
@@ -367,9 +390,7 @@ impl AppState {
             Event::ToolInputDelta { .. } => {}
             Event::ItemCommitted(item) => match item.origin {
                 Origin::User | Origin::Mention => {
-                    let t = user_text(&item.message);
-                    if !t.trim().is_empty() {
-                        let mut c = Cell::new(CellKind::User, t);
+                    if let Some(mut c) = user_cell(item) {
                         c.item = Some(item.id);
                         self.push(c);
                     }
@@ -697,6 +718,7 @@ mod tests {
             origin,
             message: m,
             tokens: TokenCount::default(),
+            shown: Default::default(),
         }
     }
 
@@ -943,6 +965,43 @@ mod tests {
         let control = ReasoningControl::levels([ReasoningLevel::Off, ReasoningLevel::Medium]);
         sn.reasoning_control = Some(control.clone());
         assert_eq!(AppState::new(&sn, false).reasoning_control, Some(control));
+    }
+
+    #[test]
+    fn a_mention_shows_the_text_as_typed_with_its_attachments() {
+        let typed = "Fix the test in @src/parse.rs";
+        let mut m = item(
+            Origin::User,
+            Message::user_text(format!(
+                "{typed}\n\n<file path=\"src/parse.rs\">\n     1\tuse crate::Error;\n</file>"
+            )),
+        );
+        let chips = vec![Attachment {
+            path: "src/parse.rs".into(),
+            range: Some([40, 48]),
+            lines: 9,
+        }];
+        m.shown = low_types::Shown {
+            text: Some(typed.into()),
+            attachments: chips.clone(),
+        };
+        // Live, and rebuilt from a snapshot.
+        let mut s = AppState::new(&snap(), false);
+        s.apply(&Event::ItemCommitted(m.clone()));
+        let mut sn = snap();
+        sn.items.push(m.clone());
+        let replayed = AppState::new(&sn, false);
+        for c in [&s.cells[0], &replayed.cells[0]] {
+            assert_eq!((c.kind, c.text.as_str()), (CellKind::User, typed));
+            assert_eq!(c.attachments, chips);
+        }
+        assert_eq!(s.cells[0].item, Some(m.id));
+        assert_eq!(s.user_turn_back(1).unwrap().1, typed);
+        // Without `shown` (no mentions, or an older log) the message is the text.
+        m.shown = Default::default();
+        s.apply(&Event::ItemCommitted(m));
+        assert!(s.cells[1].text.contains("<file path="));
+        assert!(s.cells[1].attachments.is_empty());
     }
 
     #[test]

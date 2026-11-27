@@ -290,6 +290,7 @@ mod tests {
             origin,
             message: m,
             tokens: TokenCount::default(),
+            shown: Default::default(),
         };
         tui.apply(&Event::ItemCommitted(item(
             Origin::User,

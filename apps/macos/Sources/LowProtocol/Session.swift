@@ -168,13 +168,17 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
     /// How long the cell streamed ("thought for 4 s"), once it stopped; `nil` when not
     /// known, e.g. for cells replayed from a session log.
     public var elapsedMs: Int?
+    /// User cells: the files and lines the message's `@` mentions attached, for its file
+    /// chips; `text` is the message as typed, without them. `nil` when there are none.
+    public var attachments: [Attachment]?
 
     public var id: Int { index }
 
     public init(
         index: Int, version: Int, kind: CellKind, level: Level? = nil, title: String = "",
         text: String = "", textLen: Int? = nil, blocks: [Block] = [], streaming: Bool = false,
-        item: ItemID? = nil, summary: ToolSummary? = nil, elapsedMs: Int? = nil
+        item: ItemID? = nil, summary: ToolSummary? = nil, elapsedMs: Int? = nil,
+        attachments: [Attachment]? = nil
     ) {
         self.index = index
         self.version = version
@@ -188,6 +192,7 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         self.item = item
         self.summary = summary
         self.elapsedMs = elapsedMs
+        self.attachments = attachments
     }
 
     enum CodingKeys: String, CodingKey {
@@ -203,6 +208,24 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         case item
         case summary
         case elapsedMs = "elapsed_ms"
+        case attachments
+    }
+}
+
+/// A file, or some of its lines, that an `@` mention attached to a user message: a file
+/// chip, `src/lexer.rs:40-52`.
+public struct Attachment: Codable, Hashable, Sendable {
+    /// As mentioned: relative to the project (`src/lib.rs`), or absolute.
+    public var path: String
+    /// The first and last line attached, when they are not the whole file (`[40, 52]`).
+    public var range: [Int]?
+    /// How many lines were attached.
+    public var lines: Int
+
+    public init(path: String, range: [Int]? = nil, lines: Int) {
+        self.path = path
+        self.range = range
+        self.lines = lines
     }
 }
 
