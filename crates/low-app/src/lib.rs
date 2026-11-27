@@ -11,6 +11,7 @@ pub mod session_ui;
 pub mod setup;
 pub mod spinner;
 pub mod term;
+pub mod ui;
 
 #[cfg(feature = "native")]
 pub mod native;
