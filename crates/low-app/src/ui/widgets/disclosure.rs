@@ -1,0 +1,196 @@
+//! The disclosure (ui-spec.md 5.14): a row that opens to show more below it, with a chevron
+//! at 12 (`chevron_right` closed, `chevron_down` open: the glyph is swapped, not rotated).
+//! The contents appear at once, fading in over `base_ms`. Enter or Space toggles; Right
+//! opens, Left closes.
+
+use super::{Preview, allocate, focus_ring_inside, painter, sense, state, text_pos};
+use crate::ui::icons::{self, Icon};
+use crate::ui::theme::{self, Fit, Type, look};
+use egui::{Color32, EventFilter, Key, Modifiers, Response, Role, Ui, WidgetInfo, pos2, vec2};
+use std::borrow::Cow;
+
+/// The chevron of a disclosure row.
+const CHEVRON: f32 = 12.0;
+
+/// A disclosure row over `open`, with its contents.
+pub struct Disclosure<'a> {
+    label: Cow<'a, str>,
+    open: &'a mut bool,
+    icon: Option<Icon>,
+    detail: Option<Cow<'a, str>>,
+    after: bool,
+    tool_row: bool,
+    preview: Option<Preview>,
+}
+
+impl<'a> Disclosure<'a> {
+    pub fn new(label: impl Into<Cow<'a, str>>, open: &'a mut bool) -> Self {
+        Self {
+            label: label.into(),
+            open,
+            icon: None,
+            detail: None,
+            after: false,
+            tool_row: false,
+            preview: None,
+        }
+    }
+
+    /// An icon 16 before the label (the reasoning row's `thought`).
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// Details after the label, in `small` `text_muted`.
+    pub fn detail(mut self, text: impl Into<Cow<'a, str>>) -> Self {
+        self.detail = Some(text.into());
+        self
+    }
+
+    /// The chevron after the label instead of before it (the reasoning row).
+    pub fn chevron_after(mut self) -> Self {
+        self.after = true;
+        self
+    }
+
+    /// `tool_row` high instead of `row` (reasoning and tool rows).
+    pub fn tool_row(mut self) -> Self {
+        self.tool_row = true;
+        self
+    }
+
+    #[doc(hidden)]
+    pub fn preview(mut self, preview: Preview) -> Self {
+        self.preview = Some(preview);
+        self
+    }
+
+    /// The row, then `contents` below it while open.
+    pub fn show<R>(
+        self,
+        ui: &mut Ui,
+        contents: impl FnOnce(&mut Ui) -> R,
+    ) -> (Response, Option<R>) {
+        let look = look(ui);
+        let t = look.tokens();
+        let c = look.colors();
+        let enabled = ui.is_enabled();
+        let h = if self.tool_row {
+            look.size.tool_row
+        } else {
+            look.size.row
+        };
+        let (rect, mut resp) = allocate(ui, vec2(ui.available_width(), h), sense(enabled), None);
+        let mut toggle = resp.clicked();
+        if resp.has_focus() {
+            ui.memory_mut(|m| {
+                m.set_focus_lock_filter(
+                    resp.id,
+                    EventFilter {
+                        horizontal_arrows: true,
+                        ..Default::default()
+                    },
+                )
+            });
+            let (right, left) = ui.input_mut(|i| {
+                (
+                    i.consume_key(Modifiers::NONE, Key::ArrowRight),
+                    i.consume_key(Modifiers::NONE, Key::ArrowLeft),
+                )
+            });
+            toggle |= (right && !*self.open) || (left && *self.open);
+        }
+        if toggle {
+            *self.open = !*self.open;
+            resp.mark_changed();
+        }
+        let st = state(ui, &resp, enabled, self.preview);
+        if ui.is_rect_visible(rect) {
+            let p = painter(ui);
+            let r = theme::corner(t.radius.sm);
+            if st.hovered {
+                p.rect_filled(rect, r, c.hover);
+            }
+            if st.pressed {
+                p.rect_filled(rect, r, c.pressed);
+            }
+            let y = rect.center().y;
+            let pad = t.space.sp8;
+            let mut x = rect.left() + pad;
+            let chevron = if *self.open {
+                Icon::ChevronDown
+            } else {
+                Icon::ChevronRight
+            };
+            if !self.after {
+                icons::paint(
+                    &p,
+                    chevron,
+                    pos2(x + CHEVRON / 2.0, y),
+                    CHEVRON,
+                    c.text_muted,
+                );
+                x += CHEVRON + t.space.sp4;
+            }
+            if let Some(i) = self.icon {
+                let sz = t.size.fixed.icon;
+                icons::paint(&p, i, pos2(x + sz / 2.0, y), sz, c.text);
+                x += sz + t.space.sp8;
+            }
+            let g = look.layout(
+                ui.ctx(),
+                self.label.as_ref(),
+                Type::Ui,
+                Color32::PLACEHOLDER,
+                Fit::Truncate((rect.right() - pad - x).max(0.0)),
+            );
+            p.galley(text_pos(x, y, g.size().y), g.clone(), c.text);
+            x += g.size().x;
+            if let Some(d) = &self.detail {
+                let g = look.layout(
+                    ui.ctx(),
+                    d.as_ref(),
+                    Type::Small,
+                    c.text_muted,
+                    Fit::Truncate((rect.right() - pad - x).max(0.0)),
+                );
+                p.galley(
+                    text_pos(x + t.space.sp8, y, g.size().y),
+                    g.clone(),
+                    c.text_muted,
+                );
+                x += t.space.sp8 + g.size().x;
+            }
+            if self.after {
+                icons::paint(
+                    &p,
+                    chevron,
+                    pos2(x + t.space.sp8 + CHEVRON / 2.0, y),
+                    CHEVRON,
+                    c.text_muted,
+                );
+            }
+            if st.ring {
+                focus_ring_inside(&p, rect, t.radius.sm, &look);
+            }
+        }
+        let (label, open) = (self.label.to_string(), *self.open);
+        resp.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &label));
+        ui.ctx()
+            .accesskit_node_builder(resp.id, |n| n.set_expanded(open));
+        let opacity = ui.ctx().animate_bool_with_time(
+            resp.id.with("open"),
+            *self.open,
+            look.duration(t.motion.base_ms),
+        );
+        let inner = (*self.open).then(|| {
+            ui.scope(|ui| {
+                ui.multiply_opacity(opacity);
+                contents(ui)
+            })
+            .inner
+        });
+        (resp, inner)
+    }
+}

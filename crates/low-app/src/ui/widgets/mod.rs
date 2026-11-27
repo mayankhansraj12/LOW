@@ -12,11 +12,13 @@
 pub mod button;
 pub mod card;
 pub mod chip;
+pub mod disclosure;
 pub mod field;
 pub mod fitbar;
 pub mod icon_button;
 pub mod picker;
 pub mod progress;
+pub mod rows;
 pub mod scroll;
 pub mod segmented;
 pub mod skeleton;
@@ -29,11 +31,13 @@ pub mod vlist;
 pub use button::Button;
 pub use card::Card;
 pub use chip::{Badge, Chip, KeyCap, Keycap, Keys};
+pub use disclosure::Disclosure;
 pub use field::{NumberField, ShortcutField, TextField};
 pub use fitbar::{FitBar, FitChip, MemoryParts};
 pub use icon_button::IconButton;
 pub use picker::{Menu, MenuEntry, MenuItem, Picker};
 pub use progress::ProgressBar;
+pub use rows::{FileRow, ListRow, NavRow, ProjectRow, SessionRow, SettingsRow, ShowMoreRow};
 pub use segmented::{Segment, Segmented};
 pub use skeleton::Skeleton;
 pub use status::{SessionState, Spinner, StatusGlyph, ToolState};
@@ -139,6 +143,19 @@ pub(crate) fn focus_ring(painter: &Painter, rect: Rect, radius: f32, look: &Look
         theme::corner(radius + t.stroke.focus_offset + half),
         Stroke::new(t.stroke.focus, theme::color(look.palette.base.accent)),
         StrokeKind::Middle,
+    );
+}
+
+/// The focus ring of a row in a scrolling list: 1 pt inside its edge, so it is never
+/// clipped (ui-spec.md 5.1).
+pub(crate) fn focus_ring_inside(painter: &Painter, rect: Rect, radius: f32, look: &Look) {
+    let t = look.tokens();
+    let inset = t.stroke.focus_offset;
+    painter.rect_stroke(
+        rect.shrink(inset),
+        theme::corner((radius - inset).max(0.0)),
+        Stroke::new(t.stroke.focus, theme::color(look.palette.base.accent)),
+        StrokeKind::Inside,
     );
 }
 
