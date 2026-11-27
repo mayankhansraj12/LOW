@@ -1,9 +1,27 @@
 [package]
 name = "low"
+description = "LOW: a lean AI agent harness for low-end machines (local llama.cpp models and cloud APIs)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[[bin]]
+name = "low"
+path = "src/main.rs"
 
 [dependencies]
+low-types.workspace = true
+low-providers.workspace = true
+low-local.workspace = true
+low-core.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time", "io-util", "io-std"] }
+futures-util.workspace = true
+clap.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

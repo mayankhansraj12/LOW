@@ -19,6 +19,16 @@ pub enum LocalError {
     Other(String),
 }
 
+/// Memory size in binary units, e.g. `16.0 GB` for 16 GiB (how RAM is usually quoted).
+pub fn human_mem(bytes: u64) -> String {
+    let g = bytes as f64 / GIB as f64;
+    if g >= 1.0 {
+        format!("{g:.1} GB")
+    } else {
+        format!("{:.0} MB", bytes as f64 / MIB as f64)
+    }
+}
+
 /// Human-readable size, e.g. `5.6 GB` (decimal) for display.
 pub fn human_bytes(bytes: u64) -> String {
     let b = bytes as f64;

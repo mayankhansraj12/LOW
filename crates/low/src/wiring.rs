@@ -1,0 +1,151 @@
+//! Turning CLI flags and config into a concrete provider + model.
+
+use crate::cli::Cli;
+use anyhow::{Context, bail};
+use low_core::config::{Config, ProviderType, SamplingProfiles, ThinkingProfile};
+use low_core::secrets;
+use low_providers::Provider;
+use low_providers::http::Secret;
+use low_providers::openai_chat::{Dialect, OpenAiCompat};
+use low_types::{ModelRef, ProviderKind};
+use std::sync::Arc;
+
+pub struct Target {
+    pub provider: Arc<dyn Provider>,
+    pub model: String,
+    pub kind: ProviderKind,
+    /// `provider/model` for display.
+    pub label: String,
+    pub thinking: Option<ThinkingProfile>,
+    pub sampling: SamplingProfiles,
+}
+
+const DEFAULT_LOCAL_URL: &str = "http://127.0.0.1:8080/v1";
+
+pub async fn resolve(cli: &Cli, cfg: &Config) -> anyhow::Result<Target> {
+    if let Some(url) = &cli.base_url {
+        let key = cli
+            .api_key_env
+            .as_ref()
+            .and_then(|v| std::env::var(v).ok())
+            .map(Secret::new);
+        let model = cli.model.clone();
+        return from_compat(OpenAiCompat::detect("direct", url, key).await, model).await;
+    }
+
+    let model_ref: Option<ModelRef> = match cli.model.as_ref().or(cfg.default_model.as_ref()) {
+        Some(s) => Some(
+            s.parse()
+                .map_err(anyhow::Error::msg)
+                .context("invalid --model")?,
+        ),
+        None => None,
+    };
+    let Some(r) = model_ref else {
+        // No configuration yet: try a llama-server on the default port.
+        let p = OpenAiCompat::detect("local", DEFAULT_LOCAL_URL, None).await;
+        if p.dialect() == Dialect::LlamaServer {
+            return from_compat(p, None).await;
+        }
+        bail!(
+            "no model configured.\n  Point at a running server:  low -p \"hi\" --base-url http://127.0.0.1:8080/v1\n  \
+             Or set `default_model` in {}",
+            low_core::config::Paths::pretty(&low_core::config::Paths::resolve().config_file())
+        );
+    };
+
+    if let Some(pc) = cfg.providers.get(&r.provider) {
+        let key = secrets::api_key(&r.provider, pc);
+        let dialect = match pc.kind {
+            ProviderType::LlamaServer => Dialect::LlamaServer,
+            ProviderType::Ollama => Dialect::Ollama,
+            ProviderType::Openai => Dialect::OpenAi,
+            ProviderType::Openrouter => Dialect::OpenRouter,
+            ProviderType::OpenaiCompatible => Dialect::Generic,
+            ProviderType::Anthropic => bail!("the Anthropic adapter is not wired up yet"),
+        };
+        let url = pc
+            .base_url
+            .clone()
+            .unwrap_or_else(|| default_url(dialect).to_string());
+        let p = OpenAiCompat::new(r.provider.clone(), &url, key, dialect);
+        return from_compat(p, Some(r.model)).await;
+    }
+
+    match r.provider.as_str() {
+        "openai" => {
+            let key = std::env::var("OPENAI_API_KEY").ok().map(Secret::new);
+            if key.is_none() {
+                bail!("OPENAI_API_KEY is not set");
+            }
+            let p = OpenAiCompat::new("openai", default_url(Dialect::OpenAi), key, Dialect::OpenAi);
+            from_compat(p, Some(r.model)).await
+        }
+        "openrouter" => {
+            let key = std::env::var("OPENROUTER_API_KEY").ok().map(Secret::new);
+            let p = OpenAiCompat::new(
+                "openrouter",
+                default_url(Dialect::OpenRouter),
+                key,
+                Dialect::OpenRouter,
+            );
+            from_compat(p, Some(r.model)).await
+        }
+        "ollama" => {
+            let p = OpenAiCompat::new(
+                "ollama",
+                default_url(Dialect::Ollama),
+                None,
+                Dialect::Ollama,
+            );
+            from_compat(p, Some(r.model)).await
+        }
+        "local" => {
+            let m = cfg
+                .local_model(&r.model)
+                .with_context(|| format!("no local model `{}` in [[local.models]]", r.model))?;
+            let _ = m;
+            bail!(
+                "managed local models start with `low local run {}` (next milestone); \
+                 for now start llama-server yourself and pass --base-url",
+                r.model
+            )
+        }
+        "anthropic" => bail!("the Anthropic adapter is not wired up yet"),
+        other => {
+            bail!("unknown provider `{other}`; add it under [providers.{other}] in config.toml")
+        }
+    }
+}
+
+fn default_url(d: Dialect) -> &'static str {
+    match d {
+        Dialect::LlamaServer | Dialect::Generic => DEFAULT_LOCAL_URL,
+        Dialect::Ollama => "http://127.0.0.1:11434/v1",
+        Dialect::OpenAi => "https://api.openai.com/v1",
+        Dialect::OpenRouter => "https://openrouter.ai/api/v1",
+    }
+}
+
+async fn from_compat(p: OpenAiCompat, model: Option<String>) -> anyhow::Result<Target> {
+    let model = match model {
+        Some(m) => m,
+        None => p
+            .list_models()
+            .await
+            .ok()
+            .and_then(|ms| ms.into_iter().next())
+            .map(|m| m.id)
+            .unwrap_or_else(|| "default".into()),
+    };
+    let kind = p.dialect().kind();
+    let label = format!("{}/{}", low_providers::Provider::id(&p), model);
+    Ok(Target {
+        provider: Arc::new(p),
+        model,
+        kind,
+        label,
+        thinking: None,
+        sampling: SamplingProfiles::default(),
+    })
+}
