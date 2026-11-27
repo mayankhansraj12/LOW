@@ -837,7 +837,7 @@ All from `[layout]` and the size tables.
 |---|---|---|---|---|
 | Window | 1280 x 800 | egui 480 x 360; macOS 640 x 400 | n/a | Size, position and pane widths are restored on start. |
 | Sidebar | 264 | 216 | 420 | Resizable; Mod+B hides and shows it. |
-| Inspector | 360 | 300 | 640 | Resizable; Mod+Alt+B (Mod+Option+B) hides and shows it. Closed by default until the session changes a file or makes a plan, then it opens once on Changes or Plan; after the user closes it, it stays closed. |
+| Inspector | 360 | 300 | 640 | Resizable; ⌥⌘B on macOS and Ctrl+Shift+B elsewhere hide and show it. Closed by default until the session changes a file or makes a plan, then it opens once on Changes or Plan; after the user closes it, it stays closed. |
 | Chat area | fills | 400 | n/a | |
 | Header | 44 [36] high | | | macOS: toolbar, 52. |
 | Transcript column | min(760, chat width − 48) | | 760; 960 with "Wide transcript" on | Centred. Side padding 24; 16 when the chat area is narrower than 560. |
@@ -1704,9 +1704,9 @@ Keys:
 
 | Key | Where | Does |
 |---|---|---|
-| Mod+Enter | anywhere in the window, when this session is shown and no dialog is open | Allow once |
+| Mod+Enter | anywhere in the window when this session is shown and no dialog is open, unless the composer has focus and holds text | Allow once |
 | Mod+Shift+Enter | same | Always allow, for this session |
-| Mod+Backspace | same | Open the deny form |
+| Mod+Shift+Backspace | same | Open the deny form |
 | Y, A, N | when the card has focus | Allow once; always allow for this session; open the deny form (N again denies without a note) |
 | Esc | when the card has focus, or the composer is empty | Stop the turn |
 | Tab | in the card | Move through its buttons |
@@ -1722,7 +1722,7 @@ request of kind `Meta`). Same shell as the approval card, with the `plan` icon i
 transcript's height, then scrolling. Actions: "Approve and allow edits" (primary,
 `AllowSession`; Mod+Enter), "Approve, ask before each edit" (secondary, `AllowOnce`;
 Mod+Shift+Enter), "Keep planning…" (secondary; opens the deny form with "What should
-change?"; Mod+Backspace), and "Stop turn".
+change?"; Mod+Shift+Backspace), and "Stop turn".
 
 **Question card.** When the model asks the user something. Same shell, with the `question`
 icon in `accent` and the title "LOW asks". The question in `body` type. Each option is a
@@ -1811,7 +1811,8 @@ area, 12 above the plan strip or composer.
 | An approval waits below | `diamond_filled` in `warning` | Approval needed |
 | A question waits below | `diamond_dot` in `warning` | Question waiting |
 
-A click, Enter on it, End, or Mod+Down scrolls to the end and follows again.
+A click, Enter on it, or the "Jump to latest" key (End; 7.1) scrolls to the end and
+follows again.
 
 ## 6. Screens
 
@@ -1916,7 +1917,7 @@ Height `header`, side padding 8, 8 between groups, 4 between the controls at the
 | Session title | `ui_strong`, `text_strong`, cut with an ellipsis; "New session" until the session has a title. | Double click, or Enter with focus on it: rename in place (a small field; Enter saves, Esc cancels). |
 | View switch | Segmented control: "Rich" (`chat`), "Terminal" (`terminal`). | F2 (6.2) |
 | Changes chip | Shown when the session has changed files: `+18` in `diff_add` and `−4` in `diff_del`, `code_small` at weight 500, in a ghost button `control` high. | Opens the inspector on Changes; closes it when it is already there. Mod+Shift+D |
-| Inspector toggle | Icon button `inspector`; pressed look while open. | Mod+Alt+B |
+| Inspector toggle | Icon button `inspector`; pressed look while open. | ⌥⌘B, Ctrl+Shift+B |
 | More | Icon button `more`. | Menu: Rename, Copy resume command (`low --resume <id>`), Export…, Archive, and after a separator Delete… |
 
 With no session selected the header holds only the sidebar toggle and the word LOW.
@@ -1947,8 +1948,8 @@ there are any. The "Jump to latest" pill floats 12 above the dock.
 #### 6.1.5 Inspector
 
 Four tabs: **Changes** (badge: number of changed files), **Plan** (badge: "3/5"),
-**Context**, **Model**. Mod+Alt+1 to 4 select them. The inspector's width and tab are
-remembered.
+**Context**, **Model**. Each is in the palette; Changes also has its own key (7.1). The
+inspector's width and tab are remembered.
 
 **Changes.** What this session did to files, measured from each file's content before the
 session first touched it.
@@ -2796,3 +2797,488 @@ buttons.
 
 After onboarding was skipped: a neutral app banner, "No model is set up.", with "Set up a
 model".
+
+## 7. Interaction
+
+### 7.1 Keyboard map
+
+Mod is Cmd on macOS and Ctrl elsewhere. Every binding can be changed in Settings ›
+Keybindings and in `[keys]`, under the action name in the first column; the terminal
+program shares the names it knows. **G** marks the app's global keys: they work wherever
+focus is, including in the terminal view, where the app takes them before the terminal
+program sees them.
+
+**General**
+
+| Action | macOS | Windows, Linux | |
+|---|---|---|---|
+| `app.palette` Command palette | ⌘K, ⇧⌘P | Ctrl+K, Ctrl+Shift+P | G |
+| `session.new` New session | ⌘N | Ctrl+N | G |
+| `session.new_in` New session in a chosen project | ⇧⌘N | Ctrl+Shift+N | G |
+| `view.terminal` Rich or terminal view | F2 | F2 | G |
+| `view.sidebar` Show or hide the sidebar | ⌘B | Ctrl+B | G |
+| `view.inspector` Show or hide the inspector | ⌥⌘B | Ctrl+Shift+B | G |
+| `inspector.changes` Open the Changes tab | ⇧⌘D | Ctrl+Shift+D | G |
+| `session.switcher` Most recent sessions | ⌃Tab, ⌃⇧Tab | Ctrl+Tab, Ctrl+Shift+Tab | G |
+| `session.goto_n` Session 1 to 9 in the sidebar | ⌘1 … ⌘9 | Ctrl+1 … Ctrl+9 | G |
+| `session.prev`, `session.next` Session above, below | ⇧⌘[, ⇧⌘] | Ctrl+PageUp, Ctrl+PageDown | G |
+| `session.next_attention` Next session that needs you | ⇧⌘A | Ctrl+Shift+A | G |
+| `sidebar.search` Search sessions | ⇧⌘F | Ctrl+Shift+F | G |
+| `app.models` Model manager | ⇧⌘M | Ctrl+Shift+M | G |
+| `app.settings` Settings | ⌘, | Ctrl+, | G |
+| `app.shortcuts` List of shortcuts (opens Settings › Keybindings) | ⌘/ | Ctrl+/ | G |
+| `app.pane_next`, `app.pane_prev` Next, previous pane | F6, ⇧F6 | F6, Shift+F6 | G |
+| `app.zoom_in`, `app.zoom_out`, `app.zoom_reset` Text size | ⌘=, ⌘−, ⌘0 | Ctrl+=, Ctrl+−, Ctrl+0 | G |
+| `app.quit` Quit | ⌘Q | Ctrl+Q | G |
+
+The inspector's other tabs have no default key; they are in the palette and can be given
+one. No default uses Ctrl+Alt with a letter or digit, because that is AltGr on many
+keyboards.
+
+**Session** (rich view)
+
+| Action | macOS | Windows, Linux |
+|---|---|---|
+| `composer.focus` Go to the composer | ⌘L | Ctrl+L |
+| `turn.stop` Stop the turn | Esc | Esc |
+| `mode.cycle` Next permission mode (in the composer) | ⇧Tab | Shift+Tab |
+| `reasoning.toggle` Show or hide reasoning | ⌃T | Ctrl+T |
+| `tool.toggle_last` Open or close the last tool | ⌃O | Ctrl+O |
+| `transcript.latest` Jump to latest | End, ⌘↓ | End, Ctrl+End |
+| `transcript.prev_user`, `transcript.next_user` Previous, next message of yours | ⌥↑, ⌥↓ | Alt+Up, Alt+Down |
+| `reply.copy` Copy the last reply | ⇧⌘C | Ctrl+Shift+C |
+
+**Composer**: Enter sends; Shift+Enter, Alt+Enter or Ctrl+J adds a line; Up in an empty
+box recalls; Tab accepts a completion (5.17).
+
+**Approvals**
+
+| Action | macOS | Windows, Linux | Where |
+|---|---|---|---|
+| `approval.allow_once` | ⌘↩ | Ctrl+Enter | Anywhere in the window, unless the composer has focus and holds text |
+| `approval.allow_always` | ⇧⌘↩ | Ctrl+Shift+Enter | Same |
+| `approval.deny` | ⇧⌘⌫ | Ctrl+Shift+Backspace | Same |
+| Allow once, always, deny | Y, A, N | Y, A, N | With focus on the card |
+| Pick an option of a question | 1 … 9 | 1 … 9 | With focus on the card, or an empty composer |
+
+**Esc**, everywhere, in this order: close the topmost floating surface (4.3); leave a
+route other than the workspace; with an empty composer or focus on a pending card, stop
+the running turn. Esc never discards text.
+
+**In the terminal view**, only the G keys belong to the app. Everything else is the
+terminal program's (6.2).
+
+### 7.2 Focus
+
+- **Where focus starts.** Workspace: the composer; with a card waiting and an empty
+  composer, the card. Terminal view: the grid. Palette: its input. A dialog: its first
+  field, else its default button. Onboarding and settings: nowhere, until Tab.
+- **Where it returns.** Closing a floating surface returns focus to what opened it.
+  Sending a message leaves focus in the composer. Choosing a session moves it to that
+  session's composer.
+- **Panes.** F6 moves through the panes that are open: sidebar list, transcript, composer,
+  inspector. Shift+F6 goes back. With the palette this makes every region reachable in two
+  keystrokes.
+- **Tab order** in the workspace follows reading order: sidebar (New session, search, the
+  list as one stop, model row, download rows, navigation rows); header (sidebar toggle,
+  project, title, view switch, changes chip, inspector toggle, more); transcript (one
+  stop; arrows inside); the buttons of a waiting card; plan strip; composer text; its
+  controls; the context meter; inspector tabs (one stop); the tab's content.
+- Lists, tab bars, segmented controls, menus and radio groups are one Tab stop each, with
+  arrow keys inside.
+- Shift+Tab in the composer changes the mode, as in other agent tools. To leave the
+  composer backwards, use Shift+F6.
+- On macOS, Tab reaches buttons only when the system's "Keyboard navigation" setting is
+  on, as in every Mac application. F6, the palette and the shortcuts work regardless.
+
+### 7.3 Pointer
+
+- One click selects or activates. A double click is only ever a shortcut for something
+  that also has a menu item (rename, reset a pane's width).
+- Actions that appear on hover (a row's more button, a message's buttons, a file row's
+  revert) also appear on keyboard focus and exist in the context menu.
+- The secondary button (Ctrl+click on macOS) opens a context menu (7.5).
+- The wheel or two fingers scroll the region under the pointer. Shift+wheel, or a sideways
+  swipe, scrolls code and diffs sideways. A scrolling block inside the transcript (tool
+  output, a long diff) takes the wheel while it can move; at its end the transcript moves.
+- Text can be selected by dragging in message text, code, diffs, tool output and logs. A
+  double click selects a word, a triple click a line.
+- Pointer shapes: an I-beam over selectable text and fields, a horizontal-resize arrow
+  over pane grips, a hand over links, an arrow everywhere else.
+- No gestures: no pinch, no swipe to navigate, no long press.
+
+### 7.4 Drag and drop
+
+| Dragged | Dropped on | Result |
+|---|---|---|
+| A folder | The sidebar, or a workspace with no project | It becomes a project, opened in the sidebar; a toast "Added api-server" offers "New session". |
+| A folder | Step 3 of onboarding | It is the chosen folder. |
+| Files or folders | The chat area | `@path` mentions are inserted at the caret, relative to the project when inside it, absolute otherwise. Ten at most; beyond that a toast says how many were left out. |
+| A `.gguf` file | Anywhere outside the composer; the model manager | The "Add this model" dialog (6.5). |
+| Text | The composer | Inserted at the caret. |
+| Files | The terminal view | Pasted as `@path` mentions. |
+
+While something that can be dropped is over a target, the target has a 2 pt dashed
+`accent` outline 4 inside its edge, and the status line (or, outside the workspace, a
+neutral chip centred in the target) says what will happen: "Drop to mention 2 files".
+Nothing inside the app is dragged in version 1: lists are not reordered by hand.
+
+### 7.5 Context menus
+
+Opened with the secondary button, the menu key, or Shift+F10 on the focused item.
+
+| On | Items |
+|---|---|
+| Session row | Open · Rename · Copy resume command · Archive · Delete… |
+| Project row | New session here · Show in the file manager · Copy path · Pin (Unpin) · Remove from LOW… |
+| User message | Copy · Rewind to here… |
+| Assistant message | Copy selection · Copy reply |
+| Link | Open link · Copy link |
+| Code block | Copy code · Wrap lines |
+| Tool row or card | Open (Close) · Copy command, or Copy path · Copy output · Show all output |
+| File chip | Open · Show in the file manager · Copy path · Mention in the composer |
+| File row (Changes) | Open the file · Copy path · Comment to the agent · Mark as reviewed · Revert this file… |
+| Diff | Copy · Comment on this hunk |
+| Composer | Cut · Copy · Paste · Select all · Mention a file · Command |
+| Terminal grid | Copy · Paste · Select all · Switch to the rich view |
+| Model card | Run (Stop) · Make default · Show the file · Copy the model's id · Remove… |
+
+Destructive items are last, after a separator, in `error`, and always end in an ellipsis
+because they ask before acting.
+
+### 7.6 Streaming and following
+
+- The transcript **follows** when its end is within 24 of the bottom of the view. While
+  following, new content keeps the end in view.
+- Any upward scroll by the user stops following at once. The "Jump to latest" pill
+  appears (5.25).
+- Following resumes when the user scrolls back to within 24 of the end, uses the pill,
+  presses End, or sends a message.
+- While not following, what the user is reading does not move: the top visible block
+  stays where it is when blocks above or below change height, and new blocks are added
+  out of sight. An approval or question that arrives does not scroll the view; the pill
+  says so.
+- Streamed text is drawn at most 30 times a second, and only for the session on screen.
+- Each session keeps its scroll position and whether it was following for as long as it
+  is in memory. A session opened afresh starts at its end, following.
+- Resizing the window keeps the end in view when following, else the top visible block.
+
+### 7.7 Long content
+
+| Content | Limit | Beyond it |
+|---|---|---|
+| A user message | 12 lines | The first 10 and "Show all n lines". |
+| A code block | 40 lines | The first 24 and "Show all n lines". Colouring only up to 400 lines. |
+| Tool output in a card | 12 lines visible | Scrolls inside the card; "Show all" loads up to 64 KB; beyond that the saved file is named. |
+| A diff | 400 lines | The first 200 and "Show all n lines"; 1 MB: not shown. |
+| A diff in an approval card | 18 lines visible | Scrolls inside the card. |
+| A plan in a plan card | Half the transcript's height | Scrolls inside the card. |
+| Reasoning, while it streams | 8 lines | Earlier lines scroll away; all of it afterwards. |
+| The transcript | 200 cells in memory (100 in low-memory mode) | "Show 100 earlier messages". |
+| A line in code, a diff, tool output | The width | Sideways scrolling; never wrapped unless "Wrap code" is on. |
+| A title, a path, a label | Its box | An ellipsis (paths in the middle) and a tooltip. |
+| Sessions under a project | 5 | "Show n more", 10 at a time. |
+| The composer | 10 lines, or 40 % of the chat area | Scrolls inside. |
+
+### 7.8 Several sessions at once
+
+- Sessions are independent. Opening another one stops nothing; a session keeps working in
+  the background until it finishes or needs the user.
+- Only the session on screen is drawn. A background session reaches the interface as a
+  change of state (5.9), at most 4 times a second, and nothing else.
+- The sidebar is where the user sees all of them: the glyph and second line of each row,
+  the badge on a closed project, and the count on the Dock icon or in the window title.
+  "Next session that needs you" (⇧⌘A, Ctrl+Shift+A) walks through those waiting.
+- The order of rows does not change because a state changed. Rows move only when a
+  session gets a new message from the user.
+- **One local model, several sessions.** A local model serves one session at a time,
+  because its cache holds one conversation. A session that needs it while another has it
+  is "queued": its row and status line say so, with the price of the switch ("will re-read
+  18K tok, about 2.5 min"). When the model is free it goes to the session that has waited
+  longest. Before sending in a session that does not hold the model, the Send button's
+  tooltip states the same price. Cloud models are not queued.
+- A session that has not been looked at for a while may be put to sleep by the engine.
+  The user sees no difference except three skeleton blocks for a moment on return.
+- Each session keeps its own draft, view, scroll position and inspector tab.
+- Quitting with sessions at work asks first: "2 sessions are still working. They stop now
+  and can be resumed later." with "Cancel" and "Quit". Archiving or deleting a working
+  session asks in the same way.
+
+### 7.9 Words and numbers
+
+- Sentence case. No exclamation marks. No "please", no "oops", no "successfully".
+- A button says what it does ("Revert", "Allow once"), not "OK" or "Yes". Anything that
+  opens a further question ends in an ellipsis.
+- The product is "LOW" in every sentence; never "I", never "the assistant".
+- Tokens: below 1,000 as they are; from 1,000, one decimal and K ("18.2K"); from 100,000
+  no decimal ("128K"). "tok" in dense lines, "tokens" in sentences.
+- Speeds: "118 tok/s"; one decimal below 20 ("12.4 tok/s").
+- Sizes: GB with one decimal from 1 GB, else whole MB.
+- Elapsed time: m:ss ("0:42", "12:05"). Estimates: "about 31 s", "about 2.5 min", "about
+  1 h 10 min"; never a false precision.
+- Relative time: now, 2m, 18m, 2h, 1d, 3d, then a date.
+- Money: "$0.042" below one dollar, "$1.37" above.
+- Percentages are whole numbers.
+
+## 8. Accessibility
+
+The target is WCAG 2.2 level AA for the rich view on both platforms.
+
+### 8.1 Seeing
+
+- **Contrast**: the ratios and exceptions of 3.4. `high-contrast` reaches 7 : 1 for text
+  and draws every edge in white.
+- **Not by colour alone**: every state has a glyph and a word (5.9); added and removed
+  lines have `+` and `−`; the meter adds a glyph and words when it warns (5.18); the mode
+  picker shows the mode's name; errors have an icon and text. The `mono` theme is the
+  test: the app must be fully usable in it.
+- **Focus** is always visible: a 2 pt `accent` ring with at least 3 : 1 against what is
+  around it, or the caret in text.
+- **Text size**: six steps up to 150 % (3.5). At 150 % nothing overlaps or is cut without
+  an ellipsis and a tooltip; rows grow; the composer's controls fall back to icons before
+  they would wrap.
+- **Targets**: at least 24 x 24, 4 apart.
+- **Motion**: nothing flashes; the only repeated movement is a stepped spinner; "Reduce
+  motion" removes all of it (3.8).
+
+### 8.2 Without a pointer
+
+Everything can be done from the keyboard (7.1, 7.2). Specifically: every hover-only
+control also appears on focus and in a context menu; every drag has another way (pane
+widths with arrow keys on the grip; dropping files with `@` completion; dropping a folder
+with "Add a project"); every double click has a menu item; no action depends on timing.
+Esc always backs out one level and never loses text.
+
+### 8.3 Screen readers
+
+Every interactive element has a role, a name, and where it applies a value and a state.
+The names below are fixed: tests on both platforms look elements up by them (12.4).
+Braces mark the parts that vary.
+
+| Element | Role | Name | Value or state |
+|---|---|---|---|
+| New session button | button | New session | |
+| Sidebar search | text field | Search sessions | |
+| Sidebar list | list | Sessions | |
+| Project row | row, expandable | {name}, project | expanded or collapsed; "{n} need you" when so |
+| Session row | row | {title} | "{state word}, {detail}, {project}, {time}"; selected |
+| Local model row | button | Local model {name} | "Ready, 7.9 of 10.6 gigabytes, 1 waiting" |
+| Navigation rows | button | Local models; Settings | selected |
+| Sidebar toggle, inspector toggle | toggle button | Sidebar; Inspector | pressed |
+| Session title | heading | {title} | |
+| View switch | radio group; radios | View; Rich, Terminal | checked |
+| Changes chip | button | Changes | "2 files, 42 added, 4 removed" |
+| More | button with menu | More actions | |
+| Transcript | list (a log) | Conversation | |
+| User message | item | You | {text} |
+| Assistant message | item | LOW | {text} |
+| Reasoning row | button, expandable | Reasoning | "{n} words"; expanded or collapsed |
+| Tool row | button, expandable | {verb} {argument} | "{state}, {details}" |
+| Group row | button, expandable | Explored | "4 files, 2 searches" |
+| Approval card | group | Approval needed: {title} | |
+| Its buttons | button | Allow once; Always allow; Deny; Stop turn | |
+| Question card | group | LOW asks: {question} | |
+| Its options | button | {n}: {option} | |
+| Composer text | multi-line text field | Message | |
+| Composer controls | button with menu | Add; Permission mode; Model; Reasoning effort | the current choice |
+| Send, Stop | button | Send; Stop | disabled when so |
+| Plan strip | button | Plan | "3 of 5 done. Now: {step}" |
+| Chat status line | status | {its text} | |
+| Context meter | button | Context | "28 percent used, 18.2K of 64K tokens, re-reading takes about 2.5 minutes" |
+| "Jump to latest" | button | Jump to latest; Approval needed; Question waiting | |
+| Inspector tabs | tab list; tabs | Inspector; Changes, Plan, Context, Model | selected; the badge as "2 files", "3 of 5" |
+| File row | row | {path} | "changed (or created), 18 added, 4 removed, reviewed" |
+| Revert buttons | button | Revert this file; Revert all | |
+| Reviewed checkbox | checkbox | Mark as reviewed | checked |
+| Diff view | text area, read-only | Diff of {path} | lines read as "added: …", "removed: …" |
+| To-do item | item | {text} | pending, in progress, done |
+| Memory-fit bar | image | Memory | "7.9 of 10.6 gigabytes. Weights 5.4, KV cache 2.1, compute 0.4, free 2.7" |
+| Progress bar | progress indicator | {what it measures} | percent |
+| Spinner | progress indicator | Working | |
+| Fit chip | text | Fits; Tight; Too big | |
+| Command palette | dialog; text field; list | Command palette; Search; Results | |
+| Toast, banner | alert (errors, warnings) or status | {its text} | |
+| Terminal grid | text area | Terminal view | the visible text |
+
+Icons that only repeat a label are hidden from assistive technology. Keycaps inside
+buttons are not read as part of the name; the shortcut is exposed as the element's
+keyboard shortcut where the platform has that notion.
+
+**What is announced** without the user asking:
+
+| Event (session on screen) | Announcement | Urgency |
+|---|---|---|
+| An approval is needed | Approval needed: {title} | at once |
+| A question is asked | LOW asks: {question} | at once |
+| A turn ends | LOW finished. {n} files changed. | when idle |
+| A turn fails | {the error's first sentence} | at once |
+| The turn was stopped | Stopped | when idle |
+| A toast appears | {its title and text} | when idle; errors at once |
+
+Streamed text, tool steps and the ticking status line are not announced; they can be read
+by moving through the transcript. Background sessions announce through notifications.
+
+How: in SwiftUI, `accessibilityLabel`, `accessibilityValue`, `accessibilityAddTraits`,
+`accessibilityElement(children:)` for composed rows, and
+`AccessibilityNotification.Announcement` for announcements. In egui, `Response::widget_info`
+with `WidgetInfo::labeled(role, enabled, name)` and `current_text_value`, as
+`session_ui.rs` does today, and one hidden status node with a polite or assertive live
+setting whose text is the last announcement.
+
+### 8.4 The terminal view
+
+It is one text area whose value is the visible screen. Changes are not announced, and its
+contents are not separate elements. It meets the keyboard and contrast requirements but
+not the screen-reader ones, and it is never the only way to do anything: the rich view is
+one key away (F2), and Settings says so beside "Default view".
+
+## 9. Platform adaptation
+
+### 9.1 The same everywhere
+
+Routes and what each contains; the four regions and their order; every component's
+anatomy, sizes, colours, states and words; the token file; the status glyphs; the
+keyboard map (with Cmd for Ctrl); what is remembered; what is announced; the terminal
+view's place and behaviour; the rules of sections 7, 8 and 10. A user who moves between a
+Mac and a Windows machine finds every control in the same place doing the same thing.
+
+### 9.2 What follows the platform
+
+| Matter | macOS (SwiftUI) | Windows, Linux, older macOS (egui) |
+|---|---|---|
+| Title bar and window controls | The system's, merged with the header: `NavigationSplitView` under a unified toolbar (52 pt) without a title. The sidebar runs the window's full height. | The system's own title bar above the content, titled "LOW" (or "(2) LOW"). The header band (44) is the first row of the content. |
+| Header | Toolbar items: sidebar toggle (the system's), project and title as the principal item, then the view switch, changes chip, inspector toggle and more. | Drawn by LOW (6.1.2). |
+| Sidebar | The sidebar column, with `.scrollContentBackground(.hidden)` and an opaque `sidebar` fill. No translucent material. Width limits through `navigationSplitViewColumnWidth(min:ideal:max:)`. | `egui::Panel::left`, resizable within the same limits. |
+| Inspector | `.inspector(isPresented:)` with `inspectorColumnWidth(min:ideal:max:)`. Its tabs are a 36 pt bar under the toolbar. | `egui::Panel::right`. Its tabs are the 44 pt band beside the header. |
+| Narrow windows | Minimum 640 x 400; panes stay docked, one at a time (4.5). | Minimum 480 x 360; panes become drawers (4.5). |
+| Menu bar | A full menu bar built from the keyboard map: LOW (About, Settings…, Quit), File (New Session, New Session In…, Add Project…, Close Window), Edit (the standard items), View (Sidebar, Inspector, Rich View, Terminal View, Changes, text size, density), Session (Stop, Next Mode, Model…, Effort…, Compact…, Rewind Last Turn…, Rename, Archive), Window, Help (Keyboard Shortcuts, Documentation). | No menu bar. The palette lists every action. |
+| Settings | The Settings scene: a separate window, 780 x 560 or more, opened with ⌘,. | A route in the main window (6.4). |
+| Menus and context menus | The system's menus (`Menu`, `.contextMenu`), with the items, order and words of this specification. | LOW's menu (5.5). |
+| Popovers and dialogs | `.popover` and `.sheet` with the content specified here; confirmations of destructive actions use `.confirmationDialog`. | LOW's popover and dialog (5.11), `egui::Modal` for dialogs. |
+| Tooltips | `.help()`, with the shortcut in the text: "Sidebar (⌘B)". | LOW's tooltip with keycaps (5.11). |
+| Fonts | SF Pro and SF Mono through `Font.system`. | The bundled subset and Hack (3.5). |
+| Icons | SF Symbols, except the mark, `thought` and all glyphs (3.9). | Path-drawn (3.9). |
+| Keys in text | ⌘ ⇧ ⌥ ⌃ ↩ symbols, one keycap per chord. | Words, one keycap per key. |
+| Composer | An `NSTextView` in a representable, so Return handling, input methods and the completion popup behave; the system's caret. | `egui::TextEdit::multiline` with the completion popup; a still caret. |
+| Scrollbars | The system's overlay scrollers. | Floating, 8 wide (4.4). |
+| Text scale | Multiplies type and control sizes (3.5). | The zoom factor: everything scales. |
+| Keyboard navigation | Tab reaches all controls only with the system setting on (7.2). | Tab reaches all controls. |
+| File and folder choosers | `NSOpenPanel` / `fileImporter`. | `rfd`. |
+| Notifications and badge | `UNUserNotificationCenter`; a count on the Dock icon. | `notify-rust`; a count in the window title and an attention request. |
+| Keys storage | The keychain. | The platform's credential store, else `credentials.toml`. |
+| Reduce motion, contrast | Read from the system (`accessibilityReduceMotion`; "Increase contrast" suggests the `high-contrast` theme once, as a toast with "Switch"). | Settings only. |
+| Light and dark | "Follow the system" uses the system's appearance. | "Follow the system" uses what the window toolkit reports; where it reports nothing, the dark theme. |
+| Terminal grid | An `NSView` drawing runs with Core Text. | The existing cell painter (`term/grid.rs`). |
+| Full screen, window tabs | Full screen is supported; window tabbing is turned off. | Whatever the window manager does. |
+
+Custom-drawn in SwiftUI so that both apps match: buttons, icon buttons, the segmented
+control, pickers' closed state, fields' outline, chips, badges, rows, tabs, cards,
+toasts, banners, the palette, and everything in the transcript and composer. Each is a
+small `View` with a `ButtonStyle` or shape background that reads the tokens; none wraps a
+stock control whose look the system owns.
+
+Right-to-left layouts and translations are not part of version 1. All text is in English
+and laid out left to right; strings are kept in one table per app so that this can change.
+
+## 10. Low-end rendering
+
+The app must stay light beside a model that is using most of the machine. These rules
+bind the design as much as the code: a mockup that needs a blur is wrong.
+
+### 10.1 What the design never uses
+
+1. **Blur and translucent materials**: no background blur, no vibrancy, no frosted
+   panels. The sidebar is opaque on every platform.
+2. **Large or stacked shadows**: one shadow of blur 12 or 24, under at most two floating
+   surfaces at a time, never under scrolling content.
+3. **Gradients, images, illustrations, avatars, animated pictures.** Fills are flat.
+   Icons are vectors of a few points.
+4. **Continuous animation**: no shimmer, pulse, marquee, typing dots, progress stripes or
+   animated gradients. The one spinner moves in 8 or 4 steps a second (3.8).
+5. **Layout animation** in the transcript, lists or panes' contents. Only opacity, a
+   floating surface's position, and the two side panes' width change over time.
+6. **Per-frame work**: nothing may ask for a redraw on every frame. No hover effect that
+   follows the pointer continuously (no spotlight, no parallax, no magnification).
+7. **Translucency over text** other than the state layers of 3.3, which are flat fills.
+8. **Timers while idle**: no blinking, no clock, no polling that redraws. Relative times
+   refresh when something else causes a redraw.
+9. **Wide repaint for a small change**: a streaming reply changes one block; a download
+   changes one bar by whole points; a status change redraws one row.
+10. **Unbounded lists**: every list that can grow is windowed (the transcript, session
+    lists, logs, diffs, catalog files).
+
+### 10.2 Budgets
+
+| What | Limit | Token |
+|---|---|---|
+| Frames while nothing changes, window visible | 0 | n/a |
+| Frames while the window is hidden or covered | 0, also in the middle of a turn | n/a |
+| Redraws for streamed text | 30 a second | `motion.stream_fps` |
+| Redraws while a local model reads the prompt | 4 a second | `motion.spinner_fps_reading` |
+| Redraws for the spinner and elapsed time otherwise | 8 a second | `motion.spinner_fps` |
+| State changes drawn for background sessions | 4 a second, all together | `motion.status_fps_background` |
+| Redraws for a download | when the bar gains a point or the text changes; at most 2 a second | n/a |
+| Floating surfaces with a shadow at once | 2 | n/a |
+| Cells laid out in the transcript | those in view plus one screen above and below | n/a |
+| Cells kept per session on screen | 200, plus pages the user asked for | n/a |
+| Sessions kept ready for instant return | 3 | n/a |
+| Frame build time, 95th percentile, 10,000-cell session | 4 ms on the reference Mac; to be set for the 8 GB reference machine | n/a |
+
+Measured figures and the method are in `docs/app-perf.md`.
+
+### 10.3 Low-memory mode
+
+On by default when the machine has 8 GB of memory or less; a setting otherwise (6.4). It
+is a set of switches (`[low_memory]`), and the user is told once, by a neutral toast:
+"Low-memory mode is on to leave room for the model. Change it in Settings."
+
+| Normally | In low-memory mode |
+|---|---|
+| Syntax colours in code blocks | Off: plain `code` colour |
+| Shadows under floating surfaces | Off: a `border_strong` outline instead |
+| Transitions (3.8) | Off; reduced motion is on |
+| The spinner rotates 8 times a second | 4 times a second |
+| Streamed text is drawn 30 times a second | 20 times a second |
+| 200 cells per session, 100 more per page | 100 cells, 50 per page |
+| 3 sessions kept ready | 1 |
+| Skeletons while loading | The word "Loading" |
+| Idle sessions sleep after 10 minutes | After 3 minutes |
+| Theme previews in Settings drawn for every theme | Drawn for the visible rows only |
+
+The model manager also warns in this mode when a plan leaves less than 1 GB for the rest
+of the system: a warning banner, "This model leaves 0.6 GB for everything else. LOW and
+other applications may become slow."
+
+### 10.4 What each toolkit must do
+
+**egui.**
+
+- Never call `Ui::spinner` or `Context::request_repaint` without a cause. Timed redraws go
+  through one scheduler that asks `request_repaint_after` for the nearest deadline only.
+- `visuals.text_cursor.blink = false`; `style.animation_time = 0.14`, and 0 with reduced
+  motion; `visuals.window_shadow` and `popup_shadow` set from `[elevation]`, or none.
+- The transcript is the virtual list: heights cached by cell version, width, theme and
+  text scale; only visible cells are laid out; `LayoutJob`s cached per cell version.
+- Icons and glyphs are tessellated once per size and colour and reused.
+- A closed pane or a covered route is not laid out at all.
+- No images and no textures besides the font atlas.
+
+**SwiftUI.**
+
+- Each cell is its own observable object, so a streaming update re-evaluates one row.
+- `LazyVStack` in the transcript and lists; no `GeometryReader` inside rows.
+- No `.blur`, no `Material`, no `.shadow` except on the background shape of a floating
+  surface. `.drawingGroup` is not needed and not used.
+- No implicit animation: transcript and status updates run in a transaction with
+  animations disabled; `withAnimation` only for the cases of 3.8.
+- A `TimelineView` exists only while a turn runs. When the window is covered or
+  minimised, the app tells the host to stop sending updates.
+
+### 10.5 Checks
+
+`--self-test` on both apps (12.4) reports, and fails on: frames or host updates in two
+idle seconds, for each of: the workspace with the composer focused, the terminal view,
+the model manager with a paused download, the settings page, and the workspace while a
+background session runs a scripted turn (allowed: state changes only); redraws per second
+during a scripted stream (at most 30) and a scripted read (at most 4); the number of
+shadows drawn in low-memory mode (0); memory with one session; time to the first frame.
