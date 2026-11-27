@@ -4,6 +4,7 @@
 //! that way. The `native` feature adds the window: eframe, the renderer choice, the
 //! `low-app` program and its self-test.
 
+pub mod persist;
 pub mod session_ui;
 pub mod setup;
 pub mod spinner;
