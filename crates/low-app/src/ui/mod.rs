@@ -3,9 +3,11 @@
 //! Every function here reads the [`AppModel`] and returns [`UiAction`]s; none changes the
 //! model. The session on screen is drawn by its own [`SessionUi`].
 
+pub mod fonts;
 pub mod header;
 pub mod onboarding;
 pub mod sidebar;
+pub mod theme;
 pub mod toasts;
 
 use crate::session_ui::SessionUi;
