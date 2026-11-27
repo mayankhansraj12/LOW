@@ -56,6 +56,9 @@ pub struct SessionMeta {
     pub cost_usd: f64,
 }
 
+/// The longest [`AppEvent::Status`] detail, in characters.
+pub const STATUS_DETAIL_MAX: usize = 60;
+
 /// What a session is doing, for the sidebar's status dots.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -308,9 +311,18 @@ pub enum AppEvent {
     SessionClosed {
         id: SessionId,
     },
+    /// A session's status changed, or the words that go with it. Sent only when one of
+    /// the two changed.
     Status {
         id: SessionId,
         status: SessionStatus,
+        /// A few words for the sidebar and notifications, at most [`STATUS_DETAIL_MAX`]
+        /// characters on one line: what a running session does (`Reading 4.1K of 8.1K`,
+        /// `Thinking`, `Running cargo test`), what it waits for (the approval's title, such
+        /// as `edit tests/parser.rs`, or the question), and how its turn ended (`6 files
+        /// changed`, the error's first line). Left out when there is nothing to add.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
     },
     Titled {
         id: SessionId,
@@ -340,12 +352,26 @@ mod tests {
         let e = AppEvent::Status {
             id: SessionId("s1".into()),
             status: SessionStatus::NeedsApproval,
+            detail: Some("edit tests/parser.rs".into()),
         };
         let s = serde_json::to_string(&e).unwrap();
-        assert!(s.contains("\"needs_approval\""), "{s}");
+        assert_eq!(
+            s,
+            r#"{"type":"status","data":{"id":"s1","status":"needs_approval","detail":"edit tests/parser.rs"}}"#
+        );
         assert_eq!(serde_json::from_str::<AppEvent>(&s).unwrap(), e);
         assert!(SessionStatus::Asked.needs_user());
         assert!(!SessionStatus::Finished.is_active());
+
+        // Without words the event is written as before, and the old shape still reads.
+        let bare = r#"{"type":"status","data":{"id":"s1","status":"idle"}}"#;
+        let e = AppEvent::Status {
+            id: SessionId("s1".into()),
+            status: SessionStatus::Idle,
+            detail: None,
+        };
+        assert_eq!(serde_json::to_string(&e).unwrap(), bare);
+        assert_eq!(serde_json::from_str::<AppEvent>(bare).unwrap(), e);
     }
 
     #[test]

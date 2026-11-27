@@ -1,8 +1,9 @@
 //! The host: many sessions at once, for the desktop app.
 //!
 //! It owns the project list, the session index and one engine per open session, and turns
-//! each engine's events into [`AppEvent`]s (status dots, "needs approval", finished) for the
-//! app's sidebar. Frontends still talk to an open session through its [`EngineHandle`];
+//! each engine's events into [`AppEvent`]s (status dots, "needs approval", finished, and a
+//! few words such as "Reading 4.1K of 8.1K" or "6 files changed") for the app's sidebar and
+//! notifications. Frontends still talk to an open session through its [`EngineHandle`];
 //! the host only watches. It also runs background jobs (downloads, key checks, model
 //! lists; see [`crate::jobs`]) and reports them as [`AppEvent::Job`].
 
@@ -19,7 +20,7 @@ use crate::wiring::{self, ModelRequest, SessionOptions, Target};
 use low_local::hf::Hub;
 use low_types::{
     AppEvent, Event, JobId, JobSpec, Level, OpenSession, Project, ProjectFlags, ProjectId,
-    SessionId, SessionMeta, SessionStatus, StopReason, UnfinishedJob,
+    STATUS_DETAIL_MAX, SessionId, SessionMeta, SessionStatus, StopReason, UnfinishedJob,
 };
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -131,6 +132,8 @@ struct Slot {
     project: ProjectId,
     engine: EngineHandle,
     status: SessionStatus,
+    /// The words that go with `status` (see [`AppEvent::Status`]).
+    detail: Option<String>,
 }
 
 struct Inner {
@@ -186,6 +189,145 @@ fn status_after(event: &Event, current: SessionStatus, in_turn: bool) -> Option<
         Event::ToolStarted { .. } if !in_turn => Some(SessionStatus::Running),
         Event::ToolFinished { .. } if !in_turn => Some(SessionStatus::Idle),
         _ => next_status(event, current),
+    }
+}
+
+/// A token count as the design writes it: `812`, `4.1K`, `128K`.
+fn tokens(n: u32) -> String {
+    match n {
+        0..1_000 => n.to_string(),
+        _ if n < 99_950 => {
+            let tenths = (n + 50) / 100;
+            format!("{}.{}K", tenths / 10, tenths % 10)
+        }
+        _ => format!("{}K", (n + 500) / 1_000),
+    }
+}
+
+/// `text` as status words: its first line, on one line, cut to [`STATUS_DETAIL_MAX`]
+/// characters with an ellipsis.
+fn clip(text: &str) -> Option<String> {
+    let line = text.lines().find(|l| !l.trim().is_empty())?;
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= STATUS_DETAIL_MAX {
+        return Some(line);
+    }
+    let mut cut: String = line.chars().take(STATUS_DETAIL_MAX - 1).collect();
+    cut.truncate(cut.trim_end().len());
+    cut.push('…');
+    Some(cut)
+}
+
+/// What a running tool call is doing, from its title (`bash cargo test` runs `cargo test`).
+fn tool_words(title: &str) -> Option<String> {
+    match title.strip_prefix("bash ") {
+        Some(command) => clip(&format!("Running {command}")),
+        None => clip(title),
+    }
+}
+
+/// Follows one open session's events for its row in the sidebar: the status, and the few
+/// words that go with it ([`AppEvent::Status`]).
+#[derive(Debug, Default)]
+struct Row {
+    in_turn: bool,
+    /// The model runs on this computer: it reads the prompt (and says how far it got),
+    /// where a cloud model is waited for.
+    local: bool,
+    /// The title of the tool call that runs, to say so again after its approval.
+    tool: Option<String>,
+    /// Files the running turn changed.
+    files: BTreeSet<String>,
+}
+
+impl Row {
+    /// While the model works on the prompt and nothing else is known.
+    fn waiting(&self) -> Option<String> {
+        Some(
+            if self.local {
+                "Reading"
+            } else {
+                "Waiting for the model"
+            }
+            .into(),
+        )
+    }
+
+    /// The status and its words after `event`, from the current ones.
+    fn next(
+        &mut self,
+        event: &Event,
+        status: SessionStatus,
+        said: Option<&str>,
+    ) -> (SessionStatus, Option<String>) {
+        use SessionStatus::*;
+        let new = status_after(event, status, self.in_turn).unwrap_or(status);
+        // Words for a running session, from what it does now; `None`: no news.
+        let doing = match event {
+            Event::TurnStarted { .. } => {
+                self.in_turn = true;
+                self.tool = None;
+                self.files.clear();
+                self.waiting()
+            }
+            Event::ReadProgress(p) if p.total > 0 => Some(format!(
+                "Reading {} of {}",
+                tokens(p.processed.min(p.total)),
+                tokens(p.total)
+            )),
+            Event::ReadProgress(_) => self.waiting(),
+            Event::BlockStart {
+                kind: low_types::BlockKind::Thinking,
+                ..
+            }
+            | Event::ThinkingDelta { .. } => Some("Thinking".into()),
+            Event::BlockStart { .. } | Event::TextDelta { .. } | Event::ToolInputDelta { .. } => {
+                Some("Writing".into())
+            }
+            Event::ToolStarted { title, .. } => {
+                self.tool = Some(title.clone());
+                tool_words(title)
+            }
+            Event::ToolOutput { .. } => self.tool.as_deref().and_then(tool_words),
+            Event::ToolFinished { .. } => {
+                self.tool = None;
+                self.waiting()
+            }
+            Event::FileChanged { path, .. } => {
+                if self.in_turn {
+                    self.files.insert(path.clone());
+                }
+                None
+            }
+            _ => None,
+        };
+        let detail = match (new, event) {
+            (Idle | Starting, _) => None,
+            (NeedsApproval, Event::ApprovalRequested(r)) => clip(&r.title),
+            (Asked, Event::AskRequested(a)) => clip(&a.question),
+            (Failed | Finished, Event::TurnFinished { reason, .. }) => match reason {
+                StopReason::Other { detail } if detail == "max_steps" => {
+                    Some("stopped after too many steps".into())
+                }
+                StopReason::Other { detail } => clip(detail),
+                StopReason::ContextOverflow => Some("the context window is full".into()),
+                StopReason::Refusal { .. } => Some("the model declined".into()),
+                _ => match self.files.len() {
+                    0 => None,
+                    1 => Some("1 file changed".into()),
+                    n => Some(format!("{n} files changed")),
+                },
+            },
+            (Running, _) if doing.is_some() => doing,
+            // A session that just started running without saying what it does.
+            (Running, _) if status != Running => self.waiting(),
+            _ => said.map(str::to_string),
+        };
+        if let Event::TurnFinished { .. } = event {
+            self.in_turn = false;
+            self.tool = None;
+        }
+        (new, detail)
     }
 }
 
@@ -429,12 +571,24 @@ impl Host {
             .unwrap_or_default()
     }
 
+    /// The words that go with an open session's status, as last sent in
+    /// [`AppEvent::Status`].
+    pub fn detail(&self, id: &SessionId) -> Option<String> {
+        self.inner
+            .slots
+            .lock()
+            .unwrap()
+            .get(id)
+            .and_then(|s| s.detail.clone())
+    }
+
     /// The user has seen the session: [`SessionStatus::Finished`] goes back to `Idle`, sent
     /// as [`AppEvent::Status`]. Other statuses, and sessions that are not open, stay.
     pub fn mark_seen(&self, id: &SessionId) {
         let cleared = match self.inner.slots.lock().unwrap().get_mut(id) {
             Some(slot) if slot.status == SessionStatus::Finished => {
                 slot.status = SessionStatus::Idle;
+                slot.detail = None;
                 true
             }
             _ => false,
@@ -443,6 +597,7 @@ impl Host {
             self.emit(AppEvent::Status {
                 id: id.clone(),
                 status: SessionStatus::Idle,
+                detail: None,
             });
         }
     }
@@ -505,6 +660,7 @@ impl Host {
             self.inner.owned_servers.lock().unwrap().insert(id.clone());
         }
         let label = target.label.clone();
+        let local = target.kind.is_local();
         let mut opts = SessionOptions::new(project.path.clone());
         opts.auto_allowed = self.inner.auto_allowed;
         let ec = wiring::engine_config(&opts, &cfg, &self.inner.paths, &target, resume)
@@ -526,9 +682,15 @@ impl Host {
                 project: project.id.clone(),
                 engine: engine.clone(),
                 status,
+                detail: None,
             },
         );
-        self.watch(id.clone(), project.id.clone(), snapshot.busy, rx);
+        let row = Row {
+            in_turn: snapshot.busy,
+            local,
+            ..Row::default()
+        };
+        self.watch(id.clone(), project.id.clone(), row, rx);
         {
             let mut ps = self.inner.projects.lock().unwrap();
             ps.touch(&project.id);
@@ -547,41 +709,38 @@ impl Host {
         })
     }
 
-    /// Follow a session's events from its attach; `busy` says whether a turn was running.
+    /// Follow a session's events from its attach, reporting its status and the words that
+    /// go with it whenever either changes.
     fn watch(
         &self,
         id: SessionId,
         project: ProjectId,
-        busy: bool,
+        mut row: Row,
         mut rx: mpsc::UnboundedReceiver<Event>,
     ) {
         let host = self.clone();
         tokio::spawn(async move {
-            let mut in_turn = busy;
             while let Some(ev) = rx.recv().await {
                 let finished = matches!(ev, Event::TurnFinished { .. });
                 let changed = {
                     let mut slots = host.inner.slots.lock().unwrap();
-                    match slots.get_mut(&id) {
-                        Some(slot) => match status_after(&ev, slot.status, in_turn) {
-                            Some(s) if s != slot.status => {
-                                slot.status = s;
-                                Some(s)
-                            }
-                            _ => None,
-                        },
-                        None => break,
+                    let Some(slot) = slots.get_mut(&id) else {
+                        break;
+                    };
+                    let (status, detail) = row.next(&ev, slot.status, slot.detail.as_deref());
+                    if status != slot.status || detail != slot.detail {
+                        slot.status = status;
+                        slot.detail = detail.clone();
+                        Some((status, detail))
+                    } else {
+                        None
                     }
                 };
-                match ev {
-                    Event::TurnStarted { .. } => in_turn = true,
-                    Event::TurnFinished { .. } => in_turn = false,
-                    _ => {}
-                }
-                if let Some(status) = changed {
+                if let Some((status, detail)) = changed {
                     host.emit(AppEvent::Status {
                         id: id.clone(),
                         status,
+                        detail,
                     });
                 }
                 if finished {
@@ -781,11 +940,461 @@ mod tests {
         while out.len() < n {
             if let AppEvent::Status { status, .. } =
                 wait_for(rx, |e| matches!(e, AppEvent::Status { .. })).await
+                // Only its words changed.
+                && out.last() != Some(&status)
             {
                 out.push(status);
             }
         }
         out
+    }
+
+    /// Statuses and their words as the host reports them, up to and including `last`.
+    async fn worded(
+        rx: &mut mpsc::UnboundedReceiver<AppEvent>,
+        last: SessionStatus,
+    ) -> Vec<(SessionStatus, Option<String>)> {
+        let mut out = Vec::new();
+        loop {
+            if let AppEvent::Status { status, detail, .. } =
+                wait_for(rx, |e| matches!(e, AppEvent::Status { .. })).await
+            {
+                out.push((status, detail));
+                if status == last {
+                    return out;
+                }
+            }
+        }
+    }
+
+    /// Answers every approval with "allow once" and every question with "All tests".
+    fn answer_everything(engine: EngineHandle, mut events: mpsc::UnboundedReceiver<Event>) {
+        tokio::spawn(async move {
+            while let Some(e) = events.recv().await {
+                match e {
+                    Event::ApprovalRequested(r) => engine.send(Op::Approval {
+                        request: r.id,
+                        decision: low_types::Decision::AllowOnce,
+                    }),
+                    Event::AskRequested(a) => engine.send(Op::AskAnswer {
+                        request: a.id,
+                        answer: "All tests".into(),
+                    }),
+                    _ => {}
+                }
+            }
+        });
+    }
+
+    /// A host whose sessions get `target()`, with everything under a new `home`.
+    fn host_with(
+        tag: &str,
+        target: impl Fn() -> Target + Send + Sync + 'static,
+    ) -> (PathBuf, Host, mpsc::UnboundedReceiver<AppEvent>) {
+        let home = std::env::temp_dir().join(format!("low-host-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let h = home.clone();
+        let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+        let mut cfg = HostConfig::new(paths);
+        cfg.targets = Some(Arc::new(move |_req: &ModelRequest| Ok(target())));
+        let (host, rx) = Host::start(cfg);
+        (home, host, rx)
+    }
+
+    /// Feed `events` to `row` from `now`, returning each change of status or words.
+    fn changes(
+        row: &mut Row,
+        now: &mut (SessionStatus, Option<String>),
+        events: impl IntoIterator<Item = Event>,
+    ) -> Vec<(SessionStatus, Option<String>)> {
+        let mut out = Vec::new();
+        for e in events {
+            let next = row.next(&e, now.0, now.1.as_deref());
+            if next != *now {
+                out.push(next.clone());
+                *now = next;
+            }
+        }
+        out
+    }
+
+    fn said(status: SessionStatus, words: &str) -> (SessionStatus, Option<String>) {
+        (status, Some(words.to_string()))
+    }
+
+    #[test]
+    fn token_counts_read_as_the_design_writes_them() {
+        let shown: Vec<String> = [0, 999, 1_000, 4_100, 18_240, 99_949, 99_950, 128_000]
+            .into_iter()
+            .map(tokens)
+            .collect();
+        assert_eq!(
+            shown,
+            ["0", "999", "1.0K", "4.1K", "18.2K", "99.9K", "100K", "128K"]
+        );
+    }
+
+    #[test]
+    fn the_words_follow_each_phase_and_change_only_when_they_read_differently() {
+        use SessionStatus::*;
+        let fin = |reason| Event::TurnFinished {
+            reason,
+            stats: Default::default(),
+        };
+        let read = |processed, total| {
+            Event::ReadProgress(low_types::ReadProgressInfo {
+                processed,
+                total,
+                cached: 0,
+                tok_per_s: 120.0,
+            })
+        };
+        let started = |title: &str| Event::ToolStarted {
+            call: "c1".into(),
+            name: "x".into(),
+            title: title.into(),
+        };
+        let done = Event::ToolFinished {
+            call: "c1".into(),
+            summary: Default::default(),
+        };
+        let changed = |path: &str| Event::FileChanged {
+            path: path.into(),
+            call: "c1".into(),
+            created: false,
+            added: 1,
+            removed: 0,
+        };
+        let approval = |title: &str| {
+            Event::ApprovalRequested(low_types::ApprovalRequest {
+                id: low_types::RequestId(1),
+                call: low_types::ToolCall {
+                    id: "c1".into(),
+                    name: "edit".into(),
+                    input: serde_json::json!({}),
+                },
+                kind: low_types::ToolKind::Edit,
+                title: title.into(),
+                preview: None,
+                preview_kind: low_types::PreviewKind::Diff,
+                risk: Vec::new(),
+                suggested_rule: None,
+            })
+        };
+
+        // A local model: how far it read, in the design's numbers.
+        let mut row = Row {
+            local: true,
+            ..Row::default()
+        };
+        let mut now = (Idle, None);
+        let got = changes(
+            &mut row,
+            &mut now,
+            [
+                Event::TurnStarted { turn: 1 },
+                read(4_100, 8_100),
+                read(4_120, 8_100),
+                read(8_100, 8_100),
+                Event::ThinkingDelta {
+                    index: 0,
+                    text: "hmm".into(),
+                },
+                Event::TextDelta {
+                    index: 1,
+                    text: "x".into(),
+                },
+                Event::TextDelta {
+                    index: 1,
+                    text: "y".into(),
+                },
+                started("bash cargo test parser"),
+                Event::ToolOutput {
+                    call: "c1".into(),
+                    chunk: "ok\n".into(),
+                },
+                done.clone(),
+                started("edit tests/parser.rs"),
+                approval("edit tests/parser.rs"),
+                done.clone(),
+                changed("tests/parser.rs"),
+                changed("src/lexer.rs"),
+                changed("tests/parser.rs"),
+                fin(StopReason::EndTurn),
+            ],
+        );
+        assert_eq!(
+            got,
+            [
+                said(Running, "Reading"),
+                said(Running, "Reading 4.1K of 8.1K"),
+                said(Running, "Reading 8.1K of 8.1K"),
+                said(Running, "Thinking"),
+                said(Running, "Writing"),
+                said(Running, "Running cargo test parser"),
+                said(Running, "Reading"),
+                said(Running, "edit tests/parser.rs"),
+                said(NeedsApproval, "edit tests/parser.rs"),
+                said(Running, "Reading"),
+                said(Finished, "2 files changed"),
+            ]
+        );
+
+        // A cloud model is waited for; a question shows its first line; an approved tool says
+        // it runs again; errors show their first line, cut to fit.
+        let mut row = Row::default();
+        let mut now = (Idle, None);
+        let long = format!("HTTP 500: {}\nmore", "overloaded ".repeat(10));
+        let got = changes(
+            &mut row,
+            &mut now,
+            [
+                Event::TurnStarted { turn: 1 },
+                started("bash cargo build"),
+                approval("bash cargo build"),
+                Event::ToolOutput {
+                    call: "c1".into(),
+                    chunk: "Compiling\n".into(),
+                },
+                done.clone(),
+                Event::AskRequested(low_types::AskRequest {
+                    id: low_types::RequestId(2),
+                    question: "Run the whole   suite,\nor only the parser tests?".into(),
+                    options: Vec::new(),
+                }),
+                Event::TextDelta {
+                    index: 0,
+                    text: "ok".into(),
+                },
+                fin(StopReason::Other {
+                    detail: long.clone(),
+                }),
+            ],
+        );
+        let cut = got.last().unwrap().1.clone().unwrap();
+        assert!(cut.chars().count() <= STATUS_DETAIL_MAX, "{cut}");
+        assert!(
+            cut.starts_with("HTTP 500: overloaded") && cut.ends_with('…'),
+            "{cut}"
+        );
+        assert_eq!(
+            got,
+            [
+                said(Running, "Waiting for the model"),
+                said(Running, "Running cargo build"),
+                said(NeedsApproval, "bash cargo build"),
+                said(Running, "Running cargo build"),
+                said(Running, "Waiting for the model"),
+                said(Asked, "Run the whole suite,"),
+                said(Running, "Writing"),
+                (Failed, Some(cut.clone())),
+            ]
+        );
+
+        // Other endings; a turn without changes says nothing more; the user's own commands.
+        for (reason, status, words) in [
+            (
+                StopReason::Other {
+                    detail: "max_steps".into(),
+                },
+                Failed,
+                Some("stopped after too many steps"),
+            ),
+            (
+                StopReason::ContextOverflow,
+                Failed,
+                Some("the context window is full"),
+            ),
+            (
+                StopReason::Refusal { category: None },
+                Finished,
+                Some("the model declined"),
+            ),
+            (StopReason::EndTurn, Finished, None),
+            (StopReason::Interrupted, Idle, None),
+        ] {
+            let mut now = (Idle, None);
+            let got = changes(
+                &mut row,
+                &mut now,
+                [Event::TurnStarted { turn: 2 }, fin(reason)],
+            );
+            assert_eq!(
+                got.last().unwrap(),
+                &(status, words.map(str::to_string)),
+                "{status:?}"
+            );
+        }
+        let mut now = (Finished, Some("2 files changed".into()));
+        let got = changes(&mut row, &mut now, [started("bash ls"), done]);
+        assert_eq!(got, [said(Running, "Running ls"), (Idle, None)]);
+    }
+
+    #[tokio::test]
+    async fn the_host_says_what_a_session_is_doing() {
+        use SessionStatus::*;
+        let (home, host, mut rx) = host_with("worded", || {
+            let mut t = mock_target("");
+            t.provider = Arc::new(MockProvider::new([
+                MockReply::tool("r1", "read", serde_json::json!({"path": "a.txt"}))
+                    .with_thinking("Look first."),
+                MockReply::tool(
+                    "e1",
+                    "edit",
+                    serde_json::json!({"path": "a.txt", "old": "one", "new": "two"}),
+                ),
+                MockReply::tool(
+                    "q1",
+                    "ask",
+                    serde_json::json!({"question": "Run the whole suite, or only the parser tests?"}),
+                ),
+                MockReply::text("done"),
+            ]));
+            t
+        });
+        let dir = home.join("proj");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+        let p = host.add_project(&dir).unwrap();
+        let s = host
+            .open(OpenSession::New {
+                project: p.id.clone(),
+                model: None,
+            })
+            .await
+            .unwrap();
+        let (_snap, events) = s.engine.attach().await.unwrap();
+        answer_everything(s.engine.clone(), events);
+        s.engine.send(Op::UserMessage {
+            text: "fix a.txt".into(),
+        });
+        assert_eq!(
+            worded(&mut rx, Finished).await,
+            [
+                said(Running, "Waiting for the model"),
+                said(Running, "Thinking"),
+                said(Running, "Writing"),
+                said(Running, "read a.txt"),
+                said(Running, "Waiting for the model"),
+                said(Running, "Writing"),
+                said(Running, "edit a.txt"),
+                said(NeedsApproval, "edit a.txt"),
+                said(Running, "Waiting for the model"),
+                said(Running, "Writing"),
+                said(
+                    Running,
+                    "ask Run the whole suite, or only the parser tests?"
+                ),
+                said(Asked, "Run the whole suite, or only the parser tests?"),
+                said(Running, "Waiting for the model"),
+                said(Running, "Writing"),
+                said(Finished, "1 file changed"),
+            ]
+        );
+        assert_eq!(host.detail(&s.id).as_deref(), Some("1 file changed"));
+
+        // Seeing it clears the words with the status.
+        host.mark_seen(&s.id);
+        assert_eq!(worded(&mut rx, Idle).await, [(Idle, None)]);
+        assert_eq!(host.detail(&s.id), None);
+
+        // The script has no more replies, so the next turn fails with the provider's error.
+        s.engine.send(Op::UserMessage {
+            text: "again".into(),
+        });
+        assert_eq!(
+            worded(&mut rx, Failed).await,
+            [
+                said(Running, "Waiting for the model"),
+                said(Failed, "mock script exhausted"),
+            ]
+        );
+        host.shutdown().await;
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A local model that says how far it read before each reply.
+    struct Reads {
+        inner: MockProvider,
+        progress: Vec<(u32, u32)>,
+    }
+
+    #[async_trait::async_trait]
+    impl low_providers::Provider for Reads {
+        fn id(&self) -> &str {
+            "local"
+        }
+        fn kind(&self) -> ProviderKind {
+            ProviderKind::LlamaServer
+        }
+        async fn list_models(
+            &self,
+        ) -> Result<Vec<low_types::ModelInfo>, low_providers::ProviderError> {
+            self.inner.list_models().await
+        }
+        async fn stream(
+            &self,
+            req: low_providers::ChatRequest,
+            cancel: low_providers::CancellationToken,
+        ) -> Result<low_providers::EventStream, low_providers::ProviderError> {
+            use futures_util::StreamExt;
+            let rest = self.inner.stream(req, cancel).await?;
+            let read: Vec<_> = self
+                .progress
+                .iter()
+                .map(|&(processed, total)| {
+                    Ok(low_types::StreamEvent::ReadProgress {
+                        processed,
+                        total,
+                        cached: 0,
+                        ms: 100.0,
+                    })
+                })
+                .collect();
+            Ok(Box::pin(futures_util::stream::iter(read).chain(rest)))
+        }
+        fn cache_profile(&self) -> low_providers::CacheProfile {
+            self.inner.cache_profile()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_local_model_says_how_far_it_has_read() {
+        use SessionStatus::*;
+        let (home, host, mut rx) = host_with("reading", || {
+            let mut t = mock_target("");
+            t.provider = Arc::new(Reads {
+                inner: MockProvider::new([MockReply::text("done")]),
+                progress: vec![(4_100, 8_100), (4_120, 8_100), (8_100, 8_100)],
+            });
+            t.kind = ProviderKind::LlamaServer;
+            t.label = "local/demo".into();
+            t
+        });
+        let dir = home.join("proj");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = host.add_project(&dir).unwrap();
+        let s = host
+            .open(OpenSession::New {
+                project: p.id.clone(),
+                model: None,
+            })
+            .await
+            .unwrap();
+        s.engine.send(Op::UserMessage { text: "hi".into() });
+        assert_eq!(
+            worded(&mut rx, Finished).await,
+            [
+                said(Running, "Reading"),
+                said(Running, "Reading 4.1K of 8.1K"),
+                said(Running, "Reading 8.1K of 8.1K"),
+                said(Running, "Writing"),
+                (Finished, None),
+            ]
+        );
+        host.shutdown().await;
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[cfg(unix)]
@@ -874,6 +1483,7 @@ mod tests {
             if let AppEvent::Status {
                 id,
                 status: SessionStatus::Finished,
+                ..
             } = wait_for(&mut rx, |e| matches!(e, AppEvent::Status { .. })).await
             {
                 finished.insert(id);
@@ -936,7 +1546,8 @@ mod tests {
             rx.try_recv().ok(),
             Some(AppEvent::Status {
                 id: s.id.clone(),
-                status: SessionStatus::Idle
+                status: SessionStatus::Idle,
+                detail: None,
             })
         );
         host.mark_seen(&s.id);

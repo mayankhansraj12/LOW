@@ -68,7 +68,7 @@ fn host(m: &mut AppModel, e: AppEvent) -> Vec<Effect> {
             }
             Vec::new()
         }
-        AppEvent::Status { id, status } => {
+        AppEvent::Status { id, status, .. } => {
             let previous = m.status(&id);
             let shown = if status == SessionStatus::Finished && on_screen(m, &id) {
                 SessionStatus::Idle
@@ -1181,6 +1181,7 @@ mod tests {
             AppEvent::Status {
                 id: sid("a1"),
                 status: SessionStatus::NeedsApproval,
+                detail: None,
             },
         );
         assert!(matches!(&fx[..], [Effect::Notify(n)] if n.body.contains("approval")));
@@ -1193,6 +1194,7 @@ mod tests {
             AppEvent::Status {
                 id: sid("a1"),
                 status: SessionStatus::Finished,
+                detail: None,
             },
         );
         assert_eq!(m.status(&sid("a1")), SessionStatus::Finished);
@@ -1210,6 +1212,7 @@ mod tests {
             AppEvent::Status {
                 id: sid("a1"),
                 status: SessionStatus::Finished,
+                detail: None,
             },
         );
         assert_eq!(m.status(&sid("a1")), SessionStatus::Idle);
@@ -1219,6 +1222,7 @@ mod tests {
             AppEvent::Status {
                 id: sid("b1"),
                 status: SessionStatus::Failed,
+                detail: None,
             },
         );
         assert!(
@@ -1227,6 +1231,7 @@ mod tests {
                 AppEvent::Status {
                     id: sid("b1"),
                     status: SessionStatus::Failed,
+                    detail: None,
                 },
             )
             .is_empty()
