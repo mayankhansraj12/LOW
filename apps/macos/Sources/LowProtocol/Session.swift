@@ -114,13 +114,16 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
     public var item: ItemID?
     /// Tool cells, once the call finished.
     public var summary: ToolSummary?
+    /// How long the cell streamed ("thought for 4 s"), once it stopped; `nil` when not
+    /// known, e.g. for cells replayed from a session log.
+    public var elapsedMs: Int?
 
     public var id: Int { index }
 
     public init(
         index: Int, version: Int, kind: CellKind, level: Level? = nil, title: String = "",
         text: String = "", textLen: Int? = nil, blocks: [Block] = [], streaming: Bool = false,
-        item: ItemID? = nil, summary: ToolSummary? = nil
+        item: ItemID? = nil, summary: ToolSummary? = nil, elapsedMs: Int? = nil
     ) {
         self.index = index
         self.version = version
@@ -133,6 +136,7 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         self.streaming = streaming
         self.item = item
         self.summary = summary
+        self.elapsedMs = elapsedMs
     }
 
     enum CodingKeys: String, CodingKey {
@@ -147,6 +151,7 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         case streaming
         case item
         case summary
+        case elapsedMs = "elapsed_ms"
     }
 }
 
@@ -161,8 +166,11 @@ public enum CellPatch: Codable, Hashable, Sendable {
     /// Replace `blocks[from...]` (streaming markdown re-parses only the tail).
     case blocks(
         index: Int, version: Int, from: Int, blocks: [Block], textLen: Int, streaming: Bool)
-    /// The cell stopped streaming, or a tool call finished.
-    case meta(index: Int, version: Int, streaming: Bool, summary: ToolSummary?)
+    /// The cell stopped streaming, or a tool call finished. `summary` and `elapsedMs`
+    /// replace the cell's when present and leave them as they are when `nil`.
+    case meta(
+        index: Int, version: Int, streaming: Bool, summary: ToolSummary? = nil,
+        elapsedMs: Int? = nil)
     /// A patch this client does not know: re-attach to recover.
     case unknown(op: String)
 
@@ -171,7 +179,7 @@ public enum CellPatch: Codable, Hashable, Sendable {
         switch self {
         case .put(let cell): cell.index
         case .append(let index, _, _), .blocks(let index, _, _, _, _, _),
-            .meta(let index, _, _, _):
+            .meta(let index, _, _, _, _):
             index
         case .unknown: nil
         }
@@ -188,6 +196,7 @@ public enum CellPatch: Codable, Hashable, Sendable {
         case textLen = "text_len"
         case streaming
         case summary
+        case elapsedMs = "elapsed_ms"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -214,7 +223,8 @@ public enum CellPatch: Codable, Hashable, Sendable {
                 index: try c.decode(Int.self, forKey: .index),
                 version: try c.decode(Int.self, forKey: .version),
                 streaming: try c.decode(Bool.self, forKey: .streaming),
-                summary: try c.decodeIfPresent(ToolSummary.self, forKey: .summary))
+                summary: try c.decodeIfPresent(ToolSummary.self, forKey: .summary),
+                elapsedMs: try c.decodeIfPresent(Int.self, forKey: .elapsedMs))
         default:
             self = .unknown(op: op)
         }
@@ -239,12 +249,13 @@ public enum CellPatch: Codable, Hashable, Sendable {
             try c.encode(blocks, forKey: .blocks)
             try c.encode(textLen, forKey: .textLen)
             try c.encode(streaming, forKey: .streaming)
-        case .meta(let index, let version, let streaming, let summary):
+        case .meta(let index, let version, let streaming, let summary, let elapsedMs):
             try c.encode("meta", forKey: .op)
             try c.encode(index, forKey: .index)
             try c.encode(version, forKey: .version)
             try c.encode(streaming, forKey: .streaming)
             try c.encodeIfPresent(summary, forKey: .summary)
+            try c.encodeIfPresent(elapsedMs, forKey: .elapsedMs)
         case .unknown(let op):
             try c.encode(op, forKey: .op)
         }

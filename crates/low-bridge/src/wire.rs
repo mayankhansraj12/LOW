@@ -722,6 +722,10 @@ pub struct Cell {
     /// Tool cells, once the call finished.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<ToolSummary>,
+    /// How long the cell streamed ("thought for 4 s"), once it stopped. Left out when not
+    /// known, e.g. for cells replayed from a session log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elapsed_ms: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -762,13 +766,16 @@ pub enum CellPatch {
         text_len: u32,
         streaming: bool,
     },
-    /// The cell stopped streaming, or a tool call finished.
+    /// The cell stopped streaming, or a tool call finished. `summary` and `elapsed_ms`
+    /// replace the cell's when present and leave them as they are when left out.
     Meta {
         index: u32,
         version: u64,
         streaming: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         summary: Option<ToolSummary>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        elapsed_ms: Option<u64>,
     },
 }
 

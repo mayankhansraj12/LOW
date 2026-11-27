@@ -66,8 +66,9 @@ import Observation
             cell(at: index)?.replaceBlocks(
                 from: from, with: blocks, textLen: textLen, streaming: streaming,
                 version: version)
-        case .meta(let index, let version, let streaming, let summary):
-            cell(at: index)?.meta(streaming: streaming, summary: summary, version: version)
+        case .meta(let index, let version, let streaming, let summary, let elapsedMs):
+            cell(at: index)?.meta(
+                streaming: streaming, summary: summary, elapsedMs: elapsedMs, version: version)
         case .unknown:
             break
         }

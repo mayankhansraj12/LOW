@@ -57,6 +57,7 @@ struct AppModelTests {
                 == "The user wants an example. `digit1` matches the digits and `map` turns them into a `u64`."
         )
         #expect(cells.allSatisfy { !$0.streaming })
+        #expect(cells[3].elapsedMs == 880)
         // The block patch replaced only the tail: the first paragraph stayed, a code block
         // and a closing paragraph followed.
         let blocks = cells[4].blocks

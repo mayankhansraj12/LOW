@@ -16,6 +16,8 @@ import Observation
     public private(set) var streaming: Bool
     public private(set) var item: ItemID?
     public private(set) var summary: ToolSummary?
+    /// How long it streamed, once it stopped ("thought for 4 s").
+    public private(set) var elapsedMs: Int?
 
     public nonisolated var id: Int { index }
 
@@ -31,13 +33,15 @@ import Observation
         streaming = cell.streaming
         item = cell.item
         summary = cell.summary
+        elapsedMs = cell.elapsedMs
     }
 
     /// The cell as the wire has it.
     public var cell: Cell {
         Cell(
             index: index, version: version, kind: kind, level: level, title: title, text: text,
-            textLen: textLen, blocks: blocks, streaming: streaming, item: item, summary: summary)
+            textLen: textLen, blocks: blocks, streaming: streaming, item: item, summary: summary,
+            elapsedMs: elapsedMs)
     }
 
     /// The full text was cut on the host (tool output keeps only its tail).
@@ -54,6 +58,7 @@ import Observation
         streaming = cell.streaming
         item = cell.item
         summary = cell.summary
+        elapsedMs = cell.elapsedMs
     }
 
     public func append(_ more: String, version: Int) {
@@ -71,10 +76,11 @@ import Observation
         blocks = Array(blocks.prefix(from)) + tail
     }
 
-    public func meta(streaming: Bool, summary: ToolSummary?, version: Int) {
+    public func meta(streaming: Bool, summary: ToolSummary?, elapsedMs: Int?, version: Int) {
         self.version = version
         self.streaming = streaming
         if let summary { self.summary = summary }
+        if let elapsedMs { self.elapsedMs = elapsedMs }
     }
 
     /// The last `maxBytes` bytes of `text`, cut forward to a character boundary: the rule
