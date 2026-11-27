@@ -3,6 +3,7 @@
 //! Every backend implements [`Provider`] and emits the normalised
 //! [`low_types::StreamEvent`] sequence, so the engine never sees wire formats.
 
+pub mod anthropic;
 pub mod http;
 pub mod mock;
 pub mod openai_chat;

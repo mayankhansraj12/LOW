@@ -138,6 +138,17 @@ pub struct Pricing {
     pub cache_write: f64,
 }
 
+impl Pricing {
+    /// Cost of one request in USD.
+    pub fn cost(&self, u: &crate::Usage) -> f64 {
+        (u.input as f64 * self.input
+            + u.cache_read as f64 * self.cache_read
+            + u.cache_write as f64 * self.cache_write
+            + u.output as f64 * self.output)
+            / 1_000_000.0
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Capabilities {
     #[serde(default = "yes")]
