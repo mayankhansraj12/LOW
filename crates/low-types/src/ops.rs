@@ -175,6 +175,17 @@ pub enum Op {
     RevertFile {
         path: String,
     },
+    /// Ask for a unified diff of a changed file, from before the session changed it to now.
+    /// Answered by [`Event::Diff`] (or a notice if the session has no changes to that file),
+    /// also while a turn runs.
+    FileDiff {
+        path: String,
+    },
+    /// Ask which files `Rewind { to, files: true, .. }` would change, without changing them.
+    /// Answered by [`Event::RewindPreview`], also while a turn runs.
+    RewindPreview {
+        to: ItemId,
+    },
     /// Flush and stop at the next safe point (used for the TUI <-> GUI handover).
     Suspend,
     Shutdown,
@@ -503,6 +514,19 @@ pub enum Event {
     Changes {
         files: Vec<FileChangeSummary>,
     },
+    /// Answer to [`Op::FileDiff`]: a unified diff with `a/` and `b/` headers (`/dev/null` for
+    /// a side where the file does not exist); empty when the content is unchanged.
+    Diff {
+        path: String,
+        unified: String,
+    },
+    /// Answer to [`Op::RewindPreview`]: the files a rewind to `to` with `files: true` would
+    /// change, measured from their content at that checkpoint (`created`: the rewind deletes
+    /// the file). Empty when `to` is not a checkpoint.
+    RewindPreview {
+        to: ItemId,
+        files: Vec<FileChangeSummary>,
+    },
     TurnFinished {
         reason: StopReason,
         stats: TurnStats,
@@ -556,6 +580,14 @@ mod tests {
             Event::Changes {
                 files: vec![row.clone()],
             },
+            Event::Diff {
+                path: "src/a.rs".into(),
+                unified: "--- a/src/a.rs\n+++ b/src/a.rs\n".into(),
+            },
+            Event::RewindPreview {
+                to: ItemId(3),
+                files: vec![row.clone()],
+            },
         ] {
             let s = serde_json::to_string(&e).unwrap();
             assert_eq!(serde_json::from_str::<Event>(&s).unwrap(), e);
@@ -566,6 +598,15 @@ mod tests {
         let s = serde_json::to_string(&op).unwrap();
         assert_eq!(s, r#"{"type":"revert_file","data":{"path":"src/a.rs"}}"#);
         assert_eq!(serde_json::from_str::<Op>(&s).unwrap(), op);
+        for op in [
+            Op::FileDiff {
+                path: "src/a.rs".into(),
+            },
+            Op::RewindPreview { to: ItemId(3) },
+        ] {
+            let s = serde_json::to_string(&op).unwrap();
+            assert_eq!(serde_json::from_str::<Op>(&s).unwrap(), op);
+        }
 
         let mut snap = Snapshot {
             session: SessionInfo {

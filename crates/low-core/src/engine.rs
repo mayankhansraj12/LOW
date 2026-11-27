@@ -532,10 +532,13 @@ impl Engine {
         }
     }
 
-    /// Ops that arrive while a turn runs: mode changes apply now, the rest wait.
+    /// Ops that arrive while a turn runs: mode changes and questions about files are answered
+    /// now, the rest wait.
     fn defer(&mut self, op: Op) {
         match op {
             Op::SetMode { mode } => self.apply_mode(mode),
+            Op::FileDiff { path } => self.file_diff(&path),
+            Op::RewindPreview { to } => self.rewind_preview(to),
             Op::Interrupt | Op::Approval { .. } | Op::AskAnswer { .. } => {}
             other => self.queued.push_back(other),
         }
@@ -605,6 +608,8 @@ impl Engine {
                 files,
             } => self.rewind(to, conversation, files),
             Op::RevertFile { path } => self.revert_file(&path),
+            Op::FileDiff { path } => self.file_diff(&path),
+            Op::RewindPreview { to } => self.rewind_preview(to),
             Op::Suspend => self.emit(Event::Suspended),
             Op::Shutdown => self.shutdown = true,
             Op::Interrupt | Op::Approval { .. } | Op::AskAnswer { .. } => {}
@@ -1055,6 +1060,46 @@ impl Engine {
             Level::Info,
             format!("reverted {shown} to its state before this session"),
         );
+    }
+
+    /// `Op::FileDiff`: a changed file from before the session first changed it to now.
+    fn file_diff(&mut self, path: &str) {
+        let full = tools::resolve(&self.cfg.cwd, path);
+        let shown = tools::display(&full, &self.cfg.cwd);
+        let Some(file) = self.changed(&full) else {
+            self.notice(
+                Level::Warn,
+                format!("{shown} has no changes from this session"),
+            );
+            return;
+        };
+        match crate::changes::stored(&self.snapshot_dir(), file.base.as_deref()) {
+            Ok(before) => {
+                let now = crate::changes::current(&full);
+                let unified =
+                    crate::changes::unified_diff(&shown, before.as_deref(), now.as_deref());
+                self.emit(Event::Diff {
+                    path: shown,
+                    unified,
+                });
+            }
+            Err(e) => self.notice(
+                Level::Error,
+                format!("cannot show the changes to {shown}: {e}"),
+            ),
+        }
+    }
+
+    /// `Op::RewindPreview`: the files `Op::Rewind { to, files: true, .. }` would change.
+    fn rewind_preview(&mut self, to: low_types::ItemId) {
+        let files = match self.checkpoints.iter().find(|c| c.0 == to) {
+            Some(&(_, keep)) => {
+                let changes = self.tool_state.lock().unwrap().changes.clone();
+                crate::changes::rewind_preview(&changes, keep, &self.snapshot_dir(), &self.cfg.cwd)
+            }
+            None => Vec::new(),
+        };
+        self.emit(Event::RewindPreview { to, files });
     }
 
     async fn compact(&mut self, cancel: &CancellationToken) -> Result<(), String> {
@@ -2552,6 +2597,71 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn diffs_run_from_before_the_session_and_match_similar() {
+        let Edited {
+            dir,
+            handle,
+            mut rx,
+            new_txt,
+            ..
+        } = edited("diff").await;
+        handle.send(Op::FileDiff {
+            path: "a.txt".into(),
+        });
+        handle.send(Op::FileDiff {
+            path: "dir/new.txt".into(),
+        });
+        let events = until(
+            &mut rx,
+            |e| matches!(e, Event::Diff { path, .. } if *path == new_txt),
+        )
+        .await;
+        let diffs: Vec<(String, String)> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Diff { path, unified } => Some((path.clone(), unified.clone())),
+                _ => None,
+            })
+            .collect();
+        let a_now = std::fs::read_to_string(dir.join("a.txt")).unwrap();
+        assert_eq!(a_now, "one\nTWO\nTWO-AND-A-HALF\n3\n");
+        let expected = similar::TextDiff::from_lines(A0, a_now.as_str())
+            .unified_diff()
+            .context_radius(3)
+            .header("a/a.txt", "b/a.txt")
+            .to_string();
+        assert_eq!(
+            diffs,
+            vec![
+                ("a.txt".into(), expected),
+                (
+                    new_txt.clone(),
+                    format!("--- /dev/null\n+++ b/{new_txt}\n@@ -0,0 +1,2 @@\n+hello\n+world\n")
+                ),
+            ]
+        );
+
+        // A file the session no longer counts as changed, or never changed, is refused.
+        handle.send(Op::RevertFile {
+            path: "c.txt".into(),
+        });
+        handle.send(Op::FileDiff {
+            path: "c.txt".into(),
+        });
+        handle.send(Op::FileDiff {
+            path: "never.txt".into(),
+        });
+        let events = until(&mut rx, |e| {
+            warning(e).is_some_and(|t| t.contains("never.txt"))
+        })
+        .await;
+        let warnings = paths_of(&events, warning);
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(warnings[0].contains("c.txt"), "{warnings:?}");
+        assert!(!events.iter().any(|e| matches!(e, Event::Diff { .. })));
+    }
+
+    #[tokio::test]
     async fn a_revert_survives_resume_and_a_rewind_can_undo_it() {
         let dir = tmp("revert-resume");
         std::fs::write(dir.join("a.txt"), "a0\n").unwrap();
@@ -2619,6 +2729,16 @@ mod tests {
 
         // Rewinding to the start of the second turn goes back to how things were then: the
         // revert came later, so `a` gets the model's edit back and `b` loses its edit.
+        h2.send(Op::RewindPreview { to: second });
+        let events = until(&mut rx2, |e| matches!(e, Event::RewindPreview { .. })).await;
+        let Some(Event::RewindPreview { to, files }) = events.last() else {
+            unreachable!()
+        };
+        assert_eq!(*to, second);
+        assert_eq!(
+            files,
+            &vec![row("b.txt", false, 1, 1, 1), row("a.txt", false, 1, 1, 0)]
+        );
         h2.send(Op::Rewind {
             to: second,
             conversation: true,
@@ -2635,5 +2755,182 @@ mod tests {
             })
             .collect();
         assert_eq!(lists, vec![&vec![row("a.txt", false, 1, 1, 1)]]);
+    }
+
+    #[tokio::test]
+    async fn the_rewind_preview_lists_exactly_the_files_a_rewind_changes() {
+        let dir = tmp("preview");
+        for (name, body) in [("a.txt", "a0\n"), ("b.txt", "b0\n"), ("c.txt", "c0\n")] {
+            std::fs::write(dir.join(name), body).unwrap();
+        }
+        let mock = Arc::new(MockProvider::new([
+            calls(&[
+                ("r1", "read", json!({"path": "a.txt"})),
+                ("r2", "read", json!({"path": "b.txt"})),
+                ("r3", "read", json!({"path": "c.txt"})),
+                (
+                    "e1",
+                    "edit",
+                    json!({"path": "a.txt", "old": "a0", "new": "a1"}),
+                ),
+            ]),
+            MockReply::text("first done"),
+            calls(&[
+                (
+                    "e2",
+                    "edit",
+                    json!({"path": "b.txt", "old": "b0", "new": "b1"}),
+                ),
+                ("w1", "write", json!({"path": "n.txt", "content": "n\n"})),
+                (
+                    "e3",
+                    "edit",
+                    json!({"path": "c.txt", "old": "c0", "new": "c1"}),
+                ),
+            ]),
+            MockReply::text("second done"),
+        ]));
+        let handle = spawn(config(mock, dir.clone(), true, PermissionMode::AcceptEdits));
+        let (_s, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage {
+            text: "first".into(),
+        });
+        let first_turn = run_until_finished(&mut rx, &handle, |_| None).await;
+        let first = user_items(&first_turn)[0];
+        handle.send(Op::UserMessage {
+            text: "second".into(),
+        });
+        let second = user_items(&run_until_finished(&mut rx, &handle, |_| None).await)[0];
+        // `c` is back as it was at the second checkpoint, so rewinding there leaves it alone.
+        handle.send(Op::RevertFile {
+            path: "c.txt".into(),
+        });
+        let not_a_checkpoint = first_turn
+            .iter()
+            .find_map(|e| match e {
+                Event::ItemCommitted(i) if i.origin == low_types::Origin::Assistant => Some(i.id),
+                _ => None,
+            })
+            .unwrap();
+        for to in [second, first, not_a_checkpoint] {
+            handle.send(Op::RewindPreview { to });
+        }
+        let events = until(
+            &mut rx,
+            |e| matches!(e, Event::RewindPreview { to, .. } if *to == not_a_checkpoint),
+        )
+        .await;
+        let previews: Vec<(low_types::ItemId, Vec<low_types::FileChangeSummary>)> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::RewindPreview { to, files } => Some((*to, files.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            previews,
+            vec![
+                (
+                    second,
+                    vec![row("b.txt", false, 1, 1, 1), row("n.txt", true, 1, 0, 1)]
+                ),
+                (
+                    first,
+                    vec![
+                        row("a.txt", false, 1, 1, 1),
+                        row("b.txt", false, 1, 1, 1),
+                        row("n.txt", true, 1, 0, 1),
+                    ]
+                ),
+                (not_a_checkpoint, Vec::new()),
+            ]
+        );
+
+        let names = ["a.txt", "b.txt", "c.txt", "n.txt"];
+        let state = || -> Vec<Option<Vec<u8>>> {
+            names
+                .iter()
+                .map(|n| std::fs::read(dir.join(n)).ok())
+                .collect()
+        };
+        let before = state();
+        handle.send(Op::Rewind {
+            to: second,
+            conversation: true,
+            files: true,
+        });
+        until(&mut rx, |e| matches!(e, Event::Rewound { .. })).await;
+        let after = state();
+        let changed: Vec<String> = names
+            .iter()
+            .zip(before.iter().zip(&after))
+            .filter(|(_, (b, a))| b != a)
+            .map(|(n, _)| n.to_string())
+            .collect();
+        let previewed: Vec<String> = previews[0].1.iter().map(|f| f.path.clone()).collect();
+        assert_eq!(changed, previewed);
+        assert_eq!(after[3], None, "the created file is gone");
+    }
+
+    #[tokio::test]
+    async fn file_questions_are_answered_mid_turn_but_a_revert_waits_for_the_turn() {
+        let dir = tmp("mid-turn");
+        std::fs::write(dir.join("a.txt"), "a0\n").unwrap();
+        let mock = Arc::new(MockProvider::new([
+            calls(&[
+                ("r1", "read", json!({"path": "a.txt"})),
+                (
+                    "e1",
+                    "edit",
+                    json!({"path": "a.txt", "old": "a0", "new": "a1"}),
+                ),
+                ("q1", "ask", json!({"question": "carry on?"})),
+            ]),
+            MockReply::text("finished"),
+        ]));
+        let handle = spawn(config(
+            mock,
+            dir.clone(),
+            false,
+            PermissionMode::AcceptEdits,
+        ));
+        let (_s, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage { text: "go".into() });
+        let events = until(&mut rx, |e| matches!(e, Event::AskRequested(_))).await;
+        let first = user_items(&events)[0];
+        let Some(Event::AskRequested(ask)) = events.last() else {
+            unreachable!()
+        };
+        let ask = ask.id;
+        handle.send(Op::RevertFile {
+            path: "a.txt".into(),
+        });
+        handle.send(Op::FileDiff {
+            path: "a.txt".into(),
+        });
+        handle.send(Op::RewindPreview { to: first });
+        let events = until(&mut rx, |e| matches!(e, Event::RewindPreview { .. })).await;
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Event::Diff { unified, .. } if unified.contains("+a1")))
+        );
+        assert!(
+            paths_of(&events, reverted).is_empty(),
+            "not during the turn"
+        );
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "a1\n");
+
+        handle.send(Op::AskAnswer {
+            request: ask,
+            answer: "yes".into(),
+        });
+        let events = until(&mut rx, |e| reverted(e).is_some()).await;
+        let finished = events
+            .iter()
+            .position(|e| matches!(e, Event::TurnFinished { .. }))
+            .expect("the turn finished first");
+        assert!(finished < events.len() - 1);
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "a0\n");
     }
 }

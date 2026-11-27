@@ -82,6 +82,11 @@ pub struct AppState {
     /// Files the session changed and has not reverted (the Changes panel), in the order it
     /// first changed them.
     pub changes: Vec<FileChangeSummary>,
+    /// The last `Event::Diff`: (path, unified diff). Dropped when that file changes again.
+    pub diff: Option<(String, String)>,
+    /// The last `Event::RewindPreview`: (checkpoint, files a rewind would change). Dropped
+    /// when any file changes.
+    pub rewind_preview: Option<(low_types::ItemId, Vec<FileChangeSummary>)>,
     pub pending: VecDeque<Pending>,
     pub stats: SessionStats,
     pub last_turn: Option<TurnStats>,
@@ -139,6 +144,8 @@ impl AppState {
             reasoning: snap.reasoning,
             todos: snap.todos.clone(),
             changes: snap.changes.clone(),
+            diff: None,
+            rewind_preview: None,
             pending: snap.pending.iter().cloned().collect(),
             stats: snap.stats.clone(),
             last_turn: None,
@@ -459,6 +466,7 @@ impl AppState {
                     self.cells.truncate(i);
                 }
                 self.push(Cell::new(CellKind::Divider, "rewound"));
+                self.rewind_preview = None;
             }
             Event::FileChanged {
                 path,
@@ -466,23 +474,37 @@ impl AppState {
                 added,
                 removed,
                 ..
-            } => match self.changes.iter_mut().find(|c| c.path == *path) {
-                Some(c) => {
-                    c.created = *created;
-                    c.added = *added;
-                    c.removed = *removed;
-                    c.edits += 1;
+            } => {
+                match self.changes.iter_mut().find(|c| c.path == *path) {
+                    Some(c) => {
+                        c.created = *created;
+                        c.added = *added;
+                        c.removed = *removed;
+                        c.edits += 1;
+                    }
+                    None => self.changes.push(FileChangeSummary {
+                        path: path.clone(),
+                        created: *created,
+                        added: *added,
+                        removed: *removed,
+                        edits: 1,
+                    }),
                 }
-                None => self.changes.push(FileChangeSummary {
-                    path: path.clone(),
-                    created: *created,
-                    added: *added,
-                    removed: *removed,
-                    edits: 1,
-                }),
-            },
-            Event::FileReverted { path } => self.changes.retain(|c| c.path != *path),
-            Event::Changes { files } => self.changes = files.clone(),
+                self.drop_stale(path);
+            }
+            Event::FileReverted { path } => {
+                self.changes.retain(|c| c.path != *path);
+                self.drop_stale(path);
+            }
+            Event::Changes { files } => {
+                self.changes = files.clone();
+                self.diff = None;
+                self.rewind_preview = None;
+            }
+            Event::Diff { path, unified } => self.diff = Some((path.clone(), unified.clone())),
+            Event::RewindPreview { to, files } => {
+                self.rewind_preview = Some((*to, files.clone()));
+            }
             Event::TurnFinished { stats, .. } => {
                 self.busy = false;
                 self.reading = None;
@@ -497,6 +519,14 @@ impl AppState {
                 self.set_phase(Phase::Idle);
             }
         }
+    }
+
+    /// A file's content changed: a diff of it and any rewind preview are out of date.
+    fn drop_stale(&mut self, path: &str) {
+        if self.diff.as_ref().is_some_and(|(p, _)| p == path) {
+            self.diff = None;
+        }
+        self.rewind_preview = None;
     }
 
     /// Toggle the expanded view of the most recent tool cell.
@@ -706,12 +736,26 @@ mod tests {
             vec![row("a.rs", false, 3, 1, 2), row("new.rs", true, 4, 0, 1)]
         );
 
+        s.apply(&Event::Diff {
+            path: "a.rs".into(),
+            unified: "--- a/a.rs\n".into(),
+        });
+        s.apply(&Event::RewindPreview {
+            to: ItemId(1),
+            files: vec![row("new.rs", true, 4, 0, 1)],
+        });
+        assert_eq!(s.diff.as_ref().map(|d| d.0.as_str()), Some("a.rs"));
+        assert!(s.rewind_preview.is_some());
+        // A change to another file keeps the diff but not the preview.
         s.apply(&changed("new.rs", true, 5, 0));
+        assert!(s.diff.is_some());
+        assert!(s.rewind_preview.is_none());
 
         s.apply(&Event::FileReverted {
             path: "a.rs".into(),
         });
         assert_eq!(s.changes, vec![row("new.rs", true, 5, 0, 2)]);
+        assert!(s.diff.is_none(), "the diff of a reverted file is stale");
 
         s.apply(&Event::Changes {
             files: vec![row("b.rs", false, 0, 2, 1)],
