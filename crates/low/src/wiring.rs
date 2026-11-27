@@ -101,15 +101,22 @@ pub async fn resolve(cli: &Cli, cfg: &Config) -> anyhow::Result<Target> {
             from_compat(p, Some(r.model)).await
         }
         "local" => {
-            let m = cfg
-                .local_model(&r.model)
-                .with_context(|| format!("no local model `{}` in [[local.models]]", r.model))?;
-            let _ = m;
-            bail!(
-                "managed local models start with `low local run {}` (next milestone); \
-                 for now start llama-server yourself and pass --base-url",
-                r.model
-            )
+            let paths = low_core::config::Paths::resolve();
+            let lt =
+                low_core::local::ensure_local(&paths, cfg, &r.model, &crate::local_cmd::progress)
+                    .await
+                    .with_context(|| format!("cannot start local model `{}`", r.model))?;
+            let key = Some(Secret::new(lt.record.api_key.clone()));
+            let mut p = OpenAiCompat::new("local", &lt.record.base_url, key, Dialect::LlamaServer);
+            p.set_recurrent(lt.recurrent);
+            if let Some(tps) = lt.read_tps {
+                p.set_read_tps(tps);
+            }
+            let mut t = from_compat(p, None).await?;
+            t.label = format!("local/{}", lt.record.model_id);
+            t.thinking = lt.thinking;
+            t.sampling = lt.sampling;
+            Ok(t)
         }
         "anthropic" => bail!("the Anthropic adapter is not wired up yet"),
         other => {

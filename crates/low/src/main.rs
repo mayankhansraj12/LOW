@@ -2,6 +2,7 @@
 
 mod cli;
 mod doctor;
+mod local_cmd;
 mod print;
 mod wiring;
 
@@ -53,6 +54,7 @@ async fn run(cli: Cli, paths: Paths) -> anyhow::Result<ExitCode> {
             eprintln!("The graphical interface is being built.");
             Ok(ExitCode::from(2))
         }
+        Some(Cmd::Local { cmd }) => local_cmd::run(cmd, &paths, &cfg).await,
     }
 }
 

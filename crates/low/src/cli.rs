@@ -69,4 +69,49 @@ pub enum Cmd {
     Tui,
     /// Open the graphical interface.
     Gui,
+    /// Manage local GGUF models (llama.cpp).
+    Local {
+        #[command(subcommand)]
+        cmd: LocalCmd,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum LocalCmd {
+    /// Show what a GGUF model needs in memory (reads metadata only).
+    Inspect {
+        /// Configured model id or path to a .gguf file.
+        model: String,
+    },
+    /// Show the settings LOW would use to run a model on this machine.
+    Plan {
+        model: String,
+        /// Context size to aim for (default: automatic).
+        #[arg(long)]
+        ctx: Option<u32>,
+        /// KV cache type: f16, q8_0 or q4_0.
+        #[arg(long)]
+        kv: Option<String>,
+    },
+    /// Start a model in the background with llama-server.
+    Run {
+        model: String,
+        #[arg(long)]
+        ctx: Option<u32>,
+        #[arg(long)]
+        kv: Option<String>,
+        /// Fixed port (default: a free one).
+        #[arg(long)]
+        port: Option<u16>,
+    },
+    /// Stop a running model.
+    Stop {
+        /// Model id (omit with --all).
+        model: Option<String>,
+        /// Stop every model LOW started.
+        #[arg(long)]
+        all: bool,
+    },
+    /// List running models.
+    Ps,
 }
