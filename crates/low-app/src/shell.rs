@@ -49,6 +49,26 @@ struct View {
     titled: bool,
 }
 
+/// The computer's memory in MiB, which decides `low_memory = "auto"` (ui-spec.md 10.3).
+#[cfg(feature = "native")]
+fn total_ram_mib() -> Option<u64> {
+    use sysinfo::{MemoryRefreshKind, RefreshKind, System};
+    static TOTAL: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    *TOTAL.get_or_init(|| {
+        let ram = RefreshKind::nothing().with_memory(MemoryRefreshKind::nothing().with_ram());
+        System::new_with_specifics(ram)
+            .ok()
+            .map(|sys| sys.total_memory() / (1024 * 1024))
+            .filter(|&mib| mib > 0)
+    })
+}
+
+/// Unknown without the window's dependencies, so `auto` leaves low-memory mode off.
+#[cfg(not(feature = "native"))]
+fn total_ram_mib() -> Option<u64> {
+    None
+}
+
 /// A session's title as the saved list will have it: the first line of the first message.
 fn first_message_title(ui: &SessionUi) -> Option<String> {
     let cell = ui.state.cells.iter().find(|c| c.kind == CellKind::User)?;
@@ -128,7 +148,7 @@ impl Shell {
 
     /// The look of the shell's theme with the `[app]` settings of `config.toml`.
     fn look(&self) -> Look {
-        Look::configured(&self.theme, &self.exec.host().config().app, None)
+        Look::configured(&self.theme, &self.exec.host().config().app, total_ram_mib())
     }
 
     /// Draw one frame.
