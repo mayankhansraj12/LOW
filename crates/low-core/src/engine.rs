@@ -165,6 +165,8 @@ struct Engine {
     /// (user item, number of file changes before it) for rewind.
     checkpoints: Vec<(low_types::ItemId, usize)>,
     title_logged: bool,
+    /// `!` commands run so far, for their call ids.
+    shell_runs: u32,
 }
 
 pub fn spawn(cfg: EngineConfig) -> EngineHandle {
@@ -321,6 +323,7 @@ impl Engine {
             logged_changes: 0,
             checkpoints: Vec::new(),
             title_logged: false,
+            shell_runs: 0,
         };
         engine.restore_saved();
         engine
@@ -885,6 +888,10 @@ impl Engine {
                     Err(e) => self.notice(Level::Error, format!("cannot write LOW.md: {e}")),
                 }
             }
+            Command::RunShell {
+                command,
+                add_to_context,
+            } => self.run_shell(command, add_to_context).await,
         }
     }
 
@@ -1739,123 +1746,54 @@ impl Engine {
             _ => {}
         }
 
-        let cx = ToolCx {
-            cwd: self.cfg.cwd.clone(),
-            roots: self.perms.roots().to_vec(),
-            spill_dir: self.session_dir.join("spill"),
-            snapshot_dir: self.session_dir.join("snapshots"),
-            state: self.tool_state.clone(),
-            cancel: cancel.child_token(),
-            read_lines: self.ctx.policy.read_lines(),
-            list_limit: self.ctx.policy.list_limit(),
-            call_id: call.id.clone(),
-            live: None,
-        };
-
-        match self.perms.check(tool.as_ref(), &call.input) {
-            Verdict::Allow => {}
-            Verdict::Deny { reason } => {
+        let cx = self.tool_cx(&call.id, cancel.child_token());
+        match self.permit(tool.as_ref(), &call, &title, &cx, cancel).await {
+            Permit::Allow => {}
+            Permit::Refused(reason) => {
                 finish(self, false, String::new(), Some("denied".into()), 0, None);
                 return error_result(&call.id, &format!("Permission denied: {reason}"));
             }
-            Verdict::Ask { risk, suggested } => {
-                if self.cfg.headless {
-                    self.denials += 1;
-                    let hint = suggested
-                        .map(|r| format!(" or --allow '{r}'"))
-                        .unwrap_or_default();
-                    finish(
-                        self,
-                        false,
-                        String::new(),
-                        Some("needs permission".into()),
-                        0,
-                        None,
-                    );
-                    return error_result(
-                        &call.id,
-                        &format!(
-                            "Permission needed for `{title}`; this headless run can't ask (rerun with --mode accept-edits{hint})."
-                        ),
-                    );
-                }
-                let id = self.request_id();
-                let (preview_kind, preview) = match tool.preview(&call.input, &cx) {
-                    Some((k, p)) => (k, Some(p)),
-                    None => (PreviewKind::Text, None),
-                };
-                let req = ApprovalRequest {
-                    id,
-                    call: call.clone(),
-                    kind: tool.kind(),
-                    title: title.clone(),
-                    preview,
-                    preview_kind,
-                    risk,
-                    suggested_rule: suggested.clone(),
-                };
-                self.pending.push(Pending::Approval(req.clone()));
-                self.emit(Event::ApprovalRequested(req));
-                let d = self.wait_decision(id, cancel).await;
-                self.pending
-                    .retain(|p| !matches!(p, Pending::Approval(a) if a.id == id));
-                match d {
-                    Some(Decision::AllowOnce) => {}
-                    Some(Decision::AllowSession) | Some(Decision::AllowProject) => {
-                        let rule = suggested.and_then(|s| Rule::parse(&s)).unwrap_or(Rule {
-                            tool: call.name.clone(),
-                            pattern: None,
-                        });
-                        self.perms.grant_session(rule);
-                    }
-                    Some(Decision::Deny { feedback }) => {
-                        finish(self, false, String::new(), Some("denied".into()), 0, None);
-                        let fb = feedback
-                            .map(|f| format!(" The user said: {f}"))
-                            .unwrap_or_default();
-                        return error_result(&call.id, &format!("The user denied `{title}`.{fb}"));
-                    }
-                    None => {
-                        finish(
-                            self,
-                            false,
-                            String::new(),
-                            Some("interrupted".into()),
-                            0,
-                            None,
-                        );
-                        return error_result(&call.id, "Interrupted by the user.");
-                    }
-                }
+            Permit::NoUser(suggested) => {
+                self.denials += 1;
+                let hint = suggested
+                    .map(|r| format!(" or --allow '{r}'"))
+                    .unwrap_or_default();
+                finish(
+                    self,
+                    false,
+                    String::new(),
+                    Some("needs permission".into()),
+                    0,
+                    None,
+                );
+                return error_result(
+                    &call.id,
+                    &format!(
+                        "Permission needed for `{title}`; this headless run can't ask (rerun with --mode accept-edits{hint})."
+                    ),
+                );
+            }
+            Permit::Denied(feedback) => {
+                finish(self, false, String::new(), Some("denied".into()), 0, None);
+                let fb = feedback
+                    .map(|f| format!(" The user said: {f}"))
+                    .unwrap_or_default();
+                return error_result(&call.id, &format!("The user denied `{title}`.{fb}"));
+            }
+            Permit::Interrupted => {
+                finish(
+                    self,
+                    false,
+                    String::new(),
+                    Some("interrupted".into()),
+                    0,
+                    None,
+                );
+                return error_result(&call.id, "Interrupted by the user.");
             }
         }
 
-        // Run, forwarding live output and watching for interrupts.
-        let (live_tx, mut live_rx) = mpsc::unbounded_channel::<String>();
-        let cx = ToolCx {
-            live: Some(live_tx),
-            ..cx
-        };
-        let input = call.input.clone();
-        let fut = tool.run(input, &cx);
-        tokio::pin!(fut);
-        let result = loop {
-            tokio::select! {
-                r = &mut fut => break r,
-                Some(chunk) = live_rx.recv() => {
-                    self.emit(Event::ToolOutput { call: call.id.clone(), chunk });
-                }
-                op = self.ops.recv() => match op {
-                    Some(Op::Interrupt) => cx.cancel.cancel(),
-                    Some(Op::Shutdown) | None => { cx.cancel.cancel(); cancel.cancel(); self.shutdown = true; }
-                    Some(other) => self.defer(other),
-                },
-                Some(tx) = self.attach_rx.recv() => self.handle_attach(tx),
-            }
-        };
-        if cx.cancel.is_cancelled() {
-            cancel.cancel();
-        }
+        let result = self.execute(&tool, &call, cx, cancel).await;
         stats.tool_ms += started.elapsed().as_millis() as u64;
         match result {
             Ok(out) => {
@@ -1892,7 +1830,226 @@ impl Engine {
             }
         }
     }
+
+    /// The context a tool call runs in.
+    fn tool_cx(&self, call_id: &str, cancel: CancellationToken) -> ToolCx {
+        ToolCx {
+            cwd: self.cfg.cwd.clone(),
+            roots: self.perms.roots().to_vec(),
+            spill_dir: self.session_dir.join("spill"),
+            snapshot_dir: self.session_dir.join("snapshots"),
+            state: self.tool_state.clone(),
+            cancel,
+            read_lines: self.ctx.policy.read_lines(),
+            list_limit: self.ctx.policy.list_limit(),
+            call_id: call_id.to_string(),
+            live: None,
+        }
+    }
+
+    /// Check a call against the rules and the mode, and ask the user when they say so ("for
+    /// the session" grants the suggested rule).
+    async fn permit(
+        &mut self,
+        tool: &dyn Tool,
+        call: &ToolCall,
+        title: &str,
+        cx: &ToolCx,
+        cancel: &CancellationToken,
+    ) -> Permit {
+        let (risk, suggested) = match self.perms.check(tool, &call.input) {
+            Verdict::Allow => return Permit::Allow,
+            Verdict::Deny { reason } => return Permit::Refused(reason),
+            Verdict::Ask { risk, suggested } => (risk, suggested),
+        };
+        if self.cfg.headless {
+            return Permit::NoUser(suggested);
+        }
+        let id = self.request_id();
+        let (preview_kind, preview) = match tool.preview(&call.input, cx) {
+            Some((k, p)) => (k, Some(p)),
+            None => (PreviewKind::Text, None),
+        };
+        let req = ApprovalRequest {
+            id,
+            call: call.clone(),
+            kind: tool.kind(),
+            title: title.to_string(),
+            preview,
+            preview_kind,
+            risk,
+            suggested_rule: suggested.clone(),
+        };
+        self.pending.push(Pending::Approval(req.clone()));
+        self.emit(Event::ApprovalRequested(req));
+        let decision = self.wait_decision(id, cancel).await;
+        self.pending
+            .retain(|p| !matches!(p, Pending::Approval(a) if a.id == id));
+        match decision {
+            Some(Decision::AllowOnce) => Permit::Allow,
+            Some(Decision::AllowSession) | Some(Decision::AllowProject) => {
+                let rule = suggested.and_then(|s| Rule::parse(&s)).unwrap_or(Rule {
+                    tool: call.name.clone(),
+                    pattern: None,
+                });
+                self.perms.grant_session(rule);
+                Permit::Allow
+            }
+            Some(Decision::Deny { feedback }) => Permit::Denied(feedback),
+            None => Permit::Interrupted,
+        }
+    }
+
+    /// Run a permitted call, forwarding its live output as [`Event::ToolOutput`]. An
+    /// interrupt or a shutdown cancels it, and `cancel` with it; other ops wait (see
+    /// [`Self::defer`]).
+    async fn execute(
+        &mut self,
+        tool: &Arc<dyn Tool>,
+        call: &ToolCall,
+        cx: ToolCx,
+        cancel: &CancellationToken,
+    ) -> Result<tools::ToolOutput, ToolError> {
+        let (live_tx, mut live_rx) = mpsc::unbounded_channel::<String>();
+        let cx = ToolCx {
+            live: Some(live_tx),
+            ..cx
+        };
+        let fut = tool.run(call.input.clone(), &cx);
+        tokio::pin!(fut);
+        let result = loop {
+            tokio::select! {
+                r = &mut fut => break r,
+                Some(chunk) = live_rx.recv() => {
+                    self.emit(Event::ToolOutput { call: call.id.clone(), chunk });
+                }
+                op = self.ops.recv() => match op {
+                    Some(Op::Interrupt) => cx.cancel.cancel(),
+                    Some(Op::Shutdown) | None => { cx.cancel.cancel(); cancel.cancel(); self.shutdown = true; }
+                    Some(other) => self.defer(other),
+                },
+                Some(tx) = self.attach_rx.recv() => self.handle_attach(tx),
+            }
+        };
+        // Output written just before the tool returned.
+        while let Ok(chunk) = live_rx.try_recv() {
+            self.emit(Event::ToolOutput {
+                call: call.id.clone(),
+                chunk,
+            });
+        }
+        if cx.cancel.is_cancelled() {
+            cancel.cancel();
+        }
+        result
+    }
+
+    /// [`Command::RunShell`]: the user's `!command`, run as a `bash` call of their own.
+    async fn run_shell(&mut self, command: String, add_to_context: bool) {
+        let command = command.trim().to_string();
+        if command.is_empty() {
+            self.notice(Level::Warn, "type a command after `!`");
+            return;
+        }
+        self.shell_runs += 1;
+        let tool: Arc<dyn Tool> = Arc::new(tools::Bash);
+        let call = ToolCall {
+            id: format!("user-shell-{}", self.shell_runs),
+            name: tool.name().to_string(),
+            input: json!({ "command": command, "timeout_ms": USER_SHELL_TIMEOUT_MS }),
+        };
+        let title = tool.title(&call.input);
+        self.emit(Event::ToolStarted {
+            call: call.id.clone(),
+            name: call.name.clone(),
+            title: title.clone(),
+        });
+        let started = Instant::now();
+        let cancel = CancellationToken::new();
+        let cx = self.tool_cx(&call.id, cancel.child_token());
+        let not_run = |detail: &str| (false, Some(detail.to_string()), 0, None);
+        let (ok, detail, tokens, spilled) = match self
+            .permit(tool.as_ref(), &call, &title, &cx, &cancel)
+            .await
+        {
+            Permit::Allow => match self.execute(&tool, &call, cx, &cancel).await {
+                Ok(out) => {
+                    let (tokens, spilled) = if add_to_context {
+                        self.share_output(&call.id, &command, &out)
+                    } else {
+                        (0, None)
+                    };
+                    (!out.is_error, out.detail, tokens, spilled)
+                }
+                Err(ToolError::Cancelled) => not_run("interrupted"),
+                Err(e) => {
+                    self.notice(Level::Error, format!("`{command}` failed: {e}"));
+                    not_run("error")
+                }
+            },
+            Permit::Refused(reason) => {
+                self.notice(Level::Warn, format!("`{command}` was not run: {reason}"));
+                not_run("denied")
+            }
+            Permit::NoUser(_) => {
+                self.notice(
+                        Level::Warn,
+                        format!("`{command}` was not run: it needs an approval, and no one is here to give it"),
+                    );
+                not_run("needs permission")
+            }
+            Permit::Denied(_) => not_run("denied"),
+            Permit::Interrupted => not_run("interrupted"),
+        };
+        self.emit(Event::ToolFinished {
+            call: call.id,
+            summary: ToolSummary {
+                ok,
+                title,
+                detail,
+                tokens,
+                elapsed_ms: started.elapsed().as_millis() as u64,
+                spilled,
+            },
+        });
+    }
+
+    /// Show the model a command the user ran, with its output capped like a tool result's,
+    /// on the next message (append-only: nothing already sent changes). Returns the tokens
+    /// that adds and where the full output was saved when it was cut.
+    fn share_output(
+        &mut self,
+        call_id: &str,
+        command: &str,
+        out: &tools::ToolOutput,
+    ) -> (u32, Option<String>) {
+        let admitted = self.ctx.admit("bash", call_id, out);
+        let text = match &admitted.block {
+            ContentBlock::ToolResult { content, .. } => low_types::result_text(content),
+            _ => String::new(),
+        };
+        self.ctx.queue_reminder(format!(
+            "The user ran a shell command in the project folder:\n$ {command}\n{text}"
+        ));
+        let spilled = admitted.spilled.map(|p| p.display().to_string());
+        (admitted.tokens, spilled)
+    }
 }
+
+/// How the permission check of a tool call came out.
+enum Permit {
+    Allow,
+    /// A rule or the mode refuses it.
+    Refused(String),
+    /// It needs an approval and no one is there (headless): the rule that would allow it.
+    NoUser(Option<String>),
+    /// The user said no, perhaps saying why.
+    Denied(Option<String>),
+    Interrupted,
+}
+
+/// The user's own `!` commands get the `bash` tool's longest timeout.
+const USER_SHELL_TIMEOUT_MS: u64 = 600_000;
 
 fn ok_result(id: &str, text: &str) -> ContentBlock {
     ContentBlock::ToolResult {
@@ -2193,6 +2350,190 @@ mod tests {
             std::fs::read_to_string(dir.join("LOW.md")).unwrap(),
             "- run cargo fmt before committing\n"
         );
+    }
+
+    fn shell(command: &str, add_to_context: bool) -> Op {
+        Op::Command {
+            command: Command::RunShell {
+                command: command.into(),
+                add_to_context,
+            },
+        }
+    }
+
+    fn shell_done(e: &Event) -> bool {
+        matches!(e, Event::ToolFinished { call, .. } if call.starts_with("user-shell-"))
+    }
+
+    fn shell_summary(events: &[Event]) -> ToolSummary {
+        match events.last() {
+            Some(Event::ToolFinished { summary, .. }) => summary.clone(),
+            other => panic!("not a finished call: {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shell_commands_run_and_reach_the_model_only_when_shared() {
+        let dir = tmp("shell");
+        let mock = Arc::new(MockProvider::new([
+            MockReply::text("hello"),
+            MockReply::text("I see it"),
+        ]));
+        let handle = spawn(config(mock.clone(), dir, false, PermissionMode::Ask));
+        let (_s, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage { text: "hi".into() });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+
+        // Read-only, so `ask` mode runs it without asking. Shown like a tool call.
+        handle.send(shell("echo private-marker", false));
+        let events = until(&mut rx, shell_done).await;
+        assert!(matches!(
+            &events[0],
+            Event::ToolStarted { name, title, .. } if name == "bash" && title == "bash echo private-marker"
+        ));
+        assert!(events.iter().any(
+            |e| matches!(e, Event::ToolOutput { chunk, .. } if chunk.contains("private-marker"))
+        ));
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, Event::ApprovalRequested(_)))
+        );
+        let summary = shell_summary(&events);
+        assert!(summary.ok && summary.tokens == 0, "{summary:?}");
+        assert!(
+            summary
+                .detail
+                .as_deref()
+                .is_some_and(|d| d.starts_with("exit 0"))
+        );
+
+        handle.send(shell("echo shared-marker; false", true));
+        let summary = shell_summary(&until(&mut rx, shell_done).await);
+        assert!(summary.tokens > 0, "{summary:?}");
+        assert!(
+            summary
+                .detail
+                .as_deref()
+                .is_some_and(|d| d.starts_with("exit 1"))
+        );
+
+        handle.send(Op::UserMessage {
+            text: "what did it say?".into(),
+        });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        let reqs = mock.requests.lock().unwrap();
+        assert_eq!(reqs.len(), 2, "running commands sends nothing");
+        let first = serde_json::to_string(&*reqs[0].messages).unwrap();
+        let second = serde_json::to_string(&*reqs[1].messages).unwrap();
+        assert!(
+            second.starts_with(first.trim_end_matches(']')),
+            "append-only: {second}"
+        );
+        let last = reqs[1].messages.last().unwrap();
+        assert_eq!(last.role, Role::User);
+        let note = serde_json::to_string(last).unwrap();
+        assert!(note.contains("what did it say?"), "{note}");
+        assert!(note.contains("$ echo shared-marker; false"), "{note}");
+        assert!(note.contains("shared-marker\\n\\n[exit code 1]"), "{note}");
+        assert!(!second.contains("private-marker"), "{second}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shell_commands_ask_first_in_ask_mode_and_can_be_stopped() {
+        let dir = tmp("shell-ask");
+        let mock = Arc::new(MockProvider::new([
+            MockReply::tool("w1", "write", json!({"path": "w.txt", "content": "x\n"})),
+            MockReply::text("done"),
+        ]));
+        let handle = spawn(config(mock, dir.clone(), false, PermissionMode::Ask));
+        let (_s, mut rx) = handle.attach().await.unwrap();
+        let approval = |events: &[Event]| match events.last() {
+            Some(Event::ApprovalRequested(r)) => r.clone(),
+            other => panic!("no approval: {other:?}"),
+        };
+        let asked = |e: &Event| matches!(e, Event::ApprovalRequested(_));
+
+        handle.send(shell("touch made.txt", false));
+        let req = approval(&until(&mut rx, asked).await);
+        assert_eq!(req.title, "bash touch made.txt");
+        assert_eq!(req.call.name, "bash");
+        assert_eq!(req.preview_kind, PreviewKind::Command);
+        assert_eq!(req.preview.as_deref(), Some("touch made.txt"));
+        handle.send(Op::Approval {
+            request: req.id,
+            decision: Decision::Deny { feedback: None },
+        });
+        let summary = shell_summary(&until(&mut rx, shell_done).await);
+        assert_eq!(
+            (summary.ok, summary.detail.as_deref()),
+            (false, Some("denied"))
+        );
+        assert!(!dir.join("made.txt").exists());
+
+        handle.send(shell("touch made.txt", false));
+        let req = approval(&until(&mut rx, asked).await);
+        handle.send(Op::Approval {
+            request: req.id,
+            decision: Decision::AllowOnce,
+        });
+        assert!(shell_summary(&until(&mut rx, shell_done).await).ok);
+        assert!(dir.join("made.txt").exists());
+
+        // Esc stops a long command (the interrupt reaches it once it runs).
+        handle.send(shell("sleep 30", false));
+        let req = approval(&until(&mut rx, asked).await);
+        let started = Instant::now();
+        handle.send(Op::Approval {
+            request: req.id,
+            decision: Decision::AllowOnce,
+        });
+        handle.send(Op::Interrupt);
+        let summary = shell_summary(&until(&mut rx, shell_done).await);
+        assert_eq!(summary.detail.as_deref(), Some("interrupted"));
+        assert!(started.elapsed() < Duration::from_secs(10));
+
+        // Plan mode runs only read-only commands, for the user too.
+        handle.send(Op::SetMode {
+            mode: PermissionMode::Plan,
+        });
+        handle.send(shell("touch planned.txt", false));
+        let events = until(&mut rx, shell_done).await;
+        assert!(
+            events
+                .iter()
+                .any(|e| warning(e).is_some_and(|t| t.contains("was not run")))
+        );
+        assert_eq!(shell_summary(&events).detail.as_deref(), Some("denied"));
+        assert!(!dir.join("planned.txt").exists());
+
+        // Sent during a turn, it waits for the turn to end.
+        handle.send(Op::SetMode {
+            mode: PermissionMode::Ask,
+        });
+        handle.send(Op::UserMessage {
+            text: "write w.txt".into(),
+        });
+        let req = approval(&until(&mut rx, asked).await);
+        handle.send(shell("echo after", false));
+        handle.send(Op::Approval {
+            request: req.id,
+            decision: Decision::Deny { feedback: None },
+        });
+        let events = until(&mut rx, shell_done).await;
+        let finished = events
+            .iter()
+            .position(|e| matches!(e, Event::TurnFinished { .. }))
+            .expect("the turn ended first");
+        let started = events
+            .iter()
+            .position(
+                |e| matches!(e, Event::ToolStarted { call, .. } if call.starts_with("user-shell-")),
+            )
+            .unwrap();
+        assert!(finished < started);
     }
 
     #[tokio::test]

@@ -134,6 +134,15 @@ pub enum Command {
     },
     ContextReport,
     Stats,
+    /// The composer's `!command`: run it the way the model's `bash` tool runs, with the same
+    /// permission check (so `ask` mode asks first), shown as a tool call. With
+    /// `add_to_context` its output goes to the model with the next message; without, only
+    /// the user sees it. Waits for a running turn to finish.
+    RunShell {
+        command: String,
+        #[serde(default)]
+        add_to_context: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -645,6 +654,32 @@ mod tests {
         snap.changes.push(row);
         let s = serde_json::to_string(&snap).unwrap();
         assert_eq!(serde_json::from_str::<Snapshot>(&s).unwrap(), snap);
+    }
+
+    #[test]
+    fn shell_commands_round_trip() {
+        let op = Op::Command {
+            command: Command::RunShell {
+                command: "cargo test".into(),
+                add_to_context: true,
+            },
+        };
+        let s = serde_json::to_string(&op).unwrap();
+        assert_eq!(
+            s,
+            r#"{"type":"command","data":{"command":{"type":"run_shell","data":{"command":"cargo test","add_to_context":true}}}}"#
+        );
+        assert_eq!(serde_json::from_str::<Op>(&s).unwrap(), op);
+        // Without the flag (the shape first proposed for the app), nothing reaches the model.
+        let bare: Command =
+            serde_json::from_str(r#"{"type":"run_shell","data":{"command":"ls"}}"#).unwrap();
+        assert_eq!(
+            bare,
+            Command::RunShell {
+                command: "ls".into(),
+                add_to_context: false
+            }
+        );
     }
 
     #[test]
