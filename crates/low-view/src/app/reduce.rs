@@ -1,14 +1,16 @@
 //! [`reduce`]: the only place the app model changes.
 
-use super::action::{ApiKey, AppAction, Effect, Notification, Outcome, UiAction};
-use super::model::{AfterAdd, AppModel, OpenRow, Route, Starting};
+use super::action::{ApiKey, AppAction, Effect, HostChange, Notification, Outcome, UiAction};
+use super::layout::{InspectorTab, WindowSize, clamp_width};
+use super::model::{AfterAdd, AppModel, Clock, EngineState, OpenRow, Route, Starting, ToastAction};
 use super::onboarding::{
     Check, CloudForm, CloudProvider, Download, JobPurpose, OnboardingAction, ServerForm, Source,
     Step,
 };
+use crate::group::{Pane, WidthClass};
 use low_types::{
     AppEvent, JobEvent, JobId, JobSpec, KeyCheck, KeyCheckResult, Level, ModelList, OpenSession,
-    ProjectId, PulledModel, SessionId, SessionStatus,
+    ProjectFlags, ProjectId, PulledModel, SessionId, SessionStatus,
 };
 
 /// Finished jobs kept while the app waits to hear they started (normally none).
@@ -22,7 +24,40 @@ pub fn reduce(m: &mut AppModel, action: AppAction) -> Vec<Effect> {
         AppAction::Done(o) => done(m, o),
         AppAction::Tick { now } => {
             m.now = now;
-            m.toasts.retain(|t| t.until.is_none_or(|u| u > now));
+            let held = m.hovered_toast;
+            m.toasts
+                .retain(|t| Some(t.id) == held || t.until.is_none_or(|u| u > now));
+            Vec::new()
+        }
+        AppAction::Clock { unix, utc_offset } => {
+            m.clock = Clock { unix, utc_offset };
+            Vec::new()
+        }
+        AppAction::SessionFacts { id, facts } => {
+            let before = m.facts.insert(id.clone(), facts).unwrap_or_default();
+            let first =
+                before.files == 0 && before.todos == 0 && (facts.files > 0 || facts.todos > 0);
+            // It opens once by itself, the first time the session on screen changes a file
+            // or makes a plan (ui-spec.md 4.4); it takes no room from the sidebar.
+            if first && m.layout.inspector.auto && on_screen(m, &id) {
+                let inspector = &mut m.layout.inspector;
+                inspector.auto = false;
+                inspector.visible = true;
+                inspector.tab = if facts.files > 0 {
+                    InspectorTab::Changes
+                } else {
+                    InspectorTab::Plan
+                };
+                return vec![Effect::SaveState];
+            }
+            Vec::new()
+        }
+        AppAction::Engine(state) => {
+            let was_down = m.engine.is_down();
+            m.engine = state;
+            if was_down && !m.engine.is_down() {
+                m.toast(Level::Info, "Engine restarted. Your sessions were resumed.");
+            }
             Vec::new()
         }
     }
@@ -38,6 +73,7 @@ fn mark_seen(m: &mut AppModel, id: &SessionId) {
         && *s == SessionStatus::Finished
     {
         *s = SessionStatus::Idle;
+        m.details.remove(id);
     }
 }
 
@@ -64,11 +100,12 @@ fn host(m: &mut AppModel, e: AppEvent) -> Vec<Effect> {
                 row.live = false;
             }
             if m.status(&id).is_active() {
-                m.statuses.insert(id, SessionStatus::Idle);
+                m.statuses.insert(id.clone(), SessionStatus::Idle);
+                m.details.remove(&id);
             }
             Vec::new()
         }
-        AppEvent::Status { id, status, .. } => {
+        AppEvent::Status { id, status, detail } => {
             let previous = m.status(&id);
             let shown = if status == SessionStatus::Finished && on_screen(m, &id) {
                 SessionStatus::Idle
@@ -76,6 +113,13 @@ fn host(m: &mut AppModel, e: AppEvent) -> Vec<Effect> {
                 status
             };
             m.statuses.insert(id.clone(), shown);
+            match detail.filter(|_| shown != SessionStatus::Idle) {
+                Some(d) => m.details.insert(id.clone(), d),
+                None => m.details.remove(&id),
+            };
+            if m.clock.unix > 0 {
+                m.activity.insert(id.clone(), m.clock.unix);
+            }
             let what = match status {
                 SessionStatus::NeedsApproval => Some("needs your approval"),
                 SessionStatus::Asked => Some("has a question for you"),
@@ -282,6 +326,13 @@ fn job_finished(
     }
 }
 
+/// Choosing a session closes the sidebar's drawer (ui-spec.md 4.5).
+fn close_sidebar_drawer(m: &mut AppModel) {
+    if m.layout.drawer == Some(Pane::Sidebar) {
+        m.layout.drawer = None;
+    }
+}
+
 /// Put a session on screen, resuming it if no engine runs for it.
 fn select(m: &mut AppModel, project: ProjectId, id: SessionId) -> Vec<Effect> {
     m.starting = None;
@@ -295,6 +346,10 @@ fn select(m: &mut AppModel, project: ProjectId, id: SessionId) -> Vec<Effect> {
         });
     }
     m.active = Some(id.clone());
+    if !matches!(m.route, Route::Onboarding(_)) {
+        m.route = Route::Workspace;
+    }
+    close_sidebar_drawer(m);
     mark_seen(m, &id);
     let mut fx = m.resume(&project, &id);
     fx.push(Effect::SaveState);
@@ -302,7 +357,14 @@ fn select(m: &mut AppModel, project: ProjectId, id: SessionId) -> Vec<Effect> {
 }
 
 fn new_session(m: &mut AppModel, project: ProjectId) -> Vec<Effect> {
+    if m.engine.is_down() {
+        // "New session" is disabled while the engine is down (ui-spec.md 6.11).
+        return Vec::new();
+    }
     m.starting = Some(Starting::Project(project.clone()));
+    if !matches!(m.route, Route::Onboarding(_)) {
+        m.route = Route::Workspace;
+    }
     let busy = m
         .opening
         .iter()
@@ -351,6 +413,9 @@ fn close(m: &mut AppModel, id: SessionId) -> Vec<Effect> {
     m.opening
         .retain(|r| !matches!(r, OpenSession::Resume { id: x, .. } if *x == id));
     m.statuses.remove(&id);
+    m.details.remove(&id);
+    m.facts.remove(&id);
+    m.views.remove(&id);
     let mut fx = Vec::new();
     if row.live {
         fx.push(Effect::Close(id.clone()));
@@ -372,6 +437,48 @@ fn close(m: &mut AppModel, id: SessionId) -> Vec<Effect> {
     fx
 }
 
+/// Archive a session: it stops if it runs, leaves the sidebar, and a toast offers Undo.
+/// One that was never saved has nothing to archive and is only closed.
+fn archive(m: &mut AppModel, id: SessionId) -> Vec<Effect> {
+    let Some(project) = m.project_of(&id).cloned() else {
+        return Vec::new();
+    };
+    let saved = m
+        .sessions
+        .get(&project)
+        .is_some_and(|l| l.iter().any(|s| s.id == id));
+    let mut fx = close(m, id.clone());
+    if saved {
+        if let Some(list) = m.sessions.get_mut(&project) {
+            list.retain(|s| s.id != id);
+        }
+        fx.push(Effect::ArchiveSession {
+            project: project.clone(),
+            id: id.clone(),
+            archived: true,
+        });
+        m.toast_with(
+            Level::Info,
+            "Session archived",
+            Some(ToastAction {
+                label: "Undo".into(),
+                then: UiAction::UnarchiveSession { project, id },
+            }),
+        );
+    }
+    fx
+}
+
+/// A side pane's width from a drag, kept within its limits.
+fn pane_width(current: &mut f32, pane: Pane, w: f32) -> Vec<Effect> {
+    let w = clamp_width(pane, w);
+    if (w - *current).abs() < 0.5 {
+        return Vec::new();
+    }
+    *current = w;
+    vec![Effect::SaveState]
+}
+
 fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
     match a {
         UiAction::SelectSession { project, id } => select(m, project, id),
@@ -380,6 +487,10 @@ fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
             None => vec![Effect::PickFolder],
         },
         UiAction::OpenFolder => vec![Effect::PickFolder],
+        UiAction::AddProject => {
+            m.after_add = Some(AfterAdd::Toast);
+            vec![Effect::PickFolder]
+        }
         UiAction::CloseSession(id) => close(m, id),
         UiAction::NextSession => cycle(m, true),
         UiAction::PrevSession => cycle(m, false),
@@ -391,18 +502,45 @@ fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
             if !m.collapsed.remove(&p) {
                 m.collapsed.insert(p);
             }
-            Vec::new()
+            vec![Effect::SaveState]
         }
         UiAction::ToggleSidebar => {
-            m.layout.sidebar.visible = !m.layout.sidebar.visible;
+            if m.layout.toggle(Pane::Sidebar) {
+                vec![Effect::SaveState]
+            } else {
+                Vec::new()
+            }
+        }
+        UiAction::ToggleInspector => {
+            // Once the user opens or closes it, it never opens by itself.
+            m.layout.inspector.auto = false;
+            m.layout.toggle(Pane::Inspector);
             vec![Effect::SaveState]
         }
-        UiAction::SidebarWidth(w) => {
-            if (w - m.layout.sidebar.width).abs() < 0.5 {
+        UiAction::ShowChanges => {
+            m.layout.inspector.auto = false;
+            if m.inspector_shown() == Some(InspectorTab::Changes) {
+                m.layout.set_shown(Pane::Inspector, false);
+            } else {
+                m.layout.inspector.tab = InspectorTab::Changes;
+                m.layout.set_shown(Pane::Inspector, true);
+            }
+            vec![Effect::SaveState]
+        }
+        UiAction::InspectorTab(tab) => {
+            if m.layout.inspector.tab == tab {
                 return Vec::new();
             }
-            m.layout.sidebar.width = w;
+            m.layout.inspector.tab = tab;
             vec![Effect::SaveState]
+        }
+        UiAction::CloseDrawer => {
+            m.layout.drawer = None;
+            Vec::new()
+        }
+        UiAction::SidebarWidth(w) => pane_width(&mut m.layout.sidebar.width, Pane::Sidebar, w),
+        UiAction::InspectorWidth(w) => {
+            pane_width(&mut m.layout.inspector.width, Pane::Inspector, w)
         }
         UiAction::WindowSize { width, height } => {
             let same = m
@@ -412,17 +550,151 @@ fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
             if same {
                 return Vec::new();
             }
-            m.layout.window = Some(super::layout::WindowSize { width, height });
+            m.layout.window = Some(WindowSize { width, height });
+            // Drawers exist only in narrow windows.
+            if matches!(WidthClass::of(width), WidthClass::Wide | WidthClass::Medium) {
+                m.layout.drawer = None;
+            }
             vec![Effect::SaveState]
         }
+        UiAction::SetView { id, view } => {
+            if m.view(&id) == view {
+                return Vec::new();
+            }
+            if view == m.default_view {
+                m.views.remove(&id);
+            } else {
+                m.views.insert(id, view);
+            }
+            vec![Effect::SaveState]
+        }
+        UiAction::ToggleView => match m.active.clone() {
+            Some(id) if m.route == Route::Workspace => {
+                let view = m.view(&id).toggled();
+                ui(m, UiAction::SetView { id, view })
+            }
+            _ => Vec::new(),
+        },
+        UiAction::RenameSession { id, title } => {
+            let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+            let Some(project) = m.project_of(&id).cloned() else {
+                return Vec::new();
+            };
+            if title.is_empty() || title == m.title(&id) {
+                return Vec::new();
+            }
+            // Shown at once; the host's lists follow.
+            if let Some(row) = m.open.iter_mut().find(|o| o.id == id) {
+                row.title = Some(title.clone());
+            }
+            for list in m.sessions.values_mut() {
+                if let Some(meta) = list.iter_mut().find(|s| s.id == id) {
+                    meta.title = title.clone();
+                }
+            }
+            vec![Effect::RenameSession { project, id, title }]
+        }
+        UiAction::ArchiveSession(id) => archive(m, id),
+        UiAction::UnarchiveSession { project, id } => vec![Effect::ArchiveSession {
+            project,
+            id,
+            archived: false,
+        }],
+        UiAction::PinProject { project, pinned } => vec![Effect::SetProjectFlags {
+            project,
+            flags: ProjectFlags {
+                pinned: Some(pinned),
+                ..Default::default()
+            },
+        }],
+        UiAction::RemoveProject(p) => {
+            let open: Vec<SessionId> = m
+                .open
+                .iter()
+                .filter(|o| o.project == p)
+                .map(|o| o.id.clone())
+                .collect();
+            let mut fx = Vec::new();
+            for id in open {
+                fx.extend(close(m, id));
+            }
+            fx.retain(|e| *e != Effect::SaveState);
+            m.projects.retain(|x| x.id != p);
+            m.sessions.remove(&p);
+            m.collapsed.remove(&p);
+            fx.push(Effect::RemoveProject(p));
+            fx.push(Effect::SaveState);
+            fx
+        }
+        UiAction::CopyPath(p) => match m.project(&p) {
+            Some(project) => {
+                let path = project.path.display().to_string();
+                m.toast(Level::Info, "Copied");
+                vec![Effect::Copy(path)]
+            }
+            None => Vec::new(),
+        },
+        UiAction::RevealProject(p) => match m.project(&p) {
+            Some(project) => vec![Effect::Reveal(project.path.clone())],
+            None => Vec::new(),
+        },
         UiAction::DismissToast(id) => {
             m.toasts.retain(|t| t.id != id);
+            if m.hovered_toast == Some(id) {
+                m.hovered_toast = None;
+            }
+            Vec::new()
+        }
+        UiAction::ToastAction(id) => {
+            let Some(pos) = m.toasts.iter().position(|t| t.id == id) else {
+                return Vec::new();
+            };
+            let toast = m.toasts.remove(pos);
+            if m.hovered_toast == Some(id) {
+                m.hovered_toast = None;
+            }
+            match toast.and_then(|t| t.action) {
+                Some(a) => ui(m, a.then),
+                None => Vec::new(),
+            }
+        }
+        UiAction::HoverToast(id) => {
+            m.hovered_toast = id;
             Vec::new()
         }
         UiAction::CopyResumeCommand(id) => {
-            m.toast(Level::Info, "Copied the command to continue in a terminal");
+            m.toast(Level::Info, "Copied");
             vec![Effect::Copy(format!("low --resume {id}"))]
         }
+        UiAction::OpenModels(view) => {
+            if !matches!(m.route, Route::Onboarding(_)) {
+                m.route = Route::Models(view);
+            }
+            Vec::new()
+        }
+        UiAction::OpenSettings(section) => {
+            if !matches!(m.route, Route::Onboarding(_)) {
+                m.route = Route::Settings(section);
+                m.layout.drawer = None;
+            }
+            Vec::new()
+        }
+        UiAction::LeaveRoute => {
+            if matches!(m.route, Route::Models(_) | Route::Settings(_)) {
+                m.route = Route::Workspace;
+            }
+            Vec::new()
+        }
+        UiAction::RetryEngine => vec![Effect::RestartEngine],
+        UiAction::CopyEngineLog => match &m.engine {
+            EngineState::Stopped { log } => {
+                let text = log.join("\n");
+                m.toast(Level::Info, "Copied");
+                vec![Effect::Copy(text)]
+            }
+            _ => Vec::new(),
+        },
+        UiAction::OpenLogs => vec![Effect::OpenLogs],
         UiAction::SetUpModel => {
             m.route = Route::Onboarding(Step::Models);
             models_page_effects(m)
@@ -622,10 +894,23 @@ fn onboarding(m: &mut AppModel, a: OnboardingAction) -> Vec<Effect> {
     }
 }
 
+/// What a failed change through the host says.
+fn change_failed(what: HostChange, error: &str) -> String {
+    let what = match what {
+        HostChange::Rename => "rename the session",
+        HostChange::Archive => "archive the session",
+        HostChange::Unarchive => "bring the session back",
+        HostChange::Pin => "change the project",
+        HostChange::Remove => "remove the project",
+    };
+    format!("Could not {what}: {error}")
+}
+
 fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
     match o {
         Outcome::Projects(list) => {
             m.projects = list;
+            m.projects_loaded = true;
             m.projects
                 .iter()
                 .filter(|p| !m.sessions.contains_key(&p.id))
@@ -666,6 +951,7 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
             {
                 m.starting = None;
                 m.active = Some(id);
+                close_sidebar_drawer(m);
             }
             vec![Effect::SaveState]
         }
@@ -689,6 +975,7 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
         }
         Outcome::ProjectAdded(Ok(p)) => {
             let id = p.id.clone();
+            let name = p.name.clone();
             m.projects.retain(|x| x.id != id);
             m.projects.insert(0, p);
             if m.route == Route::Onboarding(Step::Project) {
@@ -696,8 +983,19 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
                 m.onboarding.project.path = None;
             }
             let mut fx = vec![Effect::LoadSessions(id.clone())];
-            if m.after_add.take() == Some(AfterAdd::NewSession) {
-                fx.extend(new_session(m, id));
+            match m.after_add.take() {
+                Some(AfterAdd::NewSession) => fx.extend(new_session(m, id)),
+                Some(AfterAdd::Toast) => {
+                    m.toast_with(
+                        Level::Info,
+                        format!("Added {name}"),
+                        Some(ToastAction {
+                            label: "New session".into(),
+                            then: UiAction::NewSession(Some(id)),
+                        }),
+                    );
+                }
+                None => {}
             }
             fx
         }
@@ -709,14 +1007,21 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
             m.toast(Level::Error, format!("Could not add the folder: {e}"));
             Vec::new()
         }
-        Outcome::FolderPicked(None) | Outcome::ModelFilePicked(None) => Vec::new(),
+        Outcome::FolderPicked(None) => {
+            if m.after_add == Some(AfterAdd::Toast) {
+                m.after_add = None;
+            }
+            Vec::new()
+        }
+        Outcome::ModelFilePicked(None) => Vec::new(),
         Outcome::FolderPicked(Some(path)) => match m.route {
             Route::Onboarding(_) => {
                 m.onboarding.project.path = Some(path);
                 m.onboarding.project.existing = None;
                 Vec::new()
             }
-            Route::Workspace => add_folder_then_start(m, path),
+            _ if m.after_add == Some(AfterAdd::Toast) => vec![Effect::AddProject(path)],
+            _ => add_folder_then_start(m, path),
         },
         Outcome::ModelFilePicked(Some(path)) => {
             m.onboarding.local.adding = true;
@@ -796,13 +1101,28 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Outcome::Changed {
+            what,
+            project,
+            result,
+        } => {
+            if let Err(e) = result {
+                m.toast(Level::Error, change_failed(what, &e));
+                // Back to the lists as the host has them.
+                return vec![Effect::LoadProjects, Effect::LoadSessions(project)];
+            }
+            Vec::new()
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::{LocalInfo, OpenRef, SavedState, SidebarState};
+    use crate::app::{
+        LocalInfo, ModelsView, OpenRef, RowState, SavedState, SessionFacts, SettingsSection,
+        SidebarState, ViewMode,
+    };
     use low_types::{ListedModel, Project, SessionMeta};
     use serde_json::json;
     use std::path::PathBuf;
@@ -1275,14 +1595,20 @@ mod tests {
         assert_eq!(side.len(), 1);
         assert_eq!(side[0].project.name, "alpha");
         assert_eq!(side[0].sessions.len(), 1);
-        // A project whose name matches shows all its sessions.
+        assert_eq!(side[0].sessions[0].matched, [4, 5, 6, 7, 8, 9]);
+        // Sessions are found by their title, letters in order; a project's name is not.
         ui(&mut m, UiAction::Search("bet".into()));
+        assert!(m.sidebar().is_empty());
+        ui(&mut m, UiAction::Search("drft chng".into()));
         let side = m.sidebar();
         assert_eq!(side.len(), 1);
-        assert_eq!(side[0].sessions.len(), 1);
+        assert_eq!(side[0].sessions[0].title, "draft changelog");
+        // A folded project with a match is shown open while the search stands.
+        ui(&mut m, UiAction::ToggleProject(pid("b")));
+        assert!(!m.sidebar()[0].collapsed);
         ui(&mut m, UiAction::Search(String::new()));
-        ui(&mut m, UiAction::ToggleProject(pid("a")));
-        assert!(m.sidebar()[0].collapsed);
+        assert!(m.sidebar()[1].collapsed);
+        assert_eq!(m.saved().collapsed, [pid("b")]);
     }
 
     #[test]
@@ -1740,5 +2066,396 @@ mod tests {
         let mut m = workspace();
         let fx = ui(&mut m, UiAction::CopyResumeCommand(sid("a1")));
         assert_eq!(fx, [Effect::Copy("low --resume a1".into())]);
+        assert_eq!(m.toasts.back().map(|t| t.text.as_str()), Some("Copied"));
+    }
+
+    fn status(m: &mut AppModel, id: &str, status: SessionStatus, detail: Option<&str>) {
+        host(
+            m,
+            AppEvent::Status {
+                id: sid(id),
+                status,
+                detail: detail.map(str::to_string),
+            },
+        );
+    }
+
+    fn width(m: &mut AppModel, width: f32) {
+        ui(
+            m,
+            UiAction::WindowSize {
+                width,
+                height: 800.0,
+            },
+        );
+    }
+
+    /// 5.9 and 5.13: each row knows its state, the host's words, its model and its time.
+    #[test]
+    fn rows_carry_their_state_words_model_and_time() {
+        let mut m = workspace();
+        reduce(
+            &mut m,
+            AppAction::Clock {
+                unix: 10_000,
+                utc_offset: 0,
+            },
+        );
+        m.sessions.get_mut(&pid("a")).unwrap()[1].updated = 10_000 - 120;
+        status(
+            &mut m,
+            "a2",
+            SessionStatus::NeedsApproval,
+            Some("edit tests/parser.rs"),
+        );
+        let side = m.sidebar();
+        let a2 = &side[0].sessions[0];
+        assert_eq!(a2.state, RowState::NeedsApproval);
+        assert_eq!(a2.line2(), "Needs approval · edit tests/parser.rs");
+        assert_eq!(a2.time(m.clock), "now", "it just changed");
+        let a1 = &side[0].sessions[1];
+        assert_eq!(a1.line2(), "demo · 1 turn");
+        assert_eq!(a1.time(m.clock), "2m");
+        assert_eq!(side[0].need_you, 1);
+        // The words go when the state has none; a finished session on screen is idle.
+        status(&mut m, "a2", SessionStatus::Running, None);
+        assert_eq!(m.sidebar()[0].sessions[0].line2(), "Working · demo");
+        open(&mut m, "a", "a2");
+        status(
+            &mut m,
+            "a2",
+            SessionStatus::Finished,
+            Some("6 files changed"),
+        );
+        assert_eq!(m.status(&sid("a2")), SessionStatus::Idle);
+        assert!(!m.details.contains_key(&sid("a2")));
+        // While the engine is down every row is disconnected and nothing new starts.
+        reduce(
+            &mut m,
+            AppAction::Engine(EngineState::Restarting { attempt: 2, of: 3 }),
+        );
+        assert!(
+            m.sidebar()
+                .iter()
+                .flat_map(|p| &p.sessions)
+                .all(|s| s.state == RowState::Disconnected)
+        );
+        assert!(ui(&mut m, UiAction::NewSession(Some(pid("a")))).is_empty());
+        reduce(&mut m, AppAction::Engine(EngineState::Running));
+        assert_eq!(
+            m.toasts.back().map(|t| t.text.as_str()),
+            Some("Engine restarted. Your sessions were resumed.")
+        );
+        assert_eq!(m.window_title(), "LOW");
+        status(&mut m, "b1", SessionStatus::Asked, None);
+        assert_eq!(m.window_title(), "(1) LOW");
+    }
+
+    /// 4.4 and 4.5: the inspector's toggle, the changes chip, and opening once by itself.
+    #[test]
+    fn the_inspector_toggles_and_opens_once_by_itself() {
+        let mut m = workspace();
+        width(&mut m, 1280.0);
+        open(&mut m, "a", "a1");
+        assert_eq!(m.inspector_shown(), None, "closed by default");
+        let changed = SessionFacts {
+            files: 2,
+            added: 42,
+            removed: 4,
+            ..Default::default()
+        };
+        // A background session's changes do not open it.
+        let fx = reduce(
+            &mut m,
+            AppAction::SessionFacts {
+                id: sid("b1"),
+                facts: changed,
+            },
+        );
+        assert!(fx.is_empty());
+        let fx = reduce(
+            &mut m,
+            AppAction::SessionFacts {
+                id: sid("a1"),
+                facts: changed,
+            },
+        );
+        assert_eq!(fx, [Effect::SaveState]);
+        assert_eq!(m.inspector_shown(), Some(InspectorTab::Changes));
+        assert_eq!(
+            m.facts(&sid("a1")).changes_spoken(),
+            "2 files, 42 added, 4 removed"
+        );
+        // The chip closes it when it is already on Changes, and opens it there otherwise.
+        ui(&mut m, UiAction::ShowChanges);
+        assert_eq!(m.inspector_shown(), None);
+        ui(&mut m, UiAction::InspectorTab(InspectorTab::Plan));
+        ui(&mut m, UiAction::ToggleInspector);
+        assert_eq!(m.inspector_shown(), Some(InspectorTab::Plan));
+        ui(&mut m, UiAction::ShowChanges);
+        assert_eq!(m.inspector_shown(), Some(InspectorTab::Changes));
+        ui(&mut m, UiAction::ToggleInspector);
+        assert_eq!(m.inspector_shown(), None);
+        // Once the user closed it, a plan in a fresh session does not open it again.
+        open(&mut m, "a", "a2");
+        reduce(
+            &mut m,
+            AppAction::SessionFacts {
+                id: sid("a2"),
+                facts: SessionFacts {
+                    todos: 5,
+                    todos_done: 3,
+                    ..Default::default()
+                },
+            },
+        );
+        assert_eq!(m.inspector_shown(), None);
+        // Widths stay within their limits.
+        ui(&mut m, UiAction::InspectorWidth(900.0));
+        assert_eq!(m.layout.inspector.width, 640.0);
+        ui(&mut m, UiAction::SidebarWidth(10.0));
+        assert_eq!(m.layout.sidebar.width, 216.0);
+    }
+
+    /// 4.5: narrow windows open drawers, which close on Esc, on choosing a session and
+    /// when the window widens; the docked choice is kept meanwhile.
+    #[test]
+    fn drawers_open_in_narrow_windows_and_close_again() {
+        let mut m = workspace();
+        width(&mut m, 700.0);
+        assert!(
+            !m.layout.shown(Pane::Sidebar),
+            "a narrow window starts with none"
+        );
+        assert!(
+            ui(&mut m, UiAction::ToggleSidebar).is_empty(),
+            "nothing to keep"
+        );
+        assert_eq!(m.layout.drawer, Some(Pane::Sidebar));
+        ui(&mut m, UiAction::CloseDrawer);
+        assert_eq!(m.layout.drawer, None);
+        ui(&mut m, UiAction::ToggleSidebar);
+        ui(
+            &mut m,
+            UiAction::SelectSession {
+                project: pid("a"),
+                id: sid("a1"),
+            },
+        );
+        assert_eq!(m.layout.drawer, None, "choosing a session closes it");
+        ui(&mut m, UiAction::ToggleInspector);
+        assert_eq!(m.layout.drawer, Some(Pane::Inspector));
+        width(&mut m, 1280.0);
+        assert_eq!(m.layout.drawer, None);
+        assert!(m.layout.sidebar.visible && m.layout.shown(Pane::Sidebar));
+    }
+
+    /// 6.2: each session has its view, F2 switches the one on screen, and it is kept.
+    #[test]
+    fn each_session_keeps_its_view() {
+        let mut m = workspace();
+        open(&mut m, "a", "a1");
+        open(&mut m, "b", "b1");
+        assert_eq!(ui(&mut m, UiAction::ToggleView), [Effect::SaveState]);
+        assert_eq!(m.view(&sid("b1")), ViewMode::Terminal);
+        assert_eq!(m.view(&sid("a1")), ViewMode::Rich);
+        let saved = m.saved();
+        assert_eq!(saved.views.get(&sid("b1")), Some(&ViewMode::Terminal));
+        assert!(!saved.views.contains_key(&sid("a1")));
+        let mut next = AppModel::new(true);
+        next.start(&saved);
+        assert_eq!(next.view(&sid("b1")), ViewMode::Terminal);
+        ui(
+            &mut m,
+            UiAction::SetView {
+                id: sid("b1"),
+                view: ViewMode::Rich,
+            },
+        );
+        assert!(m.saved().views.is_empty());
+    }
+
+    /// Renaming, archiving (with Undo), pinning and removing go to the host.
+    #[test]
+    fn rename_archive_pin_and_remove_go_through_the_host() {
+        let mut m = workspace();
+        let fx = ui(
+            &mut m,
+            UiAction::RenameSession {
+                id: sid("a1"),
+                title: "  fix   the parser ".into(),
+            },
+        );
+        assert_eq!(
+            fx,
+            [Effect::RenameSession {
+                project: pid("a"),
+                id: sid("a1"),
+                title: "fix the parser".into(),
+            }]
+        );
+        assert_eq!(m.title(&sid("a1")), "fix the parser", "shown at once");
+        assert!(
+            ui(
+                &mut m,
+                UiAction::RenameSession {
+                    id: sid("a1"),
+                    title: " ".into()
+                }
+            )
+            .is_empty()
+        );
+        let fx = done(
+            &mut m,
+            Outcome::Changed {
+                what: HostChange::Rename,
+                project: pid("a"),
+                result: Err("the disk is full".into()),
+            },
+        );
+        assert_eq!(fx, [Effect::LoadProjects, Effect::LoadSessions(pid("a"))]);
+        assert_eq!(
+            m.toasts.back().map(|t| t.text.as_str()),
+            Some("Could not rename the session: the disk is full")
+        );
+
+        // Archiving an open session stops it; the toast's Undo brings it back.
+        open(&mut m, "a", "a2");
+        let fx = ui(&mut m, UiAction::ArchiveSession(sid("a2")));
+        assert_eq!(
+            fx,
+            [
+                Effect::Close(sid("a2")),
+                Effect::SaveState,
+                Effect::ArchiveSession {
+                    project: pid("a"),
+                    id: sid("a2"),
+                    archived: true
+                }
+            ]
+        );
+        assert!(m.open_row(&sid("a2")).is_none());
+        assert!(m.sidebar()[0].sessions.iter().all(|s| s.id != sid("a2")));
+        let toast = m.toasts.back().unwrap().clone();
+        assert_eq!(toast.text, "Session archived");
+        assert_eq!(toast.action.as_ref().unwrap().label, "Undo");
+        let fx = ui(&mut m, UiAction::ToastAction(toast.id));
+        assert_eq!(
+            fx,
+            [Effect::ArchiveSession {
+                project: pid("a"),
+                id: sid("a2"),
+                archived: false
+            }]
+        );
+        assert!(m.toasts.iter().all(|t| t.id != toast.id));
+
+        let fx = ui(
+            &mut m,
+            UiAction::PinProject {
+                project: pid("b"),
+                pinned: true,
+            },
+        );
+        assert_eq!(
+            fx,
+            [Effect::SetProjectFlags {
+                project: pid("b"),
+                flags: ProjectFlags {
+                    pinned: Some(true),
+                    ..Default::default()
+                },
+            }]
+        );
+        assert_eq!(
+            ui(&mut m, UiAction::CopyPath(pid("b"))),
+            [Effect::Copy("/work/beta".into())]
+        );
+        assert_eq!(
+            ui(&mut m, UiAction::RevealProject(pid("b"))),
+            [Effect::Reveal(PathBuf::from("/work/beta"))]
+        );
+        open(&mut m, "b", "b1");
+        let fx = ui(&mut m, UiAction::RemoveProject(pid("b")));
+        assert_eq!(
+            fx,
+            [
+                Effect::Close(sid("b1")),
+                Effect::RemoveProject(pid("b")),
+                Effect::SaveState
+            ]
+        );
+        assert!(m.project(&pid("b")).is_none());
+    }
+
+    /// 5.15: a toast stays 5 s (errors until closed), three at most, and longer while the
+    /// pointer is on it.
+    #[test]
+    fn toasts_last_five_seconds_and_stay_while_hovered() {
+        let mut m = workspace();
+        for text in ["one", "two", "three", "four"] {
+            m.toast(Level::Info, text);
+        }
+        let texts: Vec<&str> = m.toasts.iter().map(|t| t.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            ["two", "three", "four"],
+            "a fourth removes the oldest"
+        );
+        assert_eq!(m.toasts[0].until, Some(5.0));
+        let held = m.toasts[0].id;
+        ui(&mut m, UiAction::HoverToast(Some(held)));
+        assert_eq!(m.next_expiry(), Some(5.0), "the others still go");
+        reduce(&mut m, AppAction::Tick { now: 6.0 });
+        assert_eq!(m.toasts.len(), 1, "the one under the pointer stays");
+        ui(&mut m, UiAction::HoverToast(None));
+        reduce(&mut m, AppAction::Tick { now: 6.1 });
+        assert!(m.toasts.is_empty());
+    }
+
+    /// 4.2: the model manager and settings are routes; Esc and choosing a session leave.
+    #[test]
+    fn routes_open_and_are_left() {
+        let mut m = workspace();
+        ui(&mut m, UiAction::OpenSettings(SettingsSection::Keybindings));
+        assert_eq!(m.route, Route::Settings(SettingsSection::Keybindings));
+        ui(&mut m, UiAction::LeaveRoute);
+        assert_eq!(m.route, Route::Workspace);
+        ui(&mut m, UiAction::OpenModels(ModelsView::Running));
+        assert_eq!(m.route, Route::Models(ModelsView::Running));
+        ui(
+            &mut m,
+            UiAction::SelectSession {
+                project: pid("a"),
+                id: sid("a1"),
+            },
+        );
+        assert_eq!(m.route, Route::Workspace);
+        let mut m = AppModel::new(false);
+        ui(&mut m, UiAction::OpenSettings(SettingsSection::General));
+        assert_eq!(
+            m.route,
+            Route::Onboarding(Step::Welcome),
+            "not during setup"
+        );
+    }
+
+    /// 7.4: adding a project says so and offers a session there.
+    #[test]
+    fn adding_a_project_offers_a_session() {
+        let mut m = workspace();
+        assert_eq!(ui(&mut m, UiAction::AddProject), [Effect::PickFolder]);
+        let fx = done(
+            &mut m,
+            Outcome::FolderPicked(Some(PathBuf::from("/work/gamma"))),
+        );
+        assert_eq!(fx, [Effect::AddProject(PathBuf::from("/work/gamma"))]);
+        assert_eq!(m.starting, None, "no session starts");
+        let fx = done(&mut m, Outcome::ProjectAdded(Ok(project("g", "gamma"))));
+        assert_eq!(fx, [Effect::LoadSessions(pid("g"))]);
+        let toast = m.toasts.back().unwrap().clone();
+        assert_eq!(toast.text, "Added gamma");
+        let fx = ui(&mut m, UiAction::ToastAction(toast.id));
+        assert_eq!(fx, [Effect::Open(new_req("g"))]);
     }
 }

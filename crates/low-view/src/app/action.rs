@@ -1,8 +1,10 @@
 //! What goes into the reducer ([`AppAction`]) and what comes out ([`Effect`]).
 
+use super::layout::{InspectorTab, ViewMode};
+use super::model::{EngineState, ModelsView, SessionFacts, SettingsSection};
 use super::onboarding::{CloudProvider, JobPurpose, LocalInfo, OnboardingAction};
 use low_types::{
-    AppEvent, JobId, JobSpec, OpenSession, Project, ProjectId, SessionId, SessionMeta,
+    AppEvent, JobId, JobSpec, OpenSession, Project, ProjectFlags, ProjectId, SessionId, SessionMeta,
 };
 use std::fmt;
 use std::path::PathBuf;
@@ -48,6 +50,12 @@ pub enum AppAction {
     /// The clock moved: seconds since the app started. Sent once per frame; it expires
     /// toasts.
     Tick { now: f64 },
+    /// The wall clock, for the sidebar's times; sent before a frame is drawn.
+    Clock { unix: i64, utc_offset: i32 },
+    /// What an open session's own state says changed (its changed files, its to-dos).
+    SessionFacts { id: SessionId, facts: SessionFacts },
+    /// LOW's engine stopped, is being restarted, or runs again.
+    Engine(EngineState),
 }
 
 /// What the user did.
@@ -62,23 +70,84 @@ pub enum UiAction {
     NewSession(Option<ProjectId>),
     /// Pick a folder, add it as a project and start a session there.
     OpenFolder,
+    /// Pick a folder and add it as a project; a toast offers a session there.
+    AddProject,
     CloseSession(SessionId),
     /// Ctrl+Tab and Ctrl+Shift+Tab.
     NextSession,
     PrevSession,
     Search(String),
     ToggleProject(ProjectId),
+    /// Mod+B: the sidebar, docked or as a drawer (ui-spec.md 4.5).
     ToggleSidebar,
+    /// ⌥⌘B, Ctrl+Shift+B.
+    ToggleInspector,
+    /// The changes chip and Mod+Shift+D: the inspector on Changes, or closed when it is
+    /// already there.
+    ShowChanges,
+    InspectorTab(InspectorTab),
+    /// Esc, or a click on the scrim.
+    CloseDrawer,
     SidebarWidth(f32),
+    InspectorWidth(f32),
     WindowSize {
         width: f32,
         height: f32,
     },
+    /// The view switch: a session in the rich view or the terminal view.
+    SetView {
+        id: SessionId,
+        view: ViewMode,
+    },
+    /// F2: the other view for the session on screen.
+    ToggleView,
+    /// A new title, from the header or a row's menu.
+    RenameSession {
+        id: SessionId,
+        title: String,
+    },
+    /// Archive a session (the frame asks first when it is working); a toast offers Undo.
+    ArchiveSession(SessionId),
+    UnarchiveSession {
+        project: ProjectId,
+        id: SessionId,
+    },
+    PinProject {
+        project: ProjectId,
+        pinned: bool,
+    },
+    /// Remove a project from LOW (asked first; its folder is not touched).
+    RemoveProject(ProjectId),
+    CopyPath(ProjectId),
+    /// Show a project's folder in the file manager.
+    RevealProject(ProjectId),
     DismissToast(u64),
+    /// A toast's button.
+    ToastAction(u64),
+    /// The pointer is over a toast, which then stays (`None`: over none).
+    HoverToast(Option<u64>),
     CopyResumeCommand(SessionId),
+    OpenModels(ModelsView),
+    OpenSettings(SettingsSection),
+    /// Esc on a route other than the workspace, "Back to sessions".
+    LeaveRoute,
+    /// The engine failure report's buttons.
+    RetryEngine,
+    CopyEngineLog,
+    OpenLogs,
     /// From the "no model yet" banner: back to the model step of onboarding.
     SetUpModel,
     Onboarding(OnboardingAction),
+}
+
+/// A change made through the host, named for the message when it fails.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostChange {
+    Rename,
+    Archive,
+    Unarchive,
+    Pin,
+    Remove,
 }
 
 /// Results of effects, fed back into the reducer.
@@ -127,6 +196,13 @@ pub enum Outcome {
     ProviderAdded(Result<(), String>),
     /// `default_model` was written to config.toml.
     DefaultModelSet(Result<String, String>),
+    /// A rename, archive, pin or removal in a project: the host's lists follow by their
+    /// own events, so only a failure needs saying.
+    Changed {
+        what: HostChange,
+        project: ProjectId,
+        result: Result<(), String>,
+    },
 }
 
 /// A message for the operating system's attention mechanism (Dock bounce, taskbar flash).
@@ -178,4 +254,29 @@ pub enum Effect {
     SaveState,
     Notify(Notification),
     Copy(String),
+    /// `Host::rename_session`, answered with `Outcome::Changed` when it fails.
+    RenameSession {
+        project: ProjectId,
+        id: SessionId,
+        title: String,
+    },
+    /// `Host::archive_session`: archive it, or bring it back.
+    ArchiveSession {
+        project: ProjectId,
+        id: SessionId,
+        archived: bool,
+    },
+    /// `Host::set_project_flags`.
+    SetProjectFlags {
+        project: ProjectId,
+        flags: ProjectFlags,
+    },
+    /// `Host::remove_project`.
+    RemoveProject(ProjectId),
+    /// Show a folder in the operating system's file manager.
+    Reveal(PathBuf),
+    /// Start LOW's engine again after it kept stopping.
+    RestartEngine,
+    /// Show the folder of LOW's logs.
+    OpenLogs,
 }

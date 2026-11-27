@@ -47,7 +47,7 @@ pub fn frame(
     toasts::show(ui.ctx(), model, theme, &mut out);
     match model.route {
         Route::Onboarding(step) => pages::onboarding::show(ui, model, step, theme, &mut out),
-        Route::Workspace => {
+        Route::Workspace | Route::Models(_) | Route::Settings(_) => {
             out.extend(shortcuts(ui.ctx()));
             if model.layout.sidebar.visible {
                 sidebar::show(ui, model, theme, &mut out);

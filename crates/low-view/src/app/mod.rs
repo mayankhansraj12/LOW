@@ -13,12 +13,20 @@ mod layout;
 mod model;
 mod onboarding;
 mod reduce;
+mod rows;
 
-pub use action::{ApiKey, AppAction, Effect, Notification, Outcome, UiAction};
-pub use layout::{Layout, OpenRef, SavedState, SidebarState, WindowSize};
-pub use model::{AppModel, OpenRow, ProjectEntry, Route, SessionEntry, Starting, Toast};
+pub use action::{ApiKey, AppAction, Effect, HostChange, Notification, Outcome, UiAction};
+pub use layout::{
+    InspectorState, InspectorTab, Layout, OpenRef, SavedState, SidebarState, ViewMode, WindowSize,
+    clamp_width,
+};
+pub use model::{
+    AppModel, Clock, EngineState, ModelsView, OpenRow, ProjectEntry, Route, SessionEntry,
+    SessionFacts, SettingsSection, Starting, Toast, ToastAction,
+};
 pub use onboarding::{
     Check, CloudForm, CloudProvider, Download, JobPurpose, LocalForm, LocalInfo, Onboarding,
     OnboardingAction, ProjectForm, ServerForm, Source, Step, Suggestion,
 };
 pub use reduce::reduce;
+pub use rows::{RowState, matches, second_line, short_model};

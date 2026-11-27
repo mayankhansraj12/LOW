@@ -1,19 +1,53 @@
 //! The app's state: projects, their sessions, which are open, what is on screen.
 
-use super::action::{AppAction, Effect};
-use super::layout::{Layout, OpenRef, STATE_VERSION, SavedState};
+use super::action::{AppAction, Effect, UiAction};
+use super::layout::{InspectorTab, Layout, OpenRef, STATE_VERSION, SavedState, ViewMode};
 use super::onboarding::{JobPurpose, Onboarding, Step};
+use super::rows::{self, RowState};
+use crate::state::AppState;
+use crate::tokens::Tokens;
 use low_types::{
     JobEvent, JobId, Level, OpenSession, Project, ProjectId, SessionId, SessionMeta, SessionStatus,
+    TodoStatus,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
 
-/// Which page fills the window.
+/// The views of the model manager (ui-spec.md 6.5).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ModelsView {
+    #[default]
+    Installed,
+    Catalog,
+    Downloads,
+    Running,
+}
+
+/// The sections of Settings (ui-spec.md 6.4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SettingsSection {
+    #[default]
+    General,
+    Appearance,
+    Providers,
+    LocalModels,
+    Permissions,
+    Keybindings,
+    Context,
+    Projects,
+    Advanced,
+    About,
+}
+
+/// Which page fills the window (ui-spec.md 4.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Route {
     Onboarding(Step),
     Workspace,
+    /// The model manager: the sidebar stays, the page takes the rest.
+    Models(ModelsView),
+    /// Settings: in the egui app, the whole window with its own navigation.
+    Settings(SettingsSection),
 }
 
 /// A session the user has open.
@@ -30,6 +64,14 @@ pub struct OpenRow {
     pub title: Option<String>,
 }
 
+/// What a toast's one button does.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToastAction {
+    /// "Undo", "New session".
+    pub label: String,
+    pub then: UiAction,
+}
+
 /// A short message in a corner of the window.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Toast {
@@ -38,6 +80,7 @@ pub struct Toast {
     pub text: String,
     /// When it goes away, on the [`AppAction::Tick`] clock; `None` = when dismissed.
     pub until: Option<f64>,
+    pub action: Option<ToastAction>,
 }
 
 /// A session being started that has no id yet.
@@ -52,6 +95,73 @@ pub enum Starting {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AfterAdd {
     NewSession,
+    /// Say it was added, offering a session there (ui-spec.md 7.4).
+    Toast,
+}
+
+/// The wall clock, for "2m" and "12 Nov" in the sidebar (ui-spec.md 5.13). The frontend
+/// sets it before it draws; nothing ticks for it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Clock {
+    /// Unix seconds.
+    pub unix: i64,
+    /// Seconds east of UTC, for the day a date falls on.
+    pub utc_offset: i32,
+}
+
+/// Whether LOW's engine runs (ui-spec.md 6.11). While it does not, every session shows
+/// "Disconnected" and nothing new can start.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum EngineState {
+    #[default]
+    Running,
+    /// It stopped and is being started again.
+    Restarting { attempt: u32, of: u32 },
+    /// It stopped three times in a minute: the last lines it printed.
+    Stopped { log: Vec<String> },
+}
+
+impl EngineState {
+    pub fn is_down(&self) -> bool {
+        *self != EngineState::Running
+    }
+}
+
+/// What the shell shows of an open session's own state: the totals of the files it
+/// changed (the header's changes chip, the Changes badge) and its to-dos (the Plan badge).
+/// The frontend sends them whenever they change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SessionFacts {
+    pub files: usize,
+    pub added: u32,
+    pub removed: u32,
+    pub todos: usize,
+    pub todos_done: usize,
+}
+
+impl SessionFacts {
+    pub fn of(state: &AppState) -> SessionFacts {
+        SessionFacts {
+            files: state.changes.len(),
+            added: state.changes.iter().map(|c| c.added).sum(),
+            removed: state.changes.iter().map(|c| c.removed).sum(),
+            todos: state.todos.len(),
+            todos_done: state
+                .todos
+                .iter()
+                .filter(|t| t.status == TodoStatus::Done)
+                .count(),
+        }
+    }
+
+    /// The changes chip's value for assistive technology: "2 files, 42 added, 4 removed".
+    pub fn changes_spoken(&self) -> String {
+        let files = match self.files {
+            1 => "1 file".to_string(),
+            n => format!("{n} files"),
+        };
+        format!("{files}, {} added, {} removed", self.added, self.removed)
+    }
 }
 
 /// One project in the sidebar.
@@ -60,6 +170,10 @@ pub struct ProjectEntry<'a> {
     pub project: &'a Project,
     pub collapsed: bool,
     pub sessions: Vec<SessionEntry>,
+    /// Its saved sessions have not been listed yet.
+    pub loading: bool,
+    /// Its sessions that need the user (the closed project's badge).
+    pub need_you: usize,
 }
 
 /// One session in the sidebar.
@@ -70,6 +184,33 @@ pub struct SessionEntry {
     pub status: SessionStatus,
     pub open: bool,
     pub active: bool,
+    /// Which of the nine states it is in (ui-spec.md 5.9).
+    pub state: RowState,
+    /// The host's few words about the state ("edit tests/parser.rs").
+    pub detail: Option<String>,
+    /// The model's name without its provider ("bonsai-2.5-27b").
+    pub model: String,
+    /// Messages the user sent.
+    pub turns: u32,
+    /// Unix seconds of its last activity; 0 when not known.
+    pub updated: i64,
+    /// Which characters of the title the search matched.
+    pub matched: Vec<usize>,
+}
+
+impl SessionEntry {
+    /// The second line of its row (ui-spec.md 5.13).
+    pub fn line2(&self) -> String {
+        rows::second_line(self.state, self.detail.as_deref(), &self.model, self.turns)
+    }
+
+    /// When it was last active, as the row says it: "now", "2m", "12 Nov".
+    pub fn time(&self, clock: Clock) -> String {
+        if self.updated <= 0 {
+            return crate::format::relative(clock.unix, clock.unix, clock.utc_offset);
+        }
+        crate::format::relative(clock.unix, self.updated, clock.utc_offset)
+    }
 }
 
 #[derive(Debug)]
@@ -77,9 +218,16 @@ pub struct AppModel {
     pub route: Route,
     /// Pinned first, then the most recently opened.
     pub projects: Vec<Project>,
+    /// The list of projects has arrived (until then the sidebar shows none, not "No
+    /// projects yet").
+    pub projects_loaded: bool,
     /// Saved sessions per project, newest first.
     pub sessions: BTreeMap<ProjectId, Vec<SessionMeta>>,
     pub statuses: HashMap<SessionId, SessionStatus>,
+    /// The host's words for each status ([`low_types::AppEvent::Status`]'s `detail`).
+    pub details: HashMap<SessionId, String>,
+    /// Unix seconds of each open session's last change of state.
+    pub activity: HashMap<SessionId, i64>,
     /// Open sessions, in the order they were opened (the Ctrl+Tab order).
     pub open: Vec<OpenRow>,
     /// The session on screen.
@@ -89,14 +237,24 @@ pub struct AppModel {
     pub search: String,
     pub collapsed: BTreeSet<ProjectId>,
     pub toasts: VecDeque<Toast>,
+    /// The toast under the pointer: it stays while it is there.
+    pub hovered_toast: Option<u64>,
     pub onboarding: Onboarding,
     pub layout: Layout,
+    /// How each session is shown, when not in [`Self::default_view`].
+    pub views: HashMap<SessionId, ViewMode>,
+    /// The view new sessions start in (`[app] default_view`).
+    pub default_view: ViewMode,
+    /// What the open sessions' own state says, for the header and the inspector's badges.
+    pub facts: HashMap<SessionId, SessionFacts>,
+    pub engine: EngineState,
     /// A default model is configured.
     pub has_model: bool,
     /// The model for new sessions (`--model`); `None` = the configured default.
     pub new_session_model: Option<String>,
     /// Seconds on the app clock, from the last [`AppAction::Tick`].
     pub now: f64,
+    pub clock: Clock,
     /// Opens in flight, so a second click does not start a second engine.
     pub(crate) opening: Vec<OpenSession>,
     pub(crate) after_add: Option<AfterAdd>,
@@ -106,10 +264,6 @@ pub struct AppModel {
     pub(crate) early: HashMap<JobId, JobEvent>,
     next_toast: u64,
 }
-
-const INFO_SECS: f64 = 6.0;
-const WARN_SECS: f64 = 10.0;
-pub(crate) const MAX_TOASTS: usize = 4;
 
 impl AppModel {
     /// A model for a fresh start. Without a default model the app opens on onboarding.
@@ -121,19 +275,28 @@ impl AppModel {
                 Route::Onboarding(Step::Welcome)
             },
             projects: Vec::new(),
+            projects_loaded: false,
             sessions: BTreeMap::new(),
             statuses: HashMap::new(),
+            details: HashMap::new(),
+            activity: HashMap::new(),
             open: Vec::new(),
             active: None,
             starting: None,
             search: String::new(),
             collapsed: BTreeSet::new(),
             toasts: VecDeque::new(),
+            hovered_toast: None,
             onboarding: Onboarding::default(),
             layout: Layout::default(),
+            views: HashMap::new(),
+            default_view: ViewMode::Rich,
+            facts: HashMap::new(),
+            engine: EngineState::Running,
             has_model,
             new_session_model: None,
             now: 0.0,
+            clock: Clock::default(),
             opening: Vec::new(),
             after_add: None,
             jobs: HashMap::new(),
@@ -147,6 +310,8 @@ impl AppModel {
     pub fn start(&mut self, saved: &SavedState) -> Vec<Effect> {
         self.layout.window = saved.window;
         self.layout.sidebar = saved.sidebar;
+        self.layout.inspector = saved.inspector;
+        self.collapsed.extend(saved.collapsed.iter().cloned());
         for r in &saved.open {
             if !self.open.iter().any(|o| o.id == r.id) {
                 self.open.push(OpenRow {
@@ -156,6 +321,9 @@ impl AppModel {
                     live: false,
                     title: None,
                 });
+            }
+            if let Some(v) = saved.views.get(&r.id) {
+                self.views.insert(r.id.clone(), *v);
             }
         }
         self.active = saved
@@ -176,8 +344,18 @@ impl AppModel {
         SavedState {
             v: STATE_VERSION,
             active: self.active.clone(),
+            collapsed: self.collapsed.iter().cloned().collect(),
             window: self.layout.window,
             sidebar: self.layout.sidebar,
+            inspector: self.layout.inspector,
+            views: self
+                .open
+                .iter()
+                .filter_map(|o| {
+                    let v = self.view(&o.id);
+                    (v != ViewMode::Rich).then(|| (o.id.clone(), v))
+                })
+                .collect(),
             open: self
                 .open
                 .iter()
@@ -197,6 +375,12 @@ impl AppModel {
         self.statuses.get(id).copied().unwrap_or_default()
     }
 
+    /// Which of the nine states a session is in: its status, or "Disconnected" while the
+    /// engine is down.
+    pub fn row_state(&self, id: &SessionId) -> RowState {
+        RowState::of(self.status(id), self.engine.is_down())
+    }
+
     pub fn open_row(&self, id: &SessionId) -> Option<&OpenRow> {
         self.open.iter().find(|o| &o.id == id)
     }
@@ -207,6 +391,21 @@ impl AppModel {
 
     pub fn is_live(&self, id: &SessionId) -> bool {
         self.open_row(id).is_some_and(|o| o.live)
+    }
+
+    /// How a session is shown.
+    pub fn view(&self, id: &SessionId) -> ViewMode {
+        self.views.get(id).copied().unwrap_or(self.default_view)
+    }
+
+    /// What the session's own state says (nothing until its view has reported).
+    pub fn facts(&self, id: &SessionId) -> SessionFacts {
+        self.facts.get(id).copied().unwrap_or_default()
+    }
+
+    /// The saved record of a session, if it has one.
+    pub fn meta(&self, id: &SessionId) -> Option<&SessionMeta> {
+        self.sessions.values().flatten().find(|m| &m.id == id)
     }
 
     /// The project a session belongs to, from the open sessions or the saved ones.
@@ -222,13 +421,7 @@ impl AppModel {
     /// A session's title for display.
     pub fn title(&self, id: &SessionId) -> String {
         let live = self.open_row(id).and_then(|o| o.title.as_deref());
-        let saved = || {
-            self.sessions
-                .values()
-                .flatten()
-                .find(|m| &m.id == id)
-                .map(|m| m.title.as_str())
-        };
+        let saved = || self.meta(id).map(|m| m.title.as_str());
         live.map(str::trim)
             .filter(|t| !t.is_empty())
             .or_else(|| saved().map(str::trim).filter(|t| !t.is_empty()))
@@ -258,10 +451,25 @@ impl AppModel {
             .or_else(|| self.projects.first().map(|p| &p.id))
     }
 
+    /// How many sessions need the user: it prefixes the window title (ui-spec.md 6.7).
+    pub fn need_you(&self) -> usize {
+        self.statuses.values().filter(|s| s.needs_user()).count()
+    }
+
+    /// The window's title: "LOW", or "(2) LOW" while two sessions need the user.
+    pub fn window_title(&self) -> String {
+        match self.need_you() {
+            0 => "LOW".to_string(),
+            n => format!("({n}) LOW"),
+        }
+    }
+
     /// The sidebar's contents, filtered by the search text: open sessions that are not
-    /// saved yet first, then the saved ones, newest first.
+    /// saved yet first, then the saved ones, newest first. Searching keeps the sessions
+    /// whose title has the query's letters in order, and the projects that have one,
+    /// shown open (ui-spec.md 6.1.1).
     pub fn sidebar(&self) -> Vec<ProjectEntry<'_>> {
-        let q = self.search.trim().to_lowercase();
+        let q = self.search.trim();
         let mut out = Vec::new();
         for p in &self.projects {
             let saved = self.sessions.get(&p.id).map(Vec::as_slice).unwrap_or(&[]);
@@ -272,9 +480,15 @@ impl AppModel {
                 .map(|o| self.entry(&o.id))
                 .collect();
             sessions.extend(saved.iter().map(|m| self.entry(&m.id)));
-            let name_hit = q.is_empty() || p.name.to_lowercase().contains(&q);
-            if !name_hit {
-                sessions.retain(|s| s.title.to_lowercase().contains(&q));
+            let need_you = sessions.iter().filter(|s| s.status.needs_user()).count();
+            if !q.is_empty() {
+                sessions.retain_mut(|s| match rows::matches(q, &s.title) {
+                    Some(at) => {
+                        s.matched = at;
+                        true
+                    }
+                    None => false,
+                });
                 if sessions.is_empty() {
                     continue;
                 }
@@ -282,49 +496,104 @@ impl AppModel {
             out.push(ProjectEntry {
                 project: p,
                 collapsed: self.collapsed.contains(&p.id) && q.is_empty(),
+                loading: !self.sessions.contains_key(&p.id),
+                need_you,
                 sessions,
             });
         }
         out
     }
 
+    /// Every session the sidebar lists, in its order (Mod+1 to Mod+9, the session above
+    /// or below, the next that needs the user).
+    pub fn sidebar_order(&self) -> Vec<(ProjectId, SessionId)> {
+        self.sidebar()
+            .into_iter()
+            .filter(|p| !p.collapsed)
+            .flat_map(|p| {
+                let pid = p.project.id.clone();
+                p.sessions.into_iter().map(move |s| (pid.clone(), s.id))
+            })
+            .collect()
+    }
+
     fn entry(&self, id: &SessionId) -> SessionEntry {
+        let meta = self.meta(id);
+        let open = self.open_row(id);
+        let model = open
+            .map(|o| o.model.as_str())
+            .filter(|m| !m.is_empty())
+            .or(meta.map(|m| m.model.as_str()))
+            .unwrap_or("");
+        let updated = meta
+            .map(|m| m.updated)
+            .unwrap_or(0)
+            .max(self.activity.get(id).copied().unwrap_or(0));
         SessionEntry {
             id: id.clone(),
             title: self.title(id),
             status: self.status(id),
-            open: self.open_row(id).is_some(),
+            open: open.is_some(),
             active: self.active.as_ref() == Some(id),
+            state: self.row_state(id),
+            detail: self.details.get(id).cloned(),
+            model: rows::short_model(model).to_string(),
+            turns: meta.map(|m| m.turns).unwrap_or(0),
+            updated,
+            matched: Vec::new(),
         }
     }
 
-    pub(crate) fn toast(&mut self, level: Level, text: impl Into<String>) {
+    /// The inspector's tab, and whether it is shown at the window's width.
+    pub fn inspector_shown(&self) -> Option<InspectorTab> {
+        self.layout
+            .shown(crate::group::Pane::Inspector)
+            .then_some(self.layout.inspector.tab)
+    }
+
+    pub(crate) fn toast(&mut self, level: Level, text: impl Into<String>) -> Option<u64> {
+        self.toast_with(level, text, None)
+    }
+
+    /// A toast with a button, e.g. "Undo".
+    pub(crate) fn toast_with(
+        &mut self,
+        level: Level,
+        text: impl Into<String>,
+        action: Option<ToastAction>,
+    ) -> Option<u64> {
         let until = match level {
-            Level::Info => Some(self.now + INFO_SECS),
-            Level::Warn => Some(self.now + WARN_SECS),
+            Level::Info | Level::Warn => {
+                Some(self.now + f64::from(Tokens::get().motion.toast_ms) / 1000.0)
+            }
             Level::Error => None,
         };
         let text = text.into();
         // The same message twice in a row is shown once.
-        if self.toasts.back().is_some_and(|t| t.text == text) {
-            return;
+        if action.is_none() && self.toasts.back().is_some_and(|t| t.text == text) {
+            return None;
         }
+        let id = self.next_toast;
         self.toasts.push_back(Toast {
-            id: self.next_toast,
+            id,
             level,
             text,
             until,
+            action,
         });
         self.next_toast += 1;
-        while self.toasts.len() > MAX_TOASTS {
+        // Three at most: a fourth removes the oldest (ui-spec.md 5.15).
+        while self.toasts.len() > Tokens::get().layout.toast_max {
             self.toasts.pop_front();
         }
+        Some(id)
     }
 
     /// When the next toast expires, so the frontend can draw one frame then.
     pub fn next_expiry(&self) -> Option<f64> {
         self.toasts
             .iter()
+            .filter(|t| Some(t.id) != self.hovered_toast)
             .filter_map(|t| t.until)
             .min_by(f64::total_cmp)
     }

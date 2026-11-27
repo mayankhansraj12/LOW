@@ -1,8 +1,12 @@
-//! What the app remembers between runs (`<state>/app.toml`): the window, the sidebar and
-//! the sessions that were open.
+//! What the app remembers between runs (`<state>/app.toml`): the window, the side panes,
+//! the sessions that were open and how each was shown (ui-spec.md 4.6), and the rules of
+//! which side panes are shown at a width (4.5).
 
+use crate::group::{self, Pane, PaneShown, Panes, Toolkit, WidthClass};
+use crate::tokens::Tokens;
 use low_types::{ProjectId, SessionId};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 pub const STATE_VERSION: u32 = 1;
 
@@ -23,8 +27,66 @@ pub struct SidebarState {
 impl Default for SidebarState {
     fn default() -> Self {
         Self {
-            width: 260.0,
+            width: Tokens::get().layout.sidebar_default,
             visible: true,
+        }
+    }
+}
+
+/// The inspector's four tabs (ui-spec.md 6.1.5).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InspectorTab {
+    #[default]
+    Changes,
+    Plan,
+    Context,
+    Model,
+}
+
+impl InspectorTab {
+    pub const ALL: [InspectorTab; 4] = [Self::Changes, Self::Plan, Self::Context, Self::Model];
+}
+
+/// The inspector pane. It is closed until a session first changes a file or makes a plan;
+/// then it opens once by itself, and never again once the user has opened or closed it
+/// (ui-spec.md 4.4).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InspectorState {
+    pub width: f32,
+    pub visible: bool,
+    pub tab: InspectorTab,
+    /// It may still open by itself.
+    pub auto: bool,
+}
+
+impl Default for InspectorState {
+    fn default() -> Self {
+        Self {
+            width: Tokens::get().layout.inspector_default,
+            visible: false,
+            tab: InspectorTab::Changes,
+            auto: true,
+        }
+    }
+}
+
+/// How a session is shown: the app's own transcript and composer, or the terminal
+/// program's screen in their place (ui-spec.md 6.2).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewMode {
+    #[default]
+    Rich,
+    Terminal,
+}
+
+impl ViewMode {
+    pub fn toggled(self) -> ViewMode {
+        match self {
+            Self::Rich => Self::Terminal,
+            Self::Terminal => Self::Rich,
         }
     }
 }
@@ -34,6 +96,103 @@ impl Default for SidebarState {
 pub struct Layout {
     pub window: Option<WindowSize>,
     pub sidebar: SidebarState,
+    pub inspector: InspectorState,
+    /// The side pane open as a drawer over the chat area, in a narrow window (not kept:
+    /// a window starts with none).
+    pub drawer: Option<Pane>,
+}
+
+impl Layout {
+    /// The width of the window's content, or the default before the window reported it.
+    pub fn width(&self) -> f32 {
+        self.window
+            .map_or(Tokens::get().layout.window_default[0], |w| w.width)
+    }
+
+    /// How the side panes are shown at `width` (ui-spec.md 4.5): docked by the user's
+    /// choice in medium and wide windows, the drawer that is open in narrow ones.
+    pub fn panes(&self, width: f32) -> Panes {
+        if narrow(width) {
+            group::panes(
+                width,
+                Toolkit::Egui,
+                self.drawer == Some(Pane::Sidebar),
+                self.drawer == Some(Pane::Inspector),
+            )
+        } else {
+            group::panes(
+                width,
+                Toolkit::Egui,
+                self.sidebar.visible,
+                self.inspector.visible,
+            )
+        }
+    }
+
+    /// Whether a side pane is shown now, docked or as a drawer.
+    pub fn shown(&self, pane: Pane) -> bool {
+        let p = self.panes(self.width());
+        let s = match pane {
+            Pane::Sidebar => p.sidebar,
+            Pane::Inspector => p.inspector,
+        };
+        s != PaneShown::Closed
+    }
+
+    /// Show or hide a side pane, as its toggle does (Mod+B, Ctrl+Shift+B). In a narrow
+    /// window that opens or closes its drawer; in a medium one, opening one closes the
+    /// other; in a wide one each is independent. Returns whether the kept state changed.
+    pub fn toggle(&mut self, pane: Pane) -> bool {
+        let shown = self.shown(pane);
+        self.set_shown(pane, !shown)
+    }
+
+    /// Show or hide a side pane; returns whether the kept state changed.
+    pub fn set_shown(&mut self, pane: Pane, on: bool) -> bool {
+        let width = self.width();
+        if narrow(width) {
+            self.drawer = if on {
+                Some(pane)
+            } else {
+                self.drawer.filter(|d| *d != pane)
+            };
+            return false;
+        }
+        let before = (self.sidebar.visible, self.inspector.visible);
+        let one_at_a_time = WidthClass::of(width).one_pane_at_a_time();
+        match pane {
+            Pane::Sidebar => {
+                self.sidebar.visible = on;
+                if on && one_at_a_time {
+                    self.inspector.visible = false;
+                }
+            }
+            Pane::Inspector => {
+                self.inspector.visible = on;
+                if on && one_at_a_time {
+                    self.sidebar.visible = false;
+                }
+            }
+        }
+        before != (self.sidebar.visible, self.inspector.visible)
+    }
+}
+
+/// Below `breakpoint_narrow` the egui app shows side panes as drawers.
+fn narrow(width: f32) -> bool {
+    matches!(
+        WidthClass::of(width),
+        WidthClass::Narrow | WidthClass::Compact
+    )
+}
+
+/// The width a side pane may be dragged to (ui-spec.md 4.4).
+pub fn clamp_width(pane: Pane, width: f32) -> f32 {
+    let l = &Tokens::get().layout;
+    match pane {
+        Pane::Sidebar => width.clamp(l.sidebar_min, l.sidebar_max),
+        Pane::Inspector => width.clamp(l.inspector_min, l.inspector_max),
+    }
 }
 
 /// A session that was open, by project so it can be resumed.
@@ -50,9 +209,16 @@ pub struct SavedState {
     pub v: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active: Option<SessionId>,
+    /// Projects whose sessions are folded away in the sidebar.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub collapsed: Vec<ProjectId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowSize>,
     pub sidebar: SidebarState,
+    pub inspector: InspectorState,
+    /// How each open session was shown, when not in the rich view.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub views: BTreeMap<SessionId, ViewMode>,
     pub open: Vec<OpenRef>,
 }
 
@@ -61,8 +227,11 @@ impl Default for SavedState {
         Self {
             v: STATE_VERSION,
             active: None,
+            collapsed: Vec::new(),
             window: None,
             sidebar: SidebarState::default(),
+            inspector: InspectorState::default(),
+            views: BTreeMap::new(),
             open: Vec::new(),
         }
     }
@@ -91,6 +260,7 @@ mod tests {
         let s = SavedState {
             v: STATE_VERSION,
             active: Some(SessionId("s2".into())),
+            collapsed: vec![ProjectId("p1".into())],
             window: Some(WindowSize {
                 width: 1200.0,
                 height: 800.0,
@@ -99,6 +269,13 @@ mod tests {
                 width: 300.0,
                 visible: false,
             },
+            inspector: InspectorState {
+                width: 420.0,
+                visible: true,
+                tab: InspectorTab::Plan,
+                auto: false,
+            },
+            views: [(SessionId("s2".into()), ViewMode::Terminal)].into(),
             open: vec![
                 OpenRef {
                     project: ProjectId("p1".into()),
@@ -123,5 +300,86 @@ mod tests {
         assert_eq!(partial.sidebar.width, 320.0);
         assert!(partial.sidebar.visible);
         assert!(partial.open.is_empty());
+        // A file from before the inspector was kept: closed, at its default width.
+        assert_eq!(partial.inspector, InspectorState::default());
+        assert_eq!(partial.inspector.width, 360.0);
+        assert!(!partial.inspector.visible && partial.inspector.auto);
+        assert_eq!(SidebarState::default().width, 264.0);
+    }
+
+    fn at(width: f32, sidebar: bool, inspector: bool) -> Layout {
+        let mut l = Layout {
+            window: Some(WindowSize {
+                width,
+                height: 800.0,
+            }),
+            ..Default::default()
+        };
+        l.sidebar.visible = sidebar;
+        l.inspector.visible = inspector;
+        l
+    }
+
+    fn shown(l: &Layout) -> (PaneShown, PaneShown) {
+        let p = l.panes(l.width());
+        (p.sidebar, p.inspector)
+    }
+
+    /// 4.5: wide windows dock both panes, medium ones one at a time, narrow ones open a
+    /// drawer, and the user's own closing is never undone.
+    #[test]
+    fn toggles_follow_the_width_classes() {
+        use PaneShown::*;
+        // Wide: each pane on its own.
+        let mut l = at(1280.0, true, false);
+        assert!(l.toggle(Pane::Inspector));
+        assert_eq!(shown(&l), (Docked, Docked));
+        assert!(l.toggle(Pane::Sidebar));
+        assert_eq!(shown(&l), (Closed, Docked));
+
+        // Medium: with both open the inspector gives way, and comes back when wide.
+        let mut l = at(1000.0, true, true);
+        assert_eq!(shown(&l), (Docked, Closed));
+        l.window = Some(WindowSize {
+            width: 1280.0,
+            height: 800.0,
+        });
+        assert_eq!(shown(&l), (Docked, Docked));
+        // Opening the hidden inspector in a medium window closes the sidebar.
+        l.window = Some(WindowSize {
+            width: 1000.0,
+            height: 800.0,
+        });
+        assert!(l.toggle(Pane::Inspector));
+        assert_eq!(shown(&l), (Closed, Docked));
+        assert!(!l.sidebar.visible && l.inspector.visible);
+        // And opening the sidebar again closes the inspector.
+        l.toggle(Pane::Sidebar);
+        assert_eq!(shown(&l), (Docked, Closed));
+        assert!(!l.inspector.visible, "opening one closes the other");
+
+        // Narrow: a drawer, one at a time, and the docked choice is left alone.
+        let mut l = at(700.0, true, false);
+        assert_eq!(
+            shown(&l),
+            (Closed, Closed),
+            "a narrow window starts with none"
+        );
+        assert!(!l.toggle(Pane::Sidebar), "a drawer is not kept");
+        assert_eq!(shown(&l), (Drawer, Closed));
+        l.toggle(Pane::Inspector);
+        assert_eq!(shown(&l), (Closed, Drawer));
+        l.toggle(Pane::Inspector);
+        assert_eq!(shown(&l), (Closed, Closed));
+        assert!(l.sidebar.visible && !l.inspector.visible);
+    }
+
+    #[test]
+    fn widths_stay_within_the_limits() {
+        assert_eq!(clamp_width(Pane::Sidebar, 100.0), 216.0);
+        assert_eq!(clamp_width(Pane::Sidebar, 900.0), 420.0);
+        assert_eq!(clamp_width(Pane::Inspector, 100.0), 300.0);
+        assert_eq!(clamp_width(Pane::Inspector, 500.0), 500.0);
+        assert_eq!(ViewMode::Rich.toggled(), ViewMode::Terminal);
     }
 }

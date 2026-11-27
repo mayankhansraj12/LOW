@@ -6,8 +6,8 @@
 use crate::bus::{Bus, Inbound, OpenedView};
 use crate::setup::Setup;
 use low_core::host::Host;
-use low_types::{JobSpec, OpenSession};
-use low_view::app::{AppAction, Effect, JobPurpose, Outcome};
+use low_types::{JobSpec, OpenSession, ProjectId};
+use low_view::app::{AppAction, Effect, HostChange, JobPurpose, Outcome};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::mpsc;
@@ -161,6 +161,36 @@ impl Executor {
                 }
             }
             Effect::Copy(text) => ctx.copy_text(text),
+            Effect::RenameSession { project, id, title } => self.blocking(move |h, _| {
+                let result = h.rename_session(&project, &id, &title);
+                changed(HostChange::Rename, project, result)
+            }),
+            Effect::ArchiveSession {
+                project,
+                id,
+                archived,
+            } => self.blocking(move |h, _| {
+                let what = if archived {
+                    HostChange::Archive
+                } else {
+                    HostChange::Unarchive
+                };
+                let result = h.archive_session(&project, &id, archived);
+                changed(what, project, result)
+            }),
+            Effect::SetProjectFlags { project, flags } => self.blocking(move |h, _| {
+                let result = h.set_project_flags(&project, flags).map(|_| ());
+                changed(HostChange::Pin, project, result)
+            }),
+            Effect::RemoveProject(project) => self.blocking(move |h, _| {
+                h.remove_project(&project);
+                changed(HostChange::Remove, project, Ok(()))
+            }),
+            Effect::Reveal(path) => reveal(ctx, &path),
+            Effect::OpenLogs => reveal(ctx, &self.host.paths().logs_dir()),
+            // The host runs in this process, so its engine has no process of its own to
+            // start again; there is nothing to do until one exists.
+            Effect::RestartEngine => {}
             Effect::SaveState => {}
         }
         None
@@ -195,6 +225,25 @@ impl Executor {
             })));
         });
     }
+}
+
+/// The outcome of a change through the host.
+fn changed(
+    what: HostChange,
+    project: ProjectId,
+    result: Result<(), low_core::host::HostError>,
+) -> Outcome {
+    Outcome::Changed {
+        what,
+        project,
+        result: result.map_err(|e| e.to_string()),
+    }
+}
+
+/// Show a folder in the operating system's file manager.
+fn reveal(ctx: &egui::Context, path: &std::path::Path) {
+    let url = format!("file://{}", path.display());
+    ctx.open_url(egui::OpenUrl::new_tab(url));
 }
 
 /// Config and keychain writes (run in order, off the UI thread). The host re-reads
