@@ -1,0 +1,425 @@
+//! Tools the model can call.
+//!
+//! The tool set and its descriptions are fixed for an epoch (changing them would break the
+//! cached prefix). Small local models get the "lean" descriptions.
+
+mod bash;
+mod edit;
+mod fetch;
+mod fs;
+mod grep;
+mod meta;
+mod todo;
+
+pub use bash::Bash;
+pub use edit::Edit;
+pub use fetch::Fetch;
+pub use fs::{Glob, Read, Write};
+pub use grep::Grep;
+pub use meta::{Ask, ExitPlan};
+pub use todo::TodoTool;
+
+use async_trait::async_trait;
+use low_types::{PreviewKind, Todo, ToolKind, ToolSpec};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
+use tokio_util::sync::CancellationToken;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Profile {
+    /// Short descriptions for local models (every token costs reading time).
+    Lean,
+    /// Fuller guidance for cloud models.
+    Full,
+}
+
+/// Identity of a file's contents at a point in time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileStamp {
+    pub len: u64,
+    pub mtime: Option<SystemTime>,
+}
+
+impl FileStamp {
+    pub fn of(path: &Path) -> Option<Self> {
+        let md = std::fs::metadata(path).ok()?;
+        Some(Self {
+            len: md.len(),
+            mtime: md.modified().ok(),
+        })
+    }
+}
+
+/// A file change, recorded so it can be rewound.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileChange {
+    pub path: PathBuf,
+    /// sha256 of the content before the change (`None` = the file did not exist).
+    pub pre: Option<String>,
+    pub call_id: String,
+}
+
+#[derive(Default)]
+pub struct ToolState {
+    /// Files the model has read (write/edit require an unchanged read first).
+    pub read_files: HashMap<PathBuf, FileStamp>,
+    /// Ranges already read in this epoch: (path, start, end) -> (stamp, call id).
+    pub reads: HashMap<(PathBuf, usize, usize), (FileStamp, String)>,
+    pub todos: Vec<Todo>,
+    pub changes: Vec<FileChange>,
+}
+
+pub struct ToolCx {
+    pub cwd: PathBuf,
+    /// Writable roots: the workspace plus `--add-dir` directories.
+    pub roots: Vec<PathBuf>,
+    pub spill_dir: PathBuf,
+    pub snapshot_dir: PathBuf,
+    pub state: Arc<Mutex<ToolState>>,
+    pub cancel: CancellationToken,
+    /// Default `read` window in lines (sized to reading speed).
+    pub read_lines: usize,
+    /// Default result limit for glob/grep.
+    pub list_limit: usize,
+    pub call_id: String,
+    /// Live output chunks (bash) for the UI.
+    pub live: Option<tokio::sync::mpsc::UnboundedSender<String>>,
+}
+
+impl ToolCx {
+    pub fn resolve(&self, p: &str) -> PathBuf {
+        resolve(&self.cwd, p)
+    }
+
+    /// Store a file's current content (if any) so the change can be rewound.
+    pub fn snapshot(&self, path: &Path) -> Result<(), ToolError> {
+        let pre = match std::fs::read(path) {
+            Ok(bytes) => {
+                let hash = hex(&Sha256::digest(&bytes));
+                std::fs::create_dir_all(&self.snapshot_dir)?;
+                let dest = self.snapshot_dir.join(&hash);
+                if !dest.exists() {
+                    std::fs::write(&dest, &bytes)?;
+                }
+                Some(hash)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        };
+        self.state.lock().unwrap().changes.push(FileChange {
+            path: path.to_path_buf(),
+            pre,
+            call_id: self.call_id.clone(),
+        });
+        Ok(())
+    }
+
+    /// The model must have read a file (and it must be unchanged) before modifying it.
+    pub fn require_fresh_read(&self, path: &Path) -> Result<(), ToolError> {
+        if !path.exists() {
+            return Ok(());
+        }
+        let st = self.state.lock().unwrap();
+        match (st.read_files.get(path), FileStamp::of(path)) {
+            (Some(seen), Some(now)) if *seen == now => Ok(()),
+            (Some(_), _) => Err(ToolError::Invalid(format!(
+                "{} changed since you read it; read it again before editing",
+                display(path, &self.cwd)
+            ))),
+            (None, _) => Err(ToolError::Invalid(format!(
+                "read {} before modifying it",
+                display(path, &self.cwd)
+            ))),
+        }
+    }
+
+    pub fn mark_read(&self, path: &Path) {
+        if let Some(stamp) = FileStamp::of(path) {
+            self.state
+                .lock()
+                .unwrap()
+                .read_files
+                .insert(path.to_path_buf(), stamp);
+        }
+    }
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ToolOutput {
+    pub text: String,
+    pub is_error: bool,
+    /// Short detail for the transcript, e.g. `212 lines`.
+    pub detail: Option<String>,
+    pub todos: Option<Vec<Todo>>,
+}
+
+impl ToolOutput {
+    pub fn ok(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            ..Default::default()
+        }
+    }
+    pub fn with_detail(mut self, d: impl Into<String>) -> Self {
+        self.detail = Some(d.into());
+        self
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ToolError {
+    /// Bad input: shown to the model so it can correct itself.
+    #[error("{0}")]
+    Invalid(String),
+    #[error("{0}")]
+    Failed(String),
+    #[error("cancelled")]
+    Cancelled,
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+}
+
+#[async_trait]
+pub trait Tool: Send + Sync {
+    fn name(&self) -> &'static str;
+    fn kind(&self) -> ToolKind;
+    fn spec(&self, profile: Profile) -> ToolSpec;
+    /// e.g. `read src/lib.rs:1-150`
+    fn title(&self, input: &Value) -> String;
+    /// Paths this call touches, for the permission path guard.
+    fn paths(&self, _input: &Value, _cwd: &Path) -> Vec<PathBuf> {
+        Vec::new()
+    }
+    fn preview(&self, _input: &Value, _cx: &ToolCx) -> Option<(PreviewKind, String)> {
+        None
+    }
+    async fn run(&self, input: Value, cx: &ToolCx) -> Result<ToolOutput, ToolError>;
+}
+
+/// All built-in tools, sorted by name (the order is part of the cached prefix).
+pub fn registry() -> Vec<Arc<dyn Tool>> {
+    let mut v: Vec<Arc<dyn Tool>> = vec![
+        Arc::new(Ask),
+        Arc::new(Bash),
+        Arc::new(Edit),
+        Arc::new(ExitPlan),
+        Arc::new(Fetch),
+        Arc::new(Glob),
+        Arc::new(Grep),
+        Arc::new(Read),
+        Arc::new(TodoTool),
+        Arc::new(Write),
+    ];
+    v.sort_by_key(|t| t.name());
+    v
+}
+
+pub fn specs(tools: &[Arc<dyn Tool>], profile: Profile) -> Vec<ToolSpec> {
+    tools.iter().map(|t| t.spec(profile)).collect()
+}
+
+/// Deserialize tool input, with an error that shows the expected form.
+pub fn parse_input<T: DeserializeOwned>(input: &Value, example: &str) -> Result<T, ToolError> {
+    serde_json::from_value(input.clone())
+        .map_err(|e| ToolError::Invalid(format!("invalid arguments ({e}); expected {example}")))
+}
+
+/// Best-effort repair of malformed tool-call JSON from small models.
+pub fn repair_json(raw: &str) -> Option<Value> {
+    let mut s = raw.trim().to_string();
+    // Strip code fences.
+    if s.starts_with("```") {
+        s = s
+            .trim_start_matches("```json")
+            .trim_start_matches("```")
+            .trim_end_matches("```")
+            .trim()
+            .to_string();
+    }
+    if let Ok(v) = serde_json::from_str::<Value>(&s) {
+        return Some(v);
+    }
+    // Remove trailing commas before } or ].
+    let mut cleaned = String::with_capacity(s.len());
+    let chars: Vec<char> = s.chars().collect();
+    let mut in_str = false;
+    let mut escape = false;
+    for (i, &c) in chars.iter().enumerate() {
+        if in_str {
+            cleaned.push(c);
+            if escape {
+                escape = false;
+            } else if c == '\\' {
+                escape = true;
+            } else if c == '"' {
+                in_str = false;
+            }
+            continue;
+        }
+        if c == '"' {
+            in_str = true;
+        }
+        if c == ',' {
+            let next = chars[i + 1..].iter().find(|c| !c.is_whitespace());
+            if matches!(next, Some('}') | Some(']')) {
+                continue;
+            }
+        }
+        cleaned.push(c);
+    }
+    if let Ok(v) = serde_json::from_str::<Value>(&cleaned) {
+        return Some(v);
+    }
+    // Close an unterminated string and unbalanced brackets.
+    let mut stack = Vec::new();
+    let mut in_str = false;
+    let mut escape = false;
+    for c in cleaned.chars() {
+        if in_str {
+            if escape {
+                escape = false;
+            } else if c == '\\' {
+                escape = true;
+            } else if c == '"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match c {
+            '"' => in_str = true,
+            '{' => stack.push('}'),
+            '[' => stack.push(']'),
+            '}' | ']' => {
+                stack.pop();
+            }
+            _ => {}
+        }
+    }
+    let mut fixed = cleaned;
+    if in_str {
+        fixed.push('"');
+    }
+    while let Some(c) = stack.pop() {
+        fixed.push(c);
+    }
+    serde_json::from_str(&fixed).ok()
+}
+
+/// Expand `~`, make relative paths absolute against `cwd`, and normalise `.`/`..` lexically.
+pub fn resolve(cwd: &Path, p: &str) -> PathBuf {
+    let p = p.trim();
+    let raw = if let Some(rest) = p.strip_prefix("~/") {
+        std::env::home_dir()
+            .map(|h| h.join(rest))
+            .unwrap_or_else(|| PathBuf::from(p))
+    } else if p == "~" {
+        std::env::home_dir().unwrap_or_else(|| PathBuf::from(p))
+    } else {
+        let pb = PathBuf::from(p);
+        if pb.is_absolute() { pb } else { cwd.join(pb) }
+    };
+    let mut out = PathBuf::new();
+    for comp in raw.components() {
+        match comp {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// Path relative to cwd when inside it, else absolute (for messages to the model).
+pub fn display(path: &Path, cwd: &Path) -> String {
+    match path.strip_prefix(cwd) {
+        Ok(rel) if !rel.as_os_str().is_empty() => rel.display().to_string(),
+        Ok(_) => ".".into(),
+        Err(_) => path.display().to_string(),
+    }
+}
+
+pub(crate) fn str_field<'a>(input: &'a Value, key: &str) -> &'a str {
+    input.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+#[cfg(test)]
+pub(crate) mod testutil {
+    use super::*;
+
+    pub fn cx(dir: &Path) -> ToolCx {
+        ToolCx {
+            cwd: dir.to_path_buf(),
+            roots: vec![dir.to_path_buf()],
+            spill_dir: dir.join(".spill"),
+            snapshot_dir: dir.join(".snap"),
+            state: Arc::new(Mutex::new(ToolState::default())),
+            cancel: CancellationToken::new(),
+            read_lines: 150,
+            list_limit: 50,
+            call_id: "t1".into(),
+            live: None,
+        }
+    }
+
+    pub fn tempdir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "low-test-{name}-{}-{}",
+            std::process::id(),
+            fastrand::u32(..)
+        ));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repairs_common_json_mistakes() {
+        assert_eq!(repair_json(r#"{"path": "a.rs",}"#).unwrap()["path"], "a.rs");
+        assert_eq!(repair_json(r#"{"path": "a.rs""#).unwrap()["path"], "a.rs");
+        assert_eq!(
+            repair_json("```json\n{\"a\": [1, 2,]}\n```").unwrap()["a"][1],
+            2
+        );
+        assert_eq!(
+            repair_json(r#"{"command": "echo \"hi\""#).unwrap()["command"],
+            "echo \"hi\""
+        );
+        assert!(repair_json("not json at all").is_none());
+    }
+
+    #[test]
+    fn resolves_paths_lexically() {
+        let cwd = Path::new("/work/proj");
+        assert_eq!(
+            resolve(cwd, "src/../lib.rs"),
+            PathBuf::from("/work/proj/lib.rs")
+        );
+        assert_eq!(resolve(cwd, "/etc/hosts"), PathBuf::from("/etc/hosts"));
+        assert_eq!(resolve(cwd, "../../x"), PathBuf::from("/x"));
+        assert_eq!(display(Path::new("/work/proj/src/a.rs"), cwd), "src/a.rs");
+    }
+
+    #[test]
+    fn registry_is_sorted_and_unique() {
+        let names: Vec<&str> = registry().iter().map(|t| t.name()).collect();
+        let mut sorted = names.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(names, sorted);
+    }
+}
