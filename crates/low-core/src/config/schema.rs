@@ -67,22 +67,20 @@ pub struct ProviderConfig {
     /// Environment variable holding the API key. Keys never go in this file.
     #[serde(default)]
     pub api_key_env: Option<String>,
+    /// Extra HTTP headers sent with every request.
     #[serde(default)]
     pub headers: BTreeMap<String, String>,
-    /// Optional explicit model list (context windows the server does not report).
+    /// Context windows the server does not report.
     #[serde(default)]
     pub models: Vec<ModelEntry>,
 }
 
+/// Per-model facts a server does not report, e.g. `{ id = "my-model", context_window = 32768 }`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModelEntry {
     pub id: String,
     #[serde(default)]
     pub context_window: Option<u32>,
-    #[serde(default)]
-    pub max_output: Option<u32>,
-    #[serde(default)]
-    pub tools: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

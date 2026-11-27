@@ -122,8 +122,19 @@ pub async fn resolve(cli: &Cli, cfg: &Config) -> anyhow::Result<Target> {
             .base_url
             .clone()
             .unwrap_or_else(|| default_url(dialect).to_string());
-        let p = OpenAiCompat::new(r.provider.clone(), &url, key, dialect);
-        return from_compat(p, Some(r.model)).await;
+        let mut p = OpenAiCompat::new(r.provider.clone(), &url, key, dialect);
+        p.set_headers(pc.headers.clone());
+        let mut t = from_compat(p, Some(r.model)).await?;
+        // A window from the config wins over what the server reports (or does not).
+        if let Some(w) = pc
+            .models
+            .iter()
+            .find(|m| m.id == t.model)
+            .and_then(|m| m.context_window)
+        {
+            t.window = w;
+        }
+        return Ok(t);
     }
 
     match r.provider.as_str() {

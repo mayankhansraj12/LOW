@@ -70,6 +70,8 @@ pub struct OpenAiCompat {
     dialect: Dialect,
     recurrent: bool,
     read_tps: Arc<Mutex<f32>>,
+    /// Extra headers sent with every request (from `[providers.<id>.headers]`).
+    headers: Vec<(String, String)>,
 }
 
 /// Normalise a base URL: trim the trailing slash and add `/v1` when no path was given.
@@ -101,7 +103,13 @@ impl OpenAiCompat {
                 Dialect::LlamaServer | Dialect::Ollama => 100.0,
                 _ => 20_000.0,
             })),
+            headers: Vec::new(),
         }
+    }
+
+    /// Send these headers with every request (e.g. an organisation or routing header).
+    pub fn set_headers(&mut self, headers: impl IntoIterator<Item = (String, String)>) {
+        self.headers = headers.into_iter().collect();
     }
 
     /// Build a provider, probing the server to find its dialect.
@@ -153,6 +161,10 @@ impl OpenAiCompat {
     }
 
     fn auth(&self, rb: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        let rb = self
+            .headers
+            .iter()
+            .fold(rb, |rb, (k, v)| rb.header(k.as_str(), v.as_str()));
         match &self.api_key {
             Some(k) => rb.bearer_auth(k.expose()),
             None => rb,

@@ -106,3 +106,28 @@ async fn context_overflow_is_reported_as_such() {
     };
     assert!(matches!(err, ProviderError::ContextOverflow(m) if m.contains("exceeds")));
 }
+
+#[tokio::test]
+async fn configured_headers_and_key_are_sent() {
+    let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+    let (url, server) = serve_once("200 OK", "text/event-stream", sse.to_string()).await;
+    let mut p = OpenAiCompat::new(
+        "lab",
+        &url,
+        Some(low_providers::http::Secret::new("sk-lab")),
+        Dialect::Generic,
+    );
+    p.set_headers([("X-Team".to_string(), "research".to_string())]);
+    let stream = p
+        .stream(
+            ChatRequest::simple("m", vec![Message::user_text("hi")]),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let (msg, _, _, _) = collect(stream).await.unwrap();
+    assert_eq!(msg.text(), "ok");
+    let raw = server.await.unwrap().to_ascii_lowercase();
+    assert!(raw.contains("x-team: research"), "{raw}");
+    assert!(raw.contains("authorization: bearer sk-lab"), "{raw}");
+}
