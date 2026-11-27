@@ -409,4 +409,58 @@ struct SettingsBehaviourTests {
         model.apply(.reconnected)
         #expect(model.engineRunning)
     }
+
+    // MARK: Keys kept out of sight
+
+    @Test("closing the window drops a key typed and not saved")
+    func windowClosed() async throws {
+        let (host, model) = try await SettingsFixture.playing()
+        model.editKey("openrouter")
+        model.keyDraft = "test-key-not-real"
+        model.addServer()
+        model.serverDraft?.key = "lab-key-not-real"
+        model.windowClosed()
+        #expect(model.editingKey == nil && model.keyDraft.isEmpty)
+        #expect(model.serverDraft == nil)
+        #expect(host.calls.isEmpty)
+    }
+
+    @Test("a server row being typed prints without its key")
+    func draftDescription() {
+        var draft = SettingsServerDraft(name: "lab", address: "http://10.0.0.5:8000/v1")
+        draft.key = "lab-key-not-real"
+        for text in [String(describing: draft), String(reflecting: draft), dumped(draft)] {
+            #expect(!text.contains("lab-key-not-real"), "\(text)")
+            #expect(text.contains("lab"))
+        }
+    }
+
+    private func dumped(_ value: some Any) -> String {
+        var out = ""
+        dump(value, to: &out)
+        return out
+    }
+
+    // MARK: Before and after the window
+
+    @Test("projects are listed again only once the window has read them")
+    func projectsChangedBeforeLoad() async throws {
+        let host = FakeHost()
+        FixturePlayer.install(try Fixture.named("settings"), on: host)
+        let model = SettingsModel(client: host, env: .testing())
+        model.apply(.app(.projectsChanged))
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(host.calls.isEmpty)
+    }
+
+    @Test("each time the window opens the servers are asked again")
+    func probeAgain() async throws {
+        let (host, model) = try await SettingsFixture.playing()
+        await model.probe()
+        await model.probe()
+        #expect(host.params(of: "jobs.start").count == 1)
+        await model.load()
+        await model.probe()
+        #expect(host.params(of: "jobs.start").count == 2)
+    }
 }

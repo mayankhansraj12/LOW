@@ -147,7 +147,14 @@ import Observation
         }
         loadError = problems.isEmpty ? nil : problems.joined(separator: " ")
         isLoaded = true
+        probed = false
         refreshSearch()
+    }
+
+    /// The window closed: a key typed and not saved is dropped, not kept in memory.
+    public func windowClosed() {
+        cancelKey()
+        serverDraft = nil
     }
 
     private func loadThemes(_ problems: inout [String]) async {
@@ -183,7 +190,8 @@ import Observation
                 keepEarly(job)
             }
         case .app(.projectsChanged):
-            Task { await refreshProjects() }
+            // Only once the window has shown them; opening it reads them anyway.
+            if isLoaded { Task { await refreshProjects() } }
         case .disconnected:
             engineRunning = false
         case .reconnected:

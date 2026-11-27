@@ -123,6 +123,27 @@ public struct SettingsServerDraft: Hashable, Sendable {
     }
 }
 
+extension SettingsServerDraft: CustomStringConvertible, CustomDebugStringConvertible,
+    CustomReflectable
+{
+    /// The draft as logs and test failures print it: whether a key was typed, never the key.
+    public var description: String {
+        "SettingsServerDraft(name: \(name), address: \(address), "
+            + "key: \(key.isEmpty ? "none" : "typed"), isNew: \(isNew))"
+    }
+
+    public var debugDescription: String { description }
+
+    public var customMirror: Mirror {
+        Mirror(
+            self,
+            children: [
+                "name": name, "address": address, "isNew": isNew, "error": error as Any,
+                "isSaving": isSaving,
+            ])
+    }
+}
+
 /// A choice of the "Default model" picker, under its group of the model picker (5.17).
 public struct SettingsModelChoice: Hashable, Sendable, Identifiable {
     public enum Group: String, CaseIterable, Hashable, Sendable {

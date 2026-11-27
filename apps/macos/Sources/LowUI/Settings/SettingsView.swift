@@ -5,7 +5,8 @@ import SwiftUI
 /// The native Settings window (ui-spec 6.4, 9.2): 780 x 560 at least, the navigation at the
 /// left (220, `sidebar`) with a search field and a row per section, and the section's page
 /// at the right (padding 32, a column of at most 680). There is no "Back" row on macOS.
-/// It loads the settings when it opens and draws with the look they set.
+/// It loads the settings when it opens, draws with the look they set, and drops a key
+/// typed and not saved when it closes.
 public struct SettingsView: View {
     let model: SettingsModel
 
@@ -21,6 +22,7 @@ public struct SettingsView: View {
                 minHeight: Tokens.Layout.settingsWindowMacos.height
             )
             .task { await model.load() }
+            .onDisappear { model.windowClosed() }
     }
 }
 
