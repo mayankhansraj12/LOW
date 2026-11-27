@@ -667,6 +667,10 @@ where the file does not exist (a file the session created, or one deleted since)
 hunks. A binary file (a NUL byte in its first 8000 bytes) is one `meta` line, `Binary files
 a/img.png and b/img.png differ`. A file whose content is back to what it was has no lines.
 
+The rewind dialog asks which files a rewind would put back with `session.op`
+`{"type":"rewind_preview","data":{"to":3}}`; the answer comes in a `session.update` as
+`rewind_preview` (proposed, section 16).
+
 ### 9.8 Windows and paging
 
 The client attaches with a window (200 cells; 100 in low-memory mode) and holds a
@@ -946,6 +950,7 @@ Not part of version 1. Listed so the shapes can be agreed before anyone builds o
 | Proposal | Shape | Why, and status |
 |---|---|---|
 | Revert a changed file | `Op` `{"type":"revert_file","data":{"path":"src/a.rs"}}` | The Changes tab's Revert (S5). The engine has it and the host passes it through `session.op` (R4; section 9.7 says what follows). The Swift `Op` already has `revertFile(path:)`. |
+| Rewind preview | `Op` `{"type":"rewind_preview","data":{"to":3}}` through `session.op` → `{}`; the answer comes in the next `session.update` as `"rewind_preview":{"to":3,"files":[ChangedFile]}` | The rewind dialog's "Files that will change" (6.10 of the UI spec). Served by the host (R4). `to` is a user cell's `item`. `files` are what a rewind with `files: true` would put back, counted from each file's content at that message to now; `created: true`: the rewind deletes the file. `files` is `[]` when nothing would change, also when `to` is not a message to rewind to. Each answer is sent once, even when it equals the last; it is not part of `SessionState`. Works during a turn. Swift needs `Op.rewindPreview(to:)` and the field. |
 | `!command` | `Op` `command` `{"type":"run_shell","data":{"command":"ls"}}` | The composer's `!` (S4), once the engine has `Command::RunShell`. |
 | Open progress | `app.event` `{"type":"opening","data":{"project":…,"label":"loading granite-4.2-3b (2.0 GB)"}}` | Shown while `session.open` waits for a local model. |
 | Models to choose | `models.list {}` → `{"models":[{"model":"local/granite-4.2-3b","name":"IBM Granite 4.2 3B","local":true}]}` | The composer's model picker (S4) without starting jobs. |

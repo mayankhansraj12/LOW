@@ -1,13 +1,13 @@
 //! Package R4 end to end: the real server on a `tokio::io::duplex`, `MockProvider` as the
 //! model. Changed files follow the agent's edits, `session.diff` numbers its lines, a
-//! revert puts a file back, and the sidebar's renames, archives and project flags show in
-//! the lists, with their errors.
+//! revert puts a file back, the rewind preview lists what a rewind would restore, and the
+//! sidebar's renames, archives and project flags show in the lists, with their errors.
 
 mod common;
 
-use common::{Client, Home, Mirror};
+use common::{Client, Home, Mirror, PATIENCE};
 use low_bridge::BridgeConfig;
-use low_bridge::wire::{CellKind, ChangedFile, DiffKind, DiffLine};
+use low_bridge::wire::{CellKind, ChangedFile, DiffKind, DiffLine, SessionUpdate};
 use low_core::host::HostConfig;
 use low_core::wiring::{ModelRequest, Target};
 use low_providers::mock::{MockProvider, MockReply};
@@ -75,6 +75,30 @@ async fn send(c: &mut Client, id: &str, text: &str) {
 
 async fn op(c: &mut Client, id: &str, op: Value) {
     c.ok("session.op", json!({"id": id, "op": op})).await;
+}
+
+/// The next update of `m`'s session, applied to `m`; returned as it came.
+async fn next_update(c: &mut Client, m: &mut Mirror) -> Value {
+    let id = m.state.id.0.clone();
+    let got = c
+        .wait_for(PATIENCE, |g| {
+            g.method() == Some("session.update") && g.msg["params"]["id"] == id.as_str()
+        })
+        .await
+        .unwrap_or_else(|| panic!("no update for {id}"));
+    let params = got.msg["params"].clone();
+    m.apply(&serde_json::from_value::<SessionUpdate>(params.clone()).unwrap());
+    params
+}
+
+/// The `rewind_preview` of the next update that has one.
+async fn next_preview(c: &mut Client, m: &mut Mirror) -> Value {
+    loop {
+        let u = next_update(c, m).await;
+        if let Some(p) = u.get("rewind_preview") {
+            return p.clone();
+        }
+    }
 }
 
 fn idle_with(m: &Mirror, files: usize) -> bool {
@@ -375,6 +399,95 @@ async fn reverting_a_file_restores_it_and_drops_its_row() {
     .await;
     let again = c.attach(&id, 200).await;
     assert!(again.state.changes.is_empty());
+    c.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_rewind_preview_lists_the_files_a_rewind_would_put_back() {
+    let home = Home::new("changes-preview");
+    let dir = home.folder("proj");
+    std::fs::write(dir.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+    let mut c = start(
+        &home,
+        vec![
+            tool("c1", "read", json!({"path": "a.txt"})),
+            tool(
+                "c2",
+                "edit",
+                json!({"path": "a.txt", "old": "two", "new": "TWO"}),
+            ),
+            MockReply::text("First."),
+            tool("c3", "write", json!({"path": "b.txt", "content": "bee\n"})),
+            tool(
+                "c4",
+                "edit",
+                json!({"path": "a.txt", "old": "three", "new": "THREE"}),
+            ),
+            MockReply::text("Second."),
+        ],
+    );
+    c.hello().await;
+    let (_, id) = c.new_session(&dir).await;
+    let mut m = c.attach(&id, 200).await;
+    accept_edits(&mut c, &id).await;
+    send(&mut c, &id, "First change.").await;
+    c.follow(&mut m, |m| idle_with(m, 1)).await;
+    send(&mut c, &id, "Second change.").await;
+    c.follow(&mut m, |m| idle_with(m, 2)).await;
+    let items: Vec<u64> = m
+        .state
+        .cells
+        .iter()
+        .filter(|c| c.kind == CellKind::User)
+        .map(|c| c.item.expect("user cells carry their item").0)
+        .collect();
+    let [first, second] = items[..] else {
+        panic!("two user cells: {items:?}")
+    };
+    let preview = |to: u64| json!({"type": "rewind_preview", "data": {"to": to}});
+    let rows =
+        |p: &Value| -> Vec<ChangedFile> { serde_json::from_value(p["files"].clone()).unwrap() };
+
+    // Back to the second message: the second turn's files, from their content then.
+    op(&mut c, &id, preview(second)).await;
+    let p = next_preview(&mut c, &mut m).await;
+    assert_eq!(p["to"], second);
+    assert_eq!(
+        rows(&p),
+        [file("b.txt", true, 1, 0, 1), file("a.txt", false, 1, 1, 1)]
+    );
+
+    // Back to the first: everything, a.txt from before the session.
+    op(&mut c, &id, preview(first)).await;
+    let p = next_preview(&mut c, &mut m).await;
+    assert_eq!(p["to"], first);
+    assert_eq!(
+        rows(&p),
+        [file("a.txt", false, 2, 2, 2), file("b.txt", true, 1, 0, 1)]
+    );
+
+    // Not a message to rewind to: nothing would change. The same question twice gets
+    // two answers.
+    for _ in 0..2 {
+        op(&mut c, &id, preview(9_999)).await;
+        let p = next_preview(&mut c, &mut m).await;
+        assert_eq!(p, json!({"to": 9_999, "files": []}));
+    }
+    // Asking changed nothing.
+    assert_eq!(read(&dir, "a.txt"), "one\nTWO\nTHREE\n");
+    assert!(dir.join("b.txt").exists());
+
+    // The rewind does what the preview said, and the Changes list follows.
+    op(
+        &mut c,
+        &id,
+        json!({"type": "rewind", "data": {"to": second, "conversation": false, "files": true}}),
+    )
+    .await;
+    c.follow(&mut m, |m| idle_with(m, 1)).await;
+    assert_eq!(m.state.changes, [file("a.txt", false, 1, 1, 1)]);
+    assert_eq!(read(&dir, "a.txt"), "one\nTWO\nthree\n");
+    assert!(!dir.join("b.txt").exists());
     c.shutdown().await;
 }
 

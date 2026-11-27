@@ -14,7 +14,8 @@
 //!   can rewind to them;
 //! - an answered approval or question leaves `pending` at once, and so does a question
 //!   whose tool call ended;
-//! - the local server's status, which `AppState` does not keep.
+//! - the local server's status, which `AppState` does not keep;
+//! - each answer to `Op::RewindPreview`, sent once in the next update (`rewind_preview`).
 
 use crate::md;
 use crate::patch::{self, Sent, len32};
@@ -25,8 +26,8 @@ use crate::wire::{
 };
 use low_core::engine::EngineHandle;
 use low_types::{
-    ContentBlock, Event, FileChangeSummary, Origin, Pending, PreviewKind, RequestId, ServerEvent,
-    ServerStatus, SessionId, Snapshot, Todo,
+    ContentBlock, Event, FileChangeSummary, ItemId, Origin, Pending, PreviewKind, RequestId,
+    ServerEvent, ServerStatus, SessionId, Snapshot, Todo,
 };
 use low_view::AppState;
 use low_view::state as vs;
@@ -293,6 +294,8 @@ pub(crate) struct SessionView {
     sent_pending: Vec<Pending>,
     sent_todos: Vec<Todo>,
     sent_changes: Vec<FileChangeSummary>,
+    /// The engine's last answer to `Op::RewindPreview`, until an update carries it.
+    rewind_preview: Option<(ItemId, Vec<FileChangeSummary>)>,
     server: Option<ServerStatus>,
     /// `low_view`'s phase start and the same moment in Unix milliseconds.
     phase_clock: (std::time::Instant, i64),
@@ -327,6 +330,7 @@ impl SessionView {
             sent_pending: state.pending.iter().cloned().collect(),
             sent_todos: state.todos.clone(),
             sent_changes: state.changes.clone(),
+            rewind_preview: None,
             server: snap.server.clone(),
             asks: Vec::new(),
             ask_call: None,
@@ -429,6 +433,9 @@ impl SessionView {
                 }
             }
             Event::Server(e) => self.server_event(e),
+            Event::RewindPreview { to, files } => {
+                self.rewind_preview = Some((*to, files.clone()));
+            }
             _ => {}
         }
         self.state.apply(ev);
@@ -449,8 +456,7 @@ impl SessionView {
             | Event::Usage { .. }
             | Event::CheckpointCreated { .. }
             | Event::Suspended
-            | Event::Diff { .. }
-            | Event::RewindPreview { .. } => None,
+            | Event::Diff { .. } => None,
             _ => Some(Urgency::Major),
         }
     }
@@ -615,12 +621,20 @@ impl SessionView {
             self.sent_changes = self.state.changes.clone();
             self.sent_changes.iter().map(changed_file).collect()
         });
+        let rewind_preview = self
+            .rewind_preview
+            .take()
+            .map(|(to, files)| wire::RewindPreview {
+                to,
+                files: files.iter().map(changed_file).collect(),
+            });
         if truncate.is_none()
             && patches.is_empty()
             && status.is_none()
             && pending.is_none()
             && todos.is_none()
             && changes.is_none()
+            && rewind_preview.is_none()
         {
             return None;
         }
@@ -634,6 +648,7 @@ impl SessionView {
             pending,
             todos,
             changes,
+            rewind_preview,
         })
     }
 

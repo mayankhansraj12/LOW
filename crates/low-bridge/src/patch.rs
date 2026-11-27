@@ -415,6 +415,7 @@ mod tests {
             pending: None,
             todos: None,
             changes: None,
+            rewind_preview: None,
         };
         apply(&mut client, &mut total, &u);
         assert_eq!(client, vec![c.clone()]);

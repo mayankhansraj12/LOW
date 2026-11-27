@@ -696,6 +696,9 @@ pub struct SessionUpdate {
     pub todos: Option<Vec<Todo>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changes: Option<Vec<ChangedFile>>,
+    /// Proposed (section 16): the answer to `Op` `rewind_preview`, once per answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rewind_preview: Option<RewindPreview>,
 }
 
 /// One entry of the transcript.
@@ -965,6 +968,16 @@ pub struct ChangedFile {
     pub removed: u32,
     /// Tool calls that changed it.
     pub edits: u32,
+}
+
+/// Proposed (`docs/bridge-protocol.md` section 16): the engine's answer to `Op`
+/// `rewind_preview`, the files a rewind to `to` with `files: true` would put back.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RewindPreview {
+    pub to: ItemId,
+    /// Measured from each file's content at that message to now; `created`: the rewind
+    /// deletes the file. Empty when nothing would change.
+    pub files: Vec<ChangedFile>,
 }
 
 // ---------------------------------------------------------------------------------------

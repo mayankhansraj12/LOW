@@ -5,7 +5,9 @@
 //! `Snapshot.changes` and follow the engine's `FileChanged`, `FileReverted` and `Changes`
 //! events (`low_view` folds them), so a tool's edit, a revert and a rewind that restores
 //! files each reach the client as a `changes` update. Reverting is the engine's own
-//! `revert_file`, which `session.op` passes through.
+//! `revert_file`, which `session.op` passes through. Each answer to `Op::RewindPreview`
+//! goes out once, in the next `session.update` (proposed: `docs/bridge-protocol.md`
+//! section 16).
 //!
 //! The sidebar's edits are the host's: it sends `titled`, `sessions_changed` and
 //! `projects_changed` itself, and those reach the client before the reply.
