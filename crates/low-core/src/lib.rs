@@ -1,1 +1,5 @@
-//! low-core (work in progress).
+//! LOW core: configuration, secrets, the agent engine, context management,
+//! tools, permissions and sessions.
+
+pub mod config;
+pub mod secrets;

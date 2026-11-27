@@ -1,0 +1,140 @@
+//! Where LOW keeps its files.
+//!
+//! macOS and Linux use XDG-style paths on purpose (one layout to document);
+//! Windows uses `%APPDATA%` / `%LOCALAPPDATA%`. `LOW_HOME` overrides everything.
+
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Paths {
+    /// `config.toml`, `themes/`, `commands/`, global `LOW.md`.
+    pub config: PathBuf,
+    /// `models/`, `presets.d/`.
+    pub data: PathBuf,
+    /// `sessions/`, `logs/`, `servers/`, `trust.toml`.
+    pub state: PathBuf,
+    /// Discovery and calibration caches.
+    pub cache: PathBuf,
+}
+
+impl Paths {
+    pub fn resolve() -> Self {
+        Self::from_env(
+            |k| std::env::var_os(k).map(PathBuf::from),
+            std::env::home_dir(),
+        )
+    }
+
+    /// Testable resolver: `env` looks up a variable, `home` is the user's home.
+    pub fn from_env(env: impl Fn(&str) -> Option<PathBuf>, home: Option<PathBuf>) -> Self {
+        if let Some(root) = env("LOW_HOME").filter(|p| !p.as_os_str().is_empty()) {
+            return Self {
+                config: root.join("config"),
+                data: root.join("data"),
+                state: root.join("state"),
+                cache: root.join("cache"),
+            };
+        }
+        let home = home.unwrap_or_else(|| PathBuf::from("."));
+        if cfg!(windows) {
+            let roaming = env("APPDATA").unwrap_or_else(|| home.join("AppData").join("Roaming"));
+            let local = env("LOCALAPPDATA").unwrap_or_else(|| home.join("AppData").join("Local"));
+            return Self {
+                config: roaming.join("low"),
+                data: local.join("low").join("data"),
+                state: local.join("low").join("state"),
+                cache: local.join("low").join("cache"),
+            };
+        }
+        let xdg = |var: &str, fallback: &[&str]| {
+            env(var)
+                .filter(|p| p.is_absolute())
+                .unwrap_or_else(|| fallback.iter().fold(home.clone(), |p, seg| p.join(seg)))
+        };
+        Self {
+            config: xdg("XDG_CONFIG_HOME", &[".config"]).join("low"),
+            data: xdg("XDG_DATA_HOME", &[".local", "share"]).join("low"),
+            state: xdg("XDG_STATE_HOME", &[".local", "state"]).join("low"),
+            cache: xdg("XDG_CACHE_HOME", &[".cache"]).join("low"),
+        }
+    }
+
+    pub fn config_file(&self) -> PathBuf {
+        self.config.join("config.toml")
+    }
+    pub fn themes_dir(&self) -> PathBuf {
+        self.config.join("themes")
+    }
+    pub fn commands_dir(&self) -> PathBuf {
+        self.config.join("commands")
+    }
+    pub fn global_memory(&self) -> PathBuf {
+        self.config.join("LOW.md")
+    }
+    pub fn models_dir(&self) -> PathBuf {
+        self.data.join("models")
+    }
+    pub fn sessions_dir(&self) -> PathBuf {
+        self.state.join("sessions")
+    }
+    pub fn logs_dir(&self) -> PathBuf {
+        self.state.join("logs")
+    }
+    pub fn servers_dir(&self) -> PathBuf {
+        self.state.join("servers")
+    }
+    pub fn trust_file(&self) -> PathBuf {
+        self.state.join("trust.toml")
+    }
+    pub fn calibration_file(&self) -> PathBuf {
+        self.cache.join("calibration.json")
+    }
+
+    /// Show a path with `~` for the home directory (for display only).
+    pub fn pretty(path: &Path) -> String {
+        if let Some(home) = std::env::home_dir() {
+            if let Ok(rest) = path.strip_prefix(&home) {
+                return format!("~/{}", rest.display());
+            }
+        }
+        path.display().to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn resolve(vars: &[(&str, &str)]) -> Paths {
+        let map: HashMap<String, PathBuf> = vars
+            .iter()
+            .map(|(k, v)| (k.to_string(), PathBuf::from(v)))
+            .collect();
+        Paths::from_env(|k| map.get(k).cloned(), Some(PathBuf::from("/home/u")))
+    }
+
+    #[test]
+    fn low_home_overrides_everything() {
+        let p = resolve(&[("LOW_HOME", "/tmp/lowhome"), ("XDG_CONFIG_HOME", "/x")]);
+        assert_eq!(p.config, PathBuf::from("/tmp/lowhome/config"));
+        assert_eq!(p.state, PathBuf::from("/tmp/lowhome/state"));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn xdg_defaults_and_overrides() {
+        let p = resolve(&[]);
+        assert_eq!(p.config, PathBuf::from("/home/u/.config/low"));
+        assert_eq!(p.data, PathBuf::from("/home/u/.local/share/low"));
+        assert_eq!(p.state, PathBuf::from("/home/u/.local/state/low"));
+        assert_eq!(p.cache, PathBuf::from("/home/u/.cache/low"));
+        let p = resolve(&[
+            ("XDG_STATE_HOME", "/var/st"),
+            ("XDG_CACHE_HOME", "relative"),
+        ]);
+        assert_eq!(p.state, PathBuf::from("/var/st/low"));
+        // Relative XDG values are ignored per the spec.
+        assert_eq!(p.cache, PathBuf::from("/home/u/.cache/low"));
+    }
+}

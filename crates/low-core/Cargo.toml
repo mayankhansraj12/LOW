@@ -1,5 +1,6 @@
 [package]
 name = "low-core"
+description = "Engine, context management, tools and permissions for the LOW AI harness."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,3 +8,11 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+low-types.workspace = true
+low-providers.workspace = true
+low-local.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
