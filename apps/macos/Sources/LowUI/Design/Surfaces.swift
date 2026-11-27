@@ -204,6 +204,32 @@ private struct FloatingSurface: ViewModifier {
     }
 }
 
+/// Sizes its content to the content's own width, but never wider than `max` nor than the
+/// width offered: a label in it is cut with an ellipsis instead of overflowing (an inline
+/// picker is at most 220 wide, a tooltip 280).
+struct CappedWidth: Layout {
+    let max: CGFloat
+
+    init(_ max: CGFloat) {
+        self.max = max
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let ideal = child.sizeThatFits(ProposedViewSize(width: nil, height: proposal.height))
+        let width = Swift.min(ideal.width, max, proposal.width ?? .infinity)
+        return child.sizeThatFits(ProposedViewSize(width: width, height: proposal.height))
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
+        subviews.first?.place(
+            at: bounds.origin,
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+    }
+}
+
 /// Reports a button's pressed state to its label, which draws the whole component. The
 /// style itself draws nothing.
 struct PressReporting: ButtonStyle {
