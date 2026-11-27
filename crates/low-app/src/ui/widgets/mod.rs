@@ -1,0 +1,123 @@
+//! The components of ui-spec.md 5.2 to 5.16, drawn from the [`Look`].
+//!
+//! Each is a builder that implements [`egui::Widget`]: `ui.add(Button::new("Allow once")
+//! .primary())` returns the [`egui::Response`]. Components read the look themselves and
+//! take no colour or size: variants and the look decide. Containers (cards, dialogs,
+//! popovers, disclosures, settings rows) take their contents as a closure instead.
+//!
+//! Every interactive component has an accessible role and name (ui-spec.md 8.3), is
+//! reached by Tab unless disabled, shows the focus ring when focus arrived by keyboard, and
+//! activates with Space and Enter.
+
+pub mod button;
+pub mod chip;
+pub mod icon_button;
+pub mod status;
+pub mod tooltip;
+
+pub use button::Button;
+pub use chip::{Badge, Chip, KeyCap, Keycap, Keys};
+pub use icon_button::IconButton;
+pub use status::{SessionState, Spinner, StatusGlyph, ToolState};
+
+use super::theme::{self, Look};
+use egui::{Key, Painter, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2};
+
+/// A visual state shown without the interaction that causes it: the gallery shows hovered,
+/// pressed and focused components side by side. Not for screens.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Preview {
+    Hover,
+    Pressed,
+    Focus,
+}
+
+/// The interaction state a component is drawn in (ui-spec.md 5.1).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct State {
+    pub hovered: bool,
+    pub pressed: bool,
+    pub focused: bool,
+    /// Focused, and the focus arrived by keyboard: the ring shows.
+    pub ring: bool,
+}
+
+/// The state of a component from its response. Disabled components have no hover.
+pub(crate) fn state(ui: &Ui, resp: &Response, enabled: bool, preview: Option<Preview>) -> State {
+    let focused = resp.has_focus();
+    let space_held = focused && ui.input(|i| i.key_down(Key::Space));
+    let mut s = State {
+        hovered: enabled && resp.hovered(),
+        pressed: enabled && (resp.is_pointer_button_down_on() || space_held),
+        focused,
+        ring: focused && theme::focus_visible(ui.ctx()),
+    };
+    match preview {
+        Some(Preview::Hover) => s.hovered = enabled,
+        Some(Preview::Pressed) => {
+            s.hovered = enabled;
+            s.pressed = enabled;
+        }
+        Some(Preview::Focus) => {
+            s.focused = true;
+            s.ring = true;
+        }
+        None => {}
+    }
+    s
+}
+
+/// What a component senses: clicks and keyboard focus, or only hover when disabled (so Tab
+/// skips it and a tooltip can still say why).
+pub(crate) fn sense(enabled: bool) -> Sense {
+    if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    }
+}
+
+/// Space for a component, with an id of its own when given one (for state that must
+/// survive a change of the layout before it).
+pub(crate) fn allocate(
+    ui: &mut Ui,
+    size: Vec2,
+    sense: Sense,
+    id: Option<egui::Id>,
+) -> (Rect, Response) {
+    let (auto, rect) = ui.allocate_space(size);
+    let rect = Rect::from_min_size(rect.min, size);
+    (rect, ui.interact(rect, id.unwrap_or(auto), sense))
+}
+
+/// The painter of a component. In a `Ui` an ancestor disabled, egui fades everything;
+/// components draw their own disabled colours, so the fade is taken back once.
+pub(crate) fn painter(ui: &Ui) -> Painter {
+    let mut p = ui.painter().clone();
+    if !ui.is_enabled() {
+        let alpha = ui.visuals().disabled_alpha();
+        if alpha > 0.0 {
+            p.set_opacity((p.opacity() / alpha).min(1.0));
+        }
+    }
+    p
+}
+
+/// The focus ring: 2 pt of `accent`, 1 pt outside the element, at its radius plus 3
+/// (ui-spec.md 3.6).
+pub(crate) fn focus_ring(painter: &Painter, rect: Rect, radius: f32, look: &Look) {
+    let t = look.tokens();
+    let half = t.stroke.focus / 2.0;
+    painter.rect_stroke(
+        rect.expand(t.stroke.focus_offset + half),
+        theme::corner(radius + t.stroke.focus_offset + half),
+        Stroke::new(t.stroke.focus, theme::color(look.palette.base.accent)),
+        StrokeKind::Middle,
+    );
+}
+
+/// The point to draw a galley of `height` at so it is centred on `y`, starting at `x`.
+pub(crate) fn text_pos(x: f32, y: f32, height: f32) -> Pos2 {
+    Pos2::new(x, y - height / 2.0)
+}

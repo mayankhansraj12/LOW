@@ -11,6 +11,7 @@ pub mod onboarding;
 pub mod sidebar;
 pub mod theme;
 pub mod toasts;
+pub mod widgets;
 
 use crate::session_ui::SessionUi;
 use crate::spinner::Spinner;
