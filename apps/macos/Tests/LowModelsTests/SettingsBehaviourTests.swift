@@ -1,0 +1,412 @@
+import Foundation
+import LowClient
+import LowModels
+import LowProtocol
+import Testing
+
+@MainActor
+@Suite("Settings: rules, shortcuts, search, themes, keys and projects")
+struct SettingsBehaviourTests {
+    // MARK: Rules
+
+    @Test("a rule that does not parse stays in its field with the parser's message")
+    func invalidRule() async throws {
+        let (host, model) = try await SettingsFixture.playing()
+        model.editRule("bash(cargo test", in: "permissions.allow")
+        await model.addRule(to: "permissions.allow")
+        #expect(host.params(of: "rules.check") == [["rule": "bash(cargo test"]])
+        #expect(
+            model.ruleErrors["permissions.allow"] == "missing `)` at the end of `bash(cargo test`")
+        #expect(model.ruleDrafts["permissions.allow"] == "bash(cargo test")
+        #expect(host.params(of: "settings.set").isEmpty)
+        #expect(model.list("permissions.allow") == ["read", "bash(cargo test*)"])
+        // Typing again clears the message until the rule is added again.
+        model.editRule("bash(cargo test)", in: "permissions.allow")
+        #expect(model.ruleErrors["permissions.allow"] == nil)
+    }
+
+    @Test("a rule that parses is added and its field is emptied; trash removes it")
+    func validRule() async throws {
+        let (host, model) = try await SettingsFixture.playing()
+        model.editRule("  bash(cargo test*)  ", in: "permissions.ask")
+        await model.addRule(to: "permissions.ask")
+        #expect(host.params(of: "rules.check") == [["rule": "bash(cargo test*)"]])
+        #expect(model.list("permissions.ask") == ["bash(cargo test*)"])
+        #expect(model.ruleDrafts["permissions.ask"] == "")
+        #expect(model.ruleErrors["permissions.ask"] == nil)
+        await model.removeRule("bash(cargo test*)", from: "permissions.ask")
+        #expect(model.list("permissions.ask") == [])
+    }
+
+    // MARK: Shortcuts
+
+    @Test("a shortcut already in use shows the conflict until it is replaced")
+    func shortcutConflict() {
+        let keys = SettingsKeybindings()
+        keys.capture("view.inspector", chord: "cmd+b")
+        #expect(keys.conflict?.usedBy.action == "view.sidebar")
+        #expect(keys.conflictTitle("view.inspector") == "Show or hide the sidebar")
+        #expect(keys.shown("view.inspector") == "cmd+b")
+        // Nothing changed yet.
+        #expect(keys.chords("view.inspector").primary == "alt+cmd+b")
+        #expect(keys.chords("view.sidebar").primary == "cmd+b")
+
+        keys.replace()
+        #expect(keys.conflict == nil)
+        #expect(keys.chords("view.inspector").primary == "cmd+b")
+        #expect(keys.chords("view.sidebar").primary == nil)
+        #expect(keys.isChanged("view.inspector") && keys.isChanged("view.sidebar"))
+        #expect(keys.bindings == [KeyBinding(action: "view.inspector", chord: "cmd+b")])
+    }
+
+    @Test("a second chord counts as in use; a free chord applies at once; reset goes back")
+    func shortcutCapture() {
+        let keys = SettingsKeybindings()
+        // ⇧⌘P is the palette's second chord.
+        keys.capture("app.models", chord: "cmd+shift+p")
+        #expect(keys.conflictTitle("app.models") == "Command palette")
+        keys.capture("app.models", chord: "cmd+alt+m")
+        #expect(keys.conflict == nil)
+        #expect(keys.chords("app.models").primary == "alt+cmd+m")
+        #expect(keys.isChanged("app.models"))
+        keys.capture("app.models", chord: nil)
+        #expect(keys.chords("app.models").primary == nil)
+        keys.reset("app.models")
+        #expect(keys.chords("app.models").primary == "shift+cmd+m")
+        #expect(!keys.isChanged("app.models"))
+        keys.capture("app.quit", chord: "ctrl+q")
+        keys.resetAll()
+        #expect(keys.changed.isEmpty)
+    }
+
+    @Test("chords are compared in one spelling, as LowUI's KeyChord writes them")
+    func chordSpelling() {
+        let cases: [(String, String?)] = [
+            ("cmd+alt+i", "alt+cmd+i"), ("Shift+Cmd+P", "shift+cmd+p"),
+            ("command+return", "cmd+enter"), ("ctrl+page_down", "ctrl+pagedown"),
+            ("cmd++", "cmd++"), ("esc", "esc"), ("f12", "f12"), ("hyper+k", nil), ("", nil),
+        ]
+        for (chord, normal) in cases {
+            #expect(SettingsChord.normalize(chord) == normal, "\(chord)")
+        }
+    }
+
+    @Test("the defaults of 7.1 are in one spelling and no two actions share a chord")
+    func shortcutDefaults() {
+        var seen: [String: String] = [:]
+        for shortcut in SettingsShortcut.all {
+            #expect(!shortcut.defaults.isEmpty, "\(shortcut.action)")
+            for chord in shortcut.defaults {
+                #expect(SettingsChord.normalize(chord) == chord, "\(chord)")
+                #expect(seen[chord] == nil, "\(chord): \(shortcut.action) and \(seen[chord] ?? "")")
+                seen[chord] = shortcut.action
+            }
+        }
+        #expect(
+            SettingsShortcutGroup.allCases.map(\.rawValue) == [
+                "General", "Session", "Composer", "Approvals",
+            ])
+    }
+
+    @Test("the table filters by title, name and chord")
+    func shortcutFilter() {
+        let keys = SettingsKeybindings()
+        keys.query = "sidebar"
+        #expect(
+            keys.visible(in: .general).map(\.action) == [
+                "view.sidebar", "session.goto_n", "sidebar.search",
+            ])
+        #expect(keys.visible(in: .session).isEmpty)
+        keys.query = "inspector"
+        #expect(
+            keys.visible(in: .general).map(\.action) == ["view.inspector", "inspector.changes"])
+        keys.query = "alt cmd b"
+        #expect(keys.visible(in: .general).map(\.action) == ["view.inspector"])
+        keys.query = ""
+        #expect(keys.visible(in: .approvals).count == 3)
+    }
+
+    // MARK: Search
+
+    @Test("search dims the sections without a match and highlights the rows that match")
+    func search() async throws {
+        let (_, model) = try await SettingsFixture.playing()
+        #expect(SettingsSection.allCases.allSatisfy { !model.isDimmed($0) })
+        model.query = "theme"
+        #expect(model.isHighlighted("theme"))
+        #expect(model.isHighlighted("ui.theme_light") && model.isHighlighted("ui.theme_dark"))
+        #expect(!model.isHighlighted("app.density"))
+        #expect(!model.isDimmed(.appearance))
+        let dimmed = SettingsSection.allCases.filter { model.isDimmed($0) }
+        #expect(dimmed == SettingsSection.allCases.filter { $0 != .appearance })
+
+        model.query = "MEM"
+        #expect(model.isHighlighted("app.low_memory") && model.isHighlighted("memory.files"))
+        #expect(model.isHighlighted("local.gpu_headroom_mib"))
+        #expect(!model.isDimmed(.context) && !model.isDimmed(.localModels))
+        #expect(model.isDimmed(.general))
+
+        // Section titles, providers, shortcuts and projects are searched too.
+        model.query = "keyb"
+        #expect(!model.isDimmed(.keybindings))
+        model.query = "anthropic"
+        #expect(model.isHighlighted("provider.anthropic") && !model.isDimmed(.providers))
+        model.query = "sidebar"
+        #expect(model.isHighlighted("shortcut.view.sidebar") && !model.isDimmed(.keybindings))
+        model.query = "parsekit"
+        #expect(model.isHighlighted("project.5c1e0a9f3b7d"))
+
+        model.query = "   "
+        #expect(model.search == .none)
+        #expect(!model.isHighlighted("theme"))
+    }
+
+    @Test("the palette opens a setting's section with the row highlighted")
+    func reveal() async throws {
+        let (_, model) = try await SettingsFixture.playing()
+        model.reveal("context.warn_pct")
+        #expect(model.section == .context)
+        #expect(model.isHighlighted("context.warn_pct"))
+        model.open(.general)
+        #expect(!model.isHighlighted("context.warn_pct"))
+    }
+
+    // MARK: Themes and the look
+
+    @Test("choosing a theme saves it in ui.toml and changes the look at once")
+    func chooseTheme() async throws {
+        let (host, model) = try await SettingsFixture.playing()
+        #expect(model.appearance(systemIsDark: true).themeName == "low-dark")
+        await model.chooseTheme("low-light")
+        #expect(host.params(of: "prefs.set") == [["theme": "low-light"]])
+        #expect(model.info.theme.name == "low-light")
+        let look = model.appearance(systemIsDark: true)
+        #expect(look.themeName == "low-light")
+        #expect(look.theme?.colors.background == "#fafaf7")
+    }
+
+    @Test("a theme the host refuses leaves the look as it was")
+    func themeRefused() async throws {
+        let (_, model) = try await SettingsFixture.playing { host in
+            host.fail("prefs.set", .badParams, "unknown theme `sunset`")
+        }
+        await model.chooseTheme("sunset")
+        #expect(model.info.theme.name == "low-dark")
+        #expect(model.writeError == "unknown theme `sunset`")
+    }
+
+    @Test("the look follows the system with the light and dark themes, and NO_COLOR")
+    func appearance() async throws {
+        let (_, model) = try await SettingsFixture.playing()
+        await model.change("ui.follow_system", to: true)
+        #expect(model.appearance(systemIsDark: false).themeName == "low-light")
+        #expect(model.appearance(systemIsDark: false).theme?.dark == false)
+        #expect(model.appearance(systemIsDark: true).themeName == "low-dark")
+        await model.change("app.density", to: "compact")
+        await model.change("app.text_scale", to: 125)
+        let look = model.appearance(systemIsDark: true)
+        #expect(look.density == "compact" && look.textScale == 1.25)
+        model.system = SettingsSystem(isSet: { $0 == "NO_COLOR" }, fileExists: { _ in true })
+        #expect(model.noColor)
+        #expect(model.appearance(systemIsDark: true).themeName == "mono")
+    }
+
+    @Test("low-memory mode states what it is and why")
+    func lowMemory() async throws {
+        let (_, model) = try await SettingsFixture.playing()
+        #expect(!model.lowMemoryOn)
+        #expect(model.lowMemoryState == "Off: this computer has 16 GB of memory.")
+        await model.change("app.low_memory", to: "on")
+        #expect(model.lowMemoryOn && model.lowMemoryState == "On.")
+        #expect(model.appearance(systemIsDark: true).lowMemory)
+
+        var small = try SettingsFixture.hello()
+        small.lowMemory = true
+        small.totalRamMb = 8192
+        let (_, eight) = try await SettingsFixture.playing(hello: small)
+        #expect(eight.lowMemoryState == "On: this computer has 8 GB of memory.")
+    }
+
+    // MARK: Providers and keys
+
+    @Test("the providers card says where each key comes from")
+    func providers() async throws {
+        let (host, model) = try await SettingsFixture.playing()
+        let rows = model.providers
+        #expect(rows.map(\.name) == ["Anthropic", "OpenAI", "OpenRouter", "work-proxy"])
+        #expect(
+            rows.map(model.statusLine) == [
+                "Key in the keychain", "Key from OPENAI_API_KEY in your environment", "No key",
+                "Key in credentials.toml",
+            ])
+
+        await model.probe()
+        #expect(
+            host.params(of: "jobs.start") == [
+                ["spec": ["kind": "list_models", "provider": "ollama"]]
+            ])
+        #expect(model.servers["ollama"] == .probing)
+        host.emit(.job(SettingsFixture.modelList(1, "ollama", ["qwen3.5:4b", "granite4.2:3b"])))
+        await host.settle()
+        let ollama = try #require(model.providers.last)
+        #expect(ollama.name == "Ollama")
+        #expect(model.statusLine(ollama) == "127.0.0.1:11434 · running · 2 models")
+        #expect(model.modelChoices.map(\.model).contains("ollama/qwen3.5:4b"))
+        // Once per window.
+        await model.probe()
+        #expect(host.params(of: "jobs.start").count == 1)
+    }
+
+    @Test("Test checks the stored key; a key that works was last tested today")
+    func testKey() async throws {
+        let (host, model) = try await SettingsFixture.playing()
+        await model.testKey("anthropic")
+        #expect(model.keyTests["anthropic"] == .testing)
+        host.emit(
+            .job(SettingsFixture.keyCheck(1, "anthropic", .works, models: ["claude-opus-5-5"])))
+        await host.settle()
+        let anthropic = try #require(model.providers.first)
+        #expect(model.statusLine(anthropic) == "Key in the keychain · last tested today")
+        #expect(model.modelChoices.map(\.model).contains("anthropic/claude-opus-5-5"))
+        guard case .done(.works, let message, _) = model.keyTests["anthropic"] else {
+            Issue.record("expected a finished check, got \(String(describing: model.keyTests))")
+            return
+        }
+        #expect(message == "the key works")
+    }
+
+    @Test("Save and test stores the key once, keeps the row open while it is checked")
+    func saveKey() async throws {
+        let (host, model) = try await SettingsFixture.playing()
+        model.editKey("openrouter")
+        model.keyDraft = "test-key-not-real"
+        await model.saveAndTestKey()
+        #expect(
+            host.params(of: "keys.set") == [["provider": "openrouter", "key": "test-key-not-real"]])
+        // The check names the provider only: the host uses the key it stored.
+        #expect(
+            host.params(of: "jobs.start") == [
+                ["spec": ["kind": "validate_key", "provider": "openrouter"]]
+            ])
+        #expect(model.editingKey == "openrouter")
+        #expect(model.keyTests["openrouter"] == .testing)
+        // The key went out in keys.set and nowhere else.
+        let mentions = host.calls.filter { "\($0.params)".contains("test-key-not-real") }
+        #expect(mentions.map(\.method) == ["keys.set"])
+
+        host.emit(.job(SettingsFixture.keyCheck(1, "openrouter", .works)))
+        await host.settle()
+        #expect(model.editingKey == nil)
+        #expect(model.keyDraft.isEmpty)
+    }
+
+    @Test("a key the host cannot store keeps the row open with its reason")
+    func keyRefused() async throws {
+        let (host, model) = try await SettingsFixture.playing { host in
+            host.fail("keys.set", .badParams, "keys.set: the key is empty")
+        }
+        model.editKey("openai")
+        model.keyDraft = "x"
+        await model.saveAndTestKey()
+        #expect(model.keyError == "keys.set: the key is empty")
+        #expect(model.editingKey == "openai")
+        #expect(host.params(of: "jobs.start").isEmpty)
+        model.cancelKey()
+        #expect(model.editingKey == nil && model.keyDraft.isEmpty && model.keyError == nil)
+    }
+
+    @Test("a custom server is added type first, then its address, then its key")
+    func addServer() async throws {
+        let (host, model) = try await SettingsFixture.playing()
+        model.addServer()
+        model.serverDraft?.name = "lab"
+        model.serverDraft?.address = "http://10.0.0.5:8000/v1"
+        model.serverDraft?.key = "lab-key-not-real"
+        await model.saveServer()
+        #expect(
+            host.params(of: "settings.set") == [
+                ["key": "providers.lab.type", "value": "openai-compatible"],
+                ["key": "providers.lab.base_url", "value": "http://10.0.0.5:8000/v1"],
+            ])
+        #expect(host.params(of: "keys.set") == [["provider": "lab", "key": "lab-key-not-real"]])
+        #expect(model.serverDraft == nil)
+        #expect(
+            host.params(of: "jobs.start").last == [
+                "spec": ["kind": "list_models", "provider": "lab"]
+            ])
+    }
+
+    // MARK: Projects
+
+    @Test("trusting a project asks first; not trusting applies at once")
+    func trust() async throws {
+        let (host, model) = try await SettingsFixture.playing()
+        await model.setTrusted(SettingsFixture.notes, true)
+        #expect(model.confirmingTrust == SettingsFixture.notes)
+        #expect(host.params(of: "projects.update").isEmpty)
+        model.confirmingTrust = nil
+        await model.setTrusted(SettingsFixture.parsekit, false)
+        #expect(host.params(of: "projects.update") == [["id": "5c1e0a9f3b7d", "trusted": false]])
+        #expect(model.projects.first?.trusted == false)
+    }
+
+    @Test("a project change the host refuses goes back, with the reason in the banner")
+    func projectRefused() async throws {
+        let (_, model) = try await SettingsFixture.playing { host in
+            host.fail("projects.update", .unknownProject, "no project has the id 9a2f61c04e88")
+        }
+        await model.setPinned(SettingsFixture.notes, true)
+        #expect(model.projects.last?.pinned == false)
+        #expect(model.writeError == "no project has the id 9a2f61c04e88")
+    }
+
+    @Test("a folder that is gone is shown as missing; projects_changed lists them again")
+    func missingFolder() async throws {
+        let (host, model) = try await SettingsFixture.playing()
+        model.system = SettingsSystem(
+            isSet: { _ in false }, fileExists: { $0 != "/Users/demo/notes" })
+        #expect(model.projects.map(model.isMissing) == [false, true])
+        host.emit(.app(.projectsChanged))
+        await host.settle()
+        for _ in 0..<100 where host.params(of: "projects.list").isEmpty {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        #expect(host.params(of: "projects.list").count == 1)
+    }
+
+    // MARK: Facts and files
+
+    @Test("facts from this computer, and the files of Advanced")
+    func facts() async throws {
+        let (_, model) = try await SettingsFixture.playing()
+        #expect(model.lowCommandInstalled && !model.hfTokenSet && !model.noColor)
+        model.system = SettingsSystem(isSet: { $0 == "HF_TOKEN" }, fileExists: { _ in false })
+        #expect(model.hfTokenSet && !model.lowCommandInstalled)
+        #expect(
+            model.files.map(\.label) == [
+                "config.toml", "The themes folder", "Sessions", "Logs", "credentials.toml",
+            ])
+        #expect(
+            model.files.map(\.path).prefix(4) == [
+                "/Users/demo/.config/low/config.toml", "/Users/demo/.config/low/themes",
+                "/Users/demo/.local/state/low/sessions", "/Users/demo/.local/state/low/logs",
+            ])
+        let credentials = try #require(model.files.last)
+        #expect(!credentials.canOpen && credentials.path.isEmpty)
+        model.open(credentials)
+        model.open(model.files[0])
+        let opened = (model.env.urls as? RecordingURLOpener)?.opened.map(\.path)
+        #expect(opened == ["/Users/demo/.config/low/config.toml"])
+        #expect(model.modelsFolder == "/Users/demo/.local/share/low/models")
+    }
+
+    @Test("the engine's state follows the connection")
+    func engine() async throws {
+        let (_, model) = try await SettingsFixture.playing()
+        #expect(model.engineRunning)
+        model.apply(.disconnected(reason: "exited", stderrTail: []))
+        #expect(!model.engineRunning)
+        model.apply(.reconnected)
+        #expect(model.engineRunning)
+    }
+}

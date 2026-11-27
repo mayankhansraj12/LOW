@@ -1,0 +1,292 @@
+import Foundation
+import LowClient
+import LowModels
+import LowProtocol
+import Testing
+
+/// How a case changes its row's control.
+enum RowChange: Sendable {
+    /// Turn the row's toggle on or off.
+    case toggle(Bool)
+    /// Choose the choice with this label, as the row's control shows it.
+    case choose(String)
+    /// Set the value a field, a picker of themes or models, or a path chooser gives.
+    case value(JSONValue)
+    /// Anything else: a list's Add or trash button, a key's row, a project's toggles.
+    case act(@MainActor @Sendable (SettingsModel) async -> Void)
+}
+
+/// One row of ui-spec 6.4: the change, and the call it must make (the "Stored as" column).
+struct RowCase: Sendable, CustomTestStringConvertible {
+    let row: String
+    let change: RowChange
+    let method: String
+    let params: JSONValue
+
+    init(_ row: String, _ change: RowChange, _ method: String, _ params: JSONValue) {
+        self.row = row
+        self.change = change
+        self.method = method
+        self.params = params
+    }
+
+    /// `settings.set` of one key.
+    static func set(_ row: String, _ change: RowChange, _ value: JSONValue) -> RowCase {
+        RowCase(row, change, "settings.set", ["key": .string(row), "value": value])
+    }
+
+    var testDescription: String { "\(row): \(method)" }
+
+    /// Every row of 6.4 that stores something, against settings.jsonl's configuration.
+    static let all: [RowCase] = [
+        // General
+        .set("app.default_view", .choose("Terminal"), "terminal"),
+        .set("app.on_start", .choose("Start with a new session"), "new"),
+        .set("app.send_key", .choose("⌘↩"), "mod_enter"),
+        .set("app.notify.finished", .toggle(false), false),
+        .set("app.notify.needs_user", .toggle(false), false),
+        .set("app.notify.failed", .toggle(false), false),
+        .set("app.notify.downloads", .toggle(false), false),
+        .set("app.notify.background_only", .toggle(false), false),
+        .set("app.notify.sound", .toggle(true), true),
+        // Appearance
+        RowCase("theme", .value("low-light"), "prefs.set", ["theme": "low-light"]),
+        .set("ui.follow_system", .toggle(true), true),
+        .set("ui.theme_light", .value("high-contrast"), "high-contrast"),
+        .set("ui.theme_dark", .value("sunset"), "sunset"),
+        .set("app.density", .choose("Compact"), "compact"),
+        .set("app.text_scale", .choose("125 %"), 125),
+        .set("app.wide_transcript", .toggle(true), true),
+        RowCase("show_thinking", .toggle(true), "prefs.set", ["show_thinking": true]),
+        .set("app.tool_steps", .choose("Each on its own row"), "each"),
+        .set("app.wrap_code", .toggle(true), true),
+        .set("app.low_memory", .choose("On"), "on"),
+        // Providers
+        RowCase(
+            "provider.openrouter",
+            .act { model in
+                model.editKey("openrouter")
+                model.keyDraft = "test-key-not-real"
+                await model.saveAndTestKey()
+            }, "keys.set", ["provider": "openrouter", "key": "test-key-not-real"]),
+        RowCase(
+            "provider.anthropic", .act { await $0.testKey("anthropic") }, "jobs.start",
+            ["spec": ["kind": "validate_key", "provider": "anthropic"]]),
+        RowCase(
+            "provider.work-proxy", .act { await $0.removeKey("work-proxy") }, "keys.remove",
+            ["provider": "work-proxy"]),
+        .set("default_model", .value("anthropic/claude-opus-5-5"), "anthropic/claude-opus-5-5"),
+        .set("default_effort", .choose("Extra high"), "xhigh"),
+        // Local models
+        .set(
+            "local.server_binary", .value("/opt/llama.cpp/bin/llama-server"),
+            "/opt/llama.cpp/bin/llama-server"),
+        .set("local.keep_alive", .choose("Always"), "always"),
+        .set(
+            "local.port",
+            .act { model in
+                model.choosePort(fixed: true)
+                await model.change("local.port", to: 8090)
+            }, 8090),
+        .set("local.gpu_headroom_mib", .value(2048), 2048),
+        // Permissions
+        .set("permissions.default_mode", .choose("Accept edits"), "accept-edits"),
+        .set(
+            "permissions.allow",
+            .act { model in
+                model.editRule("bash(cargo fmt*)", in: "permissions.allow")
+                await model.addRule(to: "permissions.allow")
+            }, ["read", "bash(cargo test*)", "bash(cargo fmt*)"]),
+        .set(
+            "permissions.ask",
+            .act { model in
+                model.editRule("bash(git *)", in: "permissions.ask")
+                await model.addRule(to: "permissions.ask")
+            }, ["bash(git *)"]),
+        .set(
+            "permissions.deny",
+            .act { await $0.removeRule("bash(rm -rf*)", from: "permissions.deny") }, []),
+        .set("permissions.add_dirs", .act { await $0.addFolder() }, ["/Users/demo/shared"]),
+        // Context
+        .set("context.auto_compact", .toggle(false), false),
+        .set("context.warn_pct", .value(75), 75),
+        .set("context.compact_pct_local", .value(85), 85),
+        .set("context.compact_pct_cloud", .value(75), 75),
+        .set("context.max_read_secs_per_result", .value(20), 20),
+        .set("context.cloud_result_cap", .value(12_000), 12_000),
+        .set("context.cloud_max_tokens", .value(100_000), 100_000),
+        .set(
+            "memory.files",
+            .act { model in
+                model.memoryFileDraft = "CLAUDE.md"
+                await model.addMemoryFile()
+            }, ["LOW.md", "AGENTS.md", "CLAUDE.md"]),
+        .set("memory.budget_local", .value(4000), 4000),
+        .set("memory.budget_cloud", .value(16_000), 16_000),
+        // Projects
+        RowCase(
+            "project.trusted",
+            .act { model in
+                await model.setTrusted(SettingsFixture.notes, true)
+                await model.confirmTrust()
+            }, "projects.update", ["id": "9a2f61c04e88", "trusted": true]),
+        RowCase(
+            "project.pinned", .act { await $0.setPinned(SettingsFixture.notes, true) },
+            "projects.update", ["id": "9a2f61c04e88", "pinned": true]),
+        RowCase(
+            "project.name",
+            .act { model in
+                model.startRenaming(SettingsFixture.notes)
+                model.renameDraft = "my notes"
+                await model.finishRenaming()
+            }, "projects.update", ["id": "9a2f61c04e88", "name": "my notes"]),
+        RowCase(
+            "project.remove",
+            .act { model in
+                model.askToRemove(SettingsFixture.notes)
+                await model.confirmRemoval()
+            }, "projects.remove", ["id": "9a2f61c04e88"]),
+        RowCase(
+            "project.add", .act { await $0.addProject() }, "projects.add",
+            ["path": "/Users/demo/shared"]),
+        // Advanced
+        .set("anthropic.fallbacks", .toggle(false), "off"),
+    ]
+}
+
+@MainActor
+@Suite("Settings rows write what 6.4 says")
+struct SettingsRowsTests {
+    @Test("changing each row's control sends the stated key and value", arguments: RowCase.all)
+    func eachRow(_ c: RowCase) async throws {
+        let (host, model) = try await SettingsFixture.playing()
+        switch c.change {
+        case .toggle(let on):
+            let row = try #require(SettingsCatalog.row(c.row))
+            #expect(model.isOn(row) != on, "\(c.row) is already \(on)")
+            await model.toggle(row, on)
+        case .choose(let label):
+            let row = try #require(SettingsCatalog.row(c.row))
+            let choice = try #require(row.choices.first { $0.label == label }, "\(label)")
+            #expect(model.current(row) != choice.value, "\(c.row) is already \(label)")
+            await model.change(row, to: choice.value)
+        case .value(let value):
+            let row = try #require(SettingsCatalog.row(c.row))
+            #expect(model.current(row) != value, "\(c.row) is already \(value)")
+            await model.change(row, to: value)
+        case .act(let act):
+            await act(model)
+        }
+        let calls = host.params(of: c.method)
+        #expect(calls.last == c.params, "\(c.row): \(host.calls)")
+        #expect(model.writeError == nil)
+        if c.method == "settings.set", let key = c.params["key"]?.stringValue {
+            #expect(model.value(key) == c.params["value"], "the control shows the new value")
+        }
+    }
+
+    @Test("every row that stores a value is in the table, and the rest store nothing")
+    func coverage() {
+        let tested = Set(RowCase.all.map(\.row))
+        for row in SettingsCatalog.rows {
+            switch row.store {
+            case .config, .prefsTheme, .prefsShowThinking:
+                #expect(tested.contains(row.id), "\(row.id) has no case")
+            case .none, .unavailable:
+                #expect(!tested.contains(row.id), "\(row.id) stores nothing")
+            }
+        }
+    }
+
+    @Test("rows whose place the host does not have send nothing and say why")
+    func unavailable() async throws {
+        let (host, model) = try await SettingsFixture.playing()
+        let row = try #require(SettingsCatalog.row("app.check_updates"))
+        #expect(model.unavailableReason(row)?.contains("check_updates") == true)
+        await model.change(row, to: "weekly")
+        #expect(host.calls.isEmpty)
+        let renderer = try #require(SettingsCatalog.row("advanced.renderer"))
+        #expect(renderer.eguiOnly)
+        #expect(!SettingsCatalog.rows(in: .advanced).contains(renderer))
+    }
+
+    @Test("a write the host refuses shows its reason, and the control goes back")
+    func refused() async throws {
+        let (host, model) = try await SettingsFixture.playing { host in
+            host.fail("settings.set", .badParams, "`app.density` must be comfortable or compact")
+        }
+        await model.change("app.density", to: "compact")
+        #expect(model.writeError == "`app.density` must be comfortable or compact")
+        #expect(model.string("app.density") == "comfortable")
+        #expect(host.params(of: "settings.set").count == 1)
+        model.dismissError()
+        #expect(model.writeError == nil)
+    }
+
+    @Test("writes of one key go one at a time and end with the newest value")
+    func newestLast() async throws {
+        let (host, model) = try await SettingsFixture.playing { host in
+            host.on(RPC.SettingsSet.self) { _ in
+                try await Task.sleep(for: .milliseconds(20))
+                return Empty()
+            }
+        }
+        let first = Task { await model.set("context.warn_pct", 7) }
+        for _ in 0..<1000 where host.params(of: "settings.set").isEmpty {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        // Both wait behind 7, and 75 takes 71's place.
+        await model.set("context.warn_pct", 71)
+        await model.set("context.warn_pct", 75)
+        await first.value
+        let values = host.params(of: "settings.set").map { $0["value"] }
+        #expect(values == [7, 75])
+        #expect(model.int("context.warn_pct") == 75)
+    }
+
+    @Test("settings.get fills every page: values, keys, themes and projects")
+    func load() async throws {
+        let (_, model) = try await SettingsFixture.playing()
+        #expect(model.settings?.file == "/Users/demo/.config/low/config.toml")
+        #expect(model.string("permissions.default_mode") == "ask")
+        #expect(model.list("permissions.allow") == ["read", "bash(cargo test*)"])
+        #expect(model.int("context.warn_pct") == 70)
+        #expect(model.keys.map(\.provider) == ["anthropic", "openai", "openrouter", "work-proxy"])
+        #expect(model.themeNames == ["low-dark", "low-light", "high-contrast", "mono", "sunset"])
+        #expect(model.themes.count == 5)
+        #expect(model.projects.map(\.name) == ["parsekit", "notes"])
+        #expect(model.loadError == nil)
+        #expect(model.isLoaded)
+    }
+
+    @Test("the defaults' choices: Default cannot be written back once a level is set")
+    func defaults() async throws {
+        let (_, model) = try await SettingsFixture.playing()
+        let effort = try #require(SettingsCatalog.row("default_effort"))
+        let none = try #require(effort.choices.first)
+        #expect(none.label == "Default" && none.value == .null)
+        #expect(model.reasonUnavailable(none, in: effort) == nil)
+        await model.change(effort, to: "medium")
+        #expect(model.reasonUnavailable(none, in: effort)?.contains("default_effort") == true)
+        #expect(
+            effort.choices.map(\.label).dropFirst() == [
+                "Off", "Low", "Medium", "High", "Extra high", "Max",
+            ])
+        #expect(model.modelChoices.map(\.model) == ["local/granite-4.2-3b"])
+        #expect(model.modelChoices.first?.group == .local)
+    }
+
+    @Test("the port: Fixed writes nothing until a port is typed; Automatic cannot come back")
+    func port() async throws {
+        let (host, model) = try await SettingsFixture.playing()
+        #expect(!model.portIsFixed && model.portAutomaticReason == nil)
+        model.choosePort(fixed: true)
+        #expect(model.portIsFixed)
+        #expect(host.calls.isEmpty)
+        model.choosePort(fixed: false)
+        #expect(!model.portIsFixed)
+        await model.set("local.port", 8090)
+        #expect(model.portIsFixed)
+        #expect(model.portAutomaticReason != nil)
+    }
+}
