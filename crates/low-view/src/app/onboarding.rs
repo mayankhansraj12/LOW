@@ -1745,6 +1745,8 @@ fn give_up_first(m: &mut AppModel) -> Vec<Effect> {
     let Some(first) = m.onboarding.first_session.take() else {
         return Vec::new();
     };
+    // No session opens for it: the message typed meanwhile goes nowhere.
+    m.first_message = None;
     let ours = match (&first, &m.starting) {
         (FirstSession::Folder(a), Some(Starting::Folder(b))) => a == b,
         (FirstSession::Project(a), Some(Starting::Project(b))) => a == b,

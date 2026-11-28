@@ -871,6 +871,78 @@ fn the_shell_shows_the_no_model_banner_or_the_download_it_waits_for() {
     );
 }
 
+/// While the first session waits for its model's download, the chat area takes the first
+/// message, which waits for the session to open (ui-spec.md 6.3).
+#[test]
+fn the_first_message_is_typed_while_the_model_downloads() {
+    let mut m = local_page(Some(local_info(true, true)));
+    ob(&mut m, OnboardingAction::Continue);
+    m.apply(AppAction::Done(Outcome::JobStarted {
+        id: JobId(1),
+        purpose: JobPurpose::Download {
+            model: "granite-4.2-8b".into(),
+        },
+    }));
+    job(
+        &mut m,
+        JobEvent::Progress {
+            done: 30,
+            total: 100,
+            note: String::new(),
+        },
+    );
+    ob(
+        &mut m,
+        OnboardingAction::DropFolder(PathBuf::from("/work/api")),
+    );
+    ob(&mut m, OnboardingAction::Finish);
+    assert!(m.waits_for_download());
+    struct Screen {
+        model: AppModel,
+        cache: low_app::ui::UiCache,
+    }
+    let look = Look::new(&low_view::theme::low_dark());
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1200.0, 800.0))
+        .with_max_steps(12)
+        .with_context_setup(move |ctx| theme::apply(ctx, look))
+        .build_ui_state(
+            |ui, s: &mut Screen| {
+                for a in low_app::ui::frame(ui, &s.model, &mut s.cache, None) {
+                    s.model.apply(AppAction::Ui(a));
+                }
+            },
+            Screen {
+                model: m,
+                cache: Default::default(),
+            },
+        );
+    h.run();
+    assert!(
+        h.query_all_by_label_contains("is downloading")
+            .next()
+            .is_some()
+    );
+    let text = h.get_by_role(Role::MultilineTextInput);
+    text.focus();
+    h.run();
+    h.get_by_role(Role::MultilineTextInput)
+        .type_text("Explain the parser");
+    h.run();
+    h.get_by_label("Send").click();
+    h.run();
+    assert_eq!(
+        h.state().model.first_message.as_deref(),
+        Some("Explain the parser")
+    );
+    let text = h.get_by_role(Role::MultilineTextInput);
+    assert!(text.accesskit_node().is_disabled(), "it takes no more");
+    assert_eq!(
+        text.accesskit_node().value().as_deref(),
+        Some("Explain the parser")
+    );
+}
+
 // ---------------------------------------------------------------------------------------
 // The ChatGPT plan
 

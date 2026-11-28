@@ -184,6 +184,9 @@ pub enum UiAction {
         session: SessionId,
         text: String,
     },
+    /// The first message, typed while the model the first session waits for downloads: it
+    /// is sent once the session opens (ui-spec.md 6.3).
+    FirstMessage(String),
     /// "Reload" on the banner of a config.toml that does not read: read it again.
     ReloadConfig,
     /// Put `text` on the clipboard and say so in a toast (`said`): "How to install".

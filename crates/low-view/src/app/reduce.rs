@@ -617,6 +617,12 @@ pub(super) fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
         UiAction::InsertOldMessage { session, text } => {
             vec![Effect::Request(Request::Draft { session, text })]
         }
+        UiAction::FirstMessage(text) => {
+            if m.waits_for_download() && !text.trim().is_empty() {
+                m.first_message = Some(text);
+            }
+            Vec::new()
+        }
         UiAction::ReloadConfig => vec![Effect::ReloadConfig],
         UiAction::Copy { text, said } => {
             m.toast(Level::Info, said);

@@ -267,6 +267,9 @@ pub struct AppModel {
     pub user_commands: HashMap<SessionId, Vec<(String, String)>>,
     /// The user was told that low-memory mode is on (once, ever).
     pub low_memory_told: bool,
+    /// The first message, typed while the first session waits for its model's download:
+    /// sent once that session opens.
+    pub first_message: Option<String>,
     /// config.toml does not read and LOW runs on defaults: the error app banner
     /// (ui-spec.md 6.11), from `AppEvent::ConfigProblem`.
     pub config_problem: Option<low_types::ConfigProblem>,
@@ -333,6 +336,7 @@ impl AppModel {
             engine: EngineState::Running,
             config_problem: None,
             low_memory_told: false,
+            first_message: None,
             has_model,
             new_session_model: None,
             now: 0.0,
@@ -604,6 +608,14 @@ impl AppModel {
 
     pub(crate) fn toast(&mut self, level: Level, text: impl Into<String>) -> Option<u64> {
         self.toast_with(level, text, None)
+    }
+
+    /// The first session waits for the download of its model (onboarding's "Start" was
+    /// pressed before it finished): the chat area takes its first message meanwhile.
+    pub fn waits_for_download(&self) -> bool {
+        self.starting.is_some()
+            && self.onboarding.first_session.is_some()
+            && self.onboarding.download_banner().is_some()
     }
 
     /// Low-memory mode is on (ui-spec.md 10.3): the user is told once, by a neutral toast.

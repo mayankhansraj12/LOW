@@ -527,6 +527,10 @@ impl Shell {
             },
             ctx,
         );
+        // The first message, typed while the model downloaded (ui-spec.md 6.3).
+        if let Some(text) = self.model.first_message.take() {
+            ui.send_user_text(&text);
+        }
         let feed = Feed::start(self.exec.runtime(), self.bus.waker().clone(), events);
         feed.set_stream_fps(self.stream_fps());
         self.views.insert(

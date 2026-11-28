@@ -599,6 +599,10 @@ fn chat_area(
         panel.show(ui, |ui| failure::show(ui, model, cache, out));
         return;
     }
+    if model.waits_for_download() {
+        first_message(ui, model, out);
+        return;
+    }
     if let Some(starting) = &model.starting {
         let what = match starting {
             Starting::Folder(p) => format!("folder {}", p.display()),
@@ -692,6 +696,95 @@ fn chat_area(
         }
     }
 }
+
+/// An operation that goes nowhere: the composer of a session not open yet.
+struct NoSession;
+
+impl crate::session_ui::OpSink for NoSession {
+    fn send(&self, _: low_types::Op) {}
+}
+
+/// While the model the first session needs downloads, the chat area has a composer of
+/// its own: what is typed and sent there is the session's first message, sent once it
+/// opens (ui-spec.md 6.3; the session banner says so). Until then the message stays in
+/// the composer, which takes no more.
+fn first_message(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {
+    use super::session::composer::{self, ComposerProps, DockAction};
+    let c = look(ui).colors();
+    let folder = match &model.starting {
+        Some(Starting::Folder(p)) => p.display().to_string(),
+        Some(Starting::Project(p)) => model
+            .project(p)
+            .map(|p| p.path.display().to_string())
+            .unwrap_or_default(),
+        None => String::new(),
+    };
+    let name = model
+        .onboarding
+        .local
+        .download
+        .as_ref()
+        .map(|d| d.model.clone())
+        .unwrap_or_default();
+    let snapshot = low_types::Snapshot {
+        session: low_types::SessionInfo {
+            id: SessionId("first".into()),
+            cwd: folder,
+            title: None,
+            created: String::new(),
+        },
+        items: Vec::new(),
+        live: None,
+        pending: Vec::new(),
+        meter: Default::default(),
+        todos: Vec::new(),
+        changes: Vec::new(),
+        pins: Vec::new(),
+        queued: Vec::new(),
+        mode: low_types::PermissionMode::Ask,
+        model: low_types::ModelRef::new("local", &name),
+        reasoning: None,
+        reasoning_control: None,
+        stats: Default::default(),
+        server: None,
+        busy: false,
+        problem: None,
+        place: Some(low_types::ModelPlace::Local),
+    };
+    let state = low_view::AppState::new(&snapshot, false);
+    let key = egui::Id::unique("low-first-message");
+    let mut draft: String = ui.ctx().data(|d| d.get_temp(key)).unwrap_or_default();
+    let sent = model.first_message.clone();
+    if let Some(text) = &sent {
+        draft = text.clone();
+    }
+    let mut props = ComposerProps::new(&state);
+    props.chat_height = ui.ctx().content_rect().height();
+    if sent.is_some() {
+        props.disabled = Some(FIRST_MESSAGE_WAITS);
+    }
+    let mut acts = Vec::new();
+    egui::Panel::bottom("first-dock")
+        .frame(Frame::NONE.fill(c.background))
+        .show_separator_line(false)
+        .show(ui, |ui| {
+            composer::dock(ui, &mut draft, &props, &NoSession, &mut acts)
+        });
+    CentralPanel::default()
+        .frame(Frame::new().fill(c.background))
+        .show(ui, |_| ());
+    for a in acts {
+        if let DockAction::Submit(text) = a {
+            out.push(UiAction::FirstMessage(text.clone()));
+            draft = text;
+        }
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(key, draft));
+}
+
+/// Why the composer takes no more while the first session waits: the session banner's
+/// own words.
+const FIRST_MESSAGE_WAITS: &str = "Your first message is sent when it is ready.";
 
 /// The model manager's page (the model manager package's), beside the sidebar; the
 /// failure state takes the page's place while the engine keeps stopping.
