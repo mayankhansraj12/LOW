@@ -623,7 +623,12 @@ impl Host {
         let config = match config::load_user(&cfg.paths) {
             Ok(c) => c,
             Err(e) => {
-                // The app's error banner says so: LOW runs on its defaults.
+                // The apps' error banner says so (`ConfigProblem`); clients that have
+                // none still hear it as a notice. LOW runs on its defaults.
+                let _ = tx.send(AppEvent::Notice {
+                    level: Level::Error,
+                    text: format!("{e}; using the default settings"),
+                });
                 let problem = config_problem_of(&cfg.paths, &e);
                 let _ = tx.send(AppEvent::ConfigProblem {
                     problem: Some(problem.clone()),
