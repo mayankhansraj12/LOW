@@ -6,11 +6,9 @@ use crate::ui::theme::{Type, look};
 use crate::ui::widgets::{Button, Card, MenuEntry, MenuItem, NumberField, Picker, SettingsRow};
 use egui::Ui;
 use low_view::app::settings::{Section, SettingsAction};
+use low_view::app::{ModelsView, UiAction};
 use serde_json::Value;
 use std::path::PathBuf;
-
-/// Why "Open the model manager" cannot run from here yet.
-pub const MANAGER_REASON: &str = "The model manager is not in this window yet.";
 
 pub fn show(ui: &mut Ui, p: &mut Page) {
     let look = look(ui);
@@ -74,7 +72,9 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
         });
     });
     gap(ui);
-    ui.add(Button::new("Open the model manager").disabled(MANAGER_REASON));
+    if ui.add(Button::new("Open the model manager")).clicked() {
+        p.out.push(UiAction::OpenModels(ModelsView::Installed));
+    }
 }
 
 /// "Port": Automatic or Fixed; with Fixed, a number field.

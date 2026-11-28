@@ -16,6 +16,7 @@ use super::action::{ApiKey, Effect};
 use super::model::{AppModel, Route};
 use super::onboarding::Step;
 use crate::Theme;
+use crate::keymap::{Action, Chord, Group, Keymap};
 use low_types::{JobEvent, JobId, KeyCheck, KeyCheckResult, ModelList, ProjectFlags, ProjectId};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -932,532 +933,125 @@ pub struct Target {
 // The keyboard map (7.1)
 // ---------------------------------------------------------------------------------------
 
-/// The groups of the keyboard map, in its order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ShortcutGroup {
-    General,
-    Session,
-    Composer,
-    Approvals,
-}
-
-impl ShortcutGroup {
-    pub const ALL: [ShortcutGroup; 4] = [
-        ShortcutGroup::General,
-        ShortcutGroup::Session,
-        ShortcutGroup::Composer,
-        ShortcutGroup::Approvals,
-    ];
-
-    pub fn title(self) -> &'static str {
-        match self {
-            ShortcutGroup::General => "General",
-            ShortcutGroup::Session => "Session",
-            ShortcutGroup::Composer => "Composer",
-            ShortcutGroup::Approvals => "Approvals",
-        }
-    }
-
-    /// The keys of the group that have no action name, as 7.1 states them.
-    pub fn note(self) -> Option<&'static str> {
-        match self {
-            ShortcutGroup::Composer => Some(
-                "Enter sends; Shift+Enter, Alt+Enter or Ctrl+J adds a line; Up in an empty box \
-                 recalls; Tab accepts a completion.",
-            ),
-            _ => None,
-        }
+/// The keys of a group that have no action name, as 7.1 states them.
+pub fn group_note(group: Group) -> Option<&'static str> {
+    match group {
+        Group::Composer => Some(
+            "Enter sends; Shift+Enter, Alt+Enter or Ctrl+J adds a line; Up in an empty box \
+             recalls; Tab accepts a completion.",
+        ),
+        _ => None,
     }
 }
 
-/// An action of the keyboard map, by its name in `[keys]`, with its default chords on
-/// macOS and elsewhere (modifiers `ctrl`, `alt`, `shift`, `cmd` in that order, then the key).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Shortcut {
-    pub action: &'static str,
-    pub title: &'static str,
-    pub group: ShortcutGroup,
-    pub mac: &'static [&'static str],
-    pub other: &'static [&'static str],
-    /// A family of chords (Mod+1 … Mod+9), shown without a capture field.
-    pub family: bool,
-}
-
-const fn sc(
-    action: &'static str,
-    title: &'static str,
-    group: ShortcutGroup,
-    mac: &'static [&'static str],
-    other: &'static [&'static str],
-) -> Shortcut {
-    Shortcut {
-        action,
-        title,
-        group,
-        mac,
-        other,
-        family: false,
-    }
-}
-
-/// Which defaults apply.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Platform {
-    Mac,
-    #[default]
-    Other,
-}
-
-impl Platform {
-    /// The platform this was built for.
-    pub fn current() -> Platform {
-        if cfg!(target_os = "macos") {
-            Platform::Mac
-        } else {
-            Platform::Other
-        }
-    }
-}
-
-impl Shortcut {
-    pub fn defaults(&self, platform: Platform) -> &'static [&'static str] {
-        match platform {
-            Platform::Mac => self.mac,
-            Platform::Other => self.other,
-        }
-    }
-}
-
-use ShortcutGroup as G;
-
-/// The named actions of 7.1 with their defaults. This is the seam to the shared keymap
-/// module (`low_view::keymap`): once it exists, names, defaults and conflicts come from it.
-pub static SHORTCUTS: &[Shortcut] = &[
-    sc(
-        "app.palette",
-        "Command palette",
-        G::General,
-        &["cmd+k", "shift+cmd+p"],
-        &["ctrl+k", "ctrl+shift+p"],
-    ),
-    sc(
-        "session.new",
-        "New session",
-        G::General,
-        &["cmd+n"],
-        &["ctrl+n"],
-    ),
-    sc(
-        "session.new_in",
-        "New session in a chosen project",
-        G::General,
-        &["shift+cmd+n"],
-        &["ctrl+shift+n"],
-    ),
-    sc(
-        "view.terminal",
-        "Rich or terminal view",
-        G::General,
-        &["f2"],
-        &["f2"],
-    ),
-    sc(
-        "view.sidebar",
-        "Show or hide the sidebar",
-        G::General,
-        &["cmd+b"],
-        &["ctrl+b"],
-    ),
-    sc(
-        "view.inspector",
-        "Show or hide the inspector",
-        G::General,
-        &["alt+cmd+b"],
-        &["ctrl+shift+b"],
-    ),
-    sc(
-        "inspector.changes",
-        "Open the Changes tab",
-        G::General,
-        &["shift+cmd+d"],
-        &["ctrl+shift+d"],
-    ),
-    sc(
-        "session.switcher",
-        "Most recent sessions",
-        G::General,
-        &["ctrl+tab", "ctrl+shift+tab"],
-        &["ctrl+tab", "ctrl+shift+tab"],
-    ),
-    Shortcut {
-        action: "session.goto_n",
-        title: "Session 1 to 9 in the sidebar",
-        group: G::General,
-        mac: &[
-            "cmd+1", "cmd+2", "cmd+3", "cmd+4", "cmd+5", "cmd+6", "cmd+7", "cmd+8", "cmd+9",
-        ],
-        other: &[
-            "ctrl+1", "ctrl+2", "ctrl+3", "ctrl+4", "ctrl+5", "ctrl+6", "ctrl+7", "ctrl+8",
-            "ctrl+9",
-        ],
-        family: true,
-    },
-    sc(
-        "session.prev",
-        "Session above",
-        G::General,
-        &["shift+cmd+["],
-        &["ctrl+pageup"],
-    ),
-    sc(
-        "session.next",
-        "Session below",
-        G::General,
-        &["shift+cmd+]"],
-        &["ctrl+pagedown"],
-    ),
-    sc(
-        "session.next_attention",
-        "Next session that needs you",
-        G::General,
-        &["shift+cmd+a"],
-        &["ctrl+shift+a"],
-    ),
-    sc(
-        "sidebar.search",
-        "Search sessions",
-        G::General,
-        &["shift+cmd+f"],
-        &["ctrl+shift+f"],
-    ),
-    sc(
-        "app.models",
-        "Model manager",
-        G::General,
-        &["shift+cmd+m"],
-        &["ctrl+shift+m"],
-    ),
-    sc(
-        "app.settings",
-        "Settings",
-        G::General,
-        &["cmd+,"],
-        &["ctrl+,"],
-    ),
-    sc(
-        "app.shortcuts",
-        "List of shortcuts",
-        G::General,
-        &["cmd+/"],
-        &["ctrl+/"],
-    ),
-    sc("app.pane_next", "Next pane", G::General, &["f6"], &["f6"]),
-    sc(
-        "app.pane_prev",
-        "Previous pane",
-        G::General,
-        &["shift+f6"],
-        &["shift+f6"],
-    ),
-    sc(
-        "app.zoom_in",
-        "Text size: larger",
-        G::General,
-        &["cmd+="],
-        &["ctrl+="],
-    ),
-    sc(
-        "app.zoom_out",
-        "Text size: smaller",
-        G::General,
-        &["cmd+-"],
-        &["ctrl+-"],
-    ),
-    sc(
-        "app.zoom_reset",
-        "Text size: reset",
-        G::General,
-        &["cmd+0"],
-        &["ctrl+0"],
-    ),
-    sc("app.quit", "Quit", G::General, &["cmd+q"], &["ctrl+q"]),
-    sc(
-        "composer.focus",
-        "Go to the composer",
-        G::Session,
-        &["cmd+l"],
-        &["ctrl+l"],
-    ),
-    sc("turn.stop", "Stop the turn", G::Session, &["esc"], &["esc"]),
-    sc(
-        "mode.cycle",
-        "Next permission mode",
-        G::Session,
-        &["shift+tab"],
-        &["shift+tab"],
-    ),
-    sc(
-        "reasoning.toggle",
-        "Show or hide reasoning",
-        G::Session,
-        &["ctrl+t"],
-        &["ctrl+t"],
-    ),
-    sc(
-        "tool.toggle_last",
-        "Open or close the last tool",
-        G::Session,
-        &["ctrl+o"],
-        &["ctrl+o"],
-    ),
-    sc(
-        "transcript.latest",
-        "Jump to latest",
-        G::Session,
-        &["end", "cmd+down"],
-        &["end", "ctrl+end"],
-    ),
-    sc(
-        "transcript.prev_user",
-        "Previous message of yours",
-        G::Session,
-        &["alt+up"],
-        &["alt+up"],
-    ),
-    sc(
-        "transcript.next_user",
-        "Next message of yours",
-        G::Session,
-        &["alt+down"],
-        &["alt+down"],
-    ),
-    sc(
-        "reply.copy",
-        "Copy the last reply",
-        G::Session,
-        &["shift+cmd+c"],
-        &["ctrl+shift+c"],
-    ),
-    sc(
-        "approval.allow_once",
-        "Allow once",
-        G::Approvals,
-        &["cmd+enter"],
-        &["ctrl+enter"],
-    ),
-    sc(
-        "approval.allow_always",
-        "Always allow",
-        G::Approvals,
-        &["shift+cmd+enter"],
-        &["ctrl+shift+enter"],
-    ),
-    sc(
-        "approval.deny",
-        "Deny",
-        G::Approvals,
-        &["shift+cmd+backspace"],
-        &["ctrl+shift+backspace"],
-    ),
-];
-
-/// An action of [`SHORTCUTS`] by its name.
-pub fn shortcut(action: &str) -> Option<&'static Shortcut> {
-    SHORTCUTS.iter().find(|s| s.action == action)
-}
-
-/// The one spelling of a chord: the modifiers `ctrl`, `alt`, `shift`, `cmd` in that order,
-/// then the key, all in lower case; `None` when a part is not a modifier or a key.
-pub fn normalize_chord(chord: &str) -> Option<String> {
-    let lower = chord.trim().to_lowercase();
-    let mut parts: Vec<&str> = lower.split('+').collect();
-    // "ctrl++": the key is the plus key.
-    let key = if parts.len() >= 2 && parts[parts.len() - 1].is_empty() {
-        parts.truncate(parts.len() - 2);
-        "+".to_string()
-    } else {
-        parts.pop()?.to_string()
-    };
-    let key = match key.as_str() {
-        "return" => "enter".to_string(),
-        "escape" => "esc".to_string(),
-        "" => return None,
-        _ => key,
-    };
-    let mut mods = [false; 4];
-    for p in parts {
-        match p {
-            "ctrl" | "control" => mods[0] = true,
-            "alt" | "opt" | "option" => mods[1] = true,
-            "shift" => mods[2] = true,
-            "cmd" | "command" | "super" | "meta" => mods[3] = true,
-            _ => return None,
-        }
-    }
-    let names = ["ctrl", "alt", "shift", "cmd"];
-    let mut out: Vec<&str> = names
-        .iter()
-        .zip(mods)
-        .filter(|(_, on)| *on)
-        .map(|(n, _)| *n)
-        .collect();
-    out.push(&key);
-    Some(out.join("+"))
+/// A family of chords (Mod+1 … Mod+9), shown as it is, without a capture field.
+pub fn is_family(action: Action) -> bool {
+    action == Action::GotoSession
 }
 
 /// A chord taken that another action uses: the field shows the error state, "Used by
 /// {title}", with "Replace".
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Conflict {
-    pub action: String,
-    pub chord: String,
-    pub used_by: &'static Shortcut,
+    pub action: Action,
+    pub chord: Chord,
+    pub used_by: Action,
 }
 
-/// Settings › Keybindings: the chords changed from the defaults and the conflict waiting.
-///
-/// config.toml has no `[keys]` table yet, so changes last until LOW quits.
+/// Settings › Keybindings: the page's search and the chord waiting on a conflict. The
+/// chords themselves are the app's [`Keymap`] (`AppModel::keymap`), so a change applies at
+/// once. config.toml has no `[keys]` table yet, so changes last until LOW quits.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Keybindings {
-    pub platform: Platform,
     /// The search field of the page.
     pub query: String,
-    /// Each changed action's chords, the first the one its capture field shows.
-    pub changed: BTreeMap<String, Vec<String>>,
     pub conflict: Option<Conflict>,
 }
 
 impl Keybindings {
-    /// The chords of an action in effect.
-    pub fn chords(&self, action: &str) -> Vec<String> {
-        if let Some(c) = self.changed.get(action) {
-            return c.clone();
-        }
-        shortcut(action)
-            .map(|s| {
-                s.defaults(self.platform)
-                    .iter()
-                    .map(|c| c.to_string())
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
     /// The chord a capture field shows: the one in conflict while it waits, else the first
     /// in effect.
-    pub fn shown(&self, action: &str) -> Option<String> {
-        if let Some(c) = &self.conflict
-            && c.action == action
-        {
-            return Some(c.chord.clone());
+    pub fn shown(&self, keymap: &Keymap, action: Action) -> Option<Chord> {
+        match self.conflict {
+            Some(c) if c.action == action => Some(c.chord),
+            _ => keymap.chord(action),
         }
-        self.chords(action).into_iter().next()
-    }
-
-    /// The action other than `action` that uses `chord`.
-    pub fn used_by(&self, chord: &str, action: &str) -> Option<&'static Shortcut> {
-        let chord = normalize_chord(chord)?;
-        SHORTCUTS
-            .iter()
-            .find(|s| s.action != action && self.chords(s.action).contains(&chord))
     }
 
     /// The row differs from the default and has a Reset button.
-    pub fn is_changed(&self, action: &str) -> bool {
-        self.changed.contains_key(action)
-            || self.conflict.as_ref().is_some_and(|c| c.action == action)
+    pub fn is_changed(&self, keymap: &Keymap, action: Action) -> bool {
+        !keymap.is_default(action) || self.conflict.is_some_and(|c| c.action == action)
     }
 
-    /// The shortcuts of a group that the page's search matches, in the order of 7.1.
-    pub fn visible(&self, group: ShortcutGroup) -> Vec<&'static Shortcut> {
-        SHORTCUTS
+    /// The actions of a group that the page's search matches, in the order of 7.1.
+    pub fn visible(&self, keymap: &Keymap, group: Group) -> Vec<Action> {
+        Action::ALL
             .iter()
-            .filter(|s| s.group == group)
-            .filter(|s| {
+            .copied()
+            .filter(|a| a.group() == group)
+            .filter(|a| {
                 self.query.trim().is_empty() || {
-                    let text = format!(
-                        "{} {} {}",
-                        s.title,
-                        s.action,
-                        self.chords(s.action).join(" ")
-                    );
+                    let chords: Vec<String> =
+                        keymap.chords(*a).iter().map(Chord::to_string).collect();
+                    let text = format!("{} {} {}", a.title(), a.name(), chords.join(" "));
                     matches(&text, &self.query)
                 }
             })
             .collect()
     }
+}
 
-    /// A chord the capture field took for `action`; `None` when Backspace cleared it. A
-    /// chord another action uses waits as a conflict; any other takes effect at once.
-    fn capture(&mut self, action: &str, chord: Option<String>) {
-        let Some(chord) = chord else {
-            self.conflict = None;
-            let mut chords = self.chords(action);
-            if !chords.is_empty() {
-                chords.remove(0);
-            }
-            self.set(action, chords);
-            return;
-        };
-        let Some(chord) = normalize_chord(&chord) else {
-            return;
-        };
-        if let Some(other) = self.used_by(&chord, action) {
-            self.conflict = Some(Conflict {
-                action: action.to_string(),
-                chord,
-                used_by: other,
-            });
-            return;
-        }
-        self.conflict = None;
-        self.take(action, chord);
+/// A chord the capture field took for `action`; `None` when Backspace cleared it. A chord
+/// another action uses waits as a conflict; any other takes effect at once.
+fn capture(m: &mut AppModel, action: Action, chord: Option<Chord>) {
+    let Some(chord) = chord else {
+        m.settings.keybindings.conflict = None;
+        let rest = m.keymap.chords(action).iter().skip(1).copied().collect();
+        m.keymap.set(action, rest);
+        return;
+    };
+    if let Some(used_by) = m.keymap.conflict(action, chord) {
+        m.settings.keybindings.conflict = Some(Conflict {
+            action,
+            chord,
+            used_by,
+        });
+        return;
     }
+    m.settings.keybindings.conflict = None;
+    take(&mut m.keymap, action, chord);
+}
 
-    /// "Replace": the action in conflict takes the chord, and the other loses it.
-    fn replace(&mut self) {
-        let Some(c) = self.conflict.take() else {
-            return;
-        };
-        let mut other = self.chords(c.used_by.action);
-        other.retain(|x| *x != c.chord);
-        self.set(c.used_by.action, other);
-        self.take(&c.action, c.chord);
-    }
+/// "Replace": the action in conflict takes the chord, and the other loses it.
+fn replace(m: &mut AppModel) {
+    let Some(c) = m.settings.keybindings.conflict.take() else {
+        return;
+    };
+    let other: Vec<Chord> = m
+        .keymap
+        .chords(c.used_by)
+        .iter()
+        .copied()
+        .filter(|x| *x != c.chord)
+        .collect();
+    m.keymap.set(c.used_by, other);
+    take(&mut m.keymap, c.action, c.chord);
+}
 
-    fn reset(&mut self, action: &str) {
-        if self.conflict.as_ref().is_some_and(|c| c.action == action) {
-            self.conflict = None;
-        }
-        self.changed.remove(action);
+/// Make `chord` the first of `action`'s chords.
+fn take(keymap: &mut Keymap, action: Action, chord: Chord) {
+    let mut chords: Vec<Chord> = keymap
+        .chords(action)
+        .iter()
+        .copied()
+        .filter(|c| *c != chord)
+        .collect();
+    if chords.is_empty() {
+        chords.push(chord);
+    } else {
+        chords[0] = chord;
     }
-
-    fn take(&mut self, action: &str, chord: String) {
-        let mut chords = self.chords(action);
-        chords.retain(|c| *c != chord);
-        if chords.is_empty() {
-            chords.push(chord);
-        } else {
-            chords[0] = chord;
-        }
-        self.set(action, chords);
-    }
-
-    fn set(&mut self, action: &str, chords: Vec<String>) {
-        let defaults: Vec<String> = shortcut(action)
-            .map(|s| {
-                s.defaults(self.platform)
-                    .iter()
-                    .map(|c| c.to_string())
-                    .collect()
-            })
-            .unwrap_or_default();
-        if chords == defaults {
-            self.changed.remove(action);
-        } else {
-            self.changed.insert(action.to_string(), chords);
-        }
-    }
+    keymap.set(action, chords);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1928,11 +1522,11 @@ impl Settings {
                 .iter()
                 .map(|p| (format!("provider.{}", p.id()), Section::Providers, p.name())),
         );
-        rows.extend(SHORTCUTS.iter().map(|s| {
+        rows.extend(Action::ALL.iter().map(|a| {
             (
-                format!("shortcut.{}", s.action),
+                format!("shortcut.{}", a.name()),
                 Section::Keybindings,
-                s.title.to_string(),
+                a.title().to_string(),
             )
         }));
         rows.extend(projects.iter().map(|p| {
@@ -2061,12 +1655,12 @@ pub enum SettingsAction {
     ShortcutSearch(String),
     /// The capture field took a chord (`None`: Backspace cleared it).
     Capture {
-        action: String,
-        chord: Option<String>,
+        action: Action,
+        chord: Option<Chord>,
     },
     /// "Replace" on a conflict.
     ReplaceShortcut,
-    ResetShortcut(String),
+    ResetShortcut(Action),
     /// "Reset all…": asks first.
     ResetAllShortcuts,
     // Projects
@@ -2426,15 +2020,18 @@ pub(crate) fn reduce(m: &mut AppModel, a: SettingsAction) -> Vec<Effect> {
             Vec::new()
         }
         A::Capture { action, chord } => {
-            s.keybindings.capture(&action, chord);
+            capture(m, action, chord);
             Vec::new()
         }
         A::ReplaceShortcut => {
-            s.keybindings.replace();
+            replace(m);
             Vec::new()
         }
         A::ResetShortcut(action) => {
-            s.keybindings.reset(&action);
+            if s.keybindings.conflict.is_some_and(|c| c.action == action) {
+                s.keybindings.conflict = None;
+            }
+            m.keymap.reset(action);
             Vec::new()
         }
         A::ResetAllShortcuts => {
@@ -2518,8 +2115,8 @@ pub(crate) fn reduce(m: &mut AppModel, a: SettingsAction) -> Vec<Effect> {
                 fx(SettingsEffect::RemoveProject(id))
             }
             Some(Confirm::ResetShortcuts) => {
-                s.keybindings.changed.clear();
                 s.keybindings.conflict = None;
+                m.keymap = Keymap::new(m.keymap.platform());
                 Vec::new()
             }
             None => Vec::new(),
@@ -2548,7 +2145,6 @@ pub(crate) fn open(m: &mut AppModel, target: Option<Target>) -> Vec<Effect> {
         s.section = t.section;
         s.revealed = t.row;
     }
-    s.keybindings.platform = Platform::current();
     let mut out = fx(SettingsEffect::Load);
     if s.section == Section::Providers {
         out.extend(probe(s));
@@ -3034,43 +2630,46 @@ mod tests {
     #[test]
     fn a_shortcut_in_use_is_a_conflict_until_replaced() {
         let mut m = loaded();
-        m.settings.keybindings.platform = Platform::Other;
-        let capture = |m: &mut AppModel, chord: &str| {
+        m.keymap = Keymap::new(crate::keymap::Platform::Other);
+        let chord = |c: &str| Chord::parse(c).unwrap();
+        let capture = |m: &mut AppModel, c: &str| {
             act(
                 m,
                 SettingsAction::Capture {
-                    action: "app.palette".into(),
-                    chord: Some(chord.into()),
+                    action: Action::Palette,
+                    chord: Some(chord(c)),
                 },
             )
         };
-        capture(&mut m, "Shift+Ctrl+B");
+        capture(&mut m, "ctrl+shift+b");
         let kb = &m.settings.keybindings;
-        let c = kb.conflict.as_ref().expect("a conflict");
-        assert_eq!(c.chord, "ctrl+shift+b");
-        assert_eq!(c.used_by.title, "Show or hide the inspector");
-        assert_eq!(kb.shown("app.palette").as_deref(), Some("ctrl+shift+b"));
-        assert!(kb.is_changed("app.palette"));
+        let c = kb.conflict.expect("a conflict");
+        assert_eq!(c.used_by, Action::ViewInspector);
+        assert_eq!(c.used_by.title(), "Show or hide the inspector");
+        assert_eq!(
+            kb.shown(&m.keymap, Action::Palette),
+            Some(chord("ctrl+shift+b"))
+        );
+        assert!(kb.is_changed(&m.keymap, Action::Palette));
+        assert_eq!(
+            m.keymap.chord(Action::Palette),
+            Some(chord("ctrl+k")),
+            "waits"
+        );
         act(&mut m, SettingsAction::ReplaceShortcut);
-        let kb = &m.settings.keybindings;
-        assert!(kb.conflict.is_none());
-        assert_eq!(kb.chords("app.palette"), ["ctrl+shift+b", "ctrl+shift+p"]);
-        assert!(kb.chords("view.inspector").is_empty());
-        act(&mut m, SettingsAction::ResetShortcut("app.palette".into()));
+        assert!(m.settings.keybindings.conflict.is_none());
         assert_eq!(
-            m.settings.keybindings.chords("app.palette"),
-            ["ctrl+k", "ctrl+shift+p"]
+            m.keymap.chords(Action::Palette),
+            [chord("ctrl+shift+b"), chord("ctrl+shift+p")]
         );
+        assert!(m.keymap.chords(Action::ViewInspector).is_empty());
+        act(&mut m, SettingsAction::ResetShortcut(Action::Palette));
+        assert!(m.keymap.is_default(Action::Palette));
         capture(&mut m, "ctrl+j");
-        assert_eq!(
-            m.settings.keybindings.chords("app.palette"),
-            ["ctrl+j", "ctrl+shift+p"]
-        );
+        assert_eq!(m.keymap.chord(Action::Palette), Some(chord("ctrl+j")));
         act(&mut m, SettingsAction::ResetAllShortcuts);
         act(&mut m, SettingsAction::Confirm);
-        assert!(m.settings.keybindings.changed.is_empty());
-        assert_eq!(normalize_chord("Cmd++").as_deref(), Some("cmd++"));
-        assert_eq!(normalize_chord("hyper+k"), None);
+        assert_eq!(m.keymap, Keymap::new(crate::keymap::Platform::Other));
     }
 
     #[test]

@@ -15,10 +15,11 @@ use low_app::ui::pages::settings::settings_page;
 use low_app::ui::theme::{self, Look};
 use low_view::Palette;
 use low_view::app::settings::{
-    Facts, KeyFrom, KeyRow, Loaded, Platform, ROWS, Section, SettingsAction, SettingsEffect,
-    SettingsOutcome, Store,
+    Facts, KeyFrom, KeyRow, Loaded, ROWS, Section, SettingsAction, SettingsEffect, SettingsOutcome,
+    Store,
 };
 use low_view::app::{AppAction, AppModel, Effect, Outcome, Route, Step, UiAction};
+use low_view::keymap::{Action, Chord, Keymap, Platform};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
@@ -146,7 +147,7 @@ fn model() -> AppModel {
     m.apply(AppAction::Done(Outcome::Settings(SettingsOutcome::Loaded(
         Box::new(loaded),
     ))));
-    m.settings.keybindings.platform = Platform::Other;
+    m.keymap = Keymap::new(Platform::Other);
     m
 }
 
@@ -611,8 +612,8 @@ fn a_shortcut_already_in_use_shows_the_conflict() {
     h.key_press_modifiers(Modifiers::CTRL | Modifiers::SHIFT, Key::B);
     h.run();
     let kb = &h.state().model.settings.keybindings;
-    let conflict = kb.conflict.as_ref().expect("a conflict");
-    assert_eq!(conflict.used_by.title, "Show or hide the inspector");
+    let conflict = kb.conflict.expect("a conflict");
+    assert_eq!(conflict.used_by, Action::ViewInspector);
     assert!(
         painted(&h)
             .iter()
@@ -621,10 +622,15 @@ fn a_shortcut_already_in_use_shows_the_conflict() {
     );
     h.get_by_role_and_label(Role::Button, "Replace").click();
     h.run();
-    let kb = &h.state().model.settings.keybindings;
-    assert!(kb.conflict.is_none());
-    assert_eq!(kb.chords("app.palette")[0], "ctrl+shift+b");
-    assert!(kb.chords("view.inspector").is_empty());
+    let state = h.state();
+    assert!(state.model.settings.keybindings.conflict.is_none());
+    let keymap = &state.model.keymap;
+    assert_eq!(
+        keymap.chord(Action::Palette),
+        Some(Chord::parse("ctrl+shift+b").unwrap()),
+        "the app's keymap has the new chord at once"
+    );
+    assert!(keymap.chords(Action::ViewInspector).is_empty());
     assert!(
         h.query_by_label("Reset Command palette").is_some(),
         "a changed row has Reset"
@@ -821,6 +827,15 @@ fn back_and_run_setup_again_leave_settings() {
         .click();
     h.run();
     assert_eq!(h.state().model.route, Route::Workspace);
+    let mut h = harness();
+    go(&mut h, Section::LocalModels);
+    h.get_by_role_and_label(Role::Button, "Open the model manager")
+        .click();
+    h.run();
+    assert_eq!(
+        h.state().model.route,
+        Route::Models(low_view::app::ModelsView::Installed)
+    );
 }
 
 /// The real host: a change goes through the effects into config.toml, in place, keeping
