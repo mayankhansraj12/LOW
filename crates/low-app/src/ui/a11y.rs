@@ -21,6 +21,8 @@ pub mod names {
     /// A session row.
     pub const SESSION: &str = "{title}";
     pub const LOCAL_MODEL: &str = "Local model {name}";
+    /// Stop a local model's server: the sidebar foot's model row, the inspector's Model tab.
+    pub const STOP_MODEL: &str = "Stop model";
     pub const LOCAL_MODELS: &str = "Local models";
     pub const SETTINGS: &str = "Settings";
     pub const SIDEBAR: &str = "Sidebar";
@@ -95,13 +97,14 @@ pub mod names {
     pub const TERMINAL_VIEW: &str = "Terminal view";
 
     /// Every name, in the order of `tests/fixtures/ui/a11y-names.txt`.
-    pub const ALL: [&str; 57] = [
+    pub const ALL: [&str; 58] = [
         NEW_SESSION,
         SEARCH_SESSIONS,
         SESSIONS,
         PROJECT,
         SESSION,
         LOCAL_MODEL,
+        STOP_MODEL,
         LOCAL_MODELS,
         SETTINGS,
         SIDEBAR,

@@ -14,8 +14,8 @@ use low_types::{
     EpochReason, Event, Level, LiveTurn, Message, ModelRef, Op, Pending, PermissionMode,
     PreviewKind, ProviderKind, QueueId, QueuedMessage, ReadProgressInfo, ReasoningConfig,
     ReasoningControl, ReasoningKind, ReasoningLevel, RequestId, ResultPart, Role, Sampling,
-    ServerStatus, SessionId, SessionInfo, SessionStats, Shown, Snapshot, StopReason, StreamEvent,
-    Timings, Todo, ToolCall, ToolSummary, TurnStats, Usage,
+    ServerEvent, ServerStatus, SessionId, SessionInfo, SessionStats, Shown, Snapshot, StopReason,
+    StreamEvent, Timings, Todo, ToolCall, ToolSummary, TurnStats, Usage,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
@@ -54,6 +54,64 @@ pub struct EngineConfig {
     pub resume: Option<crate::session::LoadedSession>,
     /// Prices for cost tracking (cloud models).
     pub pricing: Option<low_types::Pricing>,
+}
+
+/// Where an engine gets its model ready, and what it needs to move to another (seam S0;
+/// the host implements it as `HostModels`, in [`crate::host_models`]). Without one, the engine
+/// uses the provider it was given as it is, as the terminal `low` does.
+#[async_trait::async_trait]
+pub trait ModelSource: Send + Sync {
+    /// Make `model` ready to answer: start its local server, or join the load already
+    /// under way, reporting each [`ServerEvent`] to `progress`. Cheap when it is ready.
+    /// `Ok(None)`: there is nothing to do (a cloud model). A cancelled `cancel` gives up
+    /// waiting without stopping a load other sessions share.
+    async fn ready(
+        &self,
+        model: &ModelRef,
+        progress: &(dyn Fn(ServerEvent) + Send + Sync),
+        cancel: &CancellationToken,
+    ) -> Result<Option<ModelFacts>, String>;
+
+    /// What a session needs to move from `from` to `to` (`Op::SetModel`). Never starts a
+    /// server: a local `to` loads on the session's next turn.
+    async fn switch(&self, from: &ModelRef, to: &ModelRef) -> Result<ModelSwap, String>;
+}
+
+/// What [`ModelSource::ready`] learnt of a ready model, applied before a request is built.
+#[derive(Clone, Debug)]
+pub struct ModelFacts {
+    /// The context window the server provides (its `n_ctx`).
+    pub window: u32,
+    pub read_tps: Option<f32>,
+    pub server: ServerStatus,
+    pub thinking: Option<ThinkingProfile>,
+}
+
+/// Everything about a session's model that changes with [`Op::SetModel`]: the
+/// [`EngineConfig`] fields of the same names.
+#[derive(Clone)]
+pub struct ModelSwap {
+    pub provider: Arc<dyn Provider>,
+    pub model: String,
+    pub model_ref: ModelRef,
+    pub kind: ProviderKind,
+    pub window: u32,
+    pub thinking: Option<ThinkingProfile>,
+    pub sampling: SamplingProfiles,
+    pub read_tps: Option<f32>,
+    pub strict_history: bool,
+    pub server: Option<ServerStatus>,
+    pub pricing: Option<low_types::Pricing>,
+}
+
+/// What a host gives an engine beyond its [`EngineConfig`] (seam S0). The default is
+/// none of it, which is [`spawn`].
+#[derive(Default)]
+pub struct Extras {
+    /// Readies the model before each model step, and answers `Op::SetModel`.
+    pub models: Option<Arc<dyn ModelSource>>,
+    /// The local models hub's events, so an open session sees its server load and stop.
+    pub local_events: Option<tokio::sync::broadcast::Receiver<crate::local_hub::LocalEvent>>,
 }
 
 type AttachReply = oneshot::Sender<(Snapshot, mpsc::UnboundedReceiver<Event>)>;
@@ -230,12 +288,20 @@ struct Engine {
     title_logged: bool,
     /// `!` commands run so far, for their call ids.
     shell_runs: u32,
+    /// What the host gave beyond the config. Stored, not used yet (seam S0).
+    #[allow(dead_code)]
+    extras: Extras,
 }
 
 pub fn spawn(cfg: EngineConfig) -> EngineHandle {
+    spawn_with(cfg, Extras::default())
+}
+
+/// [`spawn`], with what a host gives beyond the config.
+pub fn spawn_with(cfg: EngineConfig, extras: Extras) -> EngineHandle {
     let (ops_tx, ops_rx) = mpsc::unbounded_channel();
     let (att_tx, att_rx) = mpsc::unbounded_channel();
-    let engine = Engine::new(cfg, ops_rx, att_rx);
+    let engine = Engine::new(cfg, extras, ops_rx, att_rx);
     tokio::spawn(engine.run());
     EngineHandle {
         ops: ops_tx,
@@ -246,6 +312,7 @@ pub fn spawn(cfg: EngineConfig) -> EngineHandle {
 impl Engine {
     fn new(
         cfg: EngineConfig,
+        extras: Extras,
         ops: mpsc::UnboundedReceiver<Op>,
         attach_rx: mpsc::UnboundedReceiver<AttachReply>,
     ) -> Self {
@@ -390,6 +457,7 @@ impl Engine {
             checkpoints: Vec::new(),
             title_logged: false,
             shell_runs: 0,
+            extras,
         };
         engine.restore_saved();
         engine

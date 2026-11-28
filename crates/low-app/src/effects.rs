@@ -214,6 +214,7 @@ impl Executor {
                 return Some(Outcome::ServerBinaryPicked(self.picker.pick_program()));
             }
             Effect::LoadModels => self.models_overview(),
+            Effect::LoadModelRows => self.blocking(|h, _| Outcome::ModelRows(h.model_rows())),
             Effect::LoadDownloads => self.blocking(|h, _| Outcome::Unfinished(h.unfinished_jobs())),
             Effect::RunModel(model) => {
                 let (host, bus) = (self.host.clone(), self.bus.clone());

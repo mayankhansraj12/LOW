@@ -262,11 +262,19 @@ pub struct Shown {
     /// keeps these in records of their own, after the answer's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<CallSummary>,
+    /// An answer's reasoning blocks, in order: how long each took, in milliseconds, from
+    /// its first piece to the start of the next block ("Thought for 14 s", ui-spec.md
+    /// 11.4 D5).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasoning_ms: Vec<u64>,
 }
 
 impl Shown {
     pub fn is_empty(&self) -> bool {
-        self.text.is_none() && self.attachments.is_empty() && self.tools.is_empty()
+        self.text.is_none()
+            && self.attachments.is_empty()
+            && self.tools.is_empty()
+            && self.reasoning_ms.is_empty()
     }
 }
 

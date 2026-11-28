@@ -7,6 +7,7 @@
 //! and an `Option` is left out when it is `None`. Fields marked `#[serde(skip)]` are for
 //! frontends in the same process only; the protocol does not carry them (ui-spec.md 11.4).
 
+use crate::ids::SessionId;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -67,7 +68,7 @@ pub struct InstalledModel {
 }
 
 /// A fit plan's memory, in MiB, against the budget it was planned with.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryPlan {
     pub weights_mib: u64,
     /// The KV cache, with the sliding-window and recurrent state.
@@ -104,6 +105,19 @@ pub struct RunningServer {
     /// Its last lines, oldest first (at most [`LOG_TAIL`]). In process only.
     #[serde(skip)]
     pub log_tail: Vec<String>,
+    /// The memory it was planned with, by part (ui-spec.md 11.4 D8); `None` when not
+    /// known, e.g. a server another process started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<MemoryPlan>,
+    /// The open sessions that use this model, in the order they opened.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sessions: Vec<SessionId>,
+    /// The session whose turn has the model now, when one has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holder: Option<SessionId>,
+    /// Sessions waiting for the model, first in line first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queued: Vec<SessionId>,
 }
 
 /// How many lines of a server's log the overview keeps (ui-spec.md 6.5, Running).

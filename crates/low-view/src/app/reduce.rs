@@ -152,6 +152,8 @@ fn host(m: &mut AppModel, e: AppEvent) -> Vec<Effect> {
             Vec::new()
         }
         AppEvent::Job { id, event } => job_event(m, id, event),
+        AppEvent::Server { model, state } => super::models::server_event(m, model, state),
+        AppEvent::ModelsChanged => vec![Effect::LoadModelRows],
     }
 }
 
@@ -951,6 +953,7 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Outcome::ModelRows(rows) => super::models::rows_loaded(m, rows),
         Outcome::Unfinished(list) => {
             m.models.unfinished(&list);
             Vec::new()
@@ -1049,7 +1052,7 @@ mod tests {
     fn workspace() -> AppModel {
         let mut m = AppModel::new(true);
         let fx = m.start(&SavedState::default());
-        assert_eq!(fx, [Effect::LoadProjects]);
+        assert_eq!(fx, [Effect::LoadProjects, Effect::LoadModelRows]);
         let fx = done(
             &mut m,
             Outcome::Projects(vec![project("a", "alpha"), project("b", "beta")]),
@@ -1129,7 +1132,11 @@ mod tests {
         let fx = m.start(&saved);
         assert_eq!(
             fx,
-            [Effect::LoadProjects, Effect::Open(resume_req("b", "b1"))]
+            [
+                Effect::LoadProjects,
+                Effect::LoadModelRows,
+                Effect::Open(resume_req("b", "b1"))
+            ]
         );
         assert_eq!(m.open.len(), 2);
         assert!(m.open.iter().all(|o| !o.live));

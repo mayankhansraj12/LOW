@@ -147,6 +147,8 @@ struct Inner {
     slots: Mutex<HashMap<SessionId, Slot>>,
     /// Local servers started by sessions of this process; stopped at shutdown.
     owned_servers: Mutex<BTreeSet<String>>,
+    /// The ChatGPT plans' model lists, for the models to choose.
+    models: Mutex<crate::host_models::ModelCache>,
     jobs: Arc<Jobs>,
     tx: mpsc::UnboundedSender<AppEvent>,
 }
@@ -384,6 +386,7 @@ impl Host {
                 archive: Mutex::new(archive),
                 slots: Mutex::new(HashMap::new()),
                 owned_servers: Mutex::new(BTreeSet::new()),
+                models: Mutex::new(Default::default()),
                 jobs,
                 tx,
             }),
@@ -791,9 +794,14 @@ impl Host {
     /// A finished download is added to config.toml and the host's config reloaded.
     pub fn start_job(&self, spec: JobSpec) -> JobId {
         let host = self.clone();
+        // A sign-in or a sign-out changes which plan models can be chosen.
+        let account = matches!(spec, JobSpec::SignIn { .. } | JobSpec::SignOut { .. });
         self.inner.jobs.start(spec, self.config(), move |changed| {
             if changed {
                 let _ = host.reload_config();
+            }
+            if account {
+                host.refresh_models();
             }
         })
     }
@@ -846,6 +854,58 @@ impl Host {
         let stopped = crate::local::manager(&self.inner.paths).stop(id).await?;
         self.inner.owned_servers.lock().unwrap().remove(id);
         Ok(stopped)
+    }
+
+    /// The models to choose, for the model pickers and the sidebar foot (`models.list`),
+    /// grouped by source (see [`crate::host_models::rows`]): local models, each signed-in
+    /// ChatGPT plan's models, cloud providers with a key, servers in config.toml. It runs
+    /// no program, reads no model file and never waits on the network: the plans' lists
+    /// are cached, and the first call starts [`Host::refresh_models`] (when that changes
+    /// the list, [`AppEvent::ModelsChanged`] follows). It reads which providers have a key
+    /// as `keys.status` does, so call it off the UI thread.
+    pub fn model_rows(&self) -> Vec<low_types::ModelRow> {
+        let cache = self.inner.models.lock().unwrap().clone();
+        if !cache.refreshed {
+            self.refresh_models();
+        }
+        let cfg = self.config();
+        let keyed = crate::host_models::keyed(&cfg, &self.inner.jobs.env().keys);
+        crate::host_models::rows(&cfg, &cache.plans, &keyed)
+    }
+
+    /// Read the ChatGPT plans' model lists again, in the background: the models of each
+    /// signed-in slot whose sign-in allows plan use. Done after every sign-in and
+    /// sign-out, and by the first [`Host::model_rows`]. Emits [`AppEvent::ModelsChanged`]
+    /// when a list changed. Does nothing outside a tokio runtime.
+    pub fn refresh_models(&self) {
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let (generation, old) = {
+            let mut cache = self.inner.models.lock().unwrap();
+            cache.refreshed = true;
+            cache.generation += 1;
+            (cache.generation, cache.plans.clone())
+        };
+        let host = self.clone();
+        rt.spawn(async move {
+            let env = host.inner.jobs.env();
+            let (keys, ep) = (env.keys.clone(), env.endpoints.clone());
+            let new = crate::host_models::gather(host.config(), keys, ep, &old).await;
+            let changed = {
+                let mut cache = host.inner.models.lock().unwrap();
+                // A later refresh (after another sign-in or sign-out) has the last word.
+                if cache.generation != generation {
+                    return;
+                }
+                let changed = cache.plans != new.plans;
+                cache.plans = new.plans;
+                changed
+            };
+            if changed {
+                host.emit(AppEvent::ModelsChanged);
+            }
+        });
     }
 
     /// The GPU budget fits are judged with (`HostConfig::machine`); `None` when this

@@ -3123,6 +3123,7 @@ Braces mark the parts that vary.
 | Project row | row, expandable | {name}, project | expanded or collapsed; "{n} need you" when so |
 | Session row | row | {title} | "{state word}, {detail}, {project}, {time}"; selected |
 | Local model row | button | Local model {name} | "Ready, 7.9 of 10.6 gigabytes, 1 waiting" |
+| Its Stop button, and the inspector's Model tab's | button | Stop model | |
 | Navigation rows | button | Local models; Settings | selected |
 | Sidebar toggle, inspector toggle | toggle button | Sidebar; Inspector | pressed |
 | Session title | heading | {title} | |

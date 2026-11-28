@@ -4,6 +4,7 @@ Sessions
 {name}, project
 {title}
 Local model {name}
+Stop model
 Local models
 Settings
 Sidebar

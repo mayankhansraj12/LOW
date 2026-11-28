@@ -267,6 +267,10 @@ fn running(paths: &Paths) -> Vec<RunningServer> {
             started: i64::try_from(r.started_unix).unwrap_or(i64::MAX),
             log_tail: tail(&r.log, ov::LOG_TAIL),
             log: Some(r.log.display().to_string()),
+            memory: None,
+            sessions: Vec::new(),
+            holder: None,
+            queued: Vec::new(),
         })
         .collect()
 }

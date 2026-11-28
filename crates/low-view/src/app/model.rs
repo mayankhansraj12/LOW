@@ -334,8 +334,8 @@ impl AppModel {
         }
     }
 
-    /// What to do at start-up: read the projects, and resume the session that was on
-    /// screen last time (the other open ones are resumed when shown).
+    /// What to do at start-up: read the projects and the models to choose, and resume the
+    /// session that was on screen last time (the other open ones are resumed when shown).
     pub fn start(&mut self, saved: &SavedState) -> Vec<Effect> {
         self.layout.window = saved.window;
         self.layout.sidebar = saved.sidebar;
@@ -360,7 +360,7 @@ impl AppModel {
             .active
             .clone()
             .filter(|a| self.open.iter().any(|o| &o.id == a));
-        let mut fx = vec![Effect::LoadProjects];
+        let mut fx = vec![Effect::LoadProjects, Effect::LoadModelRows];
         if self.route == Route::Workspace
             && let Some(row) = self.active_row().cloned()
         {

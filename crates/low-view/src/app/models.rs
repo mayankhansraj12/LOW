@@ -7,10 +7,11 @@
 //! The page and the sidebar foot draw from here; what the user does arrives as
 //! [`ModelsAction`]s through the reducer.
 
-use super::model::ModelsView;
+use super::action::Effect;
+use super::model::{AppModel, ModelsView};
 use crate::format;
 use low_types::overview::{CatalogEntry, Fit, InstalledModel, ModelsOverview, RepoFiles};
-use low_types::{JobEvent, JobId, JobSpec, PulledModel, UnfinishedJob};
+use low_types::{JobEvent, JobId, JobSpec, LocalState, ModelRow, PulledModel, UnfinishedJob};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A download's first step, before the host names the file. The bridge says the same, so
@@ -758,6 +759,17 @@ pub fn recommended_because(f: &RepoFiles) -> Option<String> {
             ctx_k(target)
         )
     })
+}
+
+/// The models to choose arrived (`Outcome::ModelRows`), for the pickers and the sidebar
+/// foot. Seam S0: not kept yet.
+pub(crate) fn rows_loaded(_m: &mut AppModel, _rows: Vec<ModelRow>) -> Vec<Effect> {
+    Vec::new()
+}
+
+/// A local model's server changed state (`AppEvent::Server`). Seam S0: not shown yet.
+pub(crate) fn server_event(_m: &mut AppModel, _model: String, _state: LocalState) -> Vec<Effect> {
+    Vec::new()
 }
 
 /// A stopped model's meta line: "would use 3.1 of 10.6 GB at 64K context".

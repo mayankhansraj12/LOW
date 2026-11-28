@@ -278,6 +278,8 @@ pub struct LocalConfig {
     pub port: Option<u16>,
     /// GPU memory left free for the OS and other apps.
     pub gpu_headroom_mib: u64,
+    /// A server LOW started stops after this many minutes without a turn; 0 never.
+    pub idle_minutes: u32,
 }
 
 impl Default for LocalConfig {
@@ -288,6 +290,7 @@ impl Default for LocalConfig {
             models: Vec::new(),
             port: None,
             gpu_headroom_mib: 1024,
+            idle_minutes: 15,
         }
     }
 }

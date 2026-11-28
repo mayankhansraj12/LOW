@@ -1088,6 +1088,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
+    /// Wait for the host to say the models to choose changed.
+    async fn models_changed(rx: &mut mpsc::UnboundedReceiver<AppEvent>) {
+        let wait = async {
+            while let Some(e) = rx.recv().await {
+                if e == AppEvent::ModelsChanged {
+                    return;
+                }
+            }
+            panic!("the host stopped");
+        };
+        tokio::time::timeout(Duration::from_secs(10), wait)
+            .await
+            .expect("the models to choose change");
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn signing_in_and_out_of_chatgpt_as_jobs() {
         use crate::auth::fake::FakeOpenAi;
@@ -1153,6 +1168,19 @@ mod tests {
         assert_eq!(message, "Signed in as ada@example.com");
         let r: low_types::SignInResult = serde_json::from_value(data.clone()).unwrap();
         assert!(r.first_time && r.account.plan_usage);
+        // The models to choose follow: the plan's arrive in the background.
+        models_changed(&mut rx).await;
+        let rows = host.model_rows();
+        let plan: Vec<(&str, &str)> = rows
+            .iter()
+            .filter(|r| r.source == low_types::ModelRowSource::ChatgptPlan)
+            .map(|r| (r.id.as_str(), r.group.as_str()))
+            .collect();
+        assert_eq!(
+            plan.first(),
+            Some(&("chatgpt/gpt-6.2-sol", "ChatGPT plan · ada@example.com")),
+            "{rows:?}"
+        );
 
         // The plan's models, through the same job as any provider's.
         let id = host.start_job(JobSpec::ListModels {
@@ -1208,6 +1236,12 @@ mod tests {
         let out: low_types::SignOutResult = serde_json::from_value(data.clone()).unwrap();
         assert!(out.revoked);
         assert_eq!(out.account.state, low_types::SignInState::SignedOut);
+        models_changed(&mut rx).await;
+        assert!(
+            host.model_rows()
+                .iter()
+                .all(|r| r.source != low_types::ModelRowSource::ChatgptPlan)
+        );
 
         // A keyed provider does not sign in.
         let id = host.start_job(JobSpec::SignIn {

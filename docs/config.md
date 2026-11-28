@@ -108,6 +108,7 @@ keep_alive = "session"     # "session": stop the models LOW started when you qui
                            # "always": leave them running for the next session
 port = 8090                # fixed port; default: a free one
 gpu_headroom_mib = 1024    # GPU memory kept free for the OS and other apps
+idle_minutes = 15          # stop a model LOW started after this long without a turn; 0: never
 
 [[local.models]]
 id = "bonsai-2.5-27b"                      # used as local/<id>

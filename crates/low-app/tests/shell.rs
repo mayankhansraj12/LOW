@@ -462,8 +462,8 @@ fn open_sessions_and_the_layout_survive_a_restart() {
     assert_eq!(next.open.len(), 2);
     assert_eq!(
         fx.len(),
-        2,
-        "load the projects, resume the active session: {fx:?}"
+        3,
+        "load the projects and the models to choose, resume the active session: {fx:?}"
     );
     assert!(!next.layout.sidebar.visible);
 }

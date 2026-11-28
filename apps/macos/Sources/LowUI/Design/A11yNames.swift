@@ -15,6 +15,8 @@ public enum A11y {
     public static let sessionTemplate = "{title}"
     /// Local model row.
     public static let localModelTemplate = "Local model {name}"
+    /// Stop a local model's server: the sidebar foot's model row, the inspector's Model tab.
+    public static let stopModel = "Stop model"
     /// Navigation row to the model manager.
     public static let localModels = "Local models"
     /// Navigation row to settings.
@@ -121,7 +123,8 @@ public enum A11y {
     /// Every name, in the order of the fixture.
     public static let all: [String] = [
         newSession, searchSessions, sessions, projectTemplate, sessionTemplate,
-        localModelTemplate, localModels, settings, sidebar, inspector, view, rich, terminal,
+        localModelTemplate, stopModel, localModels, settings, sidebar, inspector, view, rich,
+        terminal,
         changes, moreActions, conversation, you, low, reasoning, toolTemplate, explored,
         approvalCardTemplate, allowOnce, alwaysAllow, deny, stopTurn, questionCardTemplate,
         optionTemplate, message, add, permissionMode, model, reasoningEffort, send, stop, plan,

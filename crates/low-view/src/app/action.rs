@@ -9,7 +9,7 @@ use super::settings::{SettingsAction, SettingsEffect, SettingsOutcome};
 use crate::keymap::Action;
 use low_types::overview::{ModelsOverview, RepoFiles};
 use low_types::{
-    AppEvent, JobId, JobSpec, OpenSession, Project, ProjectFlags, ProjectId, SessionId,
+    AppEvent, JobId, JobSpec, ModelRow, OpenSession, Project, ProjectFlags, ProjectId, SessionId,
     SessionMeta, UnfinishedJob,
 };
 use std::fmt;
@@ -274,6 +274,8 @@ pub enum Outcome {
         default_model: Option<String>,
         models_dir: String,
     },
+    /// The models to choose (`Host::model_rows`), for the pickers and the sidebar foot.
+    ModelRows(Vec<ModelRow>),
     /// Downloads that stopped before they finished, from this run or an earlier one.
     Unfinished(Vec<UnfinishedJob>),
     /// A local model's server was started (`started`) or stopped.
@@ -372,6 +374,9 @@ pub enum Effect {
     },
     /// Read the model overview, answered with `Outcome::Models`.
     LoadModels,
+    /// Read the models to choose (cheap: no program runs, no model file is read),
+    /// answered with `Outcome::ModelRows`.
+    LoadModelRows,
     /// Read the unfinished downloads, answered with `Outcome::Unfinished`.
     LoadDownloads,
     /// Start a local model's llama-server, or stop it; answered with `Outcome::Server`.

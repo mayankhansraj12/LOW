@@ -427,6 +427,83 @@ pub enum AppEvent {
         id: JobId,
         event: JobEvent,
     },
+    /// A local model's llama-server changed state: it started loading, its memory
+    /// projection was read, it became ready, it failed or it stopped. `model` is the local
+    /// id (`granite-4.2-3b`). Loading progress is sent at most twice a second.
+    Server {
+        model: String,
+        state: LocalState,
+    },
+    /// The models to choose changed beyond config.toml: a ChatGPT plan's list arrived or
+    /// went with its sign-in, or a provider's key appeared or went. Ask for them again
+    /// (`Host::model_rows`, `models.list`).
+    ModelsChanged,
+}
+
+/// What a local model's llama-server is doing, as the host's local models hub knows it.
+/// Reading it never starts a server.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+pub enum LocalState {
+    /// Not running: it starts when a session needs it, or on Run.
+    #[default]
+    Stopped,
+    /// Starting. The memory it needs and the budget, in MiB, once the server's own
+    /// projection has been read.
+    Loading {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        needed_mib: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        budget_mib: Option<u64>,
+    },
+    /// Answering on `port` with a context of `ctx` tokens. `owned`: this host started it,
+    /// so it stops it (at shutdown, after the idle timeout, or to make room).
+    Ready { port: u16, ctx: u32, owned: bool },
+    /// The last start failed, for this reason. The next turn or Run tries again.
+    Failed { message: String },
+}
+
+/// A model to choose, as the model pickers and the sidebar foot list it (`models.list`):
+/// every model the user can choose, grouped by where it comes from. Cheap to build: it
+/// runs no program, reads no model file and never waits on the network.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelRow {
+    /// The model to choose, `provider/model`: `local/granite-4.2-3b`,
+    /// `chatgpt/gpt-6.2-sol`, `anthropic/claude-opus-5-5`.
+    pub id: String,
+    /// What to call it: a display name when one is known, otherwise the model's id.
+    pub name: String,
+    /// The provider id: `local`, `chatgpt` (or another ChatGPT slot), `anthropic`, or one
+    /// from `[providers]`.
+    pub provider: String,
+    /// The heading it is listed under, e.g. `Local models`, `ChatGPT plan ·
+    /// ada@example.com`, `Anthropic`, `work-proxy`. Rows of a group are next to each other.
+    pub group: String,
+    pub source: ModelRowSource,
+    /// A local model's server, as the hub knows it now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<LocalState>,
+    /// A local model: whether it fits this computer, as last planned from its header.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fit: Option<crate::overview::Fit>,
+    /// Measured or configured prompt-reading speed, in tokens a second, for the price of
+    /// switching to it ("re-reads 18K tokens · about 2.5 min").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_tps: Option<f32>,
+}
+
+/// Where a [`ModelRow`] comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelRowSource {
+    /// A local model in config.toml, served by a llama-server on this computer.
+    Local,
+    /// A signed-in ChatGPT account's plan.
+    ChatgptPlan,
+    /// A cloud provider with an API key.
+    ApiKey,
+    /// A server config.toml names: OpenAI-compatible, llama-server or Ollama.
+    Server,
 }
 
 #[cfg(test)]
@@ -508,6 +585,61 @@ mod tests {
         };
         assert_eq!(serde_json::to_string(&e).unwrap(), bare);
         assert_eq!(serde_json::from_str::<AppEvent>(bare).unwrap(), e);
+    }
+
+    #[test]
+    fn server_events_and_model_rows_round_trip() {
+        let e = AppEvent::Server {
+            model: "granite-4.2-3b".into(),
+            state: LocalState::Loading {
+                needed_mib: Some(2900),
+                budget_mib: None,
+            },
+        };
+        let s = serde_json::to_string(&e).unwrap();
+        assert_eq!(
+            s,
+            r#"{"type":"server","data":{"model":"granite-4.2-3b","state":{"type":"loading","data":{"needed_mib":2900}}}}"#
+        );
+        assert_eq!(serde_json::from_str::<AppEvent>(&s).unwrap(), e);
+        assert_eq!(
+            serde_json::to_string(&AppEvent::ModelsChanged).unwrap(),
+            r#"{"type":"models_changed"}"#
+        );
+        let stopped = serde_json::to_string(&LocalState::Stopped).unwrap();
+        assert_eq!(stopped, r#"{"type":"stopped"}"#);
+        let ready = LocalState::Ready {
+            port: 41231,
+            ctx: 32768,
+            owned: true,
+        };
+        let back: LocalState =
+            serde_json::from_str(&serde_json::to_string(&ready).unwrap()).unwrap();
+        assert_eq!(back, ready);
+
+        let row = ModelRow {
+            id: "chatgpt/gpt-6.2-sol".into(),
+            name: "GPT-6.2 Sol".into(),
+            provider: "chatgpt".into(),
+            group: "ChatGPT plan · ada@example.com".into(),
+            source: ModelRowSource::ChatgptPlan,
+            state: None,
+            fit: None,
+            read_tps: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&row).unwrap(),
+            r#"{"id":"chatgpt/gpt-6.2-sol","name":"GPT-6.2 Sol","provider":"chatgpt","group":"ChatGPT plan · ada@example.com","source":"chatgpt_plan"}"#
+        );
+        let local: ModelRow = serde_json::from_str(
+            r#"{"id":"local/granite-4.2-3b","name":"granite-4.2-3b","provider":"local",
+                "group":"Local models","source":"local","state":{"type":"stopped"},
+                "fit":"fits","read_tps":412.5}"#,
+        )
+        .unwrap();
+        assert_eq!(local.source, ModelRowSource::Local);
+        assert_eq!(local.state, Some(LocalState::Stopped));
+        assert_eq!(local.fit, Some(crate::overview::Fit::Fits));
     }
 
     #[test]
