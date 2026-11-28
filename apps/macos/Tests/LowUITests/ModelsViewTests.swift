@@ -109,6 +109,8 @@ struct ModelsViewTests {
                     "button | Show installed models",
                 ])
 
+        let memory =
+            "image | Memory | 2.9 of 4.3 gigabytes. Weights 1.9, KV cache 0.6, compute 0.4, free 1.5"
         // The smallest model downloaded: it is installed and its server runs.
         await models.download("granite-4.2-3b")
         await host.settle()
@@ -116,7 +118,9 @@ struct ModelsViewTests {
         #expect(
             outline(models, .installed)
                 == head("Installed") + machine + [
-                    running, "button | Stop", "button | Benchmark", "button | Details", files,
+                    running, memory, "button | Stop", "button | Benchmark", "button | Details",
+                    "button | Add from Hugging Face…", "button | Add a .gguf file… | disabled",
+                    files,
                 ])
         #expect(
             outline(models, .catalog).prefix(head("Catalog").count + machine.count + 2)
@@ -134,7 +138,9 @@ struct ModelsViewTests {
                 ])
         #expect(
             outline(models, .running)
-                == head("Running") + machine + [running, "button | Stop", "button | Benchmark"])
+                == head("Running") + machine + [
+                    running, memory, "button | Stop", "button | Benchmark",
+                ])
 
         // With a way to start a session, a finished download offers one.
         models.tab = .downloads

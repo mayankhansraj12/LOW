@@ -2,14 +2,18 @@ import LowModels
 import SwiftUI
 
 /// Installed (6.5): the downloads under way first, as download rows in a card; then one
-/// card per local model, and where the files are kept. Empty: "No local models yet".
+/// card per local model, "Add from Hugging Face…" and "Add a .gguf file…", and where the
+/// files are kept. Empty: "No local models yet".
 ///
-/// "Add from Hugging Face…" and "Add a .gguf file…" need a method that lists a
-/// repository's files or plans a file, which the host does not have yet, so they are left
-/// out.
+/// "Add from Hugging Face…" asks for a repository or a file's address and downloads it:
+/// the host picks the file that fits, as it does for the catalog (it has no method that
+/// lists a repository's files). "Add a .gguf file…" needs a method that adds a file to
+/// config.toml, which the host does not have yet: it is disabled and says so.
 struct InstalledView: View {
     let model: ModelsModel
     let onStartSession: ((String) -> Void)?
+    @State private var lookingUp = false
+    @State private var address = ""
 
     var body: some View {
         let active = model.activeDownloads
@@ -25,6 +29,34 @@ struct InstalledView: View {
             .padding(.vertical, Tokens.Space.sp64)
         } else {
             ModelCards(model: model, cards: cards)
+            HStack(spacing: Tokens.Space.sp8) {
+                LowButton(ModelsWords.addFromHuggingFace) {
+                    address = ""
+                    lookingUp = true
+                }
+                LowButton(ModelsWords.addFile) {}
+                    .disabled(true, reason: ModelsWords.addFileReason)
+                Spacer(minLength: 0)
+            }
+            .lowSheet(isPresented: $lookingUp) {
+                DialogShell(ModelsWords.lookUpTitle) {
+                    LowField(
+                        name: ModelsWords.lookUpField, text: $address, placeholder: "owner/repo")
+                } actions: {
+                    LowButton("Cancel") { lookingUp = false }
+                        .keyboardShortcut(.cancelAction)
+                    LowButton(ModelsWords.lookUpDownload, variant: .primary) {
+                        let spec = address.trimmingCharacters(in: .whitespaces)
+                        lookingUp = false
+                        Task {
+                            await model.download(spec)
+                            model.tab = .downloads
+                        }
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
         }
     }
 }

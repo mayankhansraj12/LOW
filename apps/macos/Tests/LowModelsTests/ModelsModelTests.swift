@@ -49,8 +49,11 @@ struct ModelsModelTests {
         #expect(cards[0].facts == "2.0 GB on disk · port 41231 · 32K context")
         #expect(cards[0].actions == [.stop, .benchmark, .details])
         #expect(cards[0].isDefault == false)
-        // The overview carries no plan parts (ui-spec 11.4, D8): no memory-fit bar.
-        #expect(cards[0].memory == nil)
+        // The running server's memory parts (ui-spec 11.4, D8) give the memory-fit bar.
+        #expect(
+            cards[0].memory
+                == ModelsModel.MemoryParts(
+                    weightsMib: 1940, kvCacheMib: 576, computeMib: 433, budgetMib: 4437))
         #expect(models.runningCards.map(\.id) == ["granite-4.2-3b"])
         #expect(models.runningCards[0].actions == [.stop, .benchmark])
         #expect(models.catalogRows.first?.action == .installed)

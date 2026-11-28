@@ -48,7 +48,7 @@ public enum ModelsOutline {
         case .installed:
             out += model.activeDownloads.flatMap { download($0, canStartSession: canStartSession) }
             let cards = model.installedCards
-            out += cards.isEmpty ? empty(.installed) : cards.flatMap(card)
+            out += cards.isEmpty ? empty(.installed) : cards.flatMap(card) + addButtons
             out += filesKept(model.modelsFolder)
         case .catalog:
             out += model.catalogRows.flatMap(catalogRow)
@@ -97,6 +97,12 @@ public enum ModelsOutline {
         }
         return (toggle ?? []) + [title, switcher.group] + switcher.segments
     }
+
+    /// "Add from Hugging Face…" and "Add a .gguf file…", which the host cannot serve yet.
+    public static let addButtons = [
+        LowButton.descriptor(ModelsWords.addFromHuggingFace),
+        LowButton.descriptor(ModelsWords.addFile, isEnabled: false),
+    ]
 
     /// The page's title.
     public static let title = A11yDescriptor(.heading, ModelsWords.title)

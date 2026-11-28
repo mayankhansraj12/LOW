@@ -197,7 +197,7 @@ import Observation
                 id: server.model, model: model, state: .running, isDefault: isDefault(model),
                 fit: .unknown, file: nil, path: nil,
                 facts: Card.serverFacts(server, ctx: nil).joined(separator: " · "),
-                server: server, actions: [], memory: nil)
+                server: server, actions: [], memory: server.memory.map(MemoryParts.init))
         }
     }
 
@@ -238,8 +238,8 @@ import Observation
             file: URL(fileURLWithPath: installed.path).lastPathComponent, path: installed.path,
             facts: facts.joined(separator: " · "), server: server,
             actions: actions.filter(Self.served.contains),
-            // The overview does not carry the plan's parts (11.4, D8): no bar yet.
-            memory: nil)
+            // What the running server uses, else the plan for starting it (11.4, D8).
+            memory: (server?.memory ?? installed.plan).map(MemoryParts.init))
         card.benchmarking = isBenchmarking(installed.id)
         if server != nil {
             // A running model's facts (6.5): its speeds, then who uses it.
@@ -605,6 +605,13 @@ extension ModelsModel {
             self.kvCacheMib = kvCacheMib
             self.computeMib = computeMib
             self.budgetMib = budgetMib
+        }
+
+        /// The parts the host sends: a running server's, or the plan for starting one.
+        public init(_ parts: LowProtocol.MemoryParts) {
+            self.init(
+                weightsMib: parts.weightsMib, kvCacheMib: parts.kvMib,
+                computeMib: parts.computeMib, budgetMib: parts.budgetMib)
         }
     }
 

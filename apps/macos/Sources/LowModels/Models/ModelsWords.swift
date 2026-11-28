@@ -15,6 +15,16 @@ public enum ModelsWords {
     public static let serverMissing = "llama.cpp was not found. Local models need it."
     public static let locate = "Locate…"
 
+    // The end of Installed (6.5).
+    public static let addFromHuggingFace = "Add from Hugging Face…"
+    public static let addFile = "Add a .gguf file…"
+    /// The dialog of "Add from Hugging Face…": its title, its field and its main button.
+    public static let lookUpTitle = "Add from Hugging Face"
+    public static let lookUpField = "Repository or file address"
+    public static let lookUpDownload = "Download"
+    /// Why "Add a .gguf file…" cannot run: the host has no method that adds a file.
+    public static let addFileReason = "LOW cannot add a .gguf file from here yet."
+
     // Model cards.
     public static let running = "Running"
     public static let loading = "Loading"
