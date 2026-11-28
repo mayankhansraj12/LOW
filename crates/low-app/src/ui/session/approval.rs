@@ -528,15 +528,41 @@ fn risks(ui: &mut Ui, look: &Look, risks: &[String]) {
     }
 }
 
-/// The preview of an approval, by its kind.
+/// "From the sub-agent: <description>" above the title of an approval a sub-agent asks
+/// for, in `small` and `text_muted`, padded as the header is.
+fn from_line(ui: &mut Ui, look: &Look, text: &str) {
+    let t = look.tokens();
+    let c = look.colors();
+    let w = ui.available_width();
+    let pad = t.space.sp12;
+    let g = look.layout(
+        ui.ctx(),
+        text,
+        Type::Small,
+        c.text_muted,
+        Fit::Truncate((w - 2.0 * pad).max(0.0)),
+    );
+    let h = t.space.sp8 + g.size().y;
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+    ui.painter().galley(
+        pos2(rect.left() + pad, rect.top() + t.space.sp8),
+        g,
+        c.text_muted,
+    );
+    let text = text.to_string();
+    resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, &text));
+}
+
+/// The preview of an approval, by its kind (an MCP tool's call shows its arguments).
 fn preview(ui: &mut Ui, look: &Look, props: &CardProps<'_>, r: &ApprovalRequest) {
-    let Some(text) = r.preview.as_deref().filter(|p| !p.trim().is_empty()) else {
+    let Some((kind, text)) = format::approval_preview(r) else {
         return;
     };
+    let text = text.as_str();
     let t = look.tokens();
     let c = look.colors();
     let limits = &Tokens::get().limits;
-    match r.preview_kind {
+    match kind {
         PreviewKind::Diff => {
             let path = r
                 .title
@@ -927,12 +953,22 @@ fn approval_card(
     if chosen.is_none() && st.chosen.is_none() && esc_stops(&ctx, props, on_card) {
         chosen = Some(Choice::Stop);
     }
-    let (before, mono, after) = question(&r.title);
+    let (before, mono, after) = match format::mcp_server(&r.title) {
+        // "MCP tool · github", the server in the mono font (ui-spec.md 5.21, wave five).
+        Some(server) if r.kind == ToolKind::Mcp => {
+            ("MCP tool · ".to_string(), server.to_string(), String::new())
+        }
+        _ => question(&r.title),
+    };
+    let from = format::approval_from(r);
     let lines = (r.preview_kind == PreviewKind::Diff)
         .then(|| r.preview.as_deref().map(counts))
         .flatten();
     let more = more_waiting(props.state);
     let resp = shell(ui, &look, |ui| {
+        if let Some(from) = &from {
+            from_line(ui, &look, from);
+        }
         header(
             ui,
             &look,

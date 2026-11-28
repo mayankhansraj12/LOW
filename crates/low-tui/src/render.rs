@@ -291,7 +291,10 @@ pub fn cell_lines(
                 if let Some(d) = &sum.detail {
                     parts.push(d.clone());
                 }
-                if sum.tokens > 0 {
+                // A sub-agent's detail counts its own tokens; its report's would read as
+                // a second count.
+                let task = cell.title.split(' ').next() == Some(low_view::group::TASK);
+                if sum.tokens > 0 && !task {
                     parts.push(format!("{} tok", sum.tokens));
                 }
                 if sum.spilled.is_some() {
@@ -736,22 +739,28 @@ fn draw_pending(f: &mut Frame, app: &App, body: Rect, p: &Pending) {
     let mut lines: Vec<Line<'static>> = Vec::new();
     let (title, footer) = match p {
         Pending::Approval(r) => {
+            if let Some(from) = low_view::format::approval_from(r) {
+                lines.push(Line::from(s(from, pal.muted())));
+            }
+            if let Some(heading) = low_view::format::approval_heading(r) {
+                lines.push(Line::from(s(heading, pal.accent())));
+            }
             for risk in &r.risk {
                 lines.push(Line::from(vec![
                     s("! ", pal.warning()),
                     s(risk.clone(), pal.warning()),
                 ]));
             }
-            if let Some(prev) = &r.preview {
+            if let Some((kind, prev)) = low_view::format::approval_preview(r) {
                 let max = (body.height as usize).saturating_sub(8).max(4);
                 let all: Vec<&str> = prev.lines().collect();
                 for l in all.iter().take(max) {
-                    let st = match r.preview_kind {
+                    let st = match kind {
                         PreviewKind::Diff => diff_line(l, pal),
                         PreviewKind::Command => pal.code(),
                         PreviewKind::Text => pal.text(),
                     };
-                    let prefix = if r.preview_kind == PreviewKind::Command {
+                    let prefix = if kind == PreviewKind::Command {
                         "$ "
                     } else {
                         ""
@@ -954,6 +963,104 @@ mod tests {
         for l in &t {
             assert!(l.width() <= 12);
         }
+    }
+
+    #[test]
+    fn a_sub_agents_approval_says_which_task_asks_and_mcp_names_its_server() {
+        use low_types::{
+            ApprovalRequest, ContextMeter, Event, ModelRef, PermissionMode, RequestId, SessionId,
+            SessionInfo, SessionStats, Snapshot, ToolCall, ToolKind,
+        };
+        use ratatui::{Terminal, backend::TestBackend};
+        let snap = Snapshot {
+            session: SessionInfo {
+                id: SessionId("t".into()),
+                cwd: "/work/app".into(),
+                title: None,
+                created: "now".into(),
+            },
+            items: Vec::new(),
+            live: None,
+            pending: Vec::new(),
+            meter: ContextMeter::default(),
+            todos: Vec::new(),
+            changes: Vec::new(),
+            pins: Vec::new(),
+            queued: Vec::new(),
+            mode: PermissionMode::Ask,
+            model: ModelRef::new("mock", "m"),
+            reasoning: None,
+            reasoning_control: None,
+            stats: SessionStats::default(),
+            server: None,
+            busy: true,
+            problem: None,
+            place: None,
+            auto_allowed: None,
+        };
+        let opts = crate::TuiOptions {
+            theme: low_view::theme::low_dark(),
+            themes_dir: std::env::temp_dir(),
+            prefs: Default::default(),
+            prefs_file: std::env::temp_dir().join("low-ui-agents-test.toml"),
+            auto_allowed: false,
+            gui_available: false,
+        };
+        let pal = crate::style::Palette::new(opts.theme.clone());
+        let mut app = App::new(&snap, pal, &opts);
+        let request = |id: u64, kind, title: &str, agent: Option<&str>| ApprovalRequest {
+            id: RequestId(id),
+            call: ToolCall {
+                id: "t1".into(),
+                name: "x".into(),
+                input: Default::default(),
+            },
+            kind,
+            title: title.into(),
+            preview: (kind == ToolKind::Mcp).then(|| "{\"query\": \"parser\"}".to_string()),
+            preview_kind: low_types::PreviewKind::Text,
+            risk: Vec::new(),
+            suggested_rule: None,
+            agent: agent.map(String::from),
+        };
+        let screen = |app: &mut App| {
+            let mut term = Terminal::new(TestBackend::new(90, 24)).unwrap();
+            term.draw(|f| draw(f, app)).unwrap();
+            let buf = term.backend().buffer().clone();
+            let mut out = String::new();
+            for y in 0..buf.area.height {
+                for x in 0..buf.area.width {
+                    out.push_str(buf[(x, y)].symbol());
+                }
+                out.push('\n');
+            }
+            out
+        };
+        app.state.apply(&Event::ToolStarted {
+            call: "t1".into(),
+            name: "task".into(),
+            title: "task Find the parser".into(),
+        });
+        app.state.apply(&Event::ApprovalRequested(request(
+            1,
+            ToolKind::Execute,
+            "bash cargo test",
+            Some("Find the parser"),
+        )));
+        let s = screen(&mut app);
+        assert!(s.contains("From the sub-agent: Find the parser"), "{s}");
+        assert!(s.contains("Allow bash cargo test?"), "{s}");
+        app.state.pending.clear();
+        app.state.apply(&Event::ApprovalRequested(request(
+            2,
+            ToolKind::Mcp,
+            "mcp github:search_issues",
+            None,
+        )));
+        let s = screen(&mut app);
+        assert!(s.contains("MCP tool · github"), "{s}");
+        assert!(s.contains("\"query\": \"parser\""), "{s}");
+        assert!(!s.contains("From the sub-agent"), "{s}");
     }
 
     #[test]

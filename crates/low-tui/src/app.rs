@@ -242,8 +242,13 @@ impl App {
                     (_, true) => "plan approved",
                     _ => "",
                 };
+                let from = r
+                    .agent
+                    .as_deref()
+                    .map(|a| format!(" (sub-agent: {a})"))
+                    .unwrap_or_default();
                 self.state
-                    .note(Level::Info, format!("{} · {label}", r.title));
+                    .note(Level::Info, format!("{}{from} · {label}", r.title));
                 h.send(Op::Approval {
                     request: r.id,
                     decision: d,
