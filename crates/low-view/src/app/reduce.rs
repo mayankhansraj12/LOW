@@ -73,7 +73,8 @@ pub fn reduce(m: &mut AppModel, action: AppAction) -> Vec<Effect> {
     if m.active != before {
         fx.extend(overlays::shown(m));
     }
-    fx
+    // An undecided folder's first session waits for "Trust this folder?".
+    super::trust::hold(m, fx)
 }
 
 fn on_screen(m: &AppModel, id: &SessionId) -> bool {
@@ -943,12 +944,14 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
             project,
             result,
         } => {
+            // Opens that waited for a trust answer to be written go now, written or not.
+            let mut fx = super::trust::written(m, &project);
             if let Err(e) = result {
                 m.toast(Level::Error, change_failed(what, &e));
                 // Back to the lists as the host has them.
-                return vec![Effect::LoadProjects, Effect::LoadSessions(project)];
+                fx.extend([Effect::LoadProjects, Effect::LoadSessions(project)]);
             }
-            Vec::new()
+            fx
         }
         Outcome::Models {
             overview,
