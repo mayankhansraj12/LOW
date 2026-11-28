@@ -1,6 +1,6 @@
 [package]
 name = "xtask"
-description = "Build tasks for LOW: the macOS app bundle, its disk image and notarization (`cargo xtask help`)."
+description = "Build tasks for LOW: the macOS app and disk image, icons, and the Linux and Windows packages (`cargo xtask help`)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

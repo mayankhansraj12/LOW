@@ -1,12 +1,19 @@
 //! `cargo xtask`: build tasks that are more than one cargo command, written in Rust so
-//! they need nothing installed. `cargo xtask help` lists them.
+//! they need nothing installed: the macOS app and its disk image, the icons, and the
+//! Linux and Windows packages. `cargo xtask help` lists them.
 
 mod args;
 mod cmd;
+mod fsx;
+mod ico;
 mod icon;
+mod linux;
 mod mac;
 mod macho;
+mod placeholder;
 mod plist;
+mod stage;
+mod windows;
 
 use args::Command;
 use std::process::ExitCode;
@@ -36,7 +43,13 @@ fn main() -> ExitCode {
         Command::BundleMac(o) => mac::bundle_mac(&repo, &o),
         Command::Dmg(o) => mac::dmg(&repo, &o),
         Command::Notarize(o) => mac::notarize(&repo, &o),
-        Command::Icon(o) => mac::icon(&repo, &o),
+        Command::Icon(o) => icon::run(
+            &icon::Source::pick(&repo.root, o.png.as_deref()),
+            &o.out.unwrap_or_else(|| repo.dist.join("AppIcon.icns")),
+            &o.icons.unwrap_or_else(|| repo.dist.join("icons")),
+        ),
+        Command::Linux(o) => linux::run(&repo, &o),
+        Command::Windows(o) => windows::run(&repo, &o),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=LOW
+GenericName=AI Coding Agent
+Comment=An AI coding-agent app that runs well on low-end machines
+Exec=low-app %u
+TryExec=low-app
+Icon=low
+Terminal=false
+Categories=Development;IDE;
+Keywords=AI;agent;LLM;llama.cpp;coding;
+MimeType=x-scheme-handler/low;
+StartupNotify=true
+StartupWMClass=low

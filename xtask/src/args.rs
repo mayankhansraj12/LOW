@@ -27,15 +27,33 @@ usage: cargo xtask <command> [options]
       --key FILE.p8 --key-id ID --issuer UUID an App Store Connect API key
       --apple-id EMAIL --team-id TEAM --password APP_SPECIFIC_PASSWORD
 
-  icon         turn apps/macos/Support/AppIcon.png (1024 x 1024) into an .icns
+  icon         every icon from one 1024 x 1024 PNG: the macOS .icns, the Windows .ico
+               and the Linux PNG sizes. The source is --png, else LOW_ICON_PNG, else
+               apps/macos/Support/AppIcon.png, else a drawn placeholder
       --png PATH            the source image
-      --out PATH            the icon (default dist/AppIcon.icns)
+      --out PATH            the .icns (default dist/AppIcon.icns)
+      --icons DIR           low.ico and hicolor/<n>x<n>/apps/low.png (default dist/icons)
+
+  linux        the Linux packages from built binaries (low and low-app)
+      --bin-dir DIR         where they are (default target/release)
+      --arch ARCH           x86_64 or aarch64 (default: this machine)
+      --deb PATH            build the .deb there (needs dpkg-deb)
+      --appdir PATH         lay out the AppDir for appimagetool there
+      --png PATH            the icon source, as for `icon`
+                            With neither --deb nor --appdir: both, in dist/
+
+  windows      the Windows installer (NSIS) from built binaries (low.exe, low-app.exe)
+      --bin-dir DIR         where they are (default target/release)
+      --out PATH            the installer (default dist/LOW-<version>-windows-x64-setup.exe)
+      --stage-only          lay out its files in target/xtask/windows and stop
+      --png PATH            the icon source, as for `icon`
 
   help         this text
 
 Environment (flags win; empty means unset): LOW_SIGN_IDENTITY, LOW_BUNDLE_ID,
 LOW_NOTARY_PROFILE, LOW_NOTARY_KEY, LOW_NOTARY_KEY_ID, LOW_NOTARY_ISSUER,
-LOW_NOTARY_APPLE_ID, LOW_NOTARY_TEAM_ID, LOW_NOTARY_PASSWORD.
+LOW_NOTARY_APPLE_ID, LOW_NOTARY_TEAM_ID, LOW_NOTARY_PASSWORD, LOW_ICON_PNG,
+MAKENSIS (the NSIS compiler).
 DEVELOPER_DIR picks Xcode (default /Applications/Xcode.app/Contents/Developer).";
 
 /// The bundle identifier until the owner picks one: `example.org` is reserved for
@@ -50,6 +68,8 @@ pub enum Command {
     Dmg(DmgOptions),
     Notarize(NotarizeOptions),
     Icon(IconOptions),
+    Linux(LinuxOptions),
+    Windows(WindowsOptions),
 }
 
 /// Who signs.
@@ -161,6 +181,24 @@ impl Credentials {
 pub struct IconOptions {
     pub png: Option<PathBuf>,
     pub out: Option<PathBuf>,
+    pub icons: Option<PathBuf>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct LinuxOptions {
+    pub bin_dir: Option<PathBuf>,
+    pub arch: Option<String>,
+    pub deb: Option<PathBuf>,
+    pub appdir: Option<PathBuf>,
+    pub png: Option<PathBuf>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct WindowsOptions {
+    pub bin_dir: Option<PathBuf>,
+    pub out: Option<PathBuf>,
+    pub stage_only: bool,
+    pub png: Option<PathBuf>,
 }
 
 /// Parse the arguments after `cargo xtask`. `env` looks up an environment variable.
@@ -243,17 +281,52 @@ pub fn parse(args: &[String], env: impl Fn(&str) -> Option<String>) -> Result<Co
         }
         "icon" => {
             let mut o = IconOptions {
-                png: None,
+                png: env("LOW_ICON_PNG").map(PathBuf::from),
                 out: None,
+                icons: None,
             };
             while let Some(flag) = flags.next_flag()? {
                 match flag.as_str() {
                     "--png" => o.png = Some(flags.value(&flag)?.into()),
                     "--out" => o.out = Some(flags.value(&flag)?.into()),
+                    "--icons" => o.icons = Some(flags.value(&flag)?.into()),
                     _ => return Err(unknown(name, &flag)),
                 }
             }
             Command::Icon(o)
+        }
+        "linux" => {
+            let mut o = LinuxOptions {
+                png: env("LOW_ICON_PNG").map(PathBuf::from),
+                ..LinuxOptions::default()
+            };
+            while let Some(flag) = flags.next_flag()? {
+                match flag.as_str() {
+                    "--bin-dir" => o.bin_dir = Some(flags.value(&flag)?.into()),
+                    "--arch" => o.arch = Some(flags.value(&flag)?),
+                    "--deb" => o.deb = Some(flags.value(&flag)?.into()),
+                    "--appdir" => o.appdir = Some(flags.value(&flag)?.into()),
+                    "--png" => o.png = Some(flags.value(&flag)?.into()),
+                    _ => return Err(unknown(name, &flag)),
+                }
+            }
+            Command::Linux(o)
+        }
+        "windows" => {
+            let mut o = WindowsOptions {
+                png: env("LOW_ICON_PNG").map(PathBuf::from),
+                ..WindowsOptions::default()
+            };
+            while let Some(flag) = flags.next_flag()? {
+                match flag.as_str() {
+                    "--bin-dir" => o.bin_dir = Some(flags.value(&flag)?.into()),
+                    "--out" => o.out = Some(flags.value(&flag)?.into()),
+                    "--stage-only" => o.stage_only = true,
+                    "--png" => o.png = Some(flags.value(&flag)?.into()),
+                    _ => return Err(unknown(name, &flag)),
+                }
+            }
+            Command::Windows(o)
         }
         other => return Err(format!("unknown command `{other}`")),
     };
@@ -572,12 +645,60 @@ mod tests {
     #[test]
     fn icon_options() {
         assert_eq!(
-            parse(&args("icon --png a.png --out b.icns"), no_env),
+            parse(&args("icon --png a.png --out b.icns --icons c"), no_env),
             Ok(Command::Icon(IconOptions {
                 png: Some("a.png".into()),
                 out: Some("b.icns".into()),
+                icons: Some("c".into()),
             }))
         );
+        // The source can come from the environment; the flag wins.
+        let env = |k: &str| (k == "LOW_ICON_PNG").then(|| "brand/icon.png".to_string());
+        let Ok(Command::Icon(o)) = parse(&args("icon"), env) else {
+            panic!("not icon");
+        };
+        assert_eq!(o.png, Some("brand/icon.png".into()));
+        let Ok(Command::Icon(o)) = parse(&args("icon --png x.png"), env) else {
+            panic!("not icon");
+        };
+        assert_eq!(o.png, Some("x.png".into()));
+    }
+
+    #[test]
+    fn linux_and_windows_options() {
+        assert_eq!(
+            parse(&args("linux"), no_env),
+            Ok(Command::Linux(LinuxOptions::default()))
+        );
+        assert_eq!(
+            parse(
+                &args("linux --bin-dir t/r --arch aarch64 --deb d.deb --appdir=A --png i.png"),
+                no_env
+            ),
+            Ok(Command::Linux(LinuxOptions {
+                bin_dir: Some("t/r".into()),
+                arch: Some("aarch64".into()),
+                deb: Some("d.deb".into()),
+                appdir: Some("A".into()),
+                png: Some("i.png".into()),
+            }))
+        );
+        assert_eq!(
+            parse(
+                &args("windows --bin-dir t --out s.exe --stage-only"),
+                no_env
+            ),
+            Ok(Command::Windows(WindowsOptions {
+                bin_dir: Some("t".into()),
+                out: Some("s.exe".into()),
+                stage_only: true,
+                png: None,
+            }))
+        );
+        let err = |s: &str| parse(&args(s), no_env).unwrap_err();
+        assert!(err("linux --rpm").contains("unknown argument `--rpm`"));
+        assert!(err("windows --stage-only=yes").contains("takes no value"));
+        assert!(err("linux --deb").contains("--deb needs a value"));
     }
 
     #[test]

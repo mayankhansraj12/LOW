@@ -14,8 +14,12 @@
 //! app's executable: `LOW` and `low` are the same name on a case-insensitive volume.
 
 use crate::args::PLACEHOLDER_BUNDLE_ID;
-use crate::args::{BundleOptions, DmgOptions, IconOptions, Identity, NotarizeOptions};
+use crate::args::{BundleOptions, DmgOptions, Identity, NotarizeOptions};
 use crate::cmd::{capture, output, run, run_redacted};
+use crate::fsx::{
+    copy, create_dir, megabytes, read, read_text, remove_dir, set_executable, symlink, tree_size,
+    write,
+};
 use crate::macho::{self, Version};
 use crate::{icon, plist};
 use std::fs;
@@ -55,7 +59,7 @@ impl Repo {
         }
     }
 
-    fn work(&self, part: &str) -> PathBuf {
+    pub fn work(&self, part: &str) -> PathBuf {
         self.target.join("xtask").join(part)
     }
 }
@@ -536,104 +540,6 @@ fn json_string(json: &str, key: &str) -> Option<String> {
     None
 }
 
-// MARK: icon
-
-pub fn icon(repo: &Repo, o: &IconOptions) -> Result<(), String> {
-    let png = o
-        .png
-        .clone()
-        .unwrap_or_else(|| repo.root.join(icon::SOURCE));
-    let out = o
-        .out
-        .clone()
-        .unwrap_or_else(|| repo.dist.join("AppIcon.icns"));
-    let icns = icon::icns_from_png(&read(&png)?).map_err(|e| format!("{}: {e}", png.display()))?;
-    write(&out, &icns)?;
-    println!(
-        "{}: {} images, {}",
-        out.display(),
-        icon::IMAGES.len(),
-        megabytes(icns.len() as u64)
-    );
-    Ok(())
-}
-
-// MARK: files
-
-fn read(path: &Path) -> Result<Vec<u8>, String> {
-    fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
-}
-
-fn read_text(path: &Path) -> Result<String, String> {
-    fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
-}
-
-fn write(path: &Path, data: &[u8]) -> Result<(), String> {
-    create_dir(path.parent().unwrap_or(path))?;
-    fs::write(path, data).map_err(|e| format!("cannot write {}: {e}", path.display()))
-}
-
-fn copy(from: &Path, to: &Path) -> Result<(), String> {
-    create_dir(to.parent().unwrap_or(to))?;
-    fs::copy(from, to)
-        .map(drop)
-        .map_err(|e| format!("cannot copy {} to {}: {e}", from.display(), to.display()))
-}
-
-fn create_dir(path: &Path) -> Result<(), String> {
-    fs::create_dir_all(path).map_err(|e| format!("cannot create {}: {e}", path.display()))
-}
-
-fn remove_dir(path: &Path) -> Result<(), String> {
-    match fs::remove_dir_all(path) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            Err(format!("cannot remove {}: {e}", path.display()))
-        }
-        _ => Ok(()),
-    }
-}
-
-#[cfg(unix)]
-fn set_executable(path: &Path) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755))
-        .map_err(|e| format!("cannot make {} executable: {e}", path.display()))
-}
-
-#[cfg(not(unix))]
-fn set_executable(_: &Path) -> Result<(), String> {
-    Ok(())
-}
-
-#[cfg(unix)]
-fn symlink(target: &Path, link: &Path) -> Result<(), String> {
-    std::os::unix::fs::symlink(target, link)
-        .map_err(|e| format!("cannot link {}: {e}", link.display()))
-}
-
-#[cfg(not(unix))]
-fn symlink(_: &Path, link: &Path) -> Result<(), String> {
-    Err(format!("cannot link {} here", link.display()))
-}
-
-/// Bytes in a file, or in every file under a folder (links not followed).
-fn tree_size(path: &Path) -> u64 {
-    let Ok(meta) = fs::symlink_metadata(path) else {
-        return 0;
-    };
-    if !meta.is_dir() {
-        return if meta.is_file() { meta.len() } else { 0 };
-    }
-    fs::read_dir(path)
-        .map(|entries| entries.flatten().map(|e| tree_size(&e.path())).sum())
-        .unwrap_or(0)
-}
-
-/// Decimal megabytes, as Finder shows them.
-fn megabytes(bytes: u64) -> String {
-    format!("{:.1} MB", bytes as f64 / 1e6)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -652,21 +558,6 @@ mod tests {
         assert_eq!(json_string(r#"{"status":"unterminated"#, "status"), None);
         let progress = "{\"status\":\"In Progress\"}\n{\"status\":\"Invalid\"}\n";
         assert_eq!(json_string(progress, "status").as_deref(), Some("Invalid"));
-    }
-
-    #[test]
-    fn sizes() {
-        assert_eq!(megabytes(12_345_678), "12.3 MB");
-        let dir = std::env::temp_dir().join(format!("xtask-size-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("a/b")).unwrap();
-        fs::write(dir.join("a/one"), [0u8; 10]).unwrap();
-        fs::write(dir.join("a/b/two"), [0u8; 32]).unwrap();
-        assert_eq!(tree_size(&dir), 42);
-        assert_eq!(tree_size(&dir.join("a/one")), 10);
-        assert_eq!(tree_size(&dir.join("none")), 0);
-        remove_dir(&dir).unwrap();
-        remove_dir(&dir).unwrap();
     }
 
     #[test]
