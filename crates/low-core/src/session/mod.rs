@@ -79,6 +79,14 @@ pub enum Record {
         call: String,
         summary: ToolSummary,
     },
+    /// "Always allow" for the rest of the session: the rule the user allowed, as
+    /// `bash(cargo test*)` or a bare tool name, so a resumed session (after hibernation or
+    /// a restart) still allows it. Older readers skip this record.
+    ///
+    /// Seam S3: read back into [`LoadedSession::allowed`]; DATA writes it and grants it.
+    Allow {
+        rule: String,
+    },
 }
 
 pub struct SessionLog {
@@ -136,6 +144,8 @@ pub struct LoadedSession {
     pub checkpoints: Vec<(ItemId, usize)>,
     pub stats: SessionStats,
     pub path: PathBuf,
+    /// The rules allowed for the rest of the session ([`Record::Allow`]), in order.
+    pub allowed: Vec<String>,
 }
 
 impl LoadedSession {
@@ -253,6 +263,11 @@ pub fn load(path: &Path) -> std::io::Result<LoadedSession> {
             } => {
                 if let Some(it) = s.items.iter_mut().rev().find(|i| i.id == item) {
                     it.shown.tools.push(CallSummary { call, summary });
+                }
+            }
+            Record::Allow { rule } => {
+                if !s.allowed.contains(&rule) {
+                    s.allowed.push(rule);
                 }
             }
         }
@@ -408,6 +423,9 @@ mod tests {
         log.write(&Record::Pins {
             pins: vec!["keep it short".into()],
         });
+        for rule in ["bash(cargo test*)", "bash(cargo test*)", "edit"] {
+            log.write(&Record::Allow { rule: rule.into() });
+        }
         drop(log);
         // Simulate a crash in the middle of a write.
         let mut f = std::fs::OpenOptions::new()
@@ -422,6 +440,7 @@ mod tests {
         assert!(s.changes.is_empty());
         assert_eq!(s.checkpoints.len(), 1);
         assert_eq!(s.pins, vec!["keep it short".to_string()]);
+        assert_eq!(s.allowed, ["bash(cargo test*)", "edit"]);
         let md = export_markdown(&s);
         assert!(md.contains("## You\n\nfirst question"));
         assert!(md.contains("## LOW\n\nanswer one"));
