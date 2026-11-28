@@ -107,7 +107,16 @@ public struct ToolStep: Hashable, Sendable {
         return (String(title[..<space]), String(rest))
     }
 
+    /// The verb of a sub-agent's row (`task Find the parser`).
+    public static let task = "task"
+
+    /// The verb of an MCP tool's row (`mcp github:search_issues`).
+    public static let mcp = "mcp"
+
     public var isReadOnly: Bool { ToolStep.readOnly.contains(verb) }
+
+    /// A sub-agent's row: its output is its steps, then its report.
+    public var isTask: Bool { verb == ToolStep.task }
 
     /// `edit` and `write` keep their card closed until the user opens it.
     public var staysClosed: Bool { verb == "edit" || verb == "write" }
@@ -295,8 +304,13 @@ public enum ToolDetails {
         outputIsCut: Bool = false
     ) -> String {
         switch state {
+        case .running where step.isTask:
+            let time = TranscriptFormat.elapsed(elapsedSecs)
+            return taskStep(output).map { "\($0) · \(time)" } ?? time
         case .running: return TranscriptFormat.elapsed(elapsedSecs)
         case .waiting, .denied, .stopped: return state.word
+        case .done where step.isTask, .failed where step.isTask:
+            return step.summary.map(taskDetails) ?? ""
         case .done, .failed:
             if state == .done, step.staysClosed, !outputIsCut,
                 let counts = diffCounts(output)
@@ -305,6 +319,28 @@ public enum ToolDetails {
             }
             return step.summary.map(TranscriptFormat.toolDetails) ?? ""
         }
+    }
+
+    /// The newest step of a running `task` row: the last line of its output before the
+    /// report, which is set off by an empty line. Lines that start with a space say how a
+    /// step failed.
+    public static func taskStep(_ output: String) -> String? {
+        var newest: Substring?
+        for line in output.split(separator: "\n", omittingEmptySubsequences: false) {
+            if line.trimmingCharacters(in: .whitespaces).isEmpty { break }
+            if !line.hasPrefix(" ") { newest = line }
+        }
+        return newest.map(String.init)
+    }
+
+    /// The details of a finished `task` row: what its summary says (`12 steps · 48K
+    /// tokens`) and how long it took, without the tokens its report added.
+    public static func taskDetails(_ summary: ToolSummary) -> String {
+        var parts: [String] = []
+        if let detail = summary.detail, !detail.isEmpty { parts.append(detail) }
+        if summary.elapsedMs >= 1000 { parts.append(TranscriptFormat.took(summary.elapsedMs)) }
+        if summary.spilled != nil { parts.append("capped") }
+        return parts.joined(separator: " · ")
     }
 
     /// The lines a diff in a tool's output adds and removes; nil when it has no hunk.

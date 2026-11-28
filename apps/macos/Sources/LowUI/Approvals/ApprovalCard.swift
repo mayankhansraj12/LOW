@@ -6,11 +6,17 @@ import SwiftUI
 /// 1 pt `border_strong` outline; a header 40 high with side padding 12; the parts below it
 /// separated by `border_subtle` lines.
 struct ApprovalShell<Header: View, Content: View>: View {
+    /// Above the header, in `small` and `text_muted`: which sub-agent asks.
+    var from: String?
     let header: Header
     let content: Content
     @Environment(\.look) private var look
 
-    init(@ViewBuilder header: () -> Header, @ViewBuilder content: () -> Content) {
+    init(
+        from: String? = nil, @ViewBuilder header: () -> Header,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.from = from
         self.header = header()
         self.content = content()
     }
@@ -18,6 +24,15 @@ struct ApprovalShell<Header: View, Content: View>: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Tokens.Radius.lg, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
+            if let from {
+                Text(from)
+                    .lowFont(.small)
+                    .foregroundStyle(look.color(.textMuted))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .padding(.horizontal, Tokens.Space.sp12)
+                    .padding(.top, Tokens.Space.sp8)
+            }
             HStack(spacing: Tokens.Space.sp8) { header }
                 .padding(.horizontal, Tokens.Space.sp12)
                 .frame(minHeight: look.scaled(40))
@@ -53,9 +68,9 @@ struct ApprovalCard: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        ApprovalShell {
+        ApprovalShell(from: approval.fromLine) {
             LowIcon(.shield).foregroundStyle(look.color(.warning))
-            ApprovalTitle(prompt: ApprovalPrompt.of(title: approval.title))
+            ApprovalTitle(prompt: approval.prompt)
             Spacer(minLength: Tokens.Space.sp8)
             if approval.previewKind == .diff {
                 let counts = DiffNumbering.counts(approval.preview)

@@ -116,6 +116,33 @@ public struct ApprovalPrompt: Hashable, Sendable {
     }
 }
 
+extension PendingView.Approval {
+    /// The line above the title when a sub-agent asks: "From the sub-agent: Find the
+    /// parser".
+    public var fromLine: String? {
+        agent.map { "From the sub-agent: \($0.trimmingCharacters(in: .whitespaces))" }
+    }
+
+    /// The card's question: for an MCP tool's call "MCP tool · <server>", the server in
+    /// the mono font; else [`ApprovalPrompt.of(title:)`].
+    public var prompt: ApprovalPrompt {
+        if kind == .mcp, let server = PendingView.Approval.mcpServer(title) {
+            return ApprovalPrompt(lead: "MCP tool · ", mono: server)
+        }
+        return ApprovalPrompt.of(title: title)
+    }
+
+    /// The server of an MCP tool's call from its title, `mcp <server>:<tool>`.
+    public static func mcpServer(_ title: String) -> String? {
+        let trimmed = title.trimmingCharacters(in: .whitespaces)
+        guard trimmed.hasPrefix("mcp ") else { return nil }
+        let rest = trimmed.dropFirst(4)
+        let server = (rest.split(separator: ":", maxSplits: 1).first.map(String.init) ?? "")
+            .trimmingCharacters(in: .whitespaces)
+        return server.isEmpty ? nil : server
+    }
+}
+
 /// Approvals, plans and questions waiting for the user, and answering them (5.21). The
 /// card shows the first; every answer is the engine's own `Op`, passed through
 /// `session.op`.

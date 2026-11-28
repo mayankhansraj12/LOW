@@ -42,6 +42,8 @@ struct ToolLine: View {
     /// The clock `startedAt` was read from.
     var now: () -> Date = Date.init
     var middle = false
+    /// Said before the time while it runs: a sub-agent's newest step.
+    var runningPrefix: String?
     @Environment(\.look) private var look
 
     var body: some View {
@@ -78,7 +80,8 @@ struct ToolLine: View {
         if state == .running, let startedAt {
             // The time so far, once a second, only while the tool runs (3.8).
             TimelineView(.periodic(from: startedAt, by: 1)) { _ in
-                Text(TranscriptFormat.elapsed(now().timeIntervalSince(startedAt)))
+                let time = TranscriptFormat.elapsed(now().timeIntervalSince(startedAt))
+                Text(runningPrefix.map { "\($0) · \(time)" } ?? time)
                     .foregroundStyle(look.color(.textMuted))
             }
         } else if let counts {
@@ -119,7 +122,8 @@ struct ToolCellView: View {
         }
     }
 
-    /// The tool's context menu (7.5): Open (Close), Copy command or Copy path, Copy output.
+    /// The tool's context menu (7.5): Open (Close), Copy command, Copy path or (an MCP
+    /// tool's) Copy name, Copy output.
     static func menu(_ model: TranscriptModel, _ cell: CellModel, _ row: ToolRowInfo)
         -> [MenuEntry]
     {
@@ -128,9 +132,7 @@ struct ToolCellView: View {
             entries.append(.item(MenuItem(row.isOpen ? "Close" : "Open") { model.toggle(cell) }))
         }
         if !row.argument.isEmpty {
-            let copy =
-                ToolStep.pathVerbs.contains(row.verb) ? TranscriptA11y.copyPath : "Copy command"
-            entries.append(.item(MenuItem(copy) { model.copy(row.argument) }))
+            entries.append(.item(MenuItem(copyLabel(verb: row.verb)) { model.copy(row.argument) }))
         }
         if row.hasOutput {
             entries.append(
@@ -141,6 +143,13 @@ struct ToolCellView: View {
         }
         return entries
     }
+
+    /// What copying a row's argument is called: its path, its command, or for an MCP
+    /// tool, its name (`github:search_issues`).
+    static func copyLabel(verb: String) -> String {
+        if ToolStep.pathVerbs.contains(verb) { return TranscriptA11y.copyPath }
+        return verb == ToolStep.mcp ? "Copy name" : "Copy command"
+    }
 }
 
 extension ToolLine {
@@ -150,7 +159,8 @@ extension ToolLine {
             verb: row.verb, argument: row.argument, state: row.state, details: row.details,
             counts: row.counts, hasOutput: row.hasOutput, isOpen: isOpen ?? row.isOpen,
             startedAt: cell.startedAt, now: model.now,
-            middle: ToolStep.pathVerbs.contains(row.verb))
+            middle: ToolStep.pathVerbs.contains(row.verb),
+            runningPrefix: row.verb == ToolStep.task ? ToolDetails.taskStep(cell.text) : nil)
     }
 }
 
