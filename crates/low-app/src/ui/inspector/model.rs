@@ -1,1 +1,469 @@
-//! The Model tab (ui-spec.md 6.1.5). Filled in by the inspector package (E5).
+//! The Model tab (ui-spec.md 6.1.5): what the session runs on, and its totals.
+//!
+//! A card "Model": the name, a quiet chip with the provider, the effort; for a local model
+//! its state, port and context, its memory, its speeds and the ways to the model manager;
+//! for a cloud model where its key comes from, the window LOW uses and the cost. Then
+//! "Server log" for a local model, and a card "This session". The words are the macOS
+//! app's (`ModelFacts.swift`).
+//!
+//! `AppState` keeps neither the server nor the model overview: what the shell knows of
+//! them comes in [`InspectorInput`]. The overview's memory parts and session list per
+//! server are D8 of 11.4, not served in-process yet: [`ServerMemory`] is that seam, and
+//! without them the tab draws 11.4's fallback, "Total only; no session list".
+
+use super::{InspectorAction, InspectorInput, fact, heading, text};
+use crate::ui::icons::{Glyph, Icon};
+use crate::ui::theme::{Fit, Type, look};
+use crate::ui::widgets::{Button, Card, Chip, Disclosure, FitBar, IconButton, MemoryParts, scroll};
+use egui::{Align, Layout, Ui, vec2};
+use low_types::{ReasoningLevel, ServerStatus};
+use low_view::AppState;
+use low_view::app::UiAction;
+use low_view::format;
+
+/// The server log shows its last 50 lines, at most 240 high (6.1.5).
+const LOG_LINES: usize = 50;
+const LOG_MAX_H: f32 = 240.0;
+
+/// A local server's state, as its chip says it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServerState {
+    Loading,
+    Ready,
+    Stopped,
+    Failed,
+}
+
+impl ServerState {
+    pub fn word(self) -> &'static str {
+        match self {
+            ServerState::Loading => "Loading",
+            ServerState::Ready => "Ready",
+            ServerState::Stopped => "Stopped",
+            ServerState::Failed => "Could not load",
+        }
+    }
+}
+
+/// The local server behind the session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ServerInfo {
+    pub state: ServerState,
+    pub port: u16,
+    pub ctx: u32,
+}
+
+impl From<&ServerStatus> for ServerInfo {
+    /// A status says ready or not; not ready is loading (`Event::Server` tells more).
+    fn from(s: &ServerStatus) -> Self {
+        ServerInfo {
+            state: if s.ready {
+                ServerState::Ready
+            } else {
+                ServerState::Loading
+            },
+            port: s.port,
+            ctx: s.ctx,
+        }
+    }
+}
+
+/// THE D8 SEAM (ui-spec.md 11.4): what the model overview says about the memory of the
+/// local server behind the session. The overview is to give, per running server, the
+/// plan's parts (weights, KV cache, compute, budget), the sessions using it and who waits;
+/// in-process it does not yet. Until it does, the shell gives the total it knows and leaves
+/// `parts` and `waiting` out, and the tab shows 11.4's fallback: "Total only; no session
+/// list" ([`memory_view`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ServerMemory {
+    /// What the model takes, and the budget (memory free for models), in MiB.
+    pub used_mib: u64,
+    pub budget_mib: u64,
+    /// D8: the plan's parts.
+    pub parts: Option<MemoryParts>,
+    /// D8: how many other sessions wait for this model.
+    pub waiting: Option<usize>,
+}
+
+/// How the tab draws a server's memory with what is known of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryView {
+    /// The memory-fit bar (5.10), from D8's parts.
+    Bar(MemoryParts),
+    /// 11.4's fallback without D8: "Memory 7.9 of 10.6 GB", no bar parts.
+    TotalOnly { used_mib: u64, budget_mib: u64 },
+}
+
+/// The view of a server's memory: its parts when the overview has them, else the total.
+pub fn memory_view(m: &ServerMemory) -> MemoryView {
+    match m.parts {
+        Some(p) => MemoryView::Bar(p),
+        None => MemoryView::TotalOnly {
+            used_mib: m.used_mib,
+            budget_mib: m.budget_mib,
+        },
+    }
+}
+
+/// "1 other session is waiting for this model"; nothing when none waits, or when it is
+/// not known (no session list without D8).
+pub fn waiting_line(m: &ServerMemory) -> Option<String> {
+    match m.waiting? {
+        0 => None,
+        1 => Some("1 other session is waiting for this model".into()),
+        n => Some(format!("{n} other sessions are waiting for this model")),
+    }
+}
+
+/// The effort as the effort picker names it (5.17): "Effort: medium", "Effort: extra high";
+/// no level is the provider's default.
+pub fn effort(level: Option<ReasoningLevel>) -> String {
+    let word = match level {
+        None => "default",
+        Some(ReasoningLevel::Off) => "off",
+        Some(ReasoningLevel::Low) => "low",
+        Some(ReasoningLevel::Medium) => "medium",
+        Some(ReasoningLevel::High) => "high",
+        Some(ReasoningLevel::XHigh) => "extra high",
+        Some(ReasoningLevel::Max) => "max",
+    };
+    format!("Effort: {word}")
+}
+
+/// The command that resumes the session in a terminal.
+pub fn resume_command(state: &AppState) -> String {
+    format!("low --resume {}", state.session.id)
+}
+
+/// What the Model tab says.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelFacts {
+    /// The model's name without its provider, and the provider.
+    pub name: String,
+    pub provider: String,
+    pub effort: String,
+    /// A local model: "port 51234 · 64K context", or the context alone without the
+    /// server. A cloud model: the window LOW uses, "200K context".
+    pub detail: Option<String>,
+    /// A local model's last speeds: "Reads 118 tok/s", "Writes 12.4 tok/s".
+    pub speeds: Vec<String>,
+    /// A cloud model: the session's cost.
+    pub cost: Option<String>,
+    /// The "This session" card.
+    pub session: Vec<(&'static str, String)>,
+}
+
+impl ModelFacts {
+    pub fn of(state: &AppState, local: bool, server: Option<ServerInfo>) -> ModelFacts {
+        let (provider, name) = state
+            .model
+            .split_once('/')
+            .map_or((String::new(), state.model.clone()), |(p, m)| {
+                (p.to_string(), m.to_string())
+            });
+        let s = &state.stats;
+        let window = state.meter.window;
+        let context = (window > 0).then(|| format!("{} context", format::tokens(window)));
+        let (detail, speeds, cost) = if local {
+            let detail = match server {
+                Some(sv) => Some(format!(
+                    "port {} · {} context",
+                    sv.port,
+                    format::tokens(sv.ctx)
+                )),
+                None => context,
+            };
+            let mut speeds = Vec::new();
+            if let Some(r) = s.last_read_tps {
+                speeds.push(format!("Reads {}", format::speed(r)));
+            }
+            if let Some(g) = s.last_gen_tps {
+                speeds.push(format!("Writes {}", format::speed(g)));
+            }
+            (detail, speeds, None)
+        } else {
+            (context, Vec::new(), Some(format::money(s.cost_usd)))
+        };
+        let ms = |v: f64| v.max(0.0).round() as u64;
+        let mut session = vec![
+            ("Turns", format::count(s.turns)),
+            ("Requests", format::count(s.requests)),
+            (
+                "Tokens read",
+                format!(
+                    "{} · {} from cache",
+                    format::tokens(s.usage.prompt_total()),
+                    format::tokens(s.usage.cache_read)
+                ),
+            ),
+            ("Tokens written", format::tokens(s.usage.output)),
+            ("Time reading", format::took(ms(s.read_ms))),
+            ("Time writing", format::took(ms(s.gen_ms))),
+            ("Time in tools", format::took(s.tool_ms)),
+        ];
+        if let Some(c) = &cost {
+            session.push(("Cost", c.clone()));
+        }
+        if !state.session.created.is_empty() {
+            session.push(("Started", state.session.created.clone()));
+        }
+        if !state.session.cwd.is_empty() {
+            session.push(("Folder", state.session.cwd.clone()));
+        }
+        ModelFacts {
+            name,
+            provider,
+            effort: effort(state.reasoning),
+            detail,
+            speeds,
+            cost,
+            session,
+        }
+    }
+}
+
+/// The Model tab.
+pub(super) fn show(
+    ui: &mut Ui,
+    input: &InspectorInput<'_>,
+    log_open: &mut bool,
+    out: &mut Vec<InspectorAction>,
+) {
+    let state = input.state;
+    let facts = ModelFacts::of(state, input.local, input.server);
+    scroll::show(ui, scroll::vertical("inspector-model"), |ui| {
+        let t = look(ui).tokens();
+        let pad = t.space.sp12;
+        ui.add_space(pad);
+        ui.horizontal(|ui| {
+            ui.add_space(pad);
+            ui.vertical(|ui| {
+                ui.set_width((ui.available_width() - pad).max(0.0));
+                ui.spacing_mut().item_spacing.y = pad;
+                model_card(ui, input, &facts, out);
+                if input.local
+                    && let Some(lines) = input.server_log
+                {
+                    server_log(ui, lines, log_open, out);
+                }
+                session_card(ui, state, &facts, out);
+            });
+        });
+        ui.add_space(pad);
+    });
+}
+
+fn muted(ui: &mut Ui, s: &str) {
+    let look = look(ui);
+    let w = ui.available_width();
+    let f = look.numbers_format(Type::Small, look.colors().text_muted);
+    super::text_in(ui, s, f, Fit::Wrap(w));
+}
+
+fn model_card(
+    ui: &mut Ui,
+    input: &InspectorInput<'_>,
+    facts: &ModelFacts,
+    out: &mut Vec<InspectorAction>,
+) {
+    let look = look(ui);
+    let t = look.tokens();
+    let c = look.colors();
+    Card::new().padded().show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = t.space.sp8;
+        heading(ui, "Model", Type::SmallStrong, c.text_muted);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = t.space.sp8;
+            let room = (ui.available_width() * 0.6).max(0.0);
+            text(
+                ui,
+                &facts.name,
+                Type::UiStrong,
+                c.text_strong,
+                Fit::Truncate(room),
+            );
+            if !facts.provider.is_empty() {
+                ui.add(Chip::new(facts.provider.as_str()).quiet());
+            }
+            if input.local
+                && let Some(sv) = input.server
+            {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add(state_chip(sv.state));
+                });
+            }
+        });
+        muted(ui, &facts.effort);
+        if let Some(d) = &facts.detail {
+            muted(ui, d);
+        }
+        if input.local {
+            if let Some(m) = &input.memory {
+                match memory_view(m) {
+                    MemoryView::Bar(parts) => {
+                        ui.add(FitBar::new(parts));
+                    }
+                    MemoryView::TotalOnly {
+                        used_mib,
+                        budget_mib,
+                    } => {
+                        fact(ui, "Memory", &format::memory_of(used_mib, budget_mib));
+                    }
+                }
+            }
+            if !facts.speeds.is_empty() {
+                muted(ui, &facts.speeds.join(" · "));
+            }
+            if let Some(line) = input.memory.as_ref().and_then(waiting_line) {
+                muted(ui, &line);
+            }
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = t.space.sp8;
+                if ui
+                    .add(Button::new("Open the model manager").small())
+                    .clicked()
+                {
+                    out.push(InspectorAction::OpenModels);
+                }
+                if input.server.is_some()
+                    && ui.add(Button::new("Stop model").small().ghost()).clicked()
+                {
+                    out.push(InspectorAction::StopModel(input.state.model.clone()));
+                }
+            });
+        } else {
+            if let Some(k) = input.key_source {
+                muted(ui, k);
+            }
+            if let Some(cost) = &facts.cost {
+                muted(ui, cost);
+            }
+        }
+    });
+}
+
+/// A local model's state as a chip, as the model manager draws its states (6.5).
+fn state_chip(s: ServerState) -> Chip<'static> {
+    let chip = Chip::new(s.word());
+    match s {
+        ServerState::Ready => chip.ok().glyph(Glyph::RingDot),
+        ServerState::Loading => chip.accent().glyph(Glyph::HalfRing),
+        ServerState::Failed => chip.err().glyph(Glyph::Cross),
+        ServerState::Stopped => chip.quiet(),
+    }
+}
+
+/// "Server log": its last 50 lines in `code_small` `text_muted` on a `surface` card at most
+/// 240 high, and a ghost "Open the log file".
+fn server_log(ui: &mut Ui, lines: &[String], open: &mut bool, out: &mut Vec<InspectorAction>) {
+    let look = look(ui);
+    let c = look.colors();
+    let t = look.tokens();
+    let (_, shown) = Disclosure::new("Server log", open).show(ui, |ui| {
+        let from = lines.len().saturating_sub(LOG_LINES);
+        Card::new().padded().show(ui, |ui| {
+            let area = egui::ScrollArea::both()
+                .id_salt("inspector-server-log")
+                .max_height(LOG_MAX_H)
+                .stick_to_bottom(true);
+            scroll::show(ui, area, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for l in &lines[from..] {
+                    text(ui, l, Type::CodeSmall, c.text_muted, Fit::Extend);
+                }
+            });
+        });
+        ui.add_space(t.space.sp4);
+        ui.add(
+            Button::new("Open the log file")
+                .small()
+                .ghost()
+                .icon(Icon::External),
+        )
+        .clicked()
+    });
+    if shown == Some(true) {
+        out.push(InspectorAction::OpenServerLog);
+    }
+}
+
+fn session_card(ui: &mut Ui, state: &AppState, facts: &ModelFacts, out: &mut Vec<InspectorAction>) {
+    let look = look(ui);
+    let t = look.tokens();
+    let c = look.colors();
+    Card::new().padded().show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = t.space.sp6;
+        heading(ui, "This session", Type::SmallStrong, c.text_muted);
+        for (label, value) in &facts.session {
+            fact(ui, label, value);
+        }
+        let id = state.session.id.to_string();
+        ui.allocate_ui_with_layout(
+            vec2(ui.available_width(), 24.0),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = t.space.sp8;
+                text(ui, "Session id", Type::Small, c.text_muted, Fit::Extend);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .add(IconButton::new(Icon::Copy, "Copy session id").small())
+                        .clicked()
+                    {
+                        out.push(InspectorAction::Copy(id.clone()));
+                    }
+                    let room = ui.available_width();
+                    text(ui, &id, Type::CodeSmall, c.text, Fit::Truncate(room));
+                });
+            },
+        );
+        if ui
+            .add(Button::new("Copy resume command").small().ghost())
+            .clicked()
+        {
+            out.push(InspectorAction::Ui(UiAction::CopyResumeCommand(
+                state.session.id.clone(),
+            )));
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn without_d8_the_memory_is_its_total_and_no_session_list() {
+        let m = ServerMemory {
+            used_mib: 8090,
+            budget_mib: 10_854,
+            parts: None,
+            waiting: None,
+        };
+        assert_eq!(
+            memory_view(&m),
+            MemoryView::TotalOnly {
+                used_mib: 8090,
+                budget_mib: 10_854
+            }
+        );
+        assert_eq!(waiting_line(&m), None);
+        let parts = MemoryParts {
+            weights: 5530,
+            kv_cache: 2150,
+            compute: 410,
+            budget: 10_854,
+        };
+        let d8 = ServerMemory {
+            parts: Some(parts),
+            waiting: Some(1),
+            ..m
+        };
+        assert_eq!(memory_view(&d8), MemoryView::Bar(parts));
+        assert_eq!(
+            waiting_line(&d8).as_deref(),
+            Some("1 other session is waiting for this model")
+        );
+        assert_eq!(effort(None), "Effort: default");
+        assert_eq!(effort(Some(ReasoningLevel::XHigh)), "Effort: extra high");
+    }
+}

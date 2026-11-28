@@ -1,5 +1,18 @@
-//! The inspector (ui-spec.md 6.1.5): what the session did and what it runs on, in four tabs.
-//! Filled in by the inspector package (E5).
+//! The inspector (ui-spec.md 6.1.5): what the session did and what it runs on, in four tabs,
+//! Changes, Plan, Context and Model, with the revert prompts (6.9) and the rewind dialog
+//! (6.10).
+//!
+//! [`inspector`] draws the pane's contents, the tab bar and the tab shown, from the
+//! session's state ([`InspectorInput`]). It never changes the session: what the user did
+//! comes back as [`InspectorAction`]s, operations for the engine and requests for the shell
+//! (another tab, copy, open a file, a toast). What it keeps between frames that is not the
+//! model's (the selected file, the reviewed marks, a diff on its way, a revert that waits for
+//! the turn, the rewind dialog) is in [`InspectorUi`], one per session.
+//!
+//! The shell places the pane (4.5) and keeps whether it is open and its tab. The rewind
+//! dialog is opened from the transcript, the composer and the palette
+//! ([`InspectorUi::open_rewind`]), so it has its own entry point, [`rewind::show`], which the
+//! shell calls every frame whether the pane is open or not.
 
 pub mod changes;
 pub mod context;
@@ -7,3 +20,396 @@ pub mod model;
 pub mod plan;
 pub mod revert;
 pub mod rewind;
+
+pub use changes::{ChangesUi, FileVersion};
+pub use model::{MemoryView, ServerInfo, ServerMemory, ServerState, memory_view};
+pub use rewind::{RewindChoice, RewindDialog};
+
+use crate::ui::a11y::names;
+use crate::ui::icons::Icon;
+use crate::ui::theme::{Fit, Type, look};
+use crate::ui::widgets::{Badge, EmptyState, Tab, Tabs, tooltip};
+use egui::text::TextFormat;
+use egui::{
+    Color32, Context, Key, KeyboardShortcut, Modifiers, Response, Role, Sense, Ui, WidgetInfo,
+    pos2, vec2,
+};
+use low_types::{ItemId, Op, TodoStatus};
+use low_view::AppState;
+use low_view::app::UiAction;
+
+/// `inspector.changes` (ui-spec.md 7.1): ⇧⌘D on macOS, Ctrl+Shift+D elsewhere. A global
+/// key: the shell takes it before any widget sees it, wherever the focus is.
+pub const CHANGES_KEY: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::D);
+
+/// Take [`CHANGES_KEY`] if it was pressed this frame. The shell then opens the inspector on
+/// Changes, or closes it when it is there already, as the header's changes chip does (6.1.2).
+pub fn take_changes_key(ctx: &Context) -> bool {
+    ctx.input_mut(|i| i.consume_shortcut(&CHANGES_KEY))
+}
+
+/// The inspector's four tabs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum InspectorTab {
+    #[default]
+    Changes,
+    Plan,
+    Context,
+    Model,
+}
+
+impl InspectorTab {
+    pub const ALL: [InspectorTab; 4] = [
+        InspectorTab::Changes,
+        InspectorTab::Plan,
+        InspectorTab::Context,
+        InspectorTab::Model,
+    ];
+
+    /// Its name, which its tab panel has too (ui-spec.md 8.3).
+    pub fn name(self) -> &'static str {
+        match self {
+            InspectorTab::Changes => names::CHANGES,
+            InspectorTab::Plan => names::PLAN,
+            InspectorTab::Context => names::CONTEXT,
+            InspectorTab::Model => names::MODEL,
+        }
+    }
+
+    /// The icon a narrow inspector shows in place of the name (4.5).
+    fn icon(self) -> Icon {
+        match self {
+            InspectorTab::Changes => Icon::Diff,
+            InspectorTab::Plan => Icon::Plan,
+            InspectorTab::Context => Icon::Context,
+            InspectorTab::Model => Icon::Chip,
+        }
+    }
+
+    fn index(self) -> usize {
+        Self::ALL.iter().position(|t| *t == self).unwrap_or(0)
+    }
+}
+
+/// What the inspector draws from: the session's state, and what the shell knows beside it.
+pub struct InspectorInput<'a> {
+    /// The session on screen.
+    pub state: &'a AppState,
+    /// The tab shown, as the shell keeps it.
+    pub tab: InspectorTab,
+    /// The model runs on this computer: reading costs are stated (6.1.5).
+    pub local: bool,
+    /// The local server behind the session, when the shell knows it (`Snapshot.server` and
+    /// `Event::Server`, which `AppState` does not keep).
+    pub server: Option<ServerInfo>,
+    /// What the model overview says about that server's memory: the D8 seam, see
+    /// [`ServerMemory`].
+    pub memory: Option<ServerMemory>,
+    /// The server's last log lines, when the shell keeps them.
+    pub server_log: Option<&'a [String]>,
+    /// Where a cloud model's key comes from, as Settings words it ("Key in the keychain").
+    pub key_source: Option<&'a str>,
+}
+
+impl<'a> InspectorInput<'a> {
+    /// The input with what `AppState` has: the session's model decides whether it is local
+    /// (`local/…`), and nothing more is known of its server.
+    pub fn new(state: &'a AppState, tab: InspectorTab) -> Self {
+        Self {
+            state,
+            tab,
+            local: is_local(&state.model),
+            server: None,
+            memory: None,
+            server_log: None,
+            key_source: None,
+        }
+    }
+}
+
+/// A `provider/model` of the `local` provider.
+pub fn is_local(model: &str) -> bool {
+    model.split_once('/').is_some_and(|(p, _)| p == "local")
+}
+
+/// What the user did in the inspector.
+#[derive(Clone, Debug, PartialEq)]
+pub enum InspectorAction {
+    /// An operation for the session's engine: `FileDiff`, `RevertFile`, `RewindPreview`,
+    /// `Rewind`, `Interrupt` or a `Command`.
+    Op(Op),
+    /// For the reducer, as is.
+    Ui(UiAction),
+    /// The user chose another tab; the shell remembers it with the window state.
+    Tab(InspectorTab),
+    /// Put text on the clipboard: a path, the session's id.
+    Copy(String),
+    /// Open a changed file with the system's own application. Relative to the session's
+    /// folder, unless absolute.
+    OpenFile(String),
+    /// "Comment to the agent": put this reference (`@src/lexer.rs:40-49`) into the composer,
+    /// move the focus there, and leave the sentence to the user (6.9).
+    Mention(String),
+    /// A rewind of the conversation went out: put the message back in the composer, or,
+    /// when a draft is there, offer it in a toast, "Insert the old message" (6.10).
+    OldMessage(String),
+    /// A toast confirms what was done: "Reverted src/lexer.rs", "Rewound · 2 files restored".
+    Toast(String),
+    /// "Open the model manager".
+    OpenModels,
+    /// "Stop model": the local model behind the session, by its `provider/model`.
+    StopModel(String),
+    /// "Open the log file" of the local server.
+    OpenServerLog,
+}
+
+/// What the inspector keeps between frames for one session.
+#[derive(Debug, Default)]
+pub struct InspectorUi {
+    pub changes: ChangesUi,
+    pub rewind: RewindDialog,
+    /// The Model tab's "Server log" is open.
+    pub log_open: bool,
+    /// The pass the pane was last drawn in.
+    last_pass: Option<u64>,
+}
+
+impl InspectorUi {
+    /// Open the rewind dialog for a user message: its transcript item and its text (6.10).
+    /// The transcript's `undo` button, its context menu, `/rewind` and the palette call this.
+    pub fn open_rewind(&mut self, to: ItemId, message: &str) {
+        self.rewind.open(to, message);
+    }
+
+    /// Follow the session: drop reviewed marks whose file changed again, and confirm
+    /// reverts that are done. [`inspector`] calls it; a shell may also call it while the
+    /// pane is closed, so a mark never outlives a change it did not see.
+    pub fn follow(&mut self, state: &AppState, out: &mut Vec<InspectorAction>) {
+        self.changes.follow(state, out);
+    }
+}
+
+/// The inspector pane's contents: the tab bar, `header` high (the band beside the header,
+/// 4.1), and the tab shown below it. The pane's frame, width and place are the shell's.
+pub fn inspector(
+    ui: &mut Ui,
+    input: &InspectorInput<'_>,
+    st: &mut InspectorUi,
+    out: &mut Vec<InspectorAction>,
+) {
+    let pass = ui.ctx().cumulative_pass_nr();
+    if st.last_pass.is_none_or(|p| p + 1 < pass) {
+        // The pane was away: nothing it had open is left floating.
+        st.changes.came_back(ui.ctx());
+    }
+    st.last_pass = Some(pass);
+    st.follow(input.state, out);
+    let tab = tab_bar(ui, input, out);
+    Tabs::panel(ui, tab.name(), |ui| match tab {
+        InspectorTab::Changes => changes::show(ui, input, &mut st.changes, out),
+        InspectorTab::Plan => plan::show(ui, input),
+        InspectorTab::Context => context::show(ui, input, out),
+        InspectorTab::Model => model::show(ui, input, &mut st.log_open, out),
+    });
+    changes::revert_all(ui.ctx(), input.state, &mut st.changes, out);
+}
+
+/// To-dos done, and all of them.
+fn plan_counts(state: &AppState) -> (usize, usize) {
+    let done = state
+        .todos
+        .iter()
+        .filter(|t| t.status == TodoStatus::Done)
+        .count();
+    (done, state.todos.len())
+}
+
+/// The tab bar, with the badges: the number of changed files and "3/5" of the plan, read as
+/// "2 files" and "3 of 5" (8.3). Narrower than 340 the tabs show their icons only (4.5).
+fn tab_bar(
+    ui: &mut Ui,
+    input: &InspectorInput<'_>,
+    out: &mut Vec<InspectorAction>,
+) -> InspectorTab {
+    let state = input.state;
+    let files = state.changes.len();
+    let (done, total) = plan_counts(state);
+    let narrow = ui.available_width() < look(ui).tokens().layout.inspector_icon_tabs_below;
+    let tabs = InspectorTab::ALL.map(|t| {
+        let tab = Tab::new(t.name()).icon(t.icon());
+        match t {
+            InspectorTab::Changes if files > 0 => tab.badge(Badge::count(files)),
+            InspectorTab::Plan if total > 0 => tab.badge(Badge::text(format!("{done}/{total}"))),
+            _ => tab,
+        }
+    });
+    let mut index = input.tab.index();
+    let resp = ui.add(
+        Tabs::new(names::INSPECTOR, &mut index, tabs)
+            .header_band()
+            .icons_only(narrow),
+    );
+    // The tab bar names each tab by its label; its badge goes to the tab's value. Tabs are
+    // `resp.id.with(index)` (`widgets/tabs.rs`).
+    let spoken = [
+        (
+            InspectorTab::Changes,
+            (files > 0).then(|| files_word(files)),
+        ),
+        (
+            InspectorTab::Plan,
+            (total > 0).then(|| format!("{done} of {total}")),
+        ),
+    ];
+    for (t, value) in spoken {
+        if let Some(v) = value {
+            ui.ctx()
+                .accesskit_node_builder(resp.id.with(t.index()), |n| n.set_value(v));
+        }
+    }
+    let tab = InspectorTab::ALL
+        .get(index)
+        .copied()
+        .unwrap_or(InspectorTab::Changes);
+    if tab != input.tab {
+        out.push(InspectorAction::Tab(tab));
+    }
+    tab
+}
+
+// ---------------------------------------------------------------------------------------
+// Pieces the tabs share
+
+/// "1 file", "2 files".
+pub(crate) fn files_word(n: usize) -> String {
+    if n == 1 {
+        "1 file".to_string()
+    } else {
+        format!("{n} files")
+    }
+}
+
+/// A format of a step at another weight: `small` at weight 500, which has no step of its
+/// own (ui-spec.md 3.5). Without a weight axis the step's own format is used.
+pub(crate) fn weighted(ty: Type, weight: u16, color: Color32, ui: &Ui) -> TextFormat {
+    let look = look(ui);
+    let mut f = look.format(ty, color);
+    if look.weights && !ty.token().mono {
+        f.coords.clear();
+        f.coords.push(b"wght", f32::from(weight));
+    }
+    f
+}
+
+/// Text in a format, read by assistive technology as a label. A cut line has the whole
+/// text as its tooltip (ui-spec.md 5.1).
+pub(crate) fn text_in(ui: &mut Ui, text: &str, format: TextFormat, fit: Fit) -> Response {
+    let color = format.color;
+    let g = crate::ui::theme::layout_format(ui.ctx(), text.to_string(), format, fit);
+    let cut = g.elided;
+    let (rect, resp) = ui.allocate_exact_size(g.size(), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        ui.painter().galley(rect.min, g, color);
+    }
+    let label = text.to_string();
+    resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, &label));
+    if cut {
+        tooltip::show(&resp, text, None);
+    }
+    resp
+}
+
+/// Text in a step and colour (see [`text_in`]).
+pub(crate) fn text(ui: &mut Ui, text: &str, ty: Type, color: Color32, fit: Fit) -> Response {
+    let format = look(ui).format(ty, color);
+    text_in(ui, text, format, fit)
+}
+
+/// A heading: a card's or a section's title.
+pub(crate) fn heading(ui: &mut Ui, text: &str, ty: Type, color: Color32) -> Response {
+    let resp = self::text(ui, text, ty, color, Fit::Truncate(ui.available_width()));
+    let label = text.to_string();
+    resp.widget_info(|| WidgetInfo::labeled(Role::Heading, true, &label));
+    resp
+}
+
+/// A fact: its label in `small` `text_muted` at the left, its value at the right in tabular
+/// figures, cut in the middle when long (a folder keeps its name). Assistive technology
+/// reads one element, the label with the value.
+pub(crate) fn fact(ui: &mut Ui, label: &str, value: &str) -> Response {
+    let look = look(ui);
+    let c = look.colors();
+    let t = look.tokens();
+    let ctx = ui.ctx().clone();
+    let w = ui.available_width();
+    let h = look.line(Type::Small);
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+    let l = look.layout(&ctx, label, Type::Small, c.text_muted, Fit::Extend);
+    let room = (w - l.size().x - t.space.sp8).max(0.0);
+    let shown =
+        crate::ui::theme::elide_middle(value, room, |s| look.numbers_width(&ctx, s, Type::Small));
+    let cut = shown != value;
+    let v = look.layout_numbers(&ctx, shown, Type::Small, c.text, Fit::Extend);
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        p.galley(rect.min, l, c.text_muted);
+        p.galley(pos2(rect.right() - v.size().x, rect.top()), v, c.text);
+    }
+    let (label, value) = (label.to_string(), value.to_string());
+    resp.widget_info(|| WidgetInfo {
+        label: Some(label.clone()),
+        current_text_value: Some(value.clone()),
+        ..WidgetInfo::new(Role::ListItem)
+    });
+    if cut {
+        tooltip::show(&resp, &value, None);
+    }
+    resp
+}
+
+/// An empty state centred in what is left of the region (ui-spec.md 5.16, 6.12).
+pub(crate) fn empty(ui: &mut Ui, icon: Icon, title: &str, body: &str) {
+    let look = look(ui);
+    let t = look.tokens();
+    let c = look.colors();
+    // The empty state's own measure: icon, 8, title, 4, text, at most 360 wide.
+    let w = ui.available_width().min(360.0);
+    let title_h = look
+        .layout(
+            ui.ctx(),
+            title,
+            Type::Subheading,
+            c.text_strong,
+            Fit::Wrap(w),
+        )
+        .size()
+        .y;
+    let text_h = look
+        .layout(ui.ctx(), body, Type::Ui, c.text_muted, Fit::Wrap(w))
+        .size()
+        .y;
+    let h = t.size.fixed.icon_lg + t.space.sp8 + title_h + t.space.sp4 + text_h;
+    ui.add_space(((ui.available_height() - h) / 2.0).max(t.space.sp16));
+    ui.add(EmptyState::new(title).icon(icon).text(body));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_changes_key_is_mod_shift_d() {
+        assert_eq!(
+            CHANGES_KEY,
+            KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::D)
+        );
+        assert!(is_local("local/granite-4.2-3b"));
+        assert!(!is_local("anthropic/claude-opus-5-5"));
+        assert!(!is_local("granite"));
+        assert_eq!(
+            (files_word(1), files_word(2), files_word(0)),
+            ("1 file".into(), "2 files".into(), "0 files".into())
+        );
+    }
+}
