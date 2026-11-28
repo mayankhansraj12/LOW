@@ -2,15 +2,16 @@
 //! speeds, measured with llama-server's own timings for a fixed prompt (twice, the second
 //! run counted), while holding the model's lease so no session's turn interleaves. The
 //! speeds go to the model's `[[local.models]]` entry (`config::edit_local`), where the
-//! switch price and the model pickers read them.
+//! switch price and the model pickers read them. Both runs are one `bench` record in the
+//! usage ledger.
 
 use crate::config::{Config, Paths, edit_local};
 use crate::local_hub::{LocalHub, ManagerStarter};
 use low_providers::CancellationToken;
-use low_types::{BenchResult, SessionId};
+use low_types::{BenchResult, Billing, SessionId, Usage, UsageKind, UsageRecord};
 use serde::Deserialize;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How many tokens each run writes.
 pub const GENERATE: u32 = 64;
@@ -69,6 +70,17 @@ fn speeds(t: &Timings) -> anyhow::Result<(f32, f32)> {
     ))
 }
 
+/// What [`measure`] found: the second run's speeds, and what both runs read and wrote.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Measured {
+    pub read_tps: f32,
+    pub gen_tps: f32,
+    /// Both runs' tokens, from the server's timings.
+    pub usage: Usage,
+    /// From the first run's start to the second's end.
+    pub wall_ms: u64,
+}
+
 /// Read [`PROMPT`] and write [`GENERATE`] tokens on the llama-server at `base_url` (its
 /// OpenAI address, ending in `/v1`, or its root), twice, with the cache off so the prompt
 /// is read each time; the second run's speeds.
@@ -76,7 +88,7 @@ pub async fn measure(
     base_url: &str,
     api_key: &str,
     cancel: &CancellationToken,
-) -> anyhow::Result<(f32, f32)> {
+) -> anyhow::Result<Measured> {
     let root = base_url.trim_end_matches('/').trim_end_matches("/v1");
     let url = format!("{root}/completion");
     let client = low_providers::http::client(Duration::from_secs(10));
@@ -88,6 +100,8 @@ pub async fn measure(
         "temperature": 0.0,
         "stream": false,
     });
+    let begun = Instant::now();
+    let mut usage = Usage::default();
     let mut last = None;
     for _ in 0..2 {
         let mut req = client.post(&url).timeout(RUN_LIMIT).json(&body);
@@ -105,9 +119,48 @@ pub async fn measure(
             r = resp.json() => r?,
             _ = cancel.cancelled() => anyhow::bail!("cancelled"),
         };
-        last = Some(speeds(&c.timings.unwrap_or_default())?);
+        let t = c.timings.unwrap_or_default();
+        last = Some(speeds(&t)?);
+        usage.input += t.prompt_n as u64;
+        usage.output += t.predicted_n as u64;
     }
-    last.ok_or_else(|| anyhow::anyhow!("nothing was measured"))
+    let (read_tps, gen_tps) = last.ok_or_else(|| anyhow::anyhow!("nothing was measured"))?;
+    Ok(Measured {
+        read_tps,
+        gen_tps,
+        usage,
+        wall_ms: begun.elapsed().as_millis() as u64,
+    })
+}
+
+/// The measurement of the local model `id` as one record of its two requests: no
+/// session, no project, no money.
+fn bench_record(id: &str, m: &Measured) -> UsageRecord {
+    let at_ms = crate::usage::now_ms();
+    UsageRecord {
+        at_ms,
+        day: crate::usage::day_of(at_ms),
+        session: None,
+        seq: 0,
+        turn: None,
+        parent: None,
+        project: String::new(),
+        provider: "local".into(),
+        model: id.to_string(),
+        served: None,
+        kind: UsageKind::Bench,
+        billing: Billing::Local,
+        usage: m.usage.clone(),
+        cost_usd: None,
+        api_equiv_usd: None,
+        price: None,
+        wall_ms: m.wall_ms,
+        ttft_ms: None,
+        retries: 0,
+        requests: 2,
+        approx: false,
+        partial: m.usage.is_empty(),
+    }
 }
 
 /// The config id of `model`, which must have a `[[local.models]]` entry to write to.
@@ -163,7 +216,9 @@ pub async fn run_on(
     }
     .await;
     gate.release(&user);
-    let (read_tps, gen_tps) = measured?;
+    let m = measured?;
+    crate::usage::ledger_sink(paths, cfg).record(&bench_record(&id, &m));
+    let (read_tps, gen_tps) = (m.read_tps, m.gen_tps);
     edit_local::set_speeds(paths, &id, read_tps, gen_tps)?;
     Ok(BenchResult {
         model: id,
@@ -329,6 +384,28 @@ pub(crate) mod tests {
         let cfg = crate::config::load_user(&paths).unwrap();
         let m = cfg.local_model("tiny").unwrap();
         assert_eq!((m.read_tps, m.gen_tps), (Some(400.0), Some(40.0)));
+
+        // Both runs are one `bench` record in the ledger, with what they read and wrote.
+        let dir = paths.usage_dir();
+        let ledger = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|x| x == "jsonl") && !p.ends_with("prices.jsonl"))
+            .expect("a ledger");
+        let (records, _) = crate::usage::ledger::read_ledger(&ledger).unwrap();
+        assert_eq!(records.len(), 1, "{records:?}");
+        let b = &records[0];
+        assert_eq!(
+            (b.kind, b.billing, b.requests),
+            (UsageKind::Bench, Billing::Local, 2)
+        );
+        assert_eq!((b.provider.as_str(), b.model.as_str()), ("local", "tiny"));
+        assert_eq!((b.usage.input, b.usage.output), (1600, 128));
+        assert_eq!(
+            (b.session.as_ref(), b.project.as_str(), b.cost_usd),
+            (None, "", None)
+        );
 
         let err = run_on(&hub, &paths, &cfg, "nope", &CancellationToken::new())
             .await
