@@ -37,6 +37,8 @@ public enum ChatActivity: Hashable, Sendable {
     /// A tool waits for the user's decision, and meanwhile the model serves the session it
     /// was lent to (6.8).
     case approvalLent
+    /// The model sums up the conversation for a new epoch, whatever phase that is in.
+    case compacting
 
     /// What a session's status says it is doing. A local model loads while the status
     /// says so (`loading`, with what it needs of the memory LOW may use once the server
@@ -50,6 +52,7 @@ public enum ChatActivity: Hashable, Sendable {
         if let server = status.server, !server.ready {
             return .loading(model: server.model, needsMib: nil, budgetMib: nil)
         }
+        if status.compacting { return .compacting }
         switch status.phase {
         case .idle, .unknown:
             return status.lastTurn.map(ChatActivity.done) ?? .fresh
@@ -71,7 +74,7 @@ public enum ChatActivity: Hashable, Sendable {
     /// second while it is on screen.
     public var showsClock: Bool {
         switch self {
-        case .waiting, .thinking, .writing, .tool, .approval: true
+        case .waiting, .thinking, .writing, .tool, .approval, .compacting: true
         case .fresh, .done, .loading, .reading, .question, .queued, .approvalLent: false
         }
     }
@@ -183,6 +186,8 @@ public struct ChatStatusLine: Hashable, Sendable {
             return ChatStatusLine(
                 glyph: .approval, text: "Waiting for your approval",
                 detail: " · the model is serving another session", stops: false)
+        case .compacting:
+            return ChatStatusLine(glyph: .spinner, text: "Compacting", detail: clock, stops: true)
         }
     }
 }

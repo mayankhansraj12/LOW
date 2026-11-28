@@ -91,6 +91,8 @@ public enum DiffLoad: Equatable, Sendable {
     /// A rewind took the conversation back before a message: its text, for the composer
     /// (6.10, "Afterwards").
     @ObservationIgnored public var onRewound: (@MainActor (String) -> Void)?
+    /// Set by the app: a toast after a revert or a rewind ("Rewound · 2 files restored").
+    @ObservationIgnored public var onToast: (@MainActor (String) -> Void)?
 
     @ObservationIgnored private let session: SessionID
     @ObservationIgnored private let client: any LowClient
@@ -360,15 +362,37 @@ public enum DiffLoad: Equatable, Sendable {
         guard let confirmation = revert else { return }
         revertScope = nil
         let listed = Set(changes.map(\.path))
+        var reverted: [String] = []
         for file in confirmation.files
         where listed.contains(file.path) && !queuedReverts.contains(file.path) {
             let queued = busy
             if queued { queuedReverts.insert(file.path) }
             do {
                 try await client.op(session, .revertFile(path: file.path))
+                if !queued { reverted.append(file.path) }
             } catch {
                 queuedReverts.remove(file.path)
             }
+        }
+        if let toast = Self.revertedToast(reverted) { onToast?(toast) }
+    }
+
+    /// The toast after a revert (6.9): "Reverted src/lexer.rs", or how many files.
+    public nonisolated static func revertedToast(_ paths: [String]) -> String? {
+        switch paths.count {
+        case 0: nil
+        case 1: "Reverted \(paths[0])"
+        default: "Reverted \(paths.count) files"
+        }
+    }
+
+    /// The toast after a rewind (6.10): "Rewound · 2 files restored", or "Rewound" when no
+    /// file was put back.
+    public nonisolated static func rewoundToast(files: Int) -> String {
+        switch files {
+        case 0: "Rewound"
+        case 1: "Rewound · 1 file restored"
+        default: "Rewound · \(files) files restored"
         }
     }
 
@@ -435,6 +459,7 @@ public enum DiffLoad: Equatable, Sendable {
             to: state.to, conversation: state.choice.conversation, files: state.choice.files)
         guard (try? await client.op(session, op)) != nil else { return }
         if state.choice.conversation { onRewound?(state.text) }
+        onToast?(Self.rewoundToast(files: state.choice.files ? state.files?.count ?? 0 : 0))
     }
 
     /// "Stop turn", beside the disabled "Rewind".

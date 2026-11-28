@@ -257,10 +257,15 @@ struct InspectorTests {
         #expect(delete.title == "Delete tests/lexer_peek.rs?")
         #expect(delete.message == "This session created it.")
         #expect(delete.action == "Delete file" && delete.isDeletion)
+        var toasts: [String] = []
+        inspector.onToast = { toasts.append($0) }
         await inspector.confirmRevert()
         #expect(try ops(host) == [.revertFile(path: "tests/lexer_peek.rs")])
         #expect(inspector.revert == nil)
         #expect(inspector.queuedReverts.isEmpty)
+        #expect(toasts == ["Reverted tests/lexer_peek.rs"])
+        #expect(InspectorModel.revertedToast(["a", "b"]) == "Reverted 2 files")
+        #expect(InspectorModel.revertedToast([]) == nil)
     }
 
     @Test("Revert all asks in a dialog, then sends one revert_file per file")
@@ -415,13 +420,18 @@ struct InspectorTests {
 
             inspector.chooseRewind(choice)
             #expect(inspector.canRewind)
+            var toasts: [String] = []
+            inspector.onToast = { toasts.append($0) }
             await inspector.confirmRewind()
             #expect(inspector.rewind == nil)
             #expect(
                 try ops(host).last
                     == .rewind(to: 5, conversation: choice.conversation, files: choice.files),
                 "\(choice)")
+            // "Rewound · 2 files restored" (6.10), or "Rewound" when files stay.
+            #expect(toasts == [choice.files ? "Rewound · 2 files restored" : "Rewound"])
         }
+        #expect(InspectorModel.rewoundToast(files: 1) == "Rewound · 1 file restored")
         #expect(
             RewindChoice.conversationAndFiles.conversation
                 && RewindChoice.conversationAndFiles.files)
