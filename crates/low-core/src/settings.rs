@@ -539,7 +539,7 @@ mod tests {
         let cfg = get(&paths).0;
         assert_eq!(cfg.default_effort, None);
         assert_eq!(cfg.local.port, None);
-        assert!(cfg.providers.get("work-proxy").is_none());
+        assert!(!cfg.providers.contains_key("work-proxy"));
         assert_eq!(cfg.keys["app.palette"].chords(), ["cmd+shift+p"]);
         // Back to the default: the entry goes.
         set_keys(&paths, "app.palette", None).unwrap();
