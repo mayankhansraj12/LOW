@@ -86,6 +86,11 @@ impl Paths {
     pub fn trust_file(&self) -> PathBuf {
         self.state.join("trust.toml")
     }
+    /// Where a running app listens for `low app` and `/app` (Unix; Windows uses the
+    /// named pipe `\\.\pipe\low-app-<user>` instead).
+    pub fn app_socket(&self) -> PathBuf {
+        self.state.join("app.sock")
+    }
     pub fn calibration_file(&self) -> PathBuf {
         self.cache.join("calibration.json")
     }

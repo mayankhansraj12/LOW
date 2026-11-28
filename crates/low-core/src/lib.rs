@@ -2,15 +2,19 @@
 //! tools, permissions and sessions.
 
 pub mod auth;
+pub mod bench;
 pub mod catalog;
 pub mod changes;
+pub mod commands;
 pub mod config;
 pub mod context;
 pub mod engine;
 pub mod host;
 pub mod host_models;
+pub mod ipc;
 pub mod jobs;
 pub mod local;
+pub mod local_gate;
 pub mod local_hub;
 pub mod local_provider;
 pub mod memory;
@@ -25,4 +29,5 @@ pub mod setup;
 #[cfg(test)]
 mod testserver;
 pub mod tools;
+pub mod trust;
 pub mod wiring;

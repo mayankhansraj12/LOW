@@ -1,6 +1,7 @@
 //! Configuration: file locations, schema and loading.
 
 pub mod edit;
+pub mod edit_local;
 pub mod paths;
 pub mod project;
 pub mod schema;
