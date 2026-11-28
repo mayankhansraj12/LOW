@@ -2,25 +2,15 @@ import LowModels
 import LowProtocol
 import SwiftUI
 
-/// Settings › Permissions (6.4): the default mode as radio cards, the allow, ask and deny
-/// rules (each checked by the host's parser before it is added), the folders LOW may also
+/// Settings › Permissions (6.4): the default mode as radio cards, the OS sandbox (its
+/// switches, its status with "Check again" and its probes), the allow, ask and deny rules (each checked by the host's parser before it is added), the folders LOW may also
 /// write to, and what is always protected.
 struct PermissionsPage: View {
     let model: SettingsModel
 
     var body: some View {
         DefaultModeGroup(model: model)
-        VStack(alignment: .leading, spacing: Tokens.Space.sp8) {
-            SettingsGroupTitle("Sandbox")
-            Card {
-                CatalogRow(model, "sandbox.enabled")
-                CardDivider()
-                CatalogRow(model, "sandbox.network")
-            }
-            if let row = SettingsCatalog.row("sandbox.status") {
-                SettingsNote(row.detail ?? "")
-            }
-        }
+        SandboxGroup(model: model)
         VStack(alignment: .leading, spacing: Tokens.Space.sp8) {
             SettingsGroupTitle("Rules")
             SettingsNote(SettingsCatalog.rulesHelp)
@@ -172,6 +162,68 @@ private struct FoldersGroup: View {
             }
             .settingsHighlight(model.isHighlighted(row.id))
             .id(row.id)
+        }
+    }
+}
+
+/// "Sandbox" (wave 5 plan 4.7): the two switches, then the status line with "Check again",
+/// and the probes under "Details".
+private struct SandboxGroup: View {
+    let model: SettingsModel
+    @State private var sandbox: SandboxModel?
+    @State private var details = false
+    @Environment(\.look) private var look
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.sp8) {
+            SettingsGroupTitle("Sandbox")
+            Card {
+                CatalogRow(model, "sandbox.enabled")
+                CardDivider()
+                CatalogRow(model, "sandbox.network")
+                CardDivider()
+                status
+            }
+            .settingsHighlight(model.isHighlighted("sandbox.status"))
+            .id("sandbox.status")
+            if let row = SettingsCatalog.row("sandbox.status") {
+                SettingsNote(row.detail ?? "")
+            }
+        }
+        .task {
+            let m = sandbox ?? SandboxModel(settings: model)
+            sandbox = m
+            await m.load()
+        }
+    }
+
+    @ViewBuilder private var status: some View {
+        let current = sandbox?.status
+        SettingsRow("Sandbox status", detail: SandboxModel.line(current)) {
+            LowButton(
+                sandbox?.buttonTitle ?? "Check again", size: .small,
+                isLoading: sandbox?.checking ?? false
+            ) {
+                Task { await sandbox?.check() }
+            }
+            .disabled(sandbox == nil || sandbox?.checking == true)
+        }
+        let probes = SandboxModel.probeLines(current)
+        if !probes.isEmpty {
+            Disclosure(isExpanded: $details, name: "Details") {
+                Text("Details").lowFont(.ui).foregroundStyle(look.color(.text))
+            } content: {
+                VStack(alignment: .leading, spacing: Tokens.Space.sp4) {
+                    ForEach(probes, id: \.self) { line in
+                        Text(line)
+                            .lowFont(.small)
+                            .foregroundStyle(look.color(.textMuted))
+                            .textSelection(.enabled)
+                    }
+                }
+                .padding(.bottom, Tokens.Space.sp8)
+            }
+            .padding(.horizontal, Tokens.Space.sp12)
         }
     }
 }
