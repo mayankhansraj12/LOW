@@ -16,7 +16,7 @@
 //! The dock, bottom-up: 8 of space, the status line, the composer, the plan strip when there
 //! are to-dos, and the queued messages.
 
-use super::completion::{self, Completion, FileItem, KeyAction};
+use super::completion::{self, CommandItem, Completion, FileItem, KeyAction};
 use super::pickers::{self, AddAction, AddChoice, ModelAction, ModelChoice, Place};
 use super::status_line::{self, StatusAction, StatusProps};
 use super::{plan_strip, queued};
@@ -93,6 +93,8 @@ pub struct ComposerProps<'a> {
     pub models: &'a [ModelChoice<'a>],
     /// The project's files for `@` completion; `None` until known.
     pub files: Option<&'a [FileItem]>,
+    /// The user's own commands, which `/` completion offers after the built-in ones.
+    pub commands: &'a [CommandItem],
     /// Files dragged over the chat area: the box is outlined and the status line says
     /// what a drop does.
     pub dragged_files: usize,
@@ -123,6 +125,7 @@ impl<'a> ComposerProps<'a> {
             send_with_mod_enter: false,
             models: &[],
             files: None,
+            commands: &[],
             dragged_files: 0,
             chat_height: f32::INFINITY,
             activity: None,
@@ -177,16 +180,18 @@ fn plan_badge(ui: &mut Ui, look: &Look) {
     }
 }
 
-/// Where a session's model runs, as far as its state tells: the `local` provider is this
-/// computer; a model whose reading speed is that of a local one is a server the user runs;
-/// the rest are cloud models.
+/// Where a session's model runs: as the host says (`AppState::place`, from the snapshot
+/// and `ModelChanged`), or, when it does not, as far as the state tells: the `local`
+/// provider is this computer; a model whose reading speed is that of a local one is a
+/// server the user runs; the rest are cloud models.
 pub fn place_of(state: &AppState) -> Place {
-    if state.model.starts_with("local/") {
-        Place::ThisComputer
-    } else if state.meter.read_tps > 0.0 && state.meter.read_tps < 5000.0 {
-        Place::Server
-    } else {
-        Place::Cloud
+    match state.place {
+        Some(low_types::ModelPlace::Local) => Place::ThisComputer,
+        Some(low_types::ModelPlace::Server) => Place::Server,
+        Some(low_types::ModelPlace::Cloud) => Place::Cloud,
+        None if state.model.starts_with("local/") => Place::ThisComputer,
+        None if state.meter.read_tps > 0.0 && state.meter.read_tps < 5000.0 => Place::Server,
+        None => Place::Cloud,
     }
 }
 
@@ -682,7 +687,7 @@ pub fn composer_area(
     completion.set_caret(caret);
     let files = props.files;
     let shown = if enabled && !submit {
-        completion.update(&ctx, draft, caret, files)
+        completion.update(&ctx, draft, caret, files, props.commands)
     } else {
         completion.close();
         None

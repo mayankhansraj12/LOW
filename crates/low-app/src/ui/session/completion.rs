@@ -99,20 +99,49 @@ pub fn token_at(text: &str, caret: usize) -> Option<Token> {
     })
 }
 
-/// A command the popup offers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A command the popup offers: a built-in one, or one of the user's own.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandItem {
-    pub name: &'static str,
-    pub args: &'static str,
-    pub about: &'static str,
+    /// With its slash: `/compact`.
+    pub name: String,
+    pub args: String,
+    pub about: String,
 }
 
-/// The commands, in the order of `slash::COMMANDS` (the `# <note>` line is not one).
-pub fn commands() -> impl Iterator<Item = CommandItem> {
-    slash::COMMANDS
+impl CommandItem {
+    pub fn new(name: impl Into<String>, args: impl Into<String>, about: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            args: args.into(),
+            about: about.into(),
+        }
+    }
+
+    /// One of the user's own commands (`low_core::commands`), with "your command" when it
+    /// has no description.
+    pub fn user(c: &low_core::commands::UserCommand) -> Self {
+        Self::new(
+            c.name.clone(),
+            c.argument_hint.clone().unwrap_or_default(),
+            c.description
+                .clone()
+                .unwrap_or_else(|| "your command".to_string()),
+        )
+    }
+}
+
+/// The commands, in the order of `slash::COMMANDS` (the `# <note>` line is not one), then
+/// the user's own `user` that no built-in one has the name of.
+pub fn commands(user: &[CommandItem]) -> impl Iterator<Item = CommandItem> + '_ {
+    let builtin = slash::COMMANDS
         .iter()
         .filter(|(name, _, _)| name.starts_with('/'))
-        .map(|(name, args, about)| CommandItem { name, args, about })
+        .map(|(name, args, about)| CommandItem::new(*name, *args, *about));
+    let own = user
+        .iter()
+        .filter(|c| c.name.starts_with('/') && !slash::is_builtin(&c.name))
+        .cloned();
+    builtin.chain(own)
 }
 
 fn subsequence(needle: &str, hay: &str) -> bool {
@@ -121,15 +150,15 @@ fn subsequence(needle: &str, hay: &str) -> bool {
 }
 
 /// The commands for a query (typed after `/`): those starting with it, then those that
-/// contain its letters in order.
-pub fn match_commands(query: &str) -> Vec<CommandItem> {
+/// contain its letters in order; the built-in ones before the user's `user`.
+pub fn match_commands(query: &str, user: &[CommandItem]) -> Vec<CommandItem> {
     let q = query.to_lowercase();
     let (mut prefix, mut other) = (Vec::new(), Vec::new());
-    for c in commands() {
-        let name = &c.name[1..];
+    for c in commands(user) {
+        let name = c.name[1..].to_lowercase();
         if name.starts_with(&q) {
             prefix.push(c);
-        } else if subsequence(&q, name) {
+        } else if subsequence(&q, &name) {
             other.push(c);
         }
     }
@@ -140,26 +169,17 @@ pub fn match_commands(query: &str) -> Vec<CommandItem> {
 /// At most this many files are offered (ui-spec.md 5.17).
 pub const FILE_LIMIT: usize = 50;
 
-/// The files for a query (typed after `@`): paths that start with it, then paths that
-/// contain its letters in order, each in path order, best 50. This is the order of the
-/// bridge's `complete.files`; the shared fuzzy scorer of ui-spec.md 11.1 takes its place
-/// once low-view has one.
+/// The files for a query (typed after `@`), best first by the shared fuzzy scorer
+/// (`low_view::fuzzy`, ui-spec.md 11.1); equal scores keep path order. Best 50.
 pub fn match_files(files: &[FileItem], query: &str) -> Vec<FileItem> {
-    let q = query.to_lowercase();
-    let (mut prefix, mut other) = (Vec::new(), Vec::new());
-    for f in files {
-        let lower = f.path.to_lowercase();
-        if lower.starts_with(&q) {
-            if prefix.len() < FILE_LIMIT {
-                prefix.push(f.clone());
-            }
-        } else if other.len() < FILE_LIMIT && subsequence(&q, &lower) {
-            other.push(f.clone());
-        }
+    if query.is_empty() {
+        return files.iter().take(FILE_LIMIT).cloned().collect();
     }
-    prefix.extend(other);
-    prefix.truncate(FILE_LIMIT);
-    prefix
+    low_view::fuzzy::rank(query, files, |f| f.path.as_str())
+        .into_iter()
+        .take(FILE_LIMIT)
+        .map(|r| r.item.clone())
+        .collect()
 }
 
 /// An item of the popup.
@@ -181,7 +201,7 @@ impl Item {
     /// Its accessible name.
     pub fn name(&self) -> &str {
         match self {
-            Item::Command(c) => c.name,
+            Item::Command(c) => &c.name,
             Item::File(f) => &f.path,
         }
     }
@@ -309,13 +329,15 @@ impl Completion {
     }
 
     /// The token and items for the text and caret now; `files` is what file completion
-    /// searches (`None`: not known yet). Waits 80 ms after a change of the file query.
+    /// searches (`None`: not known yet), `user` the user's own commands. Waits 80 ms after
+    /// a change of the file query.
     pub fn update(
         &mut self,
         ctx: &Context,
         text: &str,
         caret: Option<usize>,
         files: Option<&[FileItem]>,
+        user: &[CommandItem],
     ) -> Option<(Token, Vec<Item>)> {
         let token = caret.and_then(|c| token_at(text, c));
         let Some(token) = token else {
@@ -330,7 +352,7 @@ impl Completion {
         }
         self.dismissed = None;
         let items: Vec<Item> = match token.kind {
-            Kind::Commands => match_commands(&token.query)
+            Kind::Commands => match_commands(&token.query, user)
                 .into_iter()
                 .map(Item::Command)
                 .collect(),
@@ -509,11 +531,11 @@ impl Completion {
         let ctx = ui.ctx().clone();
         match item {
             Item::Command(cmd) => {
-                let about = look.layout(&ctx, cmd.about, Type::Small, c.text_muted, Fit::Extend);
+                let about = look.layout(&ctx, &cmd.about, Type::Small, c.text_muted, Fit::Extend);
                 let about_w = about.size().x.min(w * 0.5);
                 let about = look.layout(
                     &ctx,
-                    cmd.about,
+                    &cmd.about,
                     Type::Small,
                     c.text_muted,
                     Fit::Truncate(about_w),
@@ -528,10 +550,10 @@ impl Completion {
                 );
                 let room = (rect.width() - 2.0 * pad - about.size().x - gap).max(0.0);
                 let mut job = LayoutJob::default();
-                job.append(cmd.name, 0.0, look.format(Type::CodeSmall, c.text));
+                job.append(&cmd.name, 0.0, look.format(Type::CodeSmall, c.text));
                 if !cmd.args.is_empty() {
                     job.append(" ", 0.0, look.format(Type::CodeSmall, c.text_muted));
-                    job.append(cmd.args, 0.0, look.format(Type::CodeSmall, c.text_muted));
+                    job.append(&cmd.args, 0.0, look.format(Type::CodeSmall, c.text_muted));
                 }
                 job.wrap = TextWrapping {
                     max_width: room,
@@ -640,11 +662,9 @@ fn foot_row(ui: &mut Ui, look: &Look, w: f32) {
 }
 
 /// The project's files and folders for file completion, walked once in the background
-/// the first time they are asked for: relative paths with `/`, folders ending in `/`,
-/// hidden entries left out, sorted, at most 50,000 (as the bridge keeps).
-///
-/// The agent's own tools also leave out what `.gitignore` ignores; low-core's walker that
-/// does is private to it, so this one does not yet.
+/// the first time they are asked for, by low-core's walker (`low_core::files`): what the
+/// agent's own tools see, `.gitignore` honoured, hidden entries and links left out, sorted,
+/// at most 50,000 (as the bridge keeps).
 #[derive(Clone, Default)]
 pub struct ProjectFiles {
     root: std::path::PathBuf,
@@ -653,7 +673,7 @@ pub struct ProjectFiles {
 }
 
 /// At most this many paths are kept (the bridge's limit).
-pub const MAX_FILES: usize = 50_000;
+pub const MAX_FILES: usize = low_core::files::MAX_FILES;
 
 impl ProjectFiles {
     pub fn new(root: impl Into<std::path::PathBuf>) -> Self {
@@ -685,40 +705,15 @@ impl ProjectFiles {
     }
 }
 
-/// Walk `root` breadth first: near files before deep ones when the limit is reached.
+/// The files and folders under `root` as completion offers them (`low_core::files`).
 pub fn walk(root: &std::path::Path) -> Vec<FileItem> {
-    let mut out = Vec::new();
-    let mut queue = std::collections::VecDeque::from([std::path::PathBuf::new()]);
-    while let Some(rel) = queue.pop_front() {
-        let Ok(dir) = std::fs::read_dir(root.join(&rel)) else {
-            continue;
-        };
-        let mut entries: Vec<(String, bool)> = dir
-            .flatten()
-            .filter_map(|e| {
-                let name = e.file_name().to_string_lossy().into_owned();
-                let ty = e.file_type().ok()?;
-                (!name.starts_with('.') && !ty.is_symlink()).then(|| (name, ty.is_dir()))
-            })
-            .collect();
-        entries.sort();
-        for (name, dir) in entries {
-            let path = rel.join(&name);
-            let shown = path.to_string_lossy().replace('\\', "/");
-            if dir {
-                out.push(FileItem::folder(shown));
-                queue.push_back(path);
-            } else {
-                out.push(FileItem::file(shown));
-            }
-            if out.len() >= MAX_FILES {
-                out.sort_by(|a, b| a.path.cmp(&b.path));
-                return out;
-            }
-        }
-    }
-    out.sort_by(|a, b| a.path.cmp(&b.path));
-    out
+    low_core::files::project_files(root, MAX_FILES)
+        .into_iter()
+        .map(|f| FileItem {
+            path: f.path,
+            dir: f.dir,
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -758,16 +753,36 @@ mod tests {
 
     #[test]
     fn commands_match_by_prefix_then_subsequence() {
-        let names = |q: &str| -> Vec<&str> { match_commands(q).iter().map(|c| c.name).collect() };
+        let names = |q: &str| -> Vec<String> {
+            match_commands(q, &[]).into_iter().map(|c| c.name).collect()
+        };
         assert_eq!(names("co"), ["/context", "/compact"]);
         assert_eq!(names("cpt"), ["/compact"]);
-        assert!(names("").len() >= 10 && !names("").contains(&"# <note>"));
+        assert!(names("").len() >= 10 && !names("").iter().any(|n| n == "# <note>"));
         assert!(names("zzz").is_empty());
         assert_eq!(names("th")[..2], ["/theme", "/thinking"]);
     }
 
     #[test]
-    fn files_match_by_prefix_then_subsequence_best_50() {
+    fn the_users_commands_follow_the_built_in_ones_and_never_replace_them() {
+        let user = [
+            CommandItem::new("/review", "<file>", "Review a file"),
+            CommandItem::new("/compact", "", "Mine"),
+        ];
+        let found = match_commands("rev", &user);
+        assert_eq!(
+            found,
+            [CommandItem::new("/review", "<file>", "Review a file")]
+        );
+        let compact = match_commands("compact", &user);
+        assert_eq!(compact.len(), 1, "a built-in name is offered once");
+        assert_ne!(compact[0].about, "Mine");
+        let all = match_commands("", &user);
+        assert_eq!(all.last().map(|c| c.name.as_str()), Some("/review"));
+    }
+
+    #[test]
+    fn files_rank_by_the_shared_fuzzy_scorer_best_50() {
         let files: Vec<FileItem> = [
             FileItem::file("README.md"),
             FileItem::folder("src"),
@@ -781,20 +796,18 @@ mod tests {
         let paths = |q: &str| -> Vec<String> {
             match_files(&files, q).into_iter().map(|f| f.path).collect()
         };
-        assert_eq!(
-            paths("src/pa"),
-            ["src/parse.rs", "src/parser/", "src/parser/number.rs"]
-        );
-        assert_eq!(
-            paths("pars"),
-            [
-                "src/parse.rs",
-                "src/parser/",
-                "src/parser/number.rs",
-                "tests/parse_all.rs"
-            ]
-        );
+        assert!(paths("src/pa")[0].starts_with("src/parse"));
+        assert_eq!(paths("src/pa").len(), 3, "tests/parse_all.rs has no /pa");
+        // A word start scores above letters scattered inside one.
+        assert!(paths("pars")[0].starts_with("src/parse"));
+        assert_eq!(paths("srclib")[0], "src/lib.rs");
+        assert!(paths("pars").contains(&"tests/parse_all.rs".to_string()));
         assert!(paths("zzz").is_empty());
+        assert_eq!(
+            paths("").len(),
+            files.len(),
+            "no query: every path, in order"
+        );
         let many: Vec<FileItem> = (0..80)
             .map(|i| FileItem::file(format!("f{i}.rs")))
             .collect();
@@ -805,7 +818,7 @@ mod tests {
     fn an_item_replaces_its_token_and_adds_a_space() {
         let mut text = String::from("/co");
         let token = token_at(&text, 3).unwrap();
-        let compact = match_commands("compact")[0];
+        let compact = match_commands("compact", &[]).remove(0);
         let caret = insert(&mut text, &token, &Item::Command(compact));
         assert_eq!((text.as_str(), caret), ("/compact ", 9));
 
@@ -846,6 +859,12 @@ mod tests {
                 "src/parser/number.rs"
             ]
         );
+        // What `.gitignore` ignores is left out, as the agent's tools leave it out.
+        std::fs::create_dir_all(dir.join("target")).unwrap();
+        std::fs::write(dir.join("target/out.o"), "x").unwrap();
+        std::fs::write(dir.join(".gitignore"), "target/\n").unwrap();
+        let paths: Vec<String> = walk(&dir).into_iter().map(|f| f.path).collect();
+        assert!(!paths.iter().any(|p| p.starts_with("target")), "{paths:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

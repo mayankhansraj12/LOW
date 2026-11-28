@@ -19,7 +19,7 @@
 
 use crate::ui::inspector::{InspectorAction, RewindDialog, rewind};
 use crate::ui::session::approval::{self, CardAction, CardProps};
-use crate::ui::session::completion::ProjectFiles;
+use crate::ui::session::completion::{CommandItem, ProjectFiles};
 use crate::ui::session::composer::{self, ComposerProps, DockAction};
 use crate::ui::session::pickers::{ModelAction, ModelChoice, Place};
 use crate::ui::session::transcript::{self, Action, Settings, Transcript};
@@ -96,6 +96,8 @@ pub struct SessionUi {
     requests: Vec<SessionRequest>,
     /// The user's own commands (`<config>/commands`, and the folder's when it is trusted).
     commands: Vec<UserCommand>,
+    /// The same, as `/` completion offers them.
+    command_items: Vec<CommandItem>,
 }
 
 /// What the session view asks of the shell around it.
@@ -142,6 +144,7 @@ impl SessionUi {
             cache_note: None,
             requests: Vec::new(),
             commands: Vec::new(),
+            command_items: Vec::new(),
         }
     }
 
@@ -152,6 +155,7 @@ impl SessionUi {
             .into_iter()
             .filter(|c| !slash::is_builtin(&c.name))
             .collect();
+        self.command_items = self.commands.iter().map(CommandItem::user).collect();
     }
 
     /// The user's own commands, as [`set_commands`](Self::set_commands) gave them.
@@ -479,6 +483,7 @@ impl SessionUi {
         props.auto_allowed = self.auto_allowed;
         props.chat_height = ctx.content_rect().height();
         props.files = files.as_deref().map(Vec::as_slice);
+        props.commands = &self.command_items;
         props.plan = self.plan;
         props.activity = self.queue.as_ref().map(|q| q.activity(&self.state.meter));
         props.note = self.cache_note.as_deref();

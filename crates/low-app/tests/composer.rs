@@ -8,7 +8,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use low_app::OpSink;
 use low_app::ui::session::approval::{self, CardAction, CardProps};
-use low_app::ui::session::completion::FileItem;
+use low_app::ui::session::completion::{CommandItem, FileItem};
 use low_app::ui::session::composer::{self, ComposerProps, DockAction};
 use low_app::ui::session::pickers::{ModelAction, Place};
 use low_app::ui::theme::{self, Look};
@@ -84,6 +84,8 @@ struct Session {
     loading: bool,
     /// The model runs on the ChatGPT plan.
     plan: bool,
+    /// The user's own commands.
+    commands: Vec<CommandItem>,
 }
 
 impl Session {
@@ -107,6 +109,7 @@ impl Session {
             mod_enter: false,
             loading: false,
             plan: false,
+            commands: Vec::new(),
         }
     }
 
@@ -134,6 +137,7 @@ fn draw(ui: &mut egui::Ui, s: &mut Session) {
         mod_enter,
         loading,
         plan,
+        commands,
     } = s;
     egui::Panel::bottom("dock").show(ui, |ui| {
         let mut props = ComposerProps::new(state);
@@ -142,6 +146,7 @@ fn draw(ui: &mut egui::Ui, s: &mut Session) {
         props.send_with_mod_enter = *mod_enter;
         props.place = Place::ThisComputer;
         props.files = Some(files);
+        props.commands = commands;
         props.chat_height = 800.0;
         props.plan = *plan;
         if *loading {
@@ -580,6 +585,45 @@ fn completion_opens_on_slash_and_at_filters_and_inserts() {
         .click();
     h.run();
     assert_eq!(h.state().draft, "/stats ");
+}
+
+#[test]
+fn slash_completion_offers_the_users_own_commands_after_the_built_in_ones() {
+    let mut s = Session::new(snapshot(false));
+    s.commands = vec![
+        CommandItem::new("/review", "<file>", "Review a file"),
+        CommandItem::new("/compact", "", "Mine"),
+    ];
+    let mut h = harness(s);
+    h.run();
+    focus_text(&mut h);
+    type_in(&mut h, "/rev");
+    let shown: Vec<String> = h
+        .get_all_by_role(Role::ListBoxOption)
+        .filter_map(|n| n.accesskit_node().label())
+        .collect();
+    assert_eq!(shown, ["/review"]);
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(h.state().draft, "/review ");
+    // A built-in name is offered once, as the built-in command.
+    h.state_mut().draft.clear();
+    h.run();
+    type_in(&mut h, "/compact");
+    assert_eq!(h.get_all_by_role(Role::ListBoxOption).count(), 1);
+}
+
+#[test]
+fn the_place_comes_from_the_host_when_it_says() {
+    use low_app::ui::session::composer::place_of;
+    let mut snap = snapshot(false);
+    assert_eq!(place_of(&AppState::new(&snap, false)), Place::ThisComputer);
+    snap.place = Some(low_types::ModelPlace::Server);
+    assert_eq!(place_of(&AppState::new(&snap, false)), Place::Server);
+    snap.model = ModelRef::new("lab", "qwen");
+    snap.place = None;
+    assert_eq!(place_of(&AppState::new(&snap, false)), Place::Cloud);
+    snap.place = Some(low_types::ModelPlace::Local);
+    assert_eq!(place_of(&AppState::new(&snap, false)), Place::ThisComputer);
 }
 
 /// The left side of the status line, phase by phase (ui-spec.md 5.18).
