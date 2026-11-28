@@ -352,8 +352,9 @@ the app to carry out:
 **`session.op`** `{"id":…, "op":Op}` → `{}`. The engine's `Op` (section 13) passed through:
 approvals, answers, interrupt, mode, model, reasoning, commands, rewind. `suspend` and
 `shutdown` are refused with `bad_params` (use `session.close`), and so are `prewarm` (the
-host pre-warms by itself) and an op this engine does not know. The engine cannot switch a session's model yet: `set_model` is answered `{}`, and
-a warning notice says so.
+host pre-warms by itself) and an op this engine does not know. `set_model` switches the session's model in place: the next request goes to the new
+model, an info notice says what it costs (a local model loads on the next message and
+re-reads the conversation), and `status.model` follows.
 
 ```json
 {"id":6,"method":"session.op","params":{"id":"20261127-0931-r7c2xd","op":{"type":"approval","data":{"request":1,"decision":{"type":"allow_once"}}}}}
