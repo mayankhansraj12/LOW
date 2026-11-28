@@ -52,6 +52,7 @@ extension SelfTest {
             case "models": result = await modelsCase()
             case "settings": result = await settingsCase()
             case "background": result = await backgroundCase(session)
+            case "usage": result = await usageCase()
             default: result = SelfTestCase(name: name, problem: "no such case")
             }
             result.name = name
@@ -144,6 +145,33 @@ extension SelfTest {
         }
         guard model.models.downloads.contains(where: { $0.state == .paused }) else {
             return SelfTestCase(name: "models", problem: "no download is shown paused")
+        }
+        let result = await hold()
+        model.back()
+        return result
+    }
+
+    /// The Usage page on the last 7 days (6.13): once its summary came, nothing asks or
+    /// redraws while it is held still (no timers, no polling).
+    func usageCase() async -> SelfTestCase {
+        if let fake = model.client as? FakeHost {
+            // The demo's fixtures have no usage history: an empty week.
+            fake.reply(
+                RPC.UsageSummary.self,
+                with: UsageSummary(
+                    from: model.usage.today, to: model.usage.today,
+                    prices: PricesInfo(version: "demo")))
+        }
+        model.openUsage("week")
+        await model.usage.settled()
+        // A first run reads older sessions in: its job ends and the page asks once more.
+        try? await Task.sleep(for: Self.settle)
+        await model.usage.settled()
+        guard model.route == .usage else {
+            return SelfTestCase(name: "usage", problem: "the Usage page did not open")
+        }
+        if case .failed(let why) = model.usage.phase {
+            return SelfTestCase(name: "usage", problem: "usage.summary failed: \(why)")
         }
         let result = await hold()
         model.back()
