@@ -387,7 +387,6 @@ impl Mock {
     }
 
     /// See [`MockScript::starter`].
-    #[allow(dead_code)]
     pub fn starter(&self) -> Arc<dyn Starter> {
         MockScript {
             models: self.models.clone(),

@@ -184,6 +184,8 @@ impl Ctx {
         let mock = mock.map(|script| Arc::new(Mock::new(script, host.paths.clone())));
         if let Some(m) = &mock {
             host.targets = Some(m.factory());
+            // `local/` models with a `load_ms` load through the hub, as real ones do.
+            host.starter.get_or_insert_with(|| m.starter());
         }
         let auto_allowed = host.auto_allowed;
         // The same keychain the host's jobs use; `Host::start` takes the config.

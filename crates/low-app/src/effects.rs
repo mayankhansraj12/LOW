@@ -309,7 +309,9 @@ impl Executor {
             let cfg = host.config();
             let paths = host.paths().clone();
             let machine = host.machine();
-            let overview = low_core::models::overview(&cfg, &paths, machine.as_ref(), devices())
+            // The host's overview adds what its hub knows: sessions, memory, holder, queue.
+            let overview = host
+                .models_overview(machine.as_ref(), devices())
                 .await
                 .map(Box::new)
                 .map_err(|e| e.to_string());
