@@ -281,6 +281,14 @@ extension LowClient {
         _ = try await call(RPC.McpRemoveKey.self, McpServerRef(name: name, project: project))
     }
 
+    /// The Enabled toggle: config.toml for a server it names, the project's
+    /// `.low/settings.local.toml` for one of `project`'s (so nothing in config.toml hides it).
+    public func setMcpEnabled(_ name: String, project: ProjectID? = nil, on: Bool) async throws {
+        _ = try await call(
+            RPC.SettingsSet.self,
+            SettingSet(key: "mcp.servers.\(name).enabled", value: .bool(on), project: project))
+    }
+
     /// The OS sandbox's status as last checked; runs nothing.
     public func sandboxStatus() async throws -> SandboxStatus {
         try await call(RPC.SandboxStatus.self)

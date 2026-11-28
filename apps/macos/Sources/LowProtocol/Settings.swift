@@ -31,11 +31,15 @@ public struct SettingSet: Codable, Hashable, Sendable {
     public var value: JSONValue
     /// With `local.models.ctx` or `local.models.kv`: the `[[local.models]]` entry's id.
     public var model: String?
+    /// With `mcp.servers.<name>.enabled`: the project whose servers the page lists. A
+    /// server of that project is turned on or off in its `.low/settings.local.toml`.
+    public var project: ProjectID?
 
-    public init(key: String, value: JSONValue, model: String? = nil) {
+    public init(key: String, value: JSONValue, model: String? = nil, project: ProjectID? = nil) {
         self.key = key
         self.value = value
         self.model = model
+        self.project = project
     }
 }
 
