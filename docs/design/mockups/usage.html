@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LOW mockup: Usage</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="low.css">
+<style>
+.ubody { padding: 24px; display: flex; flex-direction: column; gap: 16px; width: 880px; }
+.totals { display: grid; grid-template-columns: repeat(5, 1fr); gap: 16px; padding: 16px; }
+.totals span { display: block; font: 500 11px/14px var(--font-ui); color: var(--text-muted); }
+.totals b { display: block; margin: 2px 0; font: 600 20px/26px var(--font-ui); color: var(--text-strong); font-variant-numeric: tabular-nums; }
+.totals small { display: block; font: 400 12px/16px var(--font-ui); color: var(--text-muted); }
+.classes { display: flex; flex-direction: column; gap: 4px; padding: 0 16px 16px; font: 400 12px/16px var(--font-ui); color: var(--text-muted); }
+.classes div { display: flex; align-items: center; gap: 6px; }
+.classes a { color: var(--accent); }
+.classes .btn { margin-left: auto; }
+.chart { padding: 12px 16px; }
+.chart .top { display: flex; justify-content: space-between; align-items: center; font: 400 12px/16px var(--font-ui); color: var(--text-muted); }
+.bars { display: flex; align-items: flex-end; gap: 8px; height: 96px; margin: 12px 0 4px; }
+.bars i { flex: 1; background: var(--accent); border-radius: 2px 2px 0 0; }
+.chart .axis { display: flex; justify-content: space-between; font: 400 11px/14px var(--font-ui); color: var(--text-muted); }
+.filters { display: flex; align-items: center; gap: 8px; }
+.filters .sp { flex: 1; }
+.urow2 { display: grid; grid-template-columns: 1fr 80px 80px 80px 80px 120px; align-items: center; height: 32px; padding: 0 12px; font: 400 13px/18px var(--font-ui); color: var(--text); font-variant-numeric: tabular-nums; }
+.urow2 + .urow2 { border-top: 1px solid var(--border-subtle); }
+.urow2 span:not(.nm) { text-align: right; }
+.urow2.h { font: 500 11px/14px var(--font-ui); color: var(--text-muted); }
+.urow2 .nm { display: flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 12px; }
+.urow2 .cost { color: var(--text-muted); }
+.ufoot { display: flex; align-items: center; gap: 8px; font: 400 12px/16px var(--font-ui); color: var(--text-muted); }
+.ufoot .sp { flex: 1; }
+</style>
+</head>
+<body>
+<div class="anchors"><i id="dark"></i><i id="light"></i><i id="high-contrast"></i><i id="mono"></i></div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="i-chip" viewBox="0 0 16 16"><path d="M5.5 4 L10.5 4 C11.33 4 12 4.67 12 5.5 L12 10.5 C12 11.33 11.33 12 10.5 12 L5.5 12 C4.67 12 4 11.33 4 10.5 L4 5.5 C4 4.67 4.67 4 5.5 4 Z M6.5 2 L6.5 4 M9.5 2 L9.5 4 M6.5 12 L6.5 14 M9.5 12 L9.5 14 M2 6.5 L4 6.5 M2 9.5 L4 9.5 M12 6.5 L14 6.5 M12 9.5 L14 9.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 16 16"><path d="M13.5 8 C13.5 11.04 11.04 13.5 8 13.5 C4.96 13.5 2.5 11.04 2.5 8 C2.5 4.96 4.96 2.5 8 2.5 C9.7 2.5 11.3 3.2 12.5 4.35 L13.5 5.35 M13.5 2.25 L13.5 5.35 L10.4 5.35" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-chevron_right" viewBox="0 0 16 16"><path d="M6 3.5 L10.5 8 L6 12.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.5 L12.5 8 L5 12.5 Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-chevron_down" viewBox="0 0 16 16"><path d="M3.5 6 L8 10.5 L12.5 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-alert" viewBox="0 0 16 16"><path d="M8 2.5 L14 13 L2 13 Z M8 6.5 L8 9.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.8 11.25 C8.8 11.69 8.44 12.05 8 12.05 C7.56 12.05 7.2 11.69 7.2 11.25 C7.2 10.81 7.56 10.45 8 10.45 C8.44 10.45 8.8 10.81 8.8 11.25 Z" fill="currentColor"/></symbol>
+<symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3 L8 13 M3 8 L13 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-search" viewBox="0 0 16 16"><path d="M11.25 7 C11.25 9.35 9.35 11.25 7 11.25 C4.65 11.25 2.75 9.35 2.75 7 C2.75 4.65 4.65 2.75 7 2.75 C9.35 2.75 11.25 4.65 11.25 7 Z M10.1 10.1 L13.5 13.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-settings" viewBox="0 0 16 16"><path d="M2.5 5 L4.25 5 M7.75 5 C7.75 5.97 6.97 6.75 6 6.75 C5.03 6.75 4.25 5.97 4.25 5 C4.25 4.03 5.03 3.25 6 3.25 C6.97 3.25 7.75 4.03 7.75 5 Z M7.75 5 L13.5 5 M2.5 11 L8.25 11 M11.75 11 C11.75 11.97 10.97 12.75 10 12.75 C9.03 12.75 8.25 11.97 8.25 11 C8.25 10.03 9.03 9.25 10 9.25 C10.97 9.25 11.75 10.03 11.75 11 Z M11.75 11 L13.5 11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-sidebar" viewBox="0 0 16 16"><path d="M4 3 L12 3 C13.1 3 14 3.9 14 5 L14 11 C14 12.1 13.1 13 12 13 L4 13 C2.9 13 2 12.1 2 11 L2 5 C2 3.9 2.9 3 4 3 Z M6 3 L6 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-external" viewBox="0 0 16 16"><path d="M6.5 9.5 L12.5 3.5 M8 3.5 L12.5 3.5 L12.5 8 M10.5 10 L10.5 12.5 L3.5 12.5 L3.5 5.5 L6 5.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-error" viewBox="0 0 16 16"><path d="M13.75 8 C13.75 11.18 11.18 13.75 8 13.75 C4.82 13.75 2.25 11.18 2.25 8 C2.25 4.82 4.82 2.25 8 2.25 C11.18 2.25 13.75 4.82 13.75 8 Z M5.9 5.9 L10.1 10.1 M10.1 5.9 L5.9 10.1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="g-ring_dot" viewBox="0 0 12 12"><path d="M10.25 6 C10.25 8.35 8.35 10.25 6 10.25 C3.65 10.25 1.75 8.35 1.75 6 C1.75 3.65 3.65 1.75 6 1.75 C8.35 1.75 10.25 3.65 10.25 6 Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M7.75 6 C7.75 6.97 6.97 7.75 6 7.75 C5.03 7.75 4.25 6.97 4.25 6 C4.25 5.03 5.03 4.25 6 4.25 C6.97 4.25 7.75 5.03 7.75 6 Z" fill="currentColor"/></symbol>
+<symbol id="g-check" viewBox="0 0 12 12"><path d="M2.25 6.25 L4.75 8.75 L9.75 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="g-spinner" viewBox="0 0 12 12"><path d="M6 1.75 C8.35 1.75 10.25 3.65 10.25 6 C10.25 8.35 8.35 10.25 6 10.25 C3.65 10.25 1.75 8.35 1.75 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="g-cross" viewBox="0 0 12 12"><path d="M2.75 2.75 L9.25 9.25 M9.25 2.75 L2.75 9.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="g-diamond_filled" viewBox="0 0 12 12"><path d="M6 1.25 L10.75 6 L6 10.75 L1.25 6 Z" fill="currentColor"/></symbol>
+<symbol id="g-clock" viewBox="0 0 12 12"><path d="M10.25 6 C10.25 8.35 8.35 10.25 6 10.25 C3.65 10.25 1.75 8.35 1.75 6 C1.75 3.65 3.65 1.75 6 1.75 C8.35 1.75 10.25 3.65 10.25 6 Z M6 3.75 L6 6 L7.75 7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="g-dot" viewBox="0 0 12 12"><path d="M9 6 C9 7.66 7.66 9 6 9 C4.34 9 3 7.66 3 6 C3 4.34 4.34 3 6 3 C7.66 3 9 4.34 9 6 Z" fill="currentColor"/></symbol>
+<symbol id="i-usage" viewBox="0 0 16 16"><path d="M2.5 13.5 L13.5 13.5 M4.5 11 L4.5 8.5 M8 11 L8 4.5 M11.5 11 L11.5 6.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-cloud" viewBox="0 0 16 16"><path d="M4.5 12.5 C3.1 12.5 2 11.4 2 10 C2 8.7 3 7.65 4.25 7.5 C4.45 5.5 6.05 4 8 4 C9.7 4 11.1 5.1 11.6 6.6 C13 6.75 14 7.95 14 9.5 C14 11.2 12.7 12.5 11 12.5 Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-info" viewBox="0 0 16 16"><path d="M13.75 8 C13.75 11.18 11.18 13.75 8 13.75 C4.82 13.75 2.25 11.18 2.25 8 C2.25 4.82 4.82 2.25 8 2.25 C11.18 2.25 13.75 4.82 13.75 8 Z M8 7.25 L8 11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+<div class="mock-bar">
+  <a href="index.html">All mockups</a>
+  <b>Usage</b>
+  <nav aria-label="Theme">
+    <a href="#dark">low-dark</a><a href="#light">low-light</a><a href="#high-contrast">high-contrast</a><a href="#mono">mono</a>
+  </nav>
+</div>
+<div class="window" style="height:960px">
+  <div class="titlebar"><span class="wc"><i></i><i></i><i></i></span>LOW</div>
+  <div class="app">
+<aside class="sidebar" aria-label="Sessions">
+  <div class="sb-top">
+    <div class="btn sb-new block"><svg class="i"><use href="#i-plus"/></svg> New session <span class="kbd">&#8984;N</span></div>
+    <div class="field sm"><svg class="i sm c-muted"><use href="#i-search"/></svg><span class="ph">Search sessions</span></div>
+  </div>
+  <div class="sb-list">
+    <div class="project"><svg class="i"><use href="#i-chevron_down"/></svg><span class="grow ellipsis">api-server</span></div>
+    <div class="session"><span class="st"><svg class="g c-warning"><use href="#g-diamond_filled"/></svg></span><div class="grow"><div class="t"><b>Fix flaky parser test</b><time>now</time></div><div class="s warn">Needs approval &middot; edit tests/parser.rs</div></div></div>
+    <div class="session"><span class="st"><svg class="g c-muted"><use href="#g-clock"/></svg></span><div class="grow"><div class="t"><b>Add retry to the fetch client</b><time>2m</time></div><div class="s">Queued for bonsai-2.5-27b</div></div></div>
+    <div class="session unread"><span class="st"><svg class="g c-accent"><use href="#g-dot"/></svg></span><div class="grow"><div class="t"><b>Upgrade dependencies</b><time>18m</time></div><div class="s">Finished &middot; 6 files changed</div></div></div>
+    <div class="session"><span class="st"><svg class="g c-accent"><use href="#g-ring_dot"/></svg></span><div class="grow"><div class="t"><b>Document the config options</b><time>5m</time></div><div class="s">Writing &middot; claude-opus-5-5</div></div></div>
+    <div class="project"><svg class="i"><use href="#i-chevron_down"/></svg><span class="grow ellipsis">notes-site</span></div>
+    <div class="session"><span class="st"><svg class="g c-error"><use href="#g-cross"/></svg></span><div class="grow"><div class="t"><b>Draft the 0.4 changelog</b><time>1d</time></div><div class="s err">Failed &middot; model ran out of memory</div></div></div>
+    <div class="session"><span class="st"></span><div class="grow"><div class="t"><b>Check for dead links</b><time>3d</time></div><div class="s">granite-4.2-8b &middot; 4 turns</div></div></div>
+    <div class="project"><svg class="i"><use href="#i-chevron_right"/></svg><span class="grow ellipsis">dotfiles</span><span class="badge">3</span></div>
+  </div>
+  <div class="sb-foot">
+    <div class="sb-model"><svg class="i"><use href="#i-chip"/></svg><div class="grow"><b class="ellipsis">bonsai-2.5-27b</b><span>Ready &middot; 7.9 of 10.6 GB &middot; 1 waiting</span></div></div>
+    <div class="sb-dl"><div class="l"><span>granite-4.2-8b</span><span class="num">62% &middot; 4 min</span></div><div class="progress thin"><i style="width:62%"></i></div></div>
+    <div class="nav-row"><svg class="i"><use href="#i-chip"/></svg> Local models</div>
+    <div class="nav-row on"><svg class="i"><use href="#i-usage"/></svg> Usage <span class="kbd">&#8679;&#8984;U</span></div>
+    <div class="nav-row"><svg class="i"><use href="#i-settings"/></svg> Settings <span class="kbd">&#8984;,</span></div>
+  </div>
+</aside>
+    <div class="main">
+      <div class="page-head">
+        <span class="ibtn" title="Toggle sidebar"><svg class="i"><use href="#i-sidebar"/></svg></span>
+        <h1>Usage</h1>
+        <div class="right"><div class="seg" role="tablist" aria-label="Range"><span role="tab" aria-selected="false">Today</span><span class="on" role="tab" aria-selected="true">7 days</span><span role="tab" aria-selected="false">30 days</span><span role="tab" aria-selected="false">Year</span><span role="tab" aria-selected="false">All</span></div></div>
+      </div>
+      <div class="ubody">
+        <div class="card">
+          <div class="totals">
+            <div><span>Cost</span><b>$2.45</b><small>estimate</small></div>
+            <div><span>Tokens read</span><b>5.9M</b><small>3.7M from cache</small></div>
+            <div><span>Tokens written</span><b>185K</b><small>21K reasoning</small></div>
+            <div><span>Requests</span><b>412</b><small>3 retried</small></div>
+            <div><span>Time</span><b>1 h 27</b><small>&nbsp;</small></div>
+          </div>
+          <div class="classes">
+            <div>ChatGPT plan: about $0.548 at API prices</div>
+            <div><svg class="i sm"><use href="#i-chip"/></svg>Local &middot; 1.9M read, 88K written</div>
+            <div><svg class="i sm"><use href="#i-cloud"/></svg>Included in your ChatGPT plan &middot; 620K read, 41K written &middot; <a>See your limits</a></div>
+            <div><svg class="i sm"><use href="#i-info"/></svg>12 requests have no price &middot; 124K tokens <span class="btn sm">Add a price&hellip;</span></div>
+          </div>
+        </div>
+        <div class="card chart">
+          <div class="top"><div class="seg" role="tablist" aria-label="Chart"><span class="on" role="tab" aria-selected="true">Cost</span><span role="tab" aria-selected="false">Tokens</span></div><span>$0.534 max</span></div>
+          <div class="bars" role="img" aria-label="Cost per day, 23 to 29 Nov. Highest $0.534 on Wed 25 Nov"><i style="height:43px"></i><i style="height:66px"></i><i style="height:96px"></i><i style="height:59px"></i><i style="height:21px"></i><i style="height:91px"></i><i style="height:64px"></i></div>
+          <div class="axis"><span>23 Nov</span><span>29 Nov</span></div>
+        </div>
+        <div class="filters">
+          <span class="btn sm">All projects</span><span class="btn sm">All models</span><span class="btn sm">All providers</span><span class="btn sm">All kinds</span>
+          <span class="sp"></span>
+          <span class="btn sm ghost">Current prices</span><span class="ibtn" title="Refresh"><svg class="i"><use href="#i-refresh"/></svg></span><span class="btn sm">Export&hellip;</span>
+        </div>
+        <div class="seg" role="tablist" aria-label="Group by" style="align-self:flex-start"><span class="on" role="tab" aria-selected="true">Model</span><span role="tab" aria-selected="false">Project</span><span role="tab" aria-selected="false">Provider</span><span role="tab" aria-selected="false">Day</span><span role="tab" aria-selected="false">Session</span></div>
+        <div class="card">
+          <div class="urow2 h"><span>Name</span><span>Requests</span><span>Read</span><span>Written</span><span>Time</span><span>Cost</span></div>
+          <div class="urow2"><span class="nm"><svg class="i c-muted"><use href="#i-cloud"/></svg>claude-opus-5-5</span><span>289</span><span>3.2M</span><span>61K</span><span>58 min</span><span class="cost">$2.45</span></div><div class="urow2"><span class="nm"><svg class="i c-muted"><use href="#i-cloud"/></svg>gpt-6.2-sol</span><span>64</span><span>620K</span><span>41K</span><span>19 min</span><span class="cost">Plan &middot; ~$0.548</span></div><div class="urow2"><span class="nm"><svg class="i c-muted"><use href="#i-chip"/></svg>bonsai-2.5-27b</span><span>47</span><span>1.9M</span><span>88K</span><span>8 min</span><span class="cost">Local</span></div><div class="urow2"><span class="nm"><svg class="i c-muted"><use href="#i-cloud"/></svg>gpt-x</span><span>12</span><span>120K</span><span>4K</span><span>2 min</span><span class="cost">no price</span></div>
+        </div>
+        <div class="ufoot"><span>Costs are estimates from list prices as of 29 Nov 2026. Your provider's invoice is what you pay. Usage is kept on this computer.</span><span class="sp"></span><span class="btn sm ghost">Prices&hellip;</span><span class="btn sm ghost">Open folder</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+<p class="mock-note"><b>Usage, 7 days by model, 1440 &times; 960.</b> The data of
+<code>tests/fixtures/ui/usage-summary.json</code>: a priced Claude model, a ChatGPT plan model with its API-price
+equivalent, a local model and a model without a price. Page head 44, one 880 column with 24 padding and 16 between blocks.
+Totals card: five cells, value in <code>title</code>, note in <code>small</code>; one line per billing class below.
+Chart 120 (bars 96, whole points, no grid). Table rows 32. The outline is <code>outline-usage.txt</code>.</p>
+</body>
+</html>
