@@ -558,6 +558,69 @@ async fn an_mcp_call_is_asked_about_and_a_list_change_waits_for_clear() {
     r.host.shutdown().await;
 }
 
+/// The notices of `events` that say a server's tools changed.
+fn changed_notices(events: &[Event]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Notice { text, .. } if text.contains("changed its tools") => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_changed_tool_list_is_told_once_per_change_until_clear() {
+    let home = Home::new("told");
+    let r = host(&home, &home.server_toml("files", ""), || {
+        (0..6)
+            .map(|i| MockReply::text(format!("Answer {i}.")))
+            .collect()
+    });
+    let s = r.open().await;
+    let first = turn(&s, "go", Decision::AllowOnce).await;
+    assert_eq!(changed_notices(&first), Vec::<String>::new());
+
+    // A list asked again that came back the same says nothing.
+    r.host.mcp_refresh("files", Some(&r.project)).await.unwrap();
+    let same = turn(&s, "same", Decision::AllowOnce).await;
+    assert_eq!(changed_notices(&same), Vec::<String>::new());
+
+    // A change is told on the next turn, and only on that one.
+    std::fs::write(home.file("tools.json"), tools_json(&["echo", "extra"])).unwrap();
+    r.host.mcp_refresh("files", Some(&r.project)).await.unwrap();
+    let told = turn(&s, "again", Decision::AllowOnce).await;
+    assert_eq!(
+        changed_notices(&told),
+        [
+            "server `files` changed its tools; this session uses the new list after /compact or \
+          /clear"
+        ]
+    );
+    let quiet = turn(&s, "quiet", Decision::AllowOnce).await;
+    assert_eq!(changed_notices(&quiet), Vec::<String>::new());
+
+    // Another change is told again.
+    std::fs::write(
+        home.file("tools.json"),
+        tools_json(&["echo", "extra", "more"]),
+    )
+    .unwrap();
+    r.host.mcp_refresh("files", Some(&r.project)).await.unwrap();
+    let again = turn(&s, "more", Decision::AllowOnce).await;
+    assert_eq!(changed_notices(&again).len(), 1);
+
+    // /clear takes the new list, and there is nothing to tell.
+    s.engine.send(Op::Command {
+        command: Command::Clear,
+    });
+    let cleared = turn(&s, "now", Decision::AllowOnce).await;
+    assert_eq!(changed_notices(&cleared), Vec::<String>::new());
+    let reqs = r.requests(0);
+    assert!(names(reqs.last().unwrap()).contains(&"mcp__files__more".to_string()));
+    r.host.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_project_server_needs_trust_and_pinning_and_never_shadows_the_users() {
     let home = Home::new("project");

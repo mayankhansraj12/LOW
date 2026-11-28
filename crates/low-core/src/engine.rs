@@ -17,7 +17,8 @@ use low_types::{
     PreviewKind, ProviderKind, QueueId, QueuedMessage, ReadProgressInfo, ReasoningConfig,
     ReasoningControl, ReasoningKind, ReasoningLevel, RequestId, ResultPart, Role, Sampling,
     ServerEvent, ServerStatus, SessionId, SessionInfo, SessionProblem, SessionStats, Shown,
-    Snapshot, StopReason, StreamEvent, Timings, Todo, ToolCall, ToolSummary, TurnStats, Usage,
+    Snapshot, StopReason, StreamEvent, Timings, Todo, ToolCall, ToolSpec, ToolSummary, TurnStats,
+    Usage,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
@@ -405,6 +406,11 @@ struct Engine {
     tools: Vec<Arc<dyn Tool>>,
     /// The [`ToolSource::stamp`] `tools` were read at.
     tools_stamp: u64,
+    /// The stamp the source's tools were last compared with the epoch's at.
+    tools_checked: u64,
+    /// The new tool list of each server the user was told changed, since `tools` were
+    /// read: each change is told once.
+    tools_noticed: BTreeMap<String, Vec<ToolSpec>>,
     perms: Permissions,
     /// How shell commands run: as v0.1, in the OS sandbox, or not at all.
     sandbox: crate::sandbox::Session,
@@ -623,6 +629,8 @@ impl Engine {
             ctx,
             tools,
             tools_stamp,
+            tools_checked: tools_stamp,
+            tools_noticed: BTreeMap::new(),
             perms,
             sandbox,
             tool_state: Arc::new(Mutex::new(ToolState::default())),
@@ -708,10 +716,69 @@ impl Engine {
         let specs = tools::specs(&tools, profile);
         self.tools = tools;
         self.tools_stamp = stamp;
+        self.tools_checked = stamp;
+        self.tools_noticed.clear();
         if *self.ctx.epoch().tools != *specs {
             let system = self.ctx.epoch().system.to_string();
             let extra = self.ctx.epoch().extra.clone();
             self.ctx.replace_system(system, specs, extra);
+        }
+    }
+
+    /// The source's tools changed since the epoch read them. Before anything is sent the
+    /// new list is taken at once; after, the epoch keeps its list (its cached prefix holds)
+    /// and each server whose tools changed says so once per change.
+    fn note_tool_changes(&mut self) {
+        let Some(source) = self.extras.tools.clone() else {
+            return;
+        };
+        let stamp = source.stamp();
+        if self.extras.child.is_some() || stamp == self.tools_checked {
+            return;
+        }
+        if self.ctx.epoch_items().is_empty() {
+            self.reload_tools();
+            return;
+        }
+        self.tools_checked = stamp;
+        let profile = self.profile();
+        let by_server = |tools: &[Arc<dyn Tool>]| {
+            let mut m: BTreeMap<String, Vec<ToolSpec>> = BTreeMap::new();
+            for t in tools {
+                if let Some(server) = t.server() {
+                    m.entry(server.to_string())
+                        .or_default()
+                        .push(t.spec(profile));
+                }
+            }
+            m
+        };
+        let before = by_server(&self.tools);
+        let now = by_server(&source.tools(profile).tools);
+        let servers: std::collections::BTreeSet<&String> =
+            before.keys().chain(now.keys()).collect();
+        let mut changed = Vec::new();
+        for server in servers {
+            let new = now.get(server).cloned().unwrap_or_default();
+            if before.get(server).map_or(&[][..], Vec::as_slice) == new.as_slice() {
+                // Back to the epoch's list.
+                self.tools_noticed.remove(server);
+                continue;
+            }
+            if self.tools_noticed.get(server) == Some(&new) {
+                continue;
+            }
+            changed.push(server.clone());
+            self.tools_noticed.insert(server.clone(), new);
+        }
+        for server in changed {
+            self.notice(
+                Level::Info,
+                format!(
+                    "server `{server}` changed its tools; this session uses the new list after \
+                     /compact or /clear"
+                ),
+            );
         }
     }
 
@@ -2547,6 +2614,7 @@ impl Engine {
             }
             self.reload_tools();
         }
+        self.note_tool_changes();
 
         let mentioned = self.expand_mentions(&text).await;
         let item = self.ctx.push_user_shown(mentioned.text, mentioned.shown);

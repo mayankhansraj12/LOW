@@ -41,6 +41,10 @@ impl Tool for McpTool {
         ToolKind::Mcp
     }
 
+    fn server(&self) -> Option<&str> {
+        Some(&self.server)
+    }
+
     fn spec(&self, _profile: Profile) -> ToolSpec {
         self.spec.clone()
     }

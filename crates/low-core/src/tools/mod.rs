@@ -221,6 +221,10 @@ pub trait Tool: Send + Sync {
     fn rule_subject(&self, _input: &Value) -> Option<(&'static str, String)> {
         None
     }
+    /// The MCP server it comes from (`tracker`), for a tool of a [`ToolSource`].
+    fn server(&self) -> Option<&str> {
+        None
+    }
     async fn run(&self, input: Value, cx: &ToolCx) -> Result<ToolOutput, ToolError>;
 }
 
