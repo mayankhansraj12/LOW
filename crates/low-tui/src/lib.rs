@@ -53,6 +53,17 @@ pub struct TuiOptions {
     pub gui_available: bool,
 }
 
+/// A provider whose requests use the user's ChatGPT plan (Sign in with ChatGPT). While the
+/// session's model is one of its models, the status bar says so, with the account and
+/// where usage is managed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlanAccount {
+    /// The provider id, e.g. `chatgpt` or `chatgpt-work`.
+    pub provider: String,
+    /// Who is signed in (an email, with the slot when it is not `chatgpt`).
+    pub account: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TuiExit {
     Quit,
@@ -139,6 +150,11 @@ impl TuiSession {
         &self.app.state
     }
 
+    /// The providers that use the user's ChatGPT plan (see [`PlanAccount`]).
+    pub fn set_plan_accounts(&mut self, plans: Vec<PlanAccount>) {
+        self.app.plans = plans;
+    }
+
     /// The current theme (`/theme` changes it).
     pub fn theme(&self) -> &Theme {
         &self.app.pal.theme
@@ -153,12 +169,22 @@ impl TuiSession {
 }
 
 pub async fn run(handle: EngineHandle, opts: TuiOptions) -> anyhow::Result<TuiExit> {
+    run_with_plans(handle, opts, Vec::new()).await
+}
+
+/// [`run`], with the providers that use the user's ChatGPT plan (see [`PlanAccount`]).
+pub async fn run_with_plans(
+    handle: EngineHandle,
+    opts: TuiOptions,
+    plans: Vec<PlanAccount>,
+) -> anyhow::Result<TuiExit> {
     let Some((snapshot, mut rx)) = handle.attach().await else {
         anyhow::bail!("the engine is not running");
     };
     let mut terminal = ratatui::init();
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableBracketedPaste);
     let mut session = TuiSession::new(&snapshot, opts);
+    session.set_plan_accounts(plans);
     let mut events = EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -487,5 +513,91 @@ mod tests {
             let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
             term.draw(|f| tui.draw(f)).unwrap();
         }
+    }
+
+    fn status_line(term: &Terminal<TestBackend>) -> String {
+        screen(term)
+            .lines()
+            .last()
+            .unwrap_or("")
+            .trim_end()
+            .to_string()
+    }
+
+    #[test]
+    fn the_status_bar_says_when_the_chatgpt_plan_is_used() {
+        let mut snap = snapshot();
+        snap.model = ModelRef::new("chatgpt", "gpt-6.2-sol");
+        let mut tui = TuiSession::new(&snap, options());
+        tui.set_plan_accounts(vec![PlanAccount {
+            provider: "chatgpt".into(),
+            account: Some("ada@example.com".into()),
+        }]);
+        let mut term = Terminal::new(TestBackend::new(120, 12)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        let all = screen(&term);
+        assert!(
+            all.contains("chatgpt/gpt-6.2-sol"),
+            "the header names the model: {all}"
+        );
+        let status = status_line(&term);
+        assert!(
+            status
+                .ends_with(" · Using ChatGPT plan · ada@example.com · chatgpt.com/settings/usage"),
+            "{status}"
+        );
+
+        // Narrow: the badge stays, the account and the link go.
+        let mut term = Terminal::new(TestBackend::new(72, 12)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        let status = status_line(&term);
+        assert!(status.ends_with(" · Using ChatGPT plan"), "{status}");
+
+        // Another provider's model: no badge.
+        tui.apply(&Event::ModelChanged {
+            model: ModelRef::new("local", "bonsai"),
+        });
+        let mut term = Terminal::new(TestBackend::new(120, 12)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert!(!screen(&term).contains("ChatGPT plan"));
+
+        // A second account's slot has its own badge.
+        tui.set_plan_accounts(vec![PlanAccount {
+            provider: "chatgpt-work".into(),
+            account: Some("ada@work.example (chatgpt-work)".into()),
+        }]);
+        tui.apply(&Event::ModelChanged {
+            model: ModelRef::new("chatgpt-work", "gpt-6.1-sol"),
+        });
+        let mut term = Terminal::new(TestBackend::new(140, 12)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert!(
+            status_line(&term).contains("Using ChatGPT plan · ada@work.example (chatgpt-work)")
+        );
+    }
+
+    #[test]
+    fn chatgpt_plan_errors_show_their_exact_text() {
+        let mut snap = snapshot();
+        snap.model = ModelRef::new("chatgpt", "gpt-6.2-sol");
+        let mut tui = TuiSession::new(&snap, options());
+        let limit = format!(
+            "Usage limit reached. Review your plan or app limit in ChatGPT settings: {}",
+            low_types::CHATGPT_USAGE_URL
+        );
+        let signed_out = "Your ChatGPT sign-in has expired or was disconnected. Sign in again.";
+        tui.apply(&Event::Notice {
+            level: low_types::Level::Error,
+            text: limit.clone(),
+        });
+        tui.apply(&Event::Notice {
+            level: low_types::Level::Error,
+            text: signed_out.into(),
+        });
+        let mut term = Terminal::new(TestBackend::new(160, 14)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        let all = screen(&term);
+        assert!(all.contains(&limit), "{all}");
+        assert!(all.contains(signed_out), "{all}");
     }
 }

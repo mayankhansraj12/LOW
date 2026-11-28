@@ -698,6 +698,25 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
             pal.muted(),
         ));
     }
+    if let Some(plan) = app.plan() {
+        // Requests use the ChatGPT plan: say so, then who and where usage is managed, as
+        // far as the width allows.
+        let mut used: usize = spans.iter().map(|s| s.content.width()).sum();
+        let usage_link = low_types::CHATGPT_USAGE_URL.trim_start_matches("https://");
+        let mut parts = vec![(" · Using ChatGPT plan".to_string(), pal.accent())];
+        if let Some(a) = &plan.account {
+            parts.push((format!(" · {a}"), pal.muted()));
+        }
+        parts.push((format!(" · {usage_link}"), pal.muted()));
+        for (text, st) in parts {
+            let w = text.width();
+            if used + w > area.width as usize {
+                break;
+            }
+            used += w;
+            spans.push(s(text, st));
+        }
+    }
     f.render_widget(Paragraph::new(Line::from(spans)).style(pal.surface()), area);
 }
 

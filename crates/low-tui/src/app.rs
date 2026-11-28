@@ -32,9 +32,17 @@ pub struct App {
     pub prefs_file: PathBuf,
     pub auto_allowed: bool,
     pub gui_available: bool,
+    /// Providers whose requests use the user's ChatGPT plan (Sign in with ChatGPT).
+    pub plans: Vec<crate::PlanAccount>,
 }
 
 impl App {
+    /// The ChatGPT plan account the session's model uses, if it uses one.
+    pub fn plan(&self) -> Option<&crate::PlanAccount> {
+        let provider = self.state.model.split('/').next().unwrap_or("");
+        self.plans.iter().find(|p| p.provider == provider)
+    }
+
     pub fn new(snap: &Snapshot, pal: Palette, opts: &crate::TuiOptions) -> Self {
         Self::with_state(AppState::new(snap, opts.prefs.show_thinking), pal, opts)
     }
@@ -68,6 +76,7 @@ impl App {
             prefs_file: opts.prefs_file.clone(),
             auto_allowed: opts.auto_allowed,
             gui_available: opts.gui_available,
+            plans: Vec::new(),
         }
     }
 
