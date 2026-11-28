@@ -96,12 +96,25 @@ pub fn status_line(
     let compact = ctx.content_rect().width() < t.layout.breakpoint_compact;
     let activity = props.activity.unwrap_or_else(|| Activity::of(props.state));
     let l = format::status_line(activity, props.state.phase_since.elapsed().as_secs_f64());
-    // The line's node before the meter's: it is read first, as it is drawn left of it.
-    let spoken = match props.hint {
-        Some(hint) => hint.to_string(),
-        None => l.spoken(),
+    // The line's node before the meter's: it is read first, as it is drawn left of it. Its
+    // name is what the session does ("Waiting for your approval"); the clock, speeds and
+    // the rest are its value (ui-spec.md 8.3, 12.5).
+    let (name, value) = match props.hint {
+        Some(hint) => (hint.to_string(), String::new()),
+        None => {
+            let rest = l.detail.trim_start_matches(" · ").to_string();
+            if l.text.is_empty() {
+                (rest, String::new())
+            } else {
+                (l.text.clone(), rest)
+            }
+        }
     };
-    resp.widget_info(|| WidgetInfo::labeled(Role::Status, true, &spoken));
+    resp.widget_info(|| {
+        let mut info = WidgetInfo::labeled(Role::Status, true, &name);
+        info.current_text_value = (!value.is_empty()).then(|| value.clone());
+        info
+    });
 
     // Right: the meter, then the speeds or cost before it when there is room.
     let mprops = MeterProps {

@@ -215,7 +215,19 @@ fn root_repaint_delay<S>(h: &Harness<'_, S>) -> Duration {
         .unwrap_or(Duration::MAX)
 }
 
+/// The status line as it reads: its name (the words, 8.3), then its value (the clock and
+/// the rest).
 fn status(h: &Harness<'_, Session>) -> String {
+    let n = h.get_by_role(Role::Status);
+    let n = n.accesskit_node();
+    let name = n.label().unwrap_or_default();
+    match n.value().filter(|v| !v.is_empty()) {
+        Some(v) => format!("{name} · {v}"),
+        None => name,
+    }
+}
+
+fn status_name(h: &Harness<'_, Session>) -> String {
     h.get_by_role(Role::Status)
         .accesskit_node()
         .label()
@@ -641,6 +653,11 @@ fn the_status_line_follows_5_18_for_each_phase() {
     };
     apply(&mut h, Event::TurnStarted { turn: 1 });
     assert_eq!(status(&h), "Waiting for the model · 0:00");
+    assert_eq!(
+        status_name(&h),
+        "Waiting for the model",
+        "the clock is the value"
+    );
     apply(
         &mut h,
         Event::ReadProgress(ReadProgressInfo {
@@ -1144,10 +1161,13 @@ fn a_queued_session_says_whom_it_waits_behind() {
         .build_ui_state(draw_queued, s);
     h.run();
     let status = |h: &Harness<'_, Queued>| {
-        h.get_by_role(Role::Status)
-            .accesskit_node()
-            .label()
-            .unwrap_or_default()
+        let n = h.get_by_role(Role::Status);
+        let n = n.accesskit_node();
+        let name = n.label().unwrap_or_default();
+        match n.value().filter(|v| !v.is_empty()) {
+            Some(v) => format!("{name} · {v}"),
+            None => name,
+        }
     };
     let host = |h: &mut Harness<'_, Queued>, e: AppEvent| {
         h.state_mut().app.apply(AppAction::Host(e));
