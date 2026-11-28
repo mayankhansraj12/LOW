@@ -165,7 +165,9 @@ struct ModelsModelTests {
         let card = try #require(models.runningCards.first)
         await models.perform(.benchmark, on: card)
         #expect(
-            host.params(of: "jobs.start") == [["spec": ["kind": "bench", "model": "granite-4.2-3b"]]])
+            host.params(of: "jobs.start") == [
+                ["spec": ["kind": "bench", "model": "granite-4.2-3b"]]
+            ])
         #expect(models.isBenchmarking("granite-4.2-3b"))
         #expect(models.runningCards.first?.benchmarking == true)
         // Pressed again while it runs: nothing more is asked.
@@ -181,7 +183,8 @@ struct ModelsModelTests {
         #expect(after.benchmarking == false)
         #expect(
             after.measured == [
-                .init(label: "Reads", value: "413 tok/s"), .init(label: "Writes", value: "38 tok/s"),
+                .init(label: "Reads", value: "413 tok/s"),
+                .init(label: "Writes", value: "38 tok/s"),
             ])
         #expect(models.speeds("granite-4.2-3b").reads == 412.5)
         #expect(models.problem == nil)

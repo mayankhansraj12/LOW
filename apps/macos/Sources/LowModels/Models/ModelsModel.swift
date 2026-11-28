@@ -230,7 +230,9 @@ import Observation
         if server != nil {
             // A running model's facts (6.5): its speeds, then who uses it.
             let (reads, writes) = speeds(installed.id)
-            if let reads { card.measured.append(.init(label: "Reads", value: StatusFormat.speed(reads))) }
+            if let reads {
+                card.measured.append(.init(label: "Reads", value: StatusFormat.speed(reads)))
+            }
             if let writes {
                 card.measured.append(.init(label: "Writes", value: StatusFormat.speed(writes)))
             }
