@@ -3941,14 +3941,19 @@ sub-agent makes.
 - The inspector's Model tab (6.1.5) takes its memory-fit bar, "· q8_0 KV cache" and "1
   other session is waiting for this model" from the running server of its model in
   `models.overview` (D8). The overview is read when the tab is shown and again on `server`
-  events, never on a timer. Without a running server, no bar.
+  events, never on a timer. Without a running server, no bar. With more than one waiting:
+  "{n} other sessions are waiting for this model"; the session on screen is never counted.
 - "Copy diagnostics" (Settings › Advanced) asks the host (`app.diagnostics`) in both apps;
-  an older host without the method leaves the Mac's button disabled with its reason.
+  an older host without the method leaves the Mac's button disabled with its reason. Success
+  is the toast "Copied the diagnostics"; any other failure is an error toast titled with the
+  host's message.
 - A custom server's model window is written with `settings.set` and `model`
   (`providers.<id>.models.context_window`), never as a table.
 - The parity of the settings rows (6.4): `tests/fixtures/ui/settings-rows.json`, made from
   `low_view::app::settings::ROWS`, is the reference for the rows each app lists; every
-  palette setting is a row there or one of the listed composites.
+  palette setting is a row there or one of the listed composites. Two rows differ on purpose:
+  the Mac words `app.send_key`'s choices with its own keys (⌘↩), and shows `app.reduce_motion`
+  as a fact, because macOS decides it.
 - The inspector's diff view and the common diff view stay apart; they share the line
   numbering.
 - `-m MODEL` reaches only an app that `low app` starts; an app already running opens the
