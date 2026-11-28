@@ -107,7 +107,7 @@ async fn run(mut cli: Cli, paths: Paths) -> anyhow::Result<ExitCode> {
                 .await?;
         let owned = target.owned_server.clone();
         let result = if cli.no_tools {
-            print::run_plain(&cli, target, prompt).await
+            print::run_plain(&cli, &cfg, &paths, target, prompt).await
         } else {
             agent_print::run(&cli, &cfg, &paths, target, prompt, resume).await
         };
