@@ -63,12 +63,13 @@ struct WiringTests {
     }
 
     /// The app on the shell's host, with `s1` attached to `state`.
-    private func app(_ state: SessionState? = nil, defaults: MemoryDefaults = MemoryDefaults())
-        async throws -> (ScriptedHost, AppModel, SessionModel)
-    {
+    private func app(
+        _ state: SessionState? = nil, hello: Hello = .shellTest(),
+        defaults: MemoryDefaults = MemoryDefaults()
+    ) async throws -> (ScriptedHost, AppModel, SessionModel) {
         let host = ScriptedHost(
             projects: [project("api", "api-server")],
-            sessions: ["api": [session("s1", "Fix flaky parser test")]])
+            sessions: ["api": [session("s1", "Fix flaky parser test")]], hello: hello)
         script(host.fake, state ?? self.state())
         var env = AppEnvironment.testing(now: Date(timeIntervalSince1970: TimeInterval(shellNow)))
         env.defaults = defaults
@@ -303,5 +304,24 @@ struct WiringTests {
         mine.composer.unqueue(1)
         await mine.settle()
         #expect(own.params(of: "session.op").isEmpty)
+    }
+
+    // MARK: 5. Onboarding and the composer
+
+    @Test("after Skip for now the composer is disabled until a model is set up")
+    func noModelDisablesTheComposer() async throws {
+        let (_, app, model) = try await app(hello: .shellTest(defaultModel: nil))
+        #expect(app.route == .onboarding)
+        await app.onboarding.skip()
+        #expect(app.onboarding.banner == .noModel)
+        let composer = model.composer
+        composer.edited("Hello", caret: 5)
+        #expect(!composer.controls.enabled)
+        #expect(composer.controls.placeholder == "Set up a model to start")
+        #expect(!composer.canSend)
+        // A model set up elsewhere (the model manager, Settings) lifts it.
+        app.env.info.update(.shellTest())
+        #expect(app.onboarding.banner == nil)
+        #expect(composer.controls.enabled && composer.canSend)
     }
 }

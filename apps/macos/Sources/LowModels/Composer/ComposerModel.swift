@@ -72,6 +72,9 @@ import Observation
     /// Why the box is disabled ("Set up a model to start"), or nil. The engine being down,
     /// no model or a session locked elsewhere are known to the app, not to this part.
     public var unavailable: String?
+    /// The app's own reason, read each time the box is drawn so it follows the app's state
+    /// (no model set up, 6.3); `unavailable` comes first.
+    @ObservationIgnored public var appUnavailable: (@MainActor () -> String?)?
     /// Settings › General › "Send with".
     public var sendKey: ComposerSendKey = .enter
     /// How long a file query waits after the last keystroke.
@@ -164,7 +167,7 @@ import Observation
     public var situation: ComposerSituation {
         ComposerSituation(
             newSession: !hasTurns, running: busy, question: question != nil,
-            planMode: mode == .plan, disabled: unavailable, text: draft)
+            planMode: mode == .plan, disabled: unavailable ?? appUnavailable?(), text: draft)
     }
 
     /// The placeholder and buttons of 5.17.

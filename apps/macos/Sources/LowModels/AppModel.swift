@@ -324,6 +324,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
                 default: break
                 }
             }
+            model.composer.appUnavailable = { [weak self] in self?.composerUnavailable }
             model.onOldMessage = { [weak self, id = model.id] text in
                 self?.toast(
                     Toast(
@@ -911,6 +912,16 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             return onboarding.banner == .noModel ? .noModel : nil
         }
     }
+
+    /// Why every composer is disabled: after "Skip for now", until a model is set up
+    /// (6.3, "Finishing"). While the chosen model downloads there is no session yet: the
+    /// first one opens when it is ready.
+    public var composerUnavailable: String? {
+        onboarding.banner == .noModel ? AppModel.noModelReason : nil
+    }
+
+    /// The composer's placeholder without a model (5.17).
+    public static let noModelReason = "Set up a model to start"
 
     public func sessionBanner(for id: SessionID) -> SessionBanner? {
         if let problem = problems[id] {
