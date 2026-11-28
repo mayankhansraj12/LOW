@@ -25,6 +25,8 @@ reqwest.workspace = true
 jiff.workspace = true
 fastrand.workspace = true
 sha2.workspace = true
+# The model overview tells servers this process started (its children) from others.
+sysinfo.workspace = true
 ignore = "0.4.35"
 globset = "0.4.22"
 regex = "1.13.2"

@@ -9,6 +9,7 @@ pub mod ids;
 pub mod message;
 pub mod model;
 pub mod ops;
+pub mod overview;
 pub mod stream;
 pub mod tool;
 pub mod usage;

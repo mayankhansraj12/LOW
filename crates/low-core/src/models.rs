@@ -16,6 +16,9 @@ use low_local::shape::{KvType, ModelShape, TemplateInfo};
 use serde::Serialize;
 use std::path::{Component, Path, PathBuf};
 
+mod overview;
+pub use overview::{Devices, OverviewError, overview, repo_files};
+
 /// GPU memory to plan with, and a description such as `12123 MiB free on Apple M5`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Machine {

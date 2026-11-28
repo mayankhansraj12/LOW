@@ -1278,98 +1278,11 @@ pub struct ListedModel {
 // Models
 // ---------------------------------------------------------------------------------------
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ModelsOverview {
-    pub machine: Machine,
-    pub installed: Vec<InstalledModel>,
-    pub running: Vec<RunningServer>,
-    pub catalog: Vec<CatalogEntry>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Machine {
-    pub os: String,
-    pub os_version: String,
-    pub arch: String,
-    pub cpu: String,
-    pub cpu_threads: u32,
-    pub ram_total_mb: u64,
-    pub ram_available_mb: u64,
-    pub apple_silicon: bool,
-    pub gpus: Vec<Gpu>,
-    /// Memory a local model may use, after the headroom left for the system.
-    pub budget_mb: u64,
-    /// The llama-server LOW would start, if one was found.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub server_binary: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Gpu {
-    pub name: String,
-    /// `metal`, `cuda`, `vulkan`, `rocm`, `sycl`, `cpu` or `other`.
-    pub backend: String,
-    pub total_mb: u64,
-    pub free_mb: u64,
-    /// Shares memory with the CPU.
-    pub unified: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct InstalledModel {
-    /// The id in config.toml, e.g. `granite-4.2-3b`.
-    pub id: String,
-    /// The model to choose, e.g. `local/granite-4.2-3b`.
-    pub model: String,
-    pub path: String,
-    pub bytes: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source: Option<String>,
-    pub fit: Fit,
-    /// The context the fit planner would choose.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ctx: Option<u32>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct RunningServer {
-    /// The local model id.
-    pub model: String,
-    pub pid: u32,
-    pub port: u16,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ctx: Option<u32>,
-    /// Unix seconds.
-    pub started: i64,
-    /// Started by this host, so it stops at shutdown (unless `keep_alive = "always"`).
-    pub owned: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct CatalogEntry {
-    pub id: String,
-    pub name: String,
-    pub about: String,
-    pub license: String,
-    /// Hugging Face repo, `owner/name`.
-    pub repo: String,
-    /// Smallest quantised file, in GB.
-    pub smallest_gb: f64,
-    pub fit: Fit,
-    pub installed: bool,
-}
-
-/// Whether a model fits this machine.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Fit {
-    Fits,
-    /// Fits, with little room to spare.
-    Tight,
-    NoFit,
-    /// Not checked yet (no header read).
-    Unknown,
-}
+// `models.overview`, built by `low_core::models::overview` and shared with the desktop app.
+// The types write the protocol's JSON (section 12); their in-process fields are skipped.
+pub use low_types::overview::{
+    CatalogEntry, Fit, Gpu, InstalledModel, Machine, ModelsOverview, RunningServer,
+};
 
 // ---------------------------------------------------------------------------------------
 // Settings, preferences, themes, keys, rules
