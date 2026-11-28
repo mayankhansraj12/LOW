@@ -145,6 +145,21 @@ extension LowClient {
         try await call(RPC.ModelsOverview.self)
     }
 
+    /// Every model the user can choose, grouped by source. Cheap: no server starts.
+    public func modelsList() async throws -> [ModelChoice] {
+        try await call(RPC.ModelsList.self).models
+    }
+
+    /// Start a local model's server, by its id in config.toml (`granite-4.2-3b`).
+    public func runModel(_ model: String) async throws {
+        _ = try await call(RPC.ModelsRun.self, ModelParams(model: model))
+    }
+
+    /// Stop a local model's server, or the load under way.
+    public func stopModel(_ model: String) async throws {
+        _ = try await call(RPC.ModelsStop.self, ModelParams(model: model))
+    }
+
     // MARK: Settings, themes, keys, rules
 
     public func settings() async throws -> Settings {

@@ -428,7 +428,9 @@ async fn models_overview_describes_the_machine_the_models_and_the_servers() {
         installed[0],
         json!({
             "id": "tiny", "model": "local/tiny", "path": tiny.display().to_string(),
-            "bytes": std::fs::metadata(&tiny).unwrap().len(), "fit": "fits", "ctx": 32768
+            "bytes": std::fs::metadata(&tiny).unwrap().len(), "fit": "fits", "ctx": 32768,
+            "plan": {"weights_mib": 0, "kv_mib": 32, "compute_mib": 433, "budget_mib": 4437,
+                     "ctx": 32768, "kv": "f16"}
         })
     );
     // Its file is gone: nothing to judge.

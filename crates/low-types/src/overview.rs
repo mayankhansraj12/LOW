@@ -62,8 +62,8 @@ pub struct InstalledModel {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ctx: Option<u32>,
     /// What it would take of the budget, by part, as starting it now would plan it; `None`
-    /// when the file's header cannot be read. In process only (ui-spec.md 11.4 D8).
-    #[serde(skip)]
+    /// when the file's header cannot be read (ui-spec.md 11.4 D8).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<MemoryPlan>,
 }
 

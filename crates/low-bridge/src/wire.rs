@@ -308,6 +308,13 @@ methods! {
 
     /// This machine, the local models, the running servers and the catalog with fit hints.
     "models.overview" => ModelsOverview(Empty) -> ModelsOverview;
+    /// Every model the user can choose, grouped by source. Cheap: no program runs, no model
+    /// file is read, nothing waits on the network.
+    "models.list" => ModelsList(Empty) -> ModelRowList;
+    /// Start a local model's llama-server; answers once the load has started.
+    "models.run" => ModelsRun(ModelParams) -> Empty;
+    /// Stop a local model's llama-server, or the load under way.
+    "models.stop" => ModelsStop(ModelParams) -> Empty;
 
     "settings.get" => SettingsGet(Empty) -> Settings;
     /// Set one key of config.toml in place, keeping comments and layout.
@@ -914,6 +921,22 @@ pub struct Status {
     /// The local server behind this session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<ServerStatus>,
+    /// The session's local model is loading: what it needs of the memory LOW may use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loading: Option<LoadingInfo>,
+}
+
+/// A local model loading for a session ("Loading granite-4.2-3b · needs 2.9 of 4.4 GB").
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LoadingInfo {
+    /// The local model id.
+    pub model: String,
+    /// What the server projects it needs, in MB, once its log says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needed_mb: Option<u64>,
+    /// The memory a local model may use, in MB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_mb: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1344,8 +1367,23 @@ pub struct ListedModel {
 // `models.overview`, built by `low_core::models::overview` and shared with the desktop app.
 // The types write the protocol's JSON (section 12); their in-process fields are skipped.
 pub use low_types::overview::{
-    CatalogEntry, Fit, Gpu, InstalledModel, Machine, ModelsOverview, RunningServer,
+    CatalogEntry, Fit, Gpu, InstalledModel, Machine, MemoryPlan, ModelsOverview, RunningServer,
 };
+
+// `models.list`, built by `low_core::host::Host::model_rows`, and the server states that
+// `app.event` `server` carries.
+pub use low_types::{LocalState, ModelRow, ModelRowSource};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelRowList {
+    pub models: Vec<ModelRow>,
+}
+
+/// A local model, by its id in config.toml (`granite-4.2-3b`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelParams {
+    pub model: String,
+}
 
 // ---------------------------------------------------------------------------------------
 // Settings, preferences, themes, keys, rules

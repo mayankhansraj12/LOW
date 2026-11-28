@@ -16,6 +16,7 @@
 //! | [`mock`] | `--mock`: a scripted model |
 //! | `stdio` | reader and writer tasks, the `app.event` forwarder |
 //! | `jobs`, `settings` | jobs; settings, preferences, themes, keys and rules |
+//! | `local_ops` | the models to choose; running and stopping local models |
 //! | `term` | terminal frames |
 //! | `changes` | changed files and their diffs |
 //!
@@ -26,6 +27,7 @@ pub mod wire;
 mod changes;
 mod dispatch;
 mod jobs;
+mod local_ops;
 mod md;
 pub mod mock;
 mod patch;

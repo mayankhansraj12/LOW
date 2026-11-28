@@ -131,10 +131,26 @@ struct WireTests {
     func methodTable() {
         let names = RPC.all.map { $0.name }
         #expect(Set(names).count == names.count)
-        #expect(names.count == 38)
+        #expect(names.count == 41)
         #expect(RPC.SessionOpen.timeout == .seconds(180))
         #expect(RPC.SessionAttach.timeout == .seconds(10))
         #expect(RPC.method(named: "session.frobnicate") == nil)
+    }
+
+    @Test("server states keep the engine's shapes, and unknown ones decode as unknown")
+    func localStates() throws {
+        #expect(try json(LocalState.stopped) == #"{"type":"stopped"}"#)
+        #expect(try json(LocalState.loading()) == #"{"data":{},"type":"loading"}"#)
+        #expect(
+            try decode(
+                AppEvent.self,
+                #"{"type":"server","data":{"model":"m","state":{"type":"ready","data":{"port":1,"ctx":2,"owned":true}}}}"#
+            )
+                == .server(model: "m", state: .ready(port: 1, ctx: 2, owned: true)))
+        #expect(
+            try decode(LocalState.self, #"{"type":"hibernating"}"#) == .unknown(type: "hibernating")
+        )
+        #expect(try decode(AppEvent.self, #"{"type":"models_changed"}"#) == .modelsChanged)
     }
 
     @Test("model refs split at the first slash")

@@ -1181,7 +1181,8 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             // The `session.open` that failed reports it too; ours are shown where they were
             // asked for.
             if opening[project, default: 0] == 0 { toast(error, level: .error) }
-        case .status, .sessionOpened, .sessionClosed, .unknown:
+        // The model list and the server states are MAC-B's (Wave 1): not shown yet.
+        case .status, .sessionOpened, .sessionClosed, .server, .modelsChanged, .unknown:
             break
         }
     }

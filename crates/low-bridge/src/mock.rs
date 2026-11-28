@@ -16,8 +16,9 @@
 //! ```
 //!
 //! `window` (default 32768), `read_tps`, `server` (`{port, ctx?, model?, ready?}`: the
-//! local server the status bar shows), `open_delay_ms` (`session.open` takes this long)
-//! and `error` (`session.open` fails with it). A session that names no model gets
+//! local server the status bar shows), `open_delay_ms` (`session.open` takes this long),
+//! `load_ms` (the model loads this long before its first answer, as a local server
+//! starting would) and `error` (`session.open` fails with it). A session that names no model gets
 //! `default_model` from config.toml, else the first model listed, else `mock/demo`; a model
 //! that is not listed opens with the defaults.
 //!
@@ -91,6 +92,10 @@ pub struct MockModel {
     pub server: Option<MockServer>,
     #[serde(default)]
     pub open_delay_ms: u64,
+    /// The model loads this long before its first answer, as a local model's server
+    /// starting would (seam S1: read, not used yet).
+    #[serde(default)]
+    pub load_ms: u64,
     /// Opening a session with this model fails with this message.
     #[serde(default)]
     pub error: Option<String>,

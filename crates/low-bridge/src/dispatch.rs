@@ -15,6 +15,7 @@
 //! |---|---|---|
 //! | `jobs` | R2 | `jobs.start`, `jobs.cancel`, `jobs.list` |
 //! | `settings` | R2 | `models.overview`, `settings.get`, `settings.set`, `prefs.set`, `themes.list`, `themes.get`, `keys.status`, `keys.set`, `keys.remove`, `rules.check` |
+//! | `local_ops` | W1 HUB | `models.list`, `models.run`, `models.stop` |
 //! | `term` | R3 | `term.open`, `term.input`, `term.resize`, `term.close` |
 //! | `changes` | R4 | `session.diff`, `projects.update`, `sessions.rename`, `sessions.archive` |
 //!
@@ -46,7 +47,7 @@ use crate::wire::{
     Notification, OpParams, PROTOCOL, ProjectList, Request, RpcError, SendAction, SendParams,
     SendResult, SessionList, SessionOpened, SessionRow, SessionsQuery,
 };
-use crate::{BridgeConfig, changes, jobs, settings, term};
+use crate::{BridgeConfig, changes, jobs, local_ops, settings, term};
 use low_core::host::{Host, HostError};
 use low_core::models::Machine;
 use low_core::secrets::{self, Keys};
@@ -863,6 +864,9 @@ pub(crate) async fn dispatch(ctx: &Arc<Ctx>, req: Request) -> Reply {
         | R::KeysSet(_)
         | R::KeysRemove(_)
         | R::RulesCheck(_) => routed(settings::handle(ctx, &req).await, &req),
+        R::ModelsList(_) | R::ModelsRun(_) | R::ModelsStop(_) => {
+            routed(local_ops::handle(ctx, &req).await, &req)
+        }
         R::TermOpen(_) | R::TermInput(_) | R::TermResize(_) | R::TermClose(_) => {
             routed(term::handle(ctx, &req).await, &req)
         }
@@ -1017,6 +1021,7 @@ mod tests {
         for m in wire::METHODS {
             let params = match *m {
                 "session.open" => serde_json::json!({"resume": {"project": "p", "id": "s"}}),
+                "models.run" | "models.stop" => serde_json::json!({"model": "granite-4.2-3b"}),
                 _ => serde_json::json!({}),
             };
             // Methods whose params cannot be empty are skipped; the point is the lanes.

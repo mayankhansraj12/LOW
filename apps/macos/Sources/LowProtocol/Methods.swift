@@ -192,6 +192,27 @@ public enum RPC {
         public static let name = "models.overview"
     }
 
+    /// Every model the user can choose, grouped by source. Cheap; starts no server.
+    public enum ModelsList: RPCMethod {
+        public typealias Params = Empty
+        public typealias Result = ModelChoiceList
+        public static let name = "models.list"
+    }
+
+    /// Start a local model's server; answers once the load has started.
+    public enum ModelsRun: RPCMethod {
+        public typealias Params = ModelParams
+        public typealias Result = Empty
+        public static let name = "models.run"
+    }
+
+    /// Stop a local model's server, or its load.
+    public enum ModelsStop: RPCMethod {
+        public typealias Params = ModelParams
+        public typealias Result = Empty
+        public static let name = "models.stop"
+    }
+
     public enum SettingsGet: RPCMethod {
         public typealias Params = Empty
         public typealias Result = Settings
@@ -255,7 +276,8 @@ public enum RPC {
         SessionCells.self, SessionCellText.self, SessionSend.self, SessionOp.self,
         SessionSeen.self, SessionDiff.self, CompleteFiles.self,
         TermOpen.self, TermInput.self, TermResize.self, TermClose.self,
-        JobsStart.self, JobsCancel.self, JobsList.self, ModelsOverview.self,
+        JobsStart.self, JobsCancel.self, JobsList.self, ModelsOverview.self, ModelsList.self,
+        ModelsRun.self, ModelsStop.self,
         SettingsGet.self, SettingsSet.self, PrefsSet.self, ThemesList.self, ThemesGet.self,
         KeysStatus.self, KeysSet.self, KeysRemove.self, RulesCheck.self,
     ]

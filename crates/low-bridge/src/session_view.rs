@@ -573,6 +573,8 @@ impl SessionView {
             stats: s.stats.clone(),
             last_turn: s.last_turn.clone(),
             server: self.server.clone(),
+            // Seam S1: the local models hub fills this (Wave 1).
+            loading: None,
         }
     }
 
@@ -768,6 +770,7 @@ fn placeholder_status() -> Status {
         stats: Default::default(),
         last_turn: None,
         server: None,
+        loading: None,
     }
 }
 

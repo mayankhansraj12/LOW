@@ -758,6 +758,10 @@ public enum AppEvent: Codable, Hashable, Sendable {
     /// Re-list the projects.
     case projectsChanged
     case notice(level: Level, text: String)
+    /// A local model's server changed state; `model` is the local id.
+    case server(model: String, state: LocalState)
+    /// The models to choose changed beyond config.toml: ask `models.list` again.
+    case modelsChanged
     /// An event this client does not know (from a newer host). Ignore it.
     case unknown(type: String)
 
@@ -802,6 +806,13 @@ public enum AppEvent: Codable, Hashable, Sendable {
             self = .notice(
                 level: try d.decode(Level.self, forKey: AnyKey("level")),
                 text: try d.decode(String.self, forKey: AnyKey("text")))
+        case "server":
+            let d = try data()
+            self = .server(
+                model: try d.decode(String.self, forKey: AnyKey("model")),
+                state: try d.decode(LocalState.self, forKey: AnyKey("state")))
+        case "models_changed":
+            self = .modelsChanged
         default:
             self = .unknown(type: type)
         }
@@ -850,6 +861,83 @@ public enum AppEvent: Codable, Hashable, Sendable {
             var d = data()
             try d.encode(level, forKey: AnyKey("level"))
             try d.encode(text, forKey: AnyKey("text"))
+        case .server(let model, let state):
+            try c.encode("server", forKey: .type)
+            var d = data()
+            try d.encode(model, forKey: AnyKey("model"))
+            try d.encode(state, forKey: AnyKey("state"))
+        case .modelsChanged:
+            try c.encode("models_changed", forKey: .type)
+        case .unknown(let type):
+            try c.encode(type, forKey: .type)
+        }
+    }
+}
+
+/// What a local model's llama-server is doing, as the host knows it (`app.event` `server`,
+/// `ModelChoice.state`). Reading it never starts a server.
+public enum LocalState: Codable, Hashable, Sendable {
+    /// Not running: it starts when a session needs it, or on Run.
+    case stopped
+    /// Starting; the memory it needs and the budget, in MiB, once the server has said.
+    case loading(neededMib: Int? = nil, budgetMib: Int? = nil)
+    /// Answering. `owned`: this host started it, so it stops it.
+    case ready(port: Int, ctx: Int, owned: Bool)
+    /// The last start failed, for this reason.
+    case failed(message: String)
+    /// A state this client does not know (from a newer host).
+    case unknown(type: String)
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: TypeData.self)
+        let type = try c.decode(String.self, forKey: .type)
+        func data() throws -> KeyedDecodingContainer<AnyKey> {
+            try c.nestedContainer(keyedBy: AnyKey.self, forKey: .data)
+        }
+        switch type {
+        case "stopped":
+            self = .stopped
+        case "loading":
+            let d = try data()
+            self = .loading(
+                neededMib: try d.decodeIfPresent(Int.self, forKey: AnyKey("needed_mib")),
+                budgetMib: try d.decodeIfPresent(Int.self, forKey: AnyKey("budget_mib")))
+        case "ready":
+            let d = try data()
+            self = .ready(
+                port: try d.decode(Int.self, forKey: AnyKey("port")),
+                ctx: try d.decode(Int.self, forKey: AnyKey("ctx")),
+                owned: try d.decode(Bool.self, forKey: AnyKey("owned")))
+        case "failed":
+            self = .failed(message: try data().decode(String.self, forKey: AnyKey("message")))
+        default:
+            self = .unknown(type: type)
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: TypeData.self)
+        func data() -> KeyedEncodingContainer<AnyKey> {
+            c.nestedContainer(keyedBy: AnyKey.self, forKey: .data)
+        }
+        switch self {
+        case .stopped:
+            try c.encode("stopped", forKey: .type)
+        case .loading(let needed, let budget):
+            try c.encode("loading", forKey: .type)
+            var d = data()
+            try d.encodeIfPresent(needed, forKey: AnyKey("needed_mib"))
+            try d.encodeIfPresent(budget, forKey: AnyKey("budget_mib"))
+        case .ready(let port, let ctx, let owned):
+            try c.encode("ready", forKey: .type)
+            var d = data()
+            try d.encode(port, forKey: AnyKey("port"))
+            try d.encode(ctx, forKey: AnyKey("ctx"))
+            try d.encode(owned, forKey: AnyKey("owned"))
+        case .failed(let message):
+            try c.encode("failed", forKey: .type)
+            var d = data()
+            try d.encode(message, forKey: AnyKey("message"))
         case .unknown(let type):
             try c.encode(type, forKey: .type)
         }

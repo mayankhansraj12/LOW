@@ -516,13 +516,16 @@ public struct Status: Codable, Hashable, Sendable {
     public var lastTurn: TurnStats?
     /// The local server behind this session.
     public var server: ServerStatus?
+    /// The session's local model is loading: what it needs of the memory LOW may use.
+    public var loading: LoadingInfo?
 
     public init(
         busy: Bool = false, phase: Phase = .idle, phaseLabel: String? = nil,
         phaseSinceMs: Int = 0, reading: ReadProgressInfo? = nil, mode: PermissionMode = .ask,
         model: String, reasoning: ReasoningLevel? = nil, meter: ContextMeter = ContextMeter(),
         stats: SessionStats = SessionStats(), lastTurn: TurnStats? = nil,
-        server: ServerStatus? = nil, reasoningControl: ReasoningControl? = nil
+        server: ServerStatus? = nil, reasoningControl: ReasoningControl? = nil,
+        loading: LoadingInfo? = nil
     ) {
         self.busy = busy
         self.phase = phase
@@ -537,6 +540,7 @@ public struct Status: Codable, Hashable, Sendable {
         self.lastTurn = lastTurn
         self.server = server
         self.reasoningControl = reasoningControl
+        self.loading = loading
     }
 
     enum CodingKeys: String, CodingKey {
@@ -553,6 +557,29 @@ public struct Status: Codable, Hashable, Sendable {
         case stats
         case lastTurn = "last_turn"
         case server
+        case loading
+    }
+}
+
+/// A local model loading for a session: "Loading granite-4.2-3b · needs 2.9 of 4.4 GB".
+public struct LoadingInfo: Codable, Hashable, Sendable {
+    /// The local model id.
+    public var model: String
+    /// What the server projects it needs, in MB, once its log says.
+    public var neededMb: Int?
+    /// The memory a local model may use, in MB.
+    public var budgetMb: Int?
+
+    public init(model: String, neededMb: Int? = nil, budgetMb: Int? = nil) {
+        self.model = model
+        self.neededMb = neededMb
+        self.budgetMb = budgetMb
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case model
+        case neededMb = "needed_mb"
+        case budgetMb = "budget_mb"
     }
 }
 

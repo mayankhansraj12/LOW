@@ -19,7 +19,8 @@
 //! Jobs run against a fake Hugging Face and fake providers (`fake_hub`). How many progress
 //! events a download sends depends on timing, so each job's first and last events are
 //! compared, and the ones between must be `running` with `done` never going down; sizes,
-//! speeds, the machine (all but the GPU budget the test fixes) and pids are normalised.
+//! speeds, the machine (all but the GPU budget the test fixes), the parts of a memory plan
+//! (they follow the fake file's size) and pids are normalised.
 //! The id config.toml gives a downloaded model is the file's (`granite-4.2-3b-q4_k_m`)
 //! where the fixture has the catalog's (`granite-4.2-3b`): it is mapped like the ids the
 //! host chooses. Proposed fields (protocol section 16) are not in the fixtures yet and are
@@ -264,6 +265,8 @@ fn normalise(v: &mut Value) {
                 && o.contains_key("fetched"))
                 || ["model", "path", "fit"].iter().all(|k| o.contains_key(*k));
             let server = o.contains_key("pid") && o.contains_key("owned");
+            // A memory plan's parts follow the fake model file's size and shape.
+            let plan = o.contains_key("weights_mib") && o.contains_key("budget_mib");
             for (k, x) in o.iter_mut() {
                 match k.as_str() {
                     "phase_since_ms" | "last_opened" | "updated" | "started" | "elapsed_ms"
@@ -275,6 +278,9 @@ fn normalise(v: &mut Value) {
                     "done" | "total" if job && x.is_number() => *x = json!(0),
                     "bytes" | "fetched" if sized && x.is_number() => *x = json!(0),
                     "pid" if server && x.is_number() => *x = json!(0),
+                    "weights_mib" | "kv_mib" | "compute_mib" if plan && x.is_number() => {
+                        *x = json!(0)
+                    }
                     // The machine is the one the tests run on; the budget is fixed by them.
                     "machine" => {
                         if let Value::Object(m) = x {

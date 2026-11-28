@@ -181,6 +181,9 @@ Timeouts are 10 s unless noted. "Host" says which package implements the method 
 | `jobs.cancel` | `{job}` | `{}` | R2 |
 | `jobs.list` | `{}` | `{jobs}` | R2 |
 | `models.overview` | `{}` | `ModelsOverview` | R2 |
+| `models.list` | `{}` | `{models}` | W1 |
+| `models.run` | `{model}` | `{}` | W1 |
+| `models.stop` | `{model}` | `{}` | W1 |
 | `settings.get` | `{}` | `Settings` | R2 |
 | `settings.set` | `{key, value}` | `{}` | R2 |
 | `prefs.set` | `{theme?, show_thinking?}` | `{}` | R2 |
@@ -406,7 +409,26 @@ resumes the download.`, or `failed` with the reason), and those that failed befo
 fetched anything, until their spec is started again. Finished key checks and model lists
 are not listed.
 
-**`models.overview`** `{}` → `ModelsOverview`.
+**`models.overview`** `{}` → `ModelsOverview`. It reads every model file's header and
+may run llama-server to list the GPUs, so only the model manager, onboarding's local step
+and "Check again" ask for it.
+
+**`models.list`** `{}` → `{"models":[ModelRow]}`: every model the user can choose, for the
+model pickers and the sidebar foot, grouped by where it comes from (section 12). It is
+cheap: no program runs, no model file is read and nothing waits on the network, so clients
+ask at launch and again after an `app.event` `server` or `models_changed`, a job's end and
+`settings.set default_model`. Opening a session, attaching and listing never start a
+server; a local model loads when a turn needs it, or on `models.run`.
+
+**`models.run`** `{"model":"granite-4.2-3b"}` → `{}` once the load has started (a model
+already running is not an error). `model` is the local id in config.toml. Progress follows
+as `app.event` `server`: `loading`, `loading` with the memory projection, then `ready` or
+`failed`. `bad_params` for a model config.toml does not have.
+
+**`models.stop`** `{"model":"granite-4.2-3b"}` → `{}` once the server has stopped, after
+its `server` `stopped` event. It stops a load under way too. A session answering at that
+moment ends its turn with "The model was stopped."; the others load the model again on
+their next message. Stopping a model that is not running is not an error.
 
 **`settings.get`** `{}` → `Settings`.
 
@@ -478,6 +500,12 @@ conversation`, the pending request's title, the error's first line, or `2 files 
 after a turn. It is sent whenever the status or its words change, so a `running` session
 sends several `status` events per turn; a `/compact` is `running` until it ends, then `idle`.
 It is optional; a session row (`sessions.list`) may carry the same `detail`.
+
+A `server` event says a local model's llama-server changed state, whichever session or
+request caused it: `{"type":"server","data":{"model":"granite-4.2-3b","state":LocalState}}`
+(section 13). `loading` events are sent at most twice a second. A `models_changed` event
+(no `data`) says the models to choose changed beyond config.toml (a ChatGPT plan's list
+arrived, or went with its sign-in): ask `models.list` again.
 
 **`session.update`**, **`term.frame`** and **`job.event`**: sections 9, 10 and 11.
 
@@ -649,6 +677,7 @@ Sent whole whenever any part changes.
 | `stats` | `SessionStats` | Totals for the session. |
 | `last_turn` | `TurnStats`? | The last finished turn. |
 | `server` | `ServerStatus`? | The local server behind the session. |
+| `loading` | `{model, needed_mb?, budget_mb?}`? | The session's local model is loading (`model` is its local id): "Loading granite-4.2-3b · needs 2.9 of 4.4 GB" once the server has projected what it needs (`needed_mb`) of the memory a local model may use (`budget_mb`). Left out once it is ready, failed or stopped. |
 
 The leaf types are the engine's (section 13).
 
@@ -889,10 +918,37 @@ and `cancelled` after `jobs.cancel`, which closes the listener.
 | `path`, `bytes`, `source`? | | The file, its size, where it came from. |
 | `fit` | `fits`, `tight`, `no_fit`, `unknown` | Whether it fits this machine, planned from the file's own header against the budget as starting it would be; `unknown` when the file cannot be read. |
 | `ctx` | int? | The context the fit planner would choose; left out when it does not fit or is not known. |
+| `plan` | `MemoryPlan`? | What starting it now would take of the budget, by part; left out when the header cannot be read. |
 
-`running` entries: `{model, pid, port, ctx?, started, owned}`; `owned`: started by this
-host (the server is its child process), so it stops at shutdown unless
-`keep_alive = "always"`.
+A `MemoryPlan`, in MiB: `{weights_mib, kv_mib, compute_mib, budget_mib, ctx, kv}`; `kv_mib`
+includes the sliding-window and recurrent state, `budget_mib` is the budget it was planned
+against, and `kv` the KV cache type (`f16`, `q8_0`, `q4_0`).
+
+`running` entries: `{model, pid, port, ctx?, started, owned, memory?, sessions?, holder?,
+queued?}`; `owned`: started by this host (the server is its child process), so it stops at
+shutdown unless `keep_alive = "always"`. `memory` (`MemoryPlan`): what it was started with,
+when known. `sessions`: the open sessions that use it, in the order they opened; `holder`:
+the session whose turn has the model now; `queued`: the sessions waiting for it, first in
+line first. The three lists are left out when empty (ui-spec.md 11.4 D8).
+
+**`ModelRow`** (`models.list`): `{id, name, provider, group, source, state?, fit?,
+read_tps?}`.
+
+| Field | | |
+|---|---|---|
+| `id` | string | The model to choose, `provider/model`: `local/granite-4.2-3b`, `chatgpt/gpt-6.2-sol`, `anthropic/claude-opus-5-5`. What `session.open` and `Op` `set_model` take. |
+| `name` | string | A display name when one is known (`GPT-6.2 Sol`), otherwise the model's id. |
+| `provider` | string | The provider id: `local`, `chatgpt` (or another ChatGPT slot), `anthropic`, or one from `[providers]`. |
+| `group` | string | The heading it is listed under: `Local models`, `ChatGPT plan · ada@example.com`, `Anthropic`, `OpenAI`, `OpenRouter`, or a `[providers]` id. Rows of a group come together. |
+| `source` | `local`, `chatgpt_plan`, `api_key`, `server` | A local model in config.toml; a signed-in ChatGPT account's plan; a cloud provider with an API key; a server config.toml names (OpenAI-compatible, llama-server, Ollama). |
+| `state` | `LocalState`? | A local model's server now (section 13). |
+| `fit` | `Fit`? | A local model: whether it fits, as last planned from its header. |
+| `read_tps` | float? | Prompt-reading speed in tokens a second, for the price of switching to it ("re-reads 18K tokens · about 2.5 min"). |
+
+The groups come in this order: local models; the plan models of each signed-in ChatGPT
+account whose sign-in allows plan use (read from OpenAI in the background, after each
+sign-in and sign-out); cloud providers that have a key, with the models config.toml names
+for them (Anthropic's own table too); then the models config.toml names for servers.
 
 `catalog` entries: `{id, name, about, license, repo, smallest_gb, fit, installed}` for the
 official, ungated, permissively licensed models LOW suggests, smallest first. `fit` is the
@@ -955,6 +1011,14 @@ Passed through from the engine (`low-types`) with their serde shapes: enums are
 | `sessions_changed` | `{project}` | Re-list this project's sessions. |
 | `projects_changed` | | Re-list the projects. |
 | `notice` | `{level, text}` | Host-wide, for a toast. |
+| `server` | `{model, state}` | A local model's server changed state: `model` is the local id, `state` a `LocalState` (section 8). |
+| `models_changed` | | Ask `models.list` again (section 8). |
+
+**`LocalState`**: `{"type":"stopped"}` (not running: it starts when a session needs it,
+or on `models.run`), `{"type":"loading","data":{"needed_mib"?,"budget_mib"?}}` (starting;
+the memory projection once the server has said), `{"type":"ready","data":{"port","ctx",
+"owned"}}` (`owned`: this host started it) or `{"type":"failed","data":{"message"}}` (the
+last start failed; the next turn or `models.run` tries again).
 
 **`OpenSession`**: `{"new":{"project":…,"model":…|null}}` or
 `{"resume":{"project":…,"id":…}}`.
@@ -1010,7 +1074,7 @@ may come out of order (`errors.jsonl` shows it).
 | File | Covers |
 |---|---|
 | `hello.jsonl` | `hello`, `ui.visible`, `shutdown` |
-| `sidebar.jsonl` | Projects and saved sessions (list, add, update, remove, rename, archive); a session running in the background (its row's `detail`, its turn failing, the re-list); open and close; the `notice` of a config.toml that does not parse; every `app.event` but `open_failed` |
+| `sidebar.jsonl` | Projects and saved sessions (list, add, update, remove, rename, archive); a session running in the background (its row's `detail`, its turn failing, the re-list); open and close; the `notice` of a config.toml that does not parse; every `app.event` but `open_failed`, `server` and `models_changed` (those two are in `models.jsonl`) |
 | `chat_basic.jsonl` | The demo: hello, the sidebar, resume and attach, a streamed answer (reading progress, reasoning with `append` and `elapsed_ms`, markdown `blocks` from a tail), status events, `seen`, `detach` |
 | `chat_tools_approval.jsonl` | A new session, `@` completion and a mention (the message as typed with its file in `attachments`, then the notice), tool cells with their approvals (an allowed call runs at once, as phase `tool`), a plan (`todo`), an edit approval with a diff, a question (`ask`), an "always" approval and a command's streamed output, a risky command denied with feedback, changes, highlighted code, links, `cell_text`, `diff` |
 | `composer.jsonl` | Every `session.send` action and every `Op` and `Command`, with the cells and status they cause: dividers, reports, notices (`set_model` gets a warning), a compaction (busy while it runs, then a divider and a notice), interrupt, rewind |
@@ -1018,6 +1082,7 @@ may come out of order (`errors.jsonl` shows it).
 | `jobs_pull.jsonl` | Onboarding on an 8 GB machine: `models.overview`, a download with progress, a cancelled and a failed download, a key check, a model list, `jobs.list` |
 | `term_basic.jsonl` | The saved session in the terminal view, recorded from the host: `term.open`, wide glyphs from an input method, every input form, changed rows, a frame where only the cursor moved, inputs that change nothing, a full frame after a resize, close |
 | `settings.jsonl` | `settings.get` and `.set`, `prefs.set`, themes, keys, `rules.check` |
+| `models.jsonl` | The models to choose (`models.list`, before and after a `models_changed`), `models.run` with its `server` events, an overview with a running server's memory, sessions and queue, `models.stop`, then a local session that opens without starting a server and loads the model on its first message (`loading`, then `server`) |
 | `auth_chatgpt.jsonl` | Sign in with ChatGPT: `keys.status` before anyone signed in, a sign-in with its `open_url` cancelled while the browser is open, a sign-in that finishes (`first_time`), `keys.status` with the account, its model list, a consent request the user declines, sign-out, and `keys.status` after it |
 | `errors.jsonl` | Every error kind, an unknown method, bad params, a protocol mismatch, `cancelled` at shutdown, out-of-order replies |
 
@@ -1066,10 +1131,8 @@ Not part of version 1. Listed so the shapes can be agreed before anyone builds o
 | Revert a changed file | `Op` `{"type":"revert_file","data":{"path":"src/a.rs"}}` | The Changes tab's Revert (S5). The engine has it and the host passes it through `session.op` (R4; section 9.7 says what follows). The Swift `Op` already has `revertFile(path:)`. |
 | Rewind preview | `Op` `{"type":"rewind_preview","data":{"to":3}}` through `session.op` → `{}`; the answer comes in the next `session.update` as `"rewind_preview":{"to":3,"files":[ChangedFile]}` | The rewind dialog's "Files that will change" (6.10 of the UI spec). Served by the host (R4). `to` is a user cell's `item`. `files` are what a rewind with `files: true` would put back, counted from each file's content at that message to now; `created: true`: the rewind deletes the file. `files` is `[]` when nothing would change, also when `to` is not a message to rewind to. Each answer is sent once, even when it equals the last; it is not part of `SessionState`. Works during a turn. Swift needs `Op.rewindPreview(to:)` and the field. |
 | `!command` | `Op` `command` `{"type":"run_shell","data":{"command":"ls"}}` | The composer's `!` (S4), once the engine has `Command::RunShell`. |
-| Open progress | `app.event` `{"type":"opening","data":{"project":…,"label":"loading granite-4.2-3b (2.0 GB)"}}` | Shown while `session.open` waits for a local model. |
-| Models to choose | `models.list {}` → `{"models":[{"model":"local/granite-4.2-3b","name":"IBM Granite 4.2 3B","local":true}]}` | The composer's model picker (S4) without starting jobs. |
 | Server detail | `ServerStatus.memory_mb`?, `server.log {model, lines}` → `{"lines":[string]}` | The inspector's Model tab: memory bar and log tail (S5). |
-| Stop a server, delete a model | `models.stop {model}` → `{}`, `models.delete {id}` → `{}` | The model manager's Running and Installed tabs (S7). |
+| Delete a model | `models.delete {id}` → `{}` | The model manager's Installed tab (S7). |
 | Large diffs | `Diff.truncated`? (bool) | Cap `session.diff` for huge files. |
 | External requests | notification `host.external` `{kind, …}` | Requests arriving on `app.sock` (`low app PATH`, `/app` hand-off). |
 | Key map edits | `keymap.set {action, chord}` → `{}` | The Keybindings settings page (S6). |
@@ -1100,8 +1163,9 @@ or JSON lines, where empty lines and lines starting with `#` are skipped, a line
 
 A model: `model` (`provider/model`), `window`, `read_tps`, `server` (`{port, ctx?, model?,
 ready?}`, what the status bar shows), `open_delay_ms` (`session.open` takes this long; a
-saved session shows `starting` meanwhile) and `error` (`session.open` fails with it, as
-`open_failed`). A session that names no model gets `default_model` from config.toml, then
+saved session shows `starting` meanwhile), `load_ms` (the model loads this long before its
+first answer, as a local server starting would, with `loading` meanwhile) and `error`
+(`session.open` fails with it, as `open_failed`). A session that names no model gets `default_model` from config.toml, then
 the first model listed, then `mock/demo`.
 
 A reply, used in order by every session's model requests: `text` and `thinking` (a string,
@@ -1124,6 +1188,8 @@ The JSON is the contract; the type names differ a little per language.
 | an error | `RpcError`, `ErrorKind` | `RPCError`, `ErrorKind` |
 | the raw line | `Envelope` | `Inbound` (parse), `RequestLine` (write) |
 | `{}` | `Empty` | `Empty` |
+| a model to choose | `ModelRow` (from `low_types`), `ModelRowSource` | `ModelChoice`, `ModelChoiceSource` |
+| a memory plan | `MemoryPlan` (from `low_types::overview`) | `MemoryParts` |
 | `hello`'s result | `Hello` | `Hello` |
 | a pending entry | `PendingView::Approval { .. }` | `PendingView.approval(PendingView.Approval)` |
 | a block | `Block { kind: BlockKind, spans }` | `Block` with `kind: BlockKind` |

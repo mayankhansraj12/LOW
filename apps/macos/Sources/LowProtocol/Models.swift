@@ -103,10 +103,12 @@ public struct InstalledModel: Codable, Hashable, Sendable, Identifiable {
     public var fit: Fit
     /// The context the fit planner would choose.
     public var ctx: Int?
+    /// What it would take of the budget, by part; `nil` when the header cannot be read.
+    public var plan: MemoryParts?
 
     public init(
         id: String, model: String, path: String, bytes: Int, source: String? = nil,
-        fit: Fit, ctx: Int? = nil
+        fit: Fit, ctx: Int? = nil, plan: MemoryParts? = nil
     ) {
         self.id = id
         self.model = model
@@ -115,6 +117,44 @@ public struct InstalledModel: Codable, Hashable, Sendable, Identifiable {
         self.source = source
         self.fit = fit
         self.ctx = ctx
+        self.plan = plan
+    }
+}
+
+/// A fit plan's memory, in MiB, against the budget it was planned with (`plan` of an
+/// installed model, `memory` of a running server; UI spec 11.4 D8).
+public struct MemoryParts: Codable, Hashable, Sendable {
+    public var weightsMib: Int
+    /// The KV cache, with the sliding-window and recurrent state.
+    public var kvMib: Int
+    public var computeMib: Int
+    /// GPU memory free less the headroom.
+    public var budgetMib: Int
+    public var ctx: Int
+    /// The KV cache type, e.g. `q8_0`.
+    public var kv: String
+
+    public init(
+        weightsMib: Int, kvMib: Int, computeMib: Int, budgetMib: Int, ctx: Int, kv: String
+    ) {
+        self.weightsMib = weightsMib
+        self.kvMib = kvMib
+        self.computeMib = computeMib
+        self.budgetMib = budgetMib
+        self.ctx = ctx
+        self.kv = kv
+    }
+
+    /// What it uses of the budget.
+    public var usedMib: Int { weightsMib + kvMib + computeMib }
+
+    enum CodingKeys: String, CodingKey {
+        case weightsMib = "weights_mib"
+        case kvMib = "kv_mib"
+        case computeMib = "compute_mib"
+        case budgetMib = "budget_mib"
+        case ctx
+        case kv
     }
 }
 
@@ -128,14 +168,30 @@ public struct RunningServer: Codable, Hashable, Sendable {
     public var started: Int
     /// Started by this host, so it stops when the app quits.
     public var owned: Bool
+    /// The memory it was planned with, by part, when known.
+    public var memory: MemoryParts?
+    /// The open sessions that use this model, in the order they opened.
+    public var sessions: [SessionID]?
+    /// The session whose turn has the model now.
+    public var holder: SessionID?
+    /// Sessions waiting for the model, first in line first.
+    public var queued: [SessionID]?
 
-    public init(model: String, pid: Int, port: Int, ctx: Int? = nil, started: Int, owned: Bool) {
+    public init(
+        model: String, pid: Int, port: Int, ctx: Int? = nil, started: Int, owned: Bool,
+        memory: MemoryParts? = nil, sessions: [SessionID]? = nil, holder: SessionID? = nil,
+        queued: [SessionID]? = nil
+    ) {
         self.model = model
         self.pid = pid
         self.port = port
         self.ctx = ctx
         self.started = started
         self.owned = owned
+        self.memory = memory
+        self.sessions = sessions
+        self.holder = holder
+        self.queued = queued
     }
 }
 
@@ -185,4 +241,79 @@ public enum Fit: String, WireEnum {
     case noFit = "no_fit"
     /// Not checked yet.
     case unknown
+}
+
+/// `models.list`: every model the user can choose.
+public struct ModelChoiceList: Codable, Hashable, Sendable {
+    public var models: [ModelChoice]
+
+    public init(models: [ModelChoice]) {
+        self.models = models
+    }
+}
+
+/// A model to choose, as the pickers and the sidebar foot list it (`ModelRow` on the wire).
+public struct ModelChoice: Codable, Hashable, Sendable, Identifiable {
+    /// `provider/model`: `local/granite-4.2-3b`, `chatgpt/gpt-6.2-sol`.
+    public var id: String
+    /// A display name when one is known, otherwise the model's id.
+    public var name: String
+    /// The provider id: `local`, `chatgpt` (or another ChatGPT slot), `anthropic`, ...
+    public var provider: String
+    /// The heading it is listed under; rows of a group come together.
+    public var group: String
+    public var source: ModelChoiceSource
+    /// A local model's server, as the host knows it now.
+    public var state: LocalState?
+    /// A local model: whether it fits, as last planned.
+    public var fit: Fit?
+    /// Prompt-reading speed, tokens a second, for the price of switching to it.
+    public var readTps: Double?
+
+    public init(
+        id: String, name: String, provider: String, group: String, source: ModelChoiceSource,
+        state: LocalState? = nil, fit: Fit? = nil, readTps: Double? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.provider = provider
+        self.group = group
+        self.source = source
+        self.state = state
+        self.fit = fit
+        self.readTps = readTps
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case provider
+        case group
+        case source
+        case state
+        case fit
+        case readTps = "read_tps"
+    }
+}
+
+/// Where a model to choose comes from.
+public enum ModelChoiceSource: String, WireEnum {
+    /// A local model in config.toml.
+    case local
+    /// A signed-in ChatGPT account's plan.
+    case chatgptPlan = "chatgpt_plan"
+    /// A cloud provider with an API key.
+    case apiKey = "api_key"
+    /// A server config.toml names.
+    case server
+    case unknown
+}
+
+/// `models.run` and `models.stop` params: a local model by its id in config.toml.
+public struct ModelParams: Codable, Hashable, Sendable {
+    public var model: String
+
+    public init(model: String) {
+        self.model = model
+    }
 }
