@@ -512,6 +512,39 @@ async fn run_returns_once_the_load_started_and_stop_cancels_a_load() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_answering_when_its_model_is_stopped_ends_its_turn_and_the_next_reloads() {
+    let mut r = rig("stop-answer", "", quick()).await;
+    let s = r.open(None).await;
+    r.delay.store(5_000, Ordering::SeqCst);
+    s.engine.send(Op::UserMessage { text: "hi".into() });
+    r.wait_for(|e| {
+        matches!(
+            e,
+            AppEvent::Server {
+                state: LocalState::Ready { .. },
+                ..
+            }
+        )
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(r.host.stop_local("tiny").await.unwrap());
+    let id = s.id.clone();
+    let e = r
+        .wait_for(|e| matches!(e, AppEvent::Status { id: i, status: SessionStatus::Failed, .. } if *i == id))
+        .await;
+    let AppEvent::Status { detail, .. } = e else {
+        unreachable!()
+    };
+    assert_eq!(detail.as_deref(), Some(local::STOPPED));
+    r.delay.store(0, Ordering::SeqCst);
+    let (status, _) = r.turn(&s.id, "again").await;
+    assert_eq!(status, SessionStatus::Finished);
+    assert_eq!(r.fake.starts(), 2);
+    r.host.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn closing_the_last_session_stops_the_server_after_the_grace_period() {
     let times = HubTimes {
         grace: Duration::from_millis(400),

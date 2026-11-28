@@ -8,7 +8,7 @@
 //! the model again.
 
 use crate::local::{LocalSetupError, LocalTarget, STOPPED};
-use crate::local_hub::{LocalHub, LocalState};
+use crate::local_hub::{LocalEvent, LocalHub, LocalState};
 use futures_util::StreamExt;
 use low_providers::http::Secret;
 use low_providers::openai_chat::{Dialect, OpenAiCompat};
@@ -16,7 +16,7 @@ use low_providers::{
     CacheKind, CacheProfile, CancellationToken, ChatRequest, EventStream, Provider, ProviderError,
     ServerInfo,
 };
-use low_types::{ModelInfo, ProviderKind, StreamEvent};
+use low_types::{ModelInfo, ProviderKind, ServerEvent, StreamEvent};
 use std::sync::{Arc, Mutex};
 
 /// The client of the server last used: rebuilt when the server's port or key changed.
@@ -99,6 +99,25 @@ fn stopped_error() -> ProviderError {
     ProviderError::Other(STOPPED.into())
 }
 
+/// An answer's stream, watched for its model being stopped.
+struct Watch {
+    inner: EventStream,
+    events: tokio::sync::broadcast::Receiver<LocalEvent>,
+    hub: Arc<LocalHub>,
+    model: String,
+    finished: bool,
+}
+
+impl Watch {
+    /// The model's server is not there (stopped) any more.
+    fn gone(&self) -> bool {
+        !matches!(
+            self.hub.state(&self.model),
+            LocalState::Ready { .. } | LocalState::Loading { .. }
+        )
+    }
+}
+
 #[async_trait::async_trait]
 impl Provider for LocalProvider {
     fn id(&self) -> &str {
@@ -128,43 +147,66 @@ impl Provider for LocalProvider {
             Err(e) => return Err(ProviderError::Other(e.to_string())),
         };
         let compat = self.client(&target);
+        // Told when the model is stopped while it answers.
+        let events = self.hub.subscribe();
         let inner = match compat.stream(req, cancel.clone()).await {
             Ok(s) => s,
             Err(ProviderError::Cancelled) => return Err(ProviderError::Cancelled),
             Err(_) if self.stopped() => return Err(stopped_error()),
             Err(e) => return Err(e),
         };
-        // A stream broken by a stop says so, once, and is not retried.
-        let hub = self.hub.clone();
-        let model = self.model.clone();
-        let gone = move || {
-            !matches!(
-                hub.state(&model),
-                LocalState::Ready { .. } | LocalState::Loading { .. }
-            )
+        let watch = Watch {
+            inner,
+            events,
+            hub: self.hub.clone(),
+            model: self.model.clone(),
+            finished: false,
         };
-        let mapped = futures_util::stream::unfold(
-            (inner, false, gone),
-            |(mut inner, finished, gone)| async move {
-                if finished {
-                    return None;
+        // A stream broken by a stop says so, once, and is not retried.
+        let mapped = futures_util::stream::unfold(watch, |mut w| async move {
+            if w.finished {
+                return None;
+            }
+            let next = loop {
+                tokio::select! {
+                    ev = w.inner.next() => break ev,
+                    ev = w.events.recv() => match ev {
+                        Ok(LocalEvent { model, event: ServerEvent::Exited { .. } })
+                            if model == w.model && w.gone() =>
+                        {
+                            w.finished = true;
+                            return Some((Err(stopped_error()), w));
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                            // The hub is gone; follow the stream alone.
+                            break w.inner.next().await;
+                        }
+                        _ => {}
+                    },
                 }
-                match inner.next().await {
-                    Some(Ok(ev)) => {
-                        let done = matches!(ev, StreamEvent::Finished { .. });
-                        Some((Ok(ev), (inner, done, gone)))
-                    }
-                    Some(Err(ProviderError::Cancelled)) => {
-                        Some((Err(ProviderError::Cancelled), (inner, true, gone)))
-                    }
-                    Some(Err(_)) if gone() => Some((Err(stopped_error()), (inner, true, gone))),
-                    Some(Err(e)) => Some((Err(e), (inner, true, gone))),
-                    // Ended without finishing: cut off.
-                    None if gone() => Some((Err(stopped_error()), (inner, true, gone))),
-                    None => None,
+            };
+            let item = match next {
+                Some(Ok(ev)) => {
+                    w.finished = matches!(ev, StreamEvent::Finished { .. });
+                    Ok(ev)
                 }
-            },
-        );
+                Some(Err(ProviderError::Cancelled)) => {
+                    w.finished = true;
+                    Err(ProviderError::Cancelled)
+                }
+                Some(Err(e)) => {
+                    w.finished = true;
+                    Err(if w.gone() { stopped_error() } else { e })
+                }
+                // Ended without finishing: cut off.
+                None if w.gone() => {
+                    w.finished = true;
+                    Err(stopped_error())
+                }
+                None => return None,
+            };
+            Some((item, w))
+        });
         Ok(Box::pin(mapped))
     }
 
