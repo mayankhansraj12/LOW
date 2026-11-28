@@ -7,9 +7,7 @@
 //!   normalising what a recording cannot fix: every number (the fixture's figures are made
 //!   up), dates and day labels (the seed is relative to today), cursors, the temporary
 //!   home for `/Users/demo`, the words of an `offline` failure, and the counts in a job's
-//!   notes. Keys must match exactly, so a count left out when 0 is checked. The fixture's
-//!   own slips (see [`KNOWN`]) are listed, and the test fails if one goes away, so the
-//!   list shrinks with the fixture. The last line (a status with `billing` and `price`)
+//!   notes. Keys must match exactly, so a count left out when 0 is checked. The last line (a status with `billing` and `price`)
 //!   needs a metered provider: the mock is local, so it is left to `wire_fixtures.rs`.
 //! - A scripted mock session, then its usage through `usage.summary` and `usage.records`.
 //! - "Check for latest prices" against a fake prices page on 127.0.0.1: one request per
@@ -32,24 +30,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 const DEMO: &str = "/Users/demo";
-
-/// Where the host's replies differ from the hand-written fixture because the fixture
-/// cannot be true of any ledger. Each is `<request id> <path>: <difference>`.
-const KNOWN: &[&str] = &[
-    // The store leaves a count of 0 out (seam 2.1); the fixture writes `unpriced_now: 0`
-    // for 27 Nov.
-    "2 rows[4].unpriced_now: only in the fixture",
-    "2 series[4].unpriced_now: only in the fixture",
-    // The session's row sums its seven records: none has reasoning tokens, and the
-    // partial one (seq 7) has no price, so the row has `unpriced` and no `reasoning`.
-    "3 session.unpriced: only from the host",
-    "3 session.usage.reasoning: only in the fixture",
-    "4 session.unpriced: only from the host",
-    "4 session.usage.reasoning: only in the fixture",
-    // A finished job's event has no note (jobs.rs, as for every kind of job); the
-    // fixture's says "212 of 212 sessions".
-    "last job.event params.note: only in the fixture",
-];
 
 struct Line {
     dir: String,
@@ -196,6 +176,17 @@ fn at_of(n: i64) -> i64 {
     low_core::usage::now_ms() - n * 86_400_000 - 3_600_000
 }
 
+/// Whether a page's `next` is `c<at_ms>-<YYYYMM>-<offset>` of its last record.
+fn names_last(page: &Value) -> bool {
+    let last = page["records"].as_array().and_then(|r| r.last()).unwrap();
+    let month = last["day"].as_str().unwrap()[..7].replace('-', "");
+    let head = format!("c{}-{month}-", last["at_ms"]);
+    page["next"].as_str().is_some_and(|n| {
+        n.strip_prefix(&head)
+            .is_some_and(|o| !o.is_empty() && o.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
 fn record(v: Value) -> UsageRecord {
     serde_json::from_value(v).unwrap()
 }
@@ -207,9 +198,9 @@ fn session_line(id: &str, cwd: &str) -> String {
     )
 }
 
-/// The week the summaries show, the session the drill-down shows (ten days ago, so the
-/// week's model rows do not hold its unpriced request), its log with its title, the
-/// project, and `import.json`.
+/// The week the summaries show, the session the drill-down shows (today, as in the
+/// fixture, so the week holds its approximate, partial and unpriced requests), its log with
+/// its title, the project, and `import.json`.
 fn seed(home: &Home, root: &str) -> String {
     let dir = home.paths.usage_dir();
     let sink = LedgerSink::new(dir.clone());
@@ -262,7 +253,7 @@ fn seed(home: &Home, root: &str) -> String {
             )));
         }
     }
-    // The session of the drill-down: the fixture's records, oldest first, ten days ago.
+    // The session of the drill-down: the fixture's records, oldest first, today.
     let lines = fixture();
     let page = |id: u64| {
         lines
@@ -276,12 +267,13 @@ fn seed(home: &Home, root: &str) -> String {
     };
     let mut recs: Vec<Value> = page(3).into_iter().chain(page(4)).collect();
     recs.reverse();
-    let start = at_of(10);
+    let start = at_of(0);
     let first = recs[0]["at_ms"].as_i64().unwrap();
     for mut r in recs {
         let at = start + (r["at_ms"].as_i64().unwrap() - first);
         r["at_ms"] = json!(at);
-        r["day"] = json!(low_core::usage::day_of(at));
+        // Today's, as the week's records of today are, whatever the clock says.
+        r["day"] = json!(ago(0));
         r["project"] = json!(project);
         sink.record(&record(r));
     }
@@ -471,6 +463,9 @@ async fn the_usage_fixture_replays_against_the_host() {
         }
         if id == 3 {
             cursor = got["result"]["next"].as_str().map(str::to_string);
+            // Both cursors name the page's last record as the host does.
+            assert!(names_last(&want["result"]), "{}", want["result"]["next"]);
+            assert!(names_last(&got["result"]), "{}", got["result"]["next"]);
         }
         let mut d = Vec::new();
         diff("", &norm(&want, &root), &norm(&got, &root), &mut d);
@@ -531,8 +526,11 @@ async fn the_usage_fixture_replays_against_the_host() {
                 let r = &got["result"];
                 assert_eq!(r["rows"].as_array().unwrap().len(), 4);
                 assert_eq!(r["series"].as_array().unwrap().len(), 7);
-                assert_eq!(r["total"]["requests"], 7 * 8 + 6);
-                assert_eq!(r["total"]["unpriced"], 6);
+                // The week's, then the session's nine.
+                assert_eq!(r["total"]["requests"], 7 * 8 + 6 + 9);
+                assert_eq!(r["total"]["unpriced"], 6 + 1);
+                assert_eq!(r["total"]["approx"], 3);
+                assert_eq!(r["total"]["partial"], 1);
             }
             3 => {
                 let r = &got["result"];
@@ -567,10 +565,11 @@ async fn the_usage_fixture_replays_against_the_host() {
         );
         assert!(!s.to_ascii_lowercase().contains("cookie"), "{s}");
     }
-    diffs.sort();
-    let mut known: Vec<String> = KNOWN.iter().map(|s| s.to_string()).collect();
-    known.sort();
-    assert_eq!(diffs, known, "the host and usage.jsonl differ");
+    assert_eq!(
+        diffs,
+        Vec::<String>::new(),
+        "the host and usage.jsonl differ"
+    );
     a.shutdown().await;
     b.shutdown().await;
 }
