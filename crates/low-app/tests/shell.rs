@@ -490,6 +490,30 @@ fn an_idle_shell_requests_no_repaint() {
         Duration::MAX,
         "no repaint scheduled while idle"
     );
+
+    // The inspector shows the session's own state in its pane.
+    assert!(
+        h.query_all_by_role_and_label(Role::TabList, "Inspector")
+            .next()
+            .is_none(),
+        "closed until the session changes a file"
+    );
+    h.key_press_modifiers(
+        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+        egui::Key::B,
+    );
+    h.run();
+    assert!(
+        h.query_all_by_role_and_label(Role::TabList, "Inspector")
+            .next()
+            .is_some()
+    );
+    assert!(
+        h.query_all_by(|n| n.value().as_deref() == Some("No changes yet"))
+            .next()
+            .is_some(),
+        "the Changes tab of this session"
+    );
 }
 
 #[test]

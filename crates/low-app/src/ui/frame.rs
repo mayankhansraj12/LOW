@@ -24,6 +24,7 @@
 
 use super::a11y::names;
 use super::icons::Icon;
+use super::inspector::{self, InspectorAction, InspectorInput, InspectorUi};
 use super::theme::{self, Look, look};
 use super::widgets::{
     Badge, Dialog, DialogAction, DialogOutcome, EmptyState, IconButton, Keys, Menu, NavRow,
@@ -39,6 +40,34 @@ use low_view::app::{
 };
 use low_view::group::{Pane, PaneShown};
 use low_view::{Theme, tokens::Tokens};
+
+/// The session on screen: its view, what its inspector keeps, and what the user did in the
+/// inspector, for the shell to carry out (operations go to the session's engine).
+pub struct OnScreen<'a> {
+    pub view: &'a mut SessionUi,
+    pub inspector: &'a mut InspectorUi,
+    pub actions: &'a mut Vec<InspectorAction>,
+}
+
+/// The model's inspector tab as the inspector names it.
+fn inspector_tab(t: InspectorTab) -> inspector::InspectorTab {
+    match t {
+        InspectorTab::Changes => inspector::InspectorTab::Changes,
+        InspectorTab::Plan => inspector::InspectorTab::Plan,
+        InspectorTab::Context => inspector::InspectorTab::Context,
+        InspectorTab::Model => inspector::InspectorTab::Model,
+    }
+}
+
+/// The inspector's tab as the model keeps it.
+pub fn model_tab(t: inspector::InspectorTab) -> InspectorTab {
+    match t {
+        inspector::InspectorTab::Changes => InspectorTab::Changes,
+        inspector::InspectorTab::Plan => InspectorTab::Plan,
+        inspector::InspectorTab::Context => InspectorTab::Context,
+        inspector::InspectorTab::Model => InspectorTab::Model,
+    }
+}
 
 /// A question the frame asks before acting (ui-spec.md 4.3: archiving a working session,
 /// removing a project).
@@ -90,7 +119,7 @@ pub fn shortcuts(ctx: &Context, model: &AppModel, cache: &mut UiCache) -> Vec<Ui
     if key(cmd, Key::B) {
         out.push(UiAction::ToggleSidebar);
     }
-    if key(cmd_shift, Key::D) {
+    if inspector::take_changes_key(ctx) {
         out.push(UiAction::ShowChanges);
     }
     if key(Modifiers::NONE, Key::F2) {
@@ -209,12 +238,12 @@ fn theme_of(look: &Look) -> Theme {
     }
 }
 
-/// One frame of the window. `session` is the view of the session on screen, if it is open.
+/// One frame of the window. `session` is the session on screen, if its view is open.
 pub fn frame(
     ui: &mut Ui,
     model: &AppModel,
     cache: &mut UiCache,
-    session: Option<&mut SessionUi>,
+    session: Option<OnScreen<'_>>,
 ) -> Vec<UiAction> {
     let mut out = Vec::new();
     let ctx = ui.ctx().clone();
@@ -242,7 +271,7 @@ fn workspace(
     ui: &mut Ui,
     model: &AppModel,
     cache: &mut UiCache,
-    session: Option<&mut SessionUi>,
+    mut session: Option<OnScreen<'_>>,
     out: &mut Vec<UiAction>,
 ) {
     let ctx = ui.ctx().clone();
@@ -262,9 +291,10 @@ fn workspace(
     }
     out.append(&mut inner);
     if let Route::Models(view) = model.route {
-        drawers(&ctx, model, cache, area, width, shown, out);
+        drawers(&ctx, model, cache, area, shown, session.as_mut(), out);
         escape(&ctx, model, search_had_focus, out);
         models_page(ui, model, cache, view, out);
+        session_dialogs(&ctx, session.as_mut(), false);
         return;
     }
     // The inspector's room now; its contents after the chat area.
@@ -285,18 +315,38 @@ fn workspace(
             );
         });
     out.append(&mut inner);
-    drawers(&ctx, model, cache, area, width, shown, out);
+    drawers(&ctx, model, cache, area, shown, session.as_mut(), out);
     escape(&ctx, model, search_had_focus, out);
     banners::session(ui, model, cache, out);
-    chat_area(ui, model, cache, session, out);
+    chat_area(
+        ui,
+        model,
+        cache,
+        session.as_mut().map(|s| &mut *s.view),
+        out,
+    );
     if let Some(rect) = inspector {
         ui.scope_builder(
             UiBuilder::new()
                 .id_salt(panes::region_id(Pane::Inspector))
                 .max_rect(rect),
-            |ui| inspector_body(ui, model, out),
+            |ui| inspector_body(ui, model, session.as_mut(), out),
         );
     }
+    let pane_shown = shown.inspector != PaneShown::Closed;
+    session_dialogs(&ctx, session.as_mut(), pane_shown);
+}
+
+/// What the session's inspector does while its pane is closed: it follows the session, and
+/// its rewind dialog shows, every frame (ui-spec.md 6.10).
+fn session_dialogs(ctx: &Context, session: Option<&mut OnScreen<'_>>, pane_shown: bool) {
+    let Some(s) = session else {
+        return;
+    };
+    if !pane_shown {
+        s.inspector.follow(&s.view.state, s.actions);
+    }
+    inspector::rewind::show(ctx, &s.view.state, &mut s.inspector.rewind, s.actions);
 }
 
 /// The drawers of a narrow window.
@@ -305,10 +355,11 @@ fn drawers(
     model: &AppModel,
     cache: &mut UiCache,
     area: egui::Rect,
-    width: f32,
     shown: low_view::group::Panes,
+    session: Option<&mut OnScreen<'_>>,
     out: &mut Vec<UiAction>,
 ) {
+    let width = ctx.content_rect().width();
     let mut inner = Vec::new();
     if shown.sidebar == PaneShown::Drawer {
         let w = panes::drawer_width(Pane::Sidebar, width);
@@ -319,15 +370,25 @@ fn drawers(
     if shown.inspector == PaneShown::Drawer {
         let w = panes::drawer_width(Pane::Inspector, width);
         panes::drawer(ctx, Pane::Inspector, area, w, out, |ui| {
-            inspector_body(ui, model, &mut inner)
+            inspector_body(ui, model, session, &mut inner)
         });
     }
     out.append(&mut inner);
 }
 
-/// The inspector's tab bar, the band beside the header; the tabs' contents are the
-/// inspector package's.
-fn inspector_body(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {
+/// The inspector pane's contents: the session's inspector, or, while its view is not there
+/// yet (the session attaches), the tab bar alone.
+fn inspector_body(
+    ui: &mut Ui,
+    model: &AppModel,
+    session: Option<&mut OnScreen<'_>>,
+    out: &mut Vec<UiAction>,
+) {
+    if let Some(s) = session {
+        let input = InspectorInput::new(&s.view.state, inspector_tab(model.layout.inspector.tab));
+        inspector::inspector(ui, &input, s.inspector, s.actions);
+        return;
+    }
     let t = Tokens::get();
     let facts = model
         .active
