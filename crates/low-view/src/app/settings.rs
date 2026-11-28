@@ -1824,6 +1824,9 @@ pub enum SettingsAction {
     ServerKey(ApiKey),
     SaveServer,
     CancelServer,
+    /// "Remove" on a custom server: its `[providers.<id>]` table leaves config.toml
+    /// (`settings.unset`), and its key goes too when one is stored.
+    RemoveServer(String),
     /// "Continue with ChatGPT", "Enable ChatGPT plan usage" (`consent`), "Register again"
     /// (`fresh`).
     SignIn {
@@ -2293,6 +2296,30 @@ pub(crate) fn reduce(m: &mut AppModel, a: SettingsAction) -> Vec<Effect> {
         A::CancelServer => {
             s.server_draft = None;
             Vec::new()
+        }
+        A::RemoveServer(id) => {
+            let key = format!("providers.{id}");
+            // A write that fails puts the table back.
+            if let Some(now) = s.value(&key).cloned() {
+                s.confirmed.entry(key.clone()).or_insert(now);
+            }
+            if let Some(Value::Object(providers)) = s.config.get_mut("providers") {
+                providers.remove(&id);
+            }
+            s.servers.remove(&id);
+            if s.server_draft.as_ref().is_some_and(|d| d.name == id) {
+                s.server_draft = None;
+            }
+            s.error = None;
+            let stored = s
+                .keys
+                .iter()
+                .any(|k| k.provider == id && matches!(k.from, KeyFrom::Keychain | KeyFrom::File));
+            let mut out = fx(SettingsEffect::Unset(key));
+            if stored {
+                out.extend(fx(SettingsEffect::RemoveKey(id)));
+            }
+            out
         }
         A::AddRule(list) => {
             let rule = s.draft(&Draft::Rule(list.clone())).trim().to_string();
@@ -3037,6 +3064,34 @@ mod tests {
             })),
         );
         m
+    }
+
+    #[test]
+    fn a_removed_server_comes_back_when_the_write_fails() {
+        let mut m = loaded();
+        assert_eq!(m.settings.custom_servers(), ["lab"]);
+        let fx = act(&mut m, SettingsAction::RemoveServer("lab".into()));
+        assert_eq!(
+            fx,
+            [Effect::Settings(SettingsEffect::Unset(
+                "providers.lab".into()
+            ))],
+            "no key is stored for it"
+        );
+        assert!(m.settings.custom_servers().is_empty(), "gone at once");
+        out(
+            &mut m,
+            SettingsOutcome::Saved {
+                key: "providers.lab".into(),
+                value: Value::Null,
+                result: Err("config.toml is read-only".into()),
+            },
+        );
+        assert_eq!(m.settings.custom_servers(), ["lab"]);
+        assert_eq!(
+            m.settings.error.as_deref(),
+            Some("config.toml is read-only")
+        );
     }
 
     #[test]

@@ -874,6 +874,51 @@ fn providers_show_where_keys_come_from_and_take_a_new_key_hidden() {
     assert!(!format!("{:?}", h.state().effects).contains("sk-secret-1"));
 }
 
+/// "Remove" on a custom server takes its `[providers.<id>]` table out of config.toml
+/// (`settings.unset`), and its stored key with it.
+#[test]
+fn a_custom_server_is_removed_with_its_key() {
+    let mut m = model();
+    let mut config = m.settings.config.clone();
+    config["providers"]["lab"] = json!({
+        "type": "openai-compatible",
+        "base_url": "http://10.0.0.5:8000/v1",
+    });
+    let loaded = Loaded {
+        config,
+        error: None,
+        keys: vec![KeyRow {
+            provider: "lab".into(),
+            from: KeyFrom::Keychain,
+        }],
+        accounts: Vec::new(),
+        themes: builtin_themes(),
+        theme: "low-dark".into(),
+        show_thinking: false,
+        facts: Facts::default(),
+    };
+    m.apply(AppAction::Done(Outcome::Settings(SettingsOutcome::Loaded(
+        Box::new(loaded),
+    ))));
+    let mut h = harness_with(m);
+    go(&mut h, Section::Providers);
+    assert!(painted(&h).iter().any(|(t, _)| t.contains("10.0.0.5")));
+    press_last(&mut h, "Remove");
+    h.run();
+    let fx = &h.state().effects;
+    assert!(
+        fx.contains(&Effect::Settings(SettingsEffect::Unset(
+            "providers.lab".into()
+        ))),
+        "{fx:?}"
+    );
+    assert!(fx.contains(&Effect::Settings(SettingsEffect::RemoveKey("lab".into()))));
+    assert!(
+        !painted(&h).iter().any(|(t, _)| t.contains("10.0.0.5")),
+        "the row goes at once"
+    );
+}
+
 #[test]
 fn back_and_run_setup_again_leave_settings() {
     let mut h = harness();

@@ -22,9 +22,6 @@ use std::path::PathBuf;
 
 /// A provider row's height (6.4).
 const ROW_H: f32 = 52.0;
-/// Why a custom server cannot be removed here.
-pub const SERVER_REMOVAL_REASON: &str =
-    "Take its [providers] table out of config.toml to remove it.";
 /// The help line under a key field.
 pub const KEY_HELP: &str = "Stored in the system keychain. Never written to config.toml.";
 
@@ -154,13 +151,12 @@ fn provider_row(ui: &mut Ui, p: &mut Page, row: &ProviderRow) {
                     }
                 }
                 ProviderRow::Custom { .. } => {
-                    ui.add(
-                        Button::new("Remove")
-                            .ghost()
-                            .danger()
-                            .small()
-                            .disabled(SERVER_REMOVAL_REASON),
-                    );
+                    if ui
+                        .add(Button::new("Remove").ghost().danger().small())
+                        .clicked()
+                    {
+                        p.send(SettingsAction::RemoveServer(id.clone()));
+                    }
                     if ui.add(Button::new("Retry").small()).clicked() {
                         p.send(SettingsAction::ListModels(id.clone()));
                     }
