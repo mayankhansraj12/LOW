@@ -13,6 +13,7 @@ mod print;
 mod sessions_cmd;
 mod setup;
 mod trust_prompt;
+mod usage_cmd;
 
 use clap::Parser;
 use cli::{Cli, Cmd};
@@ -128,6 +129,7 @@ async fn run(mut cli: Cli, paths: Paths) -> anyhow::Result<ExitCode> {
         Some(Cmd::Export { id, format }) => sessions_cmd::export(&paths, &id, format),
         Some(Cmd::Local { cmd }) => local_cmd::run(cmd, &paths, &cfg).await,
         Some(Cmd::Mcp { cmd }) => mcp_cmd::run(cmd, &paths, &cfg).await,
+        Some(Cmd::Usage(args)) => usage_cmd::run(args, cli.model.as_deref(), &paths, &cfg).await,
     }
 }
 

@@ -172,6 +172,8 @@ pub enum Cmd {
         #[command(subcommand)]
         cmd: crate::mcp_cmd::McpCmd,
     },
+    /// Tokens and cost over time, kept on this computer (`low usage --help`).
+    Usage(crate::usage_cmd::UsageArgs),
     /// Serve the app protocol (JSON lines) for the macOS app.
     #[command(hide = true)]
     Host {
