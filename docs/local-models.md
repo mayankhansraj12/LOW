@@ -117,6 +117,36 @@ settings (it shows in `low local ps`). With `keep_alive = "session"` (the defaul
 stops the servers it started when you quit. `"always"` leaves them running, so the next
 start is instant. Server logs are in `~/.local/state/low/logs/`.
 
+### Several sessions on one model
+
+llama-server keeps one conversation in its cache, so sessions that share a local model
+take turns: a session's turn has the model until it ends, and a session that sends
+meanwhile waits in line. Its row and status line say "Queued for granite-4.2-3b", behind
+the session that has the model, and how much it will read again (the server's cache then
+holds the other conversation). When the session that has the model waits for your
+approval or answer for more than 20 seconds, the model serves the next session in line;
+the first one carries on once that turn ends. Cloud models are not queued.
+
+Before you send, the status line says when the model's cache holds another session:
+"This session is not in the model's cache: about 2.5 min to re-read 18K tokens."
+
+When a session comes on screen and its model is running and free, LOW reads the
+session's system prompt and tools into the cache while you type (once per conversation
+epoch; it never starts a server for this).
+
+A session you are not looking at that stays idle for 10 minutes (3 in low-memory mode)
+has its engine shut down; it resumes from its log as soon as you look at it again, with
+nothing re-read when the server's cache still holds it. In low-memory mode a server LOW
+started also stops after 5 idle minutes instead of 15 (`[local] idle_minutes`).
+
+### Measuring a model
+
+`low local bench <model>`, or Benchmark in the model manager, reads a fixed prompt and
+writes 64 tokens twice and keeps the second run's speeds as `read_tps` and `gen_tps` in
+the model's `[[local.models]]` entry. LOW uses them to price a context re-read and a model
+switch. The benchmark waits for a session's turn to end, and starts the model if it is not
+running (`low local bench` stops it again afterwards).
+
 ## When memory is short
 
 - Pick a smaller file: `low local pull <repo> --list` shows what fits.
