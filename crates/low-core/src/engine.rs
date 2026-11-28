@@ -1927,6 +1927,7 @@ impl Engine {
         let model = self.cfg.model_ref.clone();
         self.emit(Event::ModelChanged {
             model: model.clone(),
+            reasoning_control: reasoning_control(&self.cfg),
         });
         if reasoning_changed {
             self.emit(Event::ReasoningChanged { level });
@@ -5459,7 +5460,8 @@ mod tests {
         });
         let events = until(&mut rx, switched).await;
         assert!(events.contains(&Event::ModelChanged {
-            model: other.clone()
+            model: other.clone(),
+            reasoning_control: None,
         }));
         assert!(
             !events
@@ -5521,6 +5523,12 @@ mod tests {
             .position(|e| {
                 *e == Event::ModelChanged {
                     model: plan.clone(),
+                    // The ChatGPT plan's efforts, for the picker.
+                    reasoning_control: Some(ReasoningControl::levels([
+                        ReasoningLevel::Low,
+                        ReasoningLevel::Medium,
+                        ReasoningLevel::High,
+                    ])),
                 }
             })
             .unwrap();
@@ -5620,6 +5628,7 @@ mod tests {
             .position(|e| {
                 *e == Event::ModelChanged {
                     model: other.clone(),
+                    reasoning_control: None,
                 }
             })
             .unwrap();

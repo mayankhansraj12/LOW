@@ -556,6 +556,7 @@ mod tests {
         // Another provider's model: no badge.
         tui.apply(&Event::ModelChanged {
             model: ModelRef::new("local", "bonsai"),
+            reasoning_control: None,
         });
         let mut term = Terminal::new(TestBackend::new(120, 12)).unwrap();
         term.draw(|f| tui.draw(f)).unwrap();
@@ -568,6 +569,7 @@ mod tests {
         }]);
         tui.apply(&Event::ModelChanged {
             model: ModelRef::new("chatgpt-work", "gpt-6.1-sol"),
+            reasoning_control: None,
         });
         let mut term = Terminal::new(TestBackend::new(140, 12)).unwrap();
         term.draw(|f| tui.draw(f)).unwrap();

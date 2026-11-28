@@ -604,6 +604,10 @@ pub enum Event {
     },
     ModelChanged {
         model: ModelRef,
+        /// What an effort picker may offer for the new model, as [`Snapshot`] says it;
+        /// `None` when it is not known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reasoning_control: Option<ReasoningControl>,
     },
     ReasoningChanged {
         level: Option<ReasoningLevel>,

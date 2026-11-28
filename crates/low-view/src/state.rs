@@ -115,6 +115,18 @@ pub struct AppState {
     /// The compaction that runs now: the session is busy, the phase follows the summary as
     /// the model reads and writes it, and no cell shows it. A divider and a notice follow.
     pub compaction: Option<Compaction>,
+    /// The session's local model loads (from `Event::Server`): until it is ready, it
+    /// exits, or the turn ends.
+    pub loading: Option<Loading>,
+}
+
+/// A local model that loads, and the memory it needs of the budget, in MiB, once the
+/// server's own projection is read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Loading {
+    pub model: String,
+    pub needed_mib: Option<u64>,
+    pub budget_mib: Option<u64>,
 }
 
 /// First text block of a user message (reminders are separate blocks and not shown).
@@ -181,6 +193,7 @@ impl AppState {
             generation: 1,
             shell: None,
             compaction: None,
+            loading: None,
         };
         for item in &snap.items {
             s.replay_item(item);
@@ -534,7 +547,17 @@ impl AppState {
             Event::Pins { pins } => self.pins = pins.clone(),
             Event::Queued { messages } => self.queued = messages.clone(),
             Event::ModeChanged { mode } => self.mode = *mode,
-            Event::ModelChanged { model } => self.model = model.to_string(),
+            Event::ModelChanged {
+                model,
+                reasoning_control,
+            } => {
+                self.model = model.to_string();
+                // The effort picker offers the new model's levels at once; when they are
+                // not known, what it offered stays.
+                if reasoning_control.is_some() {
+                    self.reasoning_control = reasoning_control.clone();
+                }
+            }
             Event::ReasoningChanged { level } => self.reasoning = *level,
             Event::CompactionStarted(c) => {
                 self.compaction = Some(*c);
@@ -567,7 +590,8 @@ impl AppState {
                 };
                 self.push(Cell::new(CellKind::Divider, what));
             }
-            Event::CheckpointCreated { .. } | Event::Server(_) | Event::Suspended => {}
+            Event::Server(e) => self.server(e),
+            Event::CheckpointCreated { .. } | Event::Suspended => {}
             Event::Notice { level, text } => {
                 self.push(Cell::new(CellKind::Notice(*level), text.clone()))
             }
@@ -624,6 +648,7 @@ impl AppState {
                 self.busy = false;
                 self.shell = None;
                 self.reading = None;
+                self.loading = None;
                 for i in 0..self.cells.len() {
                     if self.cells[i].streaming {
                         self.cells[i].streaming = false;
@@ -634,6 +659,31 @@ impl AppState {
                 self.last_turn = Some(stats.clone());
                 self.set_phase(Phase::Idle);
             }
+        }
+    }
+
+    /// A local model's server: while it loads, the status line says so, with the memory
+    /// it needs once the server's projection is read.
+    fn server(&mut self, e: &ServerEvent) {
+        match e {
+            ServerEvent::Loading { model } => {
+                self.loading = Some(Loading {
+                    model: model.clone(),
+                    needed_mib: None,
+                    budget_mib: None,
+                });
+            }
+            ServerEvent::Projection {
+                needed_mib,
+                free_mib,
+            } => {
+                if let Some(l) = &mut self.loading {
+                    l.needed_mib = Some(*needed_mib);
+                    l.budget_mib = Some(*free_mib);
+                }
+            }
+            ServerEvent::Ready { .. } | ServerEvent::Exited { .. } => self.loading = None,
+            ServerEvent::Log { .. } => {}
         }
     }
 
