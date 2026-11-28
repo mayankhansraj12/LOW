@@ -33,7 +33,7 @@ struct GalleryShells: View {
             GalleryRow("Dialog", alignment: .top) {
                 DialogShell(
                     "Remove notes-site from LOW?",
-                    message: "Its sessions stay on disk. The folder is not touched."
+                    message: "The folder and its files are not touched."
                 ) {
                     LowField("Project", text: $name, isReadOnly: true)
                 } actions: {
