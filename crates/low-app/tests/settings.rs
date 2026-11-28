@@ -573,6 +573,18 @@ fn every_row_writes_its_key_and_value() {
             c("memory.budget_cloud", json!(9000)),
         ),
         (
+            Section::Permissions,
+            "sandbox.enabled",
+            vec![Toggle("Run commands in the OS sandbox")],
+            c("sandbox.enabled", json!(true)),
+        ),
+        (
+            Section::Permissions,
+            "sandbox.network",
+            vec![Toggle("Let sandboxed commands use the network")],
+            c("sandbox.network", json!(true)),
+        ),
+        (
             Section::Advanced,
             "anthropic.fallbacks",
             vec![Toggle("Fall back to another Claude model after a refusal")],

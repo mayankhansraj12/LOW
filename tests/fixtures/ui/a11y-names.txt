@@ -65,6 +65,7 @@ General
 Appearance
 Providers
 Permissions
+MCP servers
 Keybindings
 Projects
 Advanced

@@ -279,6 +279,7 @@ fn settings_section(s: Section) -> SettingsSection {
         Section::Providers => SettingsSection::Providers,
         Section::LocalModels => SettingsSection::LocalModels,
         Section::Permissions => SettingsSection::Permissions,
+        Section::Mcp => SettingsSection::Mcp,
         Section::Keybindings => SettingsSection::Keybindings,
         Section::Context => SettingsSection::Context,
         Section::Projects => SettingsSection::Projects,

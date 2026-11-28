@@ -37,6 +37,8 @@ pub enum SettingsSection {
     Providers,
     LocalModels,
     Permissions,
+    /// MCP servers.
+    Mcp,
     Keybindings,
     Context,
     Projects,
@@ -319,6 +321,8 @@ pub struct AppModel {
     pub plan_welcome: bool,
     /// The trust dialog of a folder opened for the first time, and the open it holds.
     pub trust: super::trust::TrustState,
+    /// Settings › MCP servers.
+    pub mcp: super::mcp::McpModel,
     next_toast: u64,
 }
 
@@ -374,6 +378,7 @@ impl AppModel {
             notify: NotifyState::default(),
             plan_welcome: false,
             trust: Default::default(),
+            mcp: Default::default(),
             next_toast: 1,
         }
     }

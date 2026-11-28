@@ -3167,7 +3167,7 @@ Braces mark the parts that vary.
 | Command palette | dialog; text field; list | Command palette; Search; Results | |
 | Toast, banner | alert (errors, warnings) or status | {its text} | |
 | Terminal grid | text area | Terminal view | the visible text |
-| Settings navigation (6.4): "Back to sessions" (egui only), then the ten sections | button | Back to sessions; General, Appearance, Providers, Local models, Permissions, Keybindings, Context, Projects, Advanced, About | selected |
+| Settings navigation (6.4): "Back to sessions" (egui only), then the eleven sections (MCP servers from v0.2) | button | Back to sessions; General, Appearance, Providers, Local models, Permissions, MCP servers, Keybindings, Context, Projects, Advanced, About | selected |
 | Settings search | text field | Search settings | |
 | Onboarding stepper | group | Step {n} of 3 | the steps, "Welcome done, Model current, Project next" |
 | Model manager view switch | radio group; radios | Local models view; Installed, Catalog, Downloads, Running | checked; the count, "2 models" |

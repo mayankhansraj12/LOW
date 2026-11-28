@@ -12,6 +12,7 @@ mod action;
 pub mod chatgpt;
 mod external;
 mod layout;
+pub mod mcp;
 mod model;
 mod models;
 mod notify;

@@ -3,15 +3,34 @@
 //! parse leaves the field in its error state with the parser's message), the folders LOW
 //! may also write to, and what is always protected.
 
-use super::{Page, gap, lit, small, subheading};
+use super::{Page, gap, lit, small, subheading, table_row};
 use crate::ui::icons::Icon;
 use crate::ui::theme::{Fit, Type, look};
-use crate::ui::widgets::{Button, Card, IconButton, RadioCard, TextField};
+use crate::ui::widgets::{Button, Card, IconButton, RadioCard, SettingsRow, TextField};
 use egui::{Align, Key, Layout, Role, Sense, Ui, WidgetInfo, pos2, vec2};
 use low_view::app::settings::{
-    AUTO_MODE_NOTE, Draft, MODES, PROTECTED, RULE_PLACEHOLDER, RULES_HELP, SettingsAction,
-    row_by_id,
+    AUTO_MODE_NOTE, Draft, MODES, PROTECTED, RULE_PLACEHOLDER, RULES_HELP, SANDBOX_APPLIES,
+    SettingsAction, row_by_id,
 };
+
+/// The sandbox's status in a line: its state, and why when it is not verified.
+pub fn sandbox_line(status: Option<&low_types::SandboxStatus>) -> String {
+    use low_types::SandboxState as S;
+    let Some(s) = status else {
+        return "Not checked yet".into();
+    };
+    let state = match s.state {
+        S::Off => "Off",
+        S::Checking => "Checking",
+        S::Verified => "Verified",
+        S::Failed => "The check failed",
+        S::Unavailable => "Not available on this computer",
+    };
+    match &s.reason {
+        Some(reason) => format!("{state}. {reason}"),
+        None => state.to_string(),
+    }
+}
 
 /// A rule's row height (6.4).
 const RULE_H: f32 = 32.0;
@@ -43,6 +62,33 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
     });
     ui.add_space(t.space.sp6);
     small(ui, AUTO_MODE_NOTE);
+    gap(ui);
+    subheading(ui, "Sandbox");
+    Card::new().show(ui, |ui| {
+        table_row(ui, p, row_by_id("sandbox.enabled").expect("a row"));
+        Card::separator(ui);
+        table_row(ui, p, row_by_id("sandbox.network").expect("a row"));
+        Card::separator(ui);
+        lit(ui, p.lit("sandbox.status"), |ui| {
+            let line = sandbox_line(p.s.facts.sandbox.as_ref());
+            SettingsRow::new("Sandbox status")
+                .description(&line)
+                .show(ui, |ui| {
+                    let checking = p.s.checking_sandbox;
+                    let label = if checking {
+                        "Checking…"
+                    } else {
+                        "Check again"
+                    };
+                    let b = ui.add_enabled(!checking, Button::new(label).small());
+                    if b.clicked() {
+                        p.send(SettingsAction::CheckSandbox);
+                    }
+                });
+        });
+    });
+    ui.add_space(t.space.sp6);
+    small(ui, SANDBOX_APPLIES);
     gap(ui);
     subheading(ui, "Rules");
     small(ui, RULES_HELP);

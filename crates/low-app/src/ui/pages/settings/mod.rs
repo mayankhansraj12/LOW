@@ -15,6 +15,7 @@ pub mod context;
 pub mod general;
 pub mod keybindings;
 pub mod local;
+pub mod mcp;
 pub mod permissions;
 pub mod projects;
 pub mod providers;
@@ -368,6 +369,7 @@ fn content(ui: &mut Ui, p: &mut Page) {
                 Section::Providers => providers::show(ui, p),
                 Section::LocalModels => local::show(ui, p),
                 Section::Permissions => permissions::show(ui, p),
+                Section::Mcp => mcp::show(ui, p),
                 Section::Keybindings => keybindings::show(ui, p),
                 Section::Context => context::show(ui, p),
                 Section::Projects => projects::show(ui, p),

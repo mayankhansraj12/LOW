@@ -33,6 +33,7 @@ pub enum Section {
     Providers,
     LocalModels,
     Permissions,
+    Mcp,
     Keybindings,
     Context,
     Projects,
@@ -41,12 +42,13 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 10] = [
+    pub const ALL: [Section; 11] = [
         Section::General,
         Section::Appearance,
         Section::Providers,
         Section::LocalModels,
         Section::Permissions,
+        Section::Mcp,
         Section::Keybindings,
         Section::Context,
         Section::Projects,
@@ -61,6 +63,7 @@ impl Section {
             Section::Providers => "Providers",
             Section::LocalModels => "Local models",
             Section::Permissions => "Permissions",
+            Section::Mcp => "MCP servers",
             Section::Keybindings => "Keybindings",
             Section::Context => "Context",
             Section::Projects => "Projects",
@@ -77,6 +80,7 @@ impl Section {
             Section::Providers => "key",
             Section::LocalModels => "chip",
             Section::Permissions => "shield",
+            Section::Mcp => "server",
             Section::Keybindings => "keyboard",
             Section::Context => "context",
             Section::Projects => "folder",

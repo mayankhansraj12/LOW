@@ -153,7 +153,9 @@ impl App {
                 }
             }
             Action::CycleMode => {
-                let next = self.state.mode.next(self.auto_allowed);
+                // The session says whether it offers auto mode; the options are the fallback.
+                let auto = self.state.auto_allowed.unwrap_or(self.auto_allowed);
+                let next = self.state.mode.next(auto);
                 h.send(Op::SetMode { mode: next });
             }
             Action::ToggleReasoning => {

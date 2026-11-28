@@ -340,8 +340,19 @@ impl Executor {
             // The shell takes these before they get here (`Shell::request`).
             Effect::Request(_) => {}
             Effect::Settings(e) => return self.settings(e, ctx),
+            Effect::Mcp(e) => self.spawn(move |host| crate::fx_mcp::run(host, e)),
         }
         None
+    }
+
+    /// Run `f` on the runtime and reduce what it gives.
+    fn spawn<F>(&self, f: impl FnOnce(Host) -> F + Send + 'static)
+    where
+        F: std::future::Future<Output = Outcome> + Send + 'static,
+    {
+        let (host, bus) = (self.host.clone(), self.bus.clone());
+        self.rt
+            .spawn(async move { bus.action(AppAction::Done(f(host).await)) });
     }
 
     /// The model manager's overview, as the bridge's `models.overview` makes it.
@@ -385,6 +396,12 @@ impl Executor {
                     )));
                 });
             }
+            E::CheckSandbox => self.spawn(crate::fx_sandbox::check),
+            E::CheckUpdates => self.spawn(|host| async move {
+                Outcome::Settings(SettingsOutcome::Updates(
+                    host.check_updates().await.map_err(|e| e.to_string()),
+                ))
+            }),
             E::LoadKeys => self.blocking(|h, s| {
                 Outcome::Settings(SettingsOutcome::Keys(key_rows(&h.config(), s.keys())))
             }),
@@ -734,6 +751,7 @@ pub fn settings_load(host: &Host, setup: &Setup) -> Loaded {
             .filter(|p| !p.path.is_dir())
             .map(|p| p.id)
             .collect(),
+        sandbox: Some(host.sandbox_status()),
     };
     Loaded {
         config: serde_json::to_value(&cfg).unwrap_or_default(),

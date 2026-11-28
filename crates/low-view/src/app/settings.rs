@@ -20,7 +20,7 @@ use crate::Theme;
 use crate::keymap::{Action, Chord, Group, Keymap};
 use low_types::{
     AccountInfo, JobEvent, JobId, KeyCheck, KeyCheckResult, Level, ModelList, ModelRow,
-    ProjectFlags, ProjectId, SignInResult, SignInState, SignOutResult,
+    ProjectFlags, ProjectId, SandboxStatus, SignInResult, SignInState, SignOutResult, UpdateInfo,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -35,12 +35,13 @@ pub use super::model::SettingsSection as Section;
 
 impl Section {
     /// The sections in the navigation's order.
-    pub const ALL: [Section; 10] = [
+    pub const ALL: [Section; 11] = [
         Section::General,
         Section::Appearance,
         Section::Providers,
         Section::LocalModels,
         Section::Permissions,
+        Section::Mcp,
         Section::Keybindings,
         Section::Context,
         Section::Projects,
@@ -56,6 +57,7 @@ impl Section {
             Section::Providers => "Providers",
             Section::LocalModels => "Local models",
             Section::Permissions => "Permissions",
+            Section::Mcp => "MCP servers",
             Section::Keybindings => "Keybindings",
             Section::Context => "Context",
             Section::Projects => "Projects",
@@ -72,6 +74,7 @@ impl Section {
             Section::Providers => "key",
             Section::LocalModels => "chip",
             Section::Permissions => "shield",
+            Section::Mcp => "server",
             Section::Keybindings => "keyboard",
             Section::Context => "context",
             Section::Projects => "folder",
@@ -281,6 +284,13 @@ pub const RULE_PLACEHOLDER: &str = "bash(cargo test*)";
 /// The line under the default mode's cards.
 pub const AUTO_MODE_NOTE: &str =
     "Auto mode exists only when LOW is started with --dangerously-auto.";
+
+/// The detail of "Run commands in the OS sandbox".
+pub const SANDBOX_HELP: &str = "Commands can write only to the project, LOW's session and \
+     temporary folders and the folders below.";
+
+/// What a change of `[sandbox]` does to sessions already open.
+pub const SANDBOX_APPLIES: &str = "A change applies to sessions opened afterwards.";
 
 /// "Always protected".
 pub const PROTECTED: &str = "~/.ssh, ~/.aws, ~/.gnupg, the keychain and similar stores cannot \
@@ -637,6 +647,42 @@ pub static ROWS: &[Row] = &[
         "Default mode",
     ),
     in_group(
+        with_detail(
+            row(
+                "sandbox.enabled",
+                S::Permissions,
+                "Run commands in the OS sandbox",
+                BOOL,
+                Store::Config("sandbox.enabled"),
+            ),
+            SANDBOX_HELP,
+        ),
+        "Sandbox",
+    ),
+    in_group(
+        row(
+            "sandbox.network",
+            S::Permissions,
+            "Let sandboxed commands use the network",
+            BOOL,
+            Store::Config("sandbox.network"),
+        ),
+        "Sandbox",
+    ),
+    in_group(
+        with_detail(
+            row(
+                "sandbox.status",
+                S::Permissions,
+                "Sandbox status",
+                Control::Fact,
+                Store::None,
+            ),
+            SANDBOX_APPLIES,
+        ),
+        "Sandbox",
+    ),
+    in_group(
         row(
             "permissions.allow",
             S::Permissions,
@@ -829,6 +875,13 @@ pub static ROWS: &[Row] = &[
         S::About,
         "Version",
         Control::Fact,
+        Store::None,
+    ),
+    row(
+        "about.updates",
+        S::About,
+        "Check for updates",
+        Control::Actions,
         Store::None,
     ),
     row(
@@ -1247,6 +1300,8 @@ pub struct Facts {
     pub version: String,
     /// Projects whose folder is gone.
     pub missing: BTreeSet<ProjectId>,
+    /// The OS sandbox's status as last checked (`Host::sandbox_status`).
+    pub sandbox: Option<SandboxStatus>,
 }
 
 /// What a load reads.
@@ -1318,6 +1373,12 @@ pub struct Settings {
     pub error: Option<String>,
     /// "Copy diagnostics" is making the report (it may run llama-server).
     pub diagnosing: bool,
+    /// "Check again" on the sandbox's status runs.
+    pub checking_sandbox: bool,
+    /// "Check for updates" runs.
+    pub checking_updates: bool,
+    /// What the last "Check for updates" found, or why it could not.
+    pub updates: Option<Result<UpdateInfo, String>>,
     pub keys: Vec<KeyRow>,
     pub accounts: Vec<AccountRow>,
     /// Sign-ins waiting for the browser, by provider.
@@ -1905,6 +1966,10 @@ pub enum SettingsAction {
     /// "Retry" under Default model: read a signed-in ChatGPT plan's models again, which
     /// could not be read.
     RetryPlanModels(String),
+    /// Permissions › Sandbox, "Check again": run the sandbox's probes.
+    CheckSandbox,
+    /// About, "Check for updates": one request to LOW's releases page.
+    CheckUpdates,
 }
 
 /// The toast's button that switches the session on screen to the new default.
@@ -1990,6 +2055,10 @@ pub enum SettingsEffect {
     },
     RemoveProject(ProjectId),
     Reveal(PathBuf),
+    /// `Host::sandbox_check`; answered with `Sandbox`.
+    CheckSandbox,
+    /// `Host::check_updates`; answered with `Updates`.
+    CheckUpdates,
 }
 
 /// What came of a [`SettingsEffect`].
@@ -2040,6 +2109,10 @@ pub enum SettingsOutcome {
     Diagnostics(String),
     /// A project change or removal failed.
     ProjectFailed(String),
+    /// The sandbox's status after a check.
+    Sandbox(SandboxStatus),
+    /// What a check for updates found.
+    Updates(Result<UpdateInfo, String>),
 }
 
 fn fx(e: SettingsEffect) -> Vec<Effect> {
@@ -2081,6 +2154,9 @@ pub(crate) fn reduce(m: &mut AppModel, a: SettingsAction) -> Vec<Effect> {
             s.section = section;
             if matches!(m.route, Route::Settings(_)) {
                 m.route = Route::Settings(section);
+            }
+            if section == Section::Mcp {
+                return super::mcp::reduce(m, super::mcp::McpAction::Load);
             }
             let s = &mut m.settings;
             if section == Section::Providers {
@@ -2513,6 +2589,20 @@ pub(crate) fn reduce(m: &mut AppModel, a: SettingsAction) -> Vec<Effect> {
             s.diagnosing = true;
             fx(SettingsEffect::Diagnostics)
         }
+        A::CheckSandbox => {
+            if s.checking_sandbox {
+                return Vec::new();
+            }
+            s.checking_sandbox = true;
+            fx(SettingsEffect::CheckSandbox)
+        }
+        A::CheckUpdates => {
+            if s.checking_updates {
+                return Vec::new();
+            }
+            s.checking_updates = true;
+            fx(SettingsEffect::CheckUpdates)
+        }
         A::RunSetupAgain => {
             drop_drafts(s);
             // Onboarding's own reopen ("Set up a model"), then back to its first step.
@@ -2921,6 +3011,16 @@ pub(crate) fn done(m: &mut AppModel, o: SettingsOutcome) -> Vec<Effect> {
             m.toast(Level::Info, COPIED_DIAGNOSTICS);
             vec![Effect::Copy(text)]
         }
+        O::Sandbox(status) => {
+            s.checking_sandbox = false;
+            s.facts.sandbox = Some(status);
+            Vec::new()
+        }
+        O::Updates(result) => {
+            s.checking_updates = false;
+            s.updates = Some(result);
+            Vec::new()
+        }
         O::ProgramPicked(path) => match path {
             Some(p) => set(
                 m,
@@ -3129,7 +3229,7 @@ mod tests {
             }
         }
         for s in Section::ALL {
-            if !matches!(s, Section::Keybindings | Section::Projects) {
+            if !matches!(s, Section::Keybindings | Section::Projects | Section::Mcp) {
                 assert!(rows_in(s).next().is_some(), "{s:?} has rows");
             }
         }

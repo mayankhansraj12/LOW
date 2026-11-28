@@ -134,6 +134,7 @@ public enum A11y {
     public static let appearance = "Appearance"
     public static let providers = "Providers"
     public static let permissions = "Permissions"
+    public static let mcpServers = "MCP servers"
     public static let keybindings = "Keybindings"
     public static let projects = "Projects"
     public static let advanced = "Advanced"
@@ -172,7 +173,8 @@ public enum A11y {
         textTemplate, context, jumpToLatest, approvalNeeded, questionWaiting, pathTemplate,
         revertThisFile, revertAll, markAsReviewed, diffTemplate, todoTemplate, memory,
         progressTemplate, working, fits, tight, tooBig, commandPalette, search, results,
-        terminalView, backToSessions, general, appearance, providers, permissions, keybindings,
+        terminalView, backToSessions, general, appearance, providers, permissions, mcpServers,
+        keybindings,
         projects, advanced, about, searchSettings, stepperTemplate, localModelsView, installed,
         catalog, downloads, running, thisComputer, modelCardTemplate, providerTemplate,
         useYourChatGPTPlan, remember,

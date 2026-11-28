@@ -110,6 +110,7 @@ pub mod names {
     pub const APPEARANCE: &str = "Appearance";
     pub const PROVIDERS: &str = "Providers";
     pub const PERMISSIONS: &str = "Permissions";
+    pub const MCP_SERVERS: &str = "MCP servers";
     pub const KEYBINDINGS: &str = "Keybindings";
     pub const PROJECTS: &str = "Projects";
     pub const ADVANCED: &str = "Advanced";
@@ -135,7 +136,7 @@ pub mod names {
     pub const REMEMBER: &str = "Remember";
 
     /// Every name, in the order of `tests/fixtures/ui/a11y-names.txt`.
-    pub const ALL: [&str; 83] = [
+    pub const ALL: [&str; 84] = [
         NEW_SESSION,
         SEARCH_SESSIONS,
         FILTER_SESSIONS,
@@ -203,6 +204,7 @@ pub mod names {
         APPEARANCE,
         PROVIDERS,
         PERMISSIONS,
+        MCP_SERVERS,
         KEYBINDINGS,
         PROJECTS,
         ADVANCED,
@@ -297,6 +299,7 @@ mod tests {
                 names::PROVIDERS,
                 names::LOCAL_MODELS,
                 names::PERMISSIONS,
+                names::MCP_SERVERS,
                 names::KEYBINDINGS,
                 names::CONTEXT,
                 names::PROJECTS,

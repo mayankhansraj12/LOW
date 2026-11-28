@@ -20,6 +20,7 @@ button Appearance
 button Providers
 button Local models
 button Permissions
+button MCP servers
 button Keybindings
 button Context
 button Projects

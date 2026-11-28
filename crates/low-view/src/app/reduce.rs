@@ -183,7 +183,12 @@ fn host(m: &mut AppModel, e: AppEvent) -> Vec<Effect> {
             m.config_problem = problem;
             Vec::new()
         }
-        AppEvent::McpChanged | AppEvent::Sandbox(_) => Vec::new(),
+        AppEvent::McpChanged => super::mcp::changed(m),
+        AppEvent::Sandbox(status) => {
+            m.settings.facts.sandbox = Some(status);
+            m.settings.checking_sandbox = false;
+            Vec::new()
+        }
     }
 }
 
@@ -636,6 +641,7 @@ pub(super) fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
         UiAction::WindowFocus(focused) => notify::focus(m, focused),
         UiAction::Models(a) => models(m, a),
         UiAction::Settings(a) => super::settings::reduce(m, a),
+        UiAction::Mcp(a) => super::mcp::reduce(m, a),
         UiAction::Trust(a) => super::trust::reduce(m, a),
         UiAction::OpenUrl(url) => vec![Effect::OpenUrl(url)],
         UiAction::DismissPlanWelcome => {
@@ -1108,6 +1114,7 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
             Vec::new()
         }
         Outcome::Settings(o) => super::settings::done(m, o),
+        Outcome::Mcp(o) => super::mcp::done(m, o),
     }
 }
 

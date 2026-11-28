@@ -1,6 +1,7 @@
 //! What goes into the reducer ([`AppAction`]) and what comes out ([`Effect`]).
 
 use super::layout::{InspectorTab, ViewMode};
+use super::mcp::{McpAction, McpEffect, McpOutcome};
 use super::model::{EngineState, ModelsView, SessionFacts, SettingsSection};
 use super::models::ModelsAction;
 use super::onboarding::{CloudProvider, JobPurpose, LocalInfo, OnboardingAction};
@@ -175,6 +176,8 @@ pub enum UiAction {
     /// The model manager and the sidebar foot.
     Models(ModelsAction),
     Settings(SettingsAction),
+    /// Settings › MCP servers.
+    Mcp(McpAction),
     /// The trust dialog of a folder opened for the first time.
     Trust(TrustAction),
     /// "Insert the old message", the button of the toast a rewind shows when the
@@ -373,6 +376,7 @@ pub enum Outcome {
         result: Result<RepoFiles, String>,
     },
     Settings(SettingsOutcome),
+    Mcp(McpOutcome),
 }
 
 /// What the operating system is told about a session (ui-spec.md 6.7): a notification to
@@ -527,4 +531,6 @@ pub enum Effect {
     /// What the frontend does for the model (see [`Request`]).
     Request(Request),
     Settings(SettingsEffect),
+    /// Settings › MCP servers' work.
+    Mcp(McpEffect),
 }
