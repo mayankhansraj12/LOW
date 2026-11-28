@@ -26,6 +26,9 @@ import Observation
     public private(set) var elapsedMs: Int?
     /// User cells: the files and lines its `@` mentions attached, drawn as file chips.
     public private(set) var attachments: [Attachment]?
+    /// Tool cells: how many lines the whole output has, when the host says ("212 lines ·
+    /// the last 60 shown").
+    public private(set) var lines: Int?
 
     /// Bumped whenever the views should draw the cell again.
     public private(set) var displayVersion = 0
@@ -78,6 +81,7 @@ import Observation
         summary = cell.summary
         elapsedMs = cell.elapsedMs
         attachments = cell.attachments
+        lines = cell.lines
         if cell.streaming { startedAt = now }
         recountWords()
         shownWords = words
@@ -88,7 +92,7 @@ import Observation
         Cell(
             index: index, version: version, kind: kind, level: level, title: title, text: text,
             textLen: textLen, blocks: blocks, streaming: streaming, item: item, summary: summary,
-            elapsedMs: elapsedMs, attachments: attachments)
+            elapsedMs: elapsedMs, attachments: attachments, lines: lines)
     }
 
     /// A user cell's message as its bubble shows it.
@@ -128,6 +132,7 @@ import Observation
         set(\.summary, cell.summary)
         set(\.elapsedMs, cell.elapsedMs)
         set(\.attachments, cell.attachments)
+        set(\.lines, cell.lines)
         if fullText != nil {
             fullText = nil
             fullTextState = .none
@@ -141,6 +146,8 @@ import Observation
         textLen += more.utf8.count
         if kind == .tool {
             text = Self.tail(text + more, maxBytes: toolTextTail)
+            // The whole output grows by the lines that came.
+            if let lines { set(\.lines, lines + more.utf8.count { $0 == UInt8(ascii: "\n") }) }
         } else {
             text += more
             let counted = Self.countWords(more, continuing: endsInWord)
@@ -160,11 +167,14 @@ import Observation
         dirty = true
     }
 
-    public func meta(streaming: Bool, summary: ToolSummary?, elapsedMs: Int?, version: Int) {
+    public func meta(
+        streaming: Bool, summary: ToolSummary?, elapsedMs: Int?, lines: Int? = nil, version: Int
+    ) {
         self.version = version
         set(\.streaming, streaming)
         if let summary { set(\.summary, summary) }
         if let elapsedMs { set(\.elapsedMs, elapsedMs) }
+        if let lines { set(\.lines, lines) }
         dirty = true
     }
 

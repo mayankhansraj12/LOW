@@ -65,6 +65,14 @@ struct TranscriptViewTests {
         return session
     }
 
+    @Test("a tool card's foot says how long the whole output is and how much is shown")
+    func toolFoot() {
+        #expect(ToolCard.tail(60, of: 212) == "212 lines · the last 60 shown")
+        #expect(ToolCard.tail(1240, of: 12_000) == "12,000 lines · the last 1,240 shown")
+        #expect(ToolCard.tail(60) == "The last 60 lines shown")
+        #expect(ToolCard.tail(60, of: 60) == "The last 60 lines shown")
+    }
+
     @Test("every block draws in the four palettes and both densities")
     func palettes() throws {
         let tools = try TranscriptReplay("chat_tools_approval", id: TranscriptReplay.tools)

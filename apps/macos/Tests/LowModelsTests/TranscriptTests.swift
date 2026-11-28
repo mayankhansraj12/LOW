@@ -23,6 +23,39 @@ struct TranscriptTests {
         return model
     }
 
+    @Test("a tool cell's line count comes with put, grows with its output, and meta replaces it")
+    func toolLines() async throws {
+        // The `problems` fixture: a tool cell put with 180 lines, then its meta with 212.
+        let updates = try Fixture.named("problems").lines
+            .filter { $0.method == "session.update" }
+            .compactMap { try $0.message["params"]?.decode(SessionUpdate.self) }
+            .filter { !$0.cells.isEmpty }
+        #expect(updates.count == 2)
+        guard case .put(let put)? = updates.first?.cells.first else {
+            Issue.record("no put")
+            return
+        }
+        #expect(put.lines == 180)
+        let model = attached([])
+        model.transcript.reset(state(cells: [put], seq: 0))
+        let cell = try #require(model.transcript.cells.first)
+        #expect(cell.lines == 180)
+        cell.append("one\ntwo\n", version: 31)
+        #expect(cell.lines == 182)
+        for patch in updates[1].cells {
+            if case .meta(_, _, let streaming, let summary, let elapsed, let lines) = patch {
+                cell.meta(
+                    streaming: streaming, summary: summary, elapsedMs: elapsed, lines: lines,
+                    version: 32)
+            }
+        }
+        #expect(cell.lines == 212)
+        // A meta without `lines` keeps it.
+        cell.meta(streaming: false, summary: nil, elapsedMs: nil, version: 33)
+        #expect(cell.lines == 212)
+        #expect(cell.cell.lines == 212)
+    }
+
     @Test("paging and a rewind keep indices right")
     func pagingAndTruncate() async throws {
         let host = FakeHost()

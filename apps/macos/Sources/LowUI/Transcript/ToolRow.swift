@@ -177,9 +177,14 @@ struct ToolCard: View {
         }
     }
 
-    /// The foot's words when only the tail is here: "The last 54 lines shown".
-    static func tail(_ lines: Int) -> String {
-        "The last \(TranscriptFormat.count(lines)) lines shown"
+    /// The foot's words when only the tail is here: "212 lines · the last 60 shown", or,
+    /// while the whole output's length is not known, "The last 60 lines shown".
+    static func tail(_ lines: Int, of total: Int? = nil) -> String {
+        guard let total, total > lines else {
+            return "The last \(TranscriptFormat.count(lines)) lines shown"
+        }
+        return
+            "\(TranscriptFormat.count(total)) lines · the last \(TranscriptFormat.count(lines)) shown"
     }
 
     /// The foot's words when the output was capped.
@@ -272,7 +277,7 @@ struct ToolCard: View {
                     model.copy(path)
                 }
             case .tail(let loading):
-                Text(ToolCard.tail(lines))
+                Text(ToolCard.tail(lines, of: cell.lines))
                 Spacer(minLength: 0)
                 LowButton("Show all", variant: .ghost, size: .small, isLoading: loading) {
                     Task { await model.loadFullText(cell) }
