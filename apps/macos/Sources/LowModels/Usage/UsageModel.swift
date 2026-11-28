@@ -193,7 +193,8 @@ public final class UsageModel: AppPart {
         }
         closeDrillDown()
         span = nil
-        range = arg.flatMap(UsageRange.init(rawValue:)).flatMap { $0 == .unknown ? nil : $0 } ?? .week
+        range =
+            arg.flatMap(UsageRange.init(rawValue:)).flatMap { $0 == .unknown ? nil : $0 } ?? .week
         ask()
     }
 
@@ -471,17 +472,24 @@ public final class UsageModel: AppPart {
             summary.billing.first { $0.billing == b && $0.totals.requests > 0 }?.totals
         }
         if let local = totals(.local) {
-            out.append(ClassLine(kind: .local, label: UsageWords.local, detail: UsageWords.classDetail(local)))
+            out.append(
+                ClassLine(
+                    kind: .local, label: UsageWords.local, detail: UsageWords.classDetail(local)))
         }
         if let plan = totals(.plan) {
-            out.append(ClassLine(kind: .plan, label: UsageWords.plan, detail: UsageWords.classDetail(plan)))
+            out.append(
+                ClassLine(kind: .plan, label: UsageWords.plan, detail: UsageWords.classDetail(plan))
+            )
         }
         let unpriced = (reprice ? summary.total.unpricedNow : nil) ?? summary.total.unpriced ?? 0
         if unpriced > 0 {
-            let none = summary.group == .model
+            let none =
+                summary.group == .model
                 ? summary.rows.filter { $0.totals.costUsd == nil && ($0.totals.unpriced ?? 0) > 0 }
                 : []
-            let tokens = none.reduce(0) { $0 + UsageWords.read($1.totals.usage) + $1.totals.usage.output }
+            let tokens = none.reduce(0) {
+                $0 + UsageWords.read($1.totals.usage) + $1.totals.usage.output
+            }
             out.append(
                 ClassLine(
                     kind: .noPrice, label: UsageWords.haveNoPrice(unpriced),
@@ -709,7 +717,8 @@ public final class UsageModel: AppPart {
             let name = (done.path as NSString).lastPathComponent
             let things = what == .rows ? "row" : "request"
             notice = Notice(
-                text: "Saved \(UsageWords.count(done.rows)) \(things)\(done.rows == 1 ? "" : "s") to \(name).",
+                text:
+                    "Saved \(UsageWords.count(done.rows)) \(things)\(done.rows == 1 ? "" : "s") to \(name).",
                 isError: false)
         } catch {
             notice = Notice(text: Self.words(error), isError: true)
@@ -720,7 +729,8 @@ public final class UsageModel: AppPart {
     public var exportName: String {
         if let session { return "usage-\(session.rawValue).csv" }
         if let span { return "usage-\(span.from)-to-\(span.to).csv" }
-        return "usage-\(UsageWords.range(range).lowercased().replacingOccurrences(of: " ", with: "-")).csv"
+        return
+            "usage-\(UsageWords.range(range).lowercased().replacingOccurrences(of: " ", with: "-")).csv"
     }
 
     public func dismissNotice() { notice = nil }

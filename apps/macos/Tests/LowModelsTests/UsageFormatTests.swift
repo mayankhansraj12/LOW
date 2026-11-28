@@ -65,7 +65,9 @@ struct UsageFormatTests {
         }
     }
 
-    static var ui: URL { Fixture.directory.deletingLastPathComponent().appendingPathComponent("ui") }
+    static var ui: URL {
+        Fixture.directory.deletingLastPathComponent().appendingPathComponent("ui")
+    }
 
     static func format() throws -> Format {
         let data = try Data(contentsOf: ui.appendingPathComponent("usage-format.json"))
@@ -223,7 +225,8 @@ struct UsageFormatTests {
         let f = try Self.format()
         let id: SessionID = "20261129-0915-k3f9aq"
         for c in f.sessionCost {
-            var status = Status(model: c.billing == .local ? "local/bonsai-2.5-27b" : "anthropic/claude-opus-5-5")
+            var status = Status(
+                model: c.billing == .local ? "local/bonsai-2.5-27b" : "anthropic/claude-opus-5-5")
             status.stats = c.stats
             status.billing = c.billing
             status.price = c.price

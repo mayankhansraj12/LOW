@@ -56,7 +56,10 @@ struct UsageModelTests {
         await model.settled()
         #expect(try Self.queries(host) == [UsageQuery(range: .week, group: .model)])
         #expect(model.phase == .loaded && model.version == 1)
-        #expect(model.rows.map(\.label) == ["claude-opus-5-5", "gpt-6.2-sol", "bonsai-2.5-27b", "gpt-x"])
+        #expect(
+            model.rows.map(\.label) == [
+                "claude-opus-5-5", "gpt-6.2-sol", "bonsai-2.5-27b", "gpt-x",
+            ])
         #expect(
             model.cells.map { "\($0.label): \($0.value) (\($0.note))" } == [
                 "Cost: $2.44 (estimate)", "Tokens read: 5921K (3680K from cache)",
@@ -90,7 +93,9 @@ struct UsageModelTests {
         #expect(try Self.queries(host).map(\.range) == [.day, .all, .week, .week])
     }
 
-    @Test("a change of range, filter, grouping or prices asks again, once a turn; the same one does not")
+    @Test(
+        "a change of range, filter, grouping or prices asks again, once a turn; the same one does not"
+    )
     func changes() async throws {
         let (host, model) = try Self.make()
         model.open(nil, current: nil)
@@ -153,7 +158,8 @@ struct UsageModelTests {
         #expect(try Self.queries(host).last?.model == "anthropic/claude-opus-5-5")
         #expect(model.pickerLabel(.model) == "claude-opus-5-5")
         #expect(model.choices(.model).map(\.label).contains("gpt-6.2-sol"))
-        #expect(model.choices(.provider).map(\.value) == ["anthropic", "chatgpt", "local", "openai"])
+        #expect(
+            model.choices(.provider).map(\.value) == ["anthropic", "chatgpt", "local", "openai"])
 
         model.setGroup(.day)
         await model.settled()
@@ -161,7 +167,8 @@ struct UsageModelTests {
         model.choose(model.rows[2])
         await model.settled()
         let narrowed = try #require(try Self.queries(host).last)
-        #expect(narrowed.range == nil && narrowed.from == "2026-11-25" && narrowed.to == "2026-11-25")
+        #expect(
+            narrowed.range == nil && narrowed.from == "2026-11-25" && narrowed.to == "2026-11-25")
         #expect(model.rangeShown == nil)
         // A bar of an ISO week narrows to its Monday to Sunday; a range clears it.
         model.narrow(to: "2026-W48")
@@ -216,19 +223,25 @@ struct UsageModelTests {
         model.open("session", current: Self.sid)
         await model.settled()
         #expect(model.session == Self.sid)
-        let asked = try host.params(of: "usage.records").map { try $0.decode(UsageRecordsQuery.self) }
+        let asked = try host.params(of: "usage.records").map {
+            try $0.decode(UsageRecordsQuery.self)
+        }
         #expect(asked == [UsageRecordsQuery(session: Self.sid, limit: 100)])
         #expect(model.records.count == 5 && model.hasEarlier)
         #expect(model.sessionRow?.label == "Why does the parser reject 007?")
         model.showEarlier()
         await model.settled()
-        #expect(try host.params(of: "usage.records").last?.decode(UsageRecordsQuery.self).before == "c1796116590000-6")
+        #expect(
+            try host.params(of: "usage.records").last?.decode(UsageRecordsQuery.self).before
+                == "c1796116590000-6")
         #expect(model.records.count == 7 && !model.hasEarlier)
         #expect(model.canOpenSession)
         model.openLoggedSession()
         #expect(opened == [Self.sid])
         model.copyResumeCommand()
-        #expect((model.env.clipboard as? MemoryClipboard)?.contents == "low --resume \(Self.sid.rawValue)")
+        #expect(
+            (model.env.clipboard as? MemoryClipboard)?.contents
+                == "low --resume \(Self.sid.rawValue)")
         // A Session row opens the drill-down too; ‹ Usage closes it.
         model.closeDrillDown()
         #expect(model.session == nil && model.records.isEmpty)
@@ -265,7 +278,8 @@ struct UsageModelTests {
             id: JobID(8), spec: .usageImport, title: "Read older sessions' usage",
             state: .running, done: 136, total: 212, started: 0, updated: 0)
         model.apply(.job(job))
-        #expect(model.importWords == "Reading 212 older sessions · 64 %. Totals grow until it ends.")
+        #expect(
+            model.importWords == "Reading 212 older sessions · 64 %. Totals grow until it ends.")
         #expect(model.importProgress > 0.64 && model.importProgress < 0.65)
         #expect(!model.isEmpty)
         model.cancelImport()
@@ -316,13 +330,18 @@ struct UsageModelTests {
         model.open("month", current: nil)
         await model.settled()
         await model.export(to: "/Users/demo/Desktop/usage-november.csv")
-        let sent = try #require(try host.params(of: "usage.export").first?.decode(UsageExportParams.self))
+        let sent = try #require(
+            try host.params(of: "usage.export").first?.decode(UsageExportParams.self))
         #expect(sent.what == .rows && sent.format == .csv && sent.query.range == .month)
-        #expect(model.notice == UsageModel.Notice(text: "Saved 4 rows to usage-november.csv.", isError: false))
+        #expect(
+            model.notice
+                == UsageModel.Notice(text: "Saved 4 rows to usage-november.csv.", isError: false))
         await model.export(to: "/Volumes/gone/usage.json")
         #expect(model.notice?.isError == true)
         #expect(model.notice?.text.hasPrefix("cannot write /Volumes/gone/usage.json") == true)
-        #expect(try host.params(of: "usage.export").last?.decode(UsageExportParams.self).format == .json)
+        #expect(
+            try host.params(of: "usage.export").last?.decode(UsageExportParams.self).format == .json
+        )
     }
 
     @Test("Prices… lists the book; Check for latest prices says what changed or why not")
@@ -353,7 +372,8 @@ struct UsageModelTests {
         let host = FakeHost()
         host.reply(
             RPC.UsageSummary.self,
-            with: UsageSummary(from: "2026-11-23", to: "2026-11-29", prices: PricesInfo(version: "x")))
+            with: UsageSummary(
+                from: "2026-11-23", to: "2026-11-29", prices: PricesInfo(version: "x")))
         let model = UsageModel(client: host, env: .testing())
         model.open(nil, current: nil)
         await model.settled()
@@ -371,6 +391,7 @@ struct UsageModelTests {
         model.openLimits()
         model.openConfig()
         let urls = try #require(model.env.urls as? RecordingURLOpener).opened
-        #expect(urls.map(\.path) == ["/state/low/usage", "/settings/usage", "/cfg/low/config.toml"])
+        #expect(
+            urls.map(\.path) == ["/state/low/usage", "/settings/usage", "/cfg/low/config.toml"])
     }
 }

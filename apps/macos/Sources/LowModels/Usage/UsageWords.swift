@@ -96,9 +96,12 @@ public enum UsageWords {
             return CostWords(status: planShort, inspector: plan)
         case .metered:
             if cost > 0 {
-                guard unpriced > 0 else { return CostWords(status: money(cost), inspector: money(cost)) }
+                guard unpriced > 0 else {
+                    return CostWords(status: money(cost), inspector: money(cost))
+                }
                 return CostWords(
-                    status: money(cost) + " +", inspector: money(cost) + " · " + haveNoPrice(unpriced))
+                    status: money(cost) + " +",
+                    inspector: money(cost) + " · " + haveNoPrice(unpriced))
             }
             if unpriced > 0 || price == nil {
                 return CostWords(status: noPrice, inspector: noPriceModel)
@@ -160,7 +163,8 @@ public enum UsageWords {
 
     /// The inspector's Price row: "$4 in / $20 out per million tokens · as of 29 Nov 2026".
     public static func price(_ rate: Rate) -> String {
-        var text = "\(perMillion(rate.input)) in / \(perMillion(rate.output)) out per million tokens"
+        var text =
+            "\(perMillion(rate.input)) in / \(perMillion(rate.output)) out per million tokens"
         if let asOf = rate.asOf, let date = date(asOf) { text += " · as of \(date)" }
         return text
     }
