@@ -14,8 +14,8 @@ use low_types::{
     Decision, EpochReason, Event, Level, LiveTurn, Message, ModelRef, Op, Pending, PermissionMode,
     PreviewKind, ProviderKind, QueueId, QueuedMessage, ReadProgressInfo, ReasoningConfig,
     ReasoningControl, ReasoningKind, ReasoningLevel, RequestId, ResultPart, Role, Sampling,
-    ServerEvent, ServerStatus, SessionId, SessionInfo, SessionStats, Shown, Snapshot, StopReason,
-    StreamEvent, Timings, Todo, ToolCall, ToolSummary, TurnStats, Usage,
+    ServerEvent, ServerStatus, SessionId, SessionInfo, SessionProblem, SessionStats, Shown,
+    Snapshot, StopReason, StreamEvent, Timings, Todo, ToolCall, ToolSummary, TurnStats, Usage,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
@@ -86,6 +86,21 @@ pub trait ModelSource: Send + Sync {
 
     /// The pre-warm is over: give back what [`ModelSource::hold_for_prewarm`] took.
     fn prewarmed(&self, _model: &ModelRef) {}
+
+    /// What keeps `model` from loading, for the session's banner, after
+    /// [`ModelSource::ready`] failed with `error`: llama.cpp missing, not enough memory
+    /// (with the remedies), or a load that failed (with the server log's last lines).
+    /// `None`: nothing to show beyond the error (a stop, a cloud model). The default (no
+    /// host) is `None`.
+    fn problem(&self, _model: &ModelRef, _error: &str) -> Option<SessionProblem> {
+        None
+    }
+
+    /// Whether `model`'s server was stopped on purpose (Stop) since it last loaded, so an
+    /// answer it cut off is no crash. The default (no host) is `false`.
+    fn stopped_on_purpose(&self, _model: &ModelRef) -> bool {
+        false
+    }
 }
 
 /// What [`ModelSource::ready`] learnt of a ready model, applied before a request is built.
@@ -416,6 +431,9 @@ struct Engine {
     extras: Extras,
     /// The epoch whose system prompt and tools were last pre-warmed.
     prewarmed: Option<u32>,
+    /// What keeps the session from going on as it is (its banner), as last told
+    /// ([`Event::Problem`]).
+    problem: Option<SessionProblem>,
 }
 
 pub fn spawn(cfg: EngineConfig) -> EngineHandle {
@@ -460,6 +478,7 @@ impl Engine {
             &cfg.cwd,
             &cfg.config.memory,
             mem_budget,
+            cfg.trusted,
         );
         let env = crate::prompt::PromptEnv::detect(&cfg.cwd);
         let system = crate::prompt::build(
@@ -576,8 +595,12 @@ impl Engine {
             shell_runs: 0,
             extras,
             prewarmed: None,
+            problem: None,
         };
         engine.restore_saved();
+        engine.problem = engine
+            .folder_problem()
+            .or_else(|| engine.context_full().then_some(SessionProblem::ContextFull));
         engine
     }
 
@@ -592,6 +615,10 @@ impl Engine {
         self.todos = saved.todos;
         self.checkpoints = saved.checkpoints;
         self.stats = saved.stats;
+        // "Allow for this session" outlives a hibernation or a restart.
+        for rule in saved.allowed.iter().filter_map(|r| Rule::parse(r)) {
+            self.perms.grant_session(rule);
+        }
         {
             let mut st = self.tool_state.lock().unwrap();
             st.changes = saved.changes;
@@ -728,7 +755,140 @@ impl Engine {
             }),
             _ => {}
         }
+        // Whether the context is full is looked at again once an epoch starts or a turn
+        // ends (`true`: it ended because the context overflowed).
+        let context = match &e {
+            Event::EpochStarted { .. } => Some(false),
+            Event::TurnFinished { reason, .. } => Some(*reason == StopReason::ContextOverflow),
+            _ => None,
+        };
         self.subscribers.retain(|s| s.send(e.clone()).is_ok());
+        if let Some(overflowed) = context {
+            self.check_context(overflowed);
+        }
+    }
+
+    /// Tell frontends the session's problem changed, when it did.
+    fn set_problem(&mut self, problem: Option<SessionProblem>) {
+        if self.problem != problem {
+            self.problem = problem.clone();
+            self.emit(Event::Problem(problem));
+        }
+    }
+
+    /// Clear the session's problem when it is one `which` picks.
+    fn clear_problem(&mut self, which: impl Fn(&SessionProblem) -> bool) {
+        if self.problem.as_ref().is_some_and(which) {
+            self.set_problem(None);
+        }
+    }
+
+    /// The project folder is not there (moved, deleted, a disk not mounted).
+    fn folder_problem(&self) -> Option<SessionProblem> {
+        (!self.cfg.cwd.is_dir()).then(|| SessionProblem::FolderMissing {
+            path: Paths::pretty(&self.cfg.cwd),
+        })
+    }
+
+    /// Look at the folder again: say it is missing, or that it is back.
+    fn check_folder(&mut self) {
+        match self.folder_problem() {
+            Some(p) => self.set_problem(Some(p)),
+            None => self.clear_problem(|p| matches!(p, SessionProblem::FolderMissing { .. })),
+        }
+    }
+
+    /// The context is over the compaction threshold and nothing compacts it by itself.
+    fn context_full(&self) -> bool {
+        !self.cfg.config.context.auto_compact
+            && matches!(self.ctx.preflight(), Preflight::MustCompact { .. })
+    }
+
+    /// Say the context is full (it `overflowed`, or it is over the compaction threshold with
+    /// automatic compaction off), or that it is not any more. A missing folder stays the
+    /// problem.
+    fn check_context(&mut self, overflowed: bool) {
+        if overflowed || self.context_full() {
+            if !matches!(self.problem, Some(SessionProblem::FolderMissing { .. })) {
+                self.set_problem(Some(SessionProblem::ContextFull));
+            }
+        } else {
+            self.clear_problem(|p| *p == SessionProblem::ContextFull);
+        }
+    }
+
+    /// The model is ready again (it loaded, or was switched): what kept it from loading or
+    /// answering is over.
+    fn model_is_back(&mut self) {
+        self.clear_problem(|p| {
+            matches!(
+                p,
+                SessionProblem::LoadFailed { .. }
+                    | SessionProblem::NoMemory { .. }
+                    | SessionProblem::ModelStopped { .. }
+                    | SessionProblem::LlamaMissing
+            )
+        });
+    }
+
+    /// A cloud provider answered: no connection or key problem any more.
+    fn provider_is_back(&mut self) {
+        self.clear_problem(|p| {
+            matches!(
+                p,
+                SessionProblem::Offline { .. } | SessionProblem::KeyRejected { .. }
+            )
+        });
+    }
+
+    /// A request failed with `e`: no connection to a cloud provider, or a key it rejected,
+    /// is the session's problem.
+    fn provider_failed(&mut self, e: &ProviderError) {
+        if self.cfg.kind.is_local() {
+            return;
+        }
+        let provider = self.cfg.model_ref.provider.clone();
+        let problem = match e {
+            ProviderError::Connect { url, .. } => SessionProblem::Offline {
+                provider,
+                host: host_of(url),
+            },
+            ProviderError::Auth(m) => SessionProblem::KeyRejected {
+                provider,
+                // Anthropic's are told apart; OpenAI's 401 and 403 are not.
+                status: match self.cfg.kind {
+                    ProviderKind::Anthropic if m.starts_with("permission denied") => Some(403),
+                    ProviderKind::Anthropic => Some(401),
+                    _ => None,
+                },
+            },
+            _ => return,
+        };
+        self.set_problem(Some(problem));
+    }
+
+    /// The model's server went away while it answered: a crash, unless it was stopped on
+    /// purpose. It reads the conversation again when it starts.
+    fn model_stopped(&mut self) {
+        let Some(model) = self.local_model().map(str::to_string) else {
+            return;
+        };
+        let on_purpose = self
+            .extras
+            .models
+            .as_ref()
+            .is_none_or(|s| s.stopped_on_purpose(&self.cfg.model_ref));
+        if on_purpose {
+            return;
+        }
+        let meter = self.ctx.meter();
+        self.set_problem(Some(SessionProblem::ModelStopped {
+            model,
+            exit_code: None,
+            reread_tokens: meter.used,
+            reread_secs: (meter.full_reread_secs.is_finite() && meter.full_reread_secs > 0.0)
+                .then(|| meter.full_reread_secs.round() as u32),
+        }));
     }
 
     fn notice(&mut self, level: Level, text: impl Into<String>) {
@@ -756,12 +916,18 @@ impl Engine {
             stats: self.stats.clone(),
             server: self.cfg.server.clone(),
             busy: self.busy,
-            problem: None,
-            place: None,
+            problem: self.problem.clone(),
+            place: self.place(),
         }
     }
 
+    /// Where the session's model runs, for its icon.
+    fn place(&self) -> Option<low_types::ModelPlace> {
+        crate::wiring::place(&self.cfg.config, &self.cfg.model_ref, self.cfg.kind)
+    }
+
     fn handle_attach(&mut self, tx: AttachReply) {
+        self.check_folder();
         let (etx, erx) = mpsc::unbounded_channel();
         if let Some(text) = &self.lock_notice {
             // Every window that shows this session should know it is not being saved.
@@ -990,6 +1156,7 @@ impl Engine {
             &self.cfg.cwd,
             &self.cfg.config.memory,
             budget,
+            self.cfg.trusted,
         );
         let env = crate::prompt::PromptEnv::detect(&self.cfg.cwd);
         crate::prompt::build(
@@ -1618,7 +1785,10 @@ impl Engine {
                 }
             };
             match started {
-                Ok(s) => break s,
+                Ok(s) => {
+                    self.provider_is_back();
+                    break s;
+                }
                 Err(ProviderError::Cancelled) => {
                     return Err(TurnEnd::Interrupted {
                         partial: String::new(),
@@ -1637,7 +1807,10 @@ impl Engine {
                         _ = cancel.cancelled() => return Err(TurnEnd::Interrupted { partial: String::new() }),
                     }
                 }
-                Err(e) => return Err(TurnEnd::Error(e.to_string())),
+                Err(e) => {
+                    self.provider_failed(&e);
+                    return Err(TurnEnd::Error(e.to_string()));
+                }
             }
         };
         self.stats.requests += 1;
@@ -1718,6 +1891,7 @@ impl Engine {
                     }
                     Some(Err(e)) => {
                         self.live = None;
+                        self.provider_failed(&e);
                         return Err(TurnEnd::Error(e.to_string()));
                     }
                     None => {
@@ -1864,6 +2038,7 @@ impl Engine {
         match result {
             Ok(Some(facts)) => {
                 self.apply_facts(facts);
+                self.model_is_back();
                 Ok(())
             }
             Ok(None) => Ok(()),
@@ -1873,6 +2048,9 @@ impl Engine {
             Err(e) => {
                 if self.cfg.server.is_some() || self.cfg.kind.is_local() {
                     self.server_event(ServerEvent::Exited { code: None });
+                }
+                if let Some(p) = source.problem(&model, &e) {
+                    self.set_problem(Some(p));
                 }
                 Err(TurnEnd::Error(e))
             }
@@ -1951,6 +2129,8 @@ impl Engine {
                     ctx: *ctx,
                     ready: true,
                 });
+                // Restarted from the model manager or another session.
+                self.model_is_back();
             }
             ServerEvent::Exited { .. } => self.cfg.server = None,
             ServerEvent::Projection { .. } | ServerEvent::Log { .. } => {}
@@ -2035,10 +2215,13 @@ impl Engine {
         };
 
         let model = self.cfg.model_ref.clone();
+        // What kept the old model from answering is not the new one's.
+        self.model_is_back();
+        self.provider_is_back();
         self.emit(Event::ModelChanged {
             model: model.clone(),
             reasoning_control: reasoning_control(&self.cfg),
-            place: None,
+            place: self.place(),
         });
         if reasoning_changed {
             self.emit(Event::ReasoningChanged { level });
@@ -2164,6 +2347,13 @@ impl Engine {
     }
 
     async fn run_turn(&mut self, text: String) {
+        // Nothing can be done in a folder that is not there.
+        self.check_folder();
+        if let Some(SessionProblem::FolderMissing { path }) = &self.problem {
+            let text = format!("The folder {path} was not found; the message was not sent.");
+            self.notice(Level::Error, text);
+            return;
+        }
         self.busy = true;
         if self.info.title.is_none() {
             self.info.title = Some(text.lines().next().unwrap_or("").chars().take(60).collect());
@@ -2264,6 +2454,9 @@ impl Engine {
                     break;
                 }
                 Err(TurnEnd::Error(e)) => {
+                    if e == crate::local::STOPPED {
+                        self.model_stopped();
+                    }
                     self.notice(Level::Error, e.clone());
                     // The ChatGPT plan's usage limit: nothing queued is sent by itself.
                     if e.contains(low_types::CHATGPT_USAGE_URL) {
@@ -2810,6 +3003,10 @@ impl Engine {
                     tool: call.name.clone(),
                     pattern: None,
                 });
+                // Kept in the log, so the session allows it again after hibernation.
+                self.log(crate::session::Record::Allow {
+                    rule: rule.to_string_form(),
+                });
                 self.perms.grant_session(rule);
                 Permit::Allow
             }
@@ -2986,6 +3183,18 @@ impl Engine {
         let spilled = admitted.spilled.map(|p| p.display().to_string());
         (admitted.tokens, spilled)
     }
+}
+
+/// The host of a URL, as a banner names it: `api.anthropic.com`.
+fn host_of(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = match host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(v6),
+        None => host.split(':').next().unwrap_or(host),
+    };
+    host.to_string()
 }
 
 /// What [`Engine::model_carry_over`] carried to a new model.
@@ -5395,6 +5604,10 @@ mod tests {
         readies: Mutex<Vec<(ModelRef, CancellationToken)>>,
         swaps: Vec<ModelSwap>,
         switch_error: Option<String>,
+        /// What `problem` says of any failed `ready`.
+        problem: Option<SessionProblem>,
+        /// What `stopped_on_purpose` says.
+        on_purpose: std::sync::atomic::AtomicBool,
     }
 
     impl FakeSource {
@@ -5406,6 +5619,8 @@ mod tests {
                 readies: Mutex::new(Vec::new()),
                 swaps: Vec::new(),
                 switch_error: None,
+                problem: None,
+                on_purpose: Default::default(),
             }
         }
 
@@ -5461,6 +5676,14 @@ mod tests {
                 .find(|s| s.model_ref == *to)
                 .cloned()
                 .ok_or_else(|| format!("{to} is not known"))
+        }
+
+        fn problem(&self, _model: &ModelRef, _error: &str) -> Option<SessionProblem> {
+            self.problem.clone()
+        }
+
+        fn stopped_on_purpose(&self, _model: &ModelRef) -> bool {
+            self.on_purpose.load(std::sync::atomic::Ordering::SeqCst)
         }
     }
 
@@ -5642,7 +5865,7 @@ mod tests {
                         ReasoningLevel::Medium,
                         ReasoningLevel::High,
                     ])),
-                    place: None,
+                    place: Some(low_types::ModelPlace::Cloud),
                 }
             })
             .unwrap();
@@ -6123,5 +6346,361 @@ mod tests {
         let loaded = crate::session::load(&session_log(&paths, &dir, &snap)).unwrap();
         let replayed = loaded.items.iter().find(|i| i.id == answer.id).unwrap();
         assert_eq!(replayed.shown.reasoning_ms, ms);
+    }
+
+    /// A provider whose requests fail with the errors it holds, in order (when the
+    /// request starts, or in its stream when the flag says so), then answer as `then`.
+    struct Failing {
+        errors: Mutex<VecDeque<(ProviderError, bool)>>,
+        then: MockProvider,
+        kind: ProviderKind,
+    }
+
+    impl Failing {
+        fn new(
+            kind: ProviderKind,
+            errors: Vec<(ProviderError, bool)>,
+            then: Vec<MockReply>,
+        ) -> Self {
+            Self {
+                errors: Mutex::new(errors.into()),
+                then: MockProvider::new(then),
+                kind,
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for Failing {
+        fn id(&self) -> &str {
+            "failing"
+        }
+
+        fn kind(&self) -> ProviderKind {
+            self.kind
+        }
+
+        async fn list_models(&self) -> Result<Vec<low_types::ModelInfo>, ProviderError> {
+            Ok(Vec::new())
+        }
+
+        async fn stream(
+            &self,
+            req: ChatRequest,
+            cancel: CancellationToken,
+        ) -> Result<low_providers::EventStream, ProviderError> {
+            let next = self.errors.lock().unwrap().pop_front();
+            match next {
+                Some((e, true)) => Ok(Box::pin(futures_util::stream::iter([Err(e)]))),
+                Some((e, false)) => Err(e),
+                None => self.then.stream(req, cancel).await,
+            }
+        }
+
+        fn cache_profile(&self) -> low_providers::CacheProfile {
+            self.then.cache_profile()
+        }
+    }
+
+    /// Send `text` and return the events up to the end of its turn.
+    async fn turn(
+        handle: &EngineHandle,
+        rx: &mut mpsc::UnboundedReceiver<Event>,
+        text: &str,
+    ) -> Vec<Event> {
+        handle.send(Op::UserMessage { text: text.into() });
+        run_until_finished(rx, handle, |_| None).await
+    }
+
+    /// The problems `events` told, in order.
+    fn problems(events: &[Event]) -> Vec<Option<SessionProblem>> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Problem(p) => Some(p.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    async fn problem_now(handle: &EngineHandle) -> Option<SessionProblem> {
+        handle.attach().await.unwrap().0.problem
+    }
+
+    #[tokio::test]
+    async fn a_missing_folder_is_the_problem_and_takes_no_message_until_it_is_back() {
+        let dir = tmp("folder-gone");
+        let home = tmp("folder-gone-home");
+        let mock = Arc::new(MockProvider::new([MockReply::text("hi")]));
+        let mut cfg = config(mock.clone(), dir.clone(), true, PermissionMode::Ask);
+        let h = home.clone();
+        cfg.paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+        let handle = spawn(cfg);
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        assert_eq!(snap.problem, None);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+        let gone = SessionProblem::FolderMissing {
+            path: Paths::pretty(&dir),
+        };
+        assert_eq!(
+            problem_now(&handle).await,
+            Some(gone.clone()),
+            "looked at on attach"
+        );
+        handle.send(Op::UserMessage {
+            text: "hello".into(),
+        });
+        let refused = loop {
+            match rx.recv().await.unwrap() {
+                Event::Notice {
+                    level: Level::Error,
+                    text,
+                } => break text,
+                Event::TurnStarted { .. } => panic!("no turn runs"),
+                _ => {}
+            }
+        };
+        assert!(refused.contains("was not found"), "{refused}");
+        assert_eq!(mock.request_count(), 0);
+
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(problem_now(&handle).await, None, "back");
+        let events = turn(&handle, &mut rx, "hello again").await;
+        assert!(matches!(
+            events.last(),
+            Some(Event::TurnFinished {
+                reason: StopReason::EndTurn,
+                ..
+            })
+        ));
+        handle.send(Op::Shutdown);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[tokio::test]
+    async fn the_context_is_full_with_automatic_compaction_off_until_it_is_compacted() {
+        let dir = tmp("context-full");
+        let mock = Arc::new(MockProvider::new([
+            MockReply::text("noted"),
+            MockReply::text("## Goal\nRead the long notes; nothing else was asked of the session."),
+        ]));
+        let mut cfg = config(mock.clone(), dir, true, PermissionMode::Ask);
+        cfg.config.context.auto_compact = false;
+        let handle = spawn(cfg);
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        assert_eq!(snap.problem, None);
+        let long = "notes about the parser ".repeat(6_000);
+        let events = turn(&handle, &mut rx, &long).await;
+        assert_eq!(problems(&events), [None; 0], "said after the turn ends");
+        let full = loop {
+            if let Event::Problem(p) = rx.recv().await.unwrap() {
+                break p;
+            }
+        };
+        assert_eq!(full, Some(SessionProblem::ContextFull));
+        assert_eq!(
+            problem_now(&handle).await,
+            Some(SessionProblem::ContextFull)
+        );
+        handle.send(Op::Command {
+            command: Command::Compact,
+        });
+        let cleared = loop {
+            if let Event::Problem(p) = rx.recv().await.unwrap() {
+                break p;
+            }
+        };
+        assert_eq!(cleared, None, "compacted");
+        assert_eq!(problem_now(&handle).await, None);
+        handle.send(Op::Shutdown);
+    }
+
+    #[tokio::test]
+    async fn no_connection_and_a_rejected_key_are_the_problem_until_the_provider_answers() {
+        let dir = tmp("offline");
+        let provider = Arc::new(Failing::new(
+            ProviderKind::Anthropic,
+            vec![
+                (
+                    ProviderError::Connect {
+                        url: "https://api.anthropic.com/v1/messages".into(),
+                        detail: "connection refused".into(),
+                    },
+                    true,
+                ),
+                (ProviderError::Auth("invalid x-api-key".into()), false),
+            ],
+            vec![MockReply::text("fine")],
+        ));
+        let mut cfg = config(provider, dir, true, PermissionMode::Ask);
+        cfg.model_ref = ModelRef::new("anthropic", "claude-test");
+        cfg.kind = ProviderKind::Anthropic;
+        let handle = spawn(cfg);
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        assert_eq!(snap.place, Some(low_types::ModelPlace::Cloud));
+
+        let events = turn(&handle, &mut rx, "one").await;
+        let offline = SessionProblem::Offline {
+            provider: "anthropic".into(),
+            host: "api.anthropic.com".into(),
+        };
+        assert_eq!(problems(&events), [Some(offline)]);
+        let events = turn(&handle, &mut rx, "two").await;
+        let rejected = SessionProblem::KeyRejected {
+            provider: "anthropic".into(),
+            status: Some(401),
+        };
+        assert_eq!(problems(&events), [Some(rejected.clone())]);
+        assert_eq!(problem_now(&handle).await, Some(rejected));
+        let events = turn(&handle, &mut rx, "three").await;
+        assert_eq!(problems(&events), [None], "it answered");
+        handle.send(Op::Shutdown);
+    }
+
+    #[test]
+    fn hosts_are_read_from_urls() {
+        assert_eq!(
+            host_of("https://api.anthropic.com/v1/messages"),
+            "api.anthropic.com"
+        );
+        assert_eq!(host_of("http://user:pw@127.0.0.1:9000/v1"), "127.0.0.1");
+        assert_eq!(host_of("http://[::1]:8080/v1"), "::1");
+        assert_eq!(host_of("openrouter.ai"), "openrouter.ai");
+    }
+
+    #[tokio::test]
+    async fn a_model_that_stops_while_it_answers_crashed_unless_it_was_stopped() {
+        let dir = tmp("model-stopped");
+        let stopped = || ProviderError::Other(crate::local::STOPPED.into());
+        let provider = Arc::new(Failing::new(
+            ProviderKind::LlamaServer,
+            vec![(stopped(), true)],
+            vec![MockReply::text("back"), MockReply::text("again")],
+        ));
+        let source = Arc::new(FakeSource::new(Ok(Some(facts(32_768, 41_231, "granite")))));
+        let handle = with_source(local_config(provider.clone(), dir, "granite"), &source);
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        assert_eq!(snap.place, Some(low_types::ModelPlace::Local));
+
+        let events = turn(&handle, &mut rx, "hello").await;
+        let meter = handle.attach().await.unwrap().0.meter;
+        let Some(Some(SessionProblem::ModelStopped {
+            model,
+            exit_code,
+            reread_tokens,
+            ..
+        })) = problems(&events).last().cloned()
+        else {
+            panic!("{:?}", problems(&events));
+        };
+        assert_eq!((model.as_str(), exit_code), ("granite", None));
+        assert_eq!(reread_tokens, meter.used);
+
+        // It loads again on the next turn: the banner goes.
+        let events = turn(&handle, &mut rx, "and now?").await;
+        assert_eq!(problems(&events), [None]);
+
+        // Stopped on purpose (Stop): no banner.
+        source
+            .on_purpose
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        provider.errors.lock().unwrap().push_back((stopped(), true));
+        let events = turn(&handle, &mut rx, "once more").await;
+        assert!(problems(&events).is_empty(), "{:?}", problems(&events));
+        handle.send(Op::Shutdown);
+    }
+
+    #[tokio::test]
+    async fn a_model_that_cannot_load_is_the_problem_its_source_names_until_it_loads() {
+        let dir = tmp("load-problem");
+        let mock = Arc::new(MockProvider::new([MockReply::text("loaded")]));
+        let mut source = FakeSource::new(Err("llama-server not found: set it".into()));
+        source.problem = Some(SessionProblem::LlamaMissing);
+        let source = Arc::new(source);
+        let handle = with_source(local_config(mock.clone(), dir, "granite"), &source);
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        let events = turn(&handle, &mut rx, "hello").await;
+        assert_eq!(problems(&events), [Some(SessionProblem::LlamaMissing)]);
+        assert_eq!(
+            problem_now(&handle).await,
+            Some(SessionProblem::LlamaMissing)
+        );
+
+        *source.outcome.lock().unwrap() = Ok(Some(facts(32_768, 41_231, "granite")));
+        let events = turn(&handle, &mut rx, "hello again").await;
+        assert_eq!(problems(&events), [None]);
+        handle.send(Op::Shutdown);
+    }
+
+    #[tokio::test]
+    async fn allowing_for_the_session_is_logged_and_granted_again_on_resume() {
+        let dir = tmp("allow-session");
+        let call = |id: &str| MockReply::tool(id, "bash", json!({"command": "touch made.txt"}));
+        let mock = Arc::new(MockProvider::new([
+            call("c1"),
+            MockReply::text("ran it"),
+            call("c2"),
+            MockReply::text("ran it again"),
+        ]));
+        let cfg = config(mock.clone(), dir.clone(), false, PermissionMode::Ask);
+        let paths = cfg.paths.clone();
+        let handle = spawn(cfg);
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage {
+            text: "run it".into(),
+        });
+        let events = run_until_finished(&mut rx, &handle, |_| Some(Decision::AllowSession)).await;
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Event::ApprovalRequested(_)))
+        );
+        handle.send(Op::Shutdown);
+        handle.closed().await;
+        let log = session_log(&paths, &dir, &snap);
+        for _ in 0..100 {
+            if !crate::session::lock::lock_path(&log).exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let loaded = crate::session::load(&log).unwrap();
+        assert_eq!(loaded.allowed.len(), 1, "{:?}", loaded.allowed);
+        assert!(
+            loaded.allowed[0].starts_with("bash(touch"),
+            "{:?}",
+            loaded.allowed
+        );
+
+        let mut cfg = config(mock.clone(), dir.clone(), false, PermissionMode::Ask);
+        cfg.resume = Some(loaded);
+        let handle = spawn_with(
+            cfg,
+            Extras {
+                resume_kind: ResumeKind::Hibernation,
+                ..Extras::default()
+            },
+        );
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage {
+            text: "run it again".into(),
+        });
+        let events = run_until_finished(&mut rx, &handle, |_| {
+            Some(Decision::Deny { feedback: None })
+        })
+        .await;
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, Event::ApprovalRequested(_))),
+            "allowed for the session already"
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Event::ToolFinished { summary, .. } if summary.ok))
+        );
+        handle.send(Op::Shutdown);
     }
 }

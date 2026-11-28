@@ -2,7 +2,10 @@
 //!
 //! Order: global `<config>/LOW.md`; then from the git root down to the working directory,
 //! the first of `LOW.md` / `AGENTS.md` (configurable) in each directory; then `LOW.local.md`.
-//! Lines of the form `@path` import another file (depth <= 3).
+//! Lines of the form `@path` import another file (depth <= 3). In a folder the user has
+//! not trusted ([`crate::trust`]) the folder's own files import nothing: their `@path`
+//! lines stay as they are, so a cloned repository cannot pull other files of the computer
+//! into the prompt. The global file is the user's own and always imports.
 
 use crate::config::MemoryConfig;
 use low_providers::tokens;
@@ -74,7 +77,14 @@ pub fn discover(global: &Path, cwd: &Path, cfg: &MemoryConfig) -> Vec<PathBuf> {
 }
 
 /// Load memory files within a token budget (later files are truncated first... in order).
-pub fn load(global: &Path, cwd: &Path, cfg: &MemoryConfig, budget: u32) -> Vec<MemoryFile> {
+/// `trusted`: the folder is trusted, so its files' `@path` imports are followed.
+pub fn load(
+    global: &Path,
+    cwd: &Path,
+    cfg: &MemoryConfig,
+    budget: u32,
+    trusted: bool,
+) -> Vec<MemoryFile> {
     let mut left = budget;
     let mut out = Vec::new();
     for path in discover(global, cwd, cfg) {
@@ -82,7 +92,13 @@ pub fn load(global: &Path, cwd: &Path, cfg: &MemoryConfig, budget: u32) -> Vec<M
             continue;
         };
         let base = path.parent().unwrap_or(cwd).to_path_buf();
-        let mut text = expand_imports(&raw, &base, 0).trim().to_string();
+        let mut text = if trusted || path == global {
+            expand_imports(&raw, &base, 0)
+        } else {
+            raw
+        }
+        .trim()
+        .to_string();
         if text.is_empty() {
             continue;
         }
@@ -146,16 +162,41 @@ mod tests {
         std::fs::write(sub.join("LOW.md"), "App crate rules.").unwrap();
         std::fs::write(sub.join("LOW.local.md"), "My local notes.").unwrap();
         let cfg = MemoryConfig::default();
-        let files = load(&root.join("none.md"), &sub, &cfg, 2000);
+        let files = load(&root.join("none.md"), &sub, &cfg, 2000, true);
         let names: Vec<String> = files
             .iter()
             .map(|f| f.path.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
         assert_eq!(names, vec!["AGENTS.md", "LOW.md", "LOW.local.md"]);
         assert!(files[0].text.contains("Name things clearly."));
-        let tiny = load(&root.join("none.md"), &sub, &cfg, 3);
+        let tiny = load(&root.join("none.md"), &sub, &cfg, 3, true);
         assert!(tiny[0].truncated);
         let r = render(&files, &sub);
         assert!(r.contains("<memory file=\"LOW.md\">"));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn an_untrusted_folder_imports_nothing_but_the_global_file_does() {
+        let root = std::env::temp_dir().join(format!("low-mem-trust-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        std::fs::write(root.join("AGENTS.md"), "Use tabs.\n@docs/style.md\n").unwrap();
+        std::fs::write(root.join("docs/style.md"), "Name things clearly.").unwrap();
+        let global = root.join("global-LOW.md");
+        std::fs::write(&global, "Be brief.\n@docs/style.md\n").unwrap();
+        let cfg = MemoryConfig::default();
+        let files = load(&global, &root, &cfg, 2000, false);
+        assert_eq!(files.len(), 2);
+        assert!(
+            files[0].text.contains("Name things clearly."),
+            "the user's own"
+        );
+        assert!(files[1].text.contains("@docs/style.md"), "kept as written");
+        assert!(!files[1].text.contains("Name things clearly."));
+        let trusted = load(&global, &root, &cfg, 2000, true);
+        assert!(trusted[1].text.contains("Name things clearly."));
+        std::fs::remove_dir_all(&root).ok();
     }
 }
