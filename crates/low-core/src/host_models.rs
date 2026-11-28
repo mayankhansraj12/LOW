@@ -3,6 +3,11 @@
 //! models hub ([`crate::local_hub`]) before each model step and builds what `Op::SetModel`
 //! needs to move a session to another model.
 //!
+//! Before a local model's step, `HostModels` also takes the model's lease
+//! ([`crate::local_gate`]): a session waits in line while another session's turn has the
+//! model, so their requests never interleave on the server. The host gives the lease back
+//! when the turn ends.
+//!
 //! [`rows`] builds the list `Host::model_rows` returns (`models.list`): every model the user
 //! can choose, grouped by where it comes from: the local models in config.toml, the
 //! ChatGPT plan models of each signed-in slot, the models of cloud providers that have an
@@ -436,7 +441,23 @@ impl HostModels {
     /// The session closed: it no longer uses its model.
     pub fn detach(&self) {
         if let (Some(user), Some(m)) = (self.user.get(), self.local()) {
+            self.env.hub.gate(&m).release(user);
             self.env.hub.release(&m, user.clone());
+        }
+    }
+
+    /// The session's turn ended: its local model's lease goes to the next in line.
+    pub fn release_lease(&self) {
+        if let (Some(user), Some(m)) = (self.user.get(), self.local()) {
+            self.env.hub.gate(&m).release(user);
+        }
+    }
+
+    /// The session waits on its user (an approval, a question), or goes on: after a while
+    /// its model may be lent to a session that waits for it.
+    pub fn waiting_on_user(&self, waiting: bool) {
+        if let (Some(user), Some(m)) = (self.user.get(), self.local()) {
+            self.env.hub.gate(&m).waiting_on_user(user, waiting);
         }
     }
 
@@ -473,6 +494,13 @@ impl ModelSource for HostModels {
         }
         let hub = &self.env.hub;
         let key = self.key_of(model);
+        // In line behind the sessions whose turns came first; the lease is kept until the
+        // host gives it back at the end of the turn.
+        if let Some(user) = self.user.get()
+            && hub.gate(&key).acquire(user, cancel).await.is_none()
+        {
+            return Err("cancelled while waiting for the model".into());
+        }
         let mut events = hub.subscribe();
         let wanted = key.clone();
         let ensure = hub.ensure(&wanted, cancel);
@@ -554,6 +582,7 @@ impl ModelSource for HostModels {
         if let (Some(user), Some(old)) = (self.user.get(), old.as_deref())
             && Some(old) != key.as_deref()
         {
+            self.env.hub.gate(old).release(user);
             self.env.hub.release_now(old, user.clone());
         }
         let _ = from;
@@ -575,6 +604,32 @@ impl ModelSource for HostModels {
             server: target.server,
             pricing: target.pricing,
         })
+    }
+
+    fn hold_for_prewarm(&self, model: &ModelRef) -> bool {
+        let Some(user) = self.user.get() else {
+            return false;
+        };
+        if !self.served(model) {
+            return false;
+        }
+        let key = self.key_of(model);
+        let hub = &self.env.hub;
+        if !matches!(hub.state(&key), LocalState::Ready { .. }) {
+            return false;
+        }
+        let gate = hub.gate(&key);
+        if gate.view().last_holder.as_ref() == Some(user) {
+            // Its prompt is in the cache already.
+            return false;
+        }
+        gate.try_acquire(user).is_some()
+    }
+
+    fn prewarmed(&self, model: &ModelRef) {
+        if let Some(user) = self.user.get() {
+            self.env.hub.gate(&self.key_of(model)).release(user);
+        }
     }
 }
 

@@ -75,6 +75,17 @@ pub trait ModelSource: Send + Sync {
     /// What a session needs to move from `from` to `to` (`Op::SetModel`). Never starts a
     /// server: a local `to` loads on the session's next turn.
     async fn switch(&self, from: &ModelRef, to: &ModelRef) -> Result<ModelSwap, String>;
+
+    /// Before a pre-warm ([`Op::Prewarm`]): take `model` for this session when its server
+    /// is ready now, no other session has it or waits for it, and the server's cache does
+    /// not hold this session's prompt already. `false`: nothing is sent. Never starts a
+    /// server and never waits. The default (no host) is `false`.
+    fn hold_for_prewarm(&self, _model: &ModelRef) -> bool {
+        false
+    }
+
+    /// The pre-warm is over: give back what [`ModelSource::hold_for_prewarm`] took.
+    fn prewarmed(&self, _model: &ModelRef) {}
 }
 
 /// What [`ModelSource::ready`] learnt of a ready model, applied before a request is built.
@@ -127,7 +138,7 @@ pub enum ResumeKind {
     Hibernation,
 }
 
-type AttachReply = oneshot::Sender<(Snapshot, mpsc::UnboundedReceiver<Event>)>;
+pub(crate) type AttachReply = oneshot::Sender<(Snapshot, mpsc::UnboundedReceiver<Event>)>;
 
 #[derive(Clone)]
 pub struct EngineHandle {
@@ -145,6 +156,20 @@ impl EngineHandle {
         let (tx, rx) = oneshot::channel();
         self.attach.send(tx).ok()?;
         rx.await.ok()
+    }
+
+    /// A handle whose ops and attaches go to these channels: the host puts one in front of
+    /// an engine it may stop and start again (hibernation).
+    pub(crate) fn from_channels(
+        ops: mpsc::UnboundedSender<Op>,
+        attach: mpsc::UnboundedSender<AttachReply>,
+    ) -> EngineHandle {
+        EngineHandle { ops, attach }
+    }
+
+    /// Wait until the engine has stopped (and so released its session's lock).
+    pub async fn closed(&self) {
+        self.ops.closed().await;
     }
 }
 
@@ -389,6 +414,8 @@ struct Engine {
     /// What the host gave beyond the config: where the model is readied and switched, and
     /// the local models hub's events.
     extras: Extras,
+    /// The epoch whose system prompt and tools were last pre-warmed.
+    prewarmed: Option<u32>,
 }
 
 pub fn spawn(cfg: EngineConfig) -> EngineHandle {
@@ -548,6 +575,7 @@ impl Engine {
             title_logged: false,
             shell_runs: 0,
             extras,
+            prewarmed: None,
         };
         engine.restore_saved();
         engine
@@ -571,7 +599,9 @@ impl Engine {
             st.todos = self.todos.clone();
         }
         self.title_logged = true;
-        if n > 0 {
+        // After hibernation nothing happened meanwhile that the model should hear of, and
+        // the prompt stays as the server's cache has it.
+        if n > 0 && self.extras.resume_kind == ResumeKind::Restart {
             self.ctx.queue_reminder(
                 "This session was resumed after a restart; files may have changed since.",
             );
@@ -915,9 +945,7 @@ impl Engine {
             Op::FileDiff { path } => self.file_diff(&path),
             Op::RewindPreview { to } => self.rewind_preview(to),
             Op::Unqueue { id } => self.unqueue(id),
-            // Seam S2: GATE reads the system prompt and tools into the server's cache, once
-            // per epoch. Until then it does nothing.
-            Op::Prewarm => {}
+            Op::Prewarm => self.prewarm().await,
             Op::Suspend => self.emit(Event::Suspended),
             Op::Shutdown => self.shutdown = true,
             Op::Interrupt | Op::Approval { .. } | Op::AskAnswer { .. } => {}
@@ -1723,6 +1751,69 @@ impl Engine {
         );
         let included = self.ctx.epoch_items().len();
         self.stream_once(req, cancel).await.map(|s| (s, included))
+    }
+
+    /// `Op::Prewarm`: read the system prompt and the tools into the local server's cache
+    /// while the user types, once per epoch, and only while no other session uses the
+    /// model ([`ModelSource::hold_for_prewarm`]); it never starts a server. Nothing is shown
+    /// or logged. Ops that arrive meanwhile wait for it, except an interrupt or a shutdown,
+    /// which stop it.
+    async fn prewarm(&mut self) {
+        if !self.cfg.kind.is_local() {
+            return;
+        }
+        let epoch = self.ctx.epoch().id;
+        if self.prewarmed == Some(epoch) {
+            return;
+        }
+        let Some(source) = self.extras.models.clone() else {
+            return;
+        };
+        let model = self.cfg.model_ref.clone();
+        if !source.hold_for_prewarm(&model) {
+            return;
+        }
+        self.prewarmed = Some(epoch);
+        let mut req = self.ctx.build_request(
+            &self.cfg.model,
+            1,
+            self.sampling(),
+            ReasoningConfig {
+                level: self.reasoning,
+            },
+        );
+        // The prefix every request of the epoch starts with; a template needs a user
+        // message after it.
+        req.messages = Arc::from(vec![Message::user_text("")]);
+        let cancel = CancellationToken::new();
+        let provider = self.cfg.provider.clone();
+        let c = cancel.clone();
+        let run = async move {
+            if let Ok(mut s) = provider.stream(req, c).await {
+                while let Some(ev) = s.next().await {
+                    if ev.is_err() {
+                        break;
+                    }
+                }
+            }
+        };
+        tokio::pin!(run);
+        loop {
+            tokio::select! {
+                _ = &mut run => break,
+                op = self.ops.recv() => match op {
+                    Some(Op::Interrupt) => cancel.cancel(),
+                    Some(Op::Shutdown) | None => {
+                        cancel.cancel();
+                        self.shutdown = true;
+                    }
+                    Some(other) => self.defer(other),
+                },
+                Some(tx) = self.attach_rx.recv() => self.handle_attach(tx),
+                ev = next_local(&mut self.extras.local_events) => self.local_event(ev),
+            }
+        }
+        source.prewarmed(&model);
     }
 
     /// Make the session's model ready to answer before a request is built ([`ModelSource`]):

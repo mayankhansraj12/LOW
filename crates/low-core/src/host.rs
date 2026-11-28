@@ -6,9 +6,17 @@
 //! notifications. Frontends still talk to an open session through its [`EngineHandle`];
 //! the host only watches. It also runs background jobs (downloads, key checks, model
 //! lists; see [`crate::jobs`]) and reports them as [`AppEvent::Job`].
+//!
+//! Sessions on one local model take turns ([`crate::local_gate`]): a session whose turn
+//! waits for the model shows as [`SessionStatus::Queued`], and [`AppEvent::Queue`] says
+//! who has each model and who waits. A session nobody views ([`Host::set_viewed`]) that
+//! stays idle for [`HostConfig::hibernate_after`] has its engine shut down; its handle
+//! stays valid, and the next op, attach or view starts it again from its log
+//! ([`ResumeKind::Hibernation`]), with nothing for the model to re-read when the server's
+//! cache still holds its prompt.
 
 use crate::config::{self, Config, Paths};
-use crate::engine::{self, EngineHandle, Extras};
+use crate::engine::{self, EngineHandle, Extras, ResumeKind};
 use crate::host_models::{HostModels, ModelsEnv};
 use crate::jobs::{JobEnv, Jobs};
 use crate::local_hub::{HubTimes, LocalHub, LocalState, ManagerStarter, Starter};
@@ -21,7 +29,7 @@ use crate::setup::Endpoints;
 use crate::wiring::{self, ModelRequest, SessionOptions, Target};
 use low_local::hf::Hub;
 use low_types::{
-    AppEvent, Event, JobId, JobSpec, Level, OpenSession, Project, ProjectFlags, ProjectId,
+    AppEvent, Event, JobId, JobSpec, Level, Op, OpenSession, Project, ProjectFlags, ProjectId,
     STATUS_DETAIL_MAX, SessionId, SessionMeta, SessionStatus, StopReason, UnfinishedJob,
 };
 use std::collections::{BTreeSet, HashMap};
@@ -29,7 +37,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
+
+/// How long a session nobody views stays ready while idle, by default.
+pub const HIBERNATE_AFTER: Duration = Duration::from_secs(10 * 60);
+/// [`HIBERNATE_AFTER`] in low-memory mode.
+pub const HIBERNATE_AFTER_LOW_MEMORY: Duration = Duration::from_secs(3 * 60);
 
 /// Builds the model for a session instead of the normal resolution (tests, self-test).
 pub type TargetFactory = Arc<dyn Fn(&ModelRequest) -> anyhow::Result<Target> + Send + Sync>;
@@ -149,12 +162,29 @@ pub struct SessionHandle {
 
 struct Slot {
     project: ProjectId,
+    /// The handle frontends hold: it stays valid while the engine behind it hibernates.
     engine: EngineHandle,
     status: SessionStatus,
     /// The words that go with `status` (see [`AppEvent::Status`]).
     detail: Option<String>,
     /// Its model, as the local models hub sees it.
     models: Arc<HostModels>,
+    /// Someone looks at it ([`Host::set_viewed`]).
+    viewed: bool,
+    /// Its turn waits in line for its local model.
+    queued: bool,
+    /// Bumped by every change that restarts the wait before hibernation.
+    idle_generation: u64,
+    /// Tells the engine's front to stop or start the engine.
+    front: mpsc::UnboundedSender<FrontCtl>,
+}
+
+/// What the host asks of a session's front.
+enum FrontCtl {
+    /// Shut the engine down if it is idle; the answer says whether it did.
+    Hibernate(oneshot::Sender<bool>),
+    /// Start the engine again if it hibernates.
+    Wake,
 }
 
 struct Inner {
@@ -176,6 +206,12 @@ struct Inner {
     models: Mutex<crate::host_models::ModelCache>,
     jobs: Arc<Jobs>,
     tx: mpsc::UnboundedSender<AppEvent>,
+    /// How long a session nobody views stays ready while idle.
+    hibernate_after: Duration,
+    /// The open sessions whose engine is shut down while nobody views them.
+    hibernating: Mutex<BTreeSet<SessionId>>,
+    /// The gates' changes are forwarded as [`AppEvent::Queue`].
+    gating: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -369,6 +405,171 @@ impl Row {
     }
 }
 
+/// Copy an engine's events to a frontend's receiver until either goes away.
+fn pipe(mut from: mpsc::UnboundedReceiver<Event>, to: mpsc::UnboundedSender<Event>) {
+    tokio::spawn(async move {
+        while let Some(e) = from.recv().await {
+            if to.send(e).is_err() {
+                return;
+            }
+        }
+    });
+}
+
+/// What stands between a session's handle and its engine: ops and attaches go through to
+/// the engine, which may be shut down while nobody views the session (hibernation) and is
+/// started again from its log when it is used. Frontends' event receivers stay open
+/// across it and follow the new engine.
+struct Front {
+    host: std::sync::Weak<Inner>,
+    id: SessionId,
+    /// The engine, while it runs.
+    real: Option<EngineHandle>,
+    /// What each attach receives; they follow every engine of the session.
+    subscribers: Vec<mpsc::UnboundedSender<Event>>,
+    /// The mode and effort the session had when it hibernated, which its log does not keep.
+    kept: Option<(low_types::PermissionMode, Option<low_types::ReasoningLevel>)>,
+}
+
+impl Front {
+    async fn run(
+        mut self,
+        mut ops: mpsc::UnboundedReceiver<Op>,
+        mut attaches: mpsc::UnboundedReceiver<engine::AttachReply>,
+        mut ctl: mpsc::UnboundedReceiver<FrontCtl>,
+    ) {
+        loop {
+            tokio::select! {
+                op = ops.recv() => match op {
+                    None | Some(Op::Shutdown) => break,
+                    Some(op) => {
+                        if self.wake().await
+                            && let Some(real) = &self.real
+                        {
+                            real.send(op);
+                        }
+                    }
+                },
+                Some(reply) = attaches.recv() => {
+                    if self.wake().await {
+                        self.attach(reply).await;
+                    }
+                }
+                c = ctl.recv() => match c {
+                    Some(FrontCtl::Hibernate(done)) => {
+                        let r = self.hibernate().await;
+                        let _ = done.send(r);
+                    }
+                    Some(FrontCtl::Wake) => {
+                        self.wake().await;
+                    }
+                    None => break,
+                },
+            }
+        }
+        if let Some(real) = self.real.take() {
+            real.send(Op::Shutdown);
+        }
+        if let Some(inner) = self.host.upgrade() {
+            inner.hibernating.lock().unwrap().remove(&self.id);
+        }
+    }
+
+    async fn attach(&mut self, reply: engine::AttachReply) {
+        let Some(real) = self.real.clone() else {
+            return;
+        };
+        let Some((snapshot, rx)) = real.attach().await else {
+            return;
+        };
+        let (tx, frx) = mpsc::unbounded_channel();
+        pipe(rx, tx.clone());
+        self.subscribers.retain(|s| !s.is_closed());
+        self.subscribers.push(tx);
+        let _ = reply.send((snapshot, frx));
+    }
+
+    /// Shut the engine down if the session is idle and its log can start it again; whether
+    /// it hibernates now.
+    async fn hibernate(&mut self) -> bool {
+        let Some(real) = self.real.clone() else {
+            return true;
+        };
+        let Some(inner) = self.host.upgrade() else {
+            return false;
+        };
+        let host = Host { inner };
+        let Some(log) = host.rebuildable_log(&self.id) else {
+            return false;
+        };
+        let Some((snapshot, _rx)) = real.attach().await else {
+            return false;
+        };
+        if snapshot.busy || !snapshot.pending.is_empty() || !snapshot.queued.is_empty() {
+            return false;
+        }
+        self.kept = Some((snapshot.mode, snapshot.reasoning));
+        real.send(Op::Shutdown);
+        real.closed().await;
+        // The engine's lock goes with it; the next engine takes its own.
+        let lock = crate::session::lock::lock_path(&log);
+        for _ in 0..100 {
+            if !lock.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        self.real = None;
+        host.inner
+            .hibernating
+            .lock()
+            .unwrap()
+            .insert(self.id.clone());
+        true
+    }
+
+    /// Start the engine again if it hibernates; whether it runs.
+    async fn wake(&mut self) -> bool {
+        if self.real.is_some() {
+            return true;
+        }
+        let Some(inner) = self.host.upgrade() else {
+            return false;
+        };
+        let host = Host { inner };
+        let real = match host.wake_engine(&self.id).await {
+            Ok(r) => r,
+            Err(e) => {
+                host.emit(AppEvent::Notice {
+                    level: Level::Error,
+                    text: format!("The session could not be resumed: {e}"),
+                });
+                return false;
+            }
+        };
+        tracing::debug!("session {} wakes", self.id);
+        let now = real.attach().await.map(|(s, _)| (s.mode, s.reasoning));
+        self.subscribers.retain(|s| !s.is_closed());
+        for s in &self.subscribers {
+            if let Some((_, rx)) = real.attach().await {
+                pipe(rx, s.clone());
+            }
+        }
+        if let (Some((mode, reasoning)), Some((now_mode, now_reasoning))) = (self.kept.take(), now)
+        {
+            if mode != now_mode {
+                real.send(Op::SetMode { mode });
+            }
+            if reasoning != now_reasoning {
+                real.send(Op::SetReasoning { level: reasoning });
+            }
+        }
+        self.real = Some(real);
+        host.inner.hibernating.lock().unwrap().remove(&self.id);
+        true
+    }
+}
+
 impl Host {
     pub fn start(cfg: HostConfig) -> (Host, mpsc::UnboundedReceiver<AppEvent>) {
         let (tx, rx) = mpsc::unbounded_channel();
@@ -393,11 +594,18 @@ impl Host {
             Some(store) => Keys::with_store(&cfg.paths, Some(store)),
             None => Keys::new(&cfg.paths),
         };
-        let env = JobEnv {
+        let low_memory = cfg.low_memory || config.app.low_memory == config::LowMemory::On;
+        let hibernate_after = cfg.hibernate_after.unwrap_or(if low_memory {
+            HIBERNATE_AFTER_LOW_MEMORY
+        } else {
+            HIBERNATE_AFTER
+        });
+        let mut env = JobEnv {
             hub: cfg.hub,
             endpoints: cfg.endpoints,
             keys,
             machine: cfg.machine,
+            local: None,
         };
         let config = Arc::new(Mutex::new(config));
         let source = config.clone();
@@ -411,6 +619,8 @@ impl Host {
             starter,
             cfg.hub_times.unwrap_or_default(),
         );
+        hub.set_low_memory(low_memory);
+        env.local = Some(hub.clone());
         // A server the process that re-executed this one started is ours to stop.
         if let Ok(id) = std::env::var("LOW_OWNED_SERVER")
             && !id.is_empty()
@@ -442,10 +652,100 @@ impl Host {
                 models: Mutex::new(Default::default()),
                 jobs,
                 tx,
+                hibernate_after,
+                hibernating: Mutex::new(BTreeSet::new()),
+                gating: AtomicBool::new(false),
             }),
         };
         host.forward_servers();
+        host.forward_gates();
         (host, rx)
+    }
+
+    /// Forward the gates' changes, once, from inside a tokio runtime: each change of who
+    /// has a local model or waits for it as [`AppEvent::Queue`], and the sessions that
+    /// wait as [`SessionStatus::Queued`].
+    fn forward_gates(&self) {
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        if self.inner.gating.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let mut changes = self.inner.hub.subscribe_gates();
+        let host = Arc::downgrade(&self.inner);
+        rt.spawn(async move {
+            use tokio::sync::broadcast::error::RecvError;
+            // Per model: what was last said of it.
+            let mut sent: HashMap<String, (Option<SessionId>, Vec<SessionId>)> = HashMap::new();
+            loop {
+                let model = match changes.recv().await {
+                    Ok(m) => m,
+                    Err(RecvError::Lagged(_)) => continue,
+                    Err(RecvError::Closed) => return,
+                };
+                let Some(inner) = host.upgrade() else { return };
+                Host { inner }.gate_changed(&model, &mut sent);
+            }
+        });
+    }
+
+    /// `model`'s gate changed: say who has it now and who waits (when that is news), and
+    /// mark the sessions that wait for it as queued, and those that no longer do as
+    /// running again. Reads the gate as it is now, so a late change says nothing stale.
+    fn gate_changed(
+        &self,
+        model: &str,
+        sent: &mut HashMap<String, (Option<SessionId>, Vec<SessionId>)>,
+    ) {
+        let view = self.inner.hub.gate_view(model);
+        // A bench holds the model too; only sessions are named.
+        let session = |u: &SessionId| !u.0.starts_with("bench:");
+        let holder = view.holder.clone().filter(session);
+        let waiting: Vec<SessionId> = view
+            .waiting
+            .iter()
+            .filter(|u| session(u))
+            .cloned()
+            .collect();
+        let now = (holder.clone(), waiting.clone());
+        if sent.get(model) != Some(&now) {
+            sent.insert(model.to_string(), now);
+            self.emit(AppEvent::Queue {
+                model: model.to_string(),
+                holder,
+                waiting: waiting.clone(),
+            });
+        }
+        let mut changed = Vec::new();
+        {
+            let mut slots = self.inner.slots.lock().unwrap();
+            for (id, slot) in slots.iter_mut() {
+                if slot.models.local().as_deref() != Some(model) {
+                    continue;
+                }
+                let queued = waiting.contains(id);
+                if queued == slot.queued {
+                    continue;
+                }
+                slot.queued = queued;
+                let next = if queued && slot.status.is_active() {
+                    Some((SessionStatus::Queued, Some(format!("Queued for {model}"))))
+                } else if !queued && slot.status == SessionStatus::Queued {
+                    Some((SessionStatus::Running, Some("Waiting for the model".into())))
+                } else {
+                    None
+                };
+                if let Some((status, detail)) = next {
+                    slot.status = status;
+                    slot.detail = detail.clone();
+                    changed.push((id.clone(), status, detail));
+                }
+            }
+        }
+        for (id, status, detail) in changed {
+            self.emit(AppEvent::Status { id, status, detail });
+        }
     }
 
     /// The local models hub: what starts, stops and tracks the local models' servers.
@@ -740,15 +1040,100 @@ impl Host {
 
     /// Whether anyone looks at a session now: the app shows it, or a client is attached.
     /// A session nobody views that stays idle for [`HostConfig::hibernate_after`] has its
-    /// engine shut down, and resumes when it is viewed again. Seam S2: GATE builds it;
-    /// until then nothing hibernates.
-    pub fn set_viewed(&self, _id: &SessionId, _viewed: bool) {}
+    /// engine shut down, and resumes when it is viewed again (or sent anything).
+    pub fn set_viewed(&self, id: &SessionId, viewed: bool) {
+        let wake = {
+            let mut slots = self.inner.slots.lock().unwrap();
+            let Some(slot) = slots.get_mut(id) else {
+                return;
+            };
+            slot.viewed = viewed;
+            slot.idle_generation += 1;
+            viewed.then(|| slot.front.clone())
+        };
+        match wake {
+            Some(front) => {
+                let _ = front.send(FrontCtl::Wake);
+            }
+            None => self.arm_hibernation(id),
+        }
+    }
 
-    /// A session came on screen: when its local model is ready and no other session holds
-    /// it, read the session's system prompt and tools into the server's cache
-    /// ([`low_types::Op::Prewarm`]). Never starts a server. Seam S2: GATE builds it; until
-    /// then it does nothing.
-    pub fn focus(&self, _id: &SessionId) {}
+    /// Whether a session's engine is shut down while nobody views it.
+    pub fn is_hibernating(&self, id: &SessionId) -> bool {
+        self.inner.hibernating.lock().unwrap().contains(id)
+    }
+
+    /// A session came on screen: when its local model is ready, no session has it or waits
+    /// for it, and the server's cache does not hold this session's prompt, read the
+    /// session's system prompt and tools into the cache ([`low_types::Op::Prewarm`]; the
+    /// engine does it once per context epoch). Never starts a server.
+    pub fn focus(&self, id: &SessionId) {
+        let (engine, model) = {
+            let slots = self.inner.slots.lock().unwrap();
+            let Some(slot) = slots.get(id) else {
+                return;
+            };
+            if slot.status.is_active() {
+                return;
+            }
+            let Some(model) = slot.models.local() else {
+                return;
+            };
+            (slot.engine.clone(), model)
+        };
+        let hub = &self.inner.hub;
+        if !matches!(hub.state(&model), LocalState::Ready { .. }) {
+            return;
+        }
+        let gate = hub.gate_view(&model);
+        if !gate.is_free() || gate.last_holder.as_ref() == Some(id) {
+            return;
+        }
+        engine.send(low_types::Op::Prewarm);
+    }
+
+    /// Start the wait before a session hibernates, when nobody views it and it is idle.
+    fn arm_hibernation(&self, id: &SessionId) {
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let generation = {
+            let mut slots = self.inner.slots.lock().unwrap();
+            let Some(slot) = slots.get_mut(id) else {
+                return;
+            };
+            if slot.viewed || slot.status.is_active() {
+                return;
+            }
+            slot.idle_generation += 1;
+            slot.idle_generation
+        };
+        let host = Arc::downgrade(&self.inner);
+        let after = self.inner.hibernate_after;
+        let id = id.clone();
+        rt.spawn(async move {
+            tokio::time::sleep(after).await;
+            let Some(inner) = host.upgrade() else { return };
+            let front = {
+                let slots = inner.slots.lock().unwrap();
+                match slots.get(&id) {
+                    Some(s)
+                        if s.idle_generation == generation
+                            && !s.viewed
+                            && !s.status.is_active() =>
+                    {
+                        s.front.clone()
+                    }
+                    _ => return,
+                }
+            };
+            let (tx, rx) = oneshot::channel();
+            if front.send(FrontCtl::Hibernate(tx)).is_ok() && rx.await == Ok(true) {
+                tracing::debug!("session {id} hibernates");
+            }
+        });
+    }
 
     pub fn engine(&self, id: &SessionId) -> Option<EngineHandle> {
         self.inner
@@ -808,47 +1193,12 @@ impl Host {
                 (model, Some(loaded))
             }
         };
-        let req_model = ModelRequest {
-            model,
-            ..Default::default()
-        };
         self.forward_servers();
-        let hub = &self.inner.hub;
-        let wanted = crate::host_models::requested(&cfg, &req_model)
-            .filter(|m| crate::host_models::lazy_local(&cfg, m));
-        // A local model's session opens without its server: it starts on the first turn.
-        let (target, local) = match (&self.inner.targets, &wanted) {
-            (None, Some(m)) => {
-                let (key, t) =
-                    crate::host_models::local_target(&cfg, &self.inner.paths, hub, &m.model)
-                        .map_err(|e| HostError::Open(format!("cannot open local model: {e}")))?;
-                (t, Some(key))
-            }
-            _ => {
-                let t = self
-                    .target(&req_model, &cfg)
-                    .await
-                    .map_err(|e| HostError::Open(format!("{e:#}")))?;
-                let key = wanted
-                    .filter(|m| self.inner.targets.is_some() && hub.manages(&m.model))
-                    .map(|m| m.model);
-                (t, key)
-            }
-        };
-        let models = Arc::new(HostModels::new(self.inner.models_env.clone(), local));
-        let label = target.label.clone();
-        let mut opts = SessionOptions::new(project.path.clone());
-        opts.auto_allowed = self.inner.auto_allowed;
-        opts.trusted = Some(project.trusted);
-        let ec = wiring::engine_config(&opts, &cfg, &self.inner.paths, &target, resume)
-            .map_err(|e| HostError::Open(format!("{e:#}")))?;
-        let extras = Extras {
-            models: Some(models.clone()),
-            local_events: Some(hub.subscribe()),
-            ..Extras::default()
-        };
-        let engine = engine::spawn_with(ec, extras);
-        let (snapshot, rx) = engine
+        self.forward_gates();
+        let (real, label, models) = self
+            .spawn_engine(&project, &cfg, model, resume, None, ResumeKind::Restart)
+            .await?;
+        let (snapshot, rx) = real
             .attach()
             .await
             .ok_or_else(|| HostError::Open("the session stopped while starting".into()))?;
@@ -859,6 +1209,7 @@ impl Host {
         } else {
             SessionStatus::Idle
         };
+        let (engine, front, rx) = self.front(id.clone(), real, rx);
         self.inner.slots.lock().unwrap().insert(
             id.clone(),
             Slot {
@@ -867,6 +1218,10 @@ impl Host {
                 status,
                 detail: None,
                 models: models.clone(),
+                viewed: false,
+                queued: false,
+                idle_generation: 0,
+                front,
             },
         );
         let row = Row {
@@ -884,12 +1239,138 @@ impl Host {
             project: project.id.clone(),
             model: label.clone(),
         });
+        self.arm_hibernation(&id);
         Ok(SessionHandle {
             id,
             project: project.id,
             model: label,
             engine,
         })
+    }
+
+    /// Start the engine of a session in `project` on `model` (or the default), from a saved
+    /// log when `resume` is given. `models`: the session's [`HostModels`] when it has one
+    /// already (waking from hibernation); else a new one. Returns the engine, its model's
+    /// label and its `HostModels`.
+    async fn spawn_engine(
+        &self,
+        project: &Project,
+        cfg: &Config,
+        model: Option<String>,
+        resume: Option<crate::session::LoadedSession>,
+        models: Option<Arc<HostModels>>,
+        resume_kind: ResumeKind,
+    ) -> Result<(EngineHandle, String, Arc<HostModels>), HostError> {
+        let req_model = ModelRequest {
+            model,
+            ..Default::default()
+        };
+        let hub = &self.inner.hub;
+        let wanted = crate::host_models::requested(cfg, &req_model)
+            .filter(|m| crate::host_models::lazy_local(cfg, m));
+        // A local model's session opens without its server: it starts on the first turn.
+        let (target, local) = match (&self.inner.targets, &wanted) {
+            (None, Some(m)) => {
+                let (key, t) =
+                    crate::host_models::local_target(cfg, &self.inner.paths, hub, &m.model)
+                        .map_err(|e| HostError::Open(format!("cannot open local model: {e}")))?;
+                (t, Some(key))
+            }
+            _ => {
+                let t = self
+                    .target(&req_model, cfg)
+                    .await
+                    .map_err(|e| HostError::Open(format!("{e:#}")))?;
+                let key = wanted
+                    .filter(|m| self.inner.targets.is_some() && hub.manages(&m.model))
+                    .map(|m| m.model);
+                (t, key)
+            }
+        };
+        let models = models
+            .unwrap_or_else(|| Arc::new(HostModels::new(self.inner.models_env.clone(), local)));
+        let label = target.label.clone();
+        let mut opts = SessionOptions::new(project.path.clone());
+        opts.auto_allowed = self.inner.auto_allowed;
+        opts.trusted = Some(project.trusted);
+        let ec = wiring::engine_config(&opts, cfg, &self.inner.paths, &target, resume)
+            .map_err(|e| HostError::Open(format!("{e:#}")))?;
+        let extras = Extras {
+            models: Some(models.clone()),
+            local_events: Some(hub.subscribe()),
+            resume_kind,
+        };
+        Ok((engine::spawn_with(ec, extras), label, models))
+    }
+
+    /// Put a front before a session's engine: the handle frontends hold, which stays valid
+    /// while the engine hibernates and starts it again when it is used. `first` is the
+    /// host's own attach, which the returned receiver follows across hibernations.
+    fn front(
+        &self,
+        id: SessionId,
+        real: EngineHandle,
+        first: mpsc::UnboundedReceiver<Event>,
+    ) -> (
+        EngineHandle,
+        mpsc::UnboundedSender<FrontCtl>,
+        mpsc::UnboundedReceiver<Event>,
+    ) {
+        let (ops_tx, ops) = mpsc::unbounded_channel();
+        let (att_tx, attaches) = mpsc::unbounded_channel();
+        let (ctl_tx, ctl) = mpsc::unbounded_channel();
+        let (tx, rx) = mpsc::unbounded_channel();
+        pipe(first, tx.clone());
+        let front = Front {
+            host: Arc::downgrade(&self.inner),
+            id,
+            real: Some(real),
+            subscribers: vec![tx],
+            kept: None,
+        };
+        tokio::spawn(front.run(ops, attaches, ctl));
+        (EngineHandle::from_channels(ops_tx, att_tx), ctl_tx, rx)
+    }
+
+    /// The log of an open session, when it can be started again from it: it exists and no
+    /// other process holds it.
+    fn rebuildable_log(&self, id: &SessionId) -> Option<PathBuf> {
+        let project = {
+            let slots = self.inner.slots.lock().unwrap();
+            slots.get(id)?.project.clone()
+        };
+        let p = self.project(&project)?;
+        let log = self.log_path(&p, id);
+        (log.is_file() && crate::session::lock::holder(&log).is_none()).then_some(log)
+    }
+
+    /// Start a hibernating session's engine again from its log, keeping its
+    /// [`HostModels`] (its place among the users of its model).
+    async fn wake_engine(&self, id: &SessionId) -> Result<EngineHandle, HostError> {
+        let (project, models) = {
+            let slots = self.inner.slots.lock().unwrap();
+            let slot = slots.get(id).ok_or(HostError::UnknownSession)?;
+            (slot.project.clone(), slot.models.clone())
+        };
+        let project = self.project(&project).ok_or(HostError::UnknownProject)?;
+        let log = self.log_path(&project, id);
+        if let Some(h) = crate::session::lock::holder(&log) {
+            return Err(HostError::Locked(held_by(&h)));
+        }
+        let loaded = crate::session::load(&log)?;
+        let model = loaded.model.contains('/').then(|| loaded.model.clone());
+        let cfg = self.config();
+        let (engine, _, _) = self
+            .spawn_engine(
+                &project,
+                &cfg,
+                model,
+                Some(loaded),
+                Some(models),
+                ResumeKind::Hibernation,
+            )
+            .await?;
+        Ok(engine)
     }
 
     /// Follow a session's events from its attach, reporting its status and the words that
@@ -926,7 +1407,24 @@ impl Host {
                     if ends && let Some(m) = holding.take() {
                         host.inner.hub.turn_ended(&m, id.clone());
                     }
-                    let (status, detail) = row.next(&ev, slot.status, slot.detail.as_deref());
+                    if ends {
+                        // The next session in line gets the model.
+                        slot.models.release_lease();
+                    }
+                    // While its turn waits in line it is queued, whatever else it hears.
+                    let current = match slot.status {
+                        SessionStatus::Queued if !slot.queued => SessionStatus::Running,
+                        s => s,
+                    };
+                    let (mut status, mut detail) = row.next(&ev, current, slot.detail.as_deref());
+                    if slot.queued && status == SessionStatus::Running {
+                        status = SessionStatus::Queued;
+                        detail = slot.models.local().map(|m| format!("Queued for {m}"));
+                    }
+                    if status.needs_user() != slot.status.needs_user() {
+                        // After a while waiting on its user, its model may be lent.
+                        slot.models.waiting_on_user(status.needs_user());
+                    }
                     if status != slot.status || detail != slot.detail {
                         slot.status = status;
                         slot.detail = detail.clone();
@@ -941,6 +1439,9 @@ impl Host {
                         status,
                         detail,
                     });
+                    if !status.is_active() {
+                        host.arm_hibernation(&id);
+                    }
                 }
                 if finished || matches!(ev, Event::ModelChanged { .. }) {
                     // Title and turn count changed on disk, or the model its row shows.
@@ -957,6 +1458,7 @@ impl Host {
 
     pub fn close(&self, id: &SessionId) {
         let slot = self.inner.slots.lock().unwrap().remove(id);
+        self.inner.hibernating.lock().unwrap().remove(id);
         if let Some(slot) = slot {
             slot.models.detach();
             slot.engine.send(low_types::Op::Shutdown);
@@ -974,12 +1476,18 @@ impl Host {
         let host = self.clone();
         // A sign-in or a sign-out changes which plan models can be chosen.
         let account = matches!(spec, JobSpec::SignIn { .. } | JobSpec::SignOut { .. });
+        // A bench writes a model's speeds, which the model list carries.
+        let bench = matches!(spec, JobSpec::Bench { .. });
+        self.forward_gates();
         self.inner.jobs.start(spec, self.config(), move |changed| {
             if changed {
                 let _ = host.reload_config();
             }
             if account {
                 host.refresh_models();
+            }
+            if bench && changed {
+                host.emit(AppEvent::ModelsChanged);
             }
         })
     }

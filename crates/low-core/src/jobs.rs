@@ -38,6 +38,9 @@ pub struct JobEnv {
     pub keys: Keys,
     /// The GPU budget for fit verdicts; `None` probes the machine.
     pub machine: Option<Machine>,
+    /// The host's local models hub, which a bench measures through (holding the model's
+    /// lease); `None` starts its own, as `low local bench` does.
+    pub local: Option<Arc<crate::local_hub::LocalHub>>,
 }
 
 /// Progress events are at least this far apart (the last one of a job is always sent).
@@ -333,10 +336,7 @@ impl Jobs {
                         .await
                 }
                 JobSpec::SignOut { provider } => jobs.run_sign_out(provider, &cfg, &cancel).await,
-                // Seam S2: GATE measures the model (`crate::bench`). Until then it fails.
-                JobSpec::Bench { model } => {
-                    Outcome::failed(format!("This LOW cannot measure {model} yet."))
-                }
+                JobSpec::Bench { model } => jobs.run_bench(model, &cfg, &cancel).await,
             };
             after(out.config_changed);
             jobs.state.lock().unwrap().running.remove(&id);
@@ -694,6 +694,27 @@ impl Jobs {
                 }
             }
             Err(e) => Outcome::failed(e.user_message()),
+        }
+    }
+
+    /// Measure a local model's speeds and write them to config.toml ([`crate::bench`]).
+    async fn run_bench(&self, model: &str, cfg: &Config, cancel: &CancellationToken) -> Outcome {
+        let measured = match &self.env.local {
+            Some(hub) => crate::bench::run_on(hub, &self.paths, cfg, model, cancel).await,
+            None => crate::bench::run(&self.paths, cfg, model, cancel).await,
+        };
+        match measured {
+            Ok(r) => Outcome {
+                ok: true,
+                message: format!(
+                    "Reads {:.1} tokens a second, writes {:.1}",
+                    r.read_tps, r.gen_tps
+                ),
+                data: serde_json::to_value(&r).ok(),
+                config_changed: true,
+            },
+            Err(_) if cancel.is_cancelled() => Outcome::cancelled(),
+            Err(e) => Outcome::failed(format!("{e:#}")),
         }
     }
 
