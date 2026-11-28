@@ -124,6 +124,10 @@ impl Shell {
             low_core::config::DefaultView::Rich => ViewMode::Rich,
             low_core::config::DefaultView::Terminal => ViewMode::Terminal,
         };
+        // `[keys]` of config.toml over the defaults: the keys the app starts on.
+        let platform = low_view::keymap::Platform::current();
+        model.keymap =
+            low_view::keymap::Keymap::from_config(platform, &exec.host().config().keys).0;
         let queued = model.start(saved);
         Self {
             model,
@@ -444,6 +448,12 @@ impl Shell {
         );
         ui.set_embedded(true);
         ui.set_plan(plan);
+        // The user's own commands, and the folder's when it is trusted.
+        let cwd = std::path::Path::new(&snapshot.session.cwd);
+        ui.set_commands(low_core::commands::for_folder(
+            self.exec.host().paths(),
+            cwd,
+        ));
         let feed = Feed::start(self.exec.runtime(), self.bus.waker().clone(), events);
         self.views.insert(
             id,
@@ -475,6 +485,7 @@ impl Shell {
             .then(|| self.model.active.clone())
             .flatten();
         let (o, theme) = (&self.options, &self.theme);
+        let paths = self.exec.host().paths().clone();
         for (id, v) in self.views.iter_mut() {
             let on_screen = shown.as_ref() == Some(id);
             let engine = &v.engine;
@@ -488,7 +499,7 @@ impl Shell {
                         auto_allowed: o.auto_allowed,
                         gui_available: true,
                     };
-                    (options, Box::new(engine.clone()))
+                    (options, Box::new(engine.clone()), Some(paths.clone()))
                 });
         }
     }

@@ -429,6 +429,8 @@ impl TermView {
         let opts = options(ctx);
         let defaults = Defaults::of(&opts.theme);
         let mut tui = TuiSession::new(snap, opts);
+        // The user's `[keys]` and commands, as `low` in a terminal has them.
+        tui.configure(ctx.host.paths(), std::path::Path::new(&snap.session.cwd));
         // The app paints the cells itself, so the theme's colours can be exact.
         tui.set_truecolor(true);
         let Ok(terminal) = Terminal::new(TestBackend::new(cols, rows));

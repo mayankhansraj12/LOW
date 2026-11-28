@@ -366,6 +366,46 @@ fn sidebar_shows_needs_approval_and_switching_shows_the_right_session() {
     );
 }
 
+/// The app starts on the user's `[keys]` of config.toml, and a user command
+/// (`<config>/commands/*.md`) typed in the composer sends its text.
+#[test]
+fn the_shell_starts_on_the_users_keys_and_sends_a_user_command_expanded() {
+    use low_view::keymap::{Action, Chord};
+    let mut env = Env::new("keys", vec![vec![MockReply::text("looked")]]);
+    std::fs::create_dir_all(&env.paths.config).unwrap();
+    std::fs::write(
+        env.paths.config_file(),
+        "default_model = \"mock/demo\"\n\n[keys]\n# The sidebar on Ctrl+Alt+Y.\n\
+         \"view.sidebar\" = \"ctrl+alt+y\"\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(env.paths.commands_dir()).unwrap();
+    std::fs::write(
+        env.paths.commands_dir().join("review.md"),
+        "---\ndescription: review a file\nargument-hint: <file>\n---\nReview $ARGUMENTS for bugs.\n",
+    )
+    .unwrap();
+    env.host.reload_config().unwrap();
+    let alpha = env.folder("alpha");
+    env.host.add_project(&alpha).unwrap();
+    let pa = project_id(&env.host, &alpha);
+    let mut shell = env.shell(AppModel::new(true), alpha.clone(), None);
+    let keymap = &shell.model().keymap;
+    let ctrl_alt_y = Chord::parse("ctrl+alt+y").unwrap();
+    assert_eq!(keymap.action(ctrl_alt_y), Some(Action::ViewSidebar));
+    assert_eq!(keymap.chords(Action::ViewSidebar), [ctrl_alt_y]);
+
+    shell.dispatch(AppAction::Ui(UiAction::NewSession(Some(pa))));
+    let mut h = harness(shell);
+    wait(&mut h, "the session", |h| {
+        h.query_by_label("Send").is_some()
+    });
+    send(&mut h, "/review src/lib.rs");
+    wait(&mut h, "the reply", |h| has_text(h, "looked"));
+    assert!(shown_as_text(&h, "Review src/lib.rs for bugs."));
+    assert!(!shown_as_text(&h, "/review src/lib.rs"));
+}
+
 #[test]
 fn an_idle_shell_requests_no_repaint() {
     let mut env = Env::new("idle", vec![vec![MockReply::text("done")]]);

@@ -67,14 +67,15 @@ impl TerminalSlot {
     /// builds the view from the rich view's state and carries the composer's draft into the
     /// terminal program's prompt; switching back hands the prompt's draft to the composer,
     /// drops what the terminal program answered from the rich view's waiting cards, and
-    /// drops the view. `open` gives the new view its options and where its operations go.
+    /// drops the view. `open` gives the new view its options, where its operations go, and
+    /// the files whose `[keys]` and commands it reads (`None`: the defaults, none).
     pub fn sync(
         &mut self,
         mode: ViewMode,
         on_screen: bool,
         rich: &mut SessionUi,
         ctx: &Context,
-        open: impl FnOnce() -> (TuiOptions, Box<dyn OpSink>),
+        open: impl FnOnce() -> (TuiOptions, Box<dyn OpSink>, Option<low_core::config::Paths>),
     ) {
         match (mode, &mut self.view) {
             (ViewMode::Terminal, Some(v)) => {
@@ -84,8 +85,12 @@ impl TerminalSlot {
                 }
             }
             (ViewMode::Terminal, None) if on_screen => {
-                let (options, sink) = open();
+                let (options, sink, paths) = open();
                 let mut v = TerminalView::from_state(rich.state.clone(), options, sink);
+                if let Some(paths) = paths {
+                    let cwd = std::path::PathBuf::from(&rich.state.session.cwd);
+                    v.configure(&paths, &cwd);
+                }
                 v.set_font_size(look_term_size());
                 let draft = rich.draft().to_string();
                 if !draft.is_empty() {

@@ -116,6 +116,12 @@ impl TerminalView {
         Self::with_session(TuiSession::from_state(state, options), &id, sender)
     }
 
+    /// The user's `[keys]` and commands for a session in `cwd`, from the files in `paths`
+    /// (`TuiSession::configure`). Until then the view has the default keys and no commands.
+    pub fn configure(&mut self, paths: &low_core::config::Paths, cwd: &std::path::Path) {
+        self.session.configure(paths, cwd);
+    }
+
     fn with_session(mut session: TuiSession, id: &str, sender: Box<dyn OpSink>) -> Self {
         // We draw the cells ourselves, so the theme's colours can be exact.
         session.set_truecolor(true);
