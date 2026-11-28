@@ -82,6 +82,8 @@ pub struct SessionUi {
     settings: Settings,
     /// The rewind dialog, opened by "Rewind to here".
     rewind: RewindDialog,
+    /// The model runs on the user's ChatGPT plan (the composer says so).
+    plan: bool,
 }
 
 /// Give a drop-down an accessible name (screen readers, and the UI tests find it by name).
@@ -115,7 +117,13 @@ impl SessionUi {
             transcript: Transcript::new(),
             settings: Settings::default(),
             rewind: RewindDialog::default(),
+            plan: false,
         }
+    }
+
+    /// The session's model runs on the user's ChatGPT plan.
+    pub fn set_plan(&mut self, on: bool) {
+        self.plan = on;
     }
 
     /// Leave the "LOW" mark and the folder out of the top bar (the shell shows them), and
@@ -404,6 +412,7 @@ impl SessionUi {
         props.auto_allowed = self.auto_allowed;
         props.chat_height = ctx.content_rect().height();
         props.files = files.as_deref().map(Vec::as_slice);
+        props.plan = self.plan;
         composer::dock(ui, &mut self.input, &props, &*self.sink, &mut out);
         for a in out {
             match a {

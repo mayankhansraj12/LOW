@@ -80,6 +80,8 @@ struct Session {
     mod_enter: bool,
     /// The status line is told a local model loads.
     loading: bool,
+    /// The model runs on the ChatGPT plan.
+    plan: bool,
 }
 
 impl Session {
@@ -102,6 +104,7 @@ impl Session {
             disabled: None,
             mod_enter: false,
             loading: false,
+            plan: false,
         }
     }
 
@@ -128,6 +131,7 @@ fn draw(ui: &mut egui::Ui, s: &mut Session) {
         disabled,
         mod_enter,
         loading,
+        plan,
     } = s;
     egui::Panel::bottom("dock").show(ui, |ui| {
         let mut props = ComposerProps::new(state);
@@ -137,6 +141,7 @@ fn draw(ui: &mut egui::Ui, s: &mut Session) {
         props.place = Place::ThisComputer;
         props.files = Some(files);
         props.chat_height = 800.0;
+        props.plan = *plan;
         if *loading {
             props.activity = Some(Activity::Loading {
                 model: "bonsai-2.5-27b",
@@ -1005,4 +1010,30 @@ fn a_reference_goes_in_at_the_caret() {
     assert_eq!(h.state().draft, "look at @src/lexer.rs:40-49 ");
     type_in(&mut h, "please");
     assert_eq!(h.state().draft, "look at @src/lexer.rs:40-49 please");
+}
+
+/// A session on the ChatGPT plan says so beside the model picker, and "Manage usage" opens
+/// ChatGPT's usage settings; other sessions say nothing of it.
+#[test]
+fn a_session_on_the_chatgpt_plan_says_so_with_manage_usage() {
+    let h = harness(Session::new(snapshot(false)));
+    assert!(h.query_by_label("Using ChatGPT plan").is_none());
+    let mut s = Session::new(snapshot(false));
+    s.plan = true;
+    let mut h = harness(s);
+    assert!(h.query_by_label("Using ChatGPT plan").is_some());
+    h.get_by_role_and_label(Role::Button, "Manage usage")
+        .click();
+    h.step();
+    let opened: Vec<String> = h
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            egui::OutputCommand::OpenUrl(u) => Some(u.url.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened, [low_types::CHATGPT_USAGE_URL]);
 }

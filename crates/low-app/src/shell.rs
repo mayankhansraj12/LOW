@@ -387,6 +387,11 @@ impl Shell {
             snapshot,
             events,
         } = v;
+        // A model of a provider that signs in to ChatGPT runs on the user's plan.
+        let plan = model.split_once('/').is_some_and(|(p, _)| {
+            low_core::settings::provider_kind(&self.exec.host().config(), p)
+                == low_core::config::ProviderType::Chatgpt
+        });
         self.apply(
             AppAction::Done(Outcome::Opened {
                 request,
@@ -414,6 +419,7 @@ impl Shell {
             },
         );
         ui.set_embedded(true);
+        ui.set_plan(plan);
         let feed = Feed::start(self.exec.runtime(), self.bus.waker().clone(), events);
         self.views.insert(
             id,

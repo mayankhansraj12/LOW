@@ -101,6 +101,9 @@ pub struct ComposerProps<'a> {
     /// What the status line says the session does, when the session knows more than its
     /// state (a local model loading); `None`: as the state says.
     pub activity: Option<Activity<'a>>,
+    /// The model runs on the user's ChatGPT plan: "Using ChatGPT plan · Manage usage"
+    /// beside the model picker (OpenAI's guidelines).
+    pub plan: bool,
 }
 
 impl<'a> ComposerProps<'a> {
@@ -118,6 +121,7 @@ impl<'a> ComposerProps<'a> {
             dragged_files: 0,
             chat_height: f32::INFINITY,
             activity: None,
+            plan: false,
         }
     }
 
@@ -140,6 +144,30 @@ impl<'a> ComposerProps<'a> {
             disabled: self.disabled,
             text: draft,
         }
+    }
+}
+
+/// "Using ChatGPT plan · Manage usage": the plan is in use, and where its usage is
+/// managed. The link opens ChatGPT's usage settings in the browser.
+fn plan_badge(ui: &mut Ui, look: &Look) {
+    use low_view::app::chatgpt;
+    let c = look.colors();
+    ui.add_space(look.tokens().space.sp6);
+    let text = format!("{} ·", chatgpt::USING_PLAN);
+    let g = look.layout(ui.ctx(), &text, Type::Small, c.text_muted, Fit::Extend);
+    let (r, resp) = ui.allocate_exact_size(g.size(), Sense::hover());
+    ui.painter().galley(r.min, g, c.text_muted);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, chatgpt::USING_PLAN));
+    if ui
+        .add(
+            crate::ui::widgets::Button::new(chatgpt::MANAGE_USAGE)
+                .ghost()
+                .small(),
+        )
+        .clicked()
+    {
+        ui.ctx()
+            .open_url(egui::OpenUrl::new_tab(low_types::CHATGPT_USAGE_URL));
     }
 }
 
@@ -614,6 +642,9 @@ pub fn composer_area(
             enabled,
             sink,
         );
+    }
+    if props.plan {
+        plan_badge(&mut row, &look);
     }
     // Stop and Send at the right.
     let mut right = row.new_child(
