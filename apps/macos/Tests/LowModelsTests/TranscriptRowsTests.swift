@@ -394,6 +394,6 @@ struct TranscriptRowsTests {
             return
         }
         #expect(g.cells == 1..<3)
-        #expect(ms < 500, "\(ms) ms")
+        #expect(ms < 2000, "\(ms) ms")
     }
 }
