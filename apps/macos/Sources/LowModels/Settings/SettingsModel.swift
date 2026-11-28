@@ -70,6 +70,10 @@ import Observation
     public internal(set) var keyTests: [String: SettingsKeyTest] = [:]
     /// Models a key check listed, by provider, for the default model picker.
     public internal(set) var cloudModels: [String: [String]] = [:]
+    /// The account whose first-time dialog is up ("You're using your ChatGPT plan").
+    public internal(set) var welcome: String?
+    /// The open "Add another ChatGPT account" row.
+    public var accountDraft: SettingsAccountDraft?
     /// Each account row's sign-in or sign-out under way, or how the last one ended.
     public internal(set) var signIns: [String: SettingsSignIn] = [:]
     /// Ollama and the custom servers, asked for their models.
@@ -163,6 +167,7 @@ import Observation
     public func windowClosed() {
         cancelKey()
         serverDraft = nil
+        accountDraft = nil
     }
 
     private func loadThemes(_ problems: inout [String]) async {

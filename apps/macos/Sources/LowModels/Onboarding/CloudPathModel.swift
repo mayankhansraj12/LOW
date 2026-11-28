@@ -92,8 +92,10 @@ extension OnboardingModel {
         public private(set) var signIn: SignInStep = .idle
         /// Who is signed in to ChatGPT: from `keys.status`, or the sign-in that just ended.
         public private(set) var account: Account?
-        /// The sign-in that just ended was the first to allow plan use: say so once.
+        /// The sign-in that just ended was the first to allow plan use.
         public private(set) var firstTime = false
+        /// The first-time dialog is up ("You're using your ChatGPT plan"), once per account.
+        public private(set) var welcome = false
 
         @ObservationIgnored private let ctx: OnboardingContext
         /// Sign-in jobs whose page was opened already: once per job.
@@ -268,6 +270,11 @@ extension OnboardingModel {
             ctx.spawn { try? await jobs.cancel(id) }
         }
 
+        /// "Got it" on the first-time dialog.
+        public func dismissWelcome() {
+            welcome = false
+        }
+
         /// "Open the page again", in case the browser window was closed.
         public func reopenSignInPage() {
             if case .waiting(_, let page?) = signIn { ctx.env.urls.open(page) }
@@ -362,6 +369,7 @@ extension OnboardingModel {
                 }
                 account = result.account
                 firstTime = result.firstTime
+                welcome = SignIn.welcomeOnce(result, defaults: ctx.env.defaults)
                 if !SignIn.isReady(result.account) {
                     signIn = .failed(SignIn.planUseOff(result.account))
                 }

@@ -73,6 +73,20 @@ public enum SettingsSignIn: Hashable, Sendable {
     case unconfirmed
 }
 
+/// The open row of "Add another ChatGPT account": the name of its `[providers]` entry.
+public struct SettingsAccountDraft: Hashable, Sendable {
+    public var name: String
+    /// Why the name cannot be used, or the host's message when saving failed.
+    public var error: String?
+    public var isSaving: Bool
+
+    public init(name: String = "", error: String? = nil, isSaving: Bool = false) {
+        self.name = name
+        self.error = error
+        self.isSaving = isSaving
+    }
+}
+
 /// A local or custom server, asked for its models (`jobs.start` with `list_models`).
 public enum SettingsServerProbe: Hashable, Sendable {
     case probing

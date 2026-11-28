@@ -156,6 +156,7 @@ struct ChatGPTCard: View {
                 state
             }
         }
+        .chatGPTWelcome(isShown: model.welcome) { model.dismissWelcome() }
     }
 
     @ViewBuilder private var state: some View {
@@ -169,16 +170,6 @@ struct ChatGPTCard: View {
         } else {
             if let text = model.accountText {
                 ResultLine(text: text, tone: model.passed ? .good : .bad)
-            }
-            if model.firstTime, model.passed {
-                VStack(alignment: .leading, spacing: Tokens.Space.sp2) {
-                    Text(SignIn.firstTimeTitle)
-                        .lowFont(.uiMedium)
-                        .foregroundStyle(look.color(.text))
-                    Text(SignIn.firstTimeBody).lowFont(.small)
-                        .foregroundStyle(look.color(.textMuted))
-                }
-                .accessibilityElement(children: .combine)
             }
             if let error = model.signInError {
                 ErrorLine(text: error)

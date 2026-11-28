@@ -14,6 +14,11 @@ struct ProvidersPage: View {
 
     var body: some View {
         AccountsCard(model: model)
+        if model.accountDraft != nil {
+            AccountForm(model: model)
+        } else {
+            LowButton(SignIn.addAccount, icon: .plus) { model.addAccount() }
+        }
         Card {
             let providers = model.providers
             ForEach(Array(providers.enumerated()), id: \.element.id) { i, provider in
@@ -180,6 +185,37 @@ private struct AccountsCard: View {
             ForEach(model.accounts) { provider in
                 CardDivider()
                 AccountRow(model: model, provider: provider)
+            }
+        }
+        .chatGPTWelcome(isShown: model.welcome != nil) { model.dismissWelcome() }
+    }
+}
+
+/// The open row of "Add another ChatGPT account": its name, then "Save and sign in".
+private struct AccountForm: View {
+    @Bindable var model: SettingsModel
+
+    var body: some View {
+        if let draft = model.accountDraft {
+            Card(padded: true) {
+                VStack(alignment: .leading, spacing: Tokens.Space.sp12) {
+                    LowField(
+                        "Name",
+                        text: Binding(
+                            get: { model.accountDraft?.name ?? "" },
+                            set: { model.accountDraft?.name = $0 }),
+                        placeholder: "chatgpt-work", help: SignIn.addAccountHelp,
+                        error: draft.error)
+                    HStack(spacing: Tokens.Space.sp8) {
+                        LowButton(
+                            "Save and sign in", variant: .primary, isLoading: draft.isSaving
+                        ) {
+                            Task { await model.saveAccount() }
+                        }
+                        .disabled(draft.name.trimmingCharacters(in: .whitespaces).isEmpty)
+                        LowButton("Cancel", variant: .ghost) { model.cancelAccount() }
+                    }
+                }
             }
         }
     }

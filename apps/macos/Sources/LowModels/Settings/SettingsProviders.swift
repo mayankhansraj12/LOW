@@ -138,6 +138,55 @@ extension SettingsModel {
         }
     }
 
+    /// "Got it" on the first-time dialog.
+    public func dismissWelcome() {
+        welcome = nil
+    }
+
+    /// "Add another ChatGPT account": open the row that takes its name.
+    public func addAccount() {
+        accountDraft = SettingsAccountDraft()
+    }
+
+    public func cancelAccount() {
+        accountDraft = nil
+    }
+
+    /// Provider ids that a new account cannot take: the built-in ones and `[providers]`.
+    public var takenProviderIDs: Set<String> {
+        let configured = value("providers")?.objectValue ?? [:]
+        return Set(["anthropic", "openai", "openrouter", "ollama", "local", SignIn.provider])
+            .union(configured.keys)
+    }
+
+    /// Save the new account as `[providers.<name>] type = "chatgpt"` (`settings.set`), then
+    /// sign in to it. It is used only for the models chosen under it: LOW never moves
+    /// requests from one account to another.
+    public func saveAccount() async {
+        guard var draft = accountDraft else { return }
+        let name = draft.name.trimmingCharacters(in: .whitespaces)
+        if let problem = SignIn.checkName(name, taken: takenProviderIDs) {
+            draft.error = problem
+            accountDraft = draft
+            return
+        }
+        draft.isSaving = true
+        draft.error = nil
+        accountDraft = draft
+        do {
+            try await client.setSetting("providers.\(name).type", .string(SignIn.provider))
+        } catch {
+            draft.isSaving = false
+            draft.error = Self.message(error)
+            accountDraft = draft
+            return
+        }
+        accountDraft = nil
+        config = SettingsJSON.setting(config, "providers.\(name).type", .string(SignIn.provider))
+        await refreshKeys()
+        await signIn(name)
+    }
+
     /// "Open the page again", in case the browser window was closed.
     public func reopenSignInPage(_ provider: String) {
         if case .waiting(_, let page?) = signIns[provider] { env.urls.open(page) }
@@ -172,6 +221,11 @@ extension SettingsModel {
                 signIns[provider] = .failed(SignIn.planUseOff(result.account))
             } else {
                 signIns[provider] = nil
+            }
+            if case .signIn(let result) = job.result,
+                SignIn.welcomeOnce(result, defaults: env.defaults)
+            {
+                welcome = provider
             }
             refreshKeysLater()
         case .failed:
