@@ -487,6 +487,19 @@ impl Shell {
             self.exec.host().paths(),
             cwd,
         ));
+        // The palette lists them too, after the built-in ones.
+        let commands = ui
+            .commands()
+            .iter()
+            .map(|c| (c.name.clone(), c.description.clone().unwrap_or_default()))
+            .collect();
+        self.apply(
+            AppAction::SessionCommands {
+                id: id.clone(),
+                commands,
+            },
+            ctx,
+        );
         let feed = Feed::start(self.exec.runtime(), self.bus.waker().clone(), events);
         self.views.insert(
             id,
@@ -588,6 +601,27 @@ impl Shell {
         match r {
             // A command the session takes at once, such as `/model <id>` ("Use in this
             // session" in the toast after "Make default" switches in place).
+            // One of the session's own commands, from the palette: it runs when it takes
+            // no argument, or waits in the composer for one.
+            Request::Slash { session, line }
+                if !slash::is_builtin(&line)
+                    && self
+                        .views
+                        .get(&session)
+                        .is_some_and(|v| v.ui.commands().iter().any(|c| c.name == line.trim())) =>
+            {
+                if let Some(v) = self.views.get_mut(&session) {
+                    let cmd = v.ui.commands().iter().find(|c| c.name == line.trim());
+                    if cmd.is_some_and(|c| c.argument_hint.is_none()) {
+                        if let Some(text) = low_core::commands::expand(v.ui.commands(), &line) {
+                            v.ui.send_user_text(&text);
+                        }
+                    } else {
+                        // At the caret, followed by a space for the argument.
+                        v.ui.mention(ctx, line.trim());
+                    }
+                }
+            }
             Request::Slash { session, line } => match slash::parse(&line) {
                 Some(UiCommand::Op(op)) => {
                     if let Some(v) = self.views.get(&session) {

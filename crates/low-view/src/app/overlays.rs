@@ -174,8 +174,14 @@ impl AppModel {
                 .collect(),
             keymap: &self.keymap,
             commands: COMMANDS,
-            // Seam S3: X-EGUI gives the palette the session on screen's own commands.
-            user_commands: Vec::new(),
+            // The session on screen's own commands, after the built-in ones.
+            user_commands: self
+                .active
+                .as_ref()
+                .filter(|_| self.route == Route::Workspace)
+                .and_then(|id| self.user_commands.get(id))
+                .map(|c| c.iter().map(|(n, d)| (n.as_str(), d.as_str())).collect())
+                .unwrap_or_default(),
             models: offer.models.iter().map(String::as_str).collect(),
             themes,
             auto_allowed: offer.auto_allowed,
@@ -665,6 +671,37 @@ mod tests {
             })]
         );
         assert!(!m.palette.open);
+    }
+
+    #[test]
+    fn the_palette_lists_the_session_on_screens_own_commands() {
+        let mut m = workspace();
+        open(&mut m, "a", "a1");
+        reduce(
+            &mut m,
+            AppAction::SessionCommands {
+                id: sid("a1"),
+                commands: vec![("/review".into(), "Review the diff".into())],
+            },
+        );
+        pal(&mut m, PaletteAction::Open(None));
+        pal(&mut m, PaletteAction::Query("/rev".into()));
+        let r = m.palette_results();
+        let row = r.row(0).unwrap();
+        assert_eq!(row.target, Target::UserCommand("/review".into()));
+        assert_eq!(
+            ui(
+                &mut m,
+                UiAction::Palette(PaletteAction::Run(row.target.clone()))
+            ),
+            [Effect::Request(Request::Slash {
+                session: sid("a1"),
+                line: "/review".into()
+            })]
+        );
+        // Closed, the session's commands go with it.
+        ui(&mut m, UiAction::CloseSession(sid("a1")));
+        assert!(m.user_commands.is_empty());
     }
 
     #[test]

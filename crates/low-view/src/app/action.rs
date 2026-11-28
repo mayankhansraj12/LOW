@@ -64,6 +64,12 @@ pub enum AppAction {
     /// An open session moved to another model in place (its `ModelChanged`):
     /// `provider/model`.
     SessionModel { id: SessionId, model: String },
+    /// An open session's own commands (`<config>/commands`, a trusted folder's
+    /// `.low/commands`), as `(name with its slash, description)`, for the palette.
+    SessionCommands {
+        id: SessionId,
+        commands: Vec<(String, String)>,
+    },
     /// LOW's engine stopped, is being restarted, or runs again.
     Engine(EngineState),
     /// Another LOW process asked this app to open a folder or a session, or to come to the

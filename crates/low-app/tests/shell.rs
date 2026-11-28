@@ -17,7 +17,8 @@ use low_core::setup::Endpoints;
 use low_core::wiring::{ModelRequest, Target};
 use low_providers::mock::{MockProvider, MockReply};
 use low_types::{ProjectId, ProviderKind, SessionStatus};
-use low_view::app::{AppAction, AppModel, SavedState, UiAction};
+use low_view::app::{AppAction, AppModel, PaletteAction, SavedState, UiAction};
+use low_view::palette::Target as Run;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -408,6 +409,26 @@ fn the_shell_starts_on_the_users_keys_and_sends_a_user_command_expanded() {
     wait(&mut h, "the reply", |h| has_text(h, "looked"));
     assert!(shown_as_text(&h, "Review src/lib.rs for bugs."));
     assert!(!shown_as_text(&h, "/review src/lib.rs"));
+
+    // The palette lists it; it takes an argument, so it waits in the composer for one.
+    let id = h.state().model().active.clone().unwrap();
+    assert_eq!(
+        h.state().model().user_commands.get(&id).cloned(),
+        Some(vec![("/review".to_string(), "review a file".to_string())])
+    );
+    h.state_mut()
+        .dispatch(AppAction::Ui(UiAction::Palette(PaletteAction::Run(
+            Run::UserCommand("/review".into()),
+        ))));
+    h.run();
+    h.run();
+    assert_eq!(
+        h.get_by_role(Role::MultilineTextInput)
+            .accesskit_node()
+            .value()
+            .as_deref(),
+        Some("/review ")
+    );
 }
 
 #[test]

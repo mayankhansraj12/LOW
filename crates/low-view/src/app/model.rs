@@ -258,6 +258,9 @@ pub struct AppModel {
     pub default_view: ViewMode,
     /// What the open sessions' own state says, for the header and the inspector's badges.
     pub facts: HashMap<SessionId, SessionFacts>,
+    /// The open sessions' own commands, `(name, description)`, which the palette lists
+    /// for the session on screen.
+    pub user_commands: HashMap<SessionId, Vec<(String, String)>>,
     /// config.toml does not read and LOW runs on defaults: the error app banner
     /// (ui-spec.md 6.11), from `AppEvent::ConfigProblem`.
     pub config_problem: Option<low_types::ConfigProblem>,
@@ -320,6 +323,7 @@ impl AppModel {
             views: HashMap::new(),
             default_view: ViewMode::Rich,
             facts: HashMap::new(),
+            user_commands: HashMap::new(),
             engine: EngineState::Running,
             config_problem: None,
             has_model,

@@ -52,6 +52,10 @@ pub fn reduce(m: &mut AppModel, action: AppAction) -> Vec<Effect> {
             }
             Vec::new()
         }
+        AppAction::SessionCommands { id, commands } => {
+            m.user_commands.insert(id, commands);
+            Vec::new()
+        }
         AppAction::SessionModel { id, model } => {
             // What Stop counts and "Use in this session" checks follow the switch.
             if let Some(row) = m.open.iter_mut().find(|o| o.id == id) {
@@ -307,6 +311,7 @@ fn close(m: &mut AppModel, id: SessionId) -> Vec<Effect> {
     m.statuses.remove(&id);
     m.details.remove(&id);
     m.facts.remove(&id);
+    m.user_commands.remove(&id);
     m.views.remove(&id);
     let mut fx = Vec::new();
     if row.live {
