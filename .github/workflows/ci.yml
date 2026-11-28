@@ -108,33 +108,46 @@ jobs:
           printf '`LOW.app --self-test --demo`\n\n```json\n%s\n```\n' "$report" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
-  # The OS sandbox's probe battery on both Linux paths (wave 5 plan 4.9). Skipped until the
-  # sandbox work lands; the bubblewrap job loads Ubuntu's AppArmor profile for it first.
+  # The OS sandbox's probe battery on both Linux paths (wave 5 plan 4.9); macOS runs it in
+  # the test job. Each job picks its mechanism and fails when it is missing. The bubblewrap
+  # job loads Ubuntu's AppArmor profile for it first.
   sandbox-bwrap:
     name: sandbox (Linux, bubblewrap)
-    if: false
     runs-on: ubuntu-24.04
+    env:
+      LOW_SANDBOX_MECHANISM: bwrap
+      LOW_SANDBOX_REQUIRE: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
       - name: bubblewrap and its AppArmor profile
         run: |
           sudo apt-get update && sudo apt-get install -y bubblewrap apparmor-profiles
-          sudo apparmor_parser -r /usr/share/apparmor/extra-profiles/bwrap-userns-restrict || true
+          if [ -f /usr/share/apparmor/extra-profiles/bwrap-userns-restrict ]; then
+            sudo cp /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
+            sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+          fi
+          cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns || true
+          bwrap --version
       - run: cargo build -p low
-      - run: cargo test -p low-core --test sandbox
-      - run: cargo test -p low --test sandbox
+      - run: cargo test -p low-core --test sandbox -- --nocapture
+      - run: cargo test -p low --test sandbox -- --nocapture
+      - run: cargo test -p low-core --lib sandbox
 
   sandbox-landlock:
     name: sandbox (Linux, Landlock)
-    if: false
     runs-on: ubuntu-24.04
+    env:
+      LOW_SANDBOX_MECHANISM: landlock
+      LOW_SANDBOX_REQUIRE: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
+      - run: uname -r
       - run: cargo build -p low
-      - run: cargo test -p low-core --test sandbox
-      - run: cargo test -p low --test sandbox
+      - run: cargo test -p low-core --test sandbox -- --nocapture
+      - run: cargo test -p low --test sandbox -- --nocapture
+      - run: cargo test -p low-core --lib sandbox
 
   msrv:
     name: MSRV (1.96)
