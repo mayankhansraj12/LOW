@@ -301,3 +301,151 @@ impl Loopback {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Send one raw request and read the whole answer.
+    async fn raw(port: u16, request: String) -> String {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        s.write_all(request.as_bytes()).await.unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).await.unwrap();
+        out
+    }
+
+    fn get(port: u16, target: &str) -> String {
+        format!("GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n")
+    }
+
+    #[tokio::test]
+    async fn it_listens_on_127_0_0_1_only_at_a_fixed_path() {
+        let lb = Loopback::bind(None).await.unwrap();
+        let addr = lb.listener.local_addr().unwrap();
+        assert!(addr.ip().is_loopback() && addr.is_ipv4(), "{addr}");
+        assert_ne!(lb.port(), 0);
+        assert_eq!(
+            lb.redirect_uri(),
+            format!("http://127.0.0.1:{}/auth/callback", lb.port())
+        );
+        assert!(
+            lb.start_url()
+                .starts_with(&format!("http://127.0.0.1:{}/auth/start?a=", lb.port()))
+        );
+        assert!(!lb.start_url().contains("localhost"));
+    }
+
+    #[tokio::test]
+    async fn start_forwards_a_wrong_state_waits_and_the_right_one_ends_it() {
+        let lb = Loopback::bind(None).await.unwrap();
+        let port = lb.port();
+        let start = lb.start_url();
+        let start_path = start.trim_start_matches(&format!("http://127.0.0.1:{port}"));
+        let cancel = CancellationToken::new();
+        let waiting = tokio::spawn(async move {
+            lb.wait(
+                "https://auth.example/authorize?x=1".into(),
+                "the-state",
+                &cancel,
+                Duration::from_secs(10),
+            )
+            .await
+        });
+
+        let page = raw(port, get(port, start_path)).await;
+        assert!(page.starts_with("HTTP/1.1 302"), "{page}");
+        assert!(page.contains("Location: https://auth.example/authorize?x=1\r\n"));
+        assert!(page.contains("Cache-Control: no-store"));
+        assert!(page.contains("Referrer-Policy: no-referrer"));
+        assert!(page.contains("Content-Security-Policy: default-src 'none'"));
+        // A start link from another attempt goes nowhere.
+        let page = raw(port, get(port, "/auth/start?a=guess")).await;
+        assert!(page.starts_with("HTTP/1.1 404"), "{page}");
+        assert!(!page.contains("auth.example"));
+        // Another Host (DNS rebinding) is refused, even with the right state.
+        let page = raw(
+            port,
+            "GET /auth/callback?state=the-state&code=c HTTP/1.1\r\nHost: evil.example\r\n\r\n"
+                .into(),
+        )
+        .await;
+        assert!(page.starts_with("HTTP/1.1 400"), "{page}");
+        let page = raw(port, get(port, "/auth/callback?state=old&code=c")).await;
+        assert!(page.starts_with("HTTP/1.1 400"), "{page}");
+        let page = raw(port, get(port, "/callback?state=the-state&code=c")).await;
+        assert!(
+            page.starts_with("HTTP/1.1 404"),
+            "only /auth/callback: {page}"
+        );
+        assert!(!waiting.is_finished(), "still waiting");
+
+        let page = raw(
+            port,
+            get(
+                port,
+                "/auth/callback?code=c-1&scope=openid+email&state=the-state&client_id=oaiapp_9",
+            ),
+        )
+        .await;
+        assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+        assert!(!page.contains("OpenAI"), "LOW's own page");
+        let cb = waiting.await.unwrap().unwrap();
+        assert_eq!(cb.code.as_deref(), Some("c-1"));
+        assert_eq!(cb.client_id.as_deref(), Some("oaiapp_9"));
+        assert_eq!(cb.scope.as_deref(), Some("openid email"));
+        assert_eq!(cb.error, None);
+        assert!(!format!("{cb:?}").contains("c-1"), "Debug hides the code");
+        // One callback is consumed: the port is closed now.
+        assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn cancel_and_timeout_close_the_port() {
+        let lb = Loopback::bind(None).await.unwrap();
+        let port = lb.port();
+        let cancel = CancellationToken::new();
+        let c = cancel.clone();
+        let waiting =
+            tokio::spawn(
+                async move { lb.wait("x".into(), "s", &c, Duration::from_secs(30)).await },
+            );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        cancel.cancel();
+        assert!(matches!(waiting.await.unwrap(), Err(LoginError::Cancelled)));
+        assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
+
+        let lb = Loopback::bind(None).await.unwrap();
+        let port = lb.port();
+        let r = lb
+            .wait(
+                "x".into(),
+                "s",
+                &CancellationToken::new(),
+                Duration::from_millis(100),
+            )
+            .await;
+        assert!(matches!(r, Err(LoginError::Timeout)));
+        assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_declined_sign_in_ends_the_wait_with_its_error() {
+        let lb = Loopback::bind(None).await.unwrap();
+        let port = lb.port();
+        let cancel = CancellationToken::new();
+        let waiting = tokio::spawn(async move {
+            lb.wait("x".into(), "s1", &cancel, Duration::from_secs(10))
+                .await
+        });
+        let page = raw(
+            port,
+            get(port, "/auth/callback?error=access_denied&state=s1"),
+        )
+        .await;
+        assert!(page.contains("declined"), "{page}");
+        let cb = waiting.await.unwrap().unwrap();
+        assert_eq!(cb.error.as_deref(), Some("access_denied"));
+        assert_eq!(cb.code, None);
+    }
+}

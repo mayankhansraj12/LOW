@@ -154,18 +154,17 @@ pub async fn validate_id_token(
     }
     let kid = header["kid"].as_str();
 
-    // The cached keys first; an unknown `kid` fetches them again, once.
-    let mut keys = match cached_keys(&ep.jwks) {
-        Some(k) => k,
-        None => fetch_keys(&ep.jwks).await?,
+    // The cached keys first; an unknown `kid` (or a key that no longer matches) fetches
+    // them again, once.
+    let message = format!("{h}.{p}");
+    let check = |keys: &[Value]| match find_key(keys, alg, kid) {
+        Some(key) => verify(alg, key, message.as_bytes(), &sig),
+        None => Err(IdTokenError::Keys("none of them signed this token".into())),
     };
-    if find_key(&keys, alg, kid).is_none() {
-        keys = fetch_keys(&ep.jwks).await?;
+    match cached_keys(&ep.jwks) {
+        Some(keys) if check(&keys).is_ok() => {}
+        _ => check(&fetch_keys(&ep.jwks).await?)?,
     }
-    let Some(key) = find_key(&keys, alg, kid) else {
-        return Err(IdTokenError::Keys("none of them signed this token".into()));
-    };
-    verify(alg, key, format!("{h}.{p}").as_bytes(), &sig)?;
 
     if claims["iss"].as_str() != Some(ep.issuer.as_str()) {
         return Err(IdTokenError::Issuer);
@@ -202,4 +201,134 @@ pub async fn validate_id_token(
             .filter(|e| !e.is_empty())
             .map(str::to_string),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auth::fake::{Alg, FakeOpenAi};
+    use crate::auth::pkce::b64url;
+    use serde_json::json;
+
+    const NOW: i64 = 1_800_000_000;
+
+    fn claims(fake: &FakeOpenAi) -> Value {
+        json!({"iss": fake.url, "aud": "oaiapp_1", "sub": "user-1", "email": "a@example.com",
+               "nonce": "n-1", "iat": NOW, "exp": NOW + 3600})
+    }
+
+    async fn check(fake: &FakeOpenAi, token: &str) -> Result<IdClaims, IdTokenError> {
+        validate_id_token(&fake.endpoints(), token, "oaiapp_1", "n-1", NOW).await
+    }
+
+    #[tokio::test]
+    async fn good_es256_and_rs256_tokens_pass() {
+        let fake = FakeOpenAi::start().await;
+        let got = check(&fake, &fake.id_token(&claims(&fake))).await.unwrap();
+        assert_eq!(
+            got,
+            IdClaims {
+                sub: "user-1".into(),
+                email: Some("a@example.com".into())
+            }
+        );
+        fake.sign_with(Alg::Rs256);
+        assert!(check(&fake, &fake.id_token(&claims(&fake))).await.is_ok());
+        // An audience list that names the client, and a little clock skew, are fine.
+        let mut c = claims(&fake);
+        c["aud"] = json!(["https://api.openai.com/v1", "oaiapp_1"]);
+        c["exp"] = json!(NOW - 30);
+        assert!(check(&fake, &fake.id_token(&c)).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn every_wrong_claim_is_refused() {
+        let fake = FakeOpenAi::start().await;
+        let with = |k: &str, v: Value| {
+            let mut c = claims(&fake);
+            c[k] = v;
+            fake.id_token(&c)
+        };
+        let cases = [
+            (
+                with("iss", json!("https://auth.example")),
+                IdTokenError::Issuer,
+            ),
+            (with("aud", json!("oaiapp_other")), IdTokenError::Audience),
+            (with("aud", json!(["oaiapp_other"])), IdTokenError::Audience),
+            (with("exp", json!(NOW - 61)), IdTokenError::Expired),
+            (with("nbf", json!(NOW + 120)), IdTokenError::Expired),
+            (with("nonce", json!("n-2")), IdTokenError::Nonce),
+            (with("sub", json!("")), IdTokenError::Subject),
+        ];
+        for (token, want) in cases {
+            assert_eq!(check(&fake, &token).await, Err(want));
+        }
+        let mut c = claims(&fake);
+        c.as_object_mut().unwrap().remove("exp");
+        assert_eq!(
+            check(&fake, &fake.id_token(&c)).await,
+            Err(IdTokenError::Expired)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_bad_signature_or_no_algorithm_is_refused() {
+        let fake = FakeOpenAi::start().await;
+        let token = fake.id_token(&claims(&fake));
+        // Another payload under the same signature.
+        let mut parts: Vec<String> = token.split('.').map(str::to_string).collect();
+        let mut c = claims(&fake);
+        c["sub"] = json!("user-2");
+        parts[1] = b64url(c.to_string().as_bytes());
+        assert_eq!(
+            check(&fake, &parts.join(".")).await,
+            Err(IdTokenError::Signature)
+        );
+        // `alg: none`, unsigned.
+        let none = format!(
+            "{}.{}.",
+            b64url(br#"{"alg":"none","typ":"JWT"}"#),
+            b64url(claims(&fake).to_string().as_bytes())
+        );
+        assert!(matches!(
+            check(&fake, &none).await,
+            Err(IdTokenError::Algorithm(a)) if a == "none"
+        ));
+        // HS256 with the public key as the secret is not accepted either.
+        let hs = format!(
+            "{}.{}.c2ln",
+            b64url(br#"{"alg":"HS256","kid":"es-1"}"#),
+            b64url(claims(&fake).to_string().as_bytes())
+        );
+        assert!(matches!(
+            check(&fake, &hs).await,
+            Err(IdTokenError::Algorithm(_))
+        ));
+        // An RSA signature presented as the EC key's.
+        let rs = fake.id_token_with(Alg::Rs256, "es-1", &claims(&fake));
+        assert!(check(&fake, &rs).await.is_err());
+        assert!(matches!(
+            check(&fake, "not.a-token").await,
+            Err(IdTokenError::Malformed(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn an_unknown_kid_fetches_the_keys_again_once() {
+        let fake = FakeOpenAi::start().await;
+        let fetches = || fake.requests_to("/.well-known/jwks.json").len();
+        assert!(check(&fake, &fake.id_token(&claims(&fake))).await.is_ok());
+        assert!(check(&fake, &fake.id_token(&claims(&fake))).await.is_ok());
+        assert_eq!(fetches(), 1, "cached");
+        fake.rotate_keys();
+        assert!(check(&fake, &fake.id_token(&claims(&fake))).await.is_ok());
+        assert_eq!(fetches(), 2, "fetched again for the new kid");
+        let ghost = fake.id_token_with(Alg::Es256, "es-404", &claims(&fake));
+        assert!(matches!(
+            check(&fake, &ghost).await,
+            Err(IdTokenError::Keys(_))
+        ));
+        assert_eq!(fetches(), 3, "once per token, not in a loop");
+    }
 }
