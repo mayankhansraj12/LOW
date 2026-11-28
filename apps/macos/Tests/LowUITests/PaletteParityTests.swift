@@ -4,6 +4,8 @@ import LowModels
 import LowProtocol
 import Testing
 
+@testable import LowUI
+
 /// The palette on the palette mockup screen gives the groups and rows the egui app gives
 /// (ui-spec 12.4): `tests/fixtures/ui/palette.json`, for the queries "", "com", ">th" and
 /// "/co", on the screen's state replayed from `tests/fixtures/ui/screens/palette.jsonl`.
@@ -49,21 +51,9 @@ struct PaletteParityTests {
         return app
     }
 
-    /// A row as the egui palette words it: a session's subtitle is its project and state.
+    /// A row as the palette draws it: a session's subtitle is its project and state.
     static func row(_ item: PaletteItem) -> Expected.Row {
-        var subtitle = item.subtitle
-        if case .session = item.target, let status = item.status, let project = subtitle {
-            subtitle = "\(project) · \(Self.word(status))"
-        }
-        return Expected.Row(title: item.title, subtitle: subtitle)
-    }
-
-    static func word(_ status: SessionStatus) -> String {
-        switch status {
-        case .running, .starting: "working"
-        case .needsApproval, .asked: "needs you"
-        default: status.rawValue
-        }
+        Expected.Row(title: item.title, subtitle: PaletteRow.subtitle(item))
     }
 
     @Test("each query's groups and rows are the egui app's")
