@@ -49,7 +49,8 @@ pub fn show(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {
                 &fallback
             }
         };
-        model_card(ui, model, m, Some(r), false, out);
+        // A running model has no "Remove…".
+        let _ = model_card(ui, model, m, Some(r), false, out);
 
         let users = sessions_using(model, &r.model);
         if !users.is_empty() {

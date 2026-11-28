@@ -137,7 +137,8 @@ fn outline(h: &Harness<'_, Page>) -> Vec<String> {
                 | Role::RadioButton
                 | Role::ProgressIndicator
                 | Role::Image
-                | Role::Row => a.label(),
+                | Role::Row
+                | Role::Heading => a.label(),
                 _ => None,
             }
         })
@@ -356,12 +357,14 @@ fn fit_bar_segments_are_each_part_of_the_budget_rounded() {
     assert_outline(
         &h,
         &[
+            // The bar is drawn under the meta line, and read before the buttons.
             "granite-4.2-3b",
             "Fits",
+            "Memory",
             "Run",
             "Make default",
+            "Remove…",
             "granite-4.2-3b-Q4_K_M.gguf · 1.9 GB on disk",
-            "Memory",
         ],
     );
     // The thin plan bar: the track is the widest 4 pt rectangle, the segments follow it.
@@ -1340,4 +1343,51 @@ fn benchmark_measures_a_model_and_shows_its_speeds() {
     // Pressed again it measures again.
     click(&mut h, "Benchmark");
     assert_eq!(h.state().effects.len(), 1);
+}
+
+/// "Remove…" on a stopped model asks first, in a dialog that names the model and its file's
+/// size, then removes it (ui-spec.md 6.5).
+#[test]
+fn remove_asks_then_removes_the_model_and_its_file() {
+    let (fresh, _) = fixture();
+    let plan = MemoryPlan {
+        weights_mib: 2150,
+        kv_mib: 731,
+        compute_mib: 410,
+        budget_mib: 4437,
+        ctx: 65536,
+        kv: "q8_0".into(),
+    };
+    let o = with_installed(&fresh, vec![planned("granite-4.2-3b", plan, Fit::Fits)]);
+    let mut page = Page::new(loaded(o, None));
+    page.model.route = low_view::app::Route::Models(low_view::app::ModelsView::Installed);
+    let mut h = Harness::builder()
+        .with_size(vec2(1180.0, 900.0))
+        .with_max_steps(12)
+        .with_context_setup(|ctx| theme::apply(ctx, Look::new(&low_view::theme::low_dark())))
+        .build_ui_state(
+            |ui, p: &mut Page| {
+                let out = low_app::ui::frame(ui, &p.model, &mut p.cache, None);
+                for a in &out {
+                    p.effects.extend(p.model.apply(AppAction::Ui(a.clone())));
+                }
+                p.actions.extend(out);
+            },
+            page,
+        );
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Remove…").click();
+    h.run();
+    assert!(h.state().effects.is_empty(), "nothing is removed yet");
+    assert!(h.query_by_label("Remove granite-4.2-3b?").is_some());
+    let size = low_view::format::bytes(1_900_000_000);
+    let words = format!("The {size} file is deleted from this computer.");
+    assert!(h.query_by_label(&words).is_some(), "{words}");
+    h.get_by_role_and_label(Role::Button, "Remove").click();
+    h.run();
+    assert_eq!(
+        h.state().effects,
+        [Effect::DeleteModel("granite-4.2-3b".into())]
+    );
+    assert!(h.query_by_label("Remove granite-4.2-3b?").is_none());
 }

@@ -27,6 +27,7 @@ pub fn show(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<Ui
         downloads::card(ui, s, &active, out);
     }
     let installed = s.overview.as_ref().map_or(&[][..], |o| &o.installed[..]);
+    let mut remove = None;
     let lookup = cache.get::<Lookup>();
     if installed.is_empty() {
         let (mut browse, mut add) = (false, false);
@@ -47,7 +48,12 @@ pub fn show(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<Ui
         let running = s.overview.as_ref().map_or(&[][..], |o| &o.running[..]);
         for m in installed {
             let server = running.iter().find(|r| r.model == m.id);
-            model_card(ui, model, m, server, true, out);
+            if model_card(ui, model, m, server, true, out) {
+                remove = Some(crate::ui::frame::Ask::RemoveModel {
+                    id: m.id.clone(),
+                    size: low_view::format::bytes(m.bytes),
+                });
+            }
         }
         ui.horizontal(|ui| {
             if ui.add(Button::new("Add from Hugging Face…")).clicked() {
@@ -88,5 +94,8 @@ pub fn show(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<Ui
             lookup.open = false;
             Dialog::reset(ui.ctx(), LOOKUP_DIALOG);
         }
+    }
+    if let Some(a) = remove {
+        crate::ui::frame::ask(cache, a);
     }
 }

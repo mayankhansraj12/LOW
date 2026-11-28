@@ -82,6 +82,9 @@ pub enum ModelsAction {
     /// Start or stop a local model's llama-server, by its id.
     Run(String),
     Stop(String),
+    /// "Remove…" on a stopped model, once confirmed: its entry leaves config.toml and its
+    /// file is deleted (ui-spec.md 6.5).
+    RemoveModel(String),
     /// Open or close a catalog row (opening reads the repository's file list).
     ToggleRow(String),
     /// Pick a file in an open row's table.

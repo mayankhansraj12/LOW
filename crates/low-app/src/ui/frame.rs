@@ -87,6 +87,11 @@ pub fn model_tab(t: inspector::InspectorTab) -> InspectorTab {
 pub enum Ask {
     Archive(SessionId),
     RemoveProject(ProjectId),
+    /// "Remove…" on a local model: its id and its file's size ("1.9 GB").
+    RemoveModel {
+        id: String,
+        size: String,
+    },
 }
 
 #[derive(Default)]
@@ -968,6 +973,20 @@ fn dialogs(ctx: &Context, model: &AppModel, cache: &mut UiCache, out: &mut Vec<U
                 .action(DialogAction::main("Remove"))
                 .show(ctx, |_| ());
             ("low-ask-remove", o, UiAction::RemoveProject(p.clone()))
+        }
+        // ui-spec.md 6.5: the file goes, with a solid danger button.
+        Ask::RemoveModel { id, size } => {
+            let o = Dialog::new("low-ask-remove-model", format!("Remove {id}?"))
+                .text(format!("The {size} file is deleted from this computer."))
+                .destructive()
+                .action(DialogAction::cancel("Cancel"))
+                .action(DialogAction::main("Remove"))
+                .show(ctx, |_| ());
+            (
+                "low-ask-remove-model",
+                o,
+                UiAction::Models(low_view::app::ModelsAction::RemoveModel(id.clone())),
+            )
         }
     };
     let Some(outcome) = outcome else {

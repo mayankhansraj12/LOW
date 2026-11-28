@@ -75,7 +75,7 @@ fn every_widget_is_found_by_role_and_name() {
         (Role::RadioGroup, names::VIEW),
         (Role::RadioButton, names::RICH),
         (Role::RadioButton, names::TERMINAL),
-        (Role::RadioGroup, "Model manager view"),
+        (Role::RadioGroup, "Local models view"),
         (Role::TabList, names::INSPECTOR),
         (Role::Tab, names::CHANGES),
         (Role::Tab, "Plan"),
@@ -269,7 +269,7 @@ fn segmented_controls_and_tab_bars_move_with_the_arrow_keys() {
     assert_eq!(h.state().view, 0);
 
     // A disabled segment is skipped.
-    focus(&mut h, Role::RadioGroup, "Model manager view");
+    focus(&mut h, Role::RadioGroup, "Local models view");
     press(&mut h, Key::End);
     assert_eq!(h.state().manager_view, 2, "Running is disabled");
     press(&mut h, Key::Home);

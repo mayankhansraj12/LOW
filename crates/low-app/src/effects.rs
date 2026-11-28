@@ -7,11 +7,14 @@ use crate::bus::{Bus, Inbound, OpenedView};
 use crate::setup::Setup;
 use low_core::host::Host;
 use low_core::settings::{self, KeyOrigin};
+use low_types::AppEvent;
 use low_types::{JobSpec, OpenSession, ProjectId, SessionId};
 use low_view::app::settings::{
     AccountRow, Facts, KeyFrom, KeyRow, Loaded, SettingsEffect, SettingsJob, SettingsOutcome,
 };
-use low_view::app::{AppAction, Effect, HostChange, JobPurpose, Notification, Outcome};
+use low_view::app::{
+    AppAction, Effect, HostChange, JobPurpose, ModelsAction, Notification, Outcome, UiAction,
+};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use tokio::sync::mpsc;
@@ -261,6 +264,18 @@ impl Executor {
                         started: false,
                         result,
                     }));
+                });
+            }
+            Effect::DeleteModel(model) => {
+                let (host, bus) = (self.host.clone(), self.bus.clone());
+                self.rt.spawn(async move {
+                    match host.delete_model(&model, true).await {
+                        Ok(()) => bus.action(AppAction::Ui(UiAction::Models(ModelsAction::Load))),
+                        Err(e) => bus.action(AppAction::Host(AppEvent::Notice {
+                            level: low_types::Level::Error,
+                            text: format!("Could not remove {model}: {e:#}"),
+                        })),
+                    }
                 });
             }
             Effect::ListFiles { key, spec } => {

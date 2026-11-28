@@ -782,6 +782,7 @@ fn models(m: &mut AppModel, a: ModelsAction) -> Vec<Effect> {
             s.servers.insert(id.clone(), ServerOp::Stopping);
             vec![Effect::StopModel(id)]
         }
+        ModelsAction::RemoveModel(id) => vec![Effect::DeleteModel(id)],
         ModelsAction::ToggleRow(id) => {
             if s.open.remove(&id) {
                 return Vec::new();

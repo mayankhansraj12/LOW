@@ -483,6 +483,9 @@ pub enum Effect {
     /// Start a local model's llama-server, or stop it; answered with `Outcome::Server`.
     RunModel(String),
     StopModel(String),
+    /// Remove a local model and delete its file (`Host::delete_model`); the overview is
+    /// read again after, and a refusal is said in a toast.
+    DeleteModel(String),
     /// Read a repository's files and how each would run here, answered with
     /// `Outcome::Files` under `key`.
     ListFiles {

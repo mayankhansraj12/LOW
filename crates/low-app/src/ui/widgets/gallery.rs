@@ -363,7 +363,7 @@ impl Gallery {
                 self.log.push(format!("view {}", self.view));
             }
             ui.add(Segmented::new(
-                "Model manager view",
+                "Local models view",
                 &mut self.manager_view,
                 [
                     Segment::new("Installed").count(3),
