@@ -21,9 +21,10 @@ struct ModelCard: View {
                     meta
                 }
                 if let memory = card.memory {
-                    switch card.state {
-                    case .running: FitBar(MemoryPlan(memory))
-                    case .stopped: FitBar(MemoryPlan(memory), form: .plan)
+                    if card.state == .running {
+                        FitBar(MemoryPlan(memory))
+                    } else {
+                        FitBar(MemoryPlan(memory), form: .plan)
                     }
                 }
                 if !card.measured.isEmpty {
@@ -43,8 +44,15 @@ struct ModelCard: View {
                 .lineLimit(1)
                 .accessibilityHidden(true)
             Group {
-                if card.state == .running {
+                switch card.state {
+                case .running:
                     Chip(ModelsWords.running, variant: .ok, mark: .glyph(.ringDot))
+                case .loading:
+                    Chip(ModelsWords.loading, variant: .accent, mark: .glyph(.halfRing))
+                case .failed(let reason):
+                    Chip(ModelsWords.couldNotLoad, variant: .err).help(reason)
+                case .stopped:
+                    EmptyView()
                 }
                 if card.isDefault {
                     Chip(ModelsWords.defaultChip, variant: .quiet)
@@ -130,8 +138,10 @@ struct ModelCard: View {
             LowButton(action.label, size: .small, isLoading: card.benchmarking) {
                 if !card.benchmarking { perform(action) }
             }
-        case .stop:
+        case .stop, .cancel:
             LowButton(action.label, size: .small) { perform(action) }
+        case .tryAgain:
+            LowButton(action.label, size: .small, isLoading: isBusy) { perform(action) }
         }
     }
 }

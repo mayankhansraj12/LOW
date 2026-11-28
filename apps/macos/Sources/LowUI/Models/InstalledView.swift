@@ -29,9 +29,10 @@ struct InstalledView: View {
     }
 }
 
-/// Running (6.5): the card of each running model. The sessions using it and its server
-/// log need data the host does not send yet (11.4, D8; `server.log` is proposed). Empty: "No
-/// model is running".
+/// Running (6.5): the card of each running model, then its server log: the last 50 lines
+/// in `code_small` `text_muted`, at most 240 high, and a ghost "Open the log file". The
+/// sessions using it need data the host does not send yet (11.4, D8). Empty: "No model is
+/// running".
 struct RunningView: View {
     let model: ModelsModel
 
@@ -44,8 +45,50 @@ struct RunningView: View {
             )
             .padding(.vertical, Tokens.Space.sp64)
         } else {
-            ModelCards(model: model, cards: cards)
+            ForEach(cards) { card in
+                ModelCards(model: model, cards: [card])
+                if let lines = model.logs[card.id], !lines.isEmpty {
+                    ServerLogCard(lines: lines) { model.openLog(card.id) }
+                }
+            }
+            .task(id: cards.map(\.id)) { await model.loadLogs() }
         }
+    }
+}
+
+/// "Server log": its last lines in a card, at most 240 high, and "Open the log file".
+struct ServerLogCard: View {
+    let lines: [String]
+    let open: () -> Void
+    @Environment(\.look) private var look
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.sp8) {
+            HStack {
+                Text(ModelsWords.serverLog)
+                    .lowFont(.uiStrong)
+                    .foregroundStyle(look.color(.text))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                LowButton(ModelsWords.openLogFile, variant: .ghost, size: .small, action: open)
+            }
+            Card {
+                ScrollView([.vertical, .horizontal]) {
+                    Text(lines.joined(separator: "\n"))
+                        .lowFont(.codeSmall)
+                        .foregroundStyle(look.color(.textMuted))
+                        .fixedSize()
+                        .textSelection(.enabled)
+                        .padding(Tokens.Space.sp12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .defaultScrollAnchor(.bottom)
+                .frame(maxHeight: 240)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(ModelsWords.serverLog))
     }
 }
 

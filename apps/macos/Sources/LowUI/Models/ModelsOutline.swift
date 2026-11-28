@@ -66,7 +66,16 @@ public enum ModelsOutline {
             }
         case .running:
             let cards = model.runningCards
-            out += cards.isEmpty ? empty(.running) : cards.flatMap(card)
+            if cards.isEmpty { out += empty(.running) }
+            for c in cards {
+                out += card(c)
+                if let lines = model.logs[c.id], !lines.isEmpty {
+                    out += [
+                        A11yDescriptor(.group, ModelsWords.serverLog),
+                        LowButton.descriptor(ModelsWords.openLogFile),
+                    ]
+                }
+            }
         }
         return out
     }
@@ -139,6 +148,8 @@ public enum ModelsOutline {
         var chips: [String] = []
         switch card.state {
         case .running: chips.append(ModelsWords.running)
+        case .loading: chips.append(ModelsWords.loading)
+        case .failed: chips.append(ModelsWords.couldNotLoad)
         case .stopped: break
         }
         if card.isDefault { chips.append(ModelsWords.defaultChip) }

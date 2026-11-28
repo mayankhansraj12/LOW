@@ -136,7 +136,8 @@ struct JobsModelTests {
             Row(.starting, "qwen3.5-4b", nil, finding, [.pause, .cancel]),
             Row(
                 .failed, "qwen3.5-4b", nil,
-                "No model repo `ggml-org/Qwen3.5-4B-GGUF` with revision `main`.", [.retry]),
+                "No model repo `ggml-org/Qwen3.5-4B-GGUF` with revision `main`.",
+                [.retry, .remove]),
         ]
         for (job, want) in zip(events, expected) {
             jobs.apply(.job(job))
@@ -172,11 +173,11 @@ struct JobsModelTests {
             Row(Download(broken))
                 == Row(
                     .failed, "qwen3.5-4b", "27 %",
-                    "Connection lost. The part already downloaded is kept.", [.retry]))
+                    "Connection lost. The part already downloaded is kept.", [.retry, .remove]))
         #expect(Download(broken).fraction == 0.27)
         // With `jobs.discard` served, a failed download can be removed.
-        #expect(Download(broken, servesDiscard: true).actions == [.retry, .remove])
-        #expect(JobsModel.servesDiscard == false)
+        #expect(Download(broken, servesDiscard: false).actions == [.retry])
+        #expect(JobsModel.servesDiscard)
 
         let queued = Job(
             id: 11, spec: .pull(spec: "bonsai-2-9b"), title: "Download bonsai-2-9b",
@@ -229,6 +230,7 @@ struct JobsModelTests {
     @Test("Resume, Pause, Retry and Cancel go through jobs.start and jobs.cancel")
     func buttons() async throws {
         let (host, env) = try await JobsFixture.playing()
+        host.on(RPC.JobsDiscard.self) { _ in Empty() }
         let jobs = JobsModel(client: host, env: env)
         host.start { events in
             for event in events { jobs.apply(event) }
@@ -268,16 +270,37 @@ struct JobsModelTests {
         #expect(row(5)?.state == .failed)
         host.clearCalls()
 
-        // Cancel a paused download: nothing runs, so nothing is sent; the row goes.
+        // Cancel a paused download: nothing runs, so it is only forgotten with its part
+        // (`jobs.discard`); the row goes.
         await jobs.perform(.cancel, on: 2)
-        #expect(host.calls.isEmpty)
+        #expect(host.params(of: "jobs.discard") == [["job": 2]])
+        #expect(!host.calls.contains { $0.method == "jobs.cancel" })
         #expect(row(2) == nil)
+        host.clearCalls()
 
-        // Remove needs `jobs.discard`, which the host does not serve: not offered, no call.
-        #expect(row(5)?.actions == [.retry])
+        // Remove on the failed download: `jobs.discard`, then the row goes.
+        #expect(row(5)?.actions == [.retry, .remove])
         await jobs.perform(.remove, on: 5)
-        #expect(host.calls.isEmpty)
+        #expect(host.params(of: "jobs.discard") == [["job": 5]])
+        #expect(row(5) == nil)
         #expect(jobs.problem == nil)
+    }
+
+    @Test("Remove keeps the row and says why when the host refuses jobs.discard")
+    func removeRefused() async throws {
+        let failed = Job(
+            id: 9, spec: .pull(spec: "qwen3.5-4b"), title: "Download qwen3.5-4b",
+            state: .failed, done: 1, total: 10, message: "connection lost", started: 1,
+            updated: 2)
+        let host = FakeHost()
+        host.reply(RPC.JobsList.self, with: JobList(jobs: [failed]))
+        let jobs = JobsModel(client: host, env: .testing())
+        try? await jobs.load()
+        // Until the host serves it, `jobs.discard` answers `unsupported`.
+        await jobs.perform(.remove, on: 9)
+        #expect(host.params(of: "jobs.discard") == [["job": 9]])
+        #expect(jobs.downloads.map(\.id) == [9])
+        #expect(jobs.problem != nil)
     }
 
     @Test("Cancel stops a running download with jobs.cancel and takes its row away")
@@ -480,6 +503,54 @@ struct JobsModelTests {
 
         let cloud = await foot(default: "anthropic/claude-opus-5-5")
         #expect(cloud == nil)
+    }
+
+    @Test("the Ready line says what the running models take of the budget, and who waits")
+    func footMemory() async {
+        let ready = LocalState.ready(port: 51_234, ctx: 65_536, owned: true)
+        func parts(_ used: Int) -> MemoryParts {
+            MemoryParts(
+                weightsMib: used - 1000, kvMib: 800, computeMib: 200, budgetMib: 10_854,
+                ctx: 65_536, kv: "q8_0")
+        }
+        let host = FakeHost()
+        host.reply(
+            RPC.ModelsList.self,
+            with: ModelChoiceList(models: [JobsFixture.choice("granite-4.2-3b", ready)]))
+        let env = JobsFixture.env(defaultModel: "local/granite-4.2-3b")
+        let queues = LocalQueues.of(env)
+        let jobs = JobsModel(client: host, env: env)
+        await jobs.modelChoices.load()
+        // The overview is the model manager's; before it, the line has no figures.
+        #expect(jobs.foot.local?.line == "Ready")
+        var server = JobsFixture.server("granite-4.2-3b")
+        server.memory = parts(8090)
+        server.queued = ["s2"]
+        host.reply(
+            RPC.ModelsOverview.self,
+            with: ModelsOverview(machine: JobsFixture.machine(), running: [server]))
+        await jobs.refreshOverview()
+        #expect(jobs.foot.local?.line == "Ready · 7.9 of 10.6 GB · 1 waiting")
+        #expect(jobs.foot.local?.spoken == "Ready, 7.9 of 10.6 gigabytes, 1 waiting")
+        // The host's queue events say who waits once they come.
+        queues.apply(.app(.queue(model: "granite-4.2-3b", holder: "s1")))
+        #expect(jobs.foot.local?.line == "Ready · 7.9 of 10.6 GB")
+
+        // Two running: their sum.
+        host.reply(
+            RPC.ModelsList.self,
+            with: ModelChoiceList(models: [
+                JobsFixture.choice("granite-4.2-3b", ready),
+                JobsFixture.choice("bonsai-2.5-27b", ready),
+            ]))
+        await jobs.modelChoices.load()
+        var other = JobsFixture.server("bonsai-2.5-27b", port: 51_235)
+        other.memory = parts(1228)
+        host.reply(
+            RPC.ModelsOverview.self,
+            with: ModelsOverview(machine: JobsFixture.machine(), running: [server, other]))
+        await jobs.refreshOverview()
+        #expect(jobs.foot.local?.line == "2 models running · 9.1 of 10.6 GB")
     }
 
     @Test("two downloads at most in the foot, then how many more")

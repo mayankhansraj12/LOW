@@ -199,12 +199,15 @@ public enum Confirmation: Hashable, Sendable, Identifiable {
     case removeProject(ProjectID, name: String)
     /// Stopping a local model (its id in config.toml) that open sessions use.
     case stopModel(String, sessions: Int)
+    /// Removing a local model and deleting its file, of `bytes` (0: not known).
+    case removeModel(String, bytes: Int)
 
     public var id: String {
         switch self {
         case .archiveWorking(let s): "archive:" + s.rawValue
         case .removeProject(let p, _): "remove:" + p.rawValue
         case .stopModel(let m, _): "stop:" + m
+        case .removeModel(let m, _): "remove-model:" + m
         }
     }
 
@@ -214,6 +217,7 @@ public enum Confirmation: Hashable, Sendable, Identifiable {
         case .removeProject(_, let name): "Remove \(name) from LOW?"
         case .stopModel(_, let n):
             n == 1 ? "1 session uses this model." : "\(n) sessions use this model."
+        case .removeModel(let m, _): "Remove \(m)?"
         }
     }
 
@@ -225,6 +229,10 @@ public enum Confirmation: Hashable, Sendable, Identifiable {
             n == 1
                 ? "If it is answering, it stops; otherwise it loads the model again on its next message."
                 : "One that is answering stops; the others load it again on their next message."
+        case .removeModel(_, let bytes):
+            bytes > 0
+                ? "The \(ModelsFormat.bytes(bytes)) file is deleted from this computer."
+                : "Its file is deleted from this computer."
         }
     }
 
@@ -232,7 +240,7 @@ public enum Confirmation: Hashable, Sendable, Identifiable {
     public var actionLabel: String {
         switch self {
         case .archiveWorking: "Archive"
-        case .removeProject: "Remove"
+        case .removeProject, .removeModel: "Remove"
         case .stopModel: "Stop"
         }
     }
@@ -362,6 +370,10 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         display = DisplayPrefs()
         models.onStop = { [weak self] local in await self?.requestStopModel(local) }
         models.onDefaultChanged = { [weak self] model in self?.defaultModelChanged(to: model) }
+        models.onRemove = { [weak self] card in
+            let bytes = self?.models.overview?.installed.first { $0.id == card.id }?.bytes ?? 0
+            self?.confirmation = .removeModel(card.id, bytes: bytes)
+        }
         let window = window
         sessions.didMake = { [weak self] model in
             model.viewMode = window.view(for: model.id)
@@ -686,6 +698,8 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             await archive(id)
         case .stopModel(let local, _):
             await stopModel(local)
+        case .removeModel(let local, _):
+            await models.remove(local)
         case .removeProject(let project, _):
             do {
                 let gone = sidebar.sessionsByProject[project]?.map(\.id) ?? []

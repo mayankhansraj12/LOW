@@ -47,6 +47,7 @@ struct ModelsViewTests {
     private let failed = [
         "row | qwen3.5-4b | No model repo `ggml-org/Qwen3.5-4B-GGUF` with revision `main`.",
         "button | Retry",
+        "button | Remove",
     ]
     private let paused = [
         "row | ibm-granite/granite-4.2-8b-GGUF:Q4_K_M | 2 %, Paused at 105 MB of 4.9 GB",
@@ -56,6 +57,24 @@ struct ModelsViewTests {
     ]
     private let running =
         "group | granite-4.2-3b | Running, granite-4.2-3b-Q4_K_M.gguf · 2.0 GB on disk · port 41231 · 32K context"
+
+    @Test("a card's chips say Loading or Could not load; Running lists the server log")
+    func chipsAndLog() async throws {
+        let (host, models) = try await manager()
+        await models.download("granite-4.2-3b")
+        await host.settle()
+        await models.jobs.settle()
+        var card = try #require(models.installedCards.first)
+        card.state = .loading
+        #expect(ModelsOutline.cardChips(card) == ["Loading"])
+        card.state = .failed("out of memory")
+        #expect(ModelsOutline.cardChips(card) == ["Could not load"])
+
+        host.reply(RPC.ServerLog.self, with: ServerLog(lines: ["main: server is listening"]))
+        await models.loadLogs()
+        let running = outline(models, .running)
+        #expect(running.suffix(2) == ["group | Server log", "button | Open the log file"])
+    }
 
     @Test("the overview fixture yields the expected outline of the four views")
     func outlines() async throws {

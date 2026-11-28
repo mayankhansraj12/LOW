@@ -10,8 +10,8 @@ import Observation
 ///
 /// Downloads follow ui-spec 6.5: `Download` turns each job into its state, bar, facts and
 /// buttons. Pausing is `jobs.cancel`, since the host keeps the part downloaded and starting
-/// the same spec again resumes it. `jobs.discard` is proposed but not served, so a download
-/// cannot be removed with its partial file yet (`servesDiscard`).
+/// the same spec again resumes it. Remove and Cancel forget a stopped download and delete
+/// its part with `jobs.discard`.
 @MainActor @Observable public final class JobsModel: AppPart {
     public private(set) var jobs: [JobID: Job] = [:]
     /// This machine, the local models, the running servers and the catalog; `nil` until
@@ -42,8 +42,8 @@ import Observation
     @ObservationIgnored private var refreshAgain = false
 
     /// `jobs.discard` (bridge-protocol 16): served by the host, so a stopped download can be
-    /// removed with its partial file. Not yet.
-    public nonisolated static let servesDiscard = false
+    /// removed with its partial file.
+    public nonisolated static let servesDiscard = true
 
     public init(client: any LowClient, env: AppEnvironment) {
         self.client = client
@@ -187,15 +187,20 @@ import Observation
             // Starting the same spec again resumes from the part downloaded.
             await run(id) { _ = try await self.start(job.spec) }
         case .cancel:
-            // Stop it and leave it out of the list. Without `jobs.discard` the part stays
-            // on disk, and the host lists the download again after a restart.
+            // Stop it, forget it and delete its part, and leave it out of the list. A host
+            // without `jobs.discard` keeps the part, and lists the download again after a
+            // restart.
             if !job.state.isFinished {
                 guard await run(id, { try await self.cancel(id) }) else { return }
             }
+            if Download.state(of: job) != .finished { try? await client.discardJob(id) }
             hidden.insert(id)
-        case .remove, .startSession:
-            // `jobs.discard` is not served; starting a session is the app's (the view's
-            // `onStartSession`).
+        case .remove:
+            // A failed download: forget it and delete its part.
+            guard await run(id, { try await self.client.discardJob(id) }) else { return }
+            hidden.insert(id)
+        case .startSession:
+            // Starting a session is the app's (the view's `onStartSession`).
             break
         }
     }
@@ -346,10 +351,16 @@ import Observation
         let running = local.filter { if case .ready = $0.state { true } else { false } }
         if running.count > 1 {
             let name = running.first { named($0) == chosen }.map(named) ?? named(running[0])
-            return Foot.Local(name: name, state: .several(running.count))
+            return Foot.Local(
+                name: name, state: .several(running.count),
+                memory: memory(of: running.map(named)))
         }
         if let server = running.first {
-            return Foot.Local(name: named(server), state: .ready)
+            let id = named(server)
+            let queued = overview?.running.first { $0.model == id }?.queued?.count
+            return Foot.Local(
+                name: id, state: .ready, memory: memory(of: [id]),
+                waiting: LocalQueues.of(env).queues[id]?.waiting.count ?? queued ?? 0)
         }
         if let loading = local.first(where: { if case .loading = $0.state { true } else { false } })
         {
@@ -364,6 +375,20 @@ import Observation
             return Foot.Local(name: chosen, state: .serverMissing)
         }
         return Foot.Local(name: chosen, state: .stopped)
+    }
+
+    /// What these running models take of the budget, from the overview's servers; `nil`
+    /// while the overview, or a server's plan, is not known.
+    private func memory(of ids: [String]) -> (usedMib: Int, budgetMib: Int)? {
+        guard let overview else { return nil }
+        var used = 0
+        for id in ids {
+            guard let parts = overview.running.first(where: { $0.model == id })?.memory else {
+                return nil
+            }
+            used += parts.usedMib
+        }
+        return (used, overview.machine.budgetMb)
     }
 }
 
@@ -631,17 +656,42 @@ extension JobsModel {
             /// The model's id, `bonsai-2.5-27b`.
             public var name: String
             public var state: State
+            /// What the running models take of the memory LOW may use, in MiB, once the
+            /// model manager has the overview: "7.9 of 10.6 GB".
+            public var memory: (usedMib: Int, budgetMib: Int)? {
+                get { used.map { ($0, budget) } }
+                set {
+                    used = newValue?.usedMib
+                    budget = newValue?.budgetMib ?? 0
+                }
+            }
+            private var used: Int?
+            private var budget = 0
+            /// Sessions waiting for the model.
+            public var waiting = 0
 
-            public init(name: String, state: State) {
+            public init(
+                name: String, state: State, memory: (usedMib: Int, budgetMib: Int)? = nil,
+                waiting: Int = 0
+            ) {
                 self.name = name
                 self.state = state
+                self.memory = memory
+                self.waiting = waiting
             }
 
-            /// The second line: "Ready", "Stopped · starts when a session needs it".
+            /// " · 7.9 of 10.6 GB", or nothing while it is not known.
+            private var memoryWords: String {
+                guard let used, budget > 0 else { return "" }
+                return " · " + StatusFormat.memory(used, of: budget)
+            }
+
+            /// The second line: "Ready · 7.9 of 10.6 GB · 1 waiting", "Stopped · starts
+            /// when a session needs it".
             public var line: String {
                 switch state {
-                case .ready: "Ready"
-                case .several(let n): "\(n) models running"
+                case .ready: "Ready" + memoryWords + (waiting > 0 ? " · \(waiting) waiting" : "")
+                case .several(let n): "\(n) models running" + memoryWords
                 case .loading: "Loading"
                 case .stopped: "Stopped · starts when a session needs it"
                 case .failed: "Could not load"
@@ -669,6 +719,8 @@ extension JobsModel {
             /// gigabytes, 1 waiting").
             public var spoken: String {
                 line.replacingOccurrences(of: " · ", with: ", ")
+                    .replacingOccurrences(of: " GB", with: " gigabytes")
+                    .replacingOccurrences(of: " MB", with: " megabytes")
             }
         }
 

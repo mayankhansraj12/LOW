@@ -17,7 +17,12 @@ public enum ModelsWords {
 
     // Model cards.
     public static let running = "Running"
+    public static let loading = "Loading"
+    public static let couldNotLoad = "Could not load"
     public static let defaultChip = "Default"
+    /// Running: a running model's last log lines, and the file they are from.
+    public static let serverLog = "Server log"
+    public static let openLogFile = "Open the log file"
     public static let onDisk = "on disk"
     /// A Benchmark that failed without saying why.
     public static let benchmarkFailed = "The model could not be measured."

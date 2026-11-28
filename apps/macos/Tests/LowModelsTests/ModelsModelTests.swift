@@ -71,9 +71,9 @@ struct ModelsModelTests {
         #expect(card.state == .stopped)
         #expect(card.fit == .fits)
         #expect(card.facts == "1.9 GB on disk · 64K context")
-        // Remove… has no host method: Run, Benchmark and Make default are offered.
-        #expect(card.actions == [.run, .benchmark, .makeDefault])
-        #expect(ModelsModel.served == [.run, .stop, .benchmark, .details, .makeDefault])
+        // Run, Benchmark, Make default and Remove… are offered.
+        #expect(card.actions == [.run, .benchmark, .makeDefault, .remove])
+        #expect(Set(Card.Action.allCases) == ModelsModel.served)
 
         await models.perform(.makeDefault, on: card)
         #expect(
@@ -82,7 +82,7 @@ struct ModelsModelTests {
             ])
         let after = try #require(models.installedCards.first)
         #expect(after.isDefault)
-        #expect(after.actions == [.run, .benchmark])
+        #expect(after.actions == [.run, .benchmark, .remove])
         // The sidebar foot follows the new default.
         #expect(models.jobs.foot.local == .init(name: "granite-4.2-3b", state: .stopped))
     }
@@ -129,23 +129,100 @@ struct ModelsModelTests {
                 installed: [JobsFixture.installed("granite-4.2-3b")]))
         await models.jobs.refreshOverview()
         let stopped = try #require(models.installedCards.first)
-        #expect(stopped.actions == [.run, .benchmark, .makeDefault])
+        #expect(stopped.actions == [.run, .benchmark, .makeDefault, .remove])
         await models.perform(.run, on: stopped)
         #expect(host.params(of: "models.run") == [["model": "granite-4.2-3b"]])
 
-        // While it loads, Stop cancels the load.
+        // While it loads: the Loading chip, and Cancel stops the load.
         host.reply(
             RPC.ModelsList.self,
             with: ModelChoiceList(models: [JobsFixture.choice("granite-4.2-3b", .loading())]))
         await models.jobs.modelChoices.load()
-        #expect(models.installedCards.first?.actions == [.stop])
+        let loading = try #require(models.installedCards.first)
+        #expect(loading.state == .loading)
+        #expect(loading.actions == [.cancel])
+        await models.perform(.cancel, on: loading)
+        #expect(host.params(of: "models.stop").count == 2)
+
+        // A start that failed: "Could not load", Try again and Details.
+        host.reply(
+            RPC.ModelsList.self,
+            with: ModelChoiceList(models: [
+                JobsFixture.choice("granite-4.2-3b", .failed(message: "out of memory"))
+            ]))
+        await models.jobs.modelChoices.load()
+        let failed = try #require(models.installedCards.first)
+        #expect(failed.state == .failed("out of memory"))
+        #expect(failed.actions == [.tryAgain, .details])
+        await models.perform(.tryAgain, on: failed)
+        #expect(host.params(of: "models.run").count == 2)
 
         // In the app, Stop goes through the app, which asks first when sessions use it.
         var asked: [String] = []
         models.onStop = { asked.append($0) }
         await models.perform(.stop, on: running)
         #expect(asked == ["granite-4.2-3b"])
-        #expect(host.params(of: "models.stop").count == 1)
+        #expect(host.params(of: "models.stop").count == 2)
+    }
+
+    @Test("Remove… deletes the model and its file; a refusal says why; the app asks first")
+    func remove() async throws {
+        let overview = ModelsOverview(
+            machine: JobsFixture.machine(), installed: [JobsFixture.installed("granite-4.2-3b")])
+        let host = JobsFixture.host(overview)
+        host.on(RPC.ModelsDelete.self) { _ in Empty() }
+        let models = ModelsModel(client: host, env: JobsFixture.env(defaultModel: nil))
+        await models.jobs.refreshOverview()
+        let card = try #require(models.installedCards.first)
+        #expect(Card.Action.remove.label == "Remove…")
+        await models.perform(.remove, on: card)
+        #expect(
+            host.params(of: "models.delete") == [["id": "granite-4.2-3b", "delete_file": true]])
+        #expect(models.problem == nil)
+
+        // In use: the host refuses, and the page says why.
+        host.fail(
+            "models.delete", .badParams,
+            "granite-4.2-3b is in use by 1 session; close it or switch its model first")
+        await models.remove("granite-4.2-3b")
+        #expect(
+            models.problem
+                == "granite-4.2-3b is in use by 1 session; close it or switch its model first")
+
+        // In the app, Remove… asks: "Remove granite-4.2-3b? The 1.9 GB file is deleted from
+        // this computer."
+        var asked: [String] = []
+        models.onRemove = { asked.append($0.id) }
+        await models.perform(.remove, on: card)
+        #expect(asked == ["granite-4.2-3b"])
+        let question = Confirmation.removeModel("granite-4.2-3b", bytes: 1_900_000_000)
+        #expect(question.title == "Remove granite-4.2-3b?")
+        #expect(question.message == "The 1.9 GB file is deleted from this computer.")
+        #expect(question.actionLabel == "Remove")
+    }
+
+    @Test("Running reads each running model's log; a host without server.log leaves it out")
+    func logs() async throws {
+        let overview = ModelsOverview(
+            machine: JobsFixture.machine(), installed: [JobsFixture.installed("granite-4.2-3b")],
+            running: [JobsFixture.server("granite-4.2-3b")])
+        let host = JobsFixture.host(overview)
+        let models = ModelsModel(client: host, env: JobsFixture.env(defaultModel: nil))
+        await models.jobs.refreshOverview()
+        await models.loadLogs()
+        #expect(models.logs.isEmpty)
+        host.reply(RPC.ServerLog.self, with: ServerLog(lines: ["main: server is listening"]))
+        await models.loadLogs()
+        #expect(host.params(of: "server.log").last == ["model": "granite-4.2-3b", "lines": 50])
+        #expect(models.logs["granite-4.2-3b"] == ["main: server is listening"])
+        #expect(
+            ModelsModel.newestLog(
+                of: "granite-4.2-3b",
+                in: [
+                    "server-granite-4.2-3b-1700000000.log", "server-granite-4.2-3b-1800000000.log",
+                    "server-granite-4.2-3b-x.log", "server-other-1900000000.log", "host.log",
+                ]) == "server-granite-4.2-3b-1800000000.log")
+        #expect(ModelsModel.newestLog(of: "a b", in: ["server-a_b-5.log"]) == "server-a_b-5.log")
     }
 
     typealias Card = ModelsModel.Card

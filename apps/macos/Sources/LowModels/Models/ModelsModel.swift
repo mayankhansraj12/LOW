@@ -10,10 +10,10 @@ import Observation
 /// manager makes its own unless it is given the app's (`init(client:env:jobs:)`).
 ///
 /// Of the model buttons the host serves "Make default" (`settings.set default_model`), Run
-/// (`models.run`), Stop (`models.stop`, which asks first while sessions use the model) and
+/// (`models.run`), Stop (`models.stop`, which asks first while sessions use the model),
 /// Benchmark (a `bench` job, which waits for a session's turn to end, measures the model
-/// and writes its speeds to config.toml). Remove has no method yet, so it is not offered
-/// (`served`).
+/// and writes its speeds to config.toml) and Remove… (`models.delete` with the file, after
+/// the app's question). Running shows each server's log (`server.log`).
 @MainActor @Observable public final class ModelsModel: AppPart {
     /// The four views of the page.
     public enum Tab: String, CaseIterable, Codable, Hashable, Sendable {
@@ -57,14 +57,22 @@ import Observation
 
     /// The model buttons the host serves (`served.contains(action)`).
     public nonisolated static let served: Set<Card.Action> = [
-        .run, .stop, .benchmark, .details, .makeDefault,
+        .run, .stop, .cancel, .tryAgain, .benchmark, .details, .makeDefault, .remove,
     ]
+
+    /// The last lines of each running model's server log, by its id, as Running shows them.
+    public private(set) var logs: [String: [String]] = [:]
+    /// How many lines of a server log Running shows (6.5).
+    public static let logLines = 50
 
     /// Set by the app: Stop asks first while sessions use the model (the app's dialog).
     /// Without it, Stop stops at once.
     @ObservationIgnored public var onStop: (@MainActor (String) async -> Void)?
     /// Set by the app: "Make default" succeeded, with the model (`local/<id>`).
     @ObservationIgnored public var onDefaultChanged: (@MainActor (String) -> Void)?
+    /// Set by the app: Remove… asks first (the app's dialog), then calls `remove(_:)`.
+    /// Without it, Remove… removes at once.
+    @ObservationIgnored public var onRemove: (@MainActor (Card) async -> Void)?
 
     /// With a `JobsModel` of its own, fed the events this part gets.
     public convenience init(client: any LowClient, env: AppEnvironment) {
@@ -207,19 +215,25 @@ import Observation
         let isDefault = isDefault(installed.model)
         var facts = ["\(ModelsFormat.bytes(installed.bytes)) \(ModelsWords.onDisk)"]
         var actions: [Card.Action]
+        let local = jobs.modelChoices.state(ofLocal: installed.id)
+        var state: Card.State = server == nil ? .stopped : .running
         if let server {
             facts += Card.serverFacts(server, ctx: installed.ctx)
             actions = [.stop, .benchmark] + (tab == .installed ? [.details] : [])
-        } else if case .loading = jobs.modelChoices.state(ofLocal: installed.id) {
-            // Stop cancels the load.
-            actions = [.stop]
+        } else if case .loading = local {
+            // Cancel stops the load.
+            state = .loading
+            actions = [.cancel]
+        } else if case .failed(let message) = local {
+            state = .failed(message)
+            actions = [.tryAgain, .details]
         } else {
             // What it would use: the plan's total is not sent (11.4, D8); its context is.
             if let ctx = installed.ctx { facts.append("\(ModelsFormat.context(ctx)) context") }
             actions = [.run, .benchmark] + (isDefault ? [] : [.makeDefault]) + [.remove]
         }
         var card = Card(
-            id: installed.id, model: installed.model, state: server == nil ? .stopped : .running,
+            id: installed.id, model: installed.model, state: state,
             isDefault: isDefault, fit: installed.fit,
             file: URL(fileURLWithPath: installed.path).lastPathComponent, path: installed.path,
             facts: facts.joined(separator: " · "), server: server,
@@ -252,16 +266,78 @@ import Observation
         switch action {
         case .details: tab = .running
         case .makeDefault: await makeDefault(card.id)
-        case .run: await run(card.id)
+        case .run, .tryAgain: await run(card.id)
         case .stop:
             if let onStop {
                 await onStop(card.id)
             } else {
                 await stop(card.id)
             }
+        case .cancel: await stop(card.id)
         case .benchmark: await benchmark(card.id)
-        case .remove: break
+        case .remove:
+            if let onRemove {
+                await onRemove(card)
+            } else {
+                await remove(card.id)
+            }
         }
+    }
+
+    /// Remove…, once asked: `models.delete` with the file. The host refuses while the model
+    /// runs or a session uses it, and says why.
+    public func remove(_ id: String) async {
+        busy.insert(id)
+        defer { busy.remove(id) }
+        do {
+            try await client.deleteModel(id, deleteFile: true)
+            ownProblem = nil
+        } catch {
+            ownProblem = "\(error)"
+        }
+        jobs.modelChoices.refresh()
+        await jobs.refreshOverviewIfLoaded()
+    }
+
+    // MARK: Server logs
+
+    /// Read the last lines of each running model's log (`server.log`), for Running. A host
+    /// that does not serve it leaves the logs empty.
+    public func loadLogs() async {
+        for server in overview?.running ?? [] {
+            await loadLog(server.model)
+        }
+    }
+
+    /// Read one model's log again.
+    public func loadLog(_ id: String) async {
+        guard let lines = try? await client.serverLog(id, lines: Self.logLines) else { return }
+        if logs[id] != lines { logs[id] = lines }
+    }
+
+    /// "Open the log file": the model's newest server log, `<state>/logs/server-<id>-<time>.log`
+    /// (the folder when there is none).
+    public func openLog(_ id: String) {
+        guard let state = env.info.hello?.paths.state else { return }
+        let folder = URL(fileURLWithPath: state, isDirectory: true).appendingPathComponent("logs")
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        let file = Self.newestLog(of: id, in: names).map { folder.appendingPathComponent($0) }
+        env.urls.open(file ?? folder)
+    }
+
+    /// The newest of a model's server logs among file names: `server-<id>-<unix time>.log`,
+    /// the id's characters other than letters, digits, `-`, `_` and `.` written `_`.
+    public static func newestLog(of id: String, in names: [String]) -> String? {
+        let safe = String(
+            id.map { $0.isASCII && ($0.isLetter || $0.isNumber || "-_.".contains($0)) ? $0 : "_" })
+        let prefix = "server-\(safe)-"
+        return names.compactMap { name -> (Int, String)? in
+            guard name.hasPrefix(prefix), name.hasSuffix(".log") else { return nil }
+            let time = name.dropFirst(prefix.count).dropLast(4)
+            guard !time.isEmpty, time.allSatisfy(\.isASCII), let t = Int(time) else { return nil }
+            return (t, name)
+        }
+        .max { $0.0 < $1.0 }?.1
     }
 
     /// "Benchmark": a `bench` job for the model, unless one runs; its end arrives as job
@@ -412,16 +488,23 @@ extension ModelsModel {
 
     /// A local model's card, on Installed and Running (6.5).
     public struct Card: Identifiable, Hashable, Sendable {
-        /// "Loading" and "Could not load" are not among them: the host does not say.
         public enum State: Hashable, Sendable {
             case running
             case stopped
+            /// Its server is starting: the "Loading" chip, and Cancel.
+            case loading
+            /// The last start failed, for this reason: "Could not load", Try again.
+            case failed(String)
         }
 
         /// The buttons of 6.5's table, in its order.
         public enum Action: String, Hashable, Sendable, CaseIterable {
             case run
             case stop
+            /// Stops a load under way.
+            case cancel
+            /// Starts a model whose last start failed.
+            case tryAgain
             case benchmark
             /// Goes to Running.
             case details
@@ -432,6 +515,8 @@ extension ModelsModel {
                 switch self {
                 case .run: "Run"
                 case .stop: "Stop"
+                case .cancel: "Cancel"
+                case .tryAgain: "Try again"
                 case .benchmark: "Benchmark"
                 case .details: "Details"
                 case .makeDefault: "Make default"
