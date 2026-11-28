@@ -880,3 +880,463 @@ fn files_dropped_on_the_grid_are_pasted_as_mentions() {
     let shown = h.get_by_role(Role::Terminal).value().unwrap_or_default();
     assert!(shown.contains("@src/lexer.rs @/tmp/notes.txt"), "{shown}");
 }
+
+// ---------------------------------------------------------------------------------------
+// The app's shell, against a real host whose sessions talk to scripted models
+
+use low_app::effects::Picker;
+use low_app::setup::Setup;
+use low_app::{Shell, ShellOptions, ShellParts};
+use low_core::config::{self, Paths};
+use low_core::host::{Host, HostConfig};
+use low_core::models::Machine;
+use low_core::secrets::{Keys, MemoryKeyStore};
+use low_core::setup::Endpoints;
+use low_core::wiring::{ModelRequest, Target};
+use low_providers::mock::{MockProvider, MockReply};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
+
+struct NoFolder;
+
+impl Picker for NoFolder {
+    fn pick_folder(&self) -> Option<PathBuf> {
+        None
+    }
+    fn pick_model_file(&self) -> Option<PathBuf> {
+        None
+    }
+}
+
+fn machine() -> Machine {
+    Machine {
+        free_mib: 8_000,
+        about: "a test machine".into(),
+    }
+}
+
+/// A temporary LOW_HOME, a host whose sessions get the scripts in order, no keychain and no
+/// network (the providers' addresses point at a closed local port).
+struct Env {
+    home: PathBuf,
+    paths: Paths,
+    host: Host,
+    events: Option<tokio::sync::mpsc::UnboundedReceiver<low_types::AppEvent>>,
+    rt: tokio::runtime::Runtime,
+}
+
+impl Env {
+    fn new(tag: &str, scripts: Vec<Vec<MockReply>>) -> Self {
+        let home =
+            std::env::temp_dir().join(format!("low-app-termview-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let h = home.clone();
+        let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let scripts = Arc::new(Mutex::new(scripts));
+        let n = Arc::new(AtomicUsize::new(0));
+        let mut hc = HostConfig::new(paths.clone());
+        hc.targets = Some(Arc::new(move |_req: &ModelRequest| {
+            let i = n.fetch_add(1, Ordering::SeqCst);
+            let script = scripts.lock().unwrap().get(i).cloned().unwrap_or_default();
+            Ok(Target {
+                provider: Arc::new(MockProvider::new(script)),
+                model: "demo".into(),
+                kind: low_types::ProviderKind::Mock,
+                label: "mock/demo".into(),
+                thinking: None,
+                sampling: Default::default(),
+                window: 32_768,
+                read_tps: None,
+                server: None,
+                owned_server: None,
+                pricing: None,
+            })
+        }));
+        hc.endpoints = Endpoints::all_at("http://127.0.0.1:9");
+        hc.key_store = Some(Arc::new(MemoryKeyStore::new()));
+        hc.machine = Some(machine());
+        let (host, events) = {
+            let _g = rt.enter();
+            Host::start(hc)
+        };
+        config::edit::set_string(&paths, None, "default_model", "mock/demo").unwrap();
+        host.reload_config().unwrap();
+        Self {
+            home,
+            paths,
+            host,
+            events: Some(events),
+            rt,
+        }
+    }
+
+    /// The shell with a new session open in a project folder.
+    fn shell_with_session(&mut self) -> Harness<'static, Shell> {
+        let folder = self.home.join("project");
+        std::fs::create_dir_all(&folder).unwrap();
+        let project = self.host.add_project(&folder).unwrap();
+        let keys =
+            Keys::with_store(&self.paths, Some(Arc::new(MemoryKeyStore::new()))).with_env(|_| None);
+        let mut shell = Shell::new(
+            AppModel::new(true),
+            &SavedState::default(),
+            ShellParts {
+                host: self.host.clone(),
+                host_events: self.events.take().expect("one shell per host"),
+                rt: self.rt.handle().clone(),
+                setup: Arc::new(Setup::new(self.paths.clone(), keys).with_machine(machine())),
+                picker: Arc::new(NoFolder),
+                options: ShellOptions {
+                    theme: low_view::theme::low_dark(),
+                    themes_dir: self.home.join("themes"),
+                    prefs: Default::default(),
+                    prefs_file: self.home.join("ui.toml"),
+                    auto_allowed: false,
+                },
+                state_file: None,
+            },
+        );
+        shell.dispatch(AppAction::Ui(UiAction::NewSession(Some(project.id))));
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(1400.0, 860.0))
+            .with_max_steps(16)
+            .build_ui_state(|ui, s: &mut Shell| s.show(ui), shell);
+        wait(&mut h, "the session", |h| {
+            h.query_by_label("Send").is_some()
+        });
+        // The inspector opens by itself only once files change.
+        if !h
+            .state()
+            .model()
+            .layout
+            .shown(low_view::group::Pane::Inspector)
+        {
+            h.state_mut()
+                .dispatch(AppAction::Ui(UiAction::ToggleInspector));
+            settle(&mut h);
+        }
+        h
+    }
+}
+
+impl Drop for Env {
+    fn drop(&mut self) {
+        self.rt.block_on(self.host.shutdown());
+        let _ = std::fs::remove_dir_all(&self.home);
+    }
+}
+
+/// Draw frames until `ready` holds (the host and the sessions answer on other threads).
+fn wait(h: &mut Harness<'_, Shell>, what: &str, ready: impl Fn(&Harness<'_, Shell>) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        settle(h);
+        if ready(h) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn composer_text(h: &Harness<'_, Shell>) -> Option<String> {
+    h.query_by_role(Role::MultilineTextInput)
+        .and_then(|n| n.accesskit_node().value())
+}
+
+fn grid_text(h: &Harness<'_, Shell>) -> Option<String> {
+    h.query_by_role(Role::Terminal).and_then(|n| n.value())
+}
+
+fn type_in_composer(h: &mut Harness<'_, Shell>, text: &str) {
+    h.get_by_role(Role::MultilineTextInput).focus();
+    h.run();
+    h.get_by_role(Role::MultilineTextInput).type_text(text);
+    h.run();
+}
+
+fn type_in_grid(h: &mut Harness<'_, Shell>, text: &str) {
+    for c in text.chars() {
+        h.event(Event::Text(c.to_string()));
+    }
+    settle(h);
+}
+
+fn view_of(h: &Harness<'_, Shell>) -> ViewMode {
+    let m = h.state().model();
+    m.view(m.active.as_ref().expect("a session on screen"))
+}
+
+fn segment<'h>(h: &'h Harness<'_, Shell>, name: &'h str) -> egui_kittest::Node<'h> {
+    h.query_all_by_role_and_label(Role::RadioButton, name)
+        .next()
+        .unwrap_or_else(|| panic!("the header's {name} segment"))
+}
+
+/// The sidebar, the header and the inspector stay while the terminal view is on.
+fn frame_is_there(h: &Harness<'_, Shell>) {
+    assert!(h.query_by_role(Role::Terminal).is_some(), "the grid");
+    assert!(
+        h.query_by_role(Role::MultilineTextInput).is_none(),
+        "the composer is replaced"
+    );
+    assert!(
+        h.query_by_label("Send").is_none() && h.query_by_label("Stop").is_none(),
+        "the dock is replaced"
+    );
+    segment(h, "Rich");
+    assert!(
+        h.query_all_by_role_and_label(Role::TabList, "Inspector")
+            .next()
+            .is_some(),
+        "the inspector"
+    );
+    assert!(
+        h.query_all_by_label_contains("New session")
+            .next()
+            .is_some(),
+        "the sidebar"
+    );
+}
+
+fn context_meter(h: &Harness<'_, Shell>) -> Option<String> {
+    h.query_all_by_role_and_label(Role::Meter, low_app::ui::a11y::names::CONTEXT)
+        .next()
+        .and_then(|n| n.value())
+}
+
+/// 12.4 E10: F2 switches the view and back in the middle of a turn, keeping the draft;
+/// while the terminal view is on, the inspector's Changes, Plan and Context follow the
+/// session, and an approval is answered in the terminal program's own prompt.
+#[test]
+fn f2_switches_mid_turn_keeping_the_draft_while_the_inspector_follows() {
+    let todo = MockReply::tool(
+        "call-1",
+        "todo",
+        serde_json::json!({"todos": [{"text": "Write the notes", "status": "in_progress"}]}),
+    );
+    let write = MockReply::tool(
+        "call-2",
+        "write",
+        serde_json::json!({"path": "notes.txt", "content": "hello\n"}),
+    );
+    let mut env = Env::new("f2", vec![vec![todo, write, MockReply::text("written")]]);
+    let mut h = env.shell_with_session();
+    let id = h.state().model().active.clone().unwrap();
+    type_in_composer(&mut h, "plan it and write the notes");
+    h.get_by_label("Send").click();
+    wait(&mut h, "the approval", |h| {
+        h.state().model().status(&id) == SessionStatus::NeedsApproval
+    });
+    type_in_composer(&mut h, "a draft for later");
+    let inspector_tab = |h: &mut Harness<'_, Shell>, tab| {
+        h.state_mut()
+            .dispatch(AppAction::Ui(UiAction::InspectorTab(tab)));
+        settle(h);
+    };
+    use low_view::app::InspectorTab;
+    inspector_tab(&mut h, InspectorTab::Context);
+    let meter_before = context_meter(&h).expect("the Context tab's meter");
+
+    // Mid-turn, waiting for the approval: F2.
+    h.key_press(Key::F2);
+    settle(&mut h);
+    assert_eq!(view_of(&h), ViewMode::Terminal);
+    frame_is_there(&h);
+    assert!(
+        h.state().model().status(&id).is_active(),
+        "the turn goes on"
+    );
+    assert!(
+        h.get_by_role(Role::Terminal).is_focused(),
+        "focus in the grid"
+    );
+    let shown = grid_text(&h).unwrap();
+    assert!(
+        shown.contains("a draft for later"),
+        "the draft came along:\n{shown}"
+    );
+    assert!(shown.contains("plan it and write the notes"), "{shown}");
+    inspector_tab(&mut h, InspectorTab::Plan);
+    assert!(
+        h.query_all_by_label_contains("Write the notes")
+            .next()
+            .is_some(),
+        "Plan follows the session"
+    );
+
+    // The approval, answered in the terminal program's prompt.
+    type_in_grid(&mut h, "y");
+    wait(&mut h, "the reply", |h| {
+        grid_text(h).is_some_and(|t| t.contains("written"))
+            && !h.state().model().status(&id).is_active()
+    });
+    assert!(
+        env.home.join("project/notes.txt").exists(),
+        "the file was written"
+    );
+    inspector_tab(&mut h, InspectorTab::Changes);
+    assert!(
+        h.query_all_by_label_contains("notes.txt").next().is_some(),
+        "Changes follows the session"
+    );
+    inspector_tab(&mut h, InspectorTab::Context);
+    let meter_after = context_meter(&h).expect("the Context tab's meter");
+    assert_ne!(meter_after, meter_before, "Context follows the session");
+    assert_eq!(view_of(&h), ViewMode::Terminal, "still the terminal view");
+    assert!(
+        !grid_text(&h).unwrap().contains("Allow"),
+        "the prompt is gone"
+    );
+
+    // F2 again: the rich view, the draft in the composer, the reply in the transcript, no
+    // approval card left over.
+    h.key_press(Key::F2);
+    settle(&mut h);
+    assert_eq!(view_of(&h), ViewMode::Rich);
+    assert!(h.query_by_role(Role::Terminal).is_none());
+    assert_eq!(composer_text(&h).as_deref(), Some("a draft for later"));
+    assert!(h.query_all_by_label_contains("written").next().is_some());
+    assert!(h.query_by_label("Allow once").is_none());
+
+    // And back once more in the middle of nothing: no frames while idle.
+    h.key_press(Key::F2);
+    settle(&mut h);
+    std::thread::sleep(Duration::from_millis(300));
+    settle(&mut h);
+    assert_eq!(view_of(&h), ViewMode::Terminal);
+    assert_eq!(
+        h.output()
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .map(|v| v.repaint_delay)
+            .unwrap_or(Duration::MAX),
+        Duration::MAX,
+        "an idle terminal view asks for no frame"
+    );
+}
+
+/// The header's Rich | Terminal control switches too, mid-turn and with the draft going
+/// both ways; ending the terminal program (`/gui`, `/tui`, `/quit`, Ctrl+D or Ctrl+C on an
+/// empty prompt) returns to the rich view and keeps the session.
+#[test]
+fn the_header_control_switches_and_ending_the_terminal_program_returns_to_rich() {
+    let write = MockReply::tool(
+        "call-1",
+        "write",
+        serde_json::json!({"path": "a.txt", "content": "a\n"}),
+    );
+    let mut env = Env::new("header", vec![vec![write, MockReply::text("done")]]);
+    let mut h = env.shell_with_session();
+    let id = h.state().model().active.clone().unwrap();
+    type_in_composer(&mut h, "write a");
+    h.get_by_label("Send").click();
+    wait(&mut h, "the approval", |h| {
+        h.state().model().status(&id) == SessionStatus::NeedsApproval
+    });
+    type_in_composer(&mut h, "hello");
+
+    segment(&h, "Terminal").click();
+    settle(&mut h);
+    assert_eq!(view_of(&h), ViewMode::Terminal);
+    frame_is_there(&h);
+    // An approval waits: the prompt takes `n`, which denies; type the rest after it.
+    type_in_grid(&mut h, "n");
+    wait(&mut h, "the end of the turn", |h| {
+        !h.state().model().status(&id).is_active()
+    });
+    h.key_press(Key::End);
+    type_in_grid(&mut h, " world");
+    assert!(grid_text(&h).unwrap().contains("hello world"));
+    segment(&h, "Rich").click();
+    settle(&mut h);
+    assert_eq!(view_of(&h), ViewMode::Rich);
+    assert_eq!(composer_text(&h).as_deref(), Some("hello world"));
+
+    let ends: [(&str, &[Event]); 5] = [
+        (
+            "/gui",
+            &[Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        ),
+        (
+            "/tui",
+            &[Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        ),
+        (
+            "/quit",
+            &[Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        ),
+        (
+            "",
+            &[Event::Key {
+                key: Key::D,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::CTRL,
+            }],
+        ),
+        (
+            "",
+            &[Event::Key {
+                key: Key::C,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::CTRL,
+            }],
+        ),
+    ];
+    // Leave the composer empty, so the prompt is.
+    h.get_by_role(Role::MultilineTextInput).focus();
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.key_press(Key::Backspace);
+    h.run();
+    assert_eq!(composer_text(&h).as_deref(), Some(""));
+    for (typed, keys) in ends {
+        h.key_press(Key::F2);
+        settle(&mut h);
+        assert_eq!(view_of(&h), ViewMode::Terminal, "{typed:?}");
+        type_in_grid(&mut h, typed);
+        for e in keys {
+            h.event(e.clone());
+        }
+        settle(&mut h);
+        settle(&mut h);
+        assert_eq!(view_of(&h), ViewMode::Rich, "{typed:?} {keys:?}");
+        assert!(h.query_by_role(Role::Terminal).is_none());
+        assert_eq!(
+            h.state().model().active.as_ref(),
+            Some(&id),
+            "the same session"
+        );
+        assert_eq!(h.state().view_count(), 1, "still open");
+        assert!(h.query_by_label("Send").is_some(), "the composer is back");
+    }
+}
