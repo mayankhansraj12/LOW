@@ -86,7 +86,7 @@ pub enum AuthCmd {
         /// Provider id, e.g. anthropic, openai, openrouter.
         provider: String,
     },
-    /// Show which providers have a key and where it comes from.
+    /// Show which providers have a key or a sign-in, and where each is kept.
     Status,
     /// Remove a saved key.
     Rm { provider: String },
