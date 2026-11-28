@@ -1391,3 +1391,70 @@ fn remove_asks_then_removes_the_model_and_its_file() {
     );
     assert!(h.query_by_label("Remove granite-4.2-3b?").is_none());
 }
+
+/// In low-memory mode, a stopped model whose plan leaves less than 1 GB of the memory
+/// available has a warning banner on its card (10.3, 12.7); not outside the mode, and not
+/// while it runs.
+#[test]
+fn low_memory_mode_warns_on_a_model_that_leaves_less_than_1_gb() {
+    let (_, running) = fixture();
+    let words = "This model leaves 611 MB for everything else. LOW and other applications may \
+                 become slow.";
+    // The fixture's granite plans 2,949 MB; 3,560 MB available leaves 611.
+    let mut stopped = running.clone();
+    stopped.running.clear();
+    stopped.machine.ram_available_mb = 3560;
+    let page = |o: ModelsOverview, low_memory: bool| {
+        Harness::builder()
+            .with_size(vec2(1180.0, 1400.0))
+            .with_max_steps(12)
+            .with_context_setup(move |ctx| {
+                let mut look = Look::new(&low_view::theme::low_dark());
+                look.low_memory = low_memory;
+                theme::apply(ctx, look)
+            })
+            .build_ui_state(|ui, p: &mut Page| p.show(ui), Page::new(loaded(o, None)))
+    };
+    let mut h = page(stopped.clone(), true);
+    h.run();
+    let banner = h.get_by_role_and_label(Role::Alert, words);
+    // Drawn just above the card's title, in reading order right before its group.
+    let title = h
+        .query_all_by_label("granite-4.2-3b")
+        .find(|n| n.accesskit_node().role() == Role::Label)
+        .expect("the card's title");
+    let gap = title.rect().top() - banner.rect().bottom();
+    assert!((0.0..=24.0).contains(&gap), "on its card: {gap}");
+    let order: Vec<(Role, String)> = h
+        .root()
+        .children_recursive()
+        .map(|n| n.accesskit_node())
+        .filter(|a| matches!(a.role(), Role::Alert | Role::Group))
+        .map(|a| (a.role(), a.label().unwrap_or_default()))
+        .collect();
+    let at = order.iter().position(|(r, _)| *r == Role::Alert).unwrap();
+    assert_eq!(
+        order.get(at + 1),
+        Some(&(Role::Group, "granite-4.2-3b".to_string())),
+        "read just before its card: {order:?}"
+    );
+
+    // Outside low-memory mode: no banner.
+    let mut h = page(stopped.clone(), false);
+    h.run();
+    assert!(h.query_by_label(words).is_none());
+
+    // Running: no banner.
+    let mut busy = running.clone();
+    busy.machine.ram_available_mb = 3560;
+    let mut h = page(busy, true);
+    h.run();
+    assert!(h.query_by_label(words).is_none());
+
+    // Enough left: no banner.
+    let mut roomy = stopped;
+    roomy.machine.ram_available_mb = 3973;
+    let mut h = page(roomy, true);
+    h.run();
+    assert!(h.query_all_by_role(Role::Alert).next().is_none());
+}

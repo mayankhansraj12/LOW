@@ -1006,6 +1006,12 @@ impl ModelsState {
             .map_or(0, |q| q.waiting.iter().filter(|w| *w != session).count())
     }
 
+    /// The low-memory warning for an installed model's card ([`leaves_little`]), from the
+    /// overview; the caller asks only in low-memory mode.
+    pub fn leaves_little(&self, m: &InstalledModel) -> Option<String> {
+        leaves_little(self.overview.as_ref()?, m)
+    }
+
     /// The overview's running server of a local model (`granite` or `local/granite`), when
     /// the overview was read and lists one (11.4 D8).
     pub fn running_server(&self, id: &str) -> Option<&RunningServer> {
@@ -1262,6 +1268,30 @@ pub(crate) fn queue_event(
     } else {
         Vec::new()
     }
+}
+
+/// The model manager's warning in low-memory mode (10.3, 12.7), on the card of an
+/// installed model that is not running and has a plan, on a machine with no GPU or a
+/// unified one, when what the plan leaves of the memory available is below 1 GB: "This
+/// model leaves 614 MB for everything else. LOW and other applications may become slow."
+/// The sum is in whole MB, and 0 when the plan needs more than is available. The caller
+/// asks only in low-memory mode.
+pub fn leaves_little(o: &ModelsOverview, m: &InstalledModel) -> Option<String> {
+    let plan = m.plan.as_ref()?;
+    if o.running.iter().any(|r| r.model == m.id) {
+        return None;
+    }
+    let gpus = &o.machine.gpus;
+    if !(gpus.is_empty() || gpus.iter().any(|g| g.unified)) {
+        return None;
+    }
+    let left = o.machine.ram_available_mb.saturating_sub(plan.used_mib());
+    (left < 1024).then(|| {
+        format!(
+            "This model leaves {left} MB for everything else. LOW and other applications may \
+             become slow."
+        )
+    })
 }
 
 /// A stopped model's meta line: "would use 3.1 of 10.6 GB at 64K context".
@@ -1778,6 +1808,65 @@ mod tests {
             machine_line(&o),
             "8 GB memory · Apple M2 · 4.3 GB usable for models"
         );
+    }
+
+    /// The low-memory warning's sum and words (12.7): left of the memory available after
+    /// the plan, below 1 GB, for a stopped model on unified memory or no GPU.
+    #[test]
+    fn a_plan_that_leaves_less_than_1_gb_says_so() {
+        use low_types::overview::{Gpu, MemoryPlan};
+        let mut o = bridge_overview();
+        // The fixture's granite runs: no warning on it.
+        let mut m = o.installed[0].clone();
+        assert!(o.running.iter().any(|r| r.model == m.id));
+        assert_eq!(leaves_little(&o, &m), None, "running");
+        o.running.clear();
+        let plan = |used: u64| MemoryPlan {
+            weights_mib: used - 600,
+            kv_mib: 400,
+            compute_mib: 200,
+            budget_mib: 4437,
+            ctx: 32768,
+            kv: "f16".into(),
+        };
+        // 8 GB unified, 3,000 MB available: a 2,386 MB plan leaves 614 MB.
+        o.machine.ram_available_mb = 3000;
+        m.plan = Some(plan(2386));
+        assert_eq!(
+            leaves_little(&o, &m).as_deref(),
+            Some(
+                "This model leaves 614 MB for everything else. LOW and other applications may \
+                 become slow."
+            )
+        );
+        // 1,024 MB left is enough; 1,023 is not.
+        m.plan = Some(plan(1976));
+        assert_eq!(leaves_little(&o, &m), None);
+        m.plan = Some(plan(1977));
+        assert!(leaves_little(&o, &m).unwrap().contains(" 1023 MB "));
+        // More than is available: 0.
+        m.plan = Some(plan(5000));
+        assert!(
+            leaves_little(&o, &m)
+                .unwrap()
+                .starts_with("This model leaves 0 MB for everything else.")
+        );
+        // No plan: nothing to sum.
+        m.plan = None;
+        assert_eq!(leaves_little(&o, &m), None);
+        // No GPU: the model is in the same memory.
+        m.plan = Some(plan(2386));
+        o.machine.gpus.clear();
+        assert!(leaves_little(&o, &m).is_some());
+        // A GPU of its own: the model is not in the system's memory.
+        o.machine.gpus.push(Gpu {
+            name: "RTX".into(),
+            backend: "cuda".into(),
+            total_mb: 8192,
+            free_mb: 8000,
+            unified: false,
+        });
+        assert_eq!(leaves_little(&o, &m), None);
     }
 
     #[test]
