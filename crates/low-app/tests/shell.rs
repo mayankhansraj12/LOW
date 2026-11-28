@@ -1751,3 +1751,65 @@ fn the_header_renames_and_archives_through_the_host() {
     }));
     assert_eq!(h.state().model.active, None);
 }
+
+/// The first message, typed while the first session's model downloaded (ui-spec.md 6.3),
+/// is handed to the session when it opens (`Shell::opened`), and only to that one.
+#[test]
+fn the_first_message_goes_to_the_session_that_opens() {
+    let mut env = Env::new(
+        "first-message",
+        vec![
+            vec![MockReply::text("hello back")],
+            vec![MockReply::text("unused")],
+        ],
+    );
+    config::edit::set_string(&env.paths, None, "default_model", "mock/demo").unwrap();
+    let folder = env.folder("alpha");
+    env.host.add_project(&folder).unwrap();
+    let project = project_id(&env.host, &folder);
+    let mut model = AppModel::new(true);
+    model.first_message = Some("Fix the parser, please".into());
+    let mut shell = env.shell(model, folder.clone(), None);
+    shell.dispatch(AppAction::Ui(UiAction::NewSession(Some(project.clone()))));
+    let mut h = harness(shell);
+    wait(&mut h, "the reply to the first message", |h| {
+        h.query_by_label_contains("hello back").is_some()
+    });
+    assert!(
+        h.query_all_by_label_contains("Fix the parser, please")
+            .next()
+            .is_some()
+    );
+    assert_eq!(h.state().model().first_message, None, "sent once");
+    // A second session starts empty.
+    h.state_mut()
+        .dispatch(AppAction::Ui(UiAction::NewSession(Some(project))));
+    wait(&mut h, "the second session", |h| {
+        h.state().view_count() == 2 && h.query_by_label("Send").is_some()
+    });
+    let s = h.state_mut().active_view().unwrap();
+    assert!(s.state.cells.is_empty(), "nothing was sent in it");
+}
+
+/// What onboarding writes to config.toml reaches the look at once: the shell follows
+/// config.toml after each of its steps, as it does after Settings.
+#[test]
+fn the_look_follows_config_written_during_onboarding() {
+    let mut env = Env::new("onboarding-config", vec![]);
+    let shell = env.shell(AppModel::new(false), env.home.clone(), None);
+    let mut h = harness(shell);
+    h.run();
+    let density = |h: &Harness<'_, Shell>| low_app::ui::theme::look_of(&h.ctx).density;
+    assert_eq!(density(&h), low_view::Density::Comfortable);
+    // A step wrote config.toml and the host read it again (as the effect does).
+    config::edit::set_string(&env.paths, Some("app"), "density", "compact").unwrap();
+    env.host.reload_config().unwrap();
+    // Its outcome comes back through the inbox, as the effect's does.
+    h.state()
+        .bus()
+        .action(AppAction::Done(low_view::app::Outcome::DefaultModeSet(Ok(
+            (),
+        ))));
+    h.run();
+    assert_eq!(density(&h), low_view::Density::Compact);
+}

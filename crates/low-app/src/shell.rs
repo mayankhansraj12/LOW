@@ -420,10 +420,18 @@ impl Shell {
     }
 
     fn apply(&mut self, action: AppAction, ctx: &egui::Context) {
-        // A setting written from Settings may change the look or the transcripts.
+        // config.toml was written (by Settings, or onboarding's steps) and the host read
+        // it again: the look and the transcripts may follow.
         let settings_written = matches!(
             action,
-            AppAction::Done(Outcome::Settings(SettingsOutcome::Saved { .. }))
+            AppAction::Done(
+                Outcome::Settings(SettingsOutcome::Saved { .. })
+                    | Outcome::DefaultModelSet(Ok(_))
+                    | Outcome::DefaultModeSet(Ok(()))
+                    | Outcome::ProviderAdded(Ok(()))
+                    | Outcome::ServerBinarySet(Ok(()))
+                    | Outcome::LocalAdded(Ok(_))
+            )
         );
         let fx = reduce(&mut self.model, action);
         if settings_written {
