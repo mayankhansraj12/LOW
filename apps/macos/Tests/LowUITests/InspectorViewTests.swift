@@ -295,6 +295,36 @@ struct InspectorViewTests {
         #expect(ModelPanel.stateChip("Loading").glyph == .halfRing)
     }
 
+    @Test("a running server's memory draws the Model tab's bar, an image named Memory")
+    func modelMemory() async throws {
+        let (_, model) = try await inspector(state(), tab: .model)
+        let inspector = model.inspector
+        let memory = MemoryParts(
+            weightsMib: 5530, kvMib: 2150, computeMib: 410, budgetMib: 10_854, ctx: 32_768,
+            kv: "q8_0")
+        inspector.runningServer = { local in
+            RunningServer(
+                model: local, pid: 7, port: 41231, ctx: 32_768, started: 0, owned: true,
+                memory: memory, sessions: [id, "s2"], holder: id, queued: ["s2"])
+        }
+        let facts = try #require(inspector.modelFacts)
+        let parts = try #require(facts.memory)
+        #expect(
+            FitBar.descriptor(MemoryPlan(parts))
+                == A11yDescriptor(
+                    .image, "Memory",
+                    value:
+                        "7.9 of 10.6 gigabytes. Weights 5.4, KV cache 2.1, compute 0.4, free 2.7"
+                ))
+        #expect(facts.detail == "port 41231 · 32.8K context · q8_0 KV cache")
+        #expect(facts.waiting == "1 other session is waiting for this model")
+        for name in Palette.builtinNames {
+            let look = try #require(Look(theme: name))
+            #expect(renders(InspectorView(model: inspector), look: look), "\(name)")
+        }
+        _ = hosted(InspectorView(model: inspector), width: 300)
+    }
+
     /// With `LOW_INSPECTOR_OUT` set to a folder, writes each tab and dialog there as PNG,
     /// drawn by AppKit, for review against the mockups.
     @Test("snapshots for review")

@@ -407,6 +407,11 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             if !draft.isEmpty { model.composer.draft = draft }
             // The Model tab's "Open the model manager", on Running, and "Stop model".
             model.inspector.onOpenModels = { [weak self] in self?.openModels(on: .running) }
+            // Its memory bar, KV cache and queue: the overview's running server (D8).
+            model.inspector.runningServer = { [weak self] local in
+                self?.jobs.overview?.running.first { $0.model == local }
+            }
+            model.inspector.onShowLocalModel = { [weak self] in await self?.jobs.refreshOverview() }
             model.inspector.onStopModel = { [weak self] local in
                 Task { await self?.requestStopModel(local) }
             }

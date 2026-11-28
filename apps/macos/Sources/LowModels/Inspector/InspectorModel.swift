@@ -88,6 +88,13 @@ public enum DiffLoad: Equatable, Sendable {
     @ObservationIgnored public var onComment: (@MainActor (String) -> Void)?
     /// "Open the model manager". The button is hidden until it is set.
     @ObservationIgnored public var onOpenModels: (@MainActor () -> Void)?
+    /// The running server of a local model id (`granite-4.2-3b`) in the app's model
+    /// overview, for the Model tab's memory bar, KV cache type and queue (6.1.5, D8).
+    /// Without it, or without a running server, the tab has none of them.
+    @ObservationIgnored public var runningServer: (@MainActor (String) -> RunningServer?)?
+    /// The Model tab came on screen for a local model: ask for the overview again. Server
+    /// events keep it fresh after that; nothing asks on a timer.
+    @ObservationIgnored public var onShowLocalModel: (@MainActor () async -> Void)?
     /// "Stop model", with the local model's id in config.toml. The button is hidden until
     /// it is set.
     @ObservationIgnored public var onStopModel: (@MainActor (String) -> Void)?
@@ -138,7 +145,15 @@ public enum DiffLoad: Equatable, Sendable {
     }
     /// The Model tab's facts.
     public var modelFacts: ModelFacts? {
-        status.map { ModelFacts(status: $0, session: session, cwd: cwd) }
+        status.map {
+            ModelFacts(status: $0, session: session, cwd: cwd, running: runningServer(of: $0))
+        }
+    }
+
+    /// The overview's running server of the session's local model, if any.
+    private func runningServer(of status: Status) -> RunningServer? {
+        guard let local = ModelFacts.localID(status) else { return nil }
+        return runningServer?(local)
     }
 
     /// "Stop model": the session's local model runs or loads.
@@ -277,9 +292,19 @@ public enum DiffLoad: Equatable, Sendable {
         guard isShown else { return }
         switch tab {
         case .changes: selectFirst()
-        case .model: loadKey()
+        case .model:
+            loadKey()
+            loadOverview()
         case .plan, .context: break
         }
+    }
+
+    /// The Model tab is on screen for a local model: the overview is asked for once.
+    private func loadOverview() {
+        guard let status, ModelFacts.localID(status) != nil, let ask = onShowLocalModel else {
+            return
+        }
+        work.append(Task { await ask() })
     }
 
     /// The Changes tab is on screen without a selection: select its first file.
@@ -514,7 +539,13 @@ public enum DiffLoad: Equatable, Sendable {
 
     public func apply(_ update: SessionUpdate) {
         let wasBusy = busy
-        if let status = update.status { self.status = status }
+        let wasLocal = status.flatMap(ModelFacts.localID)
+        if let status = update.status {
+            self.status = status
+            // Another local model on the Model tab: as if the tab came on screen again.
+            let local = ModelFacts.localID(status)
+            if local != wasLocal, local != nil, isShown, tab == .model { loadOverview() }
+        }
         if let todos = update.todos { self.todos = todos }
         if let pins = update.pins { self.pins = pins }
         if let changes = update.changes { follow(changes) }

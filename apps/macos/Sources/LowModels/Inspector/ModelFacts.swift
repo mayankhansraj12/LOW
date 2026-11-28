@@ -15,9 +15,14 @@ public struct ModelFacts: Equatable, Sendable {
     /// A local model's state chip: "Ready", "Loading", or "Stopped" while it has no
     /// server (it loads when a message needs it).
     public var state: String?
-    /// A local model: "port 41231 · 32.8K context". A cloud model: the window LOW uses,
-    /// "200K context".
+    /// A local model: "port 41231 · 32.8K context", then "· q8_0 KV cache" when its
+    /// running server says. A cloud model: the window LOW uses, "200K context".
     public var detail: String?
+    /// A local model's running server's memory, for the memory-fit bar (5.10); `nil`: no
+    /// bar.
+    public var memory: ModelsModel.MemoryParts?
+    /// "1 other session is waiting for this model"; `nil` when none is.
+    public var waiting: String?
     /// A local model's last speeds: "Reads 413 tok/s", "Writes 46.7 tok/s".
     public var speeds: [String]
     /// A cloud model: who pays and the session's cost (7.9), "$0.042", "Included in your
@@ -30,7 +35,9 @@ public struct ModelFacts: Equatable, Sendable {
     /// What "Copy resume command" copies.
     public var resumeCommand: String
 
-    public init(status: Status, session id: SessionID, cwd: String) {
+    /// - Parameter running: the session's local model's server in the model overview
+    ///   (`models.overview`, 11.4 D8), when it runs: its memory, KV cache type and queue.
+    public init(status: Status, session id: SessionID, cwd: String, running: RunningServer? = nil) {
         typealias W = InspectorWords
         let ref = ModelRef(status.model)
         name = ref?.model ?? status.model
@@ -42,7 +49,13 @@ public struct ModelFacts: Equatable, Sendable {
             state =
                 status.loading != nil
                 ? "Loading" : status.server.map { $0.ready ? "Ready" : "Loading" } ?? "Stopped"
-            detail = status.server.map { "port \($0.port) · \(W.tokens($0.ctx)) context" }
+            let kv = running?.memory?.kv ?? ""
+            detail = status.server.map {
+                "port \($0.port) · \(W.tokens($0.ctx)) context"
+                    + (kv.isEmpty ? "" : " · \(kv) KV cache")
+            }
+            memory = running?.memory.map(ModelsModel.MemoryParts.init)
+            waiting = ModelFacts.waiting((running?.queued ?? []).filter { $0 != id }.count)
             var speeds: [String] = []
             if let read = stats.lastReadTps { speeds.append("Reads \(W.speed(read))") }
             if let gen = stats.lastGenTps { speeds.append("Writes \(W.speed(gen))") }
@@ -50,6 +63,8 @@ public struct ModelFacts: Equatable, Sendable {
             cost = nil
         } else {
             state = nil
+            memory = nil
+            waiting = nil
             detail = status.meter.window > 0 ? "\(W.tokens(status.meter.window)) context" : nil
             speeds = []
             cost = nil
@@ -90,6 +105,16 @@ public struct ModelFacts: Equatable, Sendable {
         session = rows
         sessionID = id.rawValue
         resumeCommand = ModelFacts.resumeCommand(id)
+    }
+
+    /// "1 other session is waiting for this model", "2 other sessions are waiting for this
+    /// model"; `nil` for none.
+    public static func waiting(_ others: Int) -> String? {
+        switch others {
+        case ...0: nil
+        case 1: "1 other session is waiting for this model"
+        default: "\(others) other sessions are waiting for this model"
+        }
     }
 
     /// The command that resumes a session in a terminal (6.1.2): `low --resume <id>`.

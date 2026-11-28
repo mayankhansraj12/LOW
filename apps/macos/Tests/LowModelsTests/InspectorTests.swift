@@ -663,6 +663,106 @@ struct InspectorTests {
         #expect(facts.resumeCommand == "low --resume 20261127-0915-k3f9aq")
     }
 
+    @Test("a running server's memory, KV cache type and queue reach the Model tab's facts")
+    func runningServerFacts() async throws {
+        let host = scripted()
+        var status = Status(model: "local/granite-4.2-3b")
+        status.server = ServerStatus(model: "granite-4.2-3b", port: 51234, ctx: 65_536, ready: true)
+        let model = try await session(
+            host, SessionState(id: id, cwd: "/p", totalCells: 0, cells: [], status: status))
+        let inspector = model.inspector
+        // No overview: no bar, no KV cache, no queue.
+        var facts = try #require(inspector.modelFacts)
+        #expect(facts.detail == "port 51234 · 65.5K context")
+        #expect(facts.memory == nil && facts.waiting == nil)
+
+        let memory = MemoryParts(
+            weightsMib: 5530, kvMib: 2150, computeMib: 410, budgetMib: 10_854, ctx: 65_536,
+            kv: "q8_0")
+        var running = RunningServer(
+            model: "granite-4.2-3b", pid: 7, port: 51234, ctx: 65_536, started: 0, owned: true,
+            memory: memory, sessions: ["other", id], holder: "other", queued: [id, "third"])
+        var asked: [String] = []
+        inspector.runningServer = { local in
+            asked.append(local)
+            return local == running.model ? running : nil
+        }
+        facts = try #require(inspector.modelFacts)
+        #expect(asked == ["granite-4.2-3b"])
+        #expect(facts.detail == "port 51234 · 65.5K context · q8_0 KV cache")
+        #expect(
+            facts.memory
+                == ModelsModel.MemoryParts(
+                    weightsMib: 5530, kvCacheMib: 2150, computeMib: 410, budgetMib: 10_854))
+        // This session waits too; only the others are counted.
+        #expect(facts.waiting == "1 other session is waiting for this model")
+        running.queued = ["second", "third"]
+        #expect(
+            inspector.modelFacts?.waiting == "2 other sessions are waiting for this model")
+        running.queued = [id]
+        #expect(inspector.modelFacts?.waiting == nil)
+        // Another model's server says nothing of this one.
+        running.model = "bonsai"
+        #expect(inspector.modelFacts?.memory == nil)
+    }
+
+    @Test("the Model tab asks for the overview once on show and again on server events only")
+    func overviewOnShow() async throws {
+        let host = ScriptedHost(
+            projects: [project("api", "api-server")],
+            sessions: ["api": [LowModelsTests.session("s1", "Fix flaky parser test")]])
+        let fake = host.fake
+        fake.reply(RPC.SessionAttach.self, with: state(model: "local/granite-4.2-3b"))
+        fake.reply(RPC.SessionOp.self, with: Empty())
+        let memory = MemoryParts(
+            weightsMib: 5530, kvMib: 2150, computeMib: 410, budgetMib: 10_854, ctx: 65_536,
+            kv: "q8_0")
+        fake.reply(
+            RPC.ModelsOverview.self,
+            with: ModelsOverview(
+                machine: JobsFixture.machine(),
+                running: [
+                    RunningServer(
+                        model: "granite-4.2-3b", pid: 7, port: 51234, ctx: 65_536, started: 0,
+                        owned: true, memory: memory)
+                ]))
+        let app = AppModel(
+            client: fake,
+            env: .testing(now: Date(timeIntervalSince1970: TimeInterval(shellNow))))
+        await app.start()
+        await app.select(id)
+        let model = try #require(app.sessions.model(for: id))
+        let inspector = model.inspector
+        func asked() async -> Int {
+            await fake.settle()
+            await inspector.settle()
+            await app.jobs.settle()
+            return fake.params(of: "models.overview").count
+        }
+        let before = await asked()
+        // The Model tab of a hidden inspector, another tab and updates ask nothing.
+        inspector.show(.model)
+        inspector.show(.changes)
+        #expect(await asked() == before)
+        inspector.appeared()
+        inspector.show(.context)
+        model.apply(SessionUpdate(id: id, seq: 1, status: Status(model: "local/granite-4.2-3b")))
+        #expect(await asked() == before)
+        #expect(inspector.modelFacts?.memory == nil)
+
+        inspector.show(.model)
+        #expect(await asked() == before + 1)
+        #expect(inspector.modelFacts?.memory?.kvCacheMib == 2150)
+        // Status updates and a load that only progresses ask nothing more.
+        model.apply(SessionUpdate(id: id, seq: 2, status: Status(model: "local/granite-4.2-3b")))
+        fake.emit(.app(.server(model: "granite-4.2-3b", state: .loading(neededMib: 1))))
+        #expect(await asked() == before + 1)
+        // A server that started, stopped or failed: once more.
+        fake.emit(
+            .app(.server(model: "granite-4.2-3b", state: .ready(port: 1, ctx: 2, owned: true))))
+        #expect(await asked() == before + 2)
+    }
+
     @Test("for a cloud model the Model tab asks where its key comes from")
     func cloudModel() async throws {
         let host = FakeHost()

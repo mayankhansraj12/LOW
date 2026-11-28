@@ -11,8 +11,9 @@ import SwiftUI
 /// The session card ends with the ghost "Open in Usage" (this session's drill-down, 6.13)
 /// when the window gives `openUsage`.
 ///
-/// Not drawn until the host sends what they need (UI spec 11.4, D8): the memory-fit bar,
-/// the KV cache type, and the sessions waiting for the model.
+/// A running local model also has the memory-fit bar, its KV cache type and the sessions
+/// waiting for it, from the model overview's running server (11.4, D8). The tab asks for
+/// the overview when it comes on screen; server events keep it fresh after that.
 struct ModelPanel: View {
     let model: InspectorModel
     @State private var logOpen = false
@@ -88,7 +89,9 @@ struct ModelPanel: View {
                 }
                 if let effort = facts.effort { muted(effort) }
                 if let detail = facts.detail { muted(detail) }
+                if let memory = facts.memory { FitBar(MemoryPlan(memory)) }
                 if !facts.speeds.isEmpty { muted(facts.speeds.joined(separator: " · ")) }
+                if let waiting = facts.waiting { muted(waiting) }
                 if !facts.isLocal {
                     if let key = model.key.flatMap(ModelFacts.key) { muted(key) }
                     if let cost = facts.cost { muted(cost) }
