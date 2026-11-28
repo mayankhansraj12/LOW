@@ -3,8 +3,7 @@ import Foundation
 import LowModels
 import LowProtocol
 
-// The real side effects behind `AppEnvironment`. (Package S9 replaces `SilentNotifier`
-// with the UNUserNotificationCenter notifier in Notifier.swift.)
+// The real side effects behind `AppEnvironment`; the notifier is in Notifier.swift.
 
 extension AppEnvironment {
     @MainActor static func live() -> AppEnvironment {
@@ -12,15 +11,6 @@ extension AppEnvironment {
             notifier: SystemNotifier(), clipboard: SystemClipboard(),
             folders: PanelFolderPicker(), urls: WorkspaceOpener(), defaults: UserDefaultsStore(),
             clock: SystemClock(), info: HostInfo())
-    }
-}
-
-/// Posts nothing yet; sets the Dock badge.
-@MainActor final class SilentNotifier: Notifier {
-    func post(_ note: UserNote) {}
-
-    func setBadge(_ count: Int) {
-        NSApplication.shared.dockTile.badgeLabel = count > 0 ? String(count) : nil
     }
 }
 

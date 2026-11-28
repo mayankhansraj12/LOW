@@ -315,6 +315,7 @@ struct AppModelShellTests {
     func notifying() async throws {
         let host = twoSessions()
         let app = await app(host)
+        app.startNotifications()
         await app.select("s1")
         app.apply([
             .app(.status(id: "s2", status: .needsApproval, detail: "edit tests/parser.rs"))

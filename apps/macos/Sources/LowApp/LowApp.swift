@@ -40,6 +40,8 @@ struct LowApp: App {
                 }
                 .task {
                     await model.start()
+                    // Once, with the lists loaded: a click that started LOW finds its session.
+                    model.startNotifications()
                     if let selfTest {
                         await selfTest.run()
                     } else if Launch.options.demo {

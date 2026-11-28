@@ -28,13 +28,18 @@ public struct Toast: Identifiable, Hashable, Sendable {
         case unarchive(OpenRef)
         /// "New session" in a project just added.
         case newSession(ProjectID)
+        /// "Start a session": a model just downloaded.
+        case startSession
+        /// "Show": the model manager, for a download that failed.
+        case showDownloads
 
         /// The button's words.
         public var label: String {
             switch self {
-            case .show: "Show"
+            case .show, .showDownloads: "Show"
             case .unarchive: "Undo"
             case .newSession: "New session"
+            case .startSession: "Start a session"
             }
         }
     }
@@ -274,7 +279,6 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
     @ObservationIgnored private var everConnected = false
     @ObservationIgnored private var restored = false
     @ObservationIgnored private var nextToast = 1
-    @ObservationIgnored private var badge = 0
     /// Projects with a `session.open` of ours under way: its failure is ours to show.
     @ObservationIgnored private var opening: [ProjectID: Int] = [:]
     @ObservationIgnored private var focusedPane: Pane?
@@ -373,7 +377,6 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         } catch {
             toast(error)
         }
-        updateBadge()
     }
 
     public func refreshSessions(_ project: ProjectID) async {
@@ -382,7 +385,6 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         } catch {
             toast(error)
         }
-        updateBadge()
     }
 
     // MARK: Selecting
@@ -754,6 +756,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
 
     /// LOW became the front application, or another one did.
     public func appActiveChanged(_ active: Bool) {
+        notifications.setFrontmost(active)
         guard active != isFrontmost else { return }
         isFrontmost = active
     }
@@ -911,7 +914,46 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             await unarchive(ref)
         case .newSession(let project):
             await newSession(in: project)
+        case .startSession:
+            route = .workspace
+            await newSession()
+        case .showDownloads:
+            openModels()
         }
+    }
+
+    /// The notification policy, with what it says while LOW is in front drawn as the
+    /// window's toasts and their buttons (6.7). Call once, right after `start()`.
+    public func startNotifications() {
+        connectNotifications()
+        notifications.onToast = { [weak self] note in self?.showNote(note) }
+    }
+
+    /// A note as a toast (6.7, "In the app"): "Show" opens its session, "Start a session"
+    /// follows a model that is ready, "Show" opens the model manager after a failed
+    /// download. A later note about a session replaces the earlier one.
+    public func showNote(_ note: InAppNote) {
+        let action: Toast.Action?
+        if let session = note.note.session {
+            action = .show(session)
+            toasts.removeAll { $0.action == action }
+        } else {
+            switch note.kind {
+            case .modelReady: action = .startSession
+            case .downloadFailed: action = .showDownloads
+            default: action = nil
+            }
+        }
+        let kind: Toast.Kind =
+            switch note.kind {
+            case .modelReady: .success
+            case .failed, .downloadFailed: .error
+            default: .warning
+            }
+        toast(
+            Toast(
+                id: 0, kind: kind, title: note.note.title, message: note.note.body,
+                action: action))
     }
 
     /// Viewing a session withdraws what was said about it (6.7 rule 3).
@@ -940,12 +982,17 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             case .session, .term, .job:
                 break
             }
+            if case .app(.status(let id, let status, _)) = event, before?.status != status {
+                // A word about it in a toast still shown is out of date (6.7 rule 3); the
+                // notification policy, below, says what is new.
+                toasts.removeAll { $0.action == .show(id) }
+            }
             for part in parts { part.apply(event) }
-            if case .app(.status(let id, let status, let detail)) = event {
-                statusChanged(id, from: before?.status, to: status, detail: detail)
+            if case .app(.status(let id, .finished, _)) = event, isOnScreen(id) {
+                // A turn that ends on screen has been seen.
+                Task { try? await client.seen(id) }
             }
         }
-        updateBadge()
     }
 
     private func apply(_ event: AppEvent) {
@@ -974,45 +1021,6 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             Toast(
                 id: 0, kind: .success, title: "Engine restarted. Your sessions were resumed."))
         if let selection { await select(selection) }
-    }
-
-    /// A session's state changed: mark it seen when it finished on screen, and tell the
-    /// user in a toast when a session that is not on screen needs them or failed, while LOW
-    /// is in front (6.7; in the background the notifier posts instead).
-    private func statusChanged(
-        _ id: SessionID, from old: SessionStatus?, to new: SessionStatus, detail: String?
-    ) {
-        if new == .finished && isOnScreen(id) {
-            Task { try? await client.seen(id) }
-        }
-        guard old != new else { return }
-        // A later word about the same session replaces the earlier one.
-        toasts.removeAll { $0.action == .show(id) }
-        guard [.needsApproval, .asked, .failed].contains(new), isFrontmost, !isOnScreen(id)
-        else { return }
-        let row = sidebar.row(id)
-        let title = row.map { $0.title.isEmpty ? "New session" : $0.title } ?? "A session"
-        let project = sidebar.project(of: id).flatMap { sidebar.project($0) }?.name
-        var message = project.map { "\(title) (\($0))" } ?? title
-        if let detail, !detail.isEmpty {
-            message += ": " + (new == .asked ? String(detail.prefix(80)) : detail)
-        }
-        let heading: String
-        let kind: Toast.Kind
-        switch new {
-        case .needsApproval: (heading, kind) = ("Approval needed", .warning)
-        case .asked: (heading, kind) = ("LOW has a question", .warning)
-        default: (heading, kind) = ("Session failed", .error)
-        }
-        toast(Toast(id: 0, kind: kind, title: heading, message: message, action: .show(id)))
-    }
-
-    /// The Dock badge: the sessions that need the user (6.7 rule 5).
-    private func updateBadge() {
-        let count = sidebar.needYouCount
-        guard count != badge else { return }
-        badge = count
-        env.notifier.setBadge(count)
     }
 
     private var now: Int { Int(env.clock.now().timeIntervalSince1970) }
