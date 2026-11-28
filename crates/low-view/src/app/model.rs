@@ -678,6 +678,26 @@ impl AppModel {
         }
     }
 
+    /// The session on screen is open in another LOW program: the chat area's empty state
+    /// (ui-spec.md 6.11), its title and its text naming the program and its process.
+    pub fn open_elsewhere(&self) -> Option<(&'static str, String)> {
+        let id = self.active.as_ref()?;
+        if self.is_live(id) {
+            return None;
+        }
+        let h = self.elsewhere.get(id)?;
+        let program = match h.app.as_deref() {
+            Some("terminal" | "interactive") => "low in a terminal",
+            Some("app") => "the LOW app",
+            Some("headless") => "low without a window",
+            _ => "another LOW program",
+        };
+        Some((
+            "This session is open elsewhere",
+            format!("It is in use by {program} (process {}).", h.pid),
+        ))
+    }
+
     /// The inspector's tab, and whether it is shown at the window's width.
     pub fn inspector_shown(&self) -> Option<InspectorTab> {
         self.layout

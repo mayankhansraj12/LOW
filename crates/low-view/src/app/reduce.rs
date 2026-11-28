@@ -923,13 +923,18 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
         }
         Outcome::OpenFailed { request, error } => open_failed(m, request, &error),
         Outcome::OpenElsewhere { request, holder } => {
-            let error = format!(
-                "this session is open in another LOW process ({holder}); close it there first"
-            );
-            if let OpenSession::Resume { id, .. } = &request {
-                m.elsewhere.insert(id.clone(), holder);
-            }
-            open_failed(m, request, &error)
+            let OpenSession::Resume { id, .. } = &request else {
+                let error = format!(
+                    "this session is open in another LOW process ({holder}); close it there first"
+                );
+                return open_failed(m, request, &error);
+            };
+            // The chat area says so while it stays selected, with Try again (6.11).
+            let id = id.clone();
+            m.elsewhere.insert(id.clone(), holder);
+            m.opening.retain(|r| *r != request);
+            m.open.retain(|o| o.id != id || o.live);
+            vec![Effect::SaveState]
         }
         Outcome::ProjectAdded(Ok(p)) => {
             let id = p.id.clone();
@@ -1410,10 +1415,15 @@ mod tests {
         assert_eq!(fx, [Effect::SaveState]);
         assert_eq!(m.elsewhere.get(&sid("a1")), Some(&holder));
         assert!(m.open.is_empty());
-        assert!(
-            m.toasts[0].text.contains("(terminal, pid 4242)"),
-            "{}",
-            m.toasts[0].text
+        // It stays selected: the chat area says where it is open, no toast.
+        assert_eq!(m.active, Some(sid("a1")));
+        assert!(m.toasts.is_empty());
+        assert_eq!(
+            m.open_elsewhere(),
+            Some((
+                "This session is open elsewhere",
+                "It is in use by low in a terminal (process 4242).".to_string()
+            ))
         );
         // Try again, once the other process let it go.
         open(&mut m, "a", "a1");

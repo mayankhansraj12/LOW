@@ -195,3 +195,44 @@ fn the_filter_menu_groups_lists_by_time_and_shows_archived_sessions() {
         Some("Grouped by project, archived shown")
     );
 }
+
+/// A session another LOW program holds stays selected, and the chat area says which one
+/// holds it, with Try again (ui-spec.md 6.11).
+#[test]
+fn a_session_open_elsewhere_says_who_has_it_and_tries_again() {
+    use low_types::{Holder, OpenSession};
+    let mut h = harness();
+    h.run_ok();
+    let (project, id) = (ProjectId("api".into()), SessionId("s1".into()));
+    h.state_mut()
+        .apply(AppAction::Ui(low_view::app::UiAction::SelectSession {
+            project: project.clone(),
+            id: id.clone(),
+        }));
+    h.state_mut().apply(AppAction::Done(Outcome::OpenElsewhere {
+        request: OpenSession::Resume {
+            project: project.clone(),
+            id: id.clone(),
+        },
+        holder: Holder {
+            pid: 4242,
+            app: Some("terminal".into()),
+        },
+    }));
+    h.state_mut().effects.clear();
+    h.run_ok();
+    assert!(h.query_by_label("This session is open elsewhere").is_some());
+    assert!(
+        h.query_by_label("It is in use by low in a terminal (process 4242).")
+            .is_some()
+    );
+    h.get_by_role_and_label(Role::Button, "Try again").click();
+    h.run_ok();
+    assert!(
+        h.state()
+            .effects
+            .contains(&Effect::Open(OpenSession::Resume { project, id })),
+        "{:?}",
+        h.state().effects
+    );
+}

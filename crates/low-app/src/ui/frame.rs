@@ -756,6 +756,24 @@ fn chat_area(
         panel.show(ui, |ui| loading(ui, cache, what));
         return;
     }
+    // Selected, and open in another program (6.11): "Try again" opens it once it is free.
+    if let (Some((title, text)), Some(id)) = (model.open_elsewhere(), model.active.clone()) {
+        panel.show(ui, |ui| {
+            centred(ui, |ui| {
+                let mut again = false;
+                ui.add(
+                    EmptyState::new(title)
+                        .icon(Icon::Info)
+                        .text(text)
+                        .primary("Try again", &mut again),
+                );
+                if again && let Some(project) = model.project_of(&id).cloned() {
+                    out.push(UiAction::SelectSession { project, id });
+                }
+            });
+        });
+        return;
+    }
     match (model.active_row(), session) {
         (Some(row), Some(s)) => {
             // Each session gets its own ids, so scroll positions and panel sizes stay
