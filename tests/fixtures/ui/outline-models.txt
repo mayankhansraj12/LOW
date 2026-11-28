@@ -28,6 +28,7 @@ list Sessions
 button Local model bonsai-2.5-27b
 button Stop model
 button Local models
+button Usage
 button Settings
 [egui] splitter Resize sidebar
 

@@ -1107,6 +1107,7 @@ List Sessions
   Label = No projects yet
   Button Add a project
 Button Local models
+Button Usage
 Button Settings
 Splitter Resize sidebar = 264 points
 Button Sidebar (on)
@@ -1123,6 +1124,7 @@ List Sessions
   Row api-server, project
   Row Check for dead links = Idle, api-server, 3d
 Button Local models
+Button Usage
 Button Settings
 Splitter Resize sidebar = 264 points
 Button Sidebar (on)
@@ -1146,6 +1148,7 @@ List Sessions
   Row Check for dead links = Idle, notes-site, 3d
   Row Move the site to a new host = Idle, notes-site, 8 Nov
 Button Local models
+Button Usage
 Button Settings
 Splitter Resize sidebar = 264 points
 Splitter Resize inspector = 360 points

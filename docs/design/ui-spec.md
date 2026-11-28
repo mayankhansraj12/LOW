@@ -3129,7 +3129,7 @@ Braces mark the parts that vary.
 | Session row | row | {title} | "{state word}, {detail}, {project}, {time}"; selected |
 | Local model row | button | Local model {name} | "Ready, 7.9 of 10.6 gigabytes, 1 waiting" |
 | Its Stop button, and the inspector's Model tab's | button | Stop model | |
-| Navigation rows | button | Local models; Settings | selected |
+| Navigation rows | button | Local models; Usage; Settings | selected |
 | Sidebar toggle, inspector toggle | toggle button | Sidebar; Inspector | pressed |
 | Pane grips | splitter | Resize sidebar; Resize inspector | the pane's width, "260 points" |
 | Session title | heading | {title} | |

@@ -26,6 +26,8 @@ pub mod names {
     /// Stop a local model's server: the sidebar foot's model row, the inspector's Model tab.
     pub const STOP_MODEL: &str = "Stop model";
     pub const LOCAL_MODELS: &str = "Local models";
+    /// The navigation row to the Usage screen, and the screen.
+    pub const USAGE: &str = "Usage";
     pub const SETTINGS: &str = "Settings";
     pub const SIDEBAR: &str = "Sidebar";
     pub const INSPECTOR: &str = "Inspector";
@@ -136,7 +138,7 @@ pub mod names {
     pub const REMEMBER: &str = "Remember";
 
     /// Every name, in the order of `tests/fixtures/ui/a11y-names.txt`.
-    pub const ALL: [&str; 84] = [
+    pub const ALL: [&str; 85] = [
         NEW_SESSION,
         SEARCH_SESSIONS,
         FILTER_SESSIONS,
@@ -146,6 +148,7 @@ pub mod names {
         LOCAL_MODEL,
         STOP_MODEL,
         LOCAL_MODELS,
+        USAGE,
         SETTINGS,
         SIDEBAR,
         INSPECTOR,

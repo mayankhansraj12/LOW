@@ -228,7 +228,10 @@ fn escape(ctx: &Context, model: &AppModel, search_had_focus: bool, out: &mut Vec
         UiAction::DismissToast(t.id)
     } else if model.layout.drawer.is_some() {
         UiAction::CloseDrawer
-    } else if matches!(model.route, Route::Models(_) | Route::Settings(_)) {
+    } else if matches!(
+        model.route,
+        Route::Models(_) | Route::Settings(_) | Route::Usage
+    ) {
         UiAction::LeaveRoute
     } else {
         return;
@@ -270,7 +273,9 @@ pub fn frame(
             pages::settings::settings_page(ui, model, cache, &mut out);
             escape(&ctx, model, false, &mut out);
         }
-        Route::Workspace | Route::Models(_) => workspace(ui, model, cache, session, &mut out),
+        Route::Workspace | Route::Models(_) | Route::Usage => {
+            workspace(ui, model, cache, session, &mut out)
+        }
     }
     dialogs(&ctx, model, cache, &mut out);
     plan_welcome(&ctx, model, &mut out);
@@ -455,6 +460,13 @@ fn workspace(
         drawers(&ctx, model, cache, area, shown, session.as_mut(), out);
         escape(&ctx, model, search_had_focus, out);
         models_page(ui, model, cache, view, out);
+        session_dialogs(&ctx, session.as_mut(), false);
+        return;
+    }
+    if model.route == Route::Usage {
+        drawers(&ctx, model, cache, area, shown, session.as_mut(), out);
+        escape(&ctx, model, search_had_focus, out);
+        pages::usage::usage_page(ui, model, cache, out);
         session_dialogs(&ctx, session.as_mut(), false);
         return;
     }

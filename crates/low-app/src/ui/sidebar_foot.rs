@@ -1,5 +1,5 @@
 //! The sidebar's foot (ui-spec.md 6.1.1): the local model and what it is doing, the
-//! downloads running, and the way to the model manager and settings.
+//! downloads running, and the way to the model manager, the Usage screen and settings.
 //!
 //! [`sidebar_foot`] draws from [`low_view::app::ModelsState`] (the models to choose, read
 //! at start-up, and the downloads) and reports clicks as [`UiAction`]s. The model row
@@ -13,6 +13,7 @@ use crate::ui::icons::{self, Glyph, Icon};
 use crate::ui::theme::{self, Fit, Type, look};
 use crate::ui::widgets::{Button, IconButton, Keys, NavRow, Popover};
 use egui::{Rect, Response, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2};
+use low_view::app::usage::UsageAction;
 use low_view::app::{
     AppModel, FootLine, ModelDownload, ModelsAction, ModelsState, ModelsTab, Route,
     SettingsSection, UiAction,
@@ -30,7 +31,7 @@ pub fn height(ui: &Ui, model: &AppModel) -> f32 {
     let t = look.tokens();
     let small = look.line(Type::Small);
     let s = &model.models;
-    let mut rows = vec![look.size.row, look.size.row];
+    let mut rows = vec![look.size.row, look.size.row, look.size.row];
     if s.foot().is_some() {
         rows.push(2.0 * t.space.sp6 + look.line(Type::UiMedium) + ROW_GAP + small);
     }
@@ -90,6 +91,21 @@ pub fn sidebar_foot(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {
                 .selected(matches!(model.route, Route::Models(_)));
             if ui.add(models).clicked() {
                 out.push(UiAction::Models(ModelsAction::Open(s.tab)));
+            }
+            let usage = NavRow::new(Icon::Usage, names::USAGE)
+                .keycap(Keys::of_os(
+                    egui::KeyboardShortcut::new(
+                        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                        egui::Key::U,
+                    ),
+                    ui.ctx().os(),
+                ))
+                .selected(model.route == Route::Usage);
+            if ui.add(usage).clicked() {
+                out.push(UiAction::Usage(UsageAction::Open {
+                    range: None,
+                    session: None,
+                }));
             }
             let keys = Keys::of_os(
                 egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Comma),
