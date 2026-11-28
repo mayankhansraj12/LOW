@@ -49,8 +49,8 @@ const STOPPED_PULL: &str = "Stopped. Starting it again resumes the download.";
 /// A sign-in's note while the browser is open.
 const SIGN_IN_WAITING: &str = "Waiting for you to finish signing in in your browser";
 
-/// Package R2: answer `jobs.start`, `jobs.cancel` and `jobs.list` (`dispatch.rs` says what a
-/// handler may use).
+/// Package R2: answer `jobs.start`, `jobs.cancel`, `jobs.list` and `jobs.discard`
+/// (`dispatch.rs` says what a handler may use).
 pub(crate) async fn handle(ctx: &Arc<Ctx>, req: &Request) -> Option<Reply> {
     let jobs = ctx.state::<Jobs>();
     Some(match req {
@@ -59,6 +59,7 @@ pub(crate) async fn handle(ctx: &Arc<Ctx>, req: &Request) -> Option<Reply> {
         Request::JobsList(_) => Reply::ok(&JobList {
             jobs: jobs.list(&ctx.host),
         }),
+        Request::JobsDiscard(p) => jobs.discard(ctx, p.job),
         _ => return None,
     })
 }
@@ -323,6 +324,21 @@ impl Jobs {
     /// Running jobs, then downloads that stopped and can be started again: those the host
     /// keeps for later (also from an earlier run), and those that failed before they fetched
     /// anything, unless the same spec was started again since.
+    /// `jobs.discard`: forget a download that stopped before it finished and delete what
+    /// it fetched. One still running, or one this host does not know, changes nothing.
+    fn discard(&self, ctx: &Ctx, id: JobId) -> Reply {
+        let mut jobs = self.jobs.lock().unwrap();
+        if jobs.get(&id).is_some_and(|t| !t.finished) {
+            return Reply::empty();
+        }
+        ctx.host.discard_job(low_types::JobId(id.0));
+        // Not listed any more, nor the earlier tries of the same download.
+        if let Some(spec) = jobs.remove(&id).map(|t| t.job.spec) {
+            jobs.retain(|_, t| !(t.finished && t.job.spec == spec));
+        }
+        Reply::empty()
+    }
+
     fn list(&self, host: &Host) -> Vec<Job> {
         let jobs = self.jobs.lock().unwrap();
         let mut out: Vec<Job> = jobs

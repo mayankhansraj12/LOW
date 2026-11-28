@@ -50,6 +50,8 @@ struct Held {
     text_hash: u64,
     blocks: Vec<u64>,
     summary: Option<ToolSummary>,
+    /// A tool cell's line count.
+    lines: Option<u32>,
 }
 
 impl Held {
@@ -60,6 +62,7 @@ impl Held {
             text_hash: hash_str(full),
             blocks: cell.blocks.iter().map(hash_block).collect(),
             summary: cell.summary.clone(),
+            lines: cell.lines,
         }
     }
 }
@@ -113,9 +116,10 @@ impl Sent {
             return;
         };
         let start = out.len();
-        // A summary or an elapsed time cannot be taken away by `meta`.
+        // A summary, an elapsed time or a line count cannot be taken away by `meta`.
         let cleared = (held.summary.is_some() && cell.summary.is_none())
-            || (self.elapsed.is_some() && cell.elapsed_ms.is_none());
+            || (self.elapsed.is_some() && cell.elapsed_ms.is_none())
+            || (held.lines.is_some() && cell.lines.is_none());
         if held.head != head_hash(cell) || cleared {
             return self.put(av, cell, full, next, out);
         }
@@ -172,8 +176,9 @@ impl Sent {
         let elapsed = (self.elapsed != cell.elapsed_ms)
             .then_some(cell.elapsed_ms)
             .flatten();
+        let lines = (held.lines != cell.lines).then_some(cell.lines).flatten();
         let streaming = !streaming_sent && self.streaming != cell.streaming;
-        if streaming || summary.is_some() || elapsed.is_some() {
+        if streaming || summary.is_some() || elapsed.is_some() || lines.is_some() {
             cell.version = next();
             out.push(CellPatch::Meta {
                 index: cell.index,
@@ -181,10 +186,10 @@ impl Sent {
                 streaming: cell.streaming,
                 summary,
                 elapsed_ms: elapsed,
-                // Seam S3: DATA sends a tool cell's line count when it changes.
-                lines: None,
+                lines,
             });
             held.summary = cell.summary.clone();
+            held.lines = cell.lines;
         }
         if out.len() == start {
             // Nothing the client sees changed (e.g. output past the host's cap).

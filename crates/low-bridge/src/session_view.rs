@@ -127,8 +127,10 @@ fn wire_cell(index: usize, c: &vs::Cell, ov: &Overlay) -> Cell {
         summary: c.summary.clone(),
         elapsed_ms: elapsed(c, ov),
         attachments: c.attachments.clone(),
-        // Seam S3: DATA counts a tool cell's lines.
-        lines: None,
+        // Only when `text` is a tail, so the client cannot count them itself, and once the
+        // call ends: while it streams the count changes with every line.
+        lines: (kind == CellKind::Tool && !streaming(c, ov) && c.text.len() > TOOL_TEXT_TAIL)
+            .then_some(c.lines),
     }
 }
 
@@ -705,8 +707,7 @@ impl SessionView {
             last_turn: s.last_turn.clone(),
             server: self.server.clone(),
             loading: self.loading.clone(),
-            // Seam S3: DATA sets it from the compaction that runs.
-            compacting: false,
+            compacting: s.compaction.is_some(),
             problem: s.problem.clone(),
         }
     }

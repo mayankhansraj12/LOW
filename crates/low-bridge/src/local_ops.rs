@@ -1,4 +1,4 @@
-//! `models.list`, `models.run` and `models.stop`: the models to choose
+//! `models.list`, `models.run`, `models.stop`, `models.delete` and `server.log`: the models to choose
 //! (`Host::model_rows`), and starting and stopping a local model's llama-server through
 //! the host's local models hub.
 //!
@@ -9,9 +9,14 @@
 //!   `server`. A model config.toml does not have is `bad_params`.
 //! - `models.stop` answers once the server, or its load, has stopped. Stopping a model
 //!   that is not running is not an error.
+//! - `models.delete` takes a model's entry out of config.toml, and its file when asked:
+//!   `bad_params` while a session uses it or its server runs (the words say which), and
+//!   for a model config.toml does not have; `io` when the file cannot be deleted.
+//! - `server.log` sends the last lines of a model's server log, at most 500.
 
 use crate::dispatch::{Ctx, Reply};
-use crate::wire::{ErrorKind, ModelRowList, Request};
+use crate::wire::{ErrorKind, ModelRowList, Request, ServerLog};
+use low_core::host::{HostError, SERVER_LOG_MAX};
 use std::sync::Arc;
 
 pub(crate) async fn handle(ctx: &Arc<Ctx>, req: &Request) -> Option<Reply> {
@@ -32,6 +37,29 @@ pub(crate) async fn handle(ctx: &Arc<Ctx>, req: &Request) -> Option<Reply> {
             Ok(_) => Reply::empty(),
             Err(e) => Reply::error(ErrorKind::Io, format!("{e:#}")),
         },
+        R::ModelsDelete(p) => match ctx.host.delete_model(&p.id, p.delete_file).await {
+            Ok(()) => Reply::empty(),
+            Err(e) => match e.downcast_ref::<HostError>() {
+                Some(HostError::Invalid(words)) => {
+                    Reply::error(ErrorKind::BadParams, words.clone())
+                }
+                _ => Reply::error(ErrorKind::Io, format!("{e:#}")),
+            },
+        },
+        R::ServerLog(p) => {
+            if ctx.host.config().local_model(&p.model).is_none() {
+                return Some(Reply::error(
+                    ErrorKind::BadParams,
+                    format!("config.toml has no local model {}", p.model),
+                ));
+            }
+            let (host, model) = (ctx.host.clone(), p.model.clone());
+            let lines = (p.lines as usize).min(SERVER_LOG_MAX);
+            match tokio::task::spawn_blocking(move || host.server_log(&model, lines)).await {
+                Ok(lines) => Reply::ok(&ServerLog { lines }),
+                Err(e) => Reply::error(ErrorKind::Io, e.to_string()),
+            }
+        }
         _ => return None,
     })
 }
