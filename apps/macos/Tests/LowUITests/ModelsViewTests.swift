@@ -97,7 +97,7 @@ struct ModelsViewTests {
         #expect(
             outline(models, .installed)
                 == head("Installed") + machine + [
-                    running, "button | Stop", "button | Details", files,
+                    running, "button | Stop", "button | Benchmark", "button | Details", files,
                 ])
         #expect(
             outline(models, .catalog).prefix(head("Catalog").count + machine.count + 2)
@@ -114,7 +114,8 @@ struct ModelsViewTests {
                     finished, "button | Clear finished",
                 ])
         #expect(
-            outline(models, .running) == head("Running") + machine + [running, "button | Stop"])
+            outline(models, .running)
+                == head("Running") + machine + [running, "button | Stop", "button | Benchmark"])
 
         // With a way to start a session, a finished download offers one.
         models.tab = .downloads

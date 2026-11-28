@@ -10,8 +10,10 @@ import Observation
 /// manager makes its own unless it is given the app's (`init(client:env:jobs:)`).
 ///
 /// Of the model buttons the host serves "Make default" (`settings.set default_model`), Run
-/// (`models.run`) and Stop (`models.stop`, which asks first while sessions use the model).
-/// Benchmark and Remove have no method yet, so they are not offered (`served`).
+/// (`models.run`), Stop (`models.stop`, which asks first while sessions use the model) and
+/// Benchmark (a `bench` job, which waits for a session's turn to end, measures the model
+/// and writes its speeds to config.toml). Remove has no method yet, so it is not offered
+/// (`served`).
 @MainActor @Observable public final class ModelsModel: AppPart {
     /// The four views of the page.
     public enum Tab: String, CaseIterable, Codable, Hashable, Sendable {
@@ -55,7 +57,7 @@ import Observation
 
     /// The model buttons the host serves (`served.contains(action)`).
     public nonisolated static let served: Set<Card.Action> = [
-        .run, .stop, .details, .makeDefault,
+        .run, .stop, .benchmark, .details, .makeDefault,
     ]
 
     /// Set by the app: Stop asks first while sessions use the model (the app's dialog).
@@ -92,6 +94,14 @@ import Observation
 
     public func apply(_ event: HostEvent) {
         if ownsJobs { jobs.apply(event) }
+        LocalQueues.of(env).apply(event)
+        // A Benchmark that ended: the speeds are in config.toml, or why not is said.
+        if case .job(let job) = event, case .bench = job.spec, job.state.isFinished {
+            if job.state == .failed {
+                ownProblem = job.message ?? ModelsWords.benchmarkFailed
+            }
+            jobs.modelChoices.refresh()
+        }
     }
 
     /// What went wrong with the last call, for the page's banner.
@@ -208,7 +218,7 @@ import Observation
             if let ctx = installed.ctx { facts.append("\(ModelsFormat.context(ctx)) context") }
             actions = [.run, .benchmark] + (isDefault ? [] : [.makeDefault]) + [.remove]
         }
-        return Card(
+        var card = Card(
             id: installed.id, model: installed.model, state: server == nil ? .stopped : .running,
             isDefault: isDefault, fit: installed.fit,
             file: URL(fileURLWithPath: installed.path).lastPathComponent, path: installed.path,
@@ -216,6 +226,23 @@ import Observation
             actions: actions.filter(Self.served.contains),
             // The overview does not carry the plan's parts (11.4, D8): no bar yet.
             memory: nil)
+        card.benchmarking = isBenchmarking(installed.id)
+        if server != nil {
+            // A running model's facts (6.5): its speeds, then who uses it.
+            let (reads, writes) = speeds(installed.id)
+            if let reads { card.measured.append(.init(label: "Reads", value: StatusFormat.speed(reads))) }
+            if let writes {
+                card.measured.append(.init(label: "Writes", value: StatusFormat.speed(writes)))
+            }
+            if let sessions = server?.sessions, !sessions.isEmpty {
+                var value = "\(sessions.count)"
+                if let queued = server?.queued, !queued.isEmpty {
+                    value += " · \(queued.count) waiting"
+                }
+                card.measured.append(.init(label: "Sessions", value: value))
+            }
+        }
+        return card
     }
 
     /// A card's button.
@@ -230,8 +257,48 @@ import Observation
             } else {
                 await stop(card.id)
             }
-        case .benchmark, .remove: break
+        case .benchmark: await benchmark(card.id)
+        case .remove: break
         }
+    }
+
+    /// "Benchmark": a `bench` job for the model, unless one runs; its end arrives as job
+    /// events.
+    public func benchmark(_ id: String) async {
+        guard !isBenchmarking(id) else { return }
+        busy.insert(id)
+        defer { busy.remove(id) }
+        do {
+            _ = try await jobs.start(.bench(model: id))
+            ownProblem = nil
+        } catch {
+            ownProblem = "\(error)"
+        }
+    }
+
+    /// The latest Benchmark of a model in this run.
+    private func benchJob(_ id: String) -> Job? {
+        jobs.jobs.values
+            .filter {
+                if case .bench(let model) = $0.spec { return model == id }
+                return false
+            }
+            .max { $0.id < $1.id }
+    }
+
+    /// A Benchmark of the model runs now: the button shows the spinner.
+    public func isBenchmarking(_ id: String) -> Bool {
+        benchJob(id).map { !$0.state.isFinished } ?? false
+    }
+
+    /// The model's speeds in tokens a second: as Benchmark measured them in this run, else
+    /// the reading speed config.toml has from an earlier one.
+    public func speeds(_ id: String) -> (reads: Double?, writes: Double?) {
+        if let job = benchJob(id), case .bench(let r)? = job.result {
+            return (r.readTPS, r.genTPS)
+        }
+        let row = jobs.modelChoices.rows.first { $0.id == JobsModel.localPrefix + id }
+        return (row?.readTps.flatMap { $0 > 0 ? $0 : nil }, nil)
     }
 
     /// "Run": `models.run`; the reply comes once the load has started, and `server`
@@ -390,6 +457,22 @@ extension ModelsModel {
         /// The plan's parts for the memory-fit bar (5.10); `nil`: no bar. The overview
         /// does not carry them yet (ui-spec 11.4, D8).
         public var memory: MemoryParts?
+        /// A Benchmark runs: its button shows the spinner and cannot be pressed.
+        public var benchmarking = false
+        /// A running model's facts under a line: "Reads 118 tok/s", "Writes 12.4 tok/s",
+        /// "Sessions 2 · 1 waiting".
+        public var measured: [Fact] = []
+
+        /// One of a running model's facts: a label over a value.
+        public struct Fact: Hashable, Sendable {
+            public var label: String
+            public var value: String
+
+            public init(label: String, value: String) {
+                self.label = label
+                self.value = value
+            }
+        }
 
         public init(
             id: String, model: String, state: State, isDefault: Bool, fit: Fit,

@@ -5,7 +5,8 @@ import SwiftUI
 /// The title row has the model's id in `subheading`, its chips and, at the right, its small
 /// buttons; under it the meta line in `small` `text_muted`, the file in the mono font. When
 /// the host sends the plan's parts (11.4, D8) the memory-fit bar follows: the full bar for a
-/// running model, the thin plan bar for a stopped one.
+/// running model, the thin plan bar for a stopped one. A running model's facts close it,
+/// under a `border_subtle` line: its speeds as Benchmark measured them, and its sessions.
 struct ModelCard: View {
     let card: ModelsModel.Card
     let isBusy: Bool
@@ -24,6 +25,9 @@ struct ModelCard: View {
                     case .running: FitBar(MemoryPlan(memory))
                     case .stopped: FitBar(MemoryPlan(memory), form: .plan)
                     }
+                }
+                if !card.measured.isEmpty {
+                    facts
                 }
             }
             .padding(Tokens.Space.sp16)
@@ -79,6 +83,23 @@ struct ModelCard: View {
             .accessibilityHidden(true)
     }
 
+    /// "Reads 118 tok/s", "Writes 12.4 tok/s", "Sessions 2 · 1 waiting": each a label in
+    /// `micro` `text_muted` over its value in `ui_medium`.
+    private var facts: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.sp12) {
+            Rectangle().fill(look.color(.borderSubtle)).frame(height: 1)
+            HStack(alignment: .top, spacing: Tokens.Space.sp24) {
+                ForEach(card.measured, id: \.label) { fact in
+                    VStack(alignment: .leading, spacing: Tokens.Space.sp2) {
+                        Text(fact.label).lowFont(.micro).foregroundStyle(look.color(.textMuted))
+                        Text(fact.value).lowFont(.uiMedium).foregroundStyle(look.color(.text))
+                    }
+                }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
     @ViewBuilder private func button(_ action: ModelsModel.Card.Action) -> some View {
         switch action {
         case .details:
@@ -104,7 +125,12 @@ struct ModelCard: View {
             }
         case .remove:
             LowButton(action.label, variant: .danger, size: .small) { perform(action) }
-        case .stop, .benchmark:
+        case .benchmark:
+            // The spinner while it measures; pressing it again does nothing meanwhile.
+            LowButton(action.label, size: .small, isLoading: card.benchmarking) {
+                if !card.benchmarking { perform(action) }
+            }
+        case .stop:
             LowButton(action.label, size: .small) { perform(action) }
         }
     }

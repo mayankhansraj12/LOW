@@ -47,12 +47,12 @@ struct ModelsModelTests {
         #expect(cards[0].state == .running)
         #expect(cards[0].file == "granite-4.2-3b-Q4_K_M.gguf")
         #expect(cards[0].facts == "2.0 GB on disk · port 41231 · 32K context")
-        #expect(cards[0].actions == [.stop, .details])
+        #expect(cards[0].actions == [.stop, .benchmark, .details])
         #expect(cards[0].isDefault == false)
         // The overview carries no plan parts (ui-spec 11.4, D8): no memory-fit bar.
         #expect(cards[0].memory == nil)
         #expect(models.runningCards.map(\.id) == ["granite-4.2-3b"])
-        #expect(models.runningCards[0].actions == [.stop])
+        #expect(models.runningCards[0].actions == [.stop, .benchmark])
         #expect(models.catalogRows.first?.action == .installed)
         #expect(models.downloads.map(\.state) == [.failed, .paused, .finished])
         #expect(ModelsModel.Tab.allCases.map(models.count) == [1, nil, 2, 1])
@@ -71,9 +71,9 @@ struct ModelsModelTests {
         #expect(card.state == .stopped)
         #expect(card.fit == .fits)
         #expect(card.facts == "1.9 GB on disk · 64K context")
-        // Benchmark and Remove… have no host method: Run and Make default are offered.
-        #expect(card.actions == [.run, .makeDefault])
-        #expect(ModelsModel.served == [.run, .stop, .details, .makeDefault])
+        // Remove… has no host method: Run, Benchmark and Make default are offered.
+        #expect(card.actions == [.run, .benchmark, .makeDefault])
+        #expect(ModelsModel.served == [.run, .stop, .benchmark, .details, .makeDefault])
 
         await models.perform(.makeDefault, on: card)
         #expect(
@@ -82,7 +82,7 @@ struct ModelsModelTests {
             ])
         let after = try #require(models.installedCards.first)
         #expect(after.isDefault)
-        #expect(after.actions == [.run])
+        #expect(after.actions == [.run, .benchmark])
         // The sidebar foot follows the new default.
         #expect(models.jobs.foot.local == .init(name: "granite-4.2-3b", state: .stopped))
     }
@@ -97,7 +97,7 @@ struct ModelsModelTests {
         await models.jobs.refreshOverview()
         #expect(models.tab == .installed)
         let card = try #require(models.installedCards.first)
-        #expect(card.actions == [.stop, .details])
+        #expect(card.actions == [.stop, .benchmark, .details])
         await models.perform(.details, on: card)
         #expect(models.tab == .running)
         #expect(ModelsModel(client: FakeHost(), env: env).tab == .running)
@@ -115,7 +115,7 @@ struct ModelsModelTests {
         let models = ModelsModel(client: host, env: JobsFixture.env(defaultModel: nil))
         await models.jobs.refreshOverview()
         let running = try #require(models.runningCards.first)
-        #expect(running.actions == [.stop])
+        #expect(running.actions == [.stop, .benchmark])
         #expect(Card.Action.stop.label == "Stop")
         await models.perform(.stop, on: running)
         #expect(host.params(of: "models.stop") == [["model": "granite-4.2-3b"]])
@@ -129,7 +129,7 @@ struct ModelsModelTests {
                 installed: [JobsFixture.installed("granite-4.2-3b")]))
         await models.jobs.refreshOverview()
         let stopped = try #require(models.installedCards.first)
-        #expect(stopped.actions == [.run, .makeDefault])
+        #expect(stopped.actions == [.run, .benchmark, .makeDefault])
         await models.perform(.run, on: stopped)
         #expect(host.params(of: "models.run") == [["model": "granite-4.2-3b"]])
 
@@ -149,6 +149,52 @@ struct ModelsModelTests {
     }
 
     typealias Card = ModelsModel.Card
+
+    @Test("Benchmark starts a bench job, shows the spinner meanwhile, then the speeds")
+    func benchmark() async throws {
+        let overview = ModelsOverview(
+            machine: JobsFixture.machine(), installed: [JobsFixture.installed("granite-4.2-3b")],
+            running: [JobsFixture.server("granite-4.2-3b")])
+        let host = JobsFixture.host(overview)
+        let started = Job(
+            id: 7, spec: .bench(model: "granite-4.2-3b"), title: "Benchmark granite-4.2-3b",
+            state: .running, started: 1, updated: 1)
+        host.on(RPC.JobsStart.self) { _ in JobStarted(job: started) }
+        let models = ModelsModel(client: host, env: JobsFixture.env(defaultModel: nil))
+        await models.jobs.refreshOverview()
+        let card = try #require(models.runningCards.first)
+        await models.perform(.benchmark, on: card)
+        #expect(
+            host.params(of: "jobs.start") == [["spec": ["kind": "bench", "model": "granite-4.2-3b"]]])
+        #expect(models.isBenchmarking("granite-4.2-3b"))
+        #expect(models.runningCards.first?.benchmarking == true)
+        // Pressed again while it runs: nothing more is asked.
+        await models.benchmark("granite-4.2-3b")
+        #expect(host.params(of: "jobs.start").count == 1)
+
+        var done = started
+        done.state = .done
+        done.message = "Reads 412.5 tokens a second, writes 38.2"
+        done.result = .bench(BenchResult(model: "granite-4.2-3b", readTPS: 412.5, genTPS: 38.2))
+        models.apply(.job(done))
+        let after = try #require(models.runningCards.first)
+        #expect(after.benchmarking == false)
+        #expect(
+            after.measured == [
+                .init(label: "Reads", value: "413 tok/s"), .init(label: "Writes", value: "38 tok/s"),
+            ])
+        #expect(models.speeds("granite-4.2-3b").reads == 412.5)
+        #expect(models.problem == nil)
+
+        // A Benchmark that fails says why.
+        var failed = started
+        failed.id = 8
+        failed.state = .failed
+        failed.message = "the server answered 500"
+        models.apply(.job(failed))
+        #expect(models.problem == "the server answered 500")
+        #expect(models.speeds("granite-4.2-3b").reads == nil)
+    }
 
     @Test("a running server the config does not list still has a card")
     func strayServer() async {

@@ -19,6 +19,8 @@ public enum ModelsWords {
     public static let running = "Running"
     public static let defaultChip = "Default"
     public static let onDisk = "on disk"
+    /// A Benchmark that failed without saying why.
+    public static let benchmarkFailed = "The model could not be measured."
 
     // The catalog.
     public static let download = "Download"

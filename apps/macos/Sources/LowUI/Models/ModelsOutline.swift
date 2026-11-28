@@ -149,7 +149,9 @@ public enum ModelsOutline {
     private static func meta(_ card: ModelsModel.Card) -> String {
         let line = [card.file, card.facts].compactMap { $0 }.filter { !$0.isEmpty }
             .joined(separator: " · ")
-        return line.isEmpty ? "" : ", " + line
+        // A running model's facts: "Reads 118 tok/s, Writes 12.4 tok/s".
+        let facts = card.measured.map { ", \($0.label) \($0.value)" }.joined()
+        return (line.isEmpty ? "" : ", " + line) + facts
     }
 
     /// A download row, its bar and its buttons ("Start a session" only where the app can
