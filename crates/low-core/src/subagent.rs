@@ -21,6 +21,8 @@ pub struct ChildOf {
     pub granted: Vec<Rule>,
     /// The task's description, which its relayed approvals carry.
     pub label: String,
+    /// The session that ran `task`: the child's usage records name it.
+    pub parent: low_types::SessionId,
 }
 
 /// Whether the `task` tool is offered to a model of `kind`: `[agents] enabled`, the engine

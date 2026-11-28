@@ -18,7 +18,7 @@ use low_types::{
     ReasoningControl, ReasoningKind, ReasoningLevel, RequestId, ResultPart, Role, Sampling,
     ServerEvent, ServerStatus, SessionId, SessionInfo, SessionProblem, SessionStats, Shown,
     Snapshot, StopReason, StreamEvent, Timings, Todo, ToolCall, ToolSpec, ToolSummary, TurnStats,
-    Usage,
+    Usage, UsageKind,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
@@ -158,6 +158,9 @@ pub struct Extras {
     pub hooks: Option<Arc<dyn Hooks>>,
     /// This engine is a sub-agent of another session's (`task`).
     pub child: Option<ChildOf>,
+    /// Where each finished request's [`low_types::UsageRecord`] goes besides the session
+    /// log; `None`: the ledger in `EngineConfig.paths` (`[usage] record` decides).
+    pub usage: Option<Arc<dyn crate::usage::UsageSink>>,
 }
 
 /// Why the engine of a saved session starts ([`Extras::resume_kind`]).
@@ -399,6 +402,14 @@ struct Streamed {
     timings: Option<Timings>,
     /// How long each reasoning block took, in order ([`Shown::reasoning_ms`]).
     reasoning_ms: Vec<u64>,
+    /// The model that answered (`StreamEvent::Started`), as the provider named it.
+    served: Option<String>,
+    /// Attempts that failed to start before this one did.
+    retries: u32,
+    /// From the first attempt to the end of the answer.
+    wall_ms: u64,
+    /// From the start of the attempt that answered to its first block.
+    ttft_ms: Option<u64>,
 }
 
 struct Engine {
@@ -466,6 +477,10 @@ struct Engine {
     billing: low_types::Billing,
     /// The model's price before the served model is known; set again on `Op::SetModel`.
     rate: Option<low_types::Rate>,
+    /// Where finished requests are recorded besides the session log.
+    usage: Arc<dyn crate::usage::UsageSink>,
+    /// The number of the session's last recorded request.
+    usage_seq: u32,
 }
 
 /// The built-ins a sub-agent never gets, whatever `[agents] tools` says: it cannot edit,
@@ -642,6 +657,10 @@ impl Engine {
             cfg.kind,
             cfg.pricing.as_ref(),
         );
+        let usage = extras
+            .usage
+            .clone()
+            .unwrap_or_else(|| crate::usage::ledger_sink(&cfg.paths, &cfg.config));
         let mut engine = Self {
             cfg,
             ctx,
@@ -684,6 +703,8 @@ impl Engine {
             book,
             billing,
             rate,
+            usage,
+            usage_seq: 0,
         };
         engine.restore_saved();
         engine.problem = engine
@@ -837,6 +858,7 @@ impl Engine {
         self.todos = saved.todos;
         self.checkpoints = saved.checkpoints;
         self.stats = saved.stats;
+        self.usage_seq = saved.usage_seq;
         // "Allow for this session" outlives a hibernation or a restart.
         for rule in saved.allowed.iter().filter_map(|r| Rule::parse(r)) {
             self.perms.grant_session(rule);
@@ -1141,8 +1163,8 @@ impl Engine {
             problem: self.problem.clone(),
             place: self.place(),
             auto_allowed: Some(self.cfg.auto_allowed),
-            billing: None,
-            price: None,
+            billing: Some(self.billing),
+            price: self.rate.clone(),
         }
     }
 
@@ -1506,7 +1528,7 @@ impl Engine {
         match command {
             Command::Compact => {
                 let cancel = CancellationToken::new();
-                if let Err(e) = self.compact(&cancel).await {
+                if let Err(e) = self.compact(&cancel, None).await {
                     self.notice(Level::Error, format!("compaction failed: {e}"));
                 }
             }
@@ -1531,10 +1553,21 @@ impl Engine {
                     body,
                 });
             }
-            Command::Usage { .. } => {
+            Command::Usage { range } => {
+                let (paths, config) = (self.cfg.paths.clone(), self.cfg.config.clone());
+                let session = self.info.id.clone();
+                let range = Some(range.trim().to_string()).filter(|r| !r.is_empty());
+                let report = tokio::task::spawn_blocking(move || {
+                    crate::usage::report(&paths, &config, range.as_deref(), Some(&session))
+                });
+                let cancel = CancellationToken::new();
+                let body = self
+                    .pump(report, &cancel)
+                    .await
+                    .unwrap_or_else(|e| format!("The usage report failed: {e}"));
                 self.emit(Event::Report {
                     title: "Usage".into(),
-                    body: "Usage history is not available in this version.".into(),
+                    body,
                 });
             }
             Command::Stats => {
@@ -1893,7 +1926,13 @@ impl Engine {
     /// Sum the conversation up and start a new epoch from the summary. Frontends hear of it
     /// as [`Event::CompactionStarted`] and [`Event::CompactionFinished`] around it; outside
     /// a turn the session is busy meanwhile (messages wait, an interrupt stops it).
-    async fn compact(&mut self, cancel: &CancellationToken) -> Result<(), String> {
+    /// `turn`: the running turn's stats, which the summary request joins, and its number;
+    /// `None` outside a turn, where the request joins the session's totals alone.
+    async fn compact(
+        &mut self,
+        cancel: &CancellationToken,
+        turn: Option<(&mut TurnStats, u32)>,
+    ) -> Result<(), String> {
         if self.ctx.epoch_items().is_empty() {
             return Ok(());
         }
@@ -1910,7 +1949,7 @@ impl Engine {
             ..Default::default()
         });
         self.emit(Event::CompactionStarted(compaction));
-        let done = self.summarise(before, cancel).await;
+        let done = self.summarise(before, cancel, turn).await;
         self.compacting = None;
         self.live = None;
         self.busy = compaction.in_turn;
@@ -1918,11 +1957,14 @@ impl Engine {
         done
     }
 
-    /// The compaction itself: the summary request, then the new epoch.
+    /// The compaction itself: the summary request, then the new epoch. The request is
+    /// recorded and counted (in `stats` when a turn runs) as soon as it answers, even when
+    /// its summary turns out empty.
     async fn summarise(
         &mut self,
         before: low_types::ContextMeter,
         cancel: &CancellationToken,
+        turn: Option<(&mut TurnStats, u32)>,
     ) -> Result<(), String> {
         self.notice(
             Level::Info,
@@ -1955,6 +1997,27 @@ impl Engine {
             Err(TurnEnd::Overflow(m)) | Err(TurnEnd::Error(m)) => return Err(m),
             Err(TurnEnd::Shutdown) => return Err("shutting down".into()),
         };
+        let r = self.record_request(
+            UsageKind::Compaction,
+            turn.as_ref().map(|t| t.1),
+            &streamed,
+            false,
+        );
+        match turn {
+            Some((t, _)) => {
+                t.usage.add(&r.usage);
+                t.requests += 1;
+                if let Some(c) = r.cost_usd {
+                    *t.cost_usd.get_or_insert(0.0) += c;
+                }
+                t.unpriced += u32::from(r.unpriced());
+                if let Some(tm) = &streamed.timings {
+                    t.read_ms += tm.prompt_ms;
+                    t.gen_ms += tm.predicted_ms;
+                }
+            }
+            None => self.stats.absorb_request(&r),
+        }
         let summary = streamed.message.text();
         if summary.trim().len() < 40 {
             return Err("the model returned an empty summary".into());
@@ -1996,7 +2059,10 @@ impl Engine {
     ) -> Result<Streamed, TurnEnd> {
         req.cache_key = Some(low_providers::cache_key(&self.info.id.0));
         let mut attempt = 0u32;
+        let first_attempt = Instant::now();
+        let mut this_attempt: Instant;
         let mut stream = loop {
+            this_attempt = Instant::now();
             // Kept across the ops that come meanwhile: a request that is starting (a local
             // server loading, say) is never started again because one came.
             let provider = self.cfg.provider.clone();
@@ -2048,7 +2114,10 @@ impl Engine {
                 }
             }
         };
-        self.stats.requests += 1;
+        // The request counts in the totals of whoever records it (`absorb`,
+        // `absorb_request`), never here: that counted every turn's requests twice.
+        let mut served: Option<String> = None;
+        let mut ttft_ms: Option<u64> = None;
         let mut blocks: BTreeMap<u32, ContentBlock> = BTreeMap::new();
         // A compaction's summary is not an answer: its text stays here, and only its progress
         // (reading, block starts) goes out.
@@ -2071,7 +2140,8 @@ impl Engine {
             tokio::select! {
                 ev = stream.next() => match ev {
                     Some(Ok(ev)) => match ev {
-                        StreamEvent::Started { .. } | StreamEvent::PromptUsage { .. } => {}
+                        StreamEvent::Started { model } => served = Some(model),
+                        StreamEvent::PromptUsage { .. } => {}
                         StreamEvent::ReadProgress { processed, total, cached, ms } => {
                             let tok_per_s = if ms > 0.0 { processed.saturating_sub(cached) as f32 / (ms as f32 / 1000.0) } else { 0.0 };
                             let info = ReadProgressInfo { processed, total, cached, tok_per_s };
@@ -2080,6 +2150,7 @@ impl Engine {
                             self.emit(Event::ReadProgress(info));
                         }
                         StreamEvent::BlockStart { index, kind } => {
+                            ttft_ms.get_or_insert(this_attempt.elapsed().as_millis() as u64);
                             live.reading = None;
                             thought(&mut thinking_since, &mut reasoning_ms);
                             if kind == BlockKind::Thinking {
@@ -2113,7 +2184,11 @@ impl Engine {
                             }
                             self.live = None;
                             let message = Message::new(Role::Assistant, blocks.into_values().collect());
-                            return Ok(Streamed { message, stop, usage, timings, reasoning_ms });
+                            let wall_ms = first_attempt.elapsed().as_millis() as u64;
+                            return Ok(Streamed {
+                                message, stop, usage, timings, reasoning_ms,
+                                served, retries: attempt, wall_ms, ttft_ms,
+                            });
                         }
                     },
                     Some(Err(ProviderError::Cancelled)) => {
@@ -2143,6 +2218,83 @@ impl Engine {
                 ev = next_local(&mut self.extras.local_events) => self.local_event(ev),
             }
         }
+    }
+
+    /// Price one finished request by the model that answered it, write it to the session
+    /// log and the usage sink, and return the record (its cost, and whether it lacked a
+    /// price). `turn`: the number of the turn it belongs to, `None` outside one. A
+    /// sub-agent's requests are `sub_agent` records naming the parent session. A request
+    /// that reported no usage at all is `partial`.
+    fn record_request(
+        &mut self,
+        kind: UsageKind,
+        turn: Option<u32>,
+        s: &Streamed,
+        partial: bool,
+    ) -> low_types::UsageRecord {
+        use low_types::Billing;
+        let parent = self.extras.child.as_ref().map(|c| c.parent.clone());
+        let kind = if parent.is_some() {
+            UsageKind::SubAgent
+        } else {
+            kind
+        };
+        let served = s.served.as_deref().filter(|m| *m != self.cfg.model);
+        let rate = match (self.billing, &self.cfg.pricing, served) {
+            (Billing::Metered, Some(fixed), _) => Some(fixed.clone()),
+            (Billing::Metered, None, Some(m)) => {
+                crate::pricing::rate_for(&self.book, &self.cfg.config, &self.cfg.model_ref, Some(m))
+            }
+            (Billing::Metered, None, None) => self.rate.clone(),
+            _ => None,
+        };
+        let cost_usd = rate.as_ref().and_then(|r| r.cost(&s.usage));
+        let api_equiv_usd = match self.billing {
+            Billing::Plan => self
+                .book
+                .api_equiv(&self.cfg.model, served)
+                .and_then(|r| r.cost(&s.usage)),
+            _ => None,
+        };
+        let price = match (&rate, cost_usd) {
+            (Some(r), Some(_)) => {
+                let source = self.book.source_of(&r.id);
+                let m = &self.cfg.model_ref;
+                self.usage
+                    .price(&m.provider, &m.model, r, source.as_deref());
+                Some(r.id.clone())
+            }
+            _ => None,
+        };
+        self.usage_seq += 1;
+        let at_ms = crate::usage::now_ms();
+        let r = low_types::UsageRecord {
+            at_ms,
+            day: crate::usage::day_of(at_ms),
+            session: Some(self.info.id.clone()),
+            seq: self.usage_seq,
+            turn,
+            parent,
+            project: self.cfg.cwd.display().to_string(),
+            provider: self.cfg.model_ref.provider.clone(),
+            model: self.cfg.model_ref.model.clone(),
+            served: served.map(str::to_string),
+            kind,
+            billing: self.billing,
+            usage: s.usage.clone(),
+            cost_usd,
+            api_equiv_usd,
+            price,
+            wall_ms: s.wall_ms,
+            ttft_ms: s.ttft_ms,
+            retries: s.retries,
+            requests: 1,
+            approx: false,
+            partial: partial || s.usage.is_empty(),
+        };
+        self.log(crate::session::Record::Usage { r: r.clone() });
+        self.usage.record(&r);
+        r
     }
 
     /// One model step: ready the model, then send it the conversation. Returns the answer
@@ -2623,8 +2775,10 @@ impl Engine {
         {
             match self.ensure_model(&cancel).await {
                 Ok(()) => {
+                    // Before the message: the turn it starts is the next one.
+                    let next = self.ctx.turn + 1;
                     if matches!(self.ctx.preflight(), Preflight::MustCompact { .. })
-                        && let Err(e) = self.compact(&cancel).await
+                        && let Err(e) = self.compact(&cancel, Some((&mut stats, next))).await
                     {
                         self.notice(Level::Warn, format!("automatic compaction failed: {e}"));
                     }
@@ -2710,7 +2864,7 @@ impl Engine {
                 Err(TurnEnd::Overflow(m)) if !overflow_retried => {
                     overflow_retried = true;
                     self.notice(Level::Warn, format!("context full ({m}); compacting"));
-                    if let Err(e) = self.compact(&cancel).await {
+                    if let Err(e) = self.compact(&cancel, Some((&mut stats, turn))).await {
                         self.notice(Level::Error, format!("compaction failed: {e}"));
                         reason = StopReason::ContextOverflow;
                         break;
@@ -3446,7 +3600,10 @@ impl Engine {
                 tools: agents.tools.clone(),
                 granted: self.perms.session_rules().to_vec(),
                 label: label.clone(),
+                parent: self.info.id.clone(),
             }),
+            // Its records go where this session's go.
+            usage: Some(self.usage.clone()),
         };
         let child = spawn_with(self.child_config(), extras);
         let Some((snap, mut events)) = child.attach().await else {
@@ -7784,6 +7941,7 @@ mod tests {
                     tools: vec!["bash".into(), "read".into()],
                     granted: vec![Rule::parse("bash(make*)").unwrap()],
                     label: "Check the build".into(),
+                    parent: SessionId("parent".into()),
                 }),
                 ..Default::default()
             },
@@ -8331,6 +8489,7 @@ mod tests {
                         .to_vec(),
                     granted: Vec::new(),
                     label: "x".into(),
+                    parent: SessionId("parent".into()),
                 }),
                 ..Default::default()
             },
@@ -8435,6 +8594,7 @@ mod tests {
                     tools: vec!["read".into()],
                     granted: Vec::new(),
                     label: "x".into(),
+                    parent: SessionId("parent".into()),
                 }),
                 ..Default::default()
             },
@@ -8444,5 +8604,157 @@ mod tests {
         run_until_finished(&mut rx, &handle, |_| None).await;
         assert_eq!(tool_names(&mock.requests.lock().unwrap()[0]), ["read"]);
         handle.send(Op::Shutdown);
+    }
+
+    fn finished_stats(events: &[Event]) -> TurnStats {
+        events
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                Event::TurnFinished { stats, .. } => Some(stats.clone()),
+                _ => None,
+            })
+            .expect("a finished turn")
+    }
+
+    const SUMMARY: &str = "## Goal\nAnswer questions about the notes; nothing else is in progress.";
+
+    /// Regression: `stream_once` counted every request in the session's totals and
+    /// `absorb` counted the turn's again, so a live session showed twice the requests a
+    /// resumed one did.
+    #[tokio::test]
+    async fn requests_are_counted_once_live_and_after_a_resume() {
+        let dir = tmp("requests-once");
+        std::fs::write(dir.join("notes.txt"), "the secret is 42\n").unwrap();
+        let mock = Arc::new(MockProvider::new([
+            MockReply::tool("c1", "read", json!({"path": "notes.txt"})),
+            MockReply::text("The secret is 42."),
+            MockReply::text("Nothing else."),
+            MockReply::text(SUMMARY),
+        ]));
+        let sink = Arc::new(crate::usage::MemorySink::default());
+        let cfg = config(mock.clone(), dir.clone(), true, PermissionMode::Ask);
+        let paths = cfg.paths.clone();
+        let handle = with_extras(
+            cfg,
+            Extras {
+                usage: Some(sink.clone()),
+                ..Default::default()
+            },
+        );
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        assert_eq!(snap.billing, Some(low_types::Billing::Local));
+        assert_eq!(snap.price, None);
+        let first = turn(&handle, &mut rx, "what is the secret?").await;
+        assert_eq!(finished_stats(&first).requests, 2);
+        let second = turn(&handle, &mut rx, "anything else?").await;
+        assert_eq!(finished_stats(&second).requests, 1);
+        handle.send(Op::Command {
+            command: Command::Compact,
+        });
+        until(&mut rx, |e| {
+            matches!(e, Event::CompactionFinished { ok: true })
+        })
+        .await;
+        assert_eq!(mock.request_count(), 4);
+
+        let (live, _rx) = handle.attach().await.unwrap();
+        assert_eq!((live.stats.turns, live.stats.requests), (2, 4));
+        handle.send(Op::Shutdown);
+        handle.closed().await;
+
+        let loaded = crate::session::load(&session_log(&paths, &dir, &snap)).unwrap();
+        assert_eq!((loaded.stats.turns, loaded.stats.requests), (2, 4));
+        assert_eq!(loaded.stats.usage, live.stats.usage);
+        assert_eq!(loaded.usage_seq, 1);
+
+        // The `/compact` is the one request recorded so far (turn requests: RECORD lane).
+        let records = sink.records();
+        assert_eq!(records.len(), 1, "{records:?}");
+        let r = &records[0];
+        assert_eq!((r.kind, r.turn, r.seq), (UsageKind::Compaction, None, 1));
+        assert_eq!(r.session.as_ref(), Some(&snap.session.id));
+        assert_eq!(r.billing, low_types::Billing::Local);
+        assert_eq!(r.served, None, "the mock answers as the model asked for");
+        assert!(r.usage.input > 0 && !r.partial);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Regression: the summary request's usage was dropped, so a turn that compacted
+    /// showed less than it read.
+    #[tokio::test]
+    async fn an_in_turn_compaction_counts_in_its_turn_and_survives_a_resume() {
+        let dir = tmp("compact-in-turn");
+        let mock = Arc::new(MockProvider::new([
+            MockReply::text("noted"),
+            MockReply::text(SUMMARY),
+            MockReply::text("Ask away."),
+            MockReply::text(SUMMARY),
+        ]));
+        let sink = Arc::new(crate::usage::MemorySink::default());
+        let mut cfg = config(mock.clone(), dir.clone(), true, PermissionMode::Ask);
+        cfg.pricing = Some(crate::pricing::fixed(1.0, 2.0));
+        let paths = cfg.paths.clone();
+        let handle = with_extras(
+            cfg,
+            Extras {
+                usage: Some(sink.clone()),
+                ..Default::default()
+            },
+        );
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        assert_eq!(snap.billing, Some(low_types::Billing::Metered));
+        assert!(snap.price.is_some());
+        let long = "notes about the parser ".repeat(6_000);
+        let first = turn(&handle, &mut rx, &long).await;
+        assert_eq!(finished_stats(&first).requests, 1);
+        // The context is full: the next turn compacts before it sends the message.
+        let second = turn(&handle, &mut rx, "go on").await;
+        assert!(second.iter().any(|e| matches!(
+            e,
+            Event::CompactionStarted(Compaction { in_turn: true, .. })
+        )));
+        let stats = finished_stats(&second);
+        assert_eq!(stats.requests, 2, "the summary and the answer");
+        let records = sink.records();
+        assert_eq!(records.len(), 1, "{records:?}");
+        let summary = &records[0];
+        assert_eq!(summary.kind, UsageKind::Compaction);
+        assert_eq!(summary.turn, Some(2), "the turn it ran in");
+        let answer_input = stats.usage.input - summary.usage.input;
+        assert!(summary.usage.input > 0 && answer_input > 0);
+        let cost = summary.cost_usd.expect("priced at the fixed rate");
+        assert!(stats.cost_usd.unwrap() > cost);
+        assert!(summary.price.as_deref().unwrap().starts_with("fixed:"));
+
+        // `/compact` between turns joins the session's totals, and a resume keeps them.
+        handle.send(Op::Command {
+            command: Command::Compact,
+        });
+        until(&mut rx, |e| {
+            matches!(e, Event::CompactionFinished { ok: true })
+        })
+        .await;
+        let (live, _rx) = handle.attach().await.unwrap();
+        assert_eq!((live.stats.turns, live.stats.requests), (2, 4));
+        handle.send(Op::Shutdown);
+        handle.closed().await;
+        let loaded = crate::session::load(&session_log(&paths, &dir, &snap)).unwrap();
+        assert_eq!(loaded.stats.requests, 4);
+        assert_eq!(loaded.stats.usage, live.stats.usage);
+        assert!((loaded.stats.cost_usd - live.stats.cost_usd).abs() < 1e-12);
+        assert_eq!(loaded.usage_seq, 2);
+        let resumed = spawn(EngineConfig {
+            resume: Some(loaded),
+            ..config(
+                Arc::new(MockProvider::new([])),
+                dir.clone(),
+                true,
+                PermissionMode::Ask,
+            )
+        });
+        assert_eq!(resumed.attach().await.unwrap().0.stats.requests, 4);
+        resumed.send(Op::Shutdown);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

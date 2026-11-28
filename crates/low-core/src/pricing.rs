@@ -471,6 +471,16 @@ impl PriceBook {
         user.chain(fetched).chain(shipped).collect()
     }
 
+    /// The price page of the row whose rate has `id`.
+    pub fn source_of(&self, id: &str) -> Option<String> {
+        self.user
+            .iter()
+            .chain(&self.fetched)
+            .chain(&self.shipped)
+            .find(|r| r.rate.id == id)
+            .and_then(|r| r.entry.source.clone())
+    }
+
     /// "Prices as of <date>", and whether they were updated.
     pub fn info(&self) -> PricesInfo {
         let t = self.table();
