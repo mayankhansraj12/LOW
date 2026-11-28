@@ -3741,6 +3741,9 @@ is the banner's sentence.
   numbers (the warning colour), hunk ranges as types and headers as keywords; the diff
   view itself (5.23) colours by line kind, not by class.
 - The self-test's report and its fields are described in `docs/app-perf.md` (10.5).
+- The pane grips' value (8.3), "260 points": on macOS the system splitter's value
+  description, which VoiceOver reads; AppKit keeps the splitter's own value, the
+  divider's position.
 - `low://` links open what they name and bring the window forward, as `low app` does:
   `low://session/{id}`, `low://project/{path}`, `low://open?project={path}&session={id}`
   (either or both; percent-encoded), and `low://` or any other link of the scheme for the
