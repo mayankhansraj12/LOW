@@ -69,6 +69,12 @@ public enum AttachState: Equatable, Sendable {
     /// Set by the app: a rewound message could not go into the composer, which holds a
     /// draft, so a toast offers it ("Insert the old message", 6.10).
     @ObservationIgnored public var onOldMessage: (@MainActor (String) -> Void)?
+    /// Set by the app: a button of the problem's error block (6.11).
+    @ObservationIgnored public var onProblem: (@MainActor (ProblemAction) -> Void)?
+
+    /// The error block at the end of the transcript, when the session's problem has one
+    /// (6.11).
+    public var problemBlock: ProblemBlock? { status.status?.problem?.block }
 
     public init(id: SessionID, client: any LowClient, env: AppEnvironment) {
         self.id = id

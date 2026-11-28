@@ -25,6 +25,9 @@ public struct SessionScreen: View {
             case .rich:
                 VStack(spacing: 0) {
                     TranscriptView(model: model.transcript)
+                    if let block = model.problemBlock {
+                        ProblemBlockView(block: block) { [model] in model.onProblem?($0) }
+                    }
                     ApprovalsView(model: model.approvals)
                     ComposerView(model: model.composer)
                     StatusBarView(model: model.status)

@@ -85,12 +85,18 @@ struct MachineCard: View {
 
     /// "Locate…": choose the llama-server program.
     private func locate() {
+        guard let path = MachineCard.chooseServer() else { return }
+        Task { await model.locateServer(at: path) }
+    }
+
+    /// The panel that chooses the llama-server program; `nil` when cancelled.
+    @MainActor static func chooseServer() -> String? {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.message = ModelsWords.serverMissing
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        Task { await model.locateServer(at: url.path) }
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        return url.path
     }
 }

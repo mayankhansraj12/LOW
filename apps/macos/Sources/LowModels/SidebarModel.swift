@@ -406,7 +406,7 @@ public enum SidebarContent: Hashable, Sendable {
         let list = try await client.projects()
         projects = list
         projectsLoaded = true
-        missing = Set(list.filter { !folderExists($0.path) }.map(\.id))
+        missing = Set(list.filter { $0.missing || !folderExists($0.path) }.map(\.id))
         let ids = Set(list.map(\.id))
         listed = listed.filter { ids.contains($0.key) }
         unlisted = unlisted.filter { ids.contains($0.key) }

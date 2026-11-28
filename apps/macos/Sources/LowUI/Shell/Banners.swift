@@ -23,6 +23,10 @@ struct BannerWords: Equatable {
             BannerWords(
                 text: OnboardingModel.Banner.noModel.text, kind: .neutral,
                 actions: OnboardingModel.Banner.noModel.action.map { [$0] } ?? [])
+        case .configProblem(let problem):
+            BannerWords(
+                text: ProblemWords.config(problem), kind: .error,
+                actions: AppBannerView.configButtons.map(\.label))
         }
     }
 
@@ -43,6 +47,10 @@ struct BannerWords: Equatable {
         case .downloading(let name, let percent):
             let banner = OnboardingModel.Banner.downloading(name: name, percent: percent)
             return BannerWords(text: banner.text, kind: .neutral, actions: [])
+        case .problem(let banner):
+            return BannerWords(
+                text: banner.text, kind: BannerKind(banner.level),
+                actions: banner.buttons.map(\.label))
         }
     }
 
@@ -71,14 +79,22 @@ struct AppBannerView: View {
         case .noModel:
             // Onboarding's model step.
             return [BannerAction(labels[0]) { model.reopenOnboarding() }]
+        case .configProblem:
+            return AppBannerView.configButtons.map { button in
+                BannerAction(button.label) { Task { await model.perform(button.action, for: nil) } }
+            }
         }
     }
+
+    /// "Open config.toml" and "Reload" (6.11).
+    nonisolated static let configButtons = [ProblemButton(.openConfig), ProblemButton(.reloadConfig)]
 }
 
 /// The banner of the session on screen, when there is one.
 struct SessionBannerView: View {
     let model: AppModel
     let session: SessionID
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         if let banner = model.sessionBanner(for: session) {
@@ -103,6 +119,41 @@ struct SessionBannerView: View {
             return [BannerAction(labels[0]) { Task { await model.retry() } }]
         case .downloading:
             return []
+        case .problem(let banner):
+            let run = ProblemButtonRunner(model: model, session: session, openSettings: openSettings)
+            return banner.buttons.map { button in BannerAction(button.label) { run(button.action) } }
+        }
+    }
+}
+
+extension BannerKind {
+    init(_ level: ProblemLevel) {
+        switch level {
+        case .warning: self = .warning
+        case .error: self = .error
+        }
+    }
+}
+
+/// Carries out a problem's button: Settings and the file panel here, the rest in the app
+/// model.
+@MainActor struct ProblemButtonRunner {
+    let model: AppModel
+    let session: SessionID?
+    let openSettings: OpenSettingsAction
+
+    func callAsFunction(_ action: ProblemAction) {
+        let model = model
+        let session = session
+        switch action {
+        case .openProviders:
+            model.settings.open(.providers)
+            openSettings()
+        case .locateServer:
+            guard let path = MachineCard.chooseServer() else { return }
+            Task { await model.locateServer(at: path) }
+        default:
+            Task { await model.perform(action, for: session) }
         }
     }
 }

@@ -127,6 +127,9 @@ public enum AppBanner: Hashable, Sendable {
     case engineStopped(attempt: Int, limit: Int)
     /// "No model is set up." with "Set up a model". Neutral.
     case noModel
+    /// "config.toml has an error on line 14: expected a string." with Open config.toml and
+    /// Reload. Error; LOW runs on defaults.
+    case configProblem(ConfigProblem)
 }
 
 /// A banner across the top of the chat area for the session on screen (6.11).
@@ -139,10 +142,12 @@ public enum SessionBanner: Hashable, Sendable {
     case openFailed(String)
     /// The model onboarding chose is still downloading (6.3, "Finishing"). Neutral.
     case downloading(name: String, percent: Int)
+    /// The session's own problem (`Status.problem`): its words and buttons (6.11).
+    case problem(ProblemBanner)
 }
 
 /// Why the selected session is not shown.
-public enum SessionProblem: Hashable, Sendable {
+public enum OpenProblem: Hashable, Sendable {
     /// Open in another LOW process (`locked`); the host's words name it.
     case elsewhere(String)
     /// A local model could not be loaded (`open_failed`).
@@ -171,7 +176,7 @@ public enum ChatArea: Hashable, Sendable {
     /// The session is on its way (opening a local model, attaching).
     case opening(SessionID)
     /// The session cannot be shown.
-    case problem(SessionID, SessionProblem)
+    case problem(SessionID, OpenProblem)
     case session(SessionID)
 }
 
@@ -299,8 +304,10 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
     public private(set) var toasts: [Toast] = []
     public private(set) var host: HostState = .connecting
     public private(set) var engine = EngineHealth()
+    /// config.toml does not read, so the host runs on defaults (6.11).
+    public internal(set) var configProblem: ConfigProblem?
     /// Why a session could not be shown, while it is selected.
-    public private(set) var problems: [SessionID: SessionProblem] = [:]
+    public private(set) var problems: [SessionID: OpenProblem] = [:]
     /// A question waiting in a dialog.
     public var confirmation: Confirmation?
     /// The session whose title is edited in the header.
@@ -334,6 +341,8 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
     /// finished; `AppModel+External.swift` serves them.
     @ObservationIgnored var pendingExternal: [ExternalRequest] = []
     @ObservationIgnored private var focusedPane: Pane?
+    /// `config_problem` events applied so far.
+    @ObservationIgnored private var configEvents = 0
 
     public init(client: any LowClient, env: AppEnvironment) {
         self.client = client
@@ -378,7 +387,12 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
                 default: break
                 }
             }
-            model.composer.appUnavailable = { [weak self] in self?.composerUnavailable }
+            model.onProblem = { [weak self, id = model.id] action in
+                Task { await self?.perform(action, for: id) }
+            }
+            model.composer.appUnavailable = { [weak self, id = model.id] in
+                self?.composerUnavailable(for: id)
+            }
             model.onOldMessage = { [weak self, id = model.id] text in
                 self?.toast(
                     Toast(
@@ -462,8 +476,11 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
     private func connect() async -> Bool {
         do {
             let info = ClientInfo(name: "LOW.app", version: Self.clientVersion)
+            let events = configEvents
             let hello = try await client.hello(client: info)
             env.info.update(hello)
+            // A `config_problem` event that came while hello was answered is newer.
+            if configEvents == events { configProblem = hello.configProblem }
             host = .connected
             // Onboarding opens once, after the first hello; a restarted engine says hello
             // again without it.
@@ -529,7 +546,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
                     _ = try await sessions.show(id, project: project)
                     if selection == id { try? await client.seen(id) }
                 } catch {
-                    if selection == id { problems[id] = SessionProblem(error) }
+                    if selection == id { problems[id] = OpenProblem(error) }
                 }
             }
         } else if id == nil {
@@ -1074,6 +1091,8 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             }
             return nil
         case .connected:
+            // An error outranks the neutral banner (5.15).
+            if let configProblem { return .configProblem(configProblem) }
             // After "Skip for now", until a model is set up (6.12).
             return onboarding.banner == .noModel ? .noModel : nil
         }
@@ -1099,6 +1118,9 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             case .elsewhere:
                 return nil
             }
+        }
+        if let problem = sessionProblem(of: id), let banner = problem.banner {
+            return .problem(banner)
         }
         if let project = sidebar.project(of: id), sidebar.missing.contains(project),
             let p = sidebar.project(project)
@@ -1297,8 +1319,10 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             // asked for.
             if opening[project, default: 0] == 0 { toast(error, level: .error) }
         // The model list follows `server` and `models_changed` itself (`ModelChoices`).
-        case .status, .sessionOpened, .sessionClosed, .server, .modelsChanged, .queue,
-            .configProblem, .unknown:
+        case .configProblem(let problem):
+            configEvents += 1
+            configProblem = problem
+        case .status, .sessionOpened, .sessionClosed, .server, .modelsChanged, .queue, .unknown:
             break
         }
     }
