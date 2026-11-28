@@ -70,6 +70,8 @@ fn snapshot(changes: Vec<FileChangeSummary>) -> Snapshot {
         stats: SessionStats::default(),
         server: None,
         busy: false,
+        problem: None,
+        place: None,
     }
 }
 

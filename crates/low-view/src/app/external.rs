@@ -121,6 +121,7 @@ mod tests {
             pinned: false,
             trusted: false,
             trust_pending: false,
+            missing: false,
         }
     }
     fn meta(id: &str) -> SessionMeta {

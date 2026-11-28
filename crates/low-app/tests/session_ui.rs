@@ -44,6 +44,8 @@ fn snapshot(busy: bool) -> Snapshot {
         stats: SessionStats::default(),
         server: None,
         busy,
+        problem: None,
+        place: None,
     }
 }
 

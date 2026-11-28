@@ -383,6 +383,8 @@ mod tests {
             stats: SessionStats::default(),
             server: None,
             busy: true,
+            problem: None,
+            place: None,
         };
         AppState::new(&snap, false)
     }

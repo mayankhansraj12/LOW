@@ -756,6 +756,8 @@ impl Engine {
             stats: self.stats.clone(),
             server: self.cfg.server.clone(),
             busy: self.busy,
+            problem: None,
+            place: None,
         }
     }
 
@@ -2036,6 +2038,7 @@ impl Engine {
         self.emit(Event::ModelChanged {
             model: model.clone(),
             reasoning_control: reasoning_control(&self.cfg),
+            place: None,
         });
         if reasoning_changed {
             self.emit(Event::ReasoningChanged { level });
@@ -5571,6 +5574,7 @@ mod tests {
         assert!(events.contains(&Event::ModelChanged {
             model: other.clone(),
             reasoning_control: None,
+            place: None,
         }));
         assert!(
             !events
@@ -5638,6 +5642,7 @@ mod tests {
                         ReasoningLevel::Medium,
                         ReasoningLevel::High,
                     ])),
+                    place: None,
                 }
             })
             .unwrap();
@@ -5738,6 +5743,7 @@ mod tests {
                 *e == Event::ModelChanged {
                     model: other.clone(),
                     reasoning_control: None,
+                    place: None,
                 }
             })
             .unwrap();

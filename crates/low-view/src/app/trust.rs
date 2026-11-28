@@ -131,6 +131,7 @@ mod tests {
             pinned: false,
             trusted: false,
             trust_pending: pending,
+            missing: false,
         }
     }
 

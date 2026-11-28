@@ -131,6 +131,7 @@ impl Projects {
             pinned: false,
             trusted: false,
             trust_pending: false,
+            missing: false,
         };
         with_trust(&self.trust, &mut p);
         self.list.push(p.clone());
@@ -211,6 +212,7 @@ impl Projects {
                 pinned: false,
                 trusted: false,
                 trust_pending: false,
+                missing: false,
             };
             with_trust(&self.trust, &mut p);
             self.list.push(p);

@@ -2260,6 +2260,7 @@ mod tests {
             pinned: false,
             trusted: false,
             trust_pending: false,
+            missing: false,
         }
     }
     const GB: u64 = 1_000_000_000;

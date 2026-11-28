@@ -122,6 +122,11 @@ pub struct AppState {
     /// The session's local model loads (from `Event::Server`): until it is ready, it
     /// exits, or the turn ends.
     pub loading: Option<Loading>,
+    /// What keeps the session from going on as it is, for its banner (ui-spec.md 6.11),
+    /// from the snapshot and `Event::Problem`.
+    pub problem: Option<low_types::SessionProblem>,
+    /// Where the model runs, for its icon; `None` when the host does not say.
+    pub place: Option<low_types::ModelPlace>,
 }
 
 /// A local model that loads, and the memory it needs of the budget, in MiB, once the
@@ -198,6 +203,8 @@ impl AppState {
             shell: None,
             compaction: None,
             loading: None,
+            problem: snap.problem.clone(),
+            place: snap.place,
         };
         for item in &snap.items {
             s.replay_item(item);
@@ -568,6 +575,7 @@ impl AppState {
             Event::ModelChanged {
                 model,
                 reasoning_control,
+                place,
             } => {
                 self.model = model.to_string();
                 // The effort picker offers the new model's levels at once; when they are
@@ -575,7 +583,9 @@ impl AppState {
                 if reasoning_control.is_some() {
                     self.reasoning_control = reasoning_control.clone();
                 }
+                self.place = *place;
             }
+            Event::Problem(p) => self.problem = p.clone(),
             Event::ReasoningChanged { level } => self.reasoning = *level,
             Event::CompactionStarted(c) => {
                 self.compaction = Some(*c);
@@ -798,6 +808,8 @@ mod tests {
             stats: SessionStats::default(),
             server: None,
             busy: false,
+            problem: None,
+            place: None,
         }
     }
 
@@ -1421,6 +1433,7 @@ mod tests {
         s.apply(&Event::ModelChanged {
             model: ModelRef::new("local", "granite-4.2-3b"),
             reasoning_control: Some(levels.clone()),
+            place: None,
         });
         assert_eq!(s.model, "local/granite-4.2-3b");
         assert_eq!(s.reasoning_control, Some(levels.clone()));
@@ -1428,9 +1441,28 @@ mod tests {
         s.apply(&Event::ModelChanged {
             model: ModelRef::new("anthropic", "claude-opus-5-5"),
             reasoning_control: None,
+            place: None,
         });
         assert_eq!(s.model, "anthropic/claude-opus-5-5");
         assert_eq!(s.reasoning_control, Some(levels));
+    }
+
+    #[test]
+    fn the_problem_and_the_place_come_from_the_snapshot_and_their_events() {
+        let mut snapshot = snap();
+        snapshot.problem = Some(low_types::SessionProblem::LlamaMissing);
+        snapshot.place = Some(low_types::ModelPlace::Local);
+        let mut s = AppState::new(&snapshot, false);
+        assert_eq!(s.problem, Some(low_types::SessionProblem::LlamaMissing));
+        assert_eq!(s.place, Some(low_types::ModelPlace::Local));
+        s.apply(&Event::Problem(None));
+        assert_eq!(s.problem, None);
+        s.apply(&Event::ModelChanged {
+            model: ModelRef::new("anthropic", "claude-opus-5-5"),
+            reasoning_control: None,
+            place: Some(low_types::ModelPlace::Cloud),
+        });
+        assert_eq!(s.place, Some(low_types::ModelPlace::Cloud));
     }
 
     #[test]

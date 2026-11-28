@@ -258,6 +258,9 @@ pub struct AppModel {
     pub default_view: ViewMode,
     /// What the open sessions' own state says, for the header and the inspector's badges.
     pub facts: HashMap<SessionId, SessionFacts>,
+    /// config.toml does not read and LOW runs on defaults: the error app banner
+    /// (ui-spec.md 6.11), from `AppEvent::ConfigProblem`.
+    pub config_problem: Option<low_types::ConfigProblem>,
     pub engine: EngineState,
     /// A default model is configured.
     pub has_model: bool,
@@ -318,6 +321,7 @@ impl AppModel {
             default_view: ViewMode::Rich,
             facts: HashMap::new(),
             engine: EngineState::Running,
+            config_problem: None,
             has_model,
             new_session_model: None,
             now: 0.0,
@@ -590,7 +594,7 @@ impl AppModel {
     }
 
     /// A toast with a button, e.g. "Undo".
-    pub(crate) fn toast_with(
+    pub fn toast_with(
         &mut self,
         level: Level,
         text: impl Into<String>,

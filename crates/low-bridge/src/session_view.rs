@@ -1232,6 +1232,8 @@ mod tests {
             stats: SessionStats::default(),
             server: None,
             busy: false,
+            problem: None,
+            place: None,
         }
     }
 
@@ -1309,6 +1311,7 @@ mod tests {
         v.apply(&Event::ModelChanged {
             model: ModelRef::new("local", "other"),
             reasoning_control: None,
+            place: None,
         });
         assert!(server(&mut v).is_none());
     }

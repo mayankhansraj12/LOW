@@ -636,6 +636,8 @@ mod property {
             stats: SessionStats::default(),
             server: None,
             busy: false,
+            problem: None,
+            place: None,
         }
     }
 

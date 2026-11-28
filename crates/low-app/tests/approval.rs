@@ -58,6 +58,8 @@ fn snapshot() -> Snapshot {
         stats: SessionStats::default(),
         server: None,
         busy: true,
+        problem: None,
+        place: None,
     }
 }
 

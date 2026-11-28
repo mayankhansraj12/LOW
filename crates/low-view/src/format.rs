@@ -1167,6 +1167,8 @@ mod tests {
                 stats: SessionStats::default(),
                 server: None,
                 busy: false,
+                problem: None,
+                place: None,
             },
             false,
         );

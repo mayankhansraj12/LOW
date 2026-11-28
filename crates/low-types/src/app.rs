@@ -33,6 +33,10 @@ pub struct Project {
     /// session opens. Left out when false.
     #[serde(default, skip_serializing_if = "is_false")]
     pub trust_pending: bool,
+    /// The folder is not there any more (moved, deleted, an unmounted disk): its sessions
+    /// cannot run until it is found or the project is removed. Left out when false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub missing: bool,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -478,6 +482,13 @@ pub enum AppEvent {
     /// A request from outside the app: `low app PATH`, `low app --resume ID` or `/app` in a
     /// terminal, arriving on the app's socket.
     External(ExternalRequest),
+    /// config.toml does not read, so LOW runs on defaults (an error app banner with "Open
+    /// config.toml" and "Reload"), or, with no `problem`, it reads again. Sent at start and
+    /// after each reload.
+    ConfigProblem {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        problem: Option<crate::ConfigProblem>,
+    },
 }
 
 /// What another LOW process asks a running app to do (`low app`, `/app`).

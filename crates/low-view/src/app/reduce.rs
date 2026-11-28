@@ -169,6 +169,10 @@ fn host(m: &mut AppModel, e: AppEvent) -> Vec<Effect> {
             waiting,
         } => super::models::queue_event(m, model, holder, waiting),
         AppEvent::External(request) => super::external::reduce(m, request),
+        AppEvent::ConfigProblem { problem } => {
+            m.config_problem = problem;
+            Vec::new()
+        }
     }
 }
 
@@ -1033,6 +1037,7 @@ mod tests {
             pinned: false,
             trusted: false,
             trust_pending: false,
+            missing: false,
         }
     }
     fn meta(id: &str, title: &str) -> SessionMeta {

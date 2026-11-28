@@ -491,6 +491,7 @@ pub(crate) mod fixture {
             pinned: false,
             trusted: false,
             trust_pending: false,
+            missing: false,
         }
     }
 

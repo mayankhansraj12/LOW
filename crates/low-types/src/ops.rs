@@ -537,6 +537,13 @@ pub struct Snapshot {
     /// The turn is in progress (frontends disable sending).
     #[serde(default)]
     pub busy: bool,
+    /// What keeps the session from going on as it is, for its banner (ui-spec.md 6.11);
+    /// [`Event::Problem`] changes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<crate::SessionProblem>,
+    /// Where the model runs, for its icon; `None` when not known (frontends guess).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<crate::ModelPlace>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -613,6 +620,9 @@ pub enum Event {
         /// `None` when it is not known.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reasoning_control: Option<ReasoningControl>,
+        /// Where the new model runs, as [`Snapshot::place`] says it; `None` when not known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        place: Option<crate::ModelPlace>,
     },
     ReasoningChanged {
         level: Option<ReasoningLevel>,
@@ -685,6 +695,9 @@ pub enum Event {
         stats: TurnStats,
     },
     Suspended,
+    /// The session's problem changed ([`Snapshot::problem`]): one to show in its banner, or
+    /// `None` once it is over.
+    Problem(Option<crate::SessionProblem>),
 }
 
 #[cfg(test)]
@@ -783,6 +796,8 @@ mod tests {
             stats: SessionStats::default(),
             server: None,
             busy: false,
+            problem: None,
+            place: None,
         };
         // Written the way an older version wrote it: no `changes` key at all.
         let old = serde_json::to_string(&snap).unwrap();
@@ -821,6 +836,8 @@ mod tests {
             stats: SessionStats::default(),
             server: None,
             busy: false,
+            problem: None,
+            place: None,
         }
     }
 

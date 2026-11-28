@@ -51,6 +51,7 @@ fn project(id: &str, name: &str) -> Project {
         pinned: false,
         trusted: false,
         trust_pending: false,
+        missing: false,
     }
 }
 

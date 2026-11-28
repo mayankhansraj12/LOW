@@ -60,6 +60,8 @@ fn snapshot() -> Snapshot {
         stats: SessionStats::default(),
         server: None,
         busy: false,
+        problem: None,
+        place: None,
     }
 }
 
@@ -427,6 +429,7 @@ fn fixture(platform: Platform) -> AppModel {
         pinned: false,
         trusted: false,
         trust_pending: false,
+        missing: false,
     }])));
     let list = (1..=9)
         .map(|i| SessionMeta {

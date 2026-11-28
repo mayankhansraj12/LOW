@@ -708,6 +708,8 @@ mod tests {
             stats: Default::default(),
             server: None,
             busy: true,
+            problem: None,
+            place: None,
         }
     }
 

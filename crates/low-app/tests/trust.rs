@@ -61,6 +61,7 @@ fn asking() -> AppModel {
         pinned: false,
         trusted: false,
         trust_pending: true,
+        missing: false,
     }])));
     let fx = m.apply(AppAction::Ui(UiAction::NewSession(Some(pid()))));
     assert!(
