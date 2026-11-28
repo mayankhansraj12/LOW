@@ -86,7 +86,8 @@ public enum StatusFormat {
     public static func money(_ usd: Double) -> String {
         let mills = round(usd * 1000)
         if mills < 1000 { return "$0." + pad(mills, 3) }
-        let cents = round(usd * 100)
+        // From the mills, so $2.445 (2444.999… in binary) is $2.45, as on the page.
+        let cents = (mills + 5) / 10
         return "$\(cents / 100)." + pad(cents % 100, 2)
     }
 

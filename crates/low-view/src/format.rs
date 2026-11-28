@@ -131,7 +131,8 @@ pub fn money(usd: f64) -> String {
     if mills < 1000 {
         format!("$0.{mills:03}")
     } else {
-        let cents = round(usd * 100.0);
+        // From the mills, so $2.445 (2444.999… in binary) is $2.45, as on the page.
+        let cents = (mills + 5) / 10;
         format!("${}.{:02}", cents / 100, cents % 100)
     }
 }
@@ -941,6 +942,7 @@ mod tests {
             (0.012, "$0.012"),
             (1.37, "$1.37"),
             (0.9996, "$1.00"),
+            (2.445, "$2.45"),
         ] {
             assert_eq!(money(usd), want);
         }

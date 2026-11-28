@@ -35,6 +35,7 @@ struct DockFormatTests {
         #expect(StatusFormat.memory(412, of: 10_854) == "412 MB of 10.6 GB")
         for (usd, text) in [
             (0.042, "$0.042"), (0.012, "$0.012"), (1.37, "$1.37"), (0.9996, "$1.00"),
+            (2.445, "$2.45"),
         ] {
             #expect(StatusFormat.money(usd) == text)
         }
