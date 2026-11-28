@@ -1,0 +1,683 @@
+//! `usage.*` through the real host (docs/bridge-protocol.md 7.7, plan section 6).
+//!
+//! - `usage.jsonl` replayed: a ledger is seeded with the classes, kinds and dates the
+//!   fixture shows (a priced, a plan, a local and an unpriced model over a week; a session
+//!   with a sub-agent, a compaction, a retry, a partial and an approximate record), the
+//!   fixture's requests are sent as recorded, and the replies are compared after
+//!   normalising what a recording cannot fix: every number (the fixture's figures are made
+//!   up), dates and day labels (the seed is relative to today), cursors, the temporary
+//!   home for `/Users/demo`, the words of an `offline` failure, and the counts in a job's
+//!   notes. Keys must match exactly, so a count left out when 0 is checked. The fixture's
+//!   own slips (see [`KNOWN`]) are listed, and the test fails if one goes away, so the
+//!   list shrinks with the fixture. The last line (a status with `billing` and `price`)
+//!   needs a metered provider: the mock is local, so it is left to `wire_fixtures.rs`.
+//! - A scripted mock session, then its usage through `usage.summary` and `usage.records`.
+//! - "Check for latest prices" against a fake prices page on 127.0.0.1: one request per
+//!   call, none without one.
+//!
+//! No network.
+
+mod common;
+
+use common::{Client, Home, PATIENCE};
+use low_bridge::mock::MockReply;
+use low_bridge::{BridgeConfig, MockScript};
+use low_core::host::HostConfig;
+use low_core::usage::{LedgerSink, UsageSink};
+use low_types::UsageRecord;
+use serde_json::{Value, json};
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+const DEMO: &str = "/Users/demo";
+
+/// Where the host's replies differ from the hand-written fixture because the fixture
+/// cannot be true of any ledger. Each is `<request id> <path>: <difference>`.
+const KNOWN: &[&str] = &[
+    // The store leaves a count of 0 out (seam 2.1); the fixture writes `unpriced_now: 0`
+    // for 27 Nov.
+    "2 rows[4].unpriced_now: only in the fixture",
+    "2 series[4].unpriced_now: only in the fixture",
+    // The session's row sums its seven records: none has reasoning tokens, and the
+    // partial one (seq 7) has no price, so the row has `unpriced` and no `reasoning`.
+    "3 session.unpriced: only from the host",
+    "3 session.usage.reasoning: only in the fixture",
+    "4 session.unpriced: only from the host",
+    "4 session.usage.reasoning: only in the fixture",
+    // A finished job's event has no note (jobs.rs, as for every kind of job); the
+    // fixture's says "212 of 212 sessions".
+    "last job.event params.note: only in the fixture",
+];
+
+struct Line {
+    dir: String,
+    msg: Value,
+}
+
+fn fixture() -> Vec<Line> {
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/bridge/usage.jsonl");
+    std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| {
+            let v: Value = serde_json::from_str(l).unwrap();
+            Line {
+                dir: v["dir"].as_str().unwrap().to_string(),
+                msg: v["msg"].clone(),
+            }
+        })
+        .collect()
+}
+
+fn is_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && s.bytes()
+            .enumerate()
+            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+}
+
+/// `Mon 23 Nov`.
+fn is_day_label(s: &str) -> bool {
+    let p: Vec<&str> = s.split(' ').collect();
+    p.len() == 3
+        && p[0].len() == 3
+        && p[2].len() == 3
+        && !p[1].is_empty()
+        && p[1].bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Digits as `N`.
+fn digits(s: &str) -> String {
+    let mut out = String::new();
+    let mut in_number = false;
+    for c in s.chars() {
+        if c.is_ascii_digit() {
+            if !in_number {
+                out.push('N');
+            }
+            in_number = true;
+        } else {
+            in_number = false;
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// What a recording cannot fix, made the same on both sides.
+fn norm(v: &Value, root: &str) -> Value {
+    match v {
+        Value::Number(_) => json!(0),
+        Value::String(s) => {
+            let s = s.replace(root, DEMO);
+            Value::String(if is_date(&s) {
+                "DATE".into()
+            } else if is_day_label(&s) {
+                "DAY".into()
+            } else if s.starts_with('c')
+                && s.contains('-')
+                && s[1..].bytes().all(|b| b.is_ascii_digit() || b == b'-')
+            {
+                "CURSOR".into()
+            } else if s.ends_with(" sessions") || s.starts_with("Read ") {
+                digits(&s)
+            } else if s.len() == 12
+                && s.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            {
+                // A project's id, which the host makes up.
+                "PROJECT".into()
+            } else if s.starts_with("could not reach the prices page:") {
+                "could not reach the prices page".into()
+            } else {
+                s
+            })
+        }
+        Value::Array(a) => Value::Array(a.iter().map(|x| norm(x, root)).collect()),
+        Value::Object(o) => {
+            Value::Object(o.iter().map(|(k, x)| (k.clone(), norm(x, root))).collect())
+        }
+        other => other.clone(),
+    }
+}
+
+/// The differences between the fixture's value and the host's, by path.
+fn diff(path: &str, f: &Value, h: &Value, out: &mut Vec<String>) {
+    let at = |k: &str| {
+        if path.is_empty() {
+            k.to_string()
+        } else {
+            format!("{path}.{k}")
+        }
+    };
+    match (f, h) {
+        (Value::Object(a), Value::Object(b)) => {
+            for (k, x) in a {
+                match b.get(k) {
+                    Some(y) => diff(&at(k), x, y, out),
+                    None => out.push(format!("{}: only in the fixture", at(k))),
+                }
+            }
+            for k in b.keys().filter(|k| !a.contains_key(*k)) {
+                out.push(format!("{}: only from the host", at(k)));
+            }
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            if a.len() != b.len() {
+                out.push(format!(
+                    "{path}: {} items in the fixture, {} from the host",
+                    a.len(),
+                    b.len()
+                ));
+            }
+            for (i, (x, y)) in a.iter().zip(b).enumerate() {
+                diff(&format!("{path}[{i}]"), x, y, out);
+            }
+        }
+        _ if f != h => out.push(format!("{path}: the fixture has {f}, the host {h}")),
+        _ => {}
+    }
+}
+
+/// A day `n` days before today, local.
+fn ago(n: i64) -> String {
+    low_core::usage::day_of(low_core::usage::now_ms() - n * 86_400_000)
+}
+
+/// A time `n` days ago, an hour before now: the seed's records keep their order.
+fn at_of(n: i64) -> i64 {
+    low_core::usage::now_ms() - n * 86_400_000 - 3_600_000
+}
+
+fn record(v: Value) -> UsageRecord {
+    serde_json::from_value(v).unwrap()
+}
+
+/// A log's first line, its tag first as LOW writes it (`json!` would sort the keys).
+fn session_line(id: &str, cwd: &str) -> String {
+    format!(
+        r#"{{"t":"session","v":1,"id":"{id}","cwd":"{cwd}","created":"2026-10-01 09:00","model":"anthropic/claude-opus-5-5","low":"0.1.0"}}"#
+    )
+}
+
+/// The week the summaries show, the session the drill-down shows (ten days ago, so the
+/// week's model rows do not hold its unpriced request), its log with its title, the
+/// project, and `import.json`.
+fn seed(home: &Home, root: &str) -> String {
+    let dir = home.paths.usage_dir();
+    let sink = LedgerSink::new(dir.clone());
+    let project = format!("{root}/code/parsekit");
+    std::fs::create_dir_all(&project).unwrap();
+    for n in (0..7).rev() {
+        let day = ago(n);
+        let mut i = 0;
+        let mut next = || {
+            i += 1;
+            at_of(n) + i * 1000
+        };
+        let common = |at: i64| {
+            json!({"at_ms": at, "day": day, "project": project, "kind": "turn", "wall_ms": 9000,
+                   "session": "20261120-0900-weekly", "turn": 1})
+        };
+        let with = |mut a: Value, b: Value| {
+            for (k, v) in b.as_object().unwrap() {
+                a[k] = v.clone();
+            }
+            a
+        };
+        for _ in 0..3 {
+            let retries = if matches!(n, 5 | 4 | 1) { 1 } else { 0 };
+            sink.record(&record(with(common(next()), json!({
+                "provider": "anthropic", "model": "claude-opus-5-5", "billing": "metered",
+                "usage": {"input": 1200, "cache_read": 48000, "cache_write": 900, "output": 412, "reasoning": 100},
+                "cost_usd": 0.0271, "price": "shipped:2026-11-29:434e229b", "retries": retries}))));
+        }
+        for _ in 0..3 {
+            sink.record(&record(with(common(next()), json!({
+                "provider": "chatgpt", "model": "gpt-6.2-sol", "billing": "plan",
+                "usage": {"input": 600, "cache_read": 9000, "cache_write": 0, "output": 640, "reasoning": 180},
+                "api_equiv_usd": 0.0085}))));
+        }
+        for _ in 0..2 {
+            sink.record(&record(with(
+                common(next()),
+                json!({
+                "provider": "local", "model": "bonsai-2.5-27b", "billing": "local",
+                "usage": {"input": 40000, "cache_read": 0, "cache_write": 0, "output": 1900}}),
+            )));
+        }
+        if n != 2 {
+            sink.record(&record(with(
+                common(next()),
+                json!({
+                "provider": "openai", "model": "gpt-x", "billing": "metered",
+                "usage": {"input": 10000, "cache_read": 0, "cache_write": 0, "output": 330}}),
+            )));
+        }
+    }
+    // The session of the drill-down: the fixture's records, oldest first, ten days ago.
+    let lines = fixture();
+    let page = |id: u64| {
+        lines
+            .iter()
+            .find(|l| l.dir == "h2c" && l.msg["id"] == id)
+            .unwrap()
+            .msg["result"]["records"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let mut recs: Vec<Value> = page(3).into_iter().chain(page(4)).collect();
+    recs.reverse();
+    let start = at_of(10);
+    let first = recs[0]["at_ms"].as_i64().unwrap();
+    for mut r in recs {
+        let at = start + (r["at_ms"].as_i64().unwrap() - first);
+        r["at_ms"] = json!(at);
+        r["day"] = json!(low_core::usage::day_of(at));
+        r["project"] = json!(project);
+        sink.record(&record(r));
+    }
+    // Its log, with its title, in the project LOW lists.
+    let key = low_core::engine::project_key(std::path::Path::new(&project));
+    let sessions = home.paths.sessions_dir().join(&key);
+    std::fs::create_dir_all(&sessions).unwrap();
+    std::fs::write(
+        sessions.join("20261129-0915-k3f9aq.jsonl"),
+        format!(
+            "{}\n{}\n",
+            session_line("20261129-0915-k3f9aq", &project),
+            json!({"t":"title","title":"Why does the parser reject 007?"})
+        ),
+    )
+    .unwrap();
+    // Two older sessions for the import job to read.
+    for (id, requests) in [("20261001-0900-oldaaa", 2), ("20261002-0900-oldbbb", 1)] {
+        std::fs::write(
+            sessions.join(format!("{id}.jsonl")),
+            format!(
+                "{}\n{}\n",
+                session_line(id, &project),
+                format!(r#"{{"t":"turn","stats":{{"usage":{{"input":100,"cache_read":0,"cache_write":0,"output":10}},"read_ms":0.0,"gen_ms":0.0,"wall_ms":100,"tool_ms":0,"requests":{requests},"cost_usd":0.001}}}}"#)
+            ),
+        )
+        .unwrap();
+    }
+    std::fs::write(dir.join("import.json"), "{}").unwrap();
+    std::fs::create_dir_all(home.paths.config.clone()).unwrap();
+    std::fs::write(
+        home.paths.config_file(),
+        "[[prices]]\nprovider = \"work\"\nmodel = \"gpt-x\"\ninput = 1.5\noutput = 6.0\nas_of = \"2026-11-20\"\n\n\
+         [[prices]]\nprovider = \"openai\"\nmodel = \"gpt-y\"\ninput = -1.0\noutput = 1.0\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(format!("{root}/Desktop")).unwrap();
+    project
+}
+
+/// A prices page on 127.0.0.1: each request gets the next of `answers` (status, body);
+/// the requests' heads are kept.
+struct Prices {
+    url: String,
+    seen: Arc<Mutex<Vec<String>>>,
+}
+
+fn prices_page(answers: Vec<(u16, String)>) -> Prices {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/prices.toml", l.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    let n = AtomicUsize::new(0);
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { return };
+            let mut head = Vec::new();
+            let mut b = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") && s.read(&mut b).unwrap_or(0) == 1 {
+                head.push(b[0]);
+            }
+            log.lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(&head).into_owned());
+            let i = n.fetch_add(1, Ordering::SeqCst);
+            let (status, body) = answers.get(i).cloned().unwrap_or((500, String::new()));
+            let _ = write!(
+                s,
+                "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    Prices { url, seen }
+}
+
+/// LOW's table, newer: three prices changed and two rows added (the fixture's "3 prices
+/// changed, 2 added").
+fn newer_table() -> String {
+    let mut t = low_core::pricing::SHIPPED
+        .replace("version = \"2026-11-29\"", "version = \"2026-12-15\"")
+        .replacen("input = 4.0", "input = 4.5", 1)
+        .replacen("input = 2.0", "input = 2.5", 1)
+        .replacen("input = 0.10", "input = 0.15", 1);
+    for m in ["claude-next-1", "gpt-next-1"] {
+        t.push_str(&format!(
+            "\n[[prices]]\nprovider = \"anthropic\"\nmodel = \"{m}\"\ninput = 1.0\noutput = 2.0\nas_of = \"2026-12-15\"\nsource = \"https://example.com/prices\"\n"
+        ));
+    }
+    t
+}
+
+/// LOW's table, newer, with `as_of` taken from its fifth row (openai/gpt-6.2-sol).
+fn undated_table() -> String {
+    let t =
+        low_core::pricing::SHIPPED.replace("version = \"2026-11-29\"", "version = \"2026-12-15\"");
+    let at = t.find("model = \"gpt-6.2-sol\"").unwrap();
+    let (head, tail) = t.split_at(at);
+    format!("{head}{}", tail.replacen("as_of = \"2026-11-29\"\n", "", 1))
+}
+
+fn host(home: &Home, prices_url: Option<String>) -> Client {
+    let mut cfg = HostConfig::new(home.paths.clone());
+    cfg.prices_url = prices_url;
+    Client::start_cfg(
+        BridgeConfig {
+            host: cfg,
+            mock: Some(MockScript::replies([MockReply::text("ok")])),
+        },
+        1 << 20,
+    )
+}
+
+fn is_job(g: &common::Got) -> bool {
+    g.method() == Some("job.event")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_usage_fixture_replays_against_the_host() {
+    let home = Home::new("usage-replay");
+    let root = home.root.display().to_string();
+    seed(&home, &root);
+    let page = prices_page(vec![
+        (200, newer_table()),
+        (503, String::new()),
+        (200, undated_table()),
+    ]);
+    let mut a = host(&home, None);
+    a.hello().await;
+    let project = a
+        .ok(
+            "projects.add",
+            json!({"path": format!("{root}/code/parsekit")}),
+        )
+        .await;
+    let other = Home::new("usage-replay-b");
+    let mut b = host(&other, Some(page.url.clone()));
+    b.hello().await;
+
+    let lines = fixture();
+    let mut diffs: Vec<String> = Vec::new();
+    let mut cursor: Option<String> = None;
+    let mut live: Option<String> = None;
+    let mut i = 0;
+    while i < lines.len() {
+        let line = &lines[i];
+        i += 1;
+        if line.dir != "c2h" {
+            continue;
+        }
+        let id = line.msg["id"].as_u64().unwrap();
+        let method = line.msg["method"].as_str().unwrap();
+        let mut params: Value =
+            serde_json::from_str(&line.msg["params"].to_string().replace(DEMO, &root)).unwrap();
+        if id == 4 {
+            params["before"] = json!(cursor.clone().expect("page 1 has a cursor"));
+        }
+        if method == "session.send" {
+            if live.is_none() {
+                let s = a
+                    .ok(
+                        "session.open",
+                        json!({"new": {"project": project["id"], "model": null}}),
+                    )
+                    .await;
+                live = Some(s["id"].as_str().unwrap().to_string());
+            }
+            params["id"] = json!(live.clone().unwrap());
+        }
+        let c = if matches!(id, 9..=11) { &mut b } else { &mut a };
+        c.send_as(id, method, params).await;
+        let got = match c.reply(id).await {
+            Ok(r) => json!({"result": r}),
+            Err(e) => json!({"error": e}),
+        };
+        let want = lines
+            .iter()
+            .find(|l| l.dir == "h2c" && l.msg["id"] == id)
+            .unwrap()
+            .msg
+            .clone();
+        let want = json!({"result": want.get("result"), "error": want.get("error")});
+        let got = json!({"result": got.get("result"), "error": got.get("error")});
+        let mut got = got;
+        if id == 12 && got["result"]["job"]["state"] == "running" {
+            // The job may start before its reply is written.
+            got["result"]["job"]["state"] = json!("queued");
+        }
+        if id == 3 {
+            cursor = got["result"]["next"].as_str().map(str::to_string);
+        }
+        let mut d = Vec::new();
+        diff("", &norm(&want, &root), &norm(&got, &root), &mut d);
+        diffs.extend(d.into_iter().map(|x| {
+            let x = x
+                .strip_prefix("result.")
+                .or(x.strip_prefix("error."))
+                .unwrap_or(&x)
+                .to_string();
+            format!("{id} {x}")
+        }));
+        if id == 12 {
+            // The job's events: the first and the last as recorded, running between.
+            let job = got["result"]["job"]["id"].as_u64().unwrap();
+            let want: Vec<&Value> = lines[i..]
+                .iter()
+                .skip_while(|l| l.msg["method"] != "job.event")
+                .take_while(|l| l.dir == "h2c" && l.msg["method"] == "job.event")
+                .map(|l| &l.msg)
+                .collect();
+            let mut events = Vec::new();
+            loop {
+                let g = c
+                    .wait_for(PATIENCE, |g| is_job(g) && g.msg["params"]["id"] == job)
+                    .await
+                    .expect("the import job reports");
+                let state = g.msg["params"]["state"].as_str().unwrap().to_string();
+                events.push(g.msg.clone());
+                if state != "running" && state != "queued" {
+                    break;
+                }
+            }
+            for (which, w, h) in [
+                ("first", want[0], &events[0]),
+                ("last", *want.last().unwrap(), events.last().unwrap()),
+            ] {
+                let mut d = Vec::new();
+                diff("", &norm(w, &root), &norm(h, &root), &mut d);
+                diffs.extend(d.into_iter().map(|x| format!("{which} job.event {x}")));
+            }
+            for e in &events[1..events.len() - 1] {
+                assert_eq!(e["params"]["state"], "running", "{e}");
+            }
+            let result = &events.last().unwrap()["params"]["result"];
+            assert_eq!(
+                (
+                    result["logs"].as_u64(),
+                    result["records"].as_u64(),
+                    result["approx"].as_u64()
+                ),
+                (Some(3), Some(2), Some(2)),
+                "{result}"
+            );
+        }
+        // Figures the normalising hides, checked here.
+        match id {
+            1 => {
+                let r = &got["result"];
+                assert_eq!(r["rows"].as_array().unwrap().len(), 4);
+                assert_eq!(r["series"].as_array().unwrap().len(), 7);
+                assert_eq!(r["total"]["requests"], 7 * 8 + 6);
+                assert_eq!(r["total"]["unpriced"], 6);
+            }
+            3 => {
+                let r = &got["result"];
+                let seqs: Vec<u64> = r["records"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|x| x["seq"].as_u64().unwrap())
+                    .collect();
+                assert_eq!(seqs, [9, 3, 8, 7, 6]);
+                assert_eq!(r["session"]["label"], "Why does the parser reject 007?");
+                assert_eq!(r["session"]["project_id"], project["id"]);
+                assert_eq!(r["session"]["has_log"], true);
+                assert_eq!(r["session"]["requests"], 9);
+            }
+            5 => assert_eq!(got["result"]["rows"], 4),
+            7 => assert_eq!(got["result"]["can_update"], false),
+            9 => assert_eq!(
+                got["result"],
+                json!({"as_of": "2026-12-15", "changed": 3, "added": 2, "removed": 0})
+            ),
+            _ => {}
+        }
+    }
+    // Only "Check for latest prices" asked the prices page, once each, saying only `low`.
+    let seen = page.seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 3);
+    for s in &seen {
+        assert!(
+            s.to_ascii_lowercase().contains("user-agent: low\r\n"),
+            "{s}"
+        );
+        assert!(!s.to_ascii_lowercase().contains("cookie"), "{s}");
+    }
+    diffs.sort();
+    let mut known: Vec<String> = KNOWN.iter().map(|s| s.to_string()).collect();
+    known.sort();
+    assert_eq!(diffs, known, "the host and usage.jsonl differ");
+    a.shutdown().await;
+    b.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_mock_session_s_requests_are_its_usage() {
+    let home = Home::new("usage-mock");
+    let mut c = Client::start(
+        &home,
+        MockScript::replies([MockReply::text("one"), MockReply::text("two")]),
+    );
+    c.hello().await;
+    let (_, id) = c.new_session(&home.folder("work")).await;
+    let mut m = c.attach(&id, 200).await;
+    for (n, text) in ["first", "second"].iter().enumerate() {
+        c.ok("session.send", json!({"id": id, "text": text})).await;
+        c.follow(&mut m, |m| {
+            !m.state.status.busy
+                && m.state.cells.len() == 2 * (n + 1)
+                && m.state.cells.iter().all(|c| !c.streaming)
+        })
+        .await;
+    }
+    let stats = m.state.status.stats.clone();
+    let summary = c
+        .ok("usage.summary", json!({"range": "day", "group": "session"}))
+        .await;
+    let row = summary["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["key"] == id.as_str())
+        .unwrap_or_else(|| panic!("no row for {id}: {summary}"))
+        .clone();
+    assert_eq!(row["requests"].as_u64(), Some(u64::from(stats.requests)));
+    assert_eq!(row["usage"]["output"].as_u64(), Some(stats.usage.output));
+    assert_eq!(row["has_log"], true);
+    assert_eq!(summary["billing"][0]["billing"], "local");
+    let page = c
+        .ok("usage.records", json!({"session": id, "limit": 1}))
+        .await;
+    assert_eq!(page["records"].as_array().unwrap().len(), 1);
+    assert_eq!(page["more"], stats.requests > 1);
+    assert_eq!(page["records"][0]["kind"], "turn");
+    let next = c
+        .ok(
+            "usage.records",
+            json!({"session": id, "limit": 10, "before": page["next"]}),
+        )
+        .await;
+    assert_eq!(
+        next["records"].as_array().unwrap().len() as u32,
+        stats.requests - 1
+    );
+    // A bad cursor is the client's mistake.
+    let (kind, _) = c
+        .fails("usage.records", json!({"before": "nonsense", "limit": 1}))
+        .await;
+    assert_eq!(kind, "bad_params");
+    let (kind, _) = c
+        .fails("usage.summary", json!({"from": "2026-02-30"}))
+        .await;
+    assert_eq!(kind, "bad_params");
+    // Export to a temporary path.
+    let path = home.root.join("usage.csv");
+    let x = c
+        .ok(
+            "usage.export",
+            json!({"query": {"range": "day", "group": "model"}, "what": "records", "format": "csv", "path": path}),
+        )
+        .await;
+    assert_eq!(x["rows"].as_u64(), Some(u64::from(stats.requests)));
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(x["bytes"].as_u64(), Some(text.len() as u64));
+    assert_eq!(text.lines().count() as u32, 1 + stats.requests);
+    c.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn prices_are_asked_for_only_when_the_user_does() {
+    let home = Home::new("usage-prices");
+    let page = prices_page(vec![(200, newer_table())]);
+    let mut c = host(&home, Some(page.url.clone()));
+    c.hello().await;
+    let list = c.ok("usage.prices", json!({})).await;
+    assert_eq!(list["can_update"], true);
+    c.ok("usage.summary", json!({})).await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(
+        page.seen.lock().unwrap().is_empty(),
+        "nothing is fetched on its own"
+    );
+    let got = c.ok("usage.update_prices", json!({})).await;
+    assert_eq!(got["changed"], 3);
+    assert_eq!(page.seen.lock().unwrap().len(), 1);
+    let list = c.ok("usage.prices", json!({})).await;
+    assert_eq!(
+        list["updated"].as_str(),
+        Some(low_core::usage::today().as_str())
+    );
+    assert!(
+        list["prices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["origin"] == "fetched" && r["model"] == "claude-next-1")
+    );
+    c.shutdown().await;
+}
