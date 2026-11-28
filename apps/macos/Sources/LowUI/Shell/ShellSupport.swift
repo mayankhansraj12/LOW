@@ -6,11 +6,13 @@ import SwiftUI
 // mapping of the models' values to the components' (states, toasts).
 
 extension AppModel {
-    /// The look of the window (12.3): the theme's palette, the density and text size the
-    /// user chose, and low-memory mode from `hello`.
+    /// The look of the window (12.3): the palette of the theme in effect (`env.info.theme`,
+    /// which `/theme`, Settings and the palette's preview change), the density and text size
+    /// the user chose, and low-memory mode from `hello`.
     public var look: Look {
-        Look(
-            palette: Palette.fallback(for: env.info.theme),
+        let theme = env.info.theme
+        return Look(
+            palette: Palette.resolved(theme, name: theme.name),
             density: display.compact ? .compact : .comfortable, textScale: display.textScale,
             lowMemory: env.info.lowMemory)
     }
