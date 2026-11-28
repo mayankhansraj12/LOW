@@ -1,0 +1,43 @@
+{
+  "about": [
+    "Chords as [keys] in config.toml and the bridge protocol write them, read by the Rust keymap (low-view/src/keymap.rs, Chord) and the macOS app (LowModels SettingsChord.normalize).",
+    "One spelling is printed: the modifiers cmd, ctrl, alt, shift in that order, then the key, lowercase: a character, or enter, esc, tab, space, backspace, delete, up, down, left, right, home, end, page_up, page_down, f1 to f35. Both readers also take other spellings and orders, and print this one.",
+    "canonical null: the chord does not read, and [keys] or keymap.set refuses it."
+  ],
+  "chords": [
+    {"input": "cmd+k", "canonical": "cmd+k"},
+    {"input": "Ctrl+Shift+P", "canonical": "ctrl+shift+p"},
+    {"input": "shift+ctrl+tab", "canonical": "ctrl+shift+tab"},
+    {"input": "alt+cmd+b", "canonical": "cmd+alt+b"},
+    {"input": "shift+cmd+p", "canonical": "cmd+shift+p"},
+    {"input": "shift+alt+ctrl+cmd+x", "canonical": "cmd+ctrl+alt+shift+x"},
+    {"input": "esc", "canonical": "esc"},
+    {"input": "escape", "canonical": "esc"},
+    {"input": "return", "canonical": "enter"},
+    {"input": "command+return", "canonical": "cmd+enter"},
+    {"input": "ctrl+pageup", "canonical": "ctrl+page_up"},
+    {"input": "ctrl+page_down", "canonical": "ctrl+page_down"},
+    {"input": "pgdn", "canonical": "page_down"},
+    {"input": "del", "canonical": "delete"},
+    {"input": "f2", "canonical": "f2"},
+    {"input": "f35", "canonical": "f35"},
+    {"input": "shift+f6", "canonical": "shift+f6"},
+    {"input": "cmd+,", "canonical": "cmd+,"},
+    {"input": "ctrl+minus", "canonical": "ctrl+-"},
+    {"input": "cmd++", "canonical": "cmd++"},
+    {"input": "+", "canonical": "+"},
+    {"input": " ctrl + k ", "canonical": "ctrl+k"},
+    {"input": "option+up", "canonical": "alt+up"},
+    {"input": "opt+down", "canonical": "alt+down"},
+    {"input": "control+space", "canonical": "ctrl+space"},
+    {"input": "cmd+shift+[", "canonical": "cmd+shift+["},
+    {"input": "", "canonical": null},
+    {"input": "ctrl+", "canonical": null},
+    {"input": "hyper+k", "canonical": null},
+    {"input": "mod+k", "canonical": null},
+    {"input": "cmd+shift+mm", "canonical": null},
+    {"input": "ctrl+enterr", "canonical": null},
+    {"input": "f0", "canonical": null},
+    {"input": "f36", "canonical": null}
+  ]
+}

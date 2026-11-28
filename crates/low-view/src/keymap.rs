@@ -9,10 +9,11 @@
 //! `backspace`, `delete`, `up`, `down`, `left`, `right`, `home`, `end`, `page_up`,
 //! `page_down`, `f1` to `f35`).
 //!
-//! `config.toml` has no `[keys]` table yet, so the user's bindings come in as a plain map
-//! from action name to chords ([`Keymap::with_overrides`]); [`Keymap::overrides`] gives back
-//! what such a table should hold. [`Keymap::conflicts`] and [`Keymap::conflict`] are what
-//! Settings › Keybindings shows when a shortcut is already in use.
+//! The user's bindings are `[keys]` in `config.toml` (`"app.palette" = "cmd+shift+p"`, a
+//! list, or `[]` for none), the one source every frontend reads: [`Keymap::from_config`]
+//! lays them over the defaults, and [`Keymap::overrides`] gives back what the table should
+//! hold. [`Keymap::conflicts`] and [`Keymap::conflict`] are what Settings › Keybindings
+//! shows when a shortcut is already in use.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -549,6 +550,30 @@ impl Keymap {
         (map, errors)
     }
 
+    /// The defaults with `[keys]` of config.toml over them (`Config::keys`).
+    pub fn from_config(
+        platform: Platform,
+        keys: &BTreeMap<String, low_types::KeyChords>,
+    ) -> (Keymap, Vec<OverrideError>) {
+        let plain = keys.iter().map(|(k, v)| (k.clone(), v.chords())).collect();
+        Keymap::with_overrides(platform, &plain)
+    }
+
+    /// The defaults with `[keys]` over them, as `settings.get` gives the configuration
+    /// (its `keys`). Anything that does not read leaves the defaults.
+    pub fn from_json(platform: Platform, keys: &serde_json::Value) -> Keymap {
+        let keys: BTreeMap<String, low_types::KeyChords> =
+            serde_json::from_value(keys.clone()).unwrap_or_default();
+        Keymap::from_config(platform, &keys).0
+    }
+
+    /// What `[keys]` holds for an action once it has these chords: `None` when they are
+    /// its defaults, so the entry goes.
+    pub fn entry(&self, action: Action) -> Option<Vec<String>> {
+        (!self.is_default(action))
+            .then(|| self.chords(action).iter().map(Chord::to_string).collect())
+    }
+
     pub fn platform(&self) -> Platform {
         self.platform
     }
@@ -870,6 +895,20 @@ mod tests {
         assert!(Chord::parse("mod+k").is_err());
     }
 
+    /// `tests/fixtures/ui/chords.json`: the spellings the macOS app reads and prints too.
+    #[test]
+    fn the_shared_chord_vectors_read_and_print_as_the_file_says() {
+        const VECTORS: &str = include_str!("../../../tests/fixtures/ui/chords.json");
+        let v: serde_json::Value = serde_json::from_str(VECTORS).expect("chords.json parses");
+        let cases = v["chords"].as_array().expect("a list of chords");
+        assert!(cases.len() >= 20);
+        for case in cases {
+            let input = case["input"].as_str().unwrap();
+            let got = Chord::parse(input).ok().map(|c| c.to_string());
+            assert_eq!(got.as_deref(), case["canonical"].as_str(), "{input:?}");
+        }
+    }
+
     #[test]
     fn no_default_conflicts_or_uses_altgr() {
         for platform in [Platform::Mac, Platform::Other] {
@@ -921,6 +960,32 @@ mod tests {
         assert_eq!(
             Keymap::with_overrides(Platform::Other, &again),
             (map, vec![])
+        );
+    }
+
+    #[test]
+    fn the_keys_table_of_config_toml_lays_over_the_defaults() {
+        use low_types::KeyChords;
+        let keys: BTreeMap<String, KeyChords> = toml::from_str(
+            "\"app.palette\" = \"cmd+shift+p\"\n\"session.switcher\" = [\"ctrl+tab\", \"alt+tab\"]\n\
+             \"turn.stop\" = []\n\"app.nothing\" = \"cmd+x\"\n",
+        )
+        .unwrap();
+        let (map, errors) = Keymap::from_config(Platform::Mac, &keys);
+        assert_eq!(wire(map.chords(Action::Palette)), ["cmd+shift+p"]);
+        assert_eq!(wire(map.chords(Action::Switcher)), ["ctrl+tab", "alt+tab"]);
+        assert_eq!(map.chord(Action::StopTurn), None);
+        assert!(map.is_default(Action::Models));
+        assert_eq!(errors, [OverrideError::UnknownAction("app.nothing".into())]);
+        assert_eq!(map.entry(Action::Palette), Some(vec!["cmd+shift+p".into()]));
+        assert_eq!(map.entry(Action::StopTurn), Some(vec![]));
+        assert_eq!(map.entry(Action::Models), None);
+        // The same table as `settings.get` gives it.
+        let json = serde_json::to_value(&keys).unwrap();
+        assert_eq!(Keymap::from_json(Platform::Mac, &json), map);
+        assert_eq!(
+            Keymap::from_json(Platform::Mac, &serde_json::Value::Null),
+            Keymap::new(Platform::Mac)
         );
     }
 

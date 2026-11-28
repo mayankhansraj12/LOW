@@ -66,6 +66,61 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("/quit", "", "exit (Ctrl+D)"),
 ];
 
+/// Every name `parse` reads as a built-in command, aliases included. A user command
+/// (`<config>/commands/*.md`) of one of these names is never run: built-in names win.
+pub const BUILTIN: &[&str] = &[
+    "/help",
+    "/?",
+    "/quit",
+    "/exit",
+    "/q",
+    "/plan",
+    "/ask",
+    "/edits",
+    "/auto",
+    "/mode",
+    "/model",
+    "/effort",
+    "/reasoning",
+    "/context",
+    "/ctx",
+    "/compact",
+    "/clear",
+    "/new",
+    "/stats",
+    "/pin",
+    "/unpin",
+    "/memory",
+    "/theme",
+    "/thinking",
+    "/rewind",
+    "/undo",
+    "/app",
+    "/gui",
+    "/tui",
+];
+
+/// The command a line starts with (`/review` of `/review src/lib.rs`), if it starts with
+/// one: not `//`, `# note` or `!command`.
+pub fn command_name(line: &str) -> Option<&str> {
+    let line = line.trim();
+    if !line.starts_with('/') || line.starts_with("//") {
+        return None;
+    }
+    line.split(char::is_whitespace).next()
+}
+
+/// The line names a built-in command (or an alias of one), which wins over a user command
+/// of the same name.
+pub fn is_builtin(line: &str) -> bool {
+    command_name(line).is_some_and(|name| BUILTIN.contains(&name))
+}
+
+/// `/app`, which hands the session to the app; `/gui` and `/tui` only switch views.
+pub fn is_hand_off(line: &str) -> bool {
+    command_name(line) == Some("/app")
+}
+
 /// Commands whose name starts with `prefix` (for completion hints).
 pub fn completions(prefix: &str) -> Vec<&'static (&'static str, &'static str, &'static str)> {
     COMMANDS
@@ -276,6 +331,27 @@ mod tests {
         }
         assert!(COMMANDS.iter().any(|c| c.0 == "/app"));
         assert!(!COMMANDS.iter().any(|c| c.0 == "/gui"));
+    }
+
+    #[test]
+    fn builtin_names_are_every_command_parse_knows() {
+        for name in BUILTIN {
+            match parse(name) {
+                Some(UiCommand::Note(n)) => assert!(!n.starts_with("unknown"), "{name}: {n}"),
+                other => assert!(other.is_some(), "{name}"),
+            }
+            assert!(is_builtin(&format!("  {name} with args")), "{name}");
+        }
+        for (name, _, _) in COMMANDS.iter().filter(|c| c.0.starts_with('/')) {
+            assert!(BUILTIN.contains(name), "{name}");
+        }
+        assert!(matches!(parse("/review"), Some(UiCommand::Note(n)) if n.starts_with("unknown")));
+        for line in ["/review", "//help", "help", "# /help", "/helpme"] {
+            assert!(!is_builtin(line), "{line}");
+        }
+        assert_eq!(command_name(" /review a b"), Some("/review"));
+        assert!(is_hand_off("/app") && is_hand_off(" /app now"));
+        assert!(!is_hand_off("/gui") && !is_hand_off("/tui") && !is_hand_off("/apps"));
     }
 
     #[test]
