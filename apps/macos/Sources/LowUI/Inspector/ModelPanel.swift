@@ -8,12 +8,16 @@ import SwiftUI
 /// A local model's card has the disclosure "Server log": the last 50 lines on a `surface`
 /// card at most 240 high, and a ghost "Open the log file".
 ///
+/// The session card ends with the ghost "Open in Usage" (this session's drill-down, 6.13)
+/// when the window gives `openUsage`.
+///
 /// Not drawn until the host sends what they need (UI spec 11.4, D8): the memory-fit bar,
 /// the KV cache type, and the sessions waiting for the model.
 struct ModelPanel: View {
     let model: InspectorModel
     @State private var logOpen = false
     @Environment(\.look) private var look
+    @Environment(\.openUsage) private var openUsage
 
     static let serverLog = "Server log"
     static let openLogFile = "Open the log file"
@@ -24,6 +28,7 @@ struct ModelPanel: View {
     static let copySessionID = "Copy session id"
     static let copyResume = "Copy resume command"
     static let openModels = "Open the model manager"
+    static let openInUsage = "Open in Usage"
 
     /// The chip of a local model's state, as the model manager draws its states (6.5):
     /// "Ready" (ok, `ring_dot`), "Loading" (accent, `half_ring`), "Stopped" (quiet, `dash`).
@@ -159,8 +164,15 @@ struct ModelPanel: View {
                         model.copySessionID()
                     }
                 }
-                LowButton(ModelPanel.copyResume, variant: .ghost, size: .small) {
-                    model.copyResumeCommand()
+                HStack(spacing: Tokens.Space.sp8) {
+                    LowButton(ModelPanel.copyResume, variant: .ghost, size: .small) {
+                        model.copyResumeCommand()
+                    }
+                    if let openUsage {
+                        LowButton(ModelPanel.openInUsage, variant: .ghost, size: .small) {
+                            openUsage("session")
+                        }
+                    }
                 }
             }
         }
