@@ -257,6 +257,20 @@ pub fn relative(now: i64, then: i64, utc_offset: i32) -> String {
     }
 }
 
+/// What switching a session to a local model costs (ui-spec.md 11.4 D12): it reads the
+/// conversation again, `tokens` of it, at `read_tps` when known. "Re-reads 18K tokens ·
+/// about 2.5 min"; `None` when there is nothing to read again.
+pub fn switch_price(tokens: u32, read_tps: Option<f32>) -> Option<String> {
+    if tokens == 0 {
+        return None;
+    }
+    let mut s = format!("Re-reads {} tokens", self::tokens(tokens));
+    if let Some(tps) = read_tps.filter(|t| *t > 0.0) {
+        s += &format!(" · about {}", estimate(f64::from(tokens) / f64::from(tps)));
+    }
+    Some(s)
+}
+
 // ---------------------------------------------------------------------------------------
 // The chat status line (5.18)
 
@@ -288,9 +302,15 @@ pub enum Activity<'a> {
 }
 
 impl<'a> Activity<'a> {
-    /// What a session's state says it is doing. It cannot know that a local model is
-    /// loading, or how fast a reply is written; callers that know use those variants.
+    /// What a session's state says it is doing: a local model that loads first. It cannot
+    /// know how fast a reply is written; callers that know use that variant.
     pub fn of(state: &'a AppState) -> Activity<'a> {
+        if let Some(l) = &state.loading {
+            return Self::Loading {
+                model: &l.model,
+                needs: l.needed_mib.zip(l.budget_mib),
+            };
+        }
         match &state.phase {
             Phase::Idle => state.last_turn.as_ref().map_or(Self::Fresh, Self::Done),
             Phase::Reading => state.reading.as_ref().map_or(Self::Waiting, Self::Reading),
@@ -745,6 +765,19 @@ pub fn diff_is_binary(unified: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_price_of_a_switch_to_a_local_model() {
+        assert_eq!(
+            switch_price(18_000, Some(120.0)).as_deref(),
+            Some("Re-reads 18K tokens · about 2.5 min")
+        );
+        assert_eq!(
+            switch_price(18_200, None).as_deref(),
+            Some("Re-reads 18.2K tokens")
+        );
+        assert_eq!(switch_price(0, Some(120.0)), None);
+    }
     use low_types::Usage;
 
     #[test]

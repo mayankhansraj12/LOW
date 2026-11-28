@@ -8,10 +8,12 @@
 //! [`ModelsAction`]s through the reducer.
 
 use super::action::Effect;
-use super::model::{AppModel, ModelsView};
+use super::model::{AppModel, ModelsView, OpenRow, Route};
 use crate::format;
 use low_types::overview::{CatalogEntry, Fit, InstalledModel, ModelsOverview, RepoFiles};
-use low_types::{JobEvent, JobId, JobSpec, LocalState, ModelRow, PulledModel, UnfinishedJob};
+use low_types::{
+    JobEvent, JobId, JobSpec, LocalState, ModelRow, ModelRowSource, PulledModel, UnfinishedJob,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A download's first step, before the host names the file. The bridge says the same, so
@@ -433,6 +435,13 @@ pub struct ModelsState {
     pub show_too_big: bool,
     /// What was last looked up in "Add from Hugging Face…".
     pub lookup: String,
+    /// The models to choose (`models.list`), in the host's order: the one list of the
+    /// model pickers, the sidebar foot and Settings › Default model. Cheap to read, so it
+    /// is read at start-up and again on `ModelsChanged`; server events keep its local
+    /// rows' states.
+    pub rows: Vec<ModelRow>,
+    /// `rows` was read at least once.
+    pub rows_read: bool,
 }
 
 impl ModelsState {
@@ -512,9 +521,120 @@ impl ModelsState {
         self.picked.get(key).copied().or(f.recommended)
     }
 
+    /// The local models among the models to choose.
+    pub fn local_rows(&self) -> impl Iterator<Item = &ModelRow> {
+        self.rows
+            .iter()
+            .filter(|r| r.source == ModelRowSource::Local)
+    }
+
+    /// How the local model of a row is: what was last asked of it, else its server's
+    /// state as the host's events tell it.
+    pub fn row_state(&self, row: &ModelRow) -> ModelState {
+        let id = Self::local_id(&row.id);
+        let ready = matches!(row.state, Some(LocalState::Ready { .. }));
+        match self.servers.get(id) {
+            Some(ServerOp::Starting) => ModelState::Loading,
+            Some(ServerOp::Failed(e)) if !ready => ModelState::Failed(e.clone()),
+            _ => match &row.state {
+                Some(LocalState::Ready { .. }) => ModelState::Running,
+                Some(LocalState::Loading { .. }) => ModelState::Loading,
+                Some(LocalState::Failed { message }) => ModelState::Failed(message.clone()),
+                Some(LocalState::Stopped) | None => ModelState::Stopped,
+            },
+        }
+    }
+
+    /// What a model picker says at the right of a row: a local model's state ("Ready",
+    /// "Loading", "Could not load"), or when it is stopped its fit ("Fits", "Tight", "Too
+    /// big"), else "Stopped". Nothing for other models.
+    pub fn row_note(&self, row: &ModelRow) -> Option<&'static str> {
+        if row.source != ModelRowSource::Local {
+            return None;
+        }
+        Some(match self.row_state(row) {
+            ModelState::Running => "Ready",
+            ModelState::Loading => "Loading",
+            ModelState::Failed(_) => "Could not load",
+            ModelState::Stopped => match row.fit {
+                Some(Fit::Fits) => "Fits",
+                Some(Fit::Tight) => "Tight",
+                Some(Fit::NoFit) => "Too big",
+                Some(Fit::Unknown) | None => "Stopped",
+            },
+        })
+    }
+
+    /// The model to choose with this id (`provider/model`).
+    pub fn row(&self, id: &str) -> Option<&ModelRow> {
+        self.rows.iter().find(|r| r.id == id)
+    }
+
     /// The model the sidebar foot shows, and what it says (6.1.1). `None` when no local
-    /// model is set up.
+    /// model is set up. From the models to choose once they were read; from the overview
+    /// before that.
     pub fn foot(&self) -> Option<FootModel> {
+        if self.rows_read {
+            return self.foot_of_rows();
+        }
+        self.foot_of_overview()
+    }
+
+    fn foot_of_rows(&self) -> Option<FootModel> {
+        let local: Vec<&ModelRow> = self.local_rows().collect();
+        let running: Vec<&ModelRow> = local
+            .iter()
+            .copied()
+            .filter(|r| self.row_state(r) == ModelState::Running)
+            .collect();
+        let row = match running.as_slice() {
+            [] => {
+                let default = self.default_model.as_deref();
+                local
+                    .iter()
+                    .find(|r| self.row_state(r) == ModelState::Loading)
+                    .or_else(|| {
+                        local
+                            .iter()
+                            .find(|r| matches!(self.row_state(r), ModelState::Failed(_)))
+                    })
+                    .or_else(|| local.iter().find(|r| Some(r.id.as_str()) == default))
+                    .or(local.first())
+                    .copied()?
+            }
+            [one] => *one,
+            several => {
+                let names: Vec<&str> = several.iter().map(|r| Self::local_id(&r.id)).collect();
+                return Some(FootModel {
+                    name: names.join(", "),
+                    line: FootLine::Several(several.len()),
+                    stop: None,
+                });
+            }
+        };
+        let missing = self
+            .overview
+            .as_ref()
+            .is_some_and(|o| o.machine.server_binary.is_none());
+        let state = self.row_state(row);
+        let line = match state {
+            _ if missing && running.is_empty() => FootLine::Missing,
+            ModelState::Running => FootLine::Ready,
+            ModelState::Loading => FootLine::Loading,
+            ModelState::Stopped => FootLine::Stopped,
+            ModelState::Failed(_) => FootLine::Failed,
+        };
+        let id = Self::local_id(&row.id);
+        let stoppable = matches!(state, ModelState::Running | ModelState::Loading)
+            && !matches!(self.servers.get(id), Some(ServerOp::Stopping));
+        Some(FootModel {
+            name: id.to_string(),
+            line,
+            stop: stoppable.then(|| id.to_string()),
+        })
+    }
+
+    fn foot_of_overview(&self) -> Option<FootModel> {
         let o = self.overview.as_ref()?;
         let local_default = self
             .default_model
@@ -536,22 +656,27 @@ impl ModelsState {
                 return Some(FootModel {
                     name: names.join(", "),
                     line: FootLine::Several(several.len()),
+                    stop: None,
                 });
             }
         };
+        let state = self.state_of(id);
         let line = if o.machine.server_binary.is_none() && o.running.is_empty() {
             FootLine::Missing
         } else {
-            match self.state_of(id) {
+            match state {
                 ModelState::Running => FootLine::Ready,
                 ModelState::Loading => FootLine::Loading,
                 ModelState::Stopped => FootLine::Stopped,
                 ModelState::Failed(_) => FootLine::Failed,
             }
         };
+        let stoppable = matches!(state, ModelState::Running | ModelState::Loading)
+            && !matches!(self.servers.get(id), Some(ServerOp::Stopping));
         Some(FootModel {
             name: id.to_string(),
             line,
+            stop: stoppable.then(|| id.to_string()),
         })
     }
 
@@ -679,6 +804,8 @@ pub struct FootModel {
     /// The model's id; with several running, their ids.
     pub name: String,
     pub line: FootLine,
+    /// The local model its Stop button stops: one that runs or loads.
+    pub stop: Option<String>,
 }
 
 /// The second line of the foot's model row (6.1.1).
@@ -761,15 +888,97 @@ pub fn recommended_because(f: &RepoFiles) -> Option<String> {
     })
 }
 
-/// The models to choose arrived (`Outcome::ModelRows`), for the pickers and the sidebar
-/// foot. Seam S0: not kept yet.
-pub(crate) fn rows_loaded(_m: &mut AppModel, _rows: Vec<ModelRow>) -> Vec<Effect> {
+impl ModelsState {
+    /// A local model's id without its provider: `local/granite-4.2-3b` is `granite-4.2-3b`.
+    pub fn local_id(model: &str) -> &str {
+        model.strip_prefix("local/").unwrap_or(model)
+    }
+
+    /// The models to choose by their heading (`ModelRow::group`), the groups in the order
+    /// they first come: "Local models", "ChatGPT plan · ada@example.com", "Anthropic", ….
+    pub fn grouped(rows: &[ModelRow]) -> Vec<(&str, Vec<&ModelRow>)> {
+        let mut out: Vec<(&str, Vec<&ModelRow>)> = Vec::new();
+        for r in rows {
+            match out.iter_mut().find(|(g, _)| *g == r.group) {
+                Some((_, list)) => list.push(r),
+                None => out.push((r.group.as_str(), vec![r])),
+            }
+        }
+        out
+    }
+
+    /// What Stop asks first when sessions use the model (ui-spec.md 6.5; plan 1.2): `None`
+    /// when none does.
+    pub fn stop_question(sessions: usize) -> Option<String> {
+        match sessions {
+            0 => None,
+            1 => Some(
+                "1 session uses this model. If it is answering, it stops; otherwise it loads \
+                 the model again on its next message."
+                    .into(),
+            ),
+            n => Some(format!(
+                "{n} sessions use this model. One that is answering stops; the others load it \
+                 again on their next message."
+            )),
+        }
+    }
+
+    /// The open sessions that use a local model (`granite-4.2-3b` or `local/granite-4.2-3b`).
+    pub fn sessions_using<'a>(m: &'a AppModel, id: &str) -> Vec<&'a OpenRow> {
+        let id = Self::local_id(id);
+        let name = format!("local/{id}");
+        m.open
+            .iter()
+            .filter(|o| o.live && (o.model == name || o.model == id))
+            .collect()
+    }
+}
+
+/// The models to choose arrived (`Outcome::ModelRows`), for the pickers, the sidebar foot
+/// and Settings › Default model.
+pub(crate) fn rows_loaded(m: &mut AppModel, rows: Vec<ModelRow>) -> Vec<Effect> {
+    let s = &mut m.models;
+    s.rows = rows;
+    s.rows_read = true;
     Vec::new()
 }
 
-/// A local model's server changed state (`AppEvent::Server`). Seam S0: not shown yet.
-pub(crate) fn server_event(_m: &mut AppModel, _model: String, _state: LocalState) -> Vec<Effect> {
-    Vec::new()
+/// A local model's server changed state (`AppEvent::Server`): its row follows, and what
+/// was asked of it is settled. The model manager's overview is read again when it shows
+/// and the server started, failed or stopped.
+pub(crate) fn server_event(m: &mut AppModel, model: String, state: LocalState) -> Vec<Effect> {
+    let s = &mut m.models;
+    let id = format!("local/{model}");
+    for r in s.rows.iter_mut().filter(|r| r.id == id) {
+        r.state = Some(state.clone());
+    }
+    let settled = match &state {
+        LocalState::Failed { message } => {
+            s.servers
+                .insert(model.clone(), ServerOp::Failed(message.clone()));
+            true
+        }
+        // Stopping a model that loads or runs: it is not stopped yet.
+        LocalState::Loading { .. } | LocalState::Ready { .. }
+            if matches!(s.servers.get(&model), Some(ServerOp::Stopping)) =>
+        {
+            matches!(state, LocalState::Ready { .. })
+        }
+        LocalState::Loading { .. } => {
+            s.servers.remove(&model);
+            false
+        }
+        LocalState::Ready { .. } | LocalState::Stopped => {
+            s.servers.remove(&model);
+            true
+        }
+    };
+    if settled && matches!(m.route, Route::Models(_)) && s.overview.is_some() && !s.loading {
+        vec![Effect::LoadModels]
+    } else {
+        Vec::new()
+    }
 }
 
 /// A stopped model's meta line: "would use 3.1 of 10.6 GB at 64K context".
@@ -1103,5 +1312,170 @@ mod tests {
 
     fn s_job(m: &crate::app::AppModel, spec: &JobSpec) -> Option<JobId> {
         m.models.download(spec).and_then(|d| d.job)
+    }
+    fn row(id: &str, group: &str, source: ModelRowSource) -> ModelRow {
+        ModelRow {
+            id: id.into(),
+            name: id.split_once('/').map_or(id, |(_, m)| m).into(),
+            provider: id.split_once('/').map_or("", |(p, _)| p).into(),
+            group: group.into(),
+            source,
+            state: None,
+            fit: None,
+            read_tps: None,
+        }
+    }
+
+    fn rows() -> Vec<ModelRow> {
+        vec![
+            row(
+                "local/granite-4.2-3b",
+                "Local models",
+                ModelRowSource::Local,
+            ),
+            row("local/bonsai-2-9b", "Local models", ModelRowSource::Local),
+            row(
+                "chatgpt/gpt-6.2-sol",
+                "ChatGPT plan · ada@example.com",
+                ModelRowSource::ChatgptPlan,
+            ),
+            row(
+                "anthropic/claude-opus-5-5",
+                "Anthropic",
+                ModelRowSource::ApiKey,
+            ),
+        ]
+    }
+
+    fn server(m: &mut AppModel, model: &str, state: LocalState) -> Vec<Effect> {
+        m.apply(crate::app::AppAction::Host(low_types::AppEvent::Server {
+            model: model.into(),
+            state,
+        }))
+    }
+
+    #[test]
+    fn the_models_to_choose_follow_the_host_and_its_servers() {
+        let mut m = AppModel::new(true);
+        assert_eq!(m.models.foot(), None, "nothing read yet");
+        m.apply(crate::app::AppAction::Done(crate::app::Outcome::ModelRows(
+            rows(),
+        )));
+        assert!(m.models.rows_read);
+        let groups: Vec<(&str, usize)> = ModelsState::grouped(&m.models.rows)
+            .into_iter()
+            .map(|(g, r)| (g, r.len()))
+            .collect();
+        assert_eq!(
+            groups,
+            [
+                ("Local models", 2),
+                ("ChatGPT plan · ada@example.com", 1),
+                ("Anthropic", 1)
+            ]
+        );
+        let foot = m.models.foot().unwrap();
+        assert_eq!(foot.name, "granite-4.2-3b");
+        assert_eq!(foot.line, FootLine::Stopped);
+        assert_eq!(foot.stop, None);
+        let local = m.models.row("local/bonsai-2-9b").unwrap().clone();
+        assert_eq!(m.models.row_note(&local), Some("Stopped"));
+        let cloud = m.models.row("anthropic/claude-opus-5-5").unwrap().clone();
+        assert_eq!(m.models.row_note(&cloud), None);
+
+        // bonsai loads, then runs: the foot shows it, with Stop.
+        let fx = server(
+            &mut m,
+            "bonsai-2-9b",
+            LocalState::Loading {
+                needed_mib: Some(5000),
+                budget_mib: None,
+            },
+        );
+        assert!(fx.is_empty());
+        let foot = m.models.foot().unwrap();
+        assert_eq!(
+            (foot.name.as_str(), foot.line),
+            ("bonsai-2-9b", FootLine::Loading)
+        );
+        assert_eq!(foot.stop.as_deref(), Some("bonsai-2-9b"));
+        server(
+            &mut m,
+            "bonsai-2-9b",
+            LocalState::Ready {
+                port: 41232,
+                ctx: 32768,
+                owned: true,
+            },
+        );
+        let local = m.models.row("local/bonsai-2-9b").unwrap().clone();
+        assert_eq!(m.models.row_note(&local), Some("Ready"));
+        assert_eq!(m.models.foot().unwrap().line, FootLine::Ready);
+
+        // Stop: asked, then stopped.
+        m.apply(crate::app::AppAction::Ui(crate::app::UiAction::Models(
+            ModelsAction::Stop("bonsai-2-9b".into()),
+        )));
+        assert_eq!(m.models.foot().unwrap().stop, None, "stopping already");
+        server(&mut m, "bonsai-2-9b", LocalState::Stopped);
+        assert!(m.models.servers.is_empty());
+        let foot = m.models.foot().unwrap();
+        assert_eq!(
+            (foot.name.as_str(), foot.line),
+            ("granite-4.2-3b", FootLine::Stopped)
+        );
+
+        // A failed start says so until the next one.
+        server(
+            &mut m,
+            "granite-4.2-3b",
+            LocalState::Failed {
+                message: "out of memory".into(),
+            },
+        );
+        assert_eq!(m.models.foot().unwrap().line, FootLine::Failed);
+        server(
+            &mut m,
+            "granite-4.2-3b",
+            LocalState::Loading {
+                needed_mib: None,
+                budget_mib: None,
+            },
+        );
+        assert_eq!(m.models.foot().unwrap().line, FootLine::Loading);
+
+        // A stopped model's fit, in the pickers.
+        let mut fits = row("local/q", "Local models", ModelRowSource::Local);
+        fits.fit = Some(Fit::Tight);
+        assert_eq!(m.models.row_note(&fits), Some("Tight"));
+
+        // ModelsChanged reads them again.
+        let fx = m.apply(crate::app::AppAction::Host(
+            low_types::AppEvent::ModelsChanged,
+        ));
+        assert_eq!(fx, [Effect::LoadModelRows]);
+    }
+
+    #[test]
+    fn stop_asks_first_when_sessions_use_the_model() {
+        assert_eq!(ModelsState::stop_question(0), None);
+        assert_eq!(
+            ModelsState::stop_question(2).as_deref(),
+            Some(
+                "2 sessions use this model. One that is answering stops; the others load it \
+                 again on their next message."
+            )
+        );
+        assert!(
+            ModelsState::stop_question(1)
+                .unwrap()
+                .starts_with("1 session uses this model.")
+        );
+        assert_eq!(
+            ModelsState::local_id("local/granite-4.2-3b"),
+            "granite-4.2-3b"
+        );
+        let m = AppModel::new(true);
+        assert!(ModelsState::sessions_using(&m, "granite-4.2-3b").is_empty());
     }
 }
