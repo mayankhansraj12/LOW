@@ -23,6 +23,9 @@ pub struct Config {
     pub permissions: PermissionsConfig,
     pub memory: MemoryConfig,
     pub anthropic: AnthropicConfig,
+    /// `[keys]`: the keyboard map's chords by action name (`"app.palette" =
+    /// "cmd+shift+p"`, a list, or `[]` for none). An action left out keeps its default.
+    pub keys: BTreeMap<String, low_types::KeyChords>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +33,8 @@ pub struct Config {
 pub enum Frontend {
     #[default]
     Tui,
+    /// The app: `"gui"`, or `"app"` (seam S2: LAUNCH makes it act as `low app`).
+    #[serde(alias = "app")]
     Gui,
 }
 
@@ -571,6 +576,20 @@ top_k = 20
         let c: Config = toml::from_str("").unwrap();
         assert_eq!(c, Config::default());
         assert_eq!(c.permissions.default_mode, PermissionMode::Ask);
+    }
+
+    #[test]
+    fn keys_take_one_chord_a_list_or_none() {
+        let c: Config = toml::from_str(
+            "[ui]\nfrontend = \"app\"\n[keys]\n\"app.palette\" = \"cmd+shift+p\"\n\
+             \"session.switcher\" = [\"ctrl+tab\", \"ctrl+shift+tab\"]\n\"turn.stop\" = []\n",
+        )
+        .unwrap();
+        assert_eq!(c.ui.frontend, Frontend::Gui);
+        assert_eq!(c.keys["app.palette"].chords(), ["cmd+shift+p"]);
+        assert_eq!(c.keys["session.switcher"].chords().len(), 2);
+        assert!(c.keys["turn.stop"].chords().is_empty());
+        assert!(Config::default().keys.is_empty());
     }
 
     #[test]
