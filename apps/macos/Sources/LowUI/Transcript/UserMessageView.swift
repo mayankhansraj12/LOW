@@ -1,0 +1,174 @@
+import LowModels
+import LowProtocol
+import SwiftUI
+
+/// A user message (ui-spec 5.19): a bubble at the right edge of the column, at most 85 %
+/// of its width; padding 9 x 14, radius `r.xl`, fill `user_bubble`, the text in `body` and
+/// `text` as typed, `code` between backticks in the mono font, mentions in it in the mono
+/// font and the files they attached as chips under it. More than 12 lines: the first 10,
+/// then "Show all 48 lines". On hover or keyboard focus, `copy` and `undo` buttons appear
+/// to its left, level with its first line.
+struct UserMessageView: View {
+    let model: TranscriptModel
+    let cell: CellModel
+    @State private var hovering = false
+    @FocusState private var focus: Part?
+    @Environment(\.look) private var look
+
+    enum Part: Hashable {
+        case copy
+        case rewind
+    }
+
+    /// "Show all 48 lines".
+    static func showAll(_ lines: Int) -> String {
+        "Show all \(TranscriptFormat.count(lines)) lines"
+    }
+
+    /// The typed text as the bubble draws it.
+    static func text(_ runs: [UserText.Run], look: Look) -> AttributedString {
+        var out = AttributedString()
+        for run in runs {
+            switch run {
+            case .plain(let text):
+                var part = AttributedString(text)
+                part.font = look.font(.body)
+                out += part
+            case .code(let text):
+                var part = AttributedString(text)
+                part.font = look.font(.code)
+                part.backgroundColor = look.layer(.hover)
+                out += part
+            case .mention(let text, _):
+                var part = AttributedString("@" + text)
+                part.font = look.font(.code)
+                out += part
+            }
+        }
+        return out
+    }
+
+    var body: some View {
+        let user = cell.userText
+        let long = user.lines.count > Tokens.Limits.userMessageLines && !cell.showsAllLines
+        let typed = long ? user.head(Tokens.Limits.userMessageHead) : user.typed
+        let showButtons = hovering || focus != nil
+        BubbleRowLayout(
+            maxFraction: Tokens.Layout.bubbleMaxFrac, gap: Tokens.Space.sp4,
+            buttonsTop: UserMessageView.bubblePadding.top + look.size.bodyLine / 2
+                - IconButton.side(.small, look: look) / 2
+        ) {
+            HStack(spacing: Tokens.Space.sp2) {
+                IconButton(.copy, name: TranscriptA11y.copyMessage, size: .small) {
+                    model.copy(user.typed)
+                }
+                .focused($focus, equals: .copy)
+                if cell.item != nil {
+                    IconButton(.undo, name: TranscriptA11y.rewindToHere, size: .small) {
+                        model.rewind(to: cell)
+                    }
+                    .focused($focus, equals: .rewind)
+                }
+            }
+            .opacity(showButtons ? 1 : 0)
+            VStack(alignment: .leading, spacing: Tokens.Space.sp6) {
+                Text(UserMessageView.text(UserText.runs(typed, attached: user.paths), look: look))
+                    .lowFont(.body)
+                    .foregroundStyle(look.color(.text))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, MarkdownRenderer.halfLeading(look))
+                    .textSelection(.enabled)
+                    .accessibilityHidden(true)
+                if long {
+                    LowButton(
+                        UserMessageView.showAll(user.lines.count), variant: .ghost, size: .small
+                    ) {
+                        cell.showsAllLines = true
+                    }
+                }
+                if !user.attachments.isEmpty {
+                    FlowLayout(spacing: Tokens.Space.sp4, lineSpacing: Tokens.Space.sp4) {
+                        ForEach(user.attachments, id: \.self) { path in
+                            FileChip(model: model, path: path)
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, UserMessageView.bubblePadding.top)
+            .padding(.horizontal, UserMessageView.bubblePadding.side)
+            .background(
+                RoundedRectangle(cornerRadius: Tokens.Radius.xl, style: .continuous)
+                    .fill(look.color(.userBubble)))
+        }
+        .onHover { hovering = $0 }
+        .lowContextMenu(menu(user))
+        .accessibilityElement(children: .contain)
+        .accessibility(TranscriptA11y.user(user.typed))
+    }
+
+    /// The bubble's padding, 9 x 14 (5.19).
+    static let bubblePadding = (top: CGFloat(9), side: CGFloat(14))
+
+    /// Its context menu (7.5): Copy, and Rewind to here when it has a checkpoint.
+    private func menu(_ user: UserText) -> [MenuEntry] {
+        var entries: [MenuEntry] = [.item(MenuItem("Copy") { model.copy(user.typed) })]
+        if cell.item != nil {
+            entries.append(.item(MenuItem("Rewind to here…") { model.rewind(to: cell) }))
+        }
+        return entries
+    }
+}
+
+/// The bubble at the trailing edge, at most `maxFraction` of the width, and the buttons to
+/// its left, `gap` before it and `buttonsTop` down from its top. The row is as wide as
+/// it is offered, so the bubble's width never depends on a GeometryReader.
+struct BubbleRowLayout: Layout {
+    var maxFraction: CGFloat
+    var gap: CGFloat
+    var buttonsTop: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 2 else { return .zero }
+        let width = proposal.width ?? subviews[1].sizeThatFits(.unspecified).width / maxFraction
+        let bubble = subviews[1].sizeThatFits(
+            ProposedViewSize(width: width * maxFraction, height: nil))
+        let buttons = subviews[0].sizeThatFits(.unspecified)
+        return CGSize(width: width, height: max(bubble.height, buttonsTop + buttons.height))
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
+        guard subviews.count == 2 else { return }
+        let bubble = subviews[1].sizeThatFits(
+            ProposedViewSize(width: bounds.width * maxFraction, height: nil))
+        subviews[1].place(
+            at: CGPoint(x: bounds.maxX - bubble.width, y: bounds.minY),
+            proposal: ProposedViewSize(bubble))
+        let buttons = subviews[0].sizeThatFits(.unspecified)
+        subviews[0].place(
+            at: CGPoint(
+                x: bounds.maxX - bubble.width - gap - buttons.width, y: bounds.minY + buttonsTop),
+            proposal: ProposedViewSize(buttons))
+    }
+}
+
+/// A file chip (5.22): the `file` icon and the path in `code_small`. A click opens the
+/// file's diff in the inspector when the session changed it, else the file itself. Its
+/// context menu: Open, Show in the file manager, Copy path, Mention in the composer.
+struct FileChip: View {
+    let model: TranscriptModel
+    /// The path, with a line range when the mention had one.
+    let path: String
+
+    var body: some View {
+        let file = UserText.path(of: path)
+        Chip.file(path) { model.openFile(file) }
+            .lowContextMenu([
+                .item(MenuItem("Open") { model.openFile(file) }),
+                .item(MenuItem("Show in the file manager") { model.showInFolder(file) }),
+                .item(MenuItem(TranscriptA11y.copyPath) { model.copy(file) }),
+                .item(MenuItem("Mention in the composer") { model.mention(file) }),
+            ])
+    }
+}
