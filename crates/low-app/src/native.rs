@@ -2,6 +2,7 @@
 
 use crate::bus::{STREAM_FRAME, is_delta};
 use crate::effects::Picker;
+use crate::fx_ipc::{self, Raise, Started};
 use crate::persist;
 use crate::session_ui::{GuiExit, GuiOptions, OpSink, SessionUi};
 use crate::setup::Setup;
@@ -14,7 +15,7 @@ use low_core::host::{Host, HostConfig};
 use low_core::models::Machine;
 use low_core::secrets::Keys;
 use low_core::wiring::{ModelRequest, Target};
-use low_types::{Event, Snapshot};
+use low_types::{Event, SessionId, Snapshot};
 use low_view::app::{AppAction, AppModel, Outcome, SavedState, UiAction, WindowSize};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -206,11 +207,19 @@ struct ShellWindow {
     /// Set once the host has been shut down.
     stopped: Arc<AtomicBool>,
     self_test: Option<SelfTest>,
+    /// Another process asked for the window (`low app`, `/app`).
+    raise: Raise,
 }
 
 impl eframe::App for ShellWindow {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let started = Instant::now();
+        if self.raise.take() {
+            let ctx = ui.ctx();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
         self.shell.show(ui);
         if let Some(st) = &mut self.self_test {
             st.after_frame(&mut self.shell, ui.ctx(), started.elapsed());
@@ -235,6 +244,7 @@ fn run_shell(
     rt: &tokio::runtime::Runtime,
     host: Host,
     self_test: Option<SelfTest>,
+    raise: Raise,
 ) -> anyhow::Result<()> {
     let size = window
         .filter(|w| w.width >= 400.0 && w.height >= 300.0)
@@ -247,6 +257,7 @@ fn run_shell(
         rt: rt.handle().clone(),
         stopped: stopped.clone(),
         self_test,
+        raise,
     };
     let result = eframe::run_native(
         "LOW",
@@ -485,7 +496,7 @@ fn self_test(rt: &tokio::runtime::Runtime, process_start: Instant) -> anyhow::Re
         idle_causes: Default::default(),
         report: report.clone(),
     };
-    let result = run_shell(shell, None, rt, host, Some(st));
+    let result = run_shell(shell, None, rt, host, Some(st), Raise::default());
     let _ = std::fs::remove_dir_all(&home);
     result?;
     match report.lock().unwrap().take() {
@@ -506,11 +517,24 @@ Usage: low-app [OPTIONS] [FOLDER]
 
   FOLDER              a project folder to open and start a session in
   -m, --model MODEL   provider/model for new sessions (default: default_model in config.toml)
+  -r, --resume ID     open a saved session (of FOLDER's project, when FOLDER is given)
+      --owned-server MODEL
+                      adopt the running server of a local model, as if this app started it
       --self-test     open a scripted session, print timings and memory as JSON, exit
   -V, --version       print the version
   -h, --help          print this help
 
 LOW_RENDERER=glow|wgpu picks the renderer.";
+
+/// Low-memory mode for the host: `[app] low_memory`, or on at 8 GB or less when it is
+/// `auto` (ui-spec.md 10.3).
+fn low_memory(app: &config::AppConfig, total_ram_mib: Option<u64>) -> bool {
+    match app.low_memory {
+        config::LowMemory::On => true,
+        config::LowMemory::Off => false,
+        config::LowMemory::Auto => total_ram_mib.is_some_and(|m| m > 0 && m <= 8 * 1024),
+    }
+}
 
 /// The current folder, when it looks like a project (not `/` from the Dock, not home).
 fn useful_cwd() -> Option<PathBuf> {
@@ -523,6 +547,8 @@ fn useful_cwd() -> Option<PathBuf> {
 pub fn main(args: Vec<String>, process_start: Instant) -> anyhow::Result<ExitCode> {
     let mut model_arg = None;
     let mut folder: Option<PathBuf> = None;
+    let mut resume = None;
+    let mut owned_server = None;
     let mut test = false;
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
@@ -537,6 +563,12 @@ pub fn main(args: Vec<String>, process_start: Instant) -> anyhow::Result<ExitCod
             }
             "--self-test" => test = true,
             "-m" | "--model" => model_arg = Some(it.next().context("--model needs a value")?),
+            "-r" | "--resume" => {
+                resume = Some(SessionId(it.next().context("--resume needs a session id")?));
+            }
+            "--owned-server" => {
+                owned_server = Some(it.next().context("--owned-server needs a model id")?);
+            }
             s if s.starts_with('-') => anyhow::bail!("unknown option `{s}` (see --help)"),
             s => folder = Some(PathBuf::from(s)),
         }
@@ -560,8 +592,13 @@ pub fn main(args: Vec<String>, process_start: Instant) -> anyhow::Result<ExitCod
     let folder = folder
         .map(|f| std::fs::canonicalize(&f).with_context(|| format!("cannot open {}", f.display())))
         .transpose()?;
+    let started = Started {
+        folder: folder.clone(),
+        resume,
+        owned_server,
+    };
     // Another app runs already: it takes what this one was started with.
-    if crate::fx_ipc::forward(&rt, &paths, folder.as_deref()) {
+    if fx_ipc::forward(&rt, &paths, &started) {
         return Ok(ExitCode::SUCCESS);
     }
     // Onboarding when there is no config.toml or no default model in it.
@@ -569,9 +606,11 @@ pub fn main(args: Vec<String>, process_start: Instant) -> anyhow::Result<ExitCod
     // Keys live in the OS keychain (unless LOW_KEYCHAIN=off); it is not touched until a
     // key is needed.
     low_core::secrets::use_os_keychain();
+    let mut hc = HostConfig::new(paths.clone());
+    hc.low_memory = low_memory(&cfg.app, crate::effects::total_ram_mib());
     let (host, events) = {
         let _guard = rt.enter();
-        Host::start(HostConfig::new(paths.clone()))
+        Host::start(hc)
     };
     let state_file = persist::path(&paths);
     let saved = persist::load(&state_file);
@@ -593,12 +632,22 @@ pub fn main(args: Vec<String>, process_start: Instant) -> anyhow::Result<ExitCod
             state_file: Some(state_file),
         },
     );
-    if has_model && let Some(f) = folder {
+    let raise = Raise::default();
+    if started.resume.is_some() || started.owned_server.is_some() {
+        // As a running app takes it: the server adopted, the session opened.
+        fx_ipc::serve(&host, &shell.bus(), &raise, started.message());
+    } else if has_model && let Some(f) = folder {
         // As if picked with "Open folder…": add it and start a session there.
         shell.dispatch(AppAction::Done(Outcome::FolderPicked(Some(f))));
     }
     // `low app` and `/app` reach this app while it runs.
-    let _listener = crate::fx_ipc::listen(rt.handle(), &paths, shell.bus());
-    run_shell(shell, saved.window, &rt, host, None)?;
+    let _listener = fx_ipc::listen(
+        rt.handle(),
+        &paths,
+        host.clone(),
+        shell.bus(),
+        raise.clone(),
+    );
+    run_shell(shell, saved.window, &rt, host, None, raise)?;
     Ok(ExitCode::SUCCESS)
 }
