@@ -12,9 +12,9 @@
 //! The keyboard map of Keybindings is [`shortcuts`]: a small table of 7.1 until the shared
 //! keymap module exists, after which its names, defaults and conflicts come from there.
 
-use super::action::{ApiKey, Effect};
+use super::action::{ApiKey, AppAction, Effect, UiAction};
 use super::model::{AppModel, Route};
-use super::onboarding::Step;
+use super::onboarding::{OnboardingAction, Step};
 use crate::Theme;
 use crate::keymap::{Action, Chord, Group, Keymap};
 use low_types::{JobEvent, JobId, KeyCheck, KeyCheckResult, ModelList, ProjectFlags, ProjectId};
@@ -2127,8 +2127,14 @@ pub(crate) fn reduce(m: &mut AppModel, a: SettingsAction) -> Vec<Effect> {
         }
         A::RunSetupAgain => {
             drop_drafts(s);
-            m.route = Route::Onboarding(Step::Welcome);
-            Vec::new()
+            // Onboarding's own reopen ("Set up a model"), then back to its first step.
+            let mut out = super::reduce(m, AppAction::Ui(UiAction::SetUpModel));
+            let welcome = OnboardingAction::GoTo(Step::Welcome);
+            out.extend(super::reduce(
+                m,
+                AppAction::Ui(UiAction::Onboarding(welcome)),
+            ));
+            out
         }
     }
 }
