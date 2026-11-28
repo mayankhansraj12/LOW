@@ -7,8 +7,8 @@ use super::onboarding::{
     Check, CloudForm, CloudProvider, Download, JobPurpose, OnboardingAction, ServerForm, Source,
     Step,
 };
-use crate::group::{Pane, WidthClass};
 use super::{notify, overlays};
+use crate::group::{Pane, WidthClass};
 use low_types::{
     AppEvent, JobEvent, JobId, JobSpec, KeyCheck, KeyCheckResult, Level, ModelList, OpenSession,
     ProjectFlags, ProjectId, PulledModel, SessionId, SessionStatus,
@@ -1513,7 +1513,10 @@ mod tests {
         assert!(fx.is_empty());
         let toast = m.toasts.back().unwrap();
         assert_eq!(toast.title.as_deref(), Some("Approval needed"));
-        assert_eq!(toast.action.as_ref().map(|a| a.label.as_str()), Some("Show"));
+        assert_eq!(
+            toast.action.as_ref().map(|a| a.label.as_str()),
+            Some("Show")
+        );
         let side = m.sidebar();
         let a1 = side[0].sessions.iter().find(|s| s.id == sid("a1")).unwrap();
         assert_eq!(a1.status, SessionStatus::NeedsApproval);

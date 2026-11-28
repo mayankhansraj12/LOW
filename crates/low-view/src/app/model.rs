@@ -2,13 +2,13 @@
 
 use super::action::{AppAction, Effect, UiAction};
 use super::layout::{InspectorTab, Layout, OpenRef, STATE_VERSION, SavedState, ViewMode};
+use super::notify::NotifyState;
 use super::onboarding::{JobPurpose, Onboarding, Step};
+use super::overlays::{PaletteState, RECENT_KEPT, SwitcherState};
 use super::rows::{self, RowState};
+use crate::keymap::Keymap;
 use crate::state::AppState;
 use crate::tokens::Tokens;
-use super::notify::NotifyState;
-use super::overlays::{PaletteState, RECENT_KEPT, SwitcherState};
-use crate::keymap::Keymap;
 use low_types::{
     JobEvent, JobId, Level, OpenSession, Project, ProjectId, SessionId, SessionMeta, SessionStatus,
     TodoStatus,

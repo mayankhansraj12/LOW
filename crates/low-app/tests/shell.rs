@@ -834,6 +834,9 @@ fn every_state() -> AppModel {
             ..Default::default()
         },
     });
+    // The states arrived as changes, which raise toasts while LOW is in front (6.7); the
+    // fixture is of the workspace without them.
+    m.toasts.clear();
     m
 }
 
@@ -1272,6 +1275,43 @@ fn the_sidebar_and_inspector_keys_toggle() {
         h.state().model.view(&sid("a1")),
         low_view::app::ViewMode::Rich
     );
+}
+
+/// The palette and the switcher in the frame (ui-spec.md 6.6): Mod+K opens and closes the
+/// palette, Mod+Shift+N opens it on the projects, a quick Ctrl+Tab goes to the session
+/// used before this one.
+#[test]
+fn the_palette_and_the_switcher_are_mounted() {
+    let mut m = every_state();
+    // a2 was used before a1.
+    for id in ["a2", "a1"] {
+        m.apply(AppAction::Ui(UiAction::SelectSession {
+            project: pid("p1"),
+            id: sid(id),
+        }));
+    }
+    let mut h = screen(m, 1440.0);
+    let palette = |h: &Harness<'_, Screen>| {
+        h.query_all_by_role_and_label(Role::Dialog, "Command palette")
+            .next()
+            .is_some()
+    };
+    press(&mut h, egui::Modifiers::COMMAND, egui::Key::K);
+    assert!(palette(&h));
+    assert!(h.state().model.palette.open);
+    press(&mut h, egui::Modifiers::COMMAND, egui::Key::K);
+    assert!(!h.state().model.palette.open);
+    press(&mut h, CMD_SHIFT, egui::Key::N);
+    assert_eq!(
+        h.state().model.palette.step,
+        Some(low_view::palette::Step::Project)
+    );
+    press(&mut h, egui::Modifiers::NONE, egui::Key::Escape);
+    assert!(!h.state().model.palette.open);
+    assert!(!palette(&h));
+    press(&mut h, egui::Modifiers::CTRL, egui::Key::Tab);
+    assert!(!h.state().model.switcher.is_open());
+    assert_eq!(h.state().model.active, Some(sid("a2")));
 }
 
 /// 12.4 E2: Esc closes a drawer; so does a click on the scrim, and choosing a session.

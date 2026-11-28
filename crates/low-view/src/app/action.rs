@@ -5,7 +5,6 @@ use super::model::{EngineState, ModelsView, SessionFacts, SettingsSection};
 use super::onboarding::{CloudProvider, JobPurpose, LocalInfo, OnboardingAction};
 use super::overlays::{PaletteAction, SwitcherAction};
 use crate::keymap::Action;
-use crate::palette::Section;
 use low_types::{
     AppEvent, JobId, JobSpec, OpenSession, Project, ProjectFlags, ProjectId, SessionId, SessionMeta,
 };
@@ -181,12 +180,6 @@ pub enum Request {
     Rename(SessionId),
     Archive(SessionId),
     CheckForUpdates,
-    RestartEngine,
-    /// Open Settings at a section, with a row highlighted.
-    OpenSettings {
-        section: Section,
-        row: Option<&'static str>,
-    },
 }
 
 /// A change made through the host, named for the message when it fails.

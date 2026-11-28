@@ -13,13 +13,17 @@ use crate::ui::UiCache;
 use crate::ui::frame::OnScreen;
 use crate::ui::inspector::{InspectorAction, InspectorUi};
 use crate::ui::theme::{self, Look};
+use low_core::config;
 use low_core::engine::EngineHandle;
 use low_core::host::Host;
 use low_types::{AppEvent, SessionId};
 use low_view::app::{
-    AppAction, AppModel, Effect, Outcome, Route, SavedState, SessionFacts, UiAction, ViewMode,
-    reduce,
+    AppAction, AppModel, Effect, Outcome, Request, Route, SavedState, SessionFacts, UiAction,
+    ViewMode, reduce,
 };
+use low_view::group::Pane;
+use low_view::keymap::Action;
+use low_view::slash::{self, UiCommand};
 use low_view::{CellKind, Theme, UiPrefs};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -436,6 +440,10 @@ impl Shell {
                     self.views.remove(&id);
                     self.exec.run(Effect::Close(id), ctx)
                 }
+                Effect::Request(r) => {
+                    self.request(r, ctx);
+                    None
+                }
                 e => self.exec.run(e, ctx),
             };
             // Answers known at once (a dialog's choice, a job's id) are reduced before any
@@ -444,6 +452,135 @@ impl Shell {
                 self.apply(AppAction::Done(o), ctx);
             }
         }
+    }
+
+    /// What the palette or a key asked of the frontend (`Request`).
+    fn request(&mut self, r: Request, ctx: &egui::Context) {
+        match r {
+            Request::Slash { session, line } => match slash::parse(&line) {
+                Some(UiCommand::Op(op)) => {
+                    if let Some(v) = self.views.get(&session) {
+                        v.engine.send(op);
+                    }
+                }
+                Some(UiCommand::Theme(Some(name))) => self.use_theme(&name, ctx),
+                // The rest are the session view's own: they wait in its composer.
+                _ => self.draft(&session, &line, ctx),
+            },
+            Request::Draft { session, text } => self.draft(&session, &text, ctx),
+            Request::Theme(name) => self.use_theme(&name, ctx),
+            Request::TextSize(percent) => {
+                self.set_app("text_scale", toml::Value::Integer(percent.into()), ctx)
+            }
+            Request::ToggleDensity => {
+                let next = match self.exec.host().config().app.density {
+                    config::Density::Comfortable => "compact",
+                    config::Density::Compact => "comfortable",
+                };
+                self.set_app("density", toml::Value::String(next.into()), ctx);
+            }
+            Request::Rewind(id) => {
+                if let Some(v) = self.views.get_mut(&id) {
+                    let last =
+                        v.ui.state
+                            .cells
+                            .iter()
+                            .rev()
+                            .find(|c| c.kind == CellKind::User);
+                    if let Some((item, text)) = last.and_then(|c| Some((c.item?, c.text.clone()))) {
+                        v.inspector.open_rewind(item, &text);
+                    }
+                }
+            }
+            Request::Rename(id) => {
+                let title = self.model.title(&id);
+                crate::ui::header::rename(&mut self.cache, &id, &title);
+            }
+            Request::Archive(id) => {
+                let mut out = Vec::new();
+                crate::ui::frame::archive(&self.model, &mut self.cache, id, &mut out);
+                for a in out {
+                    self.apply(AppAction::Ui(a), ctx);
+                }
+            }
+            Request::CheckForUpdates => self.notice("LOW cannot check for updates yet.", ctx),
+            Request::Action(a) => self.action(a, ctx),
+        }
+    }
+
+    /// Actions of the keyboard map the model does not carry out (`Request::Action`). Those
+    /// of the session view (focus, the turn, the transcript, approvals) are its own keys.
+    fn action(&mut self, a: Action, ctx: &egui::Context) {
+        match a {
+            Action::SearchSessions => {
+                if !self.model.layout.shown(Pane::Sidebar) {
+                    self.apply(AppAction::Ui(UiAction::ToggleSidebar), ctx);
+                }
+                crate::ui::sidebar::focus_search(&mut self.cache);
+            }
+            Action::ZoomIn | Action::ZoomOut | Action::ZoomReset => {
+                let steps = config::TextScale::STEPS;
+                let now = self.exec.host().config().app.text_scale.percent();
+                let at = steps.iter().position(|&s| s == now).unwrap_or(2);
+                let to = match a {
+                    Action::ZoomIn => steps[(at + 1).min(steps.len() - 1)],
+                    Action::ZoomOut => steps[at.saturating_sub(1)],
+                    _ => 100,
+                };
+                if to != now {
+                    self.set_app("text_scale", toml::Value::Integer(to.into()), ctx);
+                }
+            }
+            Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            _ => {}
+        }
+    }
+
+    /// Text for the composer of a session, at its caret.
+    fn draft(&mut self, session: &SessionId, text: &str, ctx: &egui::Context) {
+        if let Some(v) = self.views.get_mut(session) {
+            v.ui.mention(ctx, text);
+        }
+    }
+
+    /// Use a theme everywhere and keep it in `ui.toml`.
+    fn use_theme(&mut self, name: &str, ctx: &egui::Context) {
+        match low_view::theme::load(&self.options.themes_dir, name) {
+            Ok(theme) => {
+                for v in self.views.values_mut() {
+                    v.ui.use_theme(theme.clone());
+                }
+                self.theme = theme;
+                self.options.prefs.theme = Some(name.to_string());
+                self.options.prefs.save(&self.options.prefs_file);
+                theme::apply(ctx, self.look());
+                self.cache.clear();
+            }
+            Err(e) => self.notice(&format!("Could not use the theme {name}: {e}"), ctx),
+        }
+    }
+
+    /// Write `[app] key = value` to config.toml and show the look it gives.
+    fn set_app(&mut self, key: &str, value: toml::Value, ctx: &egui::Context) {
+        let host = self.exec.host();
+        let written = config::edit::set_value(host.paths(), Some("app"), key, value)
+            .map_err(|e| e.to_string())
+            .and_then(|()| host.reload_config().map_err(|e| e.to_string()));
+        match written {
+            Ok(()) => {
+                theme::apply(ctx, self.look());
+                self.cache.clear();
+            }
+            Err(e) => self.notice(&format!("Could not change {key}: {e}"), ctx),
+        }
+    }
+
+    fn notice(&mut self, text: &str, ctx: &egui::Context) {
+        let notice = AppEvent::Notice {
+            level: low_types::Level::Info,
+            text: text.to_string(),
+        };
+        self.apply(AppAction::Host(notice), ctx);
     }
 
     /// Write the final state; call once the window has closed.

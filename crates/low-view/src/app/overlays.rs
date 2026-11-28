@@ -7,10 +7,12 @@
 //! to the frontend as an [`Effect::Request`].
 
 use super::action::{Effect, Request, UiAction};
-use super::model::{AppModel, Route};
+use super::model::{AppModel, ModelsView, Route, SettingsSection};
 use super::{notify, reduce};
 use crate::keymap::Action;
-use crate::palette::{self, Choice, Extra, ProjectInfo, SessionInfo, Sources, Step, Target};
+use crate::palette::{
+    self, Choice, Extra, ProjectInfo, Section, SessionInfo, Sources, Step, Target,
+};
 use crate::slash::COMMANDS;
 use low_types::{ProjectId, SessionId};
 
@@ -261,6 +263,22 @@ fn slash(m: &AppModel, line: String) -> Vec<Effect> {
     })
 }
 
+/// The model's section of Settings for one of the palette's.
+fn settings_section(s: Section) -> SettingsSection {
+    match s {
+        Section::General => SettingsSection::General,
+        Section::Appearance => SettingsSection::Appearance,
+        Section::Providers => SettingsSection::Providers,
+        Section::LocalModels => SettingsSection::LocalModels,
+        Section::Permissions => SettingsSection::Permissions,
+        Section::Keybindings => SettingsSection::Keybindings,
+        Section::Context => SettingsSection::Context,
+        Section::Projects => SettingsSection::Projects,
+        Section::Advanced => SettingsSection::Advanced,
+        Section::About => SettingsSection::About,
+    }
+}
+
 /// Run a palette row: a step continues in the palette, anything else closes it first.
 pub(crate) fn run(m: &mut AppModel, target: Target) -> Vec<Effect> {
     if let Target::Step(step) = target {
@@ -292,20 +310,18 @@ pub(crate) fn run(m: &mut AppModel, target: Target) -> Vec<Effect> {
         Target::Choice(Choice::Theme(name)) => request(Request::Theme(name)),
         Target::Choice(Choice::TextSize(percent)) => request(Request::TextSize(percent)),
         Target::Command(name) => slash(m, name.to_string()),
-        Target::Setting(s) => request(Request::OpenSettings {
-            section: s.section,
-            row: Some(s.label),
-        }),
+        // Settings has no way yet to highlight a row: the section opens.
+        Target::Setting(s) => reduce::ui(m, UiAction::OpenSettings(settings_section(s.section))),
         Target::Action(a) => invoke(m, a),
         Target::Extra(e) => match (e, session) {
             (Extra::ToggleDensity, _) => request(Request::ToggleDensity),
-            (Extra::AddProject, _) => reduce::ui(m, UiAction::OpenFolder),
+            (Extra::AddProject, _) => reduce::ui(m, UiAction::AddProject),
             (Extra::Compact, _) => slash(m, "/compact".into()),
             (Extra::Clear, _) => slash(m, "/clear".into()),
             (Extra::CheckForUpdates, _) => request(Request::CheckForUpdates),
-            (Extra::RestartEngine, _) => request(Request::RestartEngine),
+            (Extra::RestartEngine, _) => reduce::ui(m, UiAction::RetryEngine),
             (Extra::OpenSettings(section), _) => {
-                request(Request::OpenSettings { section, row: None })
+                reduce::ui(m, UiAction::OpenSettings(settings_section(section)))
             }
             (Extra::RewindLastTurn, Some(id)) => request(Request::Rewind(id)),
             (Extra::CopyResumeCommand, Some(id)) => reduce::ui(m, UiAction::CopyResumeCommand(id)),
@@ -318,14 +334,7 @@ pub(crate) fn run(m: &mut AppModel, target: Target) -> Vec<Effect> {
 
 /// The sessions of the open projects in the sidebar, top to bottom.
 fn sidebar_order(m: &AppModel) -> Vec<(ProjectId, SessionId)> {
-    m.sidebar()
-        .into_iter()
-        .filter(|p| !p.collapsed)
-        .flat_map(|p| {
-            let project = p.project.id.clone();
-            p.sessions.into_iter().map(move |s| (project.clone(), s.id))
-        })
-        .collect()
+    m.sidebar_order()
 }
 
 fn show(m: &mut AppModel, row: Option<(ProjectId, SessionId)>) -> Vec<Effect> {
@@ -347,6 +356,12 @@ pub(crate) fn invoke(m: &mut AppModel, a: Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::ViewSidebar => reduce::ui(m, UiAction::ToggleSidebar),
+        Action::ViewInspector => reduce::ui(m, UiAction::ToggleInspector),
+        Action::InspectorChanges => reduce::ui(m, UiAction::ShowChanges),
+        Action::ViewTerminal => reduce::ui(m, UiAction::ToggleView),
+        Action::Models => reduce::ui(m, UiAction::OpenModels(ModelsView::Installed)),
+        Action::Settings => reduce::ui(m, UiAction::OpenSettings(SettingsSection::General)),
+        Action::Shortcuts => reduce::ui(m, UiAction::OpenSettings(SettingsSection::Keybindings)),
         // From the palette, where Ctrl is not held: the session used before this one.
         Action::Switcher => {
             let previous = m
@@ -691,16 +706,12 @@ mod tests {
             run(&mut m, Target::Action(Action::CopyReply)),
             [Effect::Request(Request::Action(Action::CopyReply))]
         );
-        assert_eq!(
-            run(&mut m, Target::Setting(palette::SETTINGS[0])),
-            [Effect::Request(Request::OpenSettings {
-                section: palette::Section::General,
-                row: Some("Default view")
-            })]
-        );
         let fx = run(&mut m, Target::Extra(Extra::CopyResumeCommand));
         assert_eq!(fx, [Effect::Copy("low --resume b1".into())]);
         assert!(!m.palette.open);
+        // A setting opens its section of Settings.
+        run(&mut m, Target::Setting(palette::SETTINGS[0]));
+        assert_eq!(m.route, Route::Settings(SettingsSection::General));
     }
 
     #[test]

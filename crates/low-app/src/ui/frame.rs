@@ -30,7 +30,7 @@ use super::widgets::{
     Badge, Dialog, DialogAction, DialogOutcome, EmptyState, IconButton, Keys, Menu, NavRow,
     Skeleton, Tab, Tabs,
 };
-use super::{UiCache, banners, failure, header, pages, panes, sidebar, toasts};
+use super::{UiCache, banners, failure, header, pages, palette, panes, sidebar, switcher, toasts};
 use crate::session_ui::SessionUi;
 use egui::os::OperatingSystem;
 use egui::{CentralPanel, Context, Frame, Key, KeyboardShortcut, Modifiers, Popup, Ui, UiBuilder};
@@ -125,15 +125,10 @@ pub fn shortcuts(ctx: &Context, model: &AppModel, cache: &mut UiCache) -> Vec<Ui
     if key(Modifiers::NONE, Key::F2) {
         out.push(UiAction::ToggleView);
     }
-    if key(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab) {
-        out.push(UiAction::PrevSession);
-    }
-    if key(Modifiers::CTRL, Key::Tab) {
-        out.push(UiAction::NextSession);
-    }
+    // Ctrl+Tab is the switcher's (`switcher::keys`).
     if key(cmd_shift, Key::N) {
-        // A menu of projects first is not drawn yet: the current project, as Mod+N.
-        out.push(UiAction::NewSession(None));
+        // The palette, on the projects.
+        out.push(UiAction::Invoke(low_view::keymap::Action::NewSessionIn));
     }
     if key(cmd, Key::N) {
         out.push(UiAction::NewSession(None));
@@ -248,7 +243,14 @@ pub fn frame(
     let mut out = Vec::new();
     let ctx = ui.ctx().clone();
     if !matches!(model.route, Route::Onboarding(_)) {
+        // The palette's and the switcher's keys first: they also close them.
+        palette::keys(&ctx, model, &mut out);
+        switcher::keys(&ctx, model, &mut out);
         out.extend(shortcuts(&ctx, model, cache));
+        // The modal layer (4.3), drawn before the workspace so it takes Esc, Enter and the
+        // arrows while it is open.
+        palette::palette(ui, model, cache, &mut out);
+        switcher::switcher(ui, model, cache, &mut out);
     }
     toasts::show(ui, model, cache, &mut out);
     match model.route {

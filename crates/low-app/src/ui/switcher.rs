@@ -45,7 +45,8 @@ pub fn keys(ctx: &Context, model: &AppModel, out: &mut Vec<UiAction>) {
         .map(|c| c.mods)
         .unwrap_or_default();
     let m = ctx.input(|i| i.modifiers);
-    let down = (held.ctrl && m.ctrl) || (held.alt && m.alt) || (held.cmd && m.mac_cmd);
+    let down =
+        (held.ctrl && m.ctrl) || (held.alt && m.alt) || (held.cmd && (m.mac_cmd || m.command));
     if !down {
         out.push(UiAction::Switcher(SwitcherAction::Release));
     }

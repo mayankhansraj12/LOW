@@ -31,8 +31,8 @@ use std::sync::Arc;
 // Chords and egui's keys
 
 /// The chord of a key press, as the keyboard map writes it; `None` for keys a chord cannot
-/// name.
-pub fn chord_of(key: Key, m: Modifiers) -> Option<Chord> {
+/// name. egui's `command` alone is the platform's Mod: Cmd on macOS, Ctrl elsewhere.
+pub fn chord_of(key: Key, m: Modifiers, platform: Platform) -> Option<Chord> {
     use keymap::Key as K;
     let named = match key {
         Key::Enter => Some(K::Enter),
@@ -64,9 +64,10 @@ pub fn chord_of(key: Key, m: Modifiers) -> Option<Chord> {
             }
         }
     };
+    let mac = platform == Platform::Mac;
     let mods = keymap::Mods {
-        cmd: m.mac_cmd,
-        ctrl: m.ctrl,
+        cmd: m.mac_cmd || (m.command && mac),
+        ctrl: m.ctrl || (m.command && !mac),
         alt: m.alt,
         shift: m.shift,
     };
@@ -125,6 +126,7 @@ pub fn keys_of(chord: Chord, platform: Platform) -> Keys {
 /// Take the key presses bound to `action` out of this frame's input; their chords, in order.
 pub(crate) fn take_chords(ctx: &Context, model: &AppModel, action: Action) -> Vec<Chord> {
     let bound = model.keymap.chords(action);
+    let platform = model.keymap.platform();
     let mut taken = Vec::new();
     ctx.input_mut(|i| {
         i.events.retain(|e| match e {
@@ -133,7 +135,7 @@ pub(crate) fn take_chords(ctx: &Context, model: &AppModel, action: Action) -> Ve
                 pressed: true,
                 modifiers,
                 ..
-            } => match chord_of(*key, *modifiers) {
+            } => match chord_of(*key, *modifiers, platform) {
                 Some(c) if bound.contains(&c) => {
                     taken.push(c);
                     false
