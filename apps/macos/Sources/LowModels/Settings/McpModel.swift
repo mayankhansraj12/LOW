@@ -256,8 +256,12 @@ import LowProtocol
 }
 
 extension SettingsModel {
-    /// The MCP servers page's model, on this model's host.
+    /// The MCP servers page's model, on this model's host, showing the servers of the
+    /// session on screen's project. Host events reach the last one made.
     public func makeMcpModel() -> McpModel {
-        McpModel(client: client)
+        let m = McpModel(client: client)
+        m.project = activeProject()
+        mcp = m
+        return m
     }
 }

@@ -381,6 +381,10 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         notifications = NotificationPolicy(client: client, env: env)
         trust = TrustModel(client: client)
         display = DisplayPrefs()
+        settings.activeProject = { [weak self] in
+            guard let self, let id = self.selection else { return nil }
+            return self.project(of: id)
+        }
         models.onStop = { [weak self] local in await self?.requestStopModel(local) }
         models.onDefaultChanged = { [weak self] model in self?.defaultModelChanged(to: model) }
         models.onRemove = { [weak self] card in

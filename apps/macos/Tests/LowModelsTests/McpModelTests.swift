@@ -79,6 +79,26 @@ struct McpModelTests {
         #expect(host.calls.map(\.method) == ["mcp.list"])
     }
 
+    @Test("the app passes mcp_changed to the page, which shows the selected session's project")
+    func fromTheApp() async throws {
+        let api: ProjectID = "api"
+        let host = ScriptedHost(
+            projects: [project(api, "api-server")], sessions: [api: [session("s1", "One")]])
+        host.fake.on(RPC.McpList.self) { _ in McpServerList(servers: [Self.tracker]) }
+        let app = AppModel(client: host.fake, env: .testing())
+        await app.start()
+        await app.select("s1")
+        let page = app.settings.makeMcpModel()
+        #expect(page.project == api)
+        await page.load()
+        #expect(page.loaded)
+
+        host.fake.clearCalls()
+        app.apply([.app(.mcpChanged)])
+        await eventually { !host.fake.params(of: "mcp.list").isEmpty }
+        #expect(host.fake.params(of: "mcp.list") == [["project": "api"]])
+    }
+
     @Test("a card says its state, chips, tools and hints")
     func words() {
         #expect(
