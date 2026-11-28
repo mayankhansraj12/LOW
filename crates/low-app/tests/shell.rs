@@ -234,6 +234,20 @@ fn has_text(h: &Harness<'_, Shell>, text: &str) -> bool {
     h.query_all_by_label_contains(text).next().is_some()
 }
 
+/// A session row in the sidebar says it waits for the user's approval.
+fn row_needs_approval<S>(h: &Harness<'_, S>) -> bool {
+    h.query_all_by(|n| {
+        n.role() == Role::Row && n.value().is_some_and(|v| v.starts_with("Needs approval"))
+    })
+    .next()
+    .is_some()
+}
+
+/// The sidebar's row of a session, by its title.
+fn row<'h, S>(h: &'h Harness<'_, S>, title: &'h str) -> Option<egui_kittest::Node<'h>> {
+    h.query_all_by_role_and_label(Role::Row, title).next()
+}
+
 /// Shown as text (the transcript and the header), not as a button (the sidebar).
 fn shown_as_text(h: &Harness<'_, Shell>, text: &str) -> bool {
     let text = text.to_string();
@@ -383,7 +397,7 @@ fn sidebar_shows_needs_approval_and_switching_shows_the_right_session() {
     });
     let a = h.state().model().active.clone().unwrap();
     send(&mut h, "make a notes file");
-    wait(&mut h, "the approval", |h| has_text(h, "needs approval"));
+    wait(&mut h, "the approval", row_needs_approval);
     assert_eq!(h.state().model().status(&a), SessionStatus::NeedsApproval);
 
     // A second session in the other project; the first keeps waiting in the background.
@@ -397,7 +411,7 @@ fn sidebar_shows_needs_approval_and_switching_shows_the_right_session() {
     send(&mut h, "say hello");
     wait(&mut h, "beta's reply", |h| has_text(h, "hello from beta"));
     assert!(
-        has_text(&h, "needs approval"),
+        row_needs_approval(&h),
         "the sidebar still shows the waiting session"
     );
     assert!(
@@ -432,10 +446,8 @@ fn sidebar_shows_needs_approval_and_switching_shows_the_right_session() {
     assert_eq!(root_repaint_delay(&h), Duration::MAX);
 
     // Clicking beta's row in the sidebar switches back.
-    wait(&mut h, "beta's title", |h| {
-        h.query_by_label("say hello").is_some()
-    });
-    h.get_by_label("say hello").click();
+    wait(&mut h, "beta's title", |h| row(h, "say hello").is_some());
+    row(&h, "say hello").unwrap().click();
     wait(&mut h, "beta on screen", |h| {
         h.state().model().active.as_ref() == Some(&b)
     });
@@ -500,7 +512,7 @@ fn open_sessions_and_the_layout_survive_a_restart() {
     wait(&mut h, "the second session", |h| {
         h.state().view_count() == 2
     });
-    h.get_by_label("Toggle sidebar").click();
+    h.get_by_role_and_label(Role::Button, "Sidebar").click();
     h.run();
     let model = h.state().model();
     let (open, active) = (

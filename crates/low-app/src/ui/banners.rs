@@ -1,2 +1,96 @@
-//! App and session banners (ui-spec.md 5.15, 6.11), drawn with `widgets::Banner`. Filled in by
-//! the shell package (E2).
+//! Banners (ui-spec.md 5.15, 6.11, 6.12): a condition that lasts and affects what the user
+//! can do. App banners span the window under the title bar; session banners span the chat
+//! area under the header, and stay in the terminal view too. One of each at most is
+//! shown: an error outranks a warning, which outranks a neutral banner; the rest wait.
+
+use super::UiCache;
+use super::widgets::{Banner, BannerKind};
+use low_view::app::{AppModel, EngineState, Route, UiAction};
+
+/// A banner and what its buttons do.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BannerSpec {
+    pub kind: BannerKind,
+    pub text: String,
+    pub buttons: Vec<(&'static str, UiAction)>,
+}
+
+fn rank(kind: BannerKind) -> u8 {
+    match kind {
+        BannerKind::Error => 2,
+        BannerKind::Warning => 1,
+        BannerKind::Neutral => 0,
+    }
+}
+
+/// The highest-ranked of some banners, the first of equals.
+fn top(candidates: Vec<BannerSpec>) -> Option<BannerSpec> {
+    let mut best: Option<BannerSpec> = None;
+    for c in candidates {
+        if best.as_ref().is_none_or(|b| rank(c.kind) > rank(b.kind)) {
+            best = Some(c);
+        }
+    }
+    best
+}
+
+/// The app banner, if any: the engine restarting (6.11), or no model set up after
+/// onboarding was skipped (6.12).
+pub fn app_banner(model: &AppModel) -> Option<BannerSpec> {
+    if matches!(model.route, Route::Onboarding(_)) {
+        return None;
+    }
+    let mut c = Vec::new();
+    if let EngineState::Restarting { attempt, of } = model.engine {
+        c.push(BannerSpec {
+            kind: BannerKind::Error,
+            text: format!("LOW's engine stopped. Restarting (attempt {attempt} of {of})."),
+            buttons: Vec::new(),
+        });
+    }
+    if !model.has_model {
+        c.push(BannerSpec {
+            kind: BannerKind::Neutral,
+            text: "No model is set up.".into(),
+            buttons: vec![("Set up a model", UiAction::SetUpModel)],
+        });
+    }
+    top(c)
+}
+
+/// The banner of the session on screen, if any. The conditions of 6.11 that name a
+/// session (a model that could not load, no connection, a rejected key, llama.cpp
+/// missing, a full context, a missing folder) need words from the session that the app
+/// does not receive yet, so none is shown until they arrive.
+pub fn session_banner(model: &AppModel) -> Option<BannerSpec> {
+    let _ = model.active_row()?;
+    top(Vec::new())
+}
+
+fn draw(ui: &mut egui::Ui, spec: BannerSpec, out: &mut Vec<UiAction>) {
+    let mut clicked = vec![false; spec.buttons.len()];
+    let mut banner = Banner::new(spec.kind, spec.text.as_str());
+    for ((label, _), c) in spec.buttons.iter().zip(clicked.iter_mut()) {
+        banner = banner.button(*label, c);
+    }
+    ui.add(banner);
+    for ((_, action), c) in spec.buttons.into_iter().zip(clicked) {
+        if c {
+            out.push(action);
+        }
+    }
+}
+
+/// Draw the app banner at the top of `ui`, across the window.
+pub fn app(ui: &mut egui::Ui, model: &AppModel, _cache: &mut UiCache, out: &mut Vec<UiAction>) {
+    if let Some(spec) = app_banner(model) {
+        draw(ui, spec, out);
+    }
+}
+
+/// Draw the session banner at the top of `ui`, across the chat area.
+pub fn session(ui: &mut egui::Ui, model: &AppModel, _cache: &mut UiCache, out: &mut Vec<UiAction>) {
+    if let Some(spec) = session_banner(model) {
+        draw(ui, spec, out);
+    }
+}

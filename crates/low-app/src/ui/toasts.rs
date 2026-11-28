@@ -1,45 +1,64 @@
-//! Short messages in the bottom-right corner. Errors stay until dismissed.
-//!
-//! This is the A1 shell's toasts, drawn until the shell package (E2) rebuilds them with
-//! `widgets::Toast` (ui-spec.md 5.15).
+//! Toasts (ui-spec.md 5.15): the model's messages at the bottom right, newest lowest, three
+//! at most. One stays 5 s, longer while the pointer is on it; an error stays until closed.
+//! Each is announced once when it appears (8.3), errors at once.
 
-use super::theme::color;
-use egui::RichText;
+use super::UiCache;
+use super::a11y::{self, Urgency};
+use super::widgets::{Toast, ToastKind};
 use low_types::Level;
-use low_view::Theme;
 use low_view::app::{AppModel, UiAction};
 
-pub fn show(ctx: &egui::Context, model: &AppModel, theme: &Theme, out: &mut Vec<UiAction>) {
+/// The newest toast already announced.
+#[derive(Default)]
+struct Announced(u64);
+
+fn kind(level: Level) -> ToastKind {
+    match level {
+        Level::Info => ToastKind::Info,
+        Level::Warn => ToastKind::Warning,
+        Level::Error => ToastKind::Error,
+    }
+}
+
+pub fn show(ui: &mut egui::Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<UiAction>) {
+    let ctx = ui.ctx().clone();
+    let seen = cache.get::<Announced>();
+    let last = seen.0;
+    for t in model.toasts.iter().filter(|t| t.id > last) {
+        let urgency = match t.level {
+            Level::Error => Urgency::AtOnce,
+            _ => Urgency::WhenIdle,
+        };
+        a11y::announce(&ctx, t.text.clone(), urgency);
+        seen.0 = t.id;
+    }
     if model.toasts.is_empty() {
+        if model.hovered_toast.is_some() {
+            out.push(UiAction::HoverToast(None));
+        }
         return;
     }
-    let k = &theme.colors;
-    egui::Area::new(egui::Id::unique("low-toasts"))
-        .anchor(egui::Align2::RIGHT_BOTTOM, [-12.0, -12.0])
-        .order(egui::Order::Foreground)
-        .show(ctx, |ui| {
-            ui.set_max_width(420.0);
-            for t in &model.toasts {
-                let accent = match t.level {
-                    Level::Info => k.accent,
-                    Level::Warn => k.warning,
-                    Level::Error => k.error,
-                };
-                egui::Frame::popup(ui.style())
-                    .stroke(egui::Stroke::new(1.0, color(accent)))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.add(egui::Label::new(RichText::new(&t.text)).wrap());
-                            let close = ui.small_button("×");
-                            close.widget_info(|| {
-                                egui::WidgetInfo::labeled(egui::Role::Button, true, "Dismiss")
-                            });
-                            if close.clicked() {
-                                out.push(UiAction::DismissToast(t.id));
-                            }
-                        });
-                    });
-                ui.add_space(6.0);
+    let mut hovered = None;
+    Toast::stack(&ctx, |ui| {
+        for t in &model.toasts {
+            let mut close = false;
+            let mut act = false;
+            let mut toast = Toast::new(kind(t.level), t.text.as_str()).close(&mut close);
+            if let Some(a) = &t.action {
+                toast = toast.action(a.label.as_str(), &mut act);
             }
-        });
+            let resp = ui.add(toast);
+            if ui.rect_contains_pointer(resp.rect) {
+                hovered = Some(t.id);
+            }
+            if close {
+                out.push(UiAction::DismissToast(t.id));
+            } else if act {
+                out.push(UiAction::ToastAction(t.id));
+            }
+        }
+    });
+    if hovered != model.hovered_toast {
+        out.push(UiAction::HoverToast(hovered));
+    }
 }

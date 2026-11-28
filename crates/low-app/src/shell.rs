@@ -9,10 +9,14 @@ use crate::effects::{Executor, Picker};
 use crate::persist::Persister;
 use crate::session_ui::{GuiOptions, SessionUi};
 use crate::setup::Setup;
+use crate::ui::UiCache;
 use crate::ui::theme::{self, Look};
 use low_core::host::Host;
 use low_types::{AppEvent, SessionId};
-use low_view::app::{AppAction, AppModel, Effect, Outcome, Route, SavedState, UiAction, reduce};
+use low_view::app::{
+    AppAction, AppModel, Effect, Outcome, Route, SavedState, SessionFacts, UiAction, ViewMode,
+    reduce,
+};
 use low_view::{CellKind, Theme, UiPrefs};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -78,6 +82,8 @@ fn first_message_title(ui: &SessionUi) -> Option<String> {
 
 pub struct Shell {
     model: AppModel,
+    /// What the screens keep between frames.
+    cache: UiCache,
     views: HashMap<SessionId, View>,
     inbox: mpsc::Receiver<Inbound>,
     bus: Bus,
@@ -97,9 +103,14 @@ impl Shell {
         let (bus, inbox) = Bus::new();
         bus.forward_host(&parts.rt, parts.host_events);
         let exec = Executor::new(parts.host, parts.rt, bus.clone(), parts.setup, parts.picker);
+        model.default_view = match exec.host().config().app.default_view {
+            low_core::config::DefaultView::Rich => ViewMode::Rich,
+            low_core::config::DefaultView::Terminal => ViewMode::Terminal,
+        };
         let queued = model.start(saved);
         Self {
             model,
+            cache: UiCache::default(),
             views: HashMap::new(),
             inbox,
             bus,
@@ -163,23 +174,37 @@ impl Shell {
         self.run(queued, &ctx);
         let now = ctx.input(|i| i.time);
         self.apply(AppAction::Tick { now }, &ctx);
-        self.drain(&ctx);
-        if let Some(r) = ctx.input(|i| i.viewport().inner_rect) {
+        // The wall clock for the sidebar's times, read when a frame is drawn anyway.
+        let unix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        if unix != self.model.clock.unix {
             self.apply(
-                AppAction::Ui(UiAction::WindowSize {
-                    width: r.width().round(),
-                    height: r.height().round(),
-                }),
+                AppAction::Clock {
+                    unix,
+                    utc_offset: 0,
+                },
                 &ctx,
             );
         }
+        self.drain(&ctx);
+        let r = ctx
+            .input(|i| i.viewport().inner_rect)
+            .unwrap_or_else(|| ctx.content_rect());
+        self.apply(
+            AppAction::Ui(UiAction::WindowSize {
+                width: r.width().round(),
+                height: r.height().round(),
+            }),
+            &ctx,
+        );
 
         let active = self.model.active.clone();
         let view = active
             .as_ref()
             .and_then(|id| self.views.get_mut(id))
             .map(|v| &mut v.ui);
-        let actions = crate::ui::frame(ui, &self.model, &self.theme, view);
+        let actions = crate::ui::frame(ui, &self.model, &mut self.cache, view);
 
         if let Some(v) = active.as_ref().and_then(|id| self.views.get(id))
             && v.ui.theme().name != self.theme.name
@@ -190,6 +215,7 @@ impl Shell {
                 other.ui.use_theme(self.theme.clone());
             }
             theme::apply(&ctx, self.look());
+            self.cache.clear();
             ctx.request_repaint();
         }
         if !actions.is_empty() {
@@ -203,10 +229,7 @@ impl Shell {
         if let Some(t) = self.model.next_expiry() {
             ctx.request_repaint_after(Duration::from_secs_f64((t - now).max(0.0)));
         }
-        let title = match self.model.heading() {
-            Some((project, session)) => format!("{session} · {project} · LOW"),
-            None => "LOW".to_string(),
-        };
+        let title = self.model.window_title();
         if title != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.title = title;
@@ -227,9 +250,15 @@ impl Shell {
             }
         }
         let mut titled = Vec::new();
+        let mut facts = Vec::new();
         for (id, v) in self.views.iter_mut() {
             for e in v.feed.take() {
                 v.ui.apply(&e);
+            }
+            // The header and the inspector's badges show what the session's state says.
+            let f = SessionFacts::of(&v.ui.state);
+            if self.model.facts.get(id) != Some(&f) {
+                facts.push((id.clone(), f));
             }
             if !v.titled
                 && let Some(title) = first_message_title(&v.ui)
@@ -243,6 +272,9 @@ impl Shell {
         }
         for e in titled {
             self.apply(AppAction::Host(e), ctx);
+        }
+        for (id, facts) in facts {
+            self.apply(AppAction::SessionFacts { id, facts }, ctx);
         }
         self.update_visibility();
     }

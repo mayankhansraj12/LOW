@@ -176,6 +176,34 @@ impl Layout {
         }
         before != (self.sidebar.visible, self.inspector.visible)
     }
+
+    /// The widths of the docked panes at `width` (0 for one that is not docked): each
+    /// its own, until the chat area would be narrower than `chat_min`; then the
+    /// inspector gives way first, then the sidebar, each down to its minimum (4.4, 4.5).
+    pub fn docked_widths(&self, width: f32) -> (f32, f32) {
+        let l = &Tokens::get().layout;
+        let p = self.panes(width);
+        let mut sidebar = if p.sidebar == PaneShown::Docked {
+            clamp_width(Pane::Sidebar, self.sidebar.width)
+        } else {
+            0.0
+        };
+        let mut inspector = if p.inspector == PaneShown::Docked {
+            clamp_width(Pane::Inspector, self.inspector.width)
+        } else {
+            0.0
+        };
+        let mut over = sidebar + inspector + l.chat_min - width;
+        if over > 0.0 && inspector > 0.0 {
+            let cut = over.min(inspector - l.inspector_min);
+            inspector -= cut;
+            over -= cut;
+        }
+        if over > 0.0 && sidebar > 0.0 {
+            sidebar -= over.min(sidebar - l.sidebar_min);
+        }
+        (sidebar, inspector)
+    }
 }
 
 /// Below `breakpoint_narrow` the egui app shows side panes as drawers.
@@ -372,6 +400,23 @@ mod tests {
         l.toggle(Pane::Inspector);
         assert_eq!(shown(&l), (Closed, Closed));
         assert!(l.sidebar.visible && !l.inspector.visible);
+    }
+
+    /// The chat area keeps 400: the inspector gives way first, then the sidebar.
+    #[test]
+    fn docked_panes_leave_the_chat_area_its_room() {
+        let mut l = at(1280.0, true, true);
+        assert_eq!(l.docked_widths(1280.0), (264.0, 360.0));
+        l.sidebar.width = 420.0;
+        l.inspector.width = 640.0;
+        assert_eq!(l.docked_widths(1280.0), (420.0, 460.0));
+        assert_eq!(l.docked_widths(1180.0), (420.0, 360.0));
+        let l = at(760.0, true, false);
+        assert_eq!(l.docked_widths(760.0), (264.0, 0.0));
+        let mut l = at(760.0, true, false);
+        l.sidebar.width = 420.0;
+        assert_eq!(l.docked_widths(760.0), (360.0, 0.0));
+        assert_eq!(at(700.0, true, true).docked_widths(700.0), (0.0, 0.0));
     }
 
     #[test]
