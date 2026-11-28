@@ -722,3 +722,7 @@ pub async fn models(
 ) -> Result<Vec<low_types::ListedModel>, String> {
     Ok(listed(&catalog(auth, ep).await?))
 }
+
+#[cfg(test)]
+#[path = "chatgpt_tests.rs"]
+mod tests;

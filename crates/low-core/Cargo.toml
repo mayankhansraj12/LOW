@@ -52,6 +52,8 @@ testkit = []
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }
 # What a frontend makes of the engine's events, for the tests that check what it shows.
 low-view.workspace = true
+# Capturing logs, to check that no token is ever written to one.
+tracing-subscriber.workspace = true
 
 [target."cfg(unix)".dependencies]
 libc = "0.2.191"
