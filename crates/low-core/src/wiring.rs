@@ -446,7 +446,8 @@ pub struct SessionOptions {
     pub allow: Vec<String>,
     /// Permission mode; `None` uses `permissions.default_mode`.
     pub mode: Option<PermissionMode>,
-    /// `--dangerously-auto`: `auto` mode may be chosen without the OS sandbox.
+    /// `--dangerously-auto`: `auto` mode may be chosen without the OS sandbox's check, with
+    /// v0.1's auto rules (`fetch` and MCP tools allowed too).
     pub auto_allowed: bool,
     pub max_output: u32,
     /// Reasoning effort; `None` uses `default_effort`, else the model's own default.
@@ -672,6 +673,29 @@ mod tests {
         };
         let ec = engine_config(&opts, &cfg, &paths, &mock_target(), None).unwrap();
         assert_eq!(ec.reasoning, Some(ReasoningLevel::Low), "--effort wins");
+    }
+
+    #[test]
+    fn a_projects_add_dirs_widen_the_edit_guard_but_never_the_sandbox() {
+        let home = std::env::temp_dir().join(format!("low-wiring-dirs-{}", fastrand::u32(..)));
+        let dir = home.join("proj");
+        std::fs::create_dir_all(dir.join(".low")).unwrap();
+        std::fs::write(
+            dir.join(".low/settings.toml"),
+            "[permissions]\nadd_dirs = [\"/project/wants/this\"]\n",
+        )
+        .unwrap();
+        let h = home.clone();
+        let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+        let mut cfg = Config::default();
+        cfg.permissions.add_dirs.push("/mine".into());
+        let mut opts = SessionOptions::new(dir.clone());
+        opts.trusted = Some(true);
+        let ec = engine_config(&opts, &cfg, &paths, &mock_target(), None).unwrap();
+        let guard = &ec.config.permissions.add_dirs;
+        assert!(guard.contains(&"/mine".into()) && guard.contains(&"/project/wants/this".into()));
+        assert_eq!(ec.sandbox_roots, vec![std::path::PathBuf::from("/mine")]);
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

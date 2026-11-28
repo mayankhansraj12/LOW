@@ -1059,6 +1059,60 @@ mod tests {
     }
 
     #[test]
+    fn leaving_the_sandbox_asks_every_time_and_only_when_sandboxed() {
+        let w = ws();
+        let call = json!({"command": "cargo fetch", "outside_sandbox": true});
+        let cfg = PermissionsConfig {
+            allow: vec!["bash".into(), "bash(cargo *)".into()],
+            ..Default::default()
+        };
+        for (mode, auto) in [
+            (PermissionMode::Auto, AutoBasis::Sandbox),
+            (PermissionMode::Auto, AutoBasis::Flag),
+            (PermissionMode::AcceptEdits, AutoBasis::None),
+            (PermissionMode::Ask, AutoBasis::None),
+        ] {
+            let mut p = Permissions::new(&cfg, mode, &w, auto);
+            p.sandboxed = true;
+            p.grant_session(Rule::parse("bash(cargo fetch*)").unwrap());
+            assert_eq!(
+                p.check(&Bash, &call),
+                Verdict::Ask {
+                    risk: vec![OUTSIDE_SANDBOX_RISK.into()],
+                    suggested: None
+                },
+                "{mode:?} {auto:?}: before every allow rule"
+            );
+            // Without the field, the rules apply as before.
+            assert_eq!(
+                p.check(&Bash, &json!({"command": "cargo fetch"})),
+                Verdict::Allow
+            );
+        }
+        // A deny rule still wins.
+        let deny = PermissionsConfig {
+            deny: vec!["bash(cargo fetch*)".into()],
+            ..Default::default()
+        };
+        let mut p = Permissions::new(&deny, PermissionMode::Auto, &w, AutoBasis::Sandbox);
+        p.sandboxed = true;
+        assert!(matches!(p.check(&Bash, &call), Verdict::Deny { .. }));
+        // Not sandboxed: the field means nothing.
+        let p = Permissions::new(&cfg, PermissionMode::Auto, &w, AutoBasis::Flag);
+        assert_eq!(p.check(&Bash, &call), Verdict::Allow);
+        // Only the Full profile offers it.
+        use crate::tools::Profile;
+        let full = Bash.spec(Profile::Full).input_schema;
+        assert!(full["properties"]["outside_sandbox"].is_object());
+        let lean = Bash.spec(Profile::Lean).input_schema;
+        assert!(lean["properties"].get("outside_sandbox").is_none());
+        assert!(
+            AUTO_NEEDS.contains("sandbox on and checked")
+                && AUTO_NEEDS.contains("--dangerously-auto")
+        );
+    }
+
+    #[test]
     fn sensitive_paths_are_always_denied() {
         let w = ws();
         let p = Permissions::new(
