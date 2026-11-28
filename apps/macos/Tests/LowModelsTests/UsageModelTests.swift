@@ -233,7 +233,7 @@ struct UsageModelTests {
         await model.settled()
         #expect(
             try host.params(of: "usage.records").last?.decode(UsageRecordsQuery.self).before
-                == "c1796116590000-6")
+                == "c1795944290000-202611-1180418")
         #expect(model.records.count == 7 && !model.hasEarlier)
         #expect(model.canOpenSession)
         model.openLoggedSession()

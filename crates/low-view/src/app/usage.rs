@@ -933,7 +933,7 @@ mod tests {
         let fx = act(&mut m, UsageAction::ShowEarlier);
         assert!(matches!(
             &fx[..],
-            [Effect::Usage(UsageEffect::Records(q))] if q.before.as_deref() == Some("c1796116590000-6")
+            [Effect::Usage(UsageEffect::Records(q))] if q.before.as_deref() == Some("c1795944290000-202611-1180418")
         ));
         answer(&mut m, UsageOutcome::Records(Ok(page("records_earlier"))));
         let p = m.usage.records.as_ref().unwrap();

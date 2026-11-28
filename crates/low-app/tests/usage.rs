@@ -623,7 +623,7 @@ fn the_drill_down_lists_requests_and_pages_back() {
     click(&mut h, Role::Button, "Show earlier");
     assert!(matches!(
         &h.state().effects[..],
-        [Effect::Usage(UsageEffect::Records(q))] if q.before.as_deref() == Some("c1796116590000-6")
+        [Effect::Usage(UsageEffect::Records(q))] if q.before.as_deref() == Some("c1795944290000-202611-1180418")
     ));
     feed(
         &mut h,

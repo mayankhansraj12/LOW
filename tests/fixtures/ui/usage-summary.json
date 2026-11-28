@@ -1,5 +1,5 @@
 {
-  "_comment": "The Usage screen's data (ui-spec.md 6.13), from tests/fixtures/bridge/usage.jsonl: the week by model, the week by day with current prices, a session's drill-down (two pages) and the price list. Both apps' page, chart and format tests read it; outline-usage.txt is the page drawn from `by_model` at 1440 x 960.",
+  "_comment": "The Usage screen's data (ui-spec.md 6.13), from tests/fixtures/bridge/usage.jsonl: the week by model, the week by day with current prices, a session's drill-down (two pages) and the price list. The drill-down and the prices are that file's replies; the two summaries are its replies 1 and 2 without the drill-down session's own requests, so that the only model with unpriced requests is the one without a price. Both apps' page, chart and format tests read it; outline-usage.txt is the page drawn from `by_model` at 1440 x 960.",
   "today": "2026-11-29",
   "by_model": {
     "from": "2026-11-23",
@@ -605,7 +605,7 @@
   "records": {
     "records": [
       {
-        "at_ms": 1796117400000,
+        "at_ms": 1795944600000,
         "day": "2026-11-29",
         "session": "20261129-0915-k3f9aq",
         "seq": 9,
@@ -628,7 +628,7 @@
         "retries": 1
       },
       {
-        "at_ms": 1796117380000,
+        "at_ms": 1795944580000,
         "day": "2026-11-29",
         "session": "20261129-0931-x7c2pd",
         "seq": 3,
@@ -651,7 +651,7 @@
         "ttft_ms": 1400
       },
       {
-        "at_ms": 1796117360000,
+        "at_ms": 1795944560000,
         "day": "2026-11-29",
         "session": "20261129-0915-k3f9aq",
         "seq": 8,
@@ -673,7 +673,7 @@
         "ttft_ms": 1100
       },
       {
-        "at_ms": 1796117100000,
+        "at_ms": 1795944300000,
         "day": "2026-11-29",
         "session": "20261129-0915-k3f9aq",
         "seq": 7,
@@ -694,7 +694,7 @@
         "partial": true
       },
       {
-        "at_ms": 1796117090000,
+        "at_ms": 1795944290000,
         "day": "2026-11-29",
         "session": "20261129-0915-k3f9aq",
         "seq": 6,
@@ -717,7 +717,7 @@
       }
     ],
     "more": true,
-    "next": "c1796116590000-6",
+    "next": "c1795944290000-202611-1180418",
     "session": {
       "key": "20261129-0915-k3f9aq",
       "label": "Why does the parser reject 007?",
@@ -726,19 +726,19 @@
       "models": [
         "anthropic/claude-opus-5-5"
       ],
-      "last_ms": 1796117400000,
+      "last_ms": 1795944600000,
       "has_log": true,
-      "requests": 24,
+      "requests": 9,
       "retries": 1,
       "usage": {
-        "input": 48650,
-        "cache_read": 520000,
-        "cache_write": 15800,
-        "output": 9100,
-        "reasoning": 1800
+        "input": 14250,
+        "cache_read": 135000,
+        "cache_write": 36700,
+        "output": 4962
       },
-      "wall_ms": 186000,
-      "cost_usd": 0.7431,
+      "wall_ms": 64412,
+      "cost_usd": 0.3635,
+      "unpriced": 1,
       "approx": 3,
       "partial": 1
     }
@@ -746,7 +746,7 @@
   "records_earlier": {
     "records": [
       {
-        "at_ms": 1796116800000,
+        "at_ms": 1795944000000,
         "day": "2026-11-29",
         "session": "20261129-0915-k3f9aq",
         "seq": 1,
@@ -768,7 +768,7 @@
         "ttft_ms": 1800
       },
       {
-        "at_ms": 1796116501000,
+        "at_ms": 1795943701000,
         "day": "2026-11-29",
         "session": "20261129-0915-k3f9aq",
         "turn": 1,
@@ -799,19 +799,19 @@
       "models": [
         "anthropic/claude-opus-5-5"
       ],
-      "last_ms": 1796117400000,
+      "last_ms": 1795944600000,
       "has_log": true,
-      "requests": 24,
+      "requests": 9,
       "retries": 1,
       "usage": {
-        "input": 48650,
-        "cache_read": 520000,
-        "cache_write": 15800,
-        "output": 9100,
-        "reasoning": 1800
+        "input": 14250,
+        "cache_read": 135000,
+        "cache_write": 36700,
+        "output": 4962
       },
-      "wall_ms": 186000,
-      "cost_usd": 0.7431,
+      "wall_ms": 64412,
+      "cost_usd": 0.3635,
+      "unpriced": 1,
       "approx": 3,
       "partial": 1
     }
