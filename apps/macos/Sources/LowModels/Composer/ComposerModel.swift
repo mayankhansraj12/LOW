@@ -341,6 +341,11 @@ import Observation
     /// message sent during a turn is listed as queued until it appears in the transcript.
     @discardableResult
     public func send(_ text: String) async throws -> SendResult {
+        if holdsMessage {
+            // No session yet: the message waits here, in the box, until one opens.
+            held = text
+            return SendResult(action: .unknown)
+        }
         let wasBusy = busy
         sending = true
         arrivedWhileSending = []
@@ -616,6 +621,20 @@ import Observation
         requestFocus()
     }
 
+    /// The chat area's composer while the first session waits for its model's download
+    /// (6.3, 6.12): a message sent is held, not sent, until the session opens.
+    @ObservationIgnored public var holdsMessage = false
+    /// The message held; the composer takes no more.
+    public private(set) var held: String?
+
+    /// Set by the app: files dropped past the ten taken, for the toast (7.4).
+    @ObservationIgnored public var onLeftOut: (@MainActor (Int) -> Void)?
+
+    /// The toast's words for dropped files left out (7.4, 12.5): "3 files were left out".
+    public nonisolated static func leftOut(_ n: Int) -> String {
+        n == 1 ? "1 file was left out" : "\(n) files were left out"
+    }
+
     /// Files dropped on the composer: `@path` mentions at the caret, relative to the
     /// project when inside it, absolute otherwise; ten at most. Returns how many were left
     /// out.
@@ -623,6 +642,7 @@ import Observation
     public func mention(_ paths: [String]) -> Int {
         let taken = paths.prefix(ComposerModel.mentionLimit).map(relative)
         guard !taken.isEmpty else { return 0 }
+        if paths.count > taken.count { onLeftOut?(paths.count - taken.count) }
         let units = Array(draft.utf16)
         let at = min(caret, units.count)
         let space = at > 0 && !ComposerTrigger.isSpace(units[at - 1]) ? " " : ""

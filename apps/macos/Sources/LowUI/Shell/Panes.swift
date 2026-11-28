@@ -106,6 +106,11 @@ struct WorkspaceDetail: View {
                     ChatAreaPlaceholder(model: model)
                 default:
                     ChatAreaPlaceholder(model: model)
+                    if let first = model.waitingComposer {
+                        // The first message, sent once the first session opens (6.3).
+                        ComposerView(model: first)
+                            .padding(.bottom, Tokens.Space.sp8)
+                    }
                 }
             }
         }

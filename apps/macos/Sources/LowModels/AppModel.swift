@@ -227,7 +227,7 @@ public enum Confirmation: Hashable, Sendable, Identifiable {
     public var message: String {
         switch self {
         case .archiveWorking: "It stops now and can be resumed later."
-        case .removeProject: "The folder and its sessions stay on disk."
+        case .removeProject: "The folder and its files are not touched."
         case .stopModel(_, let n):
             n == 1
                 ? "If it is answering, it stops; otherwise it loads the model again on its next message."
@@ -317,6 +317,9 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
     public private(set) var engine = EngineHealth()
     /// config.toml does not read, so the host runs on defaults (6.11).
     public internal(set) var configProblem: ConfigProblem?
+    /// The first message, typed while the first session's model downloads (6.3, 12.5):
+    /// the chat area's own composer until the session opens.
+    public internal(set) var firstMessage: ComposerModel?
     /// Why a session could not be shown, while it is selected.
     public private(set) var problems: [SessionID: OpenProblem] = [:]
     /// A question waiting in a dialog.
@@ -412,6 +415,11 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
                     self?.composerIntent(intent, for: id)
                 }
             }
+            let leftOut: @MainActor (Int) -> Void = { [weak self] n in
+                self?.toast(Toast(id: 0, kind: .info, title: ComposerModel.leftOut(n)))
+            }
+            model.composer.onLeftOut = leftOut
+            model.terminal.onLeftOut = leftOut
             model.inspector.onToast = { [weak self] text in
                 self?.toast(Toast(id: 0, kind: .success, title: text))
             }

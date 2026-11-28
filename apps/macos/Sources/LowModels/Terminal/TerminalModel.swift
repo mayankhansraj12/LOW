@@ -182,11 +182,15 @@ import Observation
         input(.scroll(whole))
     }
 
+    /// Set by the app: files dropped past the ten taken, for the toast (7.4).
+    @ObservationIgnored public var onLeftOut: (@MainActor (Int) -> Void)?
+
     /// Files dropped on the grid: pasted as `@path` mentions (6.2, 7.4), relative to the
-    /// project when inside it, absolute otherwise.
+    /// project when inside it, absolute otherwise; ten at most, as in the composer.
     public func mention(_ paths: [String]) {
-        let mentions = paths.map { "@" + relative($0) }
+        let mentions = paths.prefix(ComposerModel.mentionLimit).map { "@" + relative($0) }
         guard !mentions.isEmpty else { return }
+        if paths.count > mentions.count { onLeftOut?(paths.count - mentions.count) }
         paste(mentions.joined(separator: " ") + " ")
     }
 
