@@ -32,6 +32,7 @@ extension PaletteAction {
             hasShortcut: true, needs: .waiting),
         PaletteAction("sidebar.search", "Search sessions", icon: "search", hasShortcut: true),
         PaletteAction("app.models", "Model manager", icon: "chip", hasShortcut: true),
+        PaletteAction("app.usage", "Usage", icon: "usage", hasShortcut: true),
         PaletteAction("app.settings", "Settings", icon: "settings", hasShortcut: true),
         PaletteAction("app.shortcuts", "List of shortcuts", icon: "keyboard", hasShortcut: true),
         PaletteAction("app.pane_next", "Next pane", icon: "chevron_right", hasShortcut: true),

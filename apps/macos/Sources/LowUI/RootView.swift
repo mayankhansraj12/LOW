@@ -19,7 +19,7 @@ public struct RootView: View {
             switch model.route {
             case .onboarding:
                 OnboardingView(model: model.onboarding)
-            case .workspace, .models:
+            case .workspace, .models, .usage:
                 WorkspaceView(model: model)
             }
         }

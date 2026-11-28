@@ -53,7 +53,7 @@ struct CompletionTests {
         Kit.type("/", into: composer)
         let open = try #require(composer.completion)
         #expect(open.kind == .commands && open.isVisible)
-        #expect(open.items.count == 17)
+        #expect(open.items.count == 18)
         Kit.type("/m", into: composer)
         #expect(
             composer.completion?.items.map(\.insert) == [

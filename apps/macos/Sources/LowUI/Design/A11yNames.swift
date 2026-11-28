@@ -21,6 +21,8 @@ public enum A11y {
     public static let stopModel = "Stop model"
     /// Navigation row to the model manager.
     public static let localModels = "Local models"
+    /// Navigation row to the Usage screen, and the screen.
+    public static let usage = "Usage"
     /// Navigation row to settings.
     public static let settings = "Settings"
     /// Sidebar toggle.
@@ -164,7 +166,8 @@ public enum A11y {
     /// Every name, in the order of the fixture.
     public static let all: [String] = [
         newSession, searchSessions, filterSessions, sessions, projectTemplate, sessionTemplate,
-        localModelTemplate, stopModel, localModels, settings, sidebar, inspector, resizeSidebar,
+        localModelTemplate, stopModel, localModels, usage, settings, sidebar, inspector,
+        resizeSidebar,
         resizeInspector, view, rich, terminal,
         changes, moreActions, conversation, you, low, reasoning, toolTemplate, explored,
         approvalCardTemplate, allowOnce, alwaysAllow, deny, stopTurn, questionCardTemplate,

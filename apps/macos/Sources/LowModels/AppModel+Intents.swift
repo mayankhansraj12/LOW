@@ -20,6 +20,8 @@ extension AppModel {
         case .switchView:
             guard let model = sessions.model(for: id) else { return }
             setView(model.viewMode == .rich ? .terminal : .rich, for: id)
+        case .openUsage(let arg):
+            openUsage(arg)
         case .toggleThinking, .rewind, .chooseModel, .manageModels, .openPlan:
             break
         }

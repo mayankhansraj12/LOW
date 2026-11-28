@@ -301,6 +301,7 @@ public enum Tokens {
         "thought": IconPaths(sf: nil, stroke: nil, fill: "M9.3 4.5 C9.3 5.22 8.72 5.8 8 5.8 C7.28 5.8 6.7 5.22 6.7 4.5 C6.7 3.78 7.28 3.2 8 3.2 C8.72 3.2 9.3 3.78 9.3 4.5 Z M5.8 11 C5.8 11.72 5.22 12.3 4.5 12.3 C3.78 12.3 3.2 11.72 3.2 11 C3.2 10.28 3.78 9.7 4.5 9.7 C5.22 9.7 5.8 10.28 5.8 11 Z M12.8 11 C12.8 11.72 12.22 12.3 11.5 12.3 C10.78 12.3 10.2 11.72 10.2 11 C10.2 10.28 10.78 9.7 11.5 9.7 C12.22 9.7 12.8 10.28 12.8 11 Z"),
         "trash": IconPaths(sf: "trash", stroke: "M3 4.5 L13 4.5 M6 4.5 L6 3 L10 3 L10 4.5 M4.5 4.5 L5.25 13 L10.75 13 L11.5 4.5 M7 7 L7 10.5 M9 7 L9 10.5", fill: nil),
         "undo": IconPaths(sf: "arrow.uturn.backward", stroke: "M6 3.5 L2.75 6.75 L6 10 M2.75 6.75 L9.5 6.75 C11.7 6.75 13.5 8.2 13.5 10 C13.5 11.8 11.7 13 9.5 13 L8 13", fill: nil),
+        "usage": IconPaths(sf: "chart.bar", stroke: "M2.5 13.5 L13.5 13.5 M4.5 11 L4.5 8.5 M8 11 L8 4.5 M11.5 11 L11.5 6.5", fill: nil),
     ]
 
     /// `[glyphs]`: status and to-do glyphs, on a 12 x 12 grid.

@@ -11,6 +11,8 @@ public enum Route: Hashable, Sendable {
     case workspace
     /// The model manager: the sidebar stays, the page replaces the rest.
     case models
+    /// The Usage screen (6.13): the sidebar stays, the page replaces the rest.
+    case usage
 }
 
 /// Moving between sessions with the keys of 7.1: the sidebar's order, as it is drawn.

@@ -278,6 +278,7 @@ public enum ModelsOutline {
         out += foot.downloads.map(footDownload)
         if let more = foot.moreLine { out.append(A11yDescriptor(.button, more)) }
         out.append(NavRow.descriptor(A11y.localModels, isSelected: route == .models))
+        out.append(NavRow.descriptor(A11y.usage, isSelected: route == .usage))
         out.append(NavRow.descriptor(A11y.settings, isSelected: false))
         return out
     }

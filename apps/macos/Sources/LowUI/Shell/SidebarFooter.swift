@@ -48,6 +48,12 @@ public struct SidebarFooter: View {
             NavRow(A11y.localModels, icon: .chip, isSelected: app?.route == .models) {
                 open(nil)
             }
+            NavRow(
+                A11y.usage, icon: .usage, isSelected: app?.route == .usage,
+                trailing: .keycap(.usage)
+            ) {
+                app?.openUsage()
+            }
             NavRow(A11y.settings, icon: .settings, trailing: .keycap(.settings)) {
                 openSettings()
             }

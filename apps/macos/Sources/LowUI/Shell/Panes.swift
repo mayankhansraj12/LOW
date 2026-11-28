@@ -80,7 +80,9 @@ struct WorkspaceDetail: View {
         let model = model
         VStack(spacing: 0) {
             AppBannerView(model: model)
-            if model.route == .models {
+            if model.route == .usage {
+                UsageView(model: model.usage, onExit: { model.back() })
+            } else if model.route == .models {
                 // Its head holds the sidebar toggle; Esc goes back to the sessions; "Start
                 // a session" after a download starts one with that model.
                 ModelsView(

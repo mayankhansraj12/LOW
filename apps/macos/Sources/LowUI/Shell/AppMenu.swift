@@ -26,6 +26,7 @@ public enum AppCommand: Hashable, Sendable {
     case palette
     case searchSessions
     case models
+    case usage
     case nextPane
     case previousPane
     case stop
@@ -129,6 +130,7 @@ public enum AppMenu {
                     AppMenuItem(.palette, "Command Palette", action: .palette),
                     AppMenuItem(.searchSessions, "Search Sessions", action: .searchSessions),
                     AppMenuItem(.models, "Model Manager", action: .models),
+                    AppMenuItem(.usage, "Usage", action: .usage),
                 ],
                 [
                     AppMenuItem(.nextPane, "Next Pane", action: .nextPane),
@@ -186,7 +188,8 @@ public enum AppMenu {
     public static let globalActions: [KeyAction] = [
         .palette, .newSession, .newSessionIn, .viewTerminal, .sidebar, .inspector, .changes,
         .switcher, .previousSession, .nextSession, .nextAttention, .searchSessions, .models,
-        .settings, .shortcuts, .nextPane, .previousPane, .zoomIn, .zoomOut, .zoomReset, .quit,
+        .usage, .settings, .shortcuts, .nextPane, .previousPane, .zoomIn, .zoomOut, .zoomReset,
+        .quit,
     ]
 
     // MARK: Running
@@ -209,7 +212,7 @@ public enum AppMenu {
         case .changes, .richView, .terminalView, .stop, .nextMode, .chooseModel, .compact,
             .rewindLastTurn, .rename, .archive:
             return session
-        case .models: return model.route != .onboarding
+        case .models, .usage: return model.route != .onboarding
         default: return true
         }
     }
@@ -275,6 +278,8 @@ public enum AppMenu {
             model.focusSearch()
         case .models:
             model.openModels()
+        case .usage:
+            model.openUsage()
         case .nextPane:
             model.focusPane(forward: true)
         case .previousPane:

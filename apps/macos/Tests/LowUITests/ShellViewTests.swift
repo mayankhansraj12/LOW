@@ -72,7 +72,7 @@ private func sidebar(_ rows: [String], newSession: String = "button | New sessio
         newSession, "text field | Search sessions",
         "button with menu | Filter sessions | Grouped by project", "list | Sessions",
     ]
-        + rows + [localModel, "button | Local models", "button | Settings"]
+        + rows + [localModel, "button | Local models", "button | Usage", "button | Settings"]
 }
 
 /// The foot's local model row, for the hello's local default model: stopped, as nothing
@@ -231,7 +231,7 @@ struct ShellViewTests {
         for action in AppMenu.globalActions {
             #expect(items.contains { $0.action == action }, "\(action.rawValue)")
         }
-        #expect(AppMenu.globalActions.count == 21)
+        #expect(AppMenu.globalActions.count == 22)
         // session.goto_n is Session 1 to Session 9.
         for n in 1...9 {
             let item = try? #require(AppMenu.item(.session(n)))

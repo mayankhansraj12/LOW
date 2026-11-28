@@ -213,7 +213,7 @@ struct ModelsViewTests {
         FixturePlayer.install(try Fixture.named("jobs_pull"), on: host)
         let jobs = JobsModel(client: host, env: .testing())
         await jobs.loadIfNeeded()
-        let nav = ["button | Local models", "button | Settings"]
+        let nav = ["button | Local models", "button | Usage", "button | Settings"]
         func lines(_ route: Route? = .workspace) -> [String] {
             ModelsOutline.foot(jobs.foot, route: route).map(\.description)
         }
@@ -254,7 +254,9 @@ struct ModelsViewTests {
         SidebarFooter.open(.downloads, in: app)
         #expect(app.models.tab == .downloads)
         #expect(
-            lines(app.route).suffix(2) == ["button | Local models | selected", "button | Settings"])
+            lines(app.route).suffix(3) == [
+                "button | Local models | selected", "button | Usage", "button | Settings",
+            ])
         #expect(renders(SidebarFooter(model: app).frame(width: 264)))
     }
 

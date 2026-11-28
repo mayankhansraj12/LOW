@@ -67,6 +67,7 @@ public struct SettingsShortcut: Identifiable, Hashable, Sendable {
             "session.next_attention", "Next session that needs you", .general, ["cmd+shift+a"]),
         SettingsShortcut("sidebar.search", "Search sessions", .general, ["cmd+shift+f"]),
         SettingsShortcut("app.models", "Model manager", .general, ["cmd+shift+m"]),
+        SettingsShortcut("app.usage", "Usage", .general, ["cmd+shift+u"]),
         SettingsShortcut("app.settings", "Settings", .general, ["cmd+,"]),
         SettingsShortcut("app.shortcuts", "List of shortcuts", .general, ["cmd+/"]),
         SettingsShortcut("app.pane_next", "Next pane", .general, ["f6"]),

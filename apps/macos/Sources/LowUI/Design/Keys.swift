@@ -307,6 +307,7 @@ public enum KeyAction: String, CaseIterable, Hashable, Sendable {
     case nextAttention = "session.next_attention"
     case searchSessions = "sidebar.search"
     case models = "app.models"
+    case usage = "app.usage"
     case settings = "app.settings"
     case shortcuts = "app.shortcuts"
     case nextPane = "app.pane_next"
@@ -344,6 +345,7 @@ public enum KeyAction: String, CaseIterable, Hashable, Sendable {
         case .nextAttention: KeyChord(.character("a"), [.shift, .command])
         case .searchSessions: KeyChord(.character("f"), [.shift, .command])
         case .models: KeyChord(.character("m"), [.shift, .command])
+        case .usage: KeyChord(.character("u"), [.shift, .command])
         case .settings: KeyChord(.character(","), .command)
         case .shortcuts: KeyChord(.character("/"), .command)
         case .nextPane: KeyChord(.function(6))

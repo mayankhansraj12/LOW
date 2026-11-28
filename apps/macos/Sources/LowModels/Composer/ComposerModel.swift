@@ -414,6 +414,8 @@ import Observation
         switch result.action {
         case .sent, .unknown:
             break
+        case .usage:
+            onIntent?(.openUsage(result.arg))
         case .help:
             onIntent?(.help)
         case .theme:

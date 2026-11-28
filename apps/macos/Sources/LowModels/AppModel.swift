@@ -306,6 +306,8 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
     /// Every model to choose (`models.list`), for the pickers, the foot and Settings.
     public let modelChoices: ModelChoices
     public let models: ModelsModel
+    /// The Usage screen's (6.13).
+    public let usage: UsageModel
     public let onboarding: OnboardingModel
     public let settings: SettingsModel
     public let notifications: NotificationPolicy
@@ -376,6 +378,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         jobs = JobsModel(client: client, env: env)
         // The manager shares the app's jobs, which get their events from the app.
         models = ModelsModel(client: client, env: env, jobs: jobs)
+        usage = UsageModel(client: client)
         onboarding = OnboardingModel(client: client, env: env)
         settings = SettingsModel(client: client, env: env)
         notifications = NotificationPolicy(client: client, env: env)
@@ -415,7 +418,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
                     Task { await self?.setModel(ref, for: id) }
                 case .manageModels: self?.openModels()
                 case .toggleThinking: break
-                case .help, .pickTheme, .note, .quit, .switchView:
+                case .help, .pickTheme, .note, .quit, .switchView, .openUsage:
                     self?.composerIntent(intent, for: id)
                 }
             }
@@ -1032,9 +1035,17 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         route = .models
     }
 
+    /// The Usage screen (Mod+Shift+U, View › Usage, the palette, `/usage`): `arg` is the
+    /// range `/usage` was given, or `session` for the drill-down of the session on screen.
+    public func openUsage(_ arg: String? = nil) {
+        guard route != .onboarding else { return }
+        usage.open(arg, current: selection)
+        route = .usage
+    }
+
     /// Esc on another route: back to the sessions.
     public func back() {
-        if route == .models { route = .workspace }
+        if route == .models || route == .usage { route = .workspace }
     }
 
     // MARK: Text size and density

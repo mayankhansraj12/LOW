@@ -292,6 +292,8 @@ public enum ComposerIntent: Hashable, Sendable {
     case quit
     /// `/tui`, `/gui`: switch between the rich and the terminal view.
     case switchView
+    /// `/usage`: the Usage screen, on the range given (or `session`).
+    case openUsage(String?)
     /// Another model in the model picker: the session moves to it (`Op::SetModel`), and
     /// keeps its conversation (5.17, D12).
     case chooseModel(String)
