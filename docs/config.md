@@ -9,6 +9,7 @@ downloaded models. Both edit the file in place and keep your comments.
 | `config.toml`, `credentials.toml`, `themes/`, global `LOW.md` | `~/.config/low/` | `%APPDATA%\low\` |
 | downloaded models (`models/`) | `~/.local/share/low/` | `%LOCALAPPDATA%\low\data\` |
 | sessions, logs, running servers, `ui.toml`, this computer's sign-in id (`auth/host-id`) | `~/.local/state/low/` | `%LOCALAPPDATA%\low\state\` |
+| caches: what LOW read from model files (`gguf-meta.json`) | `~/.cache/low/` | `%LOCALAPPDATA%\low\cache\` |
 
 `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` are honoured. `LOW_HOME=/some/dir`
 puts everything under `/some/dir/{config,data,state,cache}`, which is handy for testing.
@@ -108,7 +109,8 @@ keep_alive = "session"     # "session": stop the models LOW started when you qui
                            # "always": leave them running for the next session
 port = 8090                # fixed port; default: a free one
 gpu_headroom_mib = 1024    # GPU memory kept free for the OS and other apps
-idle_minutes = 15          # stop a model LOW started after this long without a turn; 0: never
+idle_minutes = 15          # stop a model LOW started after this long without a turn
+                           # (default 5 with low_memory = "on"); 0: never
 
 [[local.models]]
 id = "bonsai-2.5-27b"                      # used as local/<id>
@@ -125,6 +127,35 @@ gen_tps = 12.5                             # measured writing speed, tokens/s
 `read_tps` matters: LOW sizes tool output and the default context by how fast the model
 reads (see [context.md](context.md)). Without it, LOW starts from a cautious guess and
 corrects it from llama-server's timings as the session goes.
+
+### When a local model runs
+
+A local model loads when something needs it: the first message of a session that uses
+it (or a compaction), or Run in the app's model list. Opening or resuming a session,
+choosing a model and listing models never start llama-server, so a session opens at once
+and shows the model loading when you send its first message.
+
+With `keep_alive = "session"`, LOW stops a model it started:
+
+- when you press Stop;
+- 30 seconds after the last session using it closes, unless one opens on it again;
+- after `idle_minutes` without a turn. The default is 15 minutes, or 5 when
+  `[app] low_memory = "on"`; 0 turns this off;
+- when another model does not fit beside it and it has no turn in progress;
+- when you quit.
+
+With `keep_alive = "always"` only Stop does, and a model keeps running after LOW quits for
+the next session to use. Stop also stops a model another program started.
+
+Stop ends the turn of a session answering with that model, with "The model was stopped."
+The other sessions on it are not changed: they load the model again on their next
+message.
+
+To fit a model to the machine, LOW reads its GGUF file's header (layers, context length,
+attention shape) once and keeps it, with the fit it last worked out, in
+`<cache>/gguf-meta.json`. Each entry has the file's size and modification time, and a
+file that changed is read again. Deleting `gguf-meta.json` is safe: LOW reads the headers
+again when it next needs them.
 
 ### Thinking controls
 
