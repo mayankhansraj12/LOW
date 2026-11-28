@@ -1375,6 +1375,10 @@ then scrolling. The placeholder (`text_muted`) says what Enter will do:
    that has no turns reopens the session with it. In a session with turns, each item has
    the description "Starts a new session", and does that, until the engine supports
    changing the model in place; then it changes it, and a divider "model changed" appears.
+   When the model runs on the user's ChatGPT plan (a provider of type `chatgpt`), the
+   picker is followed by "Using ChatGPT plan ·" in `small` `text_muted` and a ghost small
+   button "Manage usage", which opens https://chatgpt.com/settings/usage (OpenAI's
+   guidelines).
 4. **Effort picker.** "Effort: medium". Menu: Default, Off, Low, Medium, High, Extra high,
    Max (`Op::SetReasoning`). Below the items, a line in `small` `text_muted` states the
    price, because a change starts a new context epoch: for a local model "The model
@@ -2187,8 +2191,9 @@ Requests go only to the providers you set up."); a large primary button "Get sta
 No bottom band.
 
 **Step 2, Model.** Three radio cards in one row, equal widths, 12 apart, each with an icon,
-a title and one line: "On this computer" (private, free, slower), "Cloud API key" (Claude,
-OpenAI, OpenRouter), "A server I already run" (Ollama, LM Studio, llama-server). A line
+a title and one line: "On this computer" (private, free, slower), "Cloud API key" (ChatGPT
+plan, or an API key: Claude, OpenAI, OpenRouter), "A server I already run" (Ollama, LM
+Studio, llama-server). A line
 that does not fit wraps and all three cards grow together. Under them, the detail of the
 chosen card.
 
@@ -2221,7 +2226,9 @@ chosen card.
 
 *Cloud API key.*
 
-1. A card of radio rows: Anthropic, OpenAI, OpenRouter.
+1. A card of radio rows: ChatGPT plan (first and chosen by default; "Sign in with your
+   ChatGPT account; no API key"), Anthropic, OpenAI, OpenRouter. The ChatGPT plan replaces
+   items 2 to 5 with the card below.
 2. "API key": a secret field with an `eye` button; help: "Stored in the system keychain.
    Never written to config.toml." If the provider's environment variable is set, the
    field is replaced by "Using ANTHROPIC_API_KEY from your environment" and a ghost
@@ -2234,6 +2241,34 @@ chosen card.
 5. A line "Where do I get a key?" with the `external` icon; it opens the provider's site.
 
 "Continue" is enabled once a key has passed its test.
+
+*ChatGPT plan* (Sign in with ChatGPT; the words are OpenAI's guidelines and never "Codex",
+"Sign in with OpenAI" or "Powered by").
+
+1. A padded card: "Use your ChatGPT plan" in `ui_medium`; "Complete eligible AI requests in
+   LOW with usage included in your ChatGPT plan or credits balance. LOW is free and adds no
+   charge." in `small` `text_muted`; a large primary button "Continue with ChatGPT" (text
+   only until OpenAI's approved mark is in the icon set).
+2. Pressed, it starts a `sign_in` job. The page the job reports (an address on this
+   computer that holds no token) opens in the system browser once per job; the card says
+   the spinner glyph and "Finish signing in in your browser.", with "Open the page again"
+   (small) and "Cancel" (ghost small). Cancel stops the job and says nothing.
+3. Signed in: `check` in `success` and "Signed in as ada@example.com". Signed in without
+   plan use: "Signed in as ada@example.com, but ChatGPT plan use isn't enabled for LOW.
+   Enable it, or use an API key." in `warning` and a primary "Enable ChatGPT plan usage"
+   (the sign-in again with the consent page). Expired: "Your ChatGPT sign-in has expired or
+   was disconnected. Sign in again." in `error`.
+4. A sign-in that fails shows the job's sentence as it is, in `error` with the `error`
+   icon, and a ghost "Register again" beside the button (a fresh registration).
+5. "Model": the outlined picker, 320 wide, with the plan's models by their display names
+   (the slug is saved: `chatgpt/<slug>`), enabled once they are listed; the first listed is
+   chosen.
+6. A line "Manage usage" with the `external` icon; it opens ChatGPT's usage settings.
+
+"Continue" is enabled once signed in with plan use and a model is chosen. The first
+sign-in that allows plan use opens a dialog over the app, once: "You're using your
+ChatGPT plan", "Eligible AI requests in LOW use your ChatGPT plan. You can manage usage in
+ChatGPT settings.", and "Got it".
 
 *A server I already run.*
 
@@ -2348,6 +2383,16 @@ Below 720 of width the three choice cards stack.
   | Editing a key | The row grows: a secret field with `eye`, "Save and test" (primary, small), "Cancel" (ghost), the help line, and the test's state at the right | n/a |
   | Local server found | `dot` in `success`, "127.0.0.1:11434 · running · 4 models" | Refresh |
   | Custom server | Its address; a quiet chip "OpenAI-compatible"; when it does not answer, the `error` icon and "not reachable" in `error` | Edit, Retry, Remove |
+  | ChatGPT, signed in | A quiet chip "ChatGPT plan"; `check` in `success`, "Signed in as ada@example.com" (a slot other than `chatgpt` adds its id: "ada@example.com (chatgpt-work)") | Manage usage (ghost), Sign out (ghost danger) |
+  | ChatGPT, plan use off | `alert` in `warning`, "Signed in as ada@example.com, but ChatGPT plan use isn't enabled for LOW. Enable it, or use an API key." | Enable ChatGPT plan usage (primary), Sign out |
+  | ChatGPT, expired | `error` in `error`, "Your ChatGPT sign-in has expired or was disconnected. Sign in again." | Continue with ChatGPT (primary), Register again (ghost) |
+  | ChatGPT, signed out | "Not signed in"; after a sign-out OpenAI did not confirm, under it in `warning`: "Signed out on this computer. OpenAI did not confirm it; you can disconnect LOW in ChatGPT settings." | Continue with ChatGPT, Register again |
+  | ChatGPT, signing in | The spinner glyph and "Finish signing in in your browser." | Open the page again, Cancel (ghost) |
+
+  Until the built-in `chatgpt` slot has been signed in to, a padded card above the rows
+  offers it: "Use your ChatGPT plan", the line of the onboarding card, and "Continue with
+  ChatGPT". A failed sign-in's sentence shows under the card or row in `error`. The rows
+  say who is signed in and where the tokens are kept, never a token.
 
 - A secondary button with `plus`: "Add an OpenAI-compatible server". It adds an open row
   with fields for a name, the address, an optional key, and models with their context
