@@ -253,6 +253,7 @@ import Observation
         switch row.store {
         case .config(let key):
             await set(key, value)
+            hooks.changed?(key)
         case .prefsTheme:
             if let name = value.stringValue { await chooseTheme(name) }
         case .prefsShowThinking:
@@ -335,6 +336,23 @@ import Observation
             info.showThinking = before
             writeError = Self.message(error)
         }
+    }
+
+    /// Settings › General: the system refused LOW's notifications (6.7 rule 6).
+    public var notificationsTurnedOff: Bool { hooks.notificationsTurnedOff?() ?? false }
+
+    /// The line General shows then, and its button.
+    public static let notificationsOffText =
+        "Notifications are turned off for LOW in the system's settings"
+    public static let openNotificationSettings = "Open System Settings"
+
+    /// The system's notification settings.
+    public func openNotificationSettings() {
+        guard
+            let url = URL(
+                string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")
+        else { return }
+        env.urls.open(url)
     }
 
     /// Close the error banner.

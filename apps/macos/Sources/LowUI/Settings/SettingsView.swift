@@ -26,9 +26,9 @@ public struct SettingsView: View {
     }
 }
 
-/// The Settings scene's content for the app: the settings window, with the hooks that reach
-/// the main window set on the model. "Run setup again" and "Open the model manager" change
-/// the main window's route and bring it forward.
+/// The Settings scene's content for the app: the settings window, and the way back to the
+/// main window. "Run setup again" and "Open the model manager" change the main window's
+/// route (`AppModel` sets those hooks) and bring it forward.
 ///
 ///     Settings { SettingsRoot(model: model) }
 public struct SettingsRoot: View {
@@ -45,16 +45,8 @@ public struct SettingsRoot: View {
     public var body: some View {
         SettingsView(model: model.settings)
             .onAppear {
-                let app = model
                 let open = openWindow
-                app.settings.hooks.runSetup = {
-                    app.route = .onboarding
-                    open(id: SettingsRoot.mainWindow)
-                }
-                app.settings.hooks.openModelManager = {
-                    app.route = .models
-                    open(id: SettingsRoot.mainWindow)
-                }
+                model.showMainWindow = { open(id: SettingsRoot.mainWindow) }
             }
     }
 }

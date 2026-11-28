@@ -220,16 +220,39 @@ public enum Confirmation: Hashable, Sendable, Identifiable {
     }
 }
 
-/// Text size and density, kept by the app until config.toml has keys for them (11.4, D13).
+/// Text size and density: `app.text_scale` (a percent) and `app.density` of config.toml,
+/// read when the app starts and written back when the shell changes them (⌘=, ⌘−, ⌘0,
+/// Compact Density) or Settings does.
 public struct DisplayPrefs: Codable, Hashable, Sendable {
     /// The six steps of the text size setting (3.5), as `Tokens.TextScale.steps`.
     public static let textScaleSteps: [Double] = [0.85, 0.92, 1, 1.1, 1.25, 1.5]
+    /// The keys of config.toml.
+    public static let textScaleKey = "app.text_scale"
+    public static let densityKey = "app.density"
     public var textScale: Double = 1
     public var compact = false
 
     public init(textScale: Double = 1, compact: Bool = false) {
         self.textScale = textScale
         self.compact = compact
+    }
+
+    /// From config.toml: the text size in percent and the density's name. A missing value
+    /// keeps its default.
+    public init(percent: Double?, density: String?) {
+        self.init(
+            textScale: percent.map { DisplayPrefs.nearest($0 / 100) } ?? 1,
+            compact: density == "compact")
+    }
+
+    /// `app.text_scale`'s value: the size in percent.
+    public var percent: Int { Int((textScale * 100).rounded()) }
+    /// `app.density`'s value.
+    public var density: String { compact ? "compact" : "comfortable" }
+
+    /// The step nearest a factor.
+    public static func nearest(_ scale: Double) -> Double {
+        textScaleSteps.min { abs($0 - scale) < abs($1 - scale) } ?? 1
     }
 
     /// The next step up or down (⌘= and ⌘−), stopping at the ends.
@@ -278,6 +301,9 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
 
     @ObservationIgnored public let client: any LowClient
     @ObservationIgnored public let env: AppEnvironment
+    /// Set by the app's scenes: bring the main window forward, for Settings' "Run setup
+    /// again" and "Open the model manager".
+    @ObservationIgnored public var showMainWindow: (@MainActor () -> Void)?
     /// Event batches applied so far (one per main-actor hop); the self-test counts them.
     @ObservationIgnored public private(set) var batchesApplied = 0
     @ObservationIgnored public private(set) var eventsApplied = 0
@@ -288,9 +314,6 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
     /// Projects with a `session.open` of ours under way: its failure is ours to show.
     @ObservationIgnored private var opening: [ProjectID: Int] = [:]
     @ObservationIgnored private var focusedPane: Pane?
-
-    /// The defaults key of `display`.
-    public static let displayKey = "display"
 
     public init(client: any LowClient, env: AppEnvironment) {
         self.client = client
@@ -304,8 +327,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         onboarding = OnboardingModel(client: client, env: env)
         settings = SettingsModel(client: client, env: env)
         notifications = NotificationPolicy(client: client, env: env)
-        display =
-            env.defaults.value(DisplayPrefs.self, forKey: AppModel.displayKey) ?? DisplayPrefs()
+        display = DisplayPrefs()
         let window = window
         sessions.didMake = { [weak self] model in
             model.viewMode = window.view(for: model.id)
@@ -337,6 +359,35 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             window.setView(model.viewMode, for: model.id)
         }
         onboarding.handoff = { [weak self] in await self?.applyOnboardingHandoff($0) }
+        settings.hooks.changed = { [weak self] in self?.settingChanged($0) }
+        settings.hooks.runSetup = { [weak self] in
+            self?.reopenOnboarding(at: .welcome)
+            self?.showMainWindow?()
+        }
+        settings.hooks.openModelManager = { [weak self] in
+            self?.openModels()
+            self?.showMainWindow?()
+        }
+        if client is HostConnection {
+            settings.hooks.restartEngine = { [weak self] in self?.restartEngine() }
+        }
+        settings.hooks.notificationsTurnedOff = { [weak self] in
+            self?.notifications.turnedOff ?? false
+        }
+    }
+
+    /// A row of config.toml changed in Settings: what the app keeps of it follows.
+    private func settingChanged(_ key: String) {
+        if key.hasPrefix("app.notify.") {
+            notifications.prefs = NotifyPrefs(
+                Settings(file: "", exists: true, config: settings.config))
+        }
+        if key == DisplayPrefs.textScaleKey, let percent = settings.int(key) {
+            display.textScale = DisplayPrefs.nearest(Double(percent) / 100)
+        }
+        if key == DisplayPrefs.densityKey, let density = settings.string(key) {
+            display.compact = density == "compact"
+        }
     }
 
     /// Every app-level part, in the order events reach them.
@@ -383,6 +434,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             if !everConnected && OnboardingModel.isNeeded(hello) { route = .onboarding }
             everConnected = true
             await refreshProjects()
+            await loadDisplay()
             return true
         } catch {
             host = .disconnected(reason: "\(error)", stderrTail: [])
@@ -813,18 +865,37 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
 
     /// The palette's "Text size" (6.6): one of the six steps.
     public func setTextScale(_ scale: Double) {
-        let step = DisplayPrefs.textScaleSteps.min { abs($0 - scale) < abs($1 - scale) } ?? 1
-        setDisplay(DisplayPrefs(textScale: step, compact: display.compact))
+        setDisplay(DisplayPrefs(textScale: DisplayPrefs.nearest(scale), compact: display.compact))
     }
 
     public func setCompact(_ compact: Bool) {
         setDisplay(DisplayPrefs(textScale: display.textScale, compact: compact))
     }
 
+    /// Show the new size or density at once, and write what changed to config.toml, which
+    /// keeps them.
     private func setDisplay(_ prefs: DisplayPrefs) {
         guard prefs != display else { return }
+        let old = display
         display = prefs
-        env.defaults.setValue(prefs, forKey: AppModel.displayKey)
+        var writes: [(String, JSONValue)] = []
+        if prefs.percent != old.percent {
+            writes.append((DisplayPrefs.textScaleKey, .number(Double(prefs.percent))))
+        }
+        if prefs.compact != old.compact {
+            writes.append((DisplayPrefs.densityKey, .string(prefs.density)))
+        }
+        for (key, value) in writes {
+            Task { [settings] in await settings.set(key, value) }
+        }
+    }
+
+    /// Text size and density as config.toml has them, when the app starts.
+    private func loadDisplay() async {
+        guard let config = try? await client.settings() else { return }
+        display = DisplayPrefs(
+            percent: SettingsJSON.number(config.value(DisplayPrefs.textScaleKey)),
+            density: config.value(DisplayPrefs.densityKey)?.stringValue)
     }
 
     // MARK: The window and the app

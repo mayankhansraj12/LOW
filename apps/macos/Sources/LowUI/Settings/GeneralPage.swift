@@ -16,6 +16,15 @@ struct GeneralPage: View {
             CatalogRow(model, "app.send_key")
         }
         Card {
+            if model.notificationsTurnedOff {
+                // 6.7 rule 6: the system refused; its settings can turn them on.
+                SettingsRow(SettingsModel.notificationsOffText) {
+                    LowButton(SettingsModel.openNotificationSettings) {
+                        model.openNotificationSettings()
+                    }
+                }
+                CardDivider()
+            }
             CatalogRow(model, "app.notify.finished")
             CardDivider()
             CatalogRow(model, "app.notify.needs_user")

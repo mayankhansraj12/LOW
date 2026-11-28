@@ -65,14 +65,20 @@ struct WiringTests {
     /// The app on the shell's host, with `s1` attached to `state`.
     private func app(
         _ state: SessionState? = nil, hello: Hello = .shellTest(),
-        defaults: MemoryDefaults = MemoryDefaults()
+        config: JSONValue? = nil, notifier: FakeNotifier? = nil
     ) async throws -> (ScriptedHost, AppModel, SessionModel) {
         let host = ScriptedHost(
             projects: [project("api", "api-server")],
             sessions: ["api": [session("s1", "Fix flaky parser test")]], hello: hello)
         script(host.fake, state ?? self.state())
+        if let config {
+            host.fake.reply(
+                RPC.SettingsGet.self,
+                with: Settings(file: "config.toml", exists: true, config: config))
+            host.fake.reply(RPC.SettingsSet.self, with: Empty())
+        }
         var env = AppEnvironment.testing(now: Date(timeIntervalSince1970: TimeInterval(shellNow)))
-        env.defaults = defaults
+        if let notifier { env.notifier = notifier }
         let app = AppModel(client: host.fake, env: env)
         await app.start()
         await app.select(id)
@@ -323,5 +329,64 @@ struct WiringTests {
         app.env.info.update(.shellTest())
         #expect(app.onboarding.banner == nil)
         #expect(composer.controls.enabled && composer.canSend)
+    }
+
+    // MARK: 6. Settings
+
+    @Test("a notify setting changed in Settings reaches the notification policy")
+    func notifySettings() async throws {
+        let config: JSONValue = ["app": ["notify": ["sound": false, "finished": true]]]
+        let (_, app, _) = try await app(config: config)
+        await app.settings.load()
+        #expect(!app.notifications.prefs.sound)
+        await app.settings.change("app.notify.sound", to: true)
+        await app.settings.change("app.notify.finished", to: false)
+        #expect(app.notifications.prefs.sound)
+        #expect(!app.notifications.prefs.finished)
+    }
+
+    @Test("Settings › General says when the system turned notifications off, and opens them")
+    func notificationsTurnedOff() async throws {
+        let notifier = FakeNotifier()
+        let (_, app, _) = try await app(notifier: notifier)
+        #expect(!app.settings.notificationsTurnedOff)
+        notifier.onPermission?(false)
+        #expect(app.settings.notificationsTurnedOff)
+        app.settings.openNotificationSettings()
+        let urls = try #require(app.env.urls as? RecordingURLOpener)
+        #expect(urls.opened.last?.scheme == "x-apple.systempreferences")
+    }
+
+    @Test("Run setup again opens onboarding at its welcome")
+    func runSetupAgain() async throws {
+        let (_, app, _) = try await app()
+        var shown = 0
+        app.showMainWindow = { shown += 1 }
+        app.settings.hooks.runSetup?()
+        #expect(app.route == .onboarding)
+        #expect(app.onboarding.step == .welcome)
+        #expect(shown == 1)
+        app.route = .workspace
+        app.settings.hooks.openModelManager?()
+        #expect(app.route == .models && shown == 2)
+    }
+
+    @Test("text size and density come from config.toml and go back to it")
+    func displayFromConfig() async throws {
+        let config: JSONValue = ["app": ["text_scale": 125, "density": "compact"]]
+        let (host, app, _) = try await app(config: config)
+        #expect(app.display == DisplayPrefs(textScale: 1.25, compact: true))
+        app.zoom(in: true)
+        app.setCompact(false)
+        #expect(app.display == DisplayPrefs(textScale: 1.5, compact: false))
+        await eventually { host.fake.params(of: "settings.set").count == 2 }
+        let sets = host.fake.params(of: "settings.set")
+        #expect(sets.contains(["key": "app.text_scale", "value": 150]))
+        #expect(sets.contains(["key": "app.density", "value": "comfortable"]))
+        // Settings changing them changes the window.
+        await app.settings.load()
+        await app.settings.change("app.text_scale", to: 92)
+        await app.settings.change("app.density", to: "compact")
+        #expect(app.display == DisplayPrefs(textScale: 0.92, compact: true))
     }
 }

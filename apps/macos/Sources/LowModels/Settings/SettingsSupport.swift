@@ -12,6 +12,11 @@ public struct SettingsHooks {
     public var restartEngine: (@MainActor () -> Void)?
     /// General › The `low` command, "Install…".
     public var installCommand: (@MainActor () -> Void)?
+    /// A row of config.toml changed from Settings, by its key (`app.notify.sound`), once
+    /// the host has it; `SettingsModel.config` holds the value.
+    public var changed: (@MainActor (String) -> Void)?
+    /// Whether the system refused LOW's notifications (6.7 rule 6).
+    public var notificationsTurnedOff: (@MainActor () -> Bool)?
 
     public init(
         runSetup: (@MainActor () -> Void)? = nil,

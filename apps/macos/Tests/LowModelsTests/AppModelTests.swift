@@ -524,7 +524,7 @@ struct AppModelShellTests {
         #expect(app.sessionBanner(for: "s1") == .couldNotLoad(model: "granite-4.2-3b"))
     }
 
-    @Test("text size moves through the six steps of 3.5, and it and density are kept")
+    @Test("text size moves through the six steps of 3.5; density toggles")
     func display() async throws {
         #expect(DisplayPrefs.step(1, up: true) == 1.1)
         #expect(DisplayPrefs.step(1, up: false) == 0.92)
@@ -537,9 +537,8 @@ struct AppModelShellTests {
         app.zoom(in: true)
         app.setCompact(true)
         #expect(app.display == DisplayPrefs(textScale: 1.25, compact: true))
-        let again = await self.app(twoSessions(), defaults: defaults)
-        #expect(again.display.textScale == 1.25 && again.display.compact)
-        again.zoomReset()
-        #expect(again.display.textScale == 1)
+        app.zoomReset()
+        #expect(app.display.textScale == 1)
+        // config.toml keeps them: `WiringTests`.
     }
 }
