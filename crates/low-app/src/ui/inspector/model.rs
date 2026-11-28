@@ -12,14 +12,33 @@
 //! without them the tab draws 11.4's fallback, "Total only; no session list".
 
 use super::{InspectorAction, InspectorInput, fact, heading, text};
+use crate::ui::a11y::names;
 use crate::ui::icons::{Glyph, Icon};
 use crate::ui::theme::{Fit, Type, look};
-use crate::ui::widgets::{Button, Card, Chip, Disclosure, FitBar, IconButton, MemoryParts, scroll};
+use crate::ui::widgets::{
+    Button, Card, Chip, Disclosure, FitBar, IconButton, MemoryParts, Popover, scroll,
+};
 use egui::{Align, Layout, Ui, vec2};
 use low_types::{ReasoningLevel, ServerStatus};
 use low_view::AppState;
-use low_view::app::UiAction;
+use low_view::app::{ModelsState, UiAction};
 use low_view::format;
+
+/// Where the shell puts how many open sessions use the model on screen, for Stop's
+/// question (`InspectorInput` has no field for it yet).
+fn users_id() -> egui::Id {
+    egui::Id::unique("low-inspector-model-users")
+}
+
+/// Tell the Model tab how many open sessions use the session's model (this one
+/// included): Stop asks first when any does. Call before the inspector draws.
+pub fn note_users(ctx: &egui::Context, sessions: usize) {
+    ctx.data_mut(|d| d.insert_temp(users_id(), sessions));
+}
+
+fn users(ctx: &egui::Context) -> usize {
+    ctx.data(|d| d.get_temp(users_id())).unwrap_or(0)
+}
 
 /// The server log shows its last 50 lines, at most 240 high (6.1.5).
 const LOG_LINES: usize = 50;
@@ -325,10 +344,26 @@ fn model_card(
                 {
                     out.push(InspectorAction::OpenModels);
                 }
-                if input.server.is_some()
-                    && ui.add(Button::new("Stop model").small().ghost()).clicked()
-                {
-                    out.push(InspectorAction::StopModel(input.state.model.clone()));
+                let live = input
+                    .server
+                    .is_some_and(|s| matches!(s.state, ServerState::Ready | ServerState::Loading));
+                if live {
+                    let resp = ui.add(Button::new(names::STOP_MODEL).small().ghost());
+                    let model = input.state.model.clone();
+                    match ModelsState::stop_question(users(ui.ctx())) {
+                        None if resp.clicked() => out.push(InspectorAction::StopModel(model)),
+                        None => {}
+                        // Sessions use it: asks first.
+                        Some(q) => {
+                            Popover::new(&resp, "Stop the model").show(ui, |ui| {
+                                muted(ui, &q);
+                                if ui.add(Button::new("Stop").danger().small()).clicked() {
+                                    out.push(InspectorAction::StopModel(model));
+                                    Popover::close(ui.ctx(), resp.id);
+                                }
+                            });
+                        }
+                    }
                 }
             });
         } else {

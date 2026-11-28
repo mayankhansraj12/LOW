@@ -160,3 +160,88 @@ fn a_session_waiting_for_approval_does_not_redraw() {
     assert!(h.query_by_label("Working").is_none(), "no spinner");
     assert_eq!(root_repaint_delay(&h), Duration::MAX, "no timer");
 }
+
+/// The model picker lists every model to choose, grouped as `models.list` says, a local
+/// model with the price of a switch; a choice switches the session in place, and "Manage
+/// models" asks the shell for the model manager.
+#[test]
+fn the_model_picker_switches_the_session_in_place() {
+    use low_app::session_ui::SessionRequest;
+    use low_app::ui::session::pickers::ModelChoice;
+    use low_types::{ModelRow, ModelRowSource};
+    let rec = Recorder::default();
+    let mut h = harness(false, &rec);
+    let row = |id: &str, name: &str, group: &str, source| ModelRow {
+        id: id.into(),
+        name: name.into(),
+        provider: id.split('/').next().unwrap().into(),
+        group: group.into(),
+        source,
+        state: None,
+        fit: None,
+        read_tps: Some(120.0),
+    };
+    let rows = [
+        row("mock/demo", "demo", "Mock", ModelRowSource::ApiKey),
+        row(
+            "local/granite-4.2-3b",
+            "granite-4.2-3b",
+            "Local models",
+            ModelRowSource::Local,
+        ),
+        row(
+            "chatgpt/gpt-6.2-sol",
+            "GPT-6.2 Sol",
+            "ChatGPT plan · ada@example.com",
+            ModelRowSource::ChatgptPlan,
+        ),
+    ];
+    let choices = rows
+        .iter()
+        .map(|r| ModelChoice::of_row(r, (r.source == ModelRowSource::Local).then_some("Fits")))
+        .collect();
+    h.state_mut().set_models(choices);
+    // A turn was had: 18K tokens to read again.
+    h.state_mut()
+        .apply(&Event::ItemCommitted(low_types::TranscriptItem {
+            id: low_types::ItemId(1),
+            epoch: 0,
+            turn: 1,
+            origin: low_types::Origin::User,
+            message: low_types::Message::user_text("hello"),
+            tokens: Default::default(),
+            shown: Default::default(),
+        }));
+    h.state_mut().apply(&Event::Context(ContextMeter {
+        used: 18_000,
+        window: 32_768,
+        ..Default::default()
+    }));
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Model").click();
+    h.run();
+    assert!(h.query_by_label("ChatGPT plan · ada@example.com").is_some());
+    let local = h.get_by_role_and_label(Role::MenuItemRadio, "granite-4.2-3b");
+    assert_eq!(
+        local.accesskit_node().description().as_deref(),
+        Some("Re-reads 18K tokens · about 2.5 min")
+    );
+    local.click();
+    h.run();
+    assert_eq!(
+        rec.0.lock().unwrap().as_slice(),
+        [Op::SetModel {
+            model: ModelRef::new("local", "granite-4.2-3b")
+        }]
+    );
+    // "Manage models": for the shell.
+    h.get_by_role_and_label(Role::Button, "Model").click();
+    h.run();
+    h.get_by_role_and_label(Role::MenuItemRadio, "Manage models")
+        .click();
+    h.run();
+    assert_eq!(
+        h.state_mut().take_requests(),
+        [SessionRequest::ManageModels]
+    );
+}

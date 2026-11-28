@@ -20,6 +20,7 @@ use crate::ui::widgets::{
 };
 use egui::{Color32, Frame, Margin, RichText, Stroke, Ui};
 use low_types::overview::{Fit, InstalledModel, MemoryPlan, RunningServer};
+use low_view::app::settings::SettingsAction;
 use low_view::app::{
     AppModel, ModelState, ModelsAction, ModelsState, ModelsTab, UiAction, machine_line, would_use,
 };
@@ -284,12 +285,7 @@ pub fn parts(p: &MemoryPlan) -> MemoryParts {
 
 /// The open sessions that run on a local model: `(project, id)`, live ones only.
 pub(crate) fn sessions_using<'a>(model: &'a AppModel, id: &str) -> Vec<&'a low_view::app::OpenRow> {
-    let name = format!("local/{id}");
-    model
-        .open
-        .iter()
-        .filter(|o| o.live && (o.model == name || o.model == id))
-        .collect()
+    ModelsState::sessions_using(model, id)
 }
 
 /// A local model's card (Installed and Running): title row with chips and buttons, the
@@ -307,7 +303,14 @@ pub(crate) fn model_card(
     let c = look.colors();
     let state = s.state_of(&m.id);
     let users = sessions_using(model, &m.id);
-    let push = |out: &mut Vec<UiAction>, a: ModelsAction| out.push(UiAction::Models(a));
+    // "Make default" goes through Settings, which says what it did and offers it to the
+    // session on screen.
+    let push = |out: &mut Vec<UiAction>, a: ModelsAction| {
+        out.push(match a {
+            ModelsAction::MakeDefault(m) => UiAction::Settings(SettingsAction::MakeDefault(m)),
+            a => UiAction::Models(a),
+        })
+    };
     card(ui, |ui| {
         ui.horizontal(|ui| {
             text(ui, &m.id, Type::Subheading, c.text_strong);
@@ -370,18 +373,8 @@ pub(crate) fn model_card(
                     // Stop on a model that sessions use asks first.
                     None => {
                         Popover::new(resp, "Stop the model").show(ui, |ui| {
-                            let n = users.len();
-                            let who = if n == 1 {
-                                "1 session uses this model.".to_string()
-                            } else {
-                                format!("{n} sessions use this model.")
-                            };
-                            wrapped(
-                                ui,
-                                &format!("{who} A running turn is interrupted."),
-                                Type::Ui,
-                                c.text,
-                            );
+                            let q = ModelsState::stop_question(users.len()).unwrap_or_default();
+                            wrapped(ui, &q, Type::Ui, c.text);
                             if ui.add(Button::new("Stop").danger().small()).clicked() {
                                 push(out, ModelsAction::Stop(m.id.clone()));
                                 Popover::close(ui.ctx(), resp.id);

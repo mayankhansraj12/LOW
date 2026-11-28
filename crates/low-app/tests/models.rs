@@ -13,6 +13,7 @@ use low_app::ui::theme::{self, Look};
 use low_app::ui::widgets::{FitChip, MemoryParts};
 use low_types::overview::{Fit, InstalledModel, MemoryPlan, ModelsOverview, RunningServer};
 use low_types::{JobEvent, JobId, JobSpec, OpenSession, ProjectId, SessionId};
+use low_view::app::settings::{SettingsEffect, SettingsOutcome};
 use low_view::app::{
     AppAction, AppModel, Effect, JobPurpose, ModelsAction, ModelsTab, OpenRow, Outcome, UiAction,
 };
@@ -790,14 +791,30 @@ fn model_buttons_run_stop_and_make_default() {
     let mut h = harness(Page::new(loaded(stopped.clone(), None)));
     h.run();
     click(&mut h, "Make default");
+    // Through Settings, which writes `default_model` and says what it did.
+    let set = |key: &str, value: serde_json::Value| (key.to_string(), value);
+    let (key, value) = set("default_model", "local/granite-4.2-3b".into());
     assert_eq!(
         h.state().effects,
-        [Effect::SetDefaultModel("local/granite-4.2-3b".into())]
+        [Effect::Settings(SettingsEffect::Set {
+            key: key.clone(),
+            value: value.clone()
+        })]
     );
     feed(
         &mut h,
-        AppAction::Done(Outcome::DefaultModelSet(Ok("local/granite-4.2-3b".into()))),
+        AppAction::Done(Outcome::Settings(SettingsOutcome::Saved {
+            key,
+            value,
+            result: Ok(()),
+        })),
     );
+    let toast = h.state().model.toasts.back().cloned().expect("a toast");
+    assert_eq!(
+        toast.text,
+        "granite-4.2-3b is the default for new sessions."
+    );
+    assert_eq!(toast.action, None, "no session on screen to switch");
     assert_outline(&h, &["granite-4.2-3b", "Default", "Fits", "Run"]);
     assert_eq!(count(&h, Role::Button, "Make default"), 0);
 
@@ -888,7 +905,10 @@ fn model_buttons_run_stop_and_make_default() {
     assert!(h.state().effects.is_empty(), "asks first");
     assert_outline(
         &h,
-        &["1 session uses this model. A running turn is interrupted."],
+        &[
+            "1 session uses this model. If it is answering, it stops; otherwise it loads the \
+             model again on its next message.",
+        ],
     );
     let stops: Vec<_> = h.query_all_by_label("Stop").collect();
     stops.last().unwrap().click();
@@ -955,14 +975,12 @@ fn foot_line(h: &Harness<'_, Page>) -> Option<(String, String)> {
 #[test]
 fn the_sidebar_foot_follows_jobs_and_servers() {
     let (fresh, running) = fixture();
-    // No local model: only the navigation rows; the foot asks for the overview once.
+    // No local model: only the navigation rows. The foot asks for nothing: starting the
+    // app reads no overview.
     let mut h = foot(AppModel::new(true));
     h.run();
     assert_eq!(foot_line(&h), None);
-    assert_eq!(
-        h.state().effects,
-        [Effect::LoadModels, Effect::LoadDownloads]
-    );
+    assert_eq!(h.state().effects, []);
     assert_outline(&h, &["Local models", "Settings"]);
     feed(
         &mut h,
@@ -1140,5 +1158,100 @@ fn the_page_goes_idle() {
             .map(|v| v.repaint_delay)
             .unwrap_or(Duration::MAX);
         assert_eq!(delay, Duration::MAX, "{t:?} asks for no more frames");
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// The foot from the models to choose, and Stop
+
+fn local_row(id: &str, state: Option<low_types::LocalState>) -> low_types::ModelRow {
+    low_types::ModelRow {
+        id: format!("local/{id}"),
+        name: id.into(),
+        provider: "local".into(),
+        group: "Local models".into(),
+        source: low_types::ModelRowSource::Local,
+        state,
+        fit: None,
+        read_tps: None,
+    }
+}
+
+#[test]
+fn the_foot_reads_the_models_to_choose_and_stops_a_running_model() {
+    let ready = low_types::LocalState::Ready {
+        port: 41231,
+        ctx: 32768,
+        owned: true,
+    };
+    let mut m = AppModel::new(true);
+    m.apply(AppAction::Done(Outcome::ModelRows(vec![
+        local_row("granite-4.2-3b", Some(ready)),
+        local_row("bonsai-2-9b", None),
+    ])));
+    let mut h = foot(m);
+    h.run();
+    assert_eq!(h.state().effects, [], "no overview");
+    assert_eq!(
+        foot_line(&h),
+        Some(("Local model granite-4.2-3b".into(), "Ready".into()))
+    );
+    // No session uses it: Stop stops at once.
+    click(&mut h, "Stop model");
+    assert_eq!(
+        h.state().effects,
+        [Effect::StopModel("granite-4.2-3b".into())]
+    );
+    assert_eq!(count(&h, Role::Button, "Stop model"), 0, "stopping");
+    feed(
+        &mut h,
+        AppAction::Host(low_types::AppEvent::Server {
+            model: "granite-4.2-3b".into(),
+            state: low_types::LocalState::Stopped,
+        }),
+    );
+    assert_eq!(
+        foot_line(&h),
+        Some((
+            "Local model granite-4.2-3b".into(),
+            "Stopped · starts when a session needs it".into()
+        ))
+    );
+
+    // Running again, with two sessions on it: Stop asks first.
+    feed(
+        &mut h,
+        AppAction::Host(low_types::AppEvent::Server {
+            model: "granite-4.2-3b".into(),
+            state: ready_again(),
+        }),
+    );
+    for n in ["a", "b"] {
+        h.state_mut().model.open.push(OpenRow {
+            id: SessionId(n.into()),
+            project: ProjectId("p".into()),
+            model: "local/granite-4.2-3b".into(),
+            live: true,
+            title: None,
+        });
+    }
+    h.run();
+    click(&mut h, "Stop model");
+    assert_eq!(h.state().effects, [], "it asks first");
+    let q = "2 sessions use this model. One that is answering stops; the others load it \
+             again on their next message.";
+    assert!(h.query_by_label(q).is_some() || h.query_by_value(q).is_some());
+    click(&mut h, "Stop");
+    assert_eq!(
+        h.state().effects,
+        [Effect::StopModel("granite-4.2-3b".into())]
+    );
+}
+
+fn ready_again() -> low_types::LocalState {
+    low_types::LocalState::Ready {
+        port: 41232,
+        ctx: 32768,
+        owned: true,
     }
 }

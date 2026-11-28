@@ -5,9 +5,11 @@
 //! - **Mode**: `shield` and the permission mode, its label coloured by how much LOW may do
 //!   unasked (Plan `accent`, Ask `text`, Accept edits `warning`, Auto `error`); items with a
 //!   description, Auto only when allowed, and "Shift+Tab cycles" last. Sends `Op::SetMode`.
-//! - **Model**: where the model runs (`chip`, `cloud`, `server`) and its name without the
-//!   provider; groups "On this computer", "Cloud", "Servers", then "Manage models". Changing
-//!   the model in a session with turns starts a new session (11.4 D12).
+//! - **Model**: where the model runs (`chip`, `cloud`, `server`) and its name; every model
+//!   of `models.list`, grouped as it says ("Local models" with each one's state or fit,
+//!   "ChatGPT plan · <account>", the providers with a key, the servers), then "Manage
+//!   models". A choice switches the session in place (`Op::SetModel`, 11.4 D12); a local
+//!   model's item says what that costs.
 //! - **Effort**: "Effort: medium"; Default and the levels the model accepts (all six when
 //!   that is not known, 11.4 D6), and a line with the price of a change. Hidden for a model
 //!   without a reasoning control. Sends `Op::SetReasoning`.
@@ -140,20 +142,62 @@ impl Place {
     }
 }
 
-/// A model the picker offers.
+/// A model the picker offers, from the models to choose (`models.list`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModelChoice<'a> {
     /// `provider/model`.
     pub id: Cow<'a, str>,
+    /// What to call it: a display name, or the model's id without the provider.
+    pub name: Cow<'a, str>,
+    /// The heading it is listed under: "Local models", "ChatGPT plan · ada@example.com",
+    /// "Anthropic".
+    pub group: Cow<'a, str>,
     pub place: Place,
     /// At the right of a local model: "Ready", "Stopped", or its fit.
     pub state: Option<Cow<'a, str>>,
+    /// Under it: what switching to it costs ("Re-reads 18K tokens · about 2.5 min").
+    pub price: Option<Cow<'a, str>>,
+    /// A local model's prompt-reading speed, for the price.
+    pub read_tps: Option<f32>,
 }
 
-impl ModelChoice<'_> {
+impl<'a> ModelChoice<'a> {
+    /// A model the picker offers, by its id, under the group of its place.
+    pub fn new(id: impl Into<Cow<'a, str>>, place: Place) -> Self {
+        let id = id.into();
+        ModelChoice {
+            name: Cow::Owned(model_name(&id).to_string()),
+            id,
+            group: Cow::Borrowed(place.group()),
+            place,
+            state: None,
+            price: None,
+            read_tps: None,
+        }
+    }
+
+    /// A row of `models.list`, with what the picker says at its right.
+    pub fn of_row(row: &low_types::ModelRow, state: Option<&str>) -> ModelChoice<'static> {
+        use low_types::ModelRowSource as S;
+        let place = match row.source {
+            S::Local => Place::ThisComputer,
+            S::ChatgptPlan | S::ApiKey => Place::Cloud,
+            S::Server => Place::Server,
+        };
+        ModelChoice {
+            id: Cow::Owned(row.id.clone()),
+            name: Cow::Owned(row.name.clone()),
+            group: Cow::Owned(row.group.clone()),
+            place,
+            state: state.map(|s| Cow::Owned(s.to_string())),
+            price: None,
+            read_tps: row.read_tps,
+        }
+    }
+
     /// The name without the provider.
     pub fn name(&self) -> &str {
-        model_name(&self.id)
+        &self.name
     }
 }
 
@@ -165,55 +209,57 @@ pub fn model_name(id: &str) -> &str {
 /// What the model picker asks the session for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelAction {
-    /// Use another model: in a session with turns, in a new session (11.4 D12); otherwise
-    /// the session reopens with it.
-    Use { model: String, new_session: bool },
-    /// "Manage models".
+    /// Switch this session to another model (`Op::SetModel`, ui-spec.md 11.4 D12).
+    Use { model: String },
+    /// "Manage models": the model manager.
     Manage,
 }
 
-/// The model menu's entries, and the index of each entry's model.
+/// The model menu's last item.
+pub const MANAGE_MODELS: &str = "Manage models";
+
+/// The model menu's entries, and the index of each entry's model: the groups in the order
+/// the models to choose come, the current model first when no group has it, then "Manage
+/// models".
 fn model_entries<'a>(
     current: &'a str,
     place: Place,
     choices: &'a [ModelChoice<'a>],
-    has_turns: bool,
 ) -> (Vec<MenuEntry<'a>>, Vec<Option<Cow<'a, str>>>) {
-    let mut listed: Vec<ModelChoice<'a>> = choices.to_vec();
+    let mut listed: Vec<&ModelChoice<'a>> = choices.iter().collect();
+    let missing;
     if !listed.iter().any(|m| m.id == current) {
-        listed.insert(
-            0,
-            ModelChoice {
-                id: Cow::Borrowed(current),
-                place,
-                state: None,
-            },
-        );
+        missing = ModelChoice::new(current, place);
+        listed.insert(0, &missing);
+    }
+    let mut groups: Vec<&str> = Vec::new();
+    for m in &listed {
+        if !groups.contains(&m.group.as_ref()) {
+            groups.push(&m.group);
+        }
     }
     let mut entries = Vec::new();
     let mut models = Vec::new();
-    for group in [Place::ThisComputer, Place::Cloud, Place::Server] {
-        let in_group: Vec<&ModelChoice> = listed.iter().filter(|m| m.place == group).collect();
-        if in_group.is_empty() {
-            continue;
-        }
-        entries.push(MenuEntry::head(group.group()));
+    for group in groups {
+        entries.push(MenuEntry::head(group.to_string()));
         models.push(None);
-        for m in in_group {
+        for m in listed.iter().filter(|m| m.group == group) {
             let mut item = MenuItem::new(m.name().to_string());
             if let Some(s) = &m.state {
                 item = item.value(s.to_string());
             }
-            if has_turns && m.id != current {
-                item = item.description("Starts a new session");
+            if m.id != current
+                && let Some(p) = &m.price
+            {
+                item = item.description(p.to_string());
             }
             entries.push(item.into());
-            models.push(Some(m.id.clone()));
+            models.push(Some(Cow::Owned(m.id.to_string())));
         }
     }
     entries.push(MenuEntry::Separator);
     models.push(None);
-    entries.push(MenuEntry::item("Manage models"));
+    entries.push(MenuEntry::item(MANAGE_MODELS));
     models.push(None);
     (entries, models)
 }
@@ -225,17 +271,19 @@ pub fn model_picker(
     current: &str,
     place: Place,
     choices: &[ModelChoice<'_>],
-    has_turns: bool,
     icon_only: bool,
     enabled: bool,
 ) -> (Response, Option<ModelAction>) {
-    let (entries, models) = model_entries(current, place, choices, has_turns);
+    let (entries, models) = model_entries(current, place, choices);
     let mut value = models
         .iter()
         .position(|m| m.as_deref() == Some(current))
         .unwrap_or(0);
     let shown = value;
-    let name = model_name(current);
+    let name = choices
+        .iter()
+        .find(|m| m.id == current)
+        .map_or(model_name(current), |m| m.name());
     let label = if icon_only { "" } else { name };
     let resp = ui.add(
         Picker::new(names::MODEL, label, &entries, &mut value)
@@ -251,7 +299,6 @@ pub fn model_picker(
     let action = (value != shown).then(|| match &models[value] {
         Some(m) => ModelAction::Use {
             model: m.to_string(),
-            new_session: has_turns,
         },
         None => ModelAction::Manage,
     });
@@ -490,21 +537,22 @@ mod tests {
     }
 
     #[test]
-    fn the_model_menu_groups_by_place_and_ends_in_manage_models() {
-        let choices = [
-            ModelChoice {
-                id: "local/bonsai-2.5-27b".into(),
-                place: Place::ThisComputer,
-                state: Some("Ready".into()),
-            },
-            ModelChoice {
-                id: "anthropic/claude-opus-5-5".into(),
-                place: Place::Cloud,
-                state: None,
-            },
-        ];
+    fn the_model_menu_groups_as_the_models_to_choose_and_ends_in_manage_models() {
+        let mut local = ModelChoice::new("local/bonsai-2.5-27b", Place::ThisComputer);
+        local.group = "Local models".into();
+        local.state = Some("Ready".into());
+        let mut other = ModelChoice::new("local/granite-4.2-3b", Place::ThisComputer);
+        other.group = "Local models".into();
+        other.state = Some("Fits".into());
+        other.price = Some("Re-reads 18K tokens · about 2.5 min".into());
+        let mut plan = ModelChoice::new("chatgpt/gpt-6.2-sol", Place::Cloud);
+        plan.name = "GPT-6.2 Sol".into();
+        plan.group = "ChatGPT plan · ada@example.com".into();
+        let mut cloud = ModelChoice::new("anthropic/claude-opus-5-5", Place::Cloud);
+        cloud.group = "Anthropic".into();
+        let choices = [local, other, plan, cloud];
         let (entries, models) =
-            model_entries("local/bonsai-2.5-27b", Place::ThisComputer, &choices, true);
+            model_entries("local/bonsai-2.5-27b", Place::ThisComputer, &choices);
         let shown: Vec<String> = entries
             .iter()
             .map(|e| match e {
@@ -524,15 +572,21 @@ mod tests {
         assert_eq!(
             shown,
             [
-                "# On this computer",
+                "# Local models",
                 "bonsai-2.5-27b",
-                "# Cloud",
-                "claude-opus-5-5 (Starts a new session)",
+                "granite-4.2-3b (Re-reads 18K tokens · about 2.5 min)",
+                "# ChatGPT plan · ada@example.com",
+                "GPT-6.2 Sol",
+                "# Anthropic",
+                "claude-opus-5-5",
                 "--",
                 "Manage models"
             ]
         );
-        assert_eq!(models[3].as_deref(), Some("anthropic/claude-opus-5-5"));
+        assert_eq!(models[4].as_deref(), Some("chatgpt/gpt-6.2-sol"));
         assert_eq!(model_name("local/bonsai-2.5-27b"), "bonsai-2.5-27b");
+        // The current model when no group has it comes first, under its place.
+        let (entries, _) = model_entries("mock/demo", Place::Cloud, &choices[3..]);
+        assert!(matches!(&entries[0], MenuEntry::Head(h) if h == "Cloud"));
     }
 }

@@ -24,20 +24,24 @@
 
 use super::a11y::names;
 use super::icons::Icon;
-use super::inspector::{self, InspectorAction, InspectorInput, InspectorUi};
+use super::inspector::{
+    self, InspectorAction, InspectorInput, InspectorUi, ServerInfo, ServerState,
+};
 use super::session::terminal;
 use super::theme::look;
 use super::widgets::{
     Badge, Dialog, DialogAction, DialogOutcome, EmptyState, Menu, Skeleton, Tab, Tabs,
 };
 use super::{UiCache, banners, failure, header, pages, palette, panes, sidebar, switcher, toasts};
-use crate::session_ui::SessionUi;
+use crate::session_ui::{SessionRequest, SessionUi};
 use crate::term::TerminalView;
+use crate::ui::session::pickers::ModelChoice;
 use egui::os::OperatingSystem;
 use egui::{CentralPanel, Context, Frame, Key, Modifiers, Popup, Ui, UiBuilder};
 use low_types::{ProjectId, SessionId};
 use low_view::app::{
-    AppModel, InspectorTab, ModelsView, Route, SettingsSection, Starting, UiAction, ViewMode,
+    AppModel, InspectorTab, ModelState, ModelsState, ModelsView, Route, SettingsSection, Starting,
+    UiAction, ViewMode,
 };
 use low_view::group::{Pane, PaneShown};
 use low_view::tokens::Tokens;
@@ -383,6 +387,37 @@ fn drawers(
     out.append(&mut inner);
 }
 
+/// The local server behind a session, as the models to choose and the session's own
+/// events tell it.
+fn server_info(model: &AppModel, state: &low_view::AppState) -> Option<ServerInfo> {
+    use low_types::LocalState;
+    let m = &model.models;
+    let loading = ServerInfo {
+        state: ServerState::Loading,
+        port: 0,
+        ctx: 0,
+    };
+    let Some(row) = m.row(&state.model) else {
+        return state.loading.as_ref().map(|_| loading);
+    };
+    let (port, ctx) = match row.state {
+        Some(LocalState::Ready { port, ctx, .. }) => (port, ctx),
+        _ => (0, 0),
+    };
+    let st = match m.row_state(row) {
+        ModelState::Running => ServerState::Ready,
+        ModelState::Loading => ServerState::Loading,
+        ModelState::Failed(_) => ServerState::Failed,
+        ModelState::Stopped if state.loading.is_some() => ServerState::Loading,
+        ModelState::Stopped => ServerState::Stopped,
+    };
+    Some(ServerInfo {
+        state: st,
+        port,
+        ctx,
+    })
+}
+
 /// The inspector pane's contents: the session's inspector, or, while its view is not there
 /// yet (the session attaches), the tab bar alone.
 fn inspector_body(
@@ -392,7 +427,13 @@ fn inspector_body(
     out: &mut Vec<UiAction>,
 ) {
     if let Some(s) = session {
-        let input = InspectorInput::new(&s.view.state, inspector_tab(model.layout.inspector.tab));
+        let mut input =
+            InspectorInput::new(&s.view.state, inspector_tab(model.layout.inspector.tab));
+        if input.local {
+            input.server = server_info(model, &s.view.state);
+            let users = ModelsState::sessions_using(model, &s.view.state.model).len();
+            inspector::model::note_users(ui.ctx(), users);
+        }
         inspector::inspector(ui, &input, s.inspector, s.actions);
         return;
     }
@@ -497,7 +538,24 @@ fn chat_area(
                     Some(term) if model.view(&id) == ViewMode::Terminal => {
                         terminal::show(ui, model, &id, term, out)
                     }
-                    _ => s.view.show(ui),
+                    _ => {
+                        // The model picker offers the models to choose, as they are now.
+                        let m = &model.models;
+                        let choices = m
+                            .rows
+                            .iter()
+                            .map(|r| ModelChoice::of_row(r, m.row_note(r)))
+                            .collect();
+                        s.view.set_models(choices);
+                        s.view.show(ui);
+                        for r in s.view.take_requests() {
+                            match r {
+                                SessionRequest::ManageModels => {
+                                    out.push(UiAction::OpenModels(ModelsView::Installed))
+                                }
+                            }
+                        }
+                    }
                 }
             });
         }

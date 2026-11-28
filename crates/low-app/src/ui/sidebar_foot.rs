@@ -1,18 +1,21 @@
 //! The sidebar's foot (ui-spec.md 6.1.1): the local model and what it is doing, the
 //! downloads running, and the way to the model manager and settings.
 //!
-//! [`sidebar_foot`] draws from [`low_view::app::ModelsState`] and reports clicks as
-//! [`UiAction`]s. The model row opens the model manager on Running and a download row on
-//! Downloads ([`ModelsAction::Open`]); "Settings" opens settings. The row of the open
+//! [`sidebar_foot`] draws from [`low_view::app::ModelsState`] (the models to choose, read
+//! at start-up, and the downloads) and reports clicks as [`UiAction`]s. The model row
+//! opens the model manager on Running and a download row on Downloads
+//! ([`ModelsAction::Open`]); a model that runs or loads has a Stop button, which asks first
+//! when sessions use it; "Settings" opens settings. The row of the open
 //! route is selected. The sidebar gives it [`height`].
 
 use crate::ui::a11y::names;
 use crate::ui::icons::{self, Glyph, Icon};
 use crate::ui::theme::{self, Fit, Type, look};
-use crate::ui::widgets::{Keys, NavRow};
+use crate::ui::widgets::{Button, IconButton, Keys, NavRow, Popover};
 use egui::{Rect, Response, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2};
 use low_view::app::{
-    AppModel, FootLine, ModelDownload, ModelsAction, ModelsTab, Route, SettingsSection, UiAction,
+    AppModel, FootLine, ModelDownload, ModelsAction, ModelsState, ModelsTab, Route,
+    SettingsSection, UiAction,
 };
 
 /// Padding of the foot and the gap between its rows.
@@ -41,11 +44,9 @@ pub fn height(ui: &Ui, model: &AppModel) -> f32 {
 
 /// The foot.
 pub fn sidebar_foot(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {
+    // The foot reads the models to choose (`models.list`, read at start-up), never the
+    // overview: starting the app runs no program and reads no model file.
     let s = &model.models;
-    // The foot shows the local model from the start, so it asks for the overview once.
-    if s.overview.is_none() && !s.loading && s.error.is_none() {
-        out.push(UiAction::Models(ModelsAction::Load));
-    }
     let look = look(ui);
     let t = look.tokens();
     let c = look.colors();
@@ -59,10 +60,15 @@ pub fn sidebar_foot(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {
         .inner_margin(egui::Margin::same(PAD as i8))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = ROW_GAP;
-            if let Some(foot) = s.foot()
-                && model_row(ui, &foot.name, foot.line).clicked()
-            {
-                out.push(UiAction::Models(ModelsAction::Open(ModelsTab::Running)));
+            if let Some(foot) = s.foot() {
+                let stop = foot.stop.is_some();
+                let row = model_row(ui, &foot.name, foot.line, stop);
+                if row.clicked() {
+                    out.push(UiAction::Models(ModelsAction::Open(ModelsTab::Running)));
+                }
+                if let Some(id) = &foot.stop {
+                    stop_button(ui, model, row.rect, id, out);
+                }
             }
             let (rows, more) = s.foot_downloads();
             for d in rows {
@@ -118,8 +124,38 @@ fn paint_state(ui: &Ui, rect: Rect, resp: &Response) {
     }
 }
 
-/// The local model: the `chip` icon, the name in `ui_medium`, and its state below.
-fn model_row(ui: &mut Ui, name: &str, line: FootLine) -> Response {
+/// The model row's Stop: a small icon button at its right. It asks first when sessions
+/// use the model.
+fn stop_button(ui: &mut Ui, model: &AppModel, row: Rect, id: &str, out: &mut Vec<UiAction>) {
+    let side = 24.0;
+    let at = Rect::from_center_size(
+        pos2(row.right() - PAD - side / 2.0, row.center().y),
+        vec2(side, side),
+    );
+    let resp = ui.put(at, IconButton::new(Icon::Stop, names::STOP_MODEL).small());
+    let stop = UiAction::Models(ModelsAction::Stop(id.to_string()));
+    match ModelsState::stop_question(ModelsState::sessions_using(model, id).len()) {
+        None if resp.clicked() => out.push(stop),
+        None => {}
+        Some(q) => {
+            Popover::new(&resp, "Stop the model").show(ui, |ui| {
+                let look = look(ui);
+                let c = look.colors();
+                let w = ui.available_width();
+                let g = look.layout(ui.ctx(), &q, Type::Ui, c.text, Fit::Wrap(w));
+                ui.label(g);
+                if ui.add(Button::new("Stop").danger().small()).clicked() {
+                    out.push(stop);
+                    Popover::close(ui.ctx(), resp.id);
+                }
+            });
+        }
+    }
+}
+
+/// The local model: the `chip` icon, the name in `ui_medium`, and its state below; room
+/// at the right for Stop when `stop`.
+fn model_row(ui: &mut Ui, name: &str, line: FootLine, stop: bool) -> Response {
     let look = look(ui);
     let t = look.tokens();
     let c = look.colors();
@@ -133,7 +169,8 @@ fn model_row(ui: &mut Ui, name: &str, line: FootLine) -> Response {
     let y1 = rect.top() + pad + look.line(Type::UiMedium) / 2.0;
     icons::paint(p, Icon::Chip, pos2(x0 + icon / 2.0, y1), icon, c.text_muted);
     let x = x0 + icon + t.space.sp8;
-    let w = (rect.right() - PAD - x).max(0.0);
+    let right = rect.right() - PAD - if stop { 24.0 + t.space.sp4 } else { 0.0 };
+    let w = (right - x).max(0.0);
     let g = look.layout(ui.ctx(), name, Type::UiMedium, c.text, Fit::Truncate(w));
     p.galley(pos2(x, rect.top() + pad), g, c.text);
     let ink = match line {
@@ -160,7 +197,7 @@ fn model_row(ui: &mut Ui, name: &str, line: FootLine) -> Response {
         &words,
         Type::Small,
         ink,
-        Fit::Truncate((rect.right() - PAD - tx).max(0.0)),
+        Fit::Truncate((right - tx).max(0.0)),
     );
     p.galley(pos2(tx, y2), g, ink);
     let label = names::fill(names::LOCAL_MODEL, &[("name", name)]);

@@ -20,8 +20,8 @@ use low_core::engine::EngineHandle;
 use low_core::host::Host;
 use low_types::{AppEvent, SessionId};
 use low_view::app::{
-    AppAction, AppModel, Effect, Outcome, Request, Route, SavedState, SessionFacts, UiAction,
-    ViewMode, reduce,
+    AppAction, AppModel, Effect, ModelsAction, Outcome, Request, Route, SavedState, SessionFacts,
+    UiAction, ViewMode, reduce,
 };
 use low_view::group::Pane;
 use low_view::keymap::Action;
@@ -66,6 +66,8 @@ struct View {
     feed: Arc<Feed>,
     /// The sidebar has its title (from the first message).
     titled: bool,
+    /// The model the ChatGPT plan badge was decided for; a switch decides again.
+    plan_for: String,
 }
 
 /// The computer's memory in MiB, which decides `low_memory = "auto"` (ui-spec.md 10.3).
@@ -325,11 +327,17 @@ impl Shell {
                         );
                     }
                 }
-                // Until the shell can open a file, stop a model or show the server's log,
-                // these do nothing.
-                InspectorAction::OpenFile(_)
-                | InspectorAction::StopModel(_)
-                | InspectorAction::OpenServerLog => {}
+                // The inspector asked first when sessions use the model.
+                InspectorAction::StopModel(m) => {
+                    let id = low_view::app::ModelsState::local_id(&m).to_string();
+                    self.apply(AppAction::Ui(UiAction::Models(ModelsAction::Stop(id))), ctx);
+                }
+                InspectorAction::OpenServerLog => self.apply(
+                    AppAction::Ui(UiAction::OpenModels(low_view::app::ModelsView::Running)),
+                    ctx,
+                ),
+                // Until the shell can open a file, this does nothing.
+                InspectorAction::OpenFile(_) => {}
             }
         }
     }
@@ -348,10 +356,14 @@ impl Shell {
         }
         let mut titled = Vec::new();
         let mut facts = Vec::new();
+        let mut switched = Vec::new();
         for (id, v) in self.views.iter_mut() {
             for e in v.feed.take() {
                 v.ui.apply(&e);
                 v.term.apply(&e);
+            }
+            if v.ui.state.model != v.plan_for {
+                switched.push((id.clone(), v.ui.state.model.clone()));
             }
             // The header and the inspector's badges show what the session's state says.
             let f = SessionFacts::of(&v.ui.state);
@@ -366,6 +378,14 @@ impl Shell {
                     id: id.clone(),
                     title,
                 });
+            }
+        }
+        // A session switched models in place: the plan badge follows.
+        for (id, model) in switched {
+            let plan = self.on_plan(&model);
+            if let Some(v) = self.views.get_mut(&id) {
+                v.ui.set_plan(plan);
+                v.plan_for = model;
             }
         }
         for e in titled {
@@ -387,11 +407,8 @@ impl Shell {
             snapshot,
             events,
         } = v;
-        // A model of a provider that signs in to ChatGPT runs on the user's plan.
-        let plan = model.split_once('/').is_some_and(|(p, _)| {
-            low_core::settings::provider_kind(&self.exec.host().config(), p)
-                == low_core::config::ProviderType::Chatgpt
-        });
+        let plan = self.on_plan(&model);
+        let plan_for = model.clone();
         self.apply(
             AppAction::Done(Outcome::Opened {
                 request,
@@ -430,8 +447,17 @@ impl Shell {
                 engine,
                 feed,
                 titled: false,
+                plan_for,
             },
         );
+    }
+
+    /// A model of a provider that signs in to ChatGPT runs on the user's plan.
+    fn on_plan(&self, model: &str) -> bool {
+        model.split_once('/').is_some_and(|(p, _)| {
+            low_core::settings::provider_kind(&self.exec.host().config(), p)
+                == low_core::config::ProviderType::Chatgpt
+        })
     }
 
     /// Give each session the view its view mode asks for: the session on screen gets its
@@ -503,6 +529,19 @@ impl Shell {
     /// What the palette or a key asked of the frontend (`Request`).
     fn request(&mut self, r: Request, ctx: &egui::Context) {
         match r {
+            // "Use in this session" (the toast after "Make default"): switch in place.
+            // `/model` is not a command of the composer's yet, so it is read here.
+            Request::Slash { session, line } if line.starts_with("/model ") => {
+                let model = line["/model ".len()..].trim();
+                match model.parse::<low_types::ModelRef>() {
+                    Ok(model) => {
+                        if let Some(v) = self.views.get(&session) {
+                            v.engine.send(low_types::Op::SetModel { model });
+                        }
+                    }
+                    Err(e) => self.notice(&e, ctx),
+                }
+            }
             Request::Slash { session, line } => match slash::parse(&line) {
                 Some(UiCommand::Op(op)) => {
                     if let Some(v) = self.views.get(&session) {

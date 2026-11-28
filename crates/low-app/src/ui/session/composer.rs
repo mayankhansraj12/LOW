@@ -88,7 +88,8 @@ pub struct ComposerProps<'a> {
     pub auto_compact: bool,
     /// Settings › General › "Send with Mod+Enter".
     pub send_with_mod_enter: bool,
-    /// The models the model picker offers besides the current one.
+    /// The models the model picker offers (`models.list`), the current one among them or
+    /// not.
     pub models: &'a [ModelChoice<'a>],
     /// The project's files for `@` completion; `None` until known.
     pub files: Option<&'a [FileItem]>,
@@ -626,7 +627,6 @@ pub fn composer_area(
         &state.model,
         props.place,
         props.models,
-        props.has_turns(),
         compact_window,
         enabled,
     );

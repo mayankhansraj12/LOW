@@ -21,6 +21,7 @@ use crate::ui::inspector::{InspectorAction, RewindDialog, rewind};
 use crate::ui::session::approval::{self, CardAction, CardProps};
 use crate::ui::session::completion::ProjectFiles;
 use crate::ui::session::composer::{self, ComposerProps, DockAction};
+use crate::ui::session::pickers::{ModelAction, ModelChoice, Place};
 use crate::ui::session::transcript::{self, Action, Settings, Transcript};
 use crate::ui::theme::{self, Look, color};
 use egui::RichText;
@@ -84,6 +85,17 @@ pub struct SessionUi {
     rewind: RewindDialog,
     /// The model runs on the user's ChatGPT plan (the composer says so).
     plan: bool,
+    /// The models the model picker offers (`models.list`), from the shell.
+    models: Vec<ModelChoice<'static>>,
+    /// What the shell is asked to do, since it last took them.
+    requests: Vec<SessionRequest>,
+}
+
+/// What the session view asks of the shell around it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SessionRequest {
+    /// The model picker's "Manage models": the model manager.
+    ManageModels,
 }
 
 /// Give a drop-down an accessible name (screen readers, and the UI tests find it by name).
@@ -118,7 +130,20 @@ impl SessionUi {
             settings: Settings::default(),
             rewind: RewindDialog::default(),
             plan: false,
+            models: Vec::new(),
+            requests: Vec::new(),
         }
+    }
+
+    /// The models the model picker offers: every model of `models.list`, with what the
+    /// picker says at the right of each.
+    pub fn set_models(&mut self, models: Vec<ModelChoice<'static>>) {
+        self.models = models;
+    }
+
+    /// What the view asked of the shell since the last call.
+    pub fn take_requests(&mut self) -> Vec<SessionRequest> {
+        std::mem::take(&mut self.requests)
     }
 
     /// The session's model runs on the user's ChatGPT plan.
@@ -408,7 +433,9 @@ impl SessionUi {
             None
         };
         let mut out = Vec::new();
+        let choices = self.choices();
         let mut props = ComposerProps::new(&self.state);
+        props.models = &choices;
         props.auto_allowed = self.auto_allowed;
         props.chat_height = ctx.content_rect().height();
         props.files = files.as_deref().map(Vec::as_slice);
@@ -420,9 +447,41 @@ impl SessionUi {
                 DockAction::Answered(id) => self.answered(id),
                 DockAction::OpenPlan | DockAction::OpenContext => self.side = true,
                 DockAction::WantFiles => self.want_files = true,
-                // Changing the model is the shell's: it opens sessions.
-                DockAction::Model(_) => {}
+                DockAction::Model(ModelAction::Use { model }) => self.use_model(&model),
+                DockAction::Model(ModelAction::Manage) => {
+                    self.requests.push(SessionRequest::ManageModels);
+                    ctx.request_repaint();
+                }
             }
+        }
+    }
+
+    /// The picker's models, each local one other than the current with the price of a
+    /// switch once the session has had a turn: its model reads the conversation again.
+    fn choices(&self) -> Vec<ModelChoice<'static>> {
+        let has_turns = ComposerProps::new(&self.state).has_turns();
+        let used = self.state.meter.used;
+        self.models
+            .iter()
+            .map(|m| {
+                let mut m = m.clone();
+                if has_turns && m.place == Place::ThisComputer && m.id != self.state.model {
+                    m.price = low_view::format::switch_price(used, m.read_tps).map(Into::into);
+                }
+                m
+            })
+            .collect()
+    }
+
+    /// Switch the session to another model, in place (`Op::SetModel`, ui-spec.md 11.4
+    /// D12). The engine answers with `ModelChanged` and a notice of what it costs.
+    fn use_model(&mut self, model: &str) {
+        if model == self.state.model {
+            return;
+        }
+        match model.parse::<low_types::ModelRef>() {
+            Ok(model) => self.sink.send(Op::SetModel { model }),
+            Err(e) => self.state.note(Level::Warn, e),
         }
     }
 
