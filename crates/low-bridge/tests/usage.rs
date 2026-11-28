@@ -303,9 +303,8 @@ fn seed(home: &Home, root: &str) -> String {
         std::fs::write(
             sessions.join(format!("{id}.jsonl")),
             format!(
-                "{}\n{}\n",
+                "{}\n{{\"t\":\"turn\",\"stats\":{{\"usage\":{{\"input\":100,\"cache_read\":0,\"cache_write\":0,\"output\":10}},\"read_ms\":0.0,\"gen_ms\":0.0,\"wall_ms\":100,\"tool_ms\":0,\"requests\":{requests},\"cost_usd\":0.001}}}}\n",
                 session_line(id, &project),
-                format!(r#"{{"t":"turn","stats":{{"usage":{{"input":100,"cache_read":0,"cache_write":0,"output":10}},"read_ms":0.0,"gen_ms":0.0,"wall_ms":100,"tool_ms":0,"requests":{requests},"cost_usd":0.001}}}}"#)
             ),
         )
         .unwrap();
