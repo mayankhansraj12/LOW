@@ -18,7 +18,9 @@
 //! `window` (default 32768), `read_tps`, `server` (`{port, ctx?, model?, ready?}`: the
 //! local server the status bar shows), `open_delay_ms` (`session.open` takes this long),
 //! `load_ms` (the model loads this long before its first answer, as a local server
-//! starting would) and `error` (`session.open` fails with it). A session that names no model gets
+//! starting would: a `local/` model whose session's first turn waits that long through the
+//! host's local models hub, with `loading` meanwhile, when the host's starter is
+//! [`MockScript::starter`]) and `error` (`session.open` fails with it). A session that names no model gets
 //! `default_model` from config.toml, else the first model listed, else `mock/demo`; a model
 //! that is not listed opens with the defaults.
 //!
@@ -51,9 +53,13 @@
 
 use anyhow::Context;
 use async_trait::async_trait;
+use low_core::config::Config;
 use low_core::config::Paths;
 use low_core::host::TargetFactory;
+use low_core::local::{LocalSetupError, LocalTarget};
+use low_core::local_hub::{LoadProgress, Starter};
 use low_core::wiring::{ModelRequest, Target};
+use low_local::server::ServerRecord;
 use low_providers::{
     CacheKind, CacheProfile, CancellationToken, ChatRequest, EventStream, Provider, ProviderError,
 };
@@ -93,7 +99,7 @@ pub struct MockModel {
     #[serde(default)]
     pub open_delay_ms: u64,
     /// The model loads this long before its first answer, as a local model's server
-    /// starting would (seam S1: read, not used yet).
+    /// starting would (see [`MockScript::starter`]).
     #[serde(default)]
     pub load_ms: u64,
     /// Opening a session with this model fails with this message.
@@ -324,6 +330,16 @@ impl MockScript {
         Ok(script)
     }
 
+    /// The local models hub's starter for this script's `local/` models with a `load_ms`:
+    /// each "loads" that long, then is ready on its `server` port (0 when none) with its
+    /// window as the context. Install it as `HostConfig::starter` beside the mock's
+    /// `TargetFactory`; other models do not go through the hub.
+    pub fn starter(&self) -> Arc<dyn Starter> {
+        Arc::new(MockStarter {
+            models: self.models.clone(),
+        })
+    }
+
     pub fn load(path: &Path) -> anyhow::Result<Self> {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("cannot read the mock script {}", path.display()))?;
@@ -370,6 +386,16 @@ impl Mock {
             })
     }
 
+    /// See [`MockScript::starter`].
+    #[allow(dead_code)]
+    pub fn starter(&self) -> Arc<dyn Starter> {
+        MockScript {
+            models: self.models.clone(),
+            replies: Vec::new(),
+        }
+        .starter()
+    }
+
     /// How long opening a session with this model takes.
     pub fn open_delay(&self, asked: Option<&str>) -> Duration {
         Duration::from_millis(self.resolve(asked).open_delay_ms)
@@ -393,12 +419,17 @@ impl Mock {
             .to_string();
         Ok(Target {
             provider: self.provider.clone(),
-            server: m.server.as_ref().map(|s| ServerStatus {
-                model: s.model.clone().unwrap_or_else(|| model.clone()),
-                port: s.port,
-                ctx: s.ctx.unwrap_or(window),
-                ready: s.ready,
-            }),
+            // A model that loads has no server until it has.
+            server: m
+                .server
+                .as_ref()
+                .filter(|_| m.load_ms == 0)
+                .map(|s| ServerStatus {
+                    model: s.model.clone().unwrap_or_else(|| model.clone()),
+                    port: s.port,
+                    ctx: s.ctx.unwrap_or(window),
+                    ready: s.ready,
+                }),
             model,
             kind: ProviderKind::Mock,
             label: m.model.clone(),
@@ -409,6 +440,74 @@ impl Mock {
             owned_server: None,
             pricing: None,
         })
+    }
+}
+
+/// Local models that take `load_ms` to load (see [`MockScript::starter`]).
+struct MockStarter {
+    models: Vec<MockModel>,
+}
+
+impl MockStarter {
+    fn find(&self, id: &str) -> Option<&MockModel> {
+        self.models
+            .iter()
+            .find(|m| m.load_ms > 0 && m.model.strip_prefix("local/") == Some(id))
+    }
+}
+
+#[async_trait]
+impl Starter for MockStarter {
+    async fn ensure(
+        &self,
+        _cfg: &Config,
+        model: &str,
+        progress: &dyn LoadProgress,
+        cancel: &CancellationToken,
+    ) -> Result<LocalTarget, LocalSetupError> {
+        let m = self
+            .find(model)
+            .ok_or_else(|| LocalSetupError::Msg(format!("unknown local model `{model}`")))?;
+        progress.event(low_types::ServerEvent::Loading {
+            model: model.to_string(),
+        });
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_millis(m.load_ms)) => {}
+            _ = cancel.cancelled() => return Err(LocalSetupError::Cancelled),
+        }
+        let window = m.window.unwrap_or(32_768);
+        let port = m.server.as_ref().map_or(0, |s| s.port);
+        Ok(LocalTarget {
+            record: ServerRecord {
+                model_id: model.to_string(),
+                pid: std::process::id(),
+                port,
+                api_key: String::new(),
+                base_url: format!("http://127.0.0.1:{port}/v1"),
+                model_path: Default::default(),
+                spec_hash: "mock".into(),
+                log: Default::default(),
+                started_unix: 0,
+                n_ctx: Some(m.server.as_ref().and_then(|s| s.ctx).unwrap_or(window)),
+            },
+            owned: true,
+            thinking: None,
+            sampling: Default::default(),
+            recurrent: false,
+            read_tps: m.read_tps,
+        })
+    }
+
+    async fn stop(&self, _model: &str) -> Result<bool, LocalSetupError> {
+        Ok(false)
+    }
+
+    fn list(&self) -> Vec<ServerRecord> {
+        Vec::new()
+    }
+
+    fn manages(&self, model: &str) -> bool {
+        self.find(model).is_some()
     }
 }
 
