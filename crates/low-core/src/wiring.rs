@@ -43,8 +43,8 @@ pub struct Target {
     pub server: Option<low_types::ServerStatus>,
     /// A local server this process started (stopped at exit unless `keep_alive = "always"`).
     pub owned_server: Option<String>,
-    /// Prices for cost tracking.
-    pub pricing: Option<low_types::Pricing>,
+    /// A fixed price for its requests (tests); `None`: the price book's.
+    pub pricing: Option<low_types::Rate>,
 }
 
 fn anthropic_target(
@@ -76,7 +76,7 @@ fn anthropic_target(
         read_tps: None,
         server: None,
         owned_server: None,
-        pricing: info.pricing,
+        pricing: None,
     })
 }
 

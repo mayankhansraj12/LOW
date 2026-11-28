@@ -337,6 +337,9 @@ impl Jobs {
                 }
                 JobSpec::SignOut { provider } => jobs.run_sign_out(provider, &cfg, &cancel).await,
                 JobSpec::Bench { model } => jobs.run_bench(model, &cfg, &cancel).await,
+                JobSpec::UsageImport => {
+                    Outcome::failed("reading older sessions' usage is not supported yet")
+                }
             };
             after(out.config_changed);
             jobs.state.lock().unwrap().running.remove(&id);

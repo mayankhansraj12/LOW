@@ -58,8 +58,9 @@ pub struct EngineConfig {
     pub server: Option<ServerStatus>,
     /// Continue a saved session.
     pub resume: Option<crate::session::LoadedSession>,
-    /// Prices for cost tracking (cloud models).
-    pub pricing: Option<low_types::Pricing>,
+    /// A fixed price for every request, for tests and embedders; `None` (production):
+    /// the price book's, by the served model.
+    pub pricing: Option<low_types::Rate>,
     /// Folders the OS sandbox lets commands write besides the project, session and temp
     /// folders: config.toml's `add_dirs` only. A project's own `add_dirs` widen the edit
     /// tools' path guard (in `config`) but never the sandbox.
@@ -137,7 +138,7 @@ pub struct ModelSwap {
     pub read_tps: Option<f32>,
     pub strict_history: bool,
     pub server: Option<ServerStatus>,
-    pub pricing: Option<low_types::Pricing>,
+    pub pricing: Option<low_types::Rate>,
 }
 
 /// What a host gives an engine beyond its [`EngineConfig`] (seam S0). The default is
@@ -459,6 +460,12 @@ struct Engine {
     /// What keeps the session from going on as it is (its banner), as last told
     /// ([`Event::Problem`]).
     problem: Option<SessionProblem>,
+    /// The prices requests are costed at.
+    book: Arc<crate::pricing::PriceBook>,
+    /// Who pays for the session's model; set again on `Op::SetModel`.
+    billing: low_types::Billing,
+    /// The model's price before the served model is known; set again on `Op::SetModel`.
+    rate: Option<low_types::Rate>,
 }
 
 /// The built-ins a sub-agent never gets, whatever `[agents] tools` says: it cannot edit,
@@ -624,6 +631,17 @@ impl Engine {
                 }
             });
         }
+        let (book, problems) = crate::pricing::PriceBook::load(&cfg.config, &cfg.paths);
+        for p in problems {
+            tracing::warn!("{p}");
+        }
+        let (billing, rate) = crate::pricing::session_price(
+            &book,
+            &cfg.config,
+            &cfg.model_ref,
+            cfg.kind,
+            cfg.pricing.as_ref(),
+        );
         let mut engine = Self {
             cfg,
             ctx,
@@ -663,6 +681,9 @@ impl Engine {
             extras,
             prewarmed: None,
             problem: None,
+            book,
+            billing,
+            rate,
         };
         engine.restore_saved();
         engine.problem = engine
@@ -1120,6 +1141,8 @@ impl Engine {
             problem: self.problem.clone(),
             place: self.place(),
             auto_allowed: Some(self.cfg.auto_allowed),
+            billing: None,
+            price: None,
         }
     }
 
@@ -1506,6 +1529,12 @@ impl Engine {
                 self.emit(Event::Report {
                     title: "Context".into(),
                     body,
+                });
+            }
+            Command::Usage { .. } => {
+                self.emit(Event::Report {
+                    title: "Usage".into(),
+                    body: "Usage history is not available in this version.".into(),
                 });
             }
             Command::Stats => {
@@ -2042,7 +2071,7 @@ impl Engine {
             tokio::select! {
                 ev = stream.next() => match ev {
                     Some(Ok(ev)) => match ev {
-                        StreamEvent::Started { .. } => {}
+                        StreamEvent::Started { .. } | StreamEvent::PromptUsage { .. } => {}
                         StreamEvent::ReadProgress { processed, total, cached, ms } => {
                             let tok_per_s = if ms > 0.0 { processed.saturating_sub(cached) as f32 / (ms as f32 / 1000.0) } else { 0.0 };
                             let info = ReadProgressInfo { processed, total, cached, tok_per_s };
@@ -2391,6 +2420,13 @@ impl Engine {
         cfg.strict_history = swap.strict_history;
         cfg.server = swap.server;
         cfg.pricing = swap.pricing;
+        (self.billing, self.rate) = crate::pricing::session_price(
+            &self.book,
+            &self.cfg.config,
+            &self.cfg.model_ref,
+            self.cfg.kind,
+            self.cfg.pricing.as_ref(),
+        );
         let local = self.cfg.kind.is_local();
 
         let level = clamp_reasoning(self.reasoning, reasoning_control(&self.cfg).as_ref());
@@ -2709,9 +2745,12 @@ impl Engine {
 
             self.ctx.observe_usage(&streamed.usage, included);
             stats.usage.add(&streamed.usage);
-            if let Some(p) = &self.cfg.pricing {
-                *stats.cost_usd.get_or_insert(0.0) += p.cost(&streamed.usage);
+            let cost = self.rate.as_ref().and_then(|p| p.cost(&streamed.usage));
+            let unpriced = self.billing == low_types::Billing::Metered && cost.is_none();
+            if let Some(c) = cost {
+                *stats.cost_usd.get_or_insert(0.0) += c;
             }
+            stats.unpriced += u32::from(unpriced);
             stats.requests += 1;
             if let Some(t) = &streamed.timings {
                 stats.read_ms += t.prompt_ms;
@@ -2724,6 +2763,8 @@ impl Engine {
             self.emit(Event::Usage {
                 usage: streamed.usage.clone(),
                 timings: streamed.timings.clone(),
+                cost_usd: cost,
+                unpriced,
             });
 
             let has_tools = streamed.message.has_tool_uses();
@@ -3477,14 +3518,16 @@ impl Engine {
                                 chunk: format!("  failed: {detail}\n"),
                             });
                         }
-                        Event::Usage { usage, timings } => {
+                        Event::Usage { usage, timings, cost_usd, unpriced } => {
                             steps += 1;
                             prompt_tokens += usage.prompt_total();
                             stats.usage.add(&usage);
                             stats.requests += 1;
-                            if let Some(p) = &self.cfg.pricing {
-                                *stats.cost_usd.get_or_insert(0.0) += p.cost(&usage);
+                            // The child priced it, by the model that answered it.
+                            if let Some(c) = cost_usd {
+                                *stats.cost_usd.get_or_insert(0.0) += c;
                             }
+                            stats.unpriced += u32::from(unpriced);
                             if let Some(t) = &timings {
                                 stats.read_ms += t.prompt_ms;
                                 stats.gen_ms += t.predicted_ms;

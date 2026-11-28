@@ -13,7 +13,7 @@ use crate::config::{self, Config, Paths, ProviderConfig, ProviderType, edit};
 use crate::local;
 use crate::secrets::{self, Keys, Saved};
 use anyhow::bail;
-use low_types::{KeyCheck, KeyCheckResult, ListedModel, ModelList, Pricing};
+use low_types::{KeyCheck, KeyCheckResult, ListedModel, ModelList, Rate};
 use serde_json::Value;
 use std::path::Path;
 use std::time::Duration;
@@ -142,8 +142,8 @@ pub async fn anthropic_models(root: &str, key: &str) -> Result<Vec<String>, Fetc
         .map(|v| model_ids(&v))
 }
 
-/// `$4 in / $20 out per million tokens`
-pub fn price_line(p: &Pricing) -> String {
+/// `$4 in / $20 out per million tokens`, from the price book.
+pub fn price_line(p: &Rate) -> String {
     format!("${} in / ${} out per million tokens", p.input, p.output)
 }
 
@@ -159,7 +159,15 @@ pub fn anthropic_table(provider: &str) -> ModelList {
         models: models
             .into_iter()
             .map(|m| ListedModel {
-                detail: m.pricing.as_ref().map(price_line),
+                detail: crate::pricing::PriceBook::shipped()
+                    .rate(
+                        provider,
+                        crate::config::ProviderType::Anthropic,
+                        &m.id,
+                        None,
+                    )
+                    .as_ref()
+                    .map(price_line),
                 name: Some(m.name),
                 id: m.id,
             })
