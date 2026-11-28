@@ -1459,6 +1459,83 @@ mod tests {
         );
     }
 
+    /// "Show archived" lists a project's archived sessions after its others, marked, with
+    /// their titles; "Most recent first" is one list by last activity across projects, and
+    /// the order the keys move in follows it.
+    #[test]
+    fn the_sidebar_lists_archived_sessions_and_most_recent_first() {
+        let mut m = workspace();
+        let at = |id: &str, title: &str, updated: i64| SessionMeta {
+            updated,
+            ..meta(id, title)
+        };
+        done(
+            &mut m,
+            Outcome::Sessions {
+                project: pid("a"),
+                list: vec![at("a2", "add retry", 300), at("a1", "fix parser", 100)],
+            },
+        );
+        done(
+            &mut m,
+            Outcome::Sessions {
+                project: pid("b"),
+                list: vec![at("b1", "draft changelog", 200)],
+            },
+        );
+        let filter = |recent_first, show_archived| SidebarFilter {
+            recent_first,
+            show_archived,
+        };
+        ui(&mut m, UiAction::SetSidebarFilter(filter(false, true)));
+        done(
+            &mut m,
+            Outcome::Archived {
+                project: pid("a"),
+                list: vec![at("a0", "old work", 400)],
+            },
+        );
+        let titles = |m: &AppModel| -> Vec<(String, bool)> {
+            m.sidebar()
+                .iter()
+                .flat_map(|p| p.sessions.iter().map(|s| (s.title.clone(), s.archived)))
+                .collect()
+        };
+        assert_eq!(
+            titles(&m),
+            [
+                ("add retry".into(), false),
+                ("fix parser".into(), false),
+                ("old work".into(), true),
+                ("draft changelog".into(), false),
+            ]
+        );
+        assert_eq!(m.project_of(&sid("a0")), Some(&pid("a")));
+        assert_eq!(
+            m.sidebar_filter_words(),
+            "Grouped by project, archived shown"
+        );
+
+        ui(&mut m, UiAction::SetSidebarFilter(filter(true, true)));
+        let recent: Vec<&str> = ["a0", "a2", "b1", "a1"].into();
+        let got: Vec<String> = m
+            .sidebar_recent()
+            .iter()
+            .map(|(_, s)| s.id.0.clone())
+            .collect();
+        assert_eq!(got, recent);
+        let order: Vec<String> = m.sidebar_order().iter().map(|(_, s)| s.0.clone()).collect();
+        assert_eq!(order, recent);
+        assert_eq!(
+            m.sidebar_filter_words(),
+            "Most recent first, archived shown"
+        );
+
+        ui(&mut m, UiAction::SetSidebarFilter(filter(true, false)));
+        assert!(titles(&m).iter().all(|(_, archived)| !archived));
+        assert_eq!(m.sidebar_filter_words(), "Most recent first");
+    }
+
     #[test]
     fn show_archived_reads_each_project_s_archived_sessions() {
         let mut m = workspace();

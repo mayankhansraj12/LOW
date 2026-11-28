@@ -213,6 +213,8 @@ pub struct SessionEntry {
     pub updated: i64,
     /// Which characters of the title the search matched.
     pub matched: Vec<usize>,
+    /// An archived session, listed while "Show archived" is on.
+    pub archived: bool,
 }
 
 impl SessionEntry {
@@ -480,7 +482,11 @@ impl AppModel {
 
     /// The saved record of a session, if it has one.
     pub fn meta(&self, id: &SessionId) -> Option<&SessionMeta> {
-        self.sessions.values().flatten().find(|m| &m.id == id)
+        self.sessions
+            .values()
+            .flatten()
+            .chain(self.archived.values().flatten())
+            .find(|m| &m.id == id)
     }
 
     /// The project a session belongs to, from the open sessions or the saved ones.
@@ -488,6 +494,7 @@ impl AppModel {
         self.open_row(id).map(|o| &o.project).or_else(|| {
             self.sessions
                 .iter()
+                .chain(&self.archived)
                 .find(|(_, list)| list.iter().any(|m| &m.id == id))
                 .map(|(p, _)| p)
         })
@@ -555,6 +562,17 @@ impl AppModel {
                 .map(|o| self.entry(&o.id))
                 .collect();
             sessions.extend(saved.iter().map(|m| self.entry(&m.id)));
+            // "Show archived": a project's archived sessions after the others.
+            if self.sidebar_filter.show_archived {
+                let archived = self.archived.get(&p.id).map(Vec::as_slice).unwrap_or(&[]);
+                for m in archived {
+                    if !sessions.iter().any(|s| s.id == m.id) {
+                        let mut e = self.entry(&m.id);
+                        e.archived = true;
+                        sessions.push(e);
+                    }
+                }
+            }
             let need_you = sessions.iter().filter(|s| s.status.needs_user()).count();
             if !q.is_empty() {
                 sessions.retain_mut(|s| match rows::matches(q, &s.title) {
@@ -582,6 +600,13 @@ impl AppModel {
     /// Every session the sidebar lists, in its order (Mod+1 to Mod+9, the session above
     /// or below, the next that needs the user).
     pub fn sidebar_order(&self) -> Vec<(ProjectId, SessionId)> {
+        if self.sidebar_filter.recent_first {
+            return self
+                .sidebar_recent()
+                .into_iter()
+                .map(|(p, s)| (p.id.clone(), s.id))
+                .collect();
+        }
         self.sidebar()
             .into_iter()
             .filter(|p| !p.collapsed)
@@ -590,6 +615,39 @@ impl AppModel {
                 p.sessions.into_iter().map(move |s| (pid.clone(), s.id))
             })
             .collect()
+    }
+
+    /// "Most recent first": the sidebar's sessions in one list, the most recently active
+    /// first, with their projects; folded projects are listed too (ui-spec.md 6.1.1).
+    pub fn sidebar_recent(&self) -> Vec<(&Project, SessionEntry)> {
+        let mut all: Vec<(&Project, SessionEntry)> = self
+            .sidebar()
+            .into_iter()
+            .flat_map(|p| {
+                let project = p.project;
+                p.sessions.into_iter().map(move |s| (project, s))
+            })
+            .collect();
+        // Sessions not saved yet have no time: they are the newest. The sort is stable.
+        all.sort_by_key(|(_, s)| {
+            std::cmp::Reverse(if s.updated > 0 { s.updated } else { i64::MAX })
+        });
+        all
+    }
+
+    /// The filter button's value (ui-spec.md 8.3): "Grouped by project, archived shown".
+    pub fn sidebar_filter_words(&self) -> String {
+        let f = self.sidebar_filter;
+        let grouping = if f.recent_first {
+            "Most recent first"
+        } else {
+            "Grouped by project"
+        };
+        if f.show_archived {
+            format!("{grouping}, archived shown")
+        } else {
+            grouping.to_string()
+        }
     }
 
     fn entry(&self, id: &SessionId) -> SessionEntry {
@@ -616,6 +674,7 @@ impl AppModel {
             turns: meta.map(|m| m.turns).unwrap_or(0),
             updated,
             matched: Vec::new(),
+            archived: false,
         }
     }
 
