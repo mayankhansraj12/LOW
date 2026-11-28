@@ -29,7 +29,11 @@ pub fn show(ui: &mut egui::Ui, model: &AppModel, cache: &mut UiCache, out: &mut 
             Level::Error => Urgency::AtOnce,
             _ => Urgency::WhenIdle,
         };
-        a11y::announce(&ctx, t.text.clone(), urgency);
+        let said = match &t.title {
+            Some(title) => format!("{title}. {}", t.text),
+            None => t.text.clone(),
+        };
+        a11y::announce(&ctx, said, urgency);
         seen.0 = t.id;
     }
     if model.toasts.is_empty() {
@@ -43,7 +47,13 @@ pub fn show(ui: &mut egui::Ui, model: &AppModel, cache: &mut UiCache, out: &mut 
         for t in &model.toasts {
             let mut close = false;
             let mut act = false;
-            let mut toast = Toast::new(kind(t.level), t.text.as_str()).close(&mut close);
+            // A title ("Approval needed", "Your draft was kept") over the text, or the text
+            // alone as the title.
+            let mut toast = match &t.title {
+                Some(title) => Toast::new(kind(t.level), title.as_str()).text(t.text.as_str()),
+                None => Toast::new(kind(t.level), t.text.as_str()),
+            }
+            .close(&mut close);
             if let Some(a) = &t.action {
                 toast = toast.action(a.label.as_str(), &mut act);
             }

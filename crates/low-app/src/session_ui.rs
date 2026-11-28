@@ -10,14 +10,13 @@
 //! The interim header ([`SessionUi::header_area`]) keeps the theme picker and, in a window
 //! that shows only this session (`low gui`), the mark, the folder and "Terminal ↩"; such a
 //! window also has a side panel ([`SessionUi::inspector_area`]). In the app the shell draws
-//! the header and mounts the inspector. "Rewind to here" opens the inspector's rewind
-//! dialog from here ([`SessionUi::rewind_dialog`]) until the shell takes the request.
+//! the header and mounts the inspector; "Rewind to here" and `/rewind` ask it for the
+//! inspector's rewind dialog ([`SessionRequest::Rewind`]).
 //!
 //! Plain egui: it runs inside the app's window, and without any window in tests. It sends
 //! [`Op`]s through an [`OpSink`] (an engine handle in the app, a recorder in tests) and draws
 //! only when events arrive or, during a turn, as often as the status line's spinner steps.
 
-use crate::ui::inspector::{InspectorAction, RewindDialog, rewind};
 use crate::ui::session::approval::{self, CardAction, CardProps};
 use crate::ui::session::completion::{CommandItem, ProjectFiles};
 use crate::ui::session::composer::{self, ComposerProps, DockAction};
@@ -82,8 +81,6 @@ pub struct SessionUi {
     embedded: bool,
     transcript: Transcript,
     settings: Settings,
-    /// The rewind dialog, opened by "Rewind to here".
-    rewind: RewindDialog,
     /// The model runs on the user's ChatGPT plan (the composer says so).
     plan: bool,
     /// The models the model picker offers (`models.list`), from the shell.
@@ -105,6 +102,9 @@ pub struct SessionUi {
 pub enum SessionRequest {
     /// The model picker's "Manage models": the model manager.
     ManageModels,
+    /// "Rewind to here" or `/rewind [n]`: the rewind dialog (ui-spec.md 6.10) of the
+    /// session's inspector, on this user message and its text.
+    Rewind { to: low_types::ItemId, text: String },
 }
 
 /// Give a drop-down an accessible name (screen readers, and the UI tests find it by name).
@@ -137,7 +137,6 @@ impl SessionUi {
             embedded: false,
             transcript: Transcript::new(),
             settings: Settings::default(),
-            rewind: RewindDialog::default(),
             plan: false,
             models: Vec::new(),
             queue: None,
@@ -197,6 +196,11 @@ impl SessionUi {
     /// `config.toml`): tool steps, wide transcript, wrap code.
     pub fn set_transcript_settings(&mut self, settings: Settings) {
         self.settings = settings;
+    }
+
+    /// The transcript's settings in use.
+    pub fn transcript_settings(&self) -> Settings {
+        self.settings
     }
 
     pub fn theme(&self) -> &Theme {
@@ -295,7 +299,6 @@ impl SessionUi {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(look.colors().background))
             .show(ui, |ui| self.transcript_area(ui));
-        self.rewind_dialog(&ctx);
     }
 
     fn close(&mut self, ctx: &egui::Context, how: GuiExit) {
@@ -338,18 +341,14 @@ impl SessionUi {
                     self.state.session.id
                 ),
             ),
-            Some(UiCommand::Rewind(n)) => {
-                if let Some((id, old)) = self.state.user_turn_back(n) {
-                    self.sink.send(Op::Rewind {
-                        to: id,
-                        conversation: true,
-                        files: true,
-                    });
-                    self.input = old;
-                } else {
-                    self.state.note(Level::Info, "nothing to rewind");
+            // The rewind dialog asks first, as "Rewind to here" does (ui-spec.md 6.10).
+            Some(UiCommand::Rewind(n)) => match self.state.user_turn_back(n) {
+                Some((to, text)) => {
+                    self.requests.push(SessionRequest::Rewind { to, text });
+                    ctx.request_repaint();
                 }
-            }
+                None => self.state.note(Level::Info, "nothing to rewind"),
+            },
             Some(UiCommand::Theme(None)) => {
                 self.state
                     .note(Level::Info, format!("themes: {}", self.themes.join(", ")));
@@ -437,7 +436,9 @@ impl SessionUi {
             Action::Op(op) => self.sink.send(op),
             Action::Rewind(item) => {
                 if let Some(c) = self.state.cells.iter().find(|c| c.item == Some(item)) {
-                    self.rewind.open(item, &c.text);
+                    let text = c.text.clone();
+                    self.requests
+                        .push(SessionRequest::Rewind { to: item, text });
                 }
             }
             Action::ToggleThinking => self.toggle_thinking(),
@@ -720,27 +721,6 @@ impl SessionUi {
                         });
                 });
             });
-    }
-
-    /// The rewind dialog of "Rewind to here" (ui-spec.md 6.10): the inspector package's
-    /// (`ui/inspector/rewind.rs`). Once the shell keeps an `InspectorUi` per session and
-    /// calls `rewind::show` itself, the transcript's `Action::Rewind` goes to
-    /// `InspectorUi::open_rewind` there and this seam goes.
-    fn rewind_dialog(&mut self, ctx: &egui::Context) {
-        let mut out = Vec::new();
-        rewind::show(ctx, &self.state, &mut self.rewind, &mut out);
-        for a in out {
-            match a {
-                InspectorAction::Op(op) => self.sink.send(op),
-                // The message goes back into an empty composer; a draft is kept (the toast
-                // that offers the old message is the shell's).
-                InspectorAction::OldMessage(text) => {
-                    self.restore_message(ctx, &text);
-                }
-                _ => {}
-            }
-            ctx.request_repaint();
-        }
     }
 }
 

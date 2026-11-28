@@ -7,7 +7,7 @@
 use crate::bus::{Bus, Feed, Inbound, OpenedView};
 use crate::effects::{Executor, Picker};
 use crate::persist::Persister;
-use crate::session_ui::{GuiOptions, SessionUi};
+use crate::session_ui::{GuiOptions, SessionUi, transcript_settings};
 use crate::setup::Setup;
 use crate::term::TuiOptions;
 use crate::ui::UiCache;
@@ -19,9 +19,10 @@ use low_core::config;
 use low_core::engine::EngineHandle;
 use low_core::host::Host;
 use low_types::{AppEvent, SessionId};
+use low_view::app::settings::SettingsOutcome;
 use low_view::app::{
     AppAction, AppModel, Effect, ModelsAction, Outcome, Request, Route, SavedState, SessionFacts,
-    UiAction, ViewMode, reduce,
+    ToastAction, UiAction, ViewMode, reduce,
 };
 use low_view::group::Pane;
 use low_view::keymap::Action;
@@ -32,6 +33,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
+
+/// The toast over a kept draft after a rewind (ui-spec.md 6.10), as the Mac app says it.
+const DRAFT_KEPT: &str = "Your draft was kept";
+const INSERT_OLD_MESSAGE: &str = "Insert the old message";
 
 /// What session views are created with.
 #[derive(Clone)]
@@ -205,13 +210,9 @@ impl Shell {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64);
         if unix != self.model.clock.unix {
-            self.apply(
-                AppAction::Clock {
-                    unix,
-                    utc_offset: 0,
-                },
-                &ctx,
-            );
+            // The day a date falls on is the computer's own (summer time included).
+            let utc_offset = low_core::clock::utc_offset(unix);
+            self.apply(AppAction::Clock { unix, utc_offset }, &ctx);
         }
         // Notifications go to the operating system only while LOW is in the background.
         let focused = ctx.input(|i| i.focused);
@@ -324,16 +325,7 @@ impl Shell {
                         .get_mut(id)
                         .is_some_and(|v| v.ui.restore_message(ctx, &text));
                     if !restored {
-                        // The draft stays. A toast cannot carry an "Insert the old message"
-                        // button from here yet, so it names the message.
-                        let first = text.lines().next().unwrap_or("").trim();
-                        self.apply(
-                            AppAction::Host(AppEvent::Notice {
-                                level: low_types::Level::Info,
-                                text: format!("Your draft was kept. The old message: {first}"),
-                            }),
-                            ctx,
-                        );
+                        self.offer_old_message(id, text);
                     }
                 }
                 // The inspector asked first when sessions use the model.
@@ -351,9 +343,48 @@ impl Shell {
         }
     }
 
+    /// The draft stays in the composer; a toast offers the rewound message, "Insert the
+    /// old message" putting it in beside the draft (ui-spec.md 6.10).
+    fn offer_old_message(&mut self, id: &SessionId, text: String) {
+        let first = text.lines().map(str::trim).find(|l| !l.is_empty());
+        let shown = first.unwrap_or("").chars().take(80).collect::<String>();
+        let action = ToastAction {
+            label: INSERT_OLD_MESSAGE.into(),
+            then: UiAction::InsertOldMessage {
+                session: id.clone(),
+                text,
+            },
+        };
+        let level = low_types::Level::Info;
+        if let Some(t) = self.model.toast_with(level, shown, Some(action)) {
+            if let Some(toast) = self.model.toasts.iter_mut().find(|x| x.id == t) {
+                toast.title = Some(DRAFT_KEPT.into());
+            }
+        }
+    }
+
     fn apply(&mut self, action: AppAction, ctx: &egui::Context) {
+        // A setting written from Settings may change the look or the transcripts.
+        let settings_written = matches!(
+            action,
+            AppAction::Done(Outcome::Settings(SettingsOutcome::Saved { .. }))
+        );
         let fx = reduce(&mut self.model, action);
+        if settings_written {
+            self.config_changed(ctx);
+        }
         self.run(fx, ctx);
+    }
+
+    /// config.toml changed: the look of `[app]` and `[low_memory]`, and the transcripts'
+    /// settings, follow.
+    fn config_changed(&mut self, ctx: &egui::Context) {
+        let settings = transcript_settings(&self.exec.host().config().app);
+        for v in self.views.values_mut() {
+            v.ui.set_transcript_settings(settings);
+        }
+        theme::apply(ctx, self.look());
+        self.cache.clear();
     }
 
     fn drain(&mut self, ctx: &egui::Context) {
@@ -448,6 +479,8 @@ impl Shell {
         );
         ui.set_embedded(true);
         ui.set_plan(plan);
+        // Tool steps, wide transcript and wrap code, as Settings › Appearance has them.
+        ui.set_transcript_settings(transcript_settings(&self.exec.host().config().app));
         // The user's own commands, and the folder's when it is trusted.
         let cwd = std::path::Path::new(&snapshot.session.cwd);
         ui.set_commands(low_core::commands::for_folder(

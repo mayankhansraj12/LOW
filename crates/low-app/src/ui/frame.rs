@@ -557,6 +557,10 @@ fn chat_area(
                                 SessionRequest::ManageModels => {
                                     out.push(UiAction::OpenModels(ModelsView::Installed))
                                 }
+                                // One rewind dialog per session: its inspector's.
+                                SessionRequest::Rewind { to, text } => {
+                                    s.inspector.open_rewind(to, &text)
+                                }
                             }
                         }
                     }

@@ -15,6 +15,7 @@ use egui::{Key, MouseWheelSource, MouseWheelUnit, TouchPhase, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use low_app::bus::{Feed, STREAM_FRAME};
+use low_app::session_ui::SessionRequest;
 use low_app::ui::session::md::{self, MdParams, PieceKind, ProseKind};
 use low_app::ui::theme::Look;
 use low_app::{GuiOptions, OpSink, SessionUi};
@@ -1169,10 +1170,10 @@ fn a_usage_limit_error_offers_manage_usage() {
     );
 }
 
-/// A user message shows Copy and "Rewind to here" under the pointer; rewinding asks first,
-/// in the rewind dialog, which asks the engine what would change.
+/// A user message shows Copy and "Rewind to here" under the pointer; rewinding asks the
+/// shell for the one rewind dialog, its inspector's (the shell tests open it).
 #[test]
-fn rewind_to_here_opens_the_rewind_dialog() {
+fn rewind_to_here_asks_for_the_rewind_dialog() {
     let rec = Recorder::default();
     let mut h = recorded(false, &rec);
     h.state_mut().apply(&user(7, "Fix the flaky parser test"));
@@ -1192,14 +1193,18 @@ fn rewind_to_here_opens_the_rewind_dialog() {
     assert!(h.query_by_label("Copy message").is_some());
     h.get_by_label("Rewind to here").click();
     h.run_ok();
-    assert!(h.query_by_label("Rewind to this message?").is_some());
-    assert!(
-        rec.0
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|o| matches!(o, Op::RewindPreview { to } if *to == ItemId(7)))
+    assert_eq!(
+        h.state_mut().take_requests(),
+        [SessionRequest::Rewind {
+            to: ItemId(7),
+            text: "Fix the flaky parser test".into()
+        }]
     );
+    assert!(
+        h.query_by_label("Rewind to this message?").is_none(),
+        "the view keeps no dialog of its own"
+    );
+    assert!(rec.0.lock().unwrap().is_empty(), "nothing was sent yet");
 }
 
 // ---------------------------------------------------------------------------------------

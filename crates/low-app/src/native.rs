@@ -47,7 +47,8 @@ fn native_options(title: &str, size: [f32; 2]) -> eframe::NativeOptions {
             .with_title(title)
             .with_app_id("low")
             .with_inner_size(size)
-            .with_min_inner_size([560.0, 380.0]),
+            // ui-spec.md 4.4: 480 x 360; below it the panes are drawers.
+            .with_min_inner_size(low_view::tokens::Tokens::get().layout.window_min_egui),
         renderer: renderer().0,
         ..Default::default()
     }

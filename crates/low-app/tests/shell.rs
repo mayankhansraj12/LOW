@@ -375,8 +375,8 @@ fn the_shell_starts_on_the_users_keys_and_sends_a_user_command_expanded() {
     std::fs::create_dir_all(&env.paths.config).unwrap();
     std::fs::write(
         env.paths.config_file(),
-        "default_model = \"mock/demo\"\n\n[keys]\n# The sidebar on Ctrl+Alt+Y.\n\
-         \"view.sidebar\" = \"ctrl+alt+y\"\n",
+        "default_model = \"mock/demo\"\n\n[app]\ntool_steps = \"each\"\nwrap_code = true\n\n\
+         [keys]\n# The sidebar on Ctrl+Alt+Y.\n\"view.sidebar\" = \"ctrl+alt+y\"\n",
     )
     .unwrap();
     std::fs::create_dir_all(env.paths.commands_dir()).unwrap();
@@ -400,6 +400,10 @@ fn the_shell_starts_on_the_users_keys_and_sends_a_user_command_expanded() {
     wait(&mut h, "the session", |h| {
         h.query_by_label("Send").is_some()
     });
+    // The transcript takes Settings › Appearance from `[app]`.
+    let settings = h.state_mut().active_view().unwrap().transcript_settings();
+    assert_eq!(settings.tool_steps, config::ToolSteps::Each);
+    assert!(settings.wrap_code);
     send(&mut h, "/review src/lib.rs");
     wait(&mut h, "the reply", |h| has_text(h, "looked"));
     assert!(shown_as_text(&h, "Review src/lib.rs for bugs."));
@@ -457,6 +461,61 @@ fn an_idle_shell_requests_no_repaint() {
             .is_some(),
         "the Changes tab of this session"
     );
+}
+
+/// "Rewind to here" opens the one rewind dialog, the inspector's; rewinding over a draft
+/// keeps the draft and offers the old message in a toast, whose button inserts it; a toast
+/// says it was rewound (ui-spec.md 6.10).
+#[test]
+fn a_rewind_over_a_draft_offers_the_old_message() {
+    let mut env = Env::new("rewind", vec![vec![MockReply::text("added")]]);
+    config::edit::set_string(&env.paths, None, "default_model", "mock/demo").unwrap();
+    let p = env.folder("rewound");
+    env.host.add_project(&p).unwrap();
+    let pid = project_id(&env.host, &p);
+    let mut shell = env.shell(AppModel::new(true), p.clone(), None);
+    shell.dispatch(AppAction::Ui(UiAction::NewSession(Some(pid))));
+    let mut h = harness(shell);
+    wait(&mut h, "the session", |h| {
+        h.query_by_label("Send").is_some()
+    });
+    send(&mut h, "Now add a test");
+    wait(&mut h, "the reply", |h| {
+        has_text(h, "added") && h.query_by_label("Stop").is_none()
+    });
+    h.get_by_role(Role::MultilineTextInput).focus();
+    h.run();
+    h.get_by_role(Role::MultilineTextInput)
+        .type_text("half typed");
+    h.run();
+    let bubble = h
+        .query_all_by_value("Now add a test")
+        .find(|n| n.accesskit_node().role() == Role::Label)
+        .expect("the bubble")
+        .rect();
+    h.hover_at(bubble.center());
+    h.run();
+    h.get_by_label("Rewind to here").click();
+    wait(&mut h, "the rewind dialog", |h| {
+        h.query_by_label("Rewind to this message?").is_some()
+    });
+    h.get_by_role_and_label(Role::Button, "Rewind").click();
+    wait(&mut h, "the toasts", |h| {
+        h.query_by_label("Insert the old message").is_some()
+    });
+    assert!(has_text(&h, "Rewound"), "a toast says it was rewound");
+    assert!(has_text(&h, "Your draft was kept"));
+    let draft = |h: &Harness<'_, Shell>| {
+        h.get_by_role(Role::MultilineTextInput)
+            .accesskit_node()
+            .value()
+            .unwrap_or_default()
+    };
+    assert_eq!(draft(&h), "half typed", "the draft stays");
+    h.get_by_label("Insert the old message").click();
+    h.run();
+    h.run();
+    assert_eq!(draft(&h), "half typed Now add a test ");
 }
 
 #[test]
