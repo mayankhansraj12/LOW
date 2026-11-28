@@ -19,7 +19,7 @@ use low_types::{
     McpServerInfo, Op, OpenSession, PermissionMode, Pin, PreviewKind, Project, ProjectId,
     QueuedMessage, ReadProgressInfo, ReasoningControl, ReasoningLevel, RequestId, SandboxStatus,
     ServerStatus, SessionId, SessionMeta, SessionProblem, SessionStats, SessionStatus, Todo,
-    ToolKind, ToolSummary, TurnStats, UpdateInfo,
+    ToolKind, ToolSummary, TurnStats, UpdateInfo, UsageImportResult,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -1332,6 +1332,9 @@ pub enum JobSpec {
     /// Measure a local model's speeds (`model`: its id in config.toml) and write them to
     /// config.toml. It waits for the model like a session's turn.
     Bench { model: String },
+    /// Read the usage of sessions saved before LOW kept each request into the usage
+    /// history. Progress counts logs read.
+    UsageImport,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -1387,6 +1390,7 @@ pub enum JobResult {
     SignIn(SignInResult),
     SignOut(SignOutResult),
     Bench(BenchResult),
+    UsageImport(UsageImportResult),
 }
 
 /// What a `bench` job measured, in tokens a second, as written to config.toml.
