@@ -15,10 +15,11 @@
 //!   few places (`OpenSession::New::model`, `Op::SetReasoning::level`).
 
 use low_types::{
-    AppEvent, Attachment, ContextMeter, ExternalRequest, ItemId, Level, Op, OpenSession,
-    PermissionMode, Pin, PreviewKind, Project, ProjectId, QueuedMessage, ReadProgressInfo,
-    ReasoningControl, ReasoningLevel, RequestId, ServerStatus, SessionId, SessionMeta,
-    SessionStats, SessionStatus, Todo, ToolKind, ToolSummary, TurnStats,
+    AppEvent, Attachment, ConfigProblem, ContextMeter, ExternalRequest, ItemId, Level, Op,
+    OpenSession, PermissionMode, Pin, PreviewKind, Project, ProjectId, QueuedMessage,
+    ReadProgressInfo, ReasoningControl, ReasoningLevel, RequestId, ServerStatus, SessionId,
+    SessionMeta, SessionProblem, SessionStats, SessionStatus, Todo, ToolKind, ToolSummary,
+    TurnStats,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -305,6 +306,8 @@ methods! {
     "jobs.cancel" => JobsCancel(JobRef) -> Empty;
     /// Running jobs, then unfinished downloads that can be resumed.
     "jobs.list" => JobsList(Empty) -> JobList;
+    /// Forget a download that stopped before it finished, and delete what it fetched.
+    "jobs.discard" => JobsDiscard(JobRef) -> Empty;
 
     /// This machine, the local models, the running servers and the catalog with fit hints.
     "models.overview" => ModelsOverview(Empty) -> ModelsOverview;
@@ -315,6 +318,10 @@ methods! {
     "models.run" => ModelsRun(ModelParams) -> Empty;
     /// Stop a local model's llama-server, or the load under way.
     "models.stop" => ModelsStop(ModelParams) -> Empty;
+    /// Remove a local model from config.toml, and its file when asked.
+    "models.delete" => ModelsDelete(ModelDeleteParams) -> Empty;
+    /// The last lines of a local model's server log.
+    "server.log" => ServerLog(ServerLogQuery) -> ServerLog;
 
     "settings.get" => SettingsGet(Empty) -> Settings;
     /// Set one key of config.toml in place, keeping comments and layout.
@@ -424,6 +431,10 @@ pub struct Hello {
     /// Slash commands for help and `/` completion.
     pub commands: Vec<CommandInfo>,
     pub keymap: Vec<KeyBinding>,
+    /// config.toml does not read, so the host runs on defaults: the error app banner
+    /// (`app.event` `config_problem` says when it changes). Left out when it reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_problem: Option<ConfigProblem>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -784,6 +795,10 @@ pub struct Cell {
     /// chips; `text` is the message as typed, without them. Left out when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
+    /// Tool cells: how many lines the whole output has, for "212 lines · last 60 shown"
+    /// when `text` holds only its tail. Left out when not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -824,8 +839,8 @@ pub enum CellPatch {
         text_len: u32,
         streaming: bool,
     },
-    /// The cell stopped streaming, or a tool call finished. `summary` and `elapsed_ms`
-    /// replace the cell's when present and leave them as they are when left out.
+    /// The cell stopped streaming, or a tool call finished. `summary`, `elapsed_ms` and
+    /// `lines` replace the cell's when present and leave them as they are when left out.
     Meta {
         index: u32,
         version: u64,
@@ -834,6 +849,8 @@ pub enum CellPatch {
         summary: Option<ToolSummary>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         elapsed_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lines: Option<u32>,
     },
 }
 
@@ -947,6 +964,14 @@ pub struct Status {
     /// The session's local model is loading: what it needs of the memory LOW may use.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loading: Option<LoadingInfo>,
+    /// The model sums up the conversation for a new epoch: the status line says
+    /// "Compacting", whatever `phase` says of the summary. Left out when false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub compacting: bool,
+    /// What keeps the session from going on as it is, for its banner (section 13). Left
+    /// out when there is nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<SessionProblem>,
 }
 
 /// A local model loading for a session ("Loading granite-4.2-3b · needs 2.9 of 4.4 GB").
@@ -1419,6 +1444,31 @@ pub struct ModelRowList {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModelParams {
     pub model: String,
+}
+
+/// `models.delete`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelDeleteParams {
+    /// The local id in config.toml, e.g. `granite-4.2-3b`.
+    pub id: String,
+    /// Delete the model file too. Left out: only the entry leaves config.toml.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub delete_file: bool,
+}
+
+/// `server.log`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServerLogQuery {
+    /// The local model id.
+    pub model: String,
+    /// How many of the last lines; at most 500.
+    pub lines: u32,
+}
+
+/// The answer to `server.log`: the log's last lines, oldest first.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServerLog {
+    pub lines: Vec<String>,
 }
 
 // ---------------------------------------------------------------------------------------

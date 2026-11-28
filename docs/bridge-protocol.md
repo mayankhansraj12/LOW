@@ -182,10 +182,13 @@ Timeouts are 10 s unless noted. "Host" says which package implements the method 
 | `jobs.start` | `{spec}` | `{job}` | R2 |
 | `jobs.cancel` | `{job}` | `{}` | R2 |
 | `jobs.list` | `{}` | `{jobs}` | R2 |
+| `jobs.discard` | `{job}` | `{}` | W3 DATA |
 | `models.overview` | `{}` | `ModelsOverview` | R2 |
 | `models.list` | `{}` | `{models}` | W1 |
 | `models.run` | `{model}` | `{}` | W1 |
 | `models.stop` | `{model}` | `{}` | W1 |
+| `models.delete` | `{id, delete_file?}` | `{}` | W3 DATA |
+| `server.log` | `{model, lines}` | `{lines}` | W3 DATA |
 | `settings.get` | `{}` | `Settings` | R2 |
 | `settings.set` | `{key, value}` | `{}` | R2 |
 | `settings.unset` | `{key}` | `{}` | W2 KEYS |
@@ -232,6 +235,7 @@ Examples are lines from the fixtures, shortened with `…`.
 | `theme` | `Theme` | The theme in effect: `ui.toml`, then config.toml, then `low-dark` (section 12). |
 | `show_thinking` | bool | Whether reasoning is shown, as the user last chose. |
 | `commands` | `[{name, args, about}]` | Slash commands for help and `/` completion, e.g. `{"name":"/mode","args":"plan\|ask\|accept-edits\|auto","about":"…"}`. `args` is `""` when there are none. |
+| `config_problem` | `ConfigProblem`? | config.toml does not read, so the host runs on defaults: the error app banner, "config.toml has an error on line 14: expected a string." with Open config.toml and Reload. `app.event` `config_problem` says when it changes. Left out when it reads (W3 DATA). |
 | `keymap` | `[{action, chord, chords?}]` | The keyboard map in effect: every action of ui-spec.md 7.1 by its name (`app.palette`, `turn.stop`, `view.terminal`), with its macOS chords and the user's `[keys]` over them. `chord` is the one keycaps show, `""` when the action has none; `chords` lists all of them, `chord` first, when there are more than one. A chord is modifiers and a key joined by `+`: modifiers `cmd`, `ctrl`, `alt`, `shift`; keys are one lowercase character or a name (`enter`, `esc`, `tab`, `space`, `backspace`, `delete`, `up`, `down`, `left`, `right`, `home`, `end`, `page_up`, `page_down`, `f1` to `f35`). |
 
 **`shutdown`** `{}` → `{}`. See section 5; the host exits after the reply.
@@ -252,7 +256,10 @@ whether to trust the folder, and it has something to trust (a `.low/settings.tom
 `.low/settings.local.toml` or a `.low/commands` folder). The app asks "Trust this folder?"
 before its first session opens, and sends the answer as `projects.update` `trusted`, which
 records it in `trust.toml` and clears `trust_pending`. Until then the folder's own settings
-and commands are not used (`trust.jsonl`).
+and commands are not used (`trust.jsonl`). `missing` (optional, left out when false): the
+folder is not there any more (moved, deleted, a disk not mounted); its sessions show the
+folder-missing banner with Locate… and Remove the project, and the composer is disabled
+(`problems.jsonl`, W3 DATA).
 
 **`projects.list`** `{}` → `{"projects":[Project]}`, pinned first, then the most recently
 opened.
@@ -422,6 +429,11 @@ resumes the download.`, or `failed` with the reason), and those that failed befo
 fetched anything, until their spec is started again. Finished key checks and model lists
 are not listed.
 
+**`jobs.discard`** `{"job":4}` → `{}`: forget a download that stopped before it finished
+(one `jobs.list` lists as `cancelled` or `failed`), and delete what it fetched: the
+Downloads tab's Remove. A job this host does not know, or one still running, is not an
+error and changes nothing (W3 DATA; until then `unsupported`).
+
 **`models.overview`** `{}` → `ModelsOverview`. It reads every model file's header and
 may run llama-server to list the GPUs, so only the model manager, onboarding's local step
 and "Check again" ask for it.
@@ -442,6 +454,19 @@ as `app.event` `server`: `loading`, `loading` with the memory projection, then `
 its `server` `stopped` event. It stops a load under way too. A session answering at that
 moment ends its turn with "The model was stopped."; the others load the model again on
 their next message. Stopping a model that is not running is not an error.
+
+**`models.delete`** `{"id":"bonsai-2.5-27b","delete_file":true}` → `{}`: the model
+manager's Remove. The model's entry leaves config.toml, and with `delete_file` its file is
+deleted too. `bad_params` while its server runs or an open session uses it (the message
+says which), and for a model config.toml does not have; `io` when the file cannot be
+deleted (the entry is gone by then). The next `models.list` and `models.overview` leave it
+out (W3 DATA; until then `unsupported`).
+
+**`server.log`** `{"model":"bonsai-2.5-27b","lines":50}` → `{"lines":[string]}`: the last
+`lines` lines of the local model's server log, oldest first, at most 500: the inspector's
+Model tab and the disclosure of a model that could not be loaded. `[]` when it has no log
+yet; `bad_params` for a model config.toml does not have (W3 DATA; until then
+`unsupported`).
 
 **`settings.get`** `{}` → `Settings`.
 
@@ -552,6 +577,11 @@ request caused it: `{"type":"server","data":{"model":"granite-4.2-3b","state":Lo
 (no `data`) says the models to choose changed beyond config.toml (a ChatGPT plan's list
 arrived, or went with its sign-in): ask `models.list` again.
 
+A `config_problem` event says whether config.toml reads, after the host starts and after
+each reload: `{"type":"config_problem","data":{"problem":ConfigProblem}}` while it does not
+(LOW runs on defaults: the error app banner), and `{"type":"config_problem","data":{}}`
+once it reads again (`problems.jsonl`). `hello` carries the problem in effect.
+
 **`session.update`**, **`term.frame`** and **`job.event`**: sections 9, 10 and 11.
 
 ## 9. The session view
@@ -627,6 +657,7 @@ Rules:
 | `item` | int? | User cells: the transcript item, for `Op` `rewind`. |
 | `summary` | `ToolSummary`? | Tool cells, once the call finished. A cell replayed from a session log has the summary the call had live, and the same `title`. From a log written before LOW kept summaries it has only `ok` and `title`: `detail` and `spilled` are left out and `tokens` and `elapsed_ms` are 0. |
 | `elapsed_ms` | int? | How long the cell streamed ("thought for 4 s"), once it stopped; left out when not known. A cell replayed from a session log has the time the engine recorded (`reasoning_ms`). |
+| `lines` | int? | Tool cells: how many lines the whole output has, for "212 lines · last 60 shown" when `text` holds its tail. Left out when not known (W3 DATA). |
 | `attachments` | `[Attachment]`? | User cells: the files and lines the message's `@` mentions attached, in the order typed, for its file chips (`{"path":"src/lexer.rs","range":[40,52],"lines":13}`). Left out when there are none. |
 
 What `text` holds:
@@ -659,7 +690,7 @@ client does not hold (older than its window) is ignored.
 | `put` | `cell` | A new cell (its index is the next one) or a replacement of an existing one. |
 | `append` | `index, version, text` | Append to `text`; `text_len` grows by the length of `text`. In tool cells, then drop bytes from the front until `text` is at most 4096 bytes, then up to the next UTF-8 character boundary. |
 | `blocks` | `index, version, from, blocks, text_len, streaming` | Keep `blocks[0..from]` and replace the rest with `blocks`. Streaming markdown is re-parsed only from the last block boundary outside a code fence, so this is usually the last block or two. |
-| `meta` | `index, version, streaming, summary?, elapsed_ms?` | Set `streaming`; set `summary` and `elapsed_ms` when present, keep them when left out. |
+| `meta` | `index, version, streaming, summary?, elapsed_ms?, lines?` | Set `streaming`; set `summary`, `elapsed_ms` and `lines` when present, keep them when left out. |
 
 A typical turn: `put` of the user cell; `put` of a thinking cell, `append`s, `meta` with
 `streaming: false` and `elapsed_ms`; `put` of an assistant cell and `blocks` patches; for
@@ -724,6 +755,8 @@ Sent whole whenever any part changes.
 | `last_turn` | `TurnStats`? | The last finished turn. |
 | `server` | `ServerStatus`? | The local server behind the session. |
 | `loading` | `{model, needed_mb?, budget_mb?}`? | The session's local model is loading (`model` is its local id): "Loading granite-4.2-3b · needs 2.9 of 4.4 GB" once the server has projected what it needs (`needed_mb`) of the memory a local model may use (`budget_mb`). Left out once it is ready, failed or stopped. |
+| `compacting` | bool, left out when false | The model sums up the conversation for a new epoch: the status line says "Compacting" whatever `phase` the summary is in (W3 DATA). |
+| `problem` | `SessionProblem`? | What keeps the session from going on as it is: its banner or error block (ui-spec.md 6.11), with the facts its words need (section 13). Left out when there is none; a status without it clears the banner (`problems.jsonl`, W3 DATA). |
 
 The leaf types are the engine's (section 13).
 
@@ -1062,6 +1095,7 @@ Passed through from the engine (`low-types`) with their serde shapes: enums are
 | `server` | `{model, state}` | A local model's server changed state: `model` is the local id, `state` a `LocalState` (section 8). |
 | `models_changed` | | Ask `models.list` again (section 8). |
 | `queue` | `{model, holder?, waiting?}` | Who has a local model and who waits for it (section 8). |
+| `config_problem` | `{problem?}` | config.toml does not read (`ConfigProblem`), or, without `problem`, reads again (section 8). |
 
 An engine `AppEvent` `external` (a request from another process) is never sent as an
 `app.event`: the host sends it as `host.external` (section 8).
@@ -1074,6 +1108,28 @@ last start failed; the next turn or `models.run` tries again).
 
 **`OpenSession`**: `{"new":{"project":…,"model":…|null}}` or
 `{"resume":{"project":…,"id":…}}`.
+
+**`SessionProblem`** (for `Status.problem`) names its kind in `kind`, with that kind's
+fields beside it, one per row of ui-spec.md 6.11 that has a session banner or an error
+block:
+
+| `kind` | Fields | The words |
+|---|---|---|
+| `load_failed` | `model`, `log_tail`? (the server log's last lines, oldest first) | "bonsai-2.5-27b could not be loaded." · Try again · Open the model manager · Use another model |
+| `no_memory` | `model`, `needed_mb`, `available_mb`, `remedies`? (`MemoryRemedy`, in the order to offer them) | "Not enough memory for bonsai-2.5-27b. It needs 11.2 GB; 10.6 GB is available." and a row per remedy |
+| `model_stopped` | `model`, `exit_code`?, `reread_tokens`, `reread_secs`? | "The model stopped (exit code 137). … It will re-read 18K tokens, about 2.5 min, when it starts again." · Restart the model · Open the model manager |
+| `offline` | `provider`, `host` | "No connection to api.anthropic.com." · Try again · Use a local model |
+| `key_rejected` | `provider`, `status`? (the HTTP status) | "Anthropic rejected the key (401)." · Open Providers |
+| `llama_missing` | | "llama.cpp was not found. Local models need it." · How to install · Locate… |
+| `context_full` | | "The context is full. Compact it to continue." · Compact… |
+| `folder_missing` | `path` | "The folder ~/code/api-server was not found." · Locate… · Remove the project |
+
+`model` is the local id. A `kind` the client does not know is shown as no banner.
+
+**`MemoryRemedy`**, by `kind`: `context` `{ctx, needed_mb}` ("Use a 32K context (needs 8.9
+GB)"), `kv_cache` `{kv, needed_mb}` ("Use a q8_0 KV cache (needs 9.6 GB)"),
+`smaller_file` ("Pick a smaller file") and `close_apps` ("Close other applications, then
+try again").
 
 Enums:
 
@@ -1102,6 +1158,7 @@ Structs (optional fields marked `?`):
 | `Timings` | `prompt_n`, `prompt_ms` (float), `predicted_n`, `predicted_ms` (float), `cache_n`, `ttft_ms`? (float) |
 | `ReadProgressInfo` | `processed`, `total`, `cached`, `tok_per_s` (float) |
 | `ServerStatus` | `model`, `port`, `ctx`, `ready` |
+| `ConfigProblem` | `file` (as the user writes it, `~/.config/low/config.toml`), `line`? (when the parser says), `message` (e.g. `expected a string`) |
 
 ## 14. Fixtures
 
@@ -1139,6 +1196,7 @@ may come out of order (`errors.jsonl` shows it).
 | `keys.jsonl` | `keymap.set` (chords, none, back to the default, errors), `settings.unset` (a key, a table, an error), and an attach reply with the user's `commands` |
 | `trust.jsonl` | A folder with `trust_pending`, answered "Don't trust" and later trusted with `projects.update` |
 | `queue.jsonl` | Two sessions on one local model: `queue` events and a `queued` status, then a `bench` job with its result |
+| `problems.jsonl` | `hello` with a `config_problem`, `config_problem` events, a project whose folder is `missing`, every `SessionProblem` in a status and one without, `compacting`, a tool cell's `lines` in `put` and `meta`, `server.log`, `models.delete` refused and done, `jobs.discard` |
 | `auth_chatgpt.jsonl` | Sign in with ChatGPT: `keys.status` before anyone signed in, a sign-in with its `open_url` cancelled while the browser is open, a sign-in that finishes (`first_time`), `keys.status` with the account, its model list, a consent request the user declines, sign-out, and `keys.status` after it |
 | `errors.jsonl` | Every error kind, an unknown method, bad params, a protocol mismatch, `cancelled` at shutdown, out-of-order replies |
 
@@ -1187,11 +1245,9 @@ Not part of version 1. Listed so the shapes can be agreed before anyone builds o
 | Revert a changed file | `Op` `{"type":"revert_file","data":{"path":"src/a.rs"}}` | The Changes tab's Revert (S5). The engine has it and the host passes it through `session.op` (R4; section 9.7 says what follows). The Swift `Op` already has `revertFile(path:)`. |
 | Rewind preview | `Op` `{"type":"rewind_preview","data":{"to":3}}` through `session.op` → `{}`; the answer comes in the next `session.update` as `"rewind_preview":{"to":3,"files":[ChangedFile]}` | The rewind dialog's "Files that will change" (6.10 of the UI spec). Served by the host (R4). `to` is a user cell's `item`. `files` are what a rewind with `files: true` would put back, counted from each file's content at that message to now; `created: true`: the rewind deletes the file. `files` is `[]` when nothing would change, also when `to` is not a message to rewind to. Each answer is sent once, even when it equals the last; it is not part of `SessionState`. Works during a turn. Swift needs `Op.rewindPreview(to:)` and the field. |
 | `!command` | `Op` `command` `{"type":"run_shell","data":{"command":"ls"}}` | The composer's `!` (S4), once the engine has `Command::RunShell`. |
-| Server detail | `ServerStatus.memory_mb`?, `server.log {model, lines}` → `{"lines":[string]}` | The inspector's Model tab: memory bar and log tail (S5). |
-| Delete a model | `models.delete {id}` → `{}` | The model manager's Installed tab (S7). |
+| Server detail | `ServerStatus.memory_mb`? | The inspector's Model tab: memory bar (S5). Its log tail is `server.log` (section 7.5). |
 | Large diffs | `Diff.truncated`? (bool) | Cap `session.diff` for huge files. |
 | Resolved palette | `Theme.palette`?: every colour of the theme as `low_view::Palette` serialises it: `base` (the 20 roles of `colors`), the 11 derived roles (`sidebar`, `overlay`, `user_bubble`, `border_subtle`, `border_strong`, `text_strong`, `text_disabled`, `accent_hover`, `accent_pressed`, `on_accent`, `on_error`), the 11 layers as `{color, alpha}` (`hover`, `pressed`, `selected`, `accent_soft`, `success_soft`, `warning_soft`, `error_soft`, `diff_add_bg`, `diff_del_bg`, `scrim`, `shadow`), `high_contrast` and `dark` | UI spec D3: the Mac app draws a custom theme exactly as the other apps derive it; the generated Swift `Palette` decodes this shape. Sent with `hello` and `themes.get` (R2). Not in the fixtures until the Swift `Theme` carries it; the golden test leaves it out. A notification when the theme changes (the rest of D3) is not built. |
-| Discard a download | `jobs.discard {job}` → `{}` | The Downloads tab's Remove for a stopped download: forget it and delete its partial files (`Host::discard_job`). Not built. |
 | Mock model scripts | `low host --stdio --mock FILE`, below | For the self-test and the integration tests (R1; the host reads both forms). |
 | The terminal program ends | notification `term.exit` `{"id":"20261127-0915-k3f9aq","reason":"gui"}` | `/gui` or `/tui` in the terminal view (`gui`), or `/quit`, Ctrl+D or Ctrl+C on an empty prompt (`quit`): the app shows the rich view. Before it the host has closed the terminal view and resumed the session's updates, so `term.close` is not needed (and does no harm). Sent by the host (R3), after the reply to the `term.input` that ended it. A client that does not know it keeps the last picture; its next `term.input` answers `not_attached`, and F2 gets it back to the rich view. |
 | Crossed-out text | `TermRun.a` bit 32 | The terminal program draws `~~text~~` crossed out. Sent by the host (R3); a client that does not know the bit draws the text plain. |
@@ -1244,6 +1300,8 @@ The JSON is the contract; the type names differ a little per language.
 | `{}` | `Empty` | `Empty` |
 | a model to choose | `ModelRow` (from `low_types`), `ModelRowSource` | `ModelChoice`, `ModelChoiceSource` |
 | a memory plan | `MemoryPlan` (from `low_types::overview`) | `MemoryParts` |
+| a session's problem, a remedy | `SessionProblem`, `MemoryRemedy` (from `low_types`) | `SessionProblem`, `MemoryRemedy` |
+| config.toml that does not read | `ConfigProblem` (from `low_types`) | `ConfigProblem` |
 | `hello`'s result | `Hello` | `Hello` |
 | a pending entry | `PendingView::Approval { .. }` | `PendingView.approval(PendingView.Approval)` |
 | a block | `Block { kind: BlockKind, spans }` | `Block` with `kind: BlockKind` |

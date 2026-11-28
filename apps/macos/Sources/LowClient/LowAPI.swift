@@ -141,6 +141,11 @@ extension LowClient {
         try await call(RPC.JobsList.self).jobs
     }
 
+    /// Forget a download that stopped before it finished, and delete what it fetched.
+    public func discardJob(_ id: JobID) async throws {
+        _ = try await call(RPC.JobsDiscard.self, JobRef(job: id))
+    }
+
     public func modelsOverview() async throws -> ModelsOverview {
         try await call(RPC.ModelsOverview.self)
     }
@@ -158,6 +163,16 @@ extension LowClient {
     /// Stop a local model's server, or the load under way.
     public func stopModel(_ model: String) async throws {
         _ = try await call(RPC.ModelsStop.self, ModelParams(model: model))
+    }
+
+    /// Remove a local model from config.toml, and its file when `deleteFile`.
+    public func deleteModel(_ id: String, deleteFile: Bool = false) async throws {
+        _ = try await call(RPC.ModelsDelete.self, ModelDeleteParams(id: id, deleteFile: deleteFile))
+    }
+
+    /// The last `lines` lines of a local model's server log, oldest first (at most 500).
+    public func serverLog(_ model: String, lines: Int = 500) async throws -> [String] {
+        try await call(RPC.ServerLog.self, ServerLogQuery(model: model, lines: lines)).lines
     }
 
     // MARK: Settings, themes, keys, rules

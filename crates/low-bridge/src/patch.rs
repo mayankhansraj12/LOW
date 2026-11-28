@@ -181,6 +181,8 @@ impl Sent {
                 streaming: cell.streaming,
                 summary,
                 elapsed_ms: elapsed,
+                // Seam S3: DATA sends a tool cell's line count when it changes.
+                lines: None,
             });
             held.summary = cell.summary.clone();
         }
@@ -330,6 +332,7 @@ pub(crate) fn apply(cells: &mut Vec<Cell>, total: &mut u32, u: &crate::wire::Ses
                 streaming,
                 summary,
                 elapsed_ms,
+                lines,
             } => {
                 if let Some(c) = cells.iter_mut().find(|c| c.index == *index) {
                     c.streaming = *streaming;
@@ -338,6 +341,9 @@ pub(crate) fn apply(cells: &mut Vec<Cell>, total: &mut u32, u: &crate::wire::Ses
                     }
                     if elapsed_ms.is_some() {
                         c.elapsed_ms = *elapsed_ms;
+                    }
+                    if lines.is_some() {
+                        c.lines = *lines;
                     }
                     c.version = *version;
                 }
@@ -365,6 +371,7 @@ mod tests {
             summary: None,
             elapsed_ms: None,
             attachments: Vec::new(),
+            lines: None,
         }
     }
 

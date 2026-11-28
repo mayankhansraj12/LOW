@@ -111,7 +111,7 @@ private struct Transcript {
             cell.blocks = Array(cell.blocks.prefix(from)) + blocks
             cell.streaming = streaming
             cells[index] = cell
-        case .meta(let index, _, let streaming, _, _):
+        case .meta(let index, _, let streaming, _, _, _):
             cells[index]?.streaming = streaming
         case .unknown:
             break

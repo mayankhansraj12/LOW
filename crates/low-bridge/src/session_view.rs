@@ -127,6 +127,8 @@ fn wire_cell(index: usize, c: &vs::Cell, ov: &Overlay) -> Cell {
         summary: c.summary.clone(),
         elapsed_ms: elapsed(c, ov),
         attachments: c.attachments.clone(),
+        // Seam S3: DATA counts a tool cell's lines.
+        lines: None,
     }
 }
 
@@ -703,6 +705,9 @@ impl SessionView {
             last_turn: s.last_turn.clone(),
             server: self.server.clone(),
             loading: self.loading.clone(),
+            // Seam S3: DATA sets it from the compaction that runs.
+            compacting: false,
+            problem: s.problem.clone(),
         }
     }
 
@@ -899,6 +904,8 @@ fn placeholder_status() -> Status {
         last_turn: None,
         server: None,
         loading: None,
+        compacting: false,
+        problem: None,
     }
 }
 

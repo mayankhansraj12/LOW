@@ -177,6 +177,9 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
     /// User cells: the files and lines the message's `@` mentions attached, for its file
     /// chips; `text` is the message as typed, without them. `nil` when there are none.
     public var attachments: [Attachment]?
+    /// Tool cells: how many lines the whole output has ("212 lines · last 60 shown");
+    /// `nil` when not known.
+    public var lines: Int?
 
     public var id: Int { index }
 
@@ -184,7 +187,7 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         index: Int, version: Int, kind: CellKind, level: Level? = nil, title: String = "",
         text: String = "", textLen: Int? = nil, blocks: [Block] = [], streaming: Bool = false,
         item: ItemID? = nil, summary: ToolSummary? = nil, elapsedMs: Int? = nil,
-        attachments: [Attachment]? = nil
+        attachments: [Attachment]? = nil, lines: Int? = nil
     ) {
         self.index = index
         self.version = version
@@ -199,6 +202,7 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         self.summary = summary
         self.elapsedMs = elapsedMs
         self.attachments = attachments
+        self.lines = lines
     }
 
     enum CodingKeys: String, CodingKey {
@@ -215,6 +219,7 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         case summary
         case elapsedMs = "elapsed_ms"
         case attachments
+        case lines
     }
 }
 
@@ -246,11 +251,11 @@ public enum CellPatch: Codable, Hashable, Sendable {
     /// Replace `blocks[from...]` (streaming markdown re-parses only the tail).
     case blocks(
         index: Int, version: Int, from: Int, blocks: [Block], textLen: Int, streaming: Bool)
-    /// The cell stopped streaming, or a tool call finished. `summary` and `elapsedMs`
-    /// replace the cell's when present and leave them as they are when `nil`.
+    /// The cell stopped streaming, or a tool call finished. `summary`, `elapsedMs` and
+    /// `lines` replace the cell's when present and leave them as they are when `nil`.
     case meta(
         index: Int, version: Int, streaming: Bool, summary: ToolSummary? = nil,
-        elapsedMs: Int? = nil)
+        elapsedMs: Int? = nil, lines: Int? = nil)
     /// A patch this client does not know: re-attach to recover.
     case unknown(op: String)
 
@@ -259,7 +264,7 @@ public enum CellPatch: Codable, Hashable, Sendable {
         switch self {
         case .put(let cell): cell.index
         case .append(let index, _, _), .blocks(let index, _, _, _, _, _),
-            .meta(let index, _, _, _, _):
+            .meta(let index, _, _, _, _, _):
             index
         case .unknown: nil
         }
@@ -277,6 +282,7 @@ public enum CellPatch: Codable, Hashable, Sendable {
         case streaming
         case summary
         case elapsedMs = "elapsed_ms"
+        case lines
     }
 
     public init(from decoder: any Decoder) throws {
@@ -304,7 +310,8 @@ public enum CellPatch: Codable, Hashable, Sendable {
                 version: try c.decode(Int.self, forKey: .version),
                 streaming: try c.decode(Bool.self, forKey: .streaming),
                 summary: try c.decodeIfPresent(ToolSummary.self, forKey: .summary),
-                elapsedMs: try c.decodeIfPresent(Int.self, forKey: .elapsedMs))
+                elapsedMs: try c.decodeIfPresent(Int.self, forKey: .elapsedMs),
+                lines: try c.decodeIfPresent(Int.self, forKey: .lines))
         default:
             self = .unknown(op: op)
         }
@@ -329,13 +336,14 @@ public enum CellPatch: Codable, Hashable, Sendable {
             try c.encode(blocks, forKey: .blocks)
             try c.encode(textLen, forKey: .textLen)
             try c.encode(streaming, forKey: .streaming)
-        case .meta(let index, let version, let streaming, let summary, let elapsedMs):
+        case .meta(let index, let version, let streaming, let summary, let elapsedMs, let lines):
             try c.encode("meta", forKey: .op)
             try c.encode(index, forKey: .index)
             try c.encode(version, forKey: .version)
             try c.encode(streaming, forKey: .streaming)
             try c.encodeIfPresent(summary, forKey: .summary)
             try c.encodeIfPresent(elapsedMs, forKey: .elapsedMs)
+            try c.encodeIfPresent(lines, forKey: .lines)
         case .unknown(let op):
             try c.encode(op, forKey: .op)
         }
@@ -524,6 +532,11 @@ public struct Status: Codable, Hashable, Sendable {
     public var server: ServerStatus?
     /// The session's local model is loading: what it needs of the memory LOW may use.
     public var loading: LoadingInfo?
+    /// The model sums up the conversation for a new epoch: the status line says
+    /// "Compacting", whatever `phase` says. Left out on the wire when false.
+    public var compacting: Bool
+    /// What keeps the session from going on as it is, for its banner (ui-spec.md 6.11).
+    public var problem: SessionProblem?
 
     public init(
         busy: Bool = false, phase: Phase = .idle, phaseLabel: String? = nil,
@@ -531,7 +544,7 @@ public struct Status: Codable, Hashable, Sendable {
         model: String, reasoning: ReasoningLevel? = nil, meter: ContextMeter = ContextMeter(),
         stats: SessionStats = SessionStats(), lastTurn: TurnStats? = nil,
         server: ServerStatus? = nil, reasoningControl: ReasoningControl? = nil,
-        loading: LoadingInfo? = nil
+        loading: LoadingInfo? = nil, compacting: Bool = false, problem: SessionProblem? = nil
     ) {
         self.busy = busy
         self.phase = phase
@@ -547,6 +560,8 @@ public struct Status: Codable, Hashable, Sendable {
         self.server = server
         self.reasoningControl = reasoningControl
         self.loading = loading
+        self.compacting = compacting
+        self.problem = problem
     }
 
     enum CodingKeys: String, CodingKey {
@@ -564,6 +579,49 @@ public struct Status: Codable, Hashable, Sendable {
         case lastTurn = "last_turn"
         case server
         case loading
+        case compacting
+        case problem
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        busy = try c.decode(Bool.self, forKey: .busy)
+        phase = try c.decode(Phase.self, forKey: .phase)
+        phaseLabel = try c.decodeIfPresent(String.self, forKey: .phaseLabel)
+        phaseSinceMs = try c.decode(Int.self, forKey: .phaseSinceMs)
+        reading = try c.decodeIfPresent(ReadProgressInfo.self, forKey: .reading)
+        mode = try c.decode(PermissionMode.self, forKey: .mode)
+        model = try c.decode(String.self, forKey: .model)
+        reasoning = try c.decodeIfPresent(ReasoningLevel.self, forKey: .reasoning)
+        reasoningControl = try c.decodeIfPresent(
+            ReasoningControl.self, forKey: .reasoningControl)
+        meter = try c.decode(ContextMeter.self, forKey: .meter)
+        stats = try c.decode(SessionStats.self, forKey: .stats)
+        lastTurn = try c.decodeIfPresent(TurnStats.self, forKey: .lastTurn)
+        server = try c.decodeIfPresent(ServerStatus.self, forKey: .server)
+        loading = try c.decodeIfPresent(LoadingInfo.self, forKey: .loading)
+        compacting = try c.decodeIfPresent(Bool.self, forKey: .compacting) ?? false
+        problem = try c.decodeIfPresent(SessionProblem.self, forKey: .problem)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(busy, forKey: .busy)
+        try c.encode(phase, forKey: .phase)
+        try c.encodeIfPresent(phaseLabel, forKey: .phaseLabel)
+        try c.encode(phaseSinceMs, forKey: .phaseSinceMs)
+        try c.encodeIfPresent(reading, forKey: .reading)
+        try c.encode(mode, forKey: .mode)
+        try c.encode(model, forKey: .model)
+        try c.encodeIfPresent(reasoning, forKey: .reasoning)
+        try c.encodeIfPresent(reasoningControl, forKey: .reasoningControl)
+        try c.encode(meter, forKey: .meter)
+        try c.encode(stats, forKey: .stats)
+        try c.encodeIfPresent(lastTurn, forKey: .lastTurn)
+        try c.encodeIfPresent(server, forKey: .server)
+        try c.encodeIfPresent(loading, forKey: .loading)
+        if compacting { try c.encode(true, forKey: .compacting) }
+        try c.encodeIfPresent(problem, forKey: .problem)
     }
 }
 

@@ -165,7 +165,7 @@ import Observation
                     version: version)
                 if wasStreaming == streaming { grown.append(model) } else { changed.append(model) }
                 content = true
-            case .meta(let index, let version, let streaming, let summary, let elapsedMs):
+            case .meta(let index, let version, let streaming, let summary, let elapsedMs, _):
                 guard let model = self.cell(at: index) else { continue }
                 model.meta(
                     streaming: streaming, summary: summary, elapsedMs: elapsedMs, version: version)

@@ -135,10 +135,13 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     /// Nobody has said whether to trust the folder, and it has settings or commands of its
     /// own: ask before its first session opens. Left out on the wire when false.
     public var trustPending: Bool
+    /// The folder is not there any more: its sessions show the folder-missing banner.
+    /// Left out on the wire when false.
+    public var missing: Bool
 
     public init(
         id: ProjectID, path: String, name: String, lastOpened: Int, pinned: Bool = false,
-        trusted: Bool = false, trustPending: Bool = false
+        trusted: Bool = false, trustPending: Bool = false, missing: Bool = false
     ) {
         self.id = id
         self.path = path
@@ -147,6 +150,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         self.pinned = pinned
         self.trusted = trusted
         self.trustPending = trustPending
+        self.missing = missing
     }
 
     enum CodingKeys: String, CodingKey {
@@ -157,6 +161,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         case pinned
         case trusted
         case trustPending = "trust_pending"
+        case missing
     }
 
     public init(from decoder: any Decoder) throws {
@@ -168,6 +173,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
         trusted = try c.decodeIfPresent(Bool.self, forKey: .trusted) ?? false
         trustPending = try c.decodeIfPresent(Bool.self, forKey: .trustPending) ?? false
+        missing = try c.decodeIfPresent(Bool.self, forKey: .missing) ?? false
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -179,6 +185,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         try c.encode(pinned, forKey: .pinned)
         try c.encode(trusted, forKey: .trusted)
         if trustPending { try c.encode(true, forKey: .trustPending) }
+        if missing { try c.encode(true, forKey: .missing) }
     }
 }
 
@@ -796,6 +803,8 @@ public enum AppEvent: Codable, Hashable, Sendable {
     /// Who has a local model (`holder`) and who waits for it, first in line first;
     /// `model` is the local id.
     case queue(model: String, holder: SessionID? = nil, waiting: [SessionID] = [])
+    /// config.toml does not read (LOW runs on defaults), or, with `nil`, reads again.
+    case configProblem(ConfigProblem?)
     /// An event this client does not know (from a newer host). Ignore it.
     case unknown(type: String)
 
@@ -853,6 +862,9 @@ public enum AppEvent: Codable, Hashable, Sendable {
                 model: try d.decode(String.self, forKey: AnyKey("model")),
                 holder: try d.decodeIfPresent(SessionID.self, forKey: AnyKey("holder")),
                 waiting: try d.decodeIfPresent([SessionID].self, forKey: AnyKey("waiting")) ?? [])
+        case "config_problem":
+            self = .configProblem(
+                try data().decodeIfPresent(ConfigProblem.self, forKey: AnyKey("problem")))
         default:
             self = .unknown(type: type)
         }
@@ -914,6 +926,10 @@ public enum AppEvent: Codable, Hashable, Sendable {
             try d.encode(model, forKey: AnyKey("model"))
             try d.encodeIfPresent(holder, forKey: AnyKey("holder"))
             if !waiting.isEmpty { try d.encode(waiting, forKey: AnyKey("waiting")) }
+        case .configProblem(let problem):
+            try c.encode("config_problem", forKey: .type)
+            var d = data()
+            try d.encodeIfPresent(problem, forKey: AnyKey("problem"))
         case .unknown(let type):
             try c.encode(type, forKey: .type)
         }

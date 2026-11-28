@@ -1297,7 +1297,8 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             // asked for.
             if opening[project, default: 0] == 0 { toast(error, level: .error) }
         // The model list follows `server` and `models_changed` itself (`ModelChoices`).
-        case .status, .sessionOpened, .sessionClosed, .server, .modelsChanged, .queue, .unknown:
+        case .status, .sessionOpened, .sessionClosed, .server, .modelsChanged, .queue,
+            .configProblem, .unknown:
             break
         }
     }

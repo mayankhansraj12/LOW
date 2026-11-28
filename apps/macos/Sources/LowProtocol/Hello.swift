@@ -43,12 +43,15 @@ public struct Hello: Codable, Hashable, Sendable {
     /// Slash commands for help and `/` completion.
     public var commands: [CommandInfo]
     public var keymap: [KeyBinding]
+    /// config.toml does not read, so the host runs on defaults: the error app banner.
+    public var configProblem: ConfigProblem?
 
     public init(
         protocol: Int = protocolVersion, version: String, hasConfig: Bool,
         defaultModel: String? = nil, autoAllowed: Bool = false, lowMemory: Bool = false,
         totalRamMb: Int, paths: HostPaths, theme: Theme, showThinking: Bool = false,
-        commands: [CommandInfo] = [], keymap: [KeyBinding] = []
+        commands: [CommandInfo] = [], keymap: [KeyBinding] = [],
+        configProblem: ConfigProblem? = nil
     ) {
         self.protocol = `protocol`
         self.version = version
@@ -62,6 +65,7 @@ public struct Hello: Codable, Hashable, Sendable {
         self.showThinking = showThinking
         self.commands = commands
         self.keymap = keymap
+        self.configProblem = configProblem
     }
 
     enum CodingKeys: String, CodingKey {
@@ -77,6 +81,7 @@ public struct Hello: Codable, Hashable, Sendable {
         case showThinking = "show_thinking"
         case commands
         case keymap
+        case configProblem = "config_problem"
     }
 }
 

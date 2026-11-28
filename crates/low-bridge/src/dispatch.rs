@@ -454,6 +454,7 @@ impl Ctx {
                 })
                 .collect(),
             keymap: keymap(&cfg.keys),
+            config_problem: self.host.config_problem(),
         })
     }
 
@@ -897,7 +898,7 @@ pub(crate) async fn dispatch(ctx: &Arc<Ctx>, req: Request) -> Reply {
         R::SessionSeen(p) => ctx.seen(&p.id),
         R::CompleteFiles(q) => ctx.complete(q).await,
 
-        R::JobsStart(_) | R::JobsCancel(_) | R::JobsList(_) => {
+        R::JobsStart(_) | R::JobsCancel(_) | R::JobsList(_) | R::JobsDiscard(_) => {
             routed(jobs::handle(ctx, &req).await, &req)
         }
         R::ModelsOverview(_)
@@ -912,9 +913,11 @@ pub(crate) async fn dispatch(ctx: &Arc<Ctx>, req: Request) -> Reply {
         | R::KeysRemove(_)
         | R::KeymapSet(_)
         | R::RulesCheck(_) => routed(settings::handle(ctx, &req).await, &req),
-        R::ModelsList(_) | R::ModelsRun(_) | R::ModelsStop(_) => {
-            routed(local_ops::handle(ctx, &req).await, &req)
-        }
+        R::ModelsList(_)
+        | R::ModelsRun(_)
+        | R::ModelsStop(_)
+        | R::ModelsDelete(_)
+        | R::ServerLog(_) => routed(local_ops::handle(ctx, &req).await, &req),
         R::TermOpen(_) | R::TermInput(_) | R::TermResize(_) | R::TermClose(_) => {
             routed(term::handle(ctx, &req).await, &req)
         }
@@ -1046,6 +1049,9 @@ mod tests {
             let params = match *m {
                 "session.open" => serde_json::json!({"resume": {"project": "p", "id": "s"}}),
                 "models.run" | "models.stop" => serde_json::json!({"model": "granite-4.2-3b"}),
+                "models.delete" => serde_json::json!({"id": "granite-4.2-3b"}),
+                "server.log" => serde_json::json!({"model": "granite-4.2-3b", "lines": 50}),
+                "jobs.discard" => serde_json::json!({"job": 3}),
                 _ => serde_json::json!({}),
             };
             // Methods whose params cannot be empty are skipped; the point is the lanes.

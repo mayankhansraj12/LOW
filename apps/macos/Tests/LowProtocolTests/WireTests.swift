@@ -134,7 +134,7 @@ struct WireTests {
     func methodTable() {
         let names = RPC.all.map { $0.name }
         #expect(Set(names).count == names.count)
-        #expect(names.count == 43)
+        #expect(names.count == 46)
         #expect(RPC.SessionOpen.timeout == .seconds(180))
         #expect(RPC.SessionAttach.timeout == .seconds(10))
         #expect(RPC.method(named: "session.frobnicate") == nil)
@@ -154,6 +154,24 @@ struct WireTests {
             try decode(LocalState.self, #"{"type":"hibernating"}"#) == .unknown(type: "hibernating")
         )
         #expect(try decode(AppEvent.self, #"{"type":"models_changed"}"#) == .modelsChanged)
+    }
+
+    @Test("session problems and remedies a newer host sends decode as unknown")
+    func problems() throws {
+        #expect(
+            try decode(SessionProblem.self, #"{"kind":"gpu_lost","gpu":"m3"}"#)
+                == .unknown(kind: "gpu_lost"))
+        #expect(try decode(SessionProblem.self, #"{"kind":"llama_missing"}"#) == .llamaMissing)
+        #expect(try decode(MemoryRemedy.self, #"{"kind":"buy_ram"}"#) == .unknown(kind: "buy_ram"))
+        #expect(
+            try decode(AppEvent.self, #"{"type":"config_problem","data":{}}"#)
+                == .configProblem(nil))
+        #expect(try json(Status(model: "m")).contains("compacting") == false)
+        let status = try decode(
+            Status.self,
+            #"{"busy":false,"phase":"idle","phase_since_ms":0,"mode":"ask","model":"m","meter":{"window":0,"used":0,"reserved_output":0,"free":0,"by":{"system":0,"tools":0,"memory":0,"pins":0,"user":0,"assistant":0,"thinking":0,"tool_results":0,"images":0},"cached_prefix":0,"read_tps":0.0,"full_reread_secs":0.0,"warn_at":0,"compact_at":0,"epoch":0},"stats":{"turns":0,"requests":0,"usage":{"input":0,"cache_read":0,"cache_write":0,"output":0},"read_ms":0.0,"gen_ms":0.0,"tool_ms":0,"cost_usd":0.0},"compacting":true,"problem":{"kind":"context_full"}}"#
+        )
+        #expect(status.compacting && status.problem == .contextFull)
     }
 
     @Test("model refs split at the first slash")

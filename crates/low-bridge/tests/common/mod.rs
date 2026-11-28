@@ -418,6 +418,7 @@ impl Mirror {
                     streaming,
                     summary,
                     elapsed_ms,
+                    lines,
                 } => {
                     if let Some(c) = s.cells.iter_mut().find(|c| c.index == *index) {
                         c.streaming = *streaming;
@@ -426,6 +427,9 @@ impl Mirror {
                         }
                         if elapsed_ms.is_some() {
                             c.elapsed_ms = *elapsed_ms;
+                        }
+                        if lines.is_some() {
+                            c.lines = *lines;
                         }
                         c.version = *version;
                     }

@@ -317,3 +317,52 @@ public struct ModelParams: Codable, Hashable, Sendable {
         self.model = model
     }
 }
+
+/// `models.delete`: the local id, and whether the model file goes too.
+public struct ModelDeleteParams: Codable, Hashable, Sendable {
+    public var id: String
+    /// Delete the model file too. Left out on the wire when false.
+    public var deleteFile: Bool
+
+    public init(id: String, deleteFile: Bool = false) {
+        self.id = id
+        self.deleteFile = deleteFile
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case deleteFile = "delete_file"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        deleteFile = try c.decodeIfPresent(Bool.self, forKey: .deleteFile) ?? false
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        if deleteFile { try c.encode(true, forKey: .deleteFile) }
+    }
+}
+
+/// `server.log`: a local model's id and how many of the last lines (at most 500).
+public struct ServerLogQuery: Codable, Hashable, Sendable {
+    public var model: String
+    public var lines: Int
+
+    public init(model: String, lines: Int = 500) {
+        self.model = model
+        self.lines = lines
+    }
+}
+
+/// The answer to `server.log`: the log's last lines, oldest first.
+public struct ServerLog: Codable, Hashable, Sendable {
+    public var lines: [String]
+
+    public init(lines: [String] = []) {
+        self.lines = lines
+    }
+}

@@ -187,6 +187,13 @@ public enum RPC {
         public static let name = "jobs.list"
     }
 
+    /// Forget a download that stopped before it finished, and delete what it fetched.
+    public enum JobsDiscard: RPCMethod {
+        public typealias Params = JobRef
+        public typealias Result = Empty
+        public static let name = "jobs.discard"
+    }
+
     public enum ModelsOverview: RPCMethod {
         public typealias Params = Empty
         public typealias Result = LowProtocol.ModelsOverview
@@ -212,6 +219,20 @@ public enum RPC {
         public typealias Params = ModelParams
         public typealias Result = Empty
         public static let name = "models.stop"
+    }
+
+    /// Remove a local model from config.toml, and its file when asked.
+    public enum ModelsDelete: RPCMethod {
+        public typealias Params = ModelDeleteParams
+        public typealias Result = Empty
+        public static let name = "models.delete"
+    }
+
+    /// The last lines of a local model's server log, oldest first.
+    public enum ServerLog: RPCMethod {
+        public typealias Params = ServerLogQuery
+        public typealias Result = LowProtocol.ServerLog
+        public static let name = "server.log"
     }
 
     public enum SettingsGet: RPCMethod {
@@ -291,8 +312,8 @@ public enum RPC {
         SessionCells.self, SessionCellText.self, SessionSend.self, SessionOp.self,
         SessionSeen.self, SessionDiff.self, CompleteFiles.self,
         TermOpen.self, TermInput.self, TermResize.self, TermClose.self,
-        JobsStart.self, JobsCancel.self, JobsList.self, ModelsOverview.self, ModelsList.self,
-        ModelsRun.self, ModelsStop.self,
+        JobsStart.self, JobsCancel.self, JobsList.self, JobsDiscard.self, ModelsOverview.self,
+        ModelsList.self, ModelsRun.self, ModelsStop.self, ModelsDelete.self, ServerLog.self,
         SettingsGet.self, SettingsSet.self, SettingsUnset.self, PrefsSet.self, ThemesList.self,
         ThemesGet.self, KeysStatus.self, KeysSet.self, KeysRemove.self, KeymapSet.self,
         RulesCheck.self,
