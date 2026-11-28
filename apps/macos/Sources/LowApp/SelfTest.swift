@@ -38,7 +38,7 @@ import LowProtocol
 ///   stayed (it must not).
 @MainActor final class SelfTest {
     let model: AppModel
-    private let options: LaunchOptions
+    let options: LaunchOptions
     private var firstFrameMs: Double?
     private var frameWaiters: [CheckedContinuation<Void, Never>] = []
     private var wakeups = 0
@@ -111,10 +111,18 @@ import LowProtocol
         let cells = session.transcript.cells.count
         let termIdle = await terminalIdle(session)
         let jump = await jumpFromTop()
+        let cases = await runCases(session)
 
+        var shared = [
+            ("first_frame_ms", number(firstFrameMs, digits: 0)),
+            ("memory_mb", number(app1?.footprintMB, digits: 1)),
+        ]
+        if !cases.isEmpty {
+            let list = cases.map { $0.json(quoted: quoted) }.joined(separator: ",")
+            shared.append(("cases", "[" + list + "]"))
+        }
         report(
-            [
-                ("first_frame_ms", number(firstFrameMs, digits: 0)),
+            shared + [
                 ("footprint_mb", number(app1?.footprintMB, digits: 1)),
                 ("host_footprint_mb", number(host1?.footprintMB, digits: 1)),
                 ("idle_updates_2s", "\(idleUpdates)"),
@@ -128,7 +136,9 @@ import LowProtocol
                 ("term_idle_events", "[" + termIdle.kinds.map(quoted).joined(separator: ",") + "]"),
                 ("jump_distance", number(jump.distance, digits: 1)),
                 ("jump_pill", jump.pill ? "true" : "false"),
-            ], ok: idleUpdates == 0 && cells >= 2 && termIdle.count == 0 && jump.ok)
+            ],
+            ok: idleUpdates == 0 && cells >= 2 && termIdle.count == 0 && jump.ok
+                && cases.allSatisfy(\.ok))
     }
 
     /// The session the test talks to, selected and shown in the window. `nil` once the
@@ -252,13 +262,15 @@ import LowProtocol
                 try? FileManager.default.removeItem(at: home.root)
             }
         }
-        let all = head + fields + [("ok", ok ? "true" : "false")]
+        // The fields of `low_view::selftest::Report` first, then this app's own.
+        let all =
+            [("ui", quoted("swiftui")), ("ok", ok ? "true" : "false")] + fields + head.dropFirst()
         print("{" + all.map { "\(quoted($0.0)):\($0.1)" }.joined(separator: ",") + "}")
         fflush(stdout)
         exit(ok ? 0 : 1)
     }
 
-    private func quoted(_ s: String) -> String {
+    func quoted(_ s: String) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .withoutEscapingSlashes
         let data = (try? encoder.encode(s)) ?? Data("\"\"".utf8)
@@ -427,12 +439,31 @@ extension SelfTest {
     }
 
     /// What `low host --mock` reads: JSON lines, first the model sessions open (the
-    /// config's default), then one reply per model request.
+    /// config's default), then one reply per model request: the answer the test waits
+    /// for, then the background case's, which streams for about three seconds and answers
+    /// any later request too.
     static func mockScript() throws -> Data {
         let encoder = JSONEncoder()
-        encoder.outputFormatting = .withoutEscapingSlashes
+        encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
         let model = try encoder.encode(["model": "mock/self-test"])
         let reply = try encoder.encode(["text": mockReply])
-        return model + Data("\n".utf8) + reply + Data("\n".utf8)
+        let story = String(repeating: "Once there was a parser that read numbers. ", count: 12)
+        let slow = try encoder.encode(
+            BackgroundReply(text: story, chunk: 8, delayMs: 45, repeat: true))
+        return [model, reply, slow].reduce(Data()) { $0 + $1 + Data("\n".utf8) }
+    }
+
+    /// The background case's reply: `text` in pieces of `chunk` bytes, `delay_ms` apart.
+    private struct BackgroundReply: Encodable {
+        var text: String
+        var chunk: Int
+        var delayMs: Int
+        var `repeat`: Bool
+
+        enum CodingKeys: String, CodingKey {
+            case text, chunk
+            case delayMs = "delay_ms"
+            case `repeat`
+        }
     }
 }
