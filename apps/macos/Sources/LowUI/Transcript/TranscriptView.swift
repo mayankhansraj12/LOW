@@ -166,6 +166,11 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
                 tracker.passes = 0
                 toEnd(proxy, true)
             }
+            // ⌥↑ and ⌥↓: a message of the user's at the top of the view.
+            .onChange(of: model.cellRequest) { _, request in
+                guard let request else { return }
+                proxy.scrollTo(request.index, anchor: .top)
+            }
             .onKeyPress(.end) {
                 model.jumpToLatest()
                 return .handled
@@ -286,8 +291,14 @@ struct TranscriptRowView: View {
     var body: some View {
         content
             .padding(.top, isFirst ? 0 : gap)
-            .onAppear { probe?.appeared(row.id) }
-            .onDisappear { probe?.disappeared(row.id) }
+            .onAppear {
+                probe?.appeared(row.id)
+                model.rowAppeared(row.firstIndex)
+            }
+            .onDisappear {
+                probe?.disappeared(row.id)
+                model.rowDisappeared(row.firstIndex)
+            }
     }
 
     private var gap: CGFloat {

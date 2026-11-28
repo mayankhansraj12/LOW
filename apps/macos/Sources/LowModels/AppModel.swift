@@ -333,6 +333,9 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
 
     @ObservationIgnored public let client: any LowClient
     @ObservationIgnored public let env: AppEnvironment
+    /// Set by the window's palette: what it does with the choices the app model leaves to
+    /// it, for a palette the composer opens (`/help`, `/theme`).
+    @ObservationIgnored public var paletteHandOff: (@MainActor (PaletteItem.Target) -> Void)?
     /// Set by the app's scenes: bring the main window forward, for Settings' "Run setup
     /// again" and "Open the model manager".
     @ObservationIgnored public var showMainWindow: (@MainActor () -> Void)?
@@ -396,8 +399,16 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
                     guard let ref = ModelRef(chosen) else { return }
                     Task { await self?.setModel(ref, for: id) }
                 case .manageModels: self?.openModels()
-                default: break
+                case .toggleThinking: break
+                case .help, .pickTheme, .note, .quit, .switchView:
+                    self?.composerIntent(intent, for: id)
                 }
+            }
+            model.inspector.onToast = { [weak self] text in
+                self?.toast(Toast(id: 0, kind: .success, title: text))
+            }
+            model.onSessionRequest = { [weak self] request in
+                Task { await self?.request(request) }
             }
             model.onProblem = { [weak self, id = model.id] action in
                 Task { await self?.perform(action, for: id) }
@@ -805,6 +816,10 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             model.transcript.toggleLastTool()
         case .latest:
             model.transcript.jumpToLatest()
+        case .previousUserMessage:
+            await model.transcript.previousUserMessage()
+        case .nextUserMessage:
+            model.transcript.nextUserMessage()
         case .copyReply:
             let transcript = model.transcript
             guard let end = transcript.latestReplyEnd ?? transcript.replyEnds.max() else { return }

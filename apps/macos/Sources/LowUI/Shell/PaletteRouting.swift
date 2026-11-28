@@ -94,11 +94,10 @@ public enum PaletteRoute: Hashable, Sendable {
     ]
 
     /// The session actions of the keyboard map, which the session on screen carries out.
-    /// `transcript.prev_user` and `transcript.next_user` have nothing to go to yet: the
-    /// transcript cannot scroll to a message.
     static let sessionActions: [String: SessionRequest] = [
         "reasoning.toggle": .toggleReasoning, "tool.toggle_last": .toggleLastTool,
-        "transcript.latest": .latest, "reply.copy": .copyReply,
+        "transcript.latest": .latest, "transcript.prev_user": .previousUserMessage,
+        "transcript.next_user": .nextUserMessage, "reply.copy": .copyReply,
         "approval.allow_once": .allowOnce, "approval.allow_always": .allowAlways,
         "approval.deny": .deny,
     ]

@@ -65,6 +65,44 @@ struct TranscriptViewTests {
         return session
     }
 
+    @Test("the session keys: ⌃T, ⌃O, ⇧⌘C always; End, ⌘↓, ⌥↑, ⌥↓ not over typed text")
+    func sessionKeys() {
+        let keymap = Keymap()
+        let free = ApprovalKeyContext()
+        let typing = ApprovalKeyContext(composerFocused: true, composerHasText: true)
+        let dialog = ApprovalKeyContext(dialogOpen: true)
+        let chords: [(KeyChord, SessionRequest)] = [
+            (KeyChord(.character("t"), .control), .toggleReasoning),
+            (KeyChord(.character("o"), .control), .toggleLastTool),
+            (KeyChord(.character("c"), [.shift, .command]), .copyReply),
+            (KeyChord(.end), .latest),
+            (KeyChord(.down, .command), .latest),
+            (KeyChord(.up, .option), .previousUserMessage),
+            (KeyChord(.down, .option), .nextUserMessage),
+        ]
+        for (chord, request) in chords {
+            #expect(SessionKeys.request(chord, keymap: keymap, context: free) == request)
+            #expect(SessionKeys.request(chord, keymap: keymap, context: dialog) == nil)
+        }
+        #expect(
+            SessionKeys.request(chords[0].0, keymap: keymap, context: typing) == .toggleReasoning)
+        #expect(SessionKeys.request(KeyChord(.end), keymap: keymap, context: typing) == nil)
+        #expect(
+            SessionKeys.request(KeyChord(.up, .option), keymap: keymap, context: typing) == nil)
+        // An empty composer with focus is not typing.
+        let empty = ApprovalKeyContext(composerFocused: true)
+        #expect(SessionKeys.request(KeyChord(.end), keymap: keymap, context: empty) == .latest)
+        #expect(
+            SessionKeys.request(KeyChord(.character("t")), keymap: keymap, context: free) == nil)
+        // The user's own chord replaces the default, and ⌘↓ with it.
+        let bound = Keymap([KeyBinding(action: "transcript.latest", chord: "ctrl+l")])
+        #expect(SessionKeys.request(KeyChord(.end), keymap: bound, context: free) == nil)
+        #expect(SessionKeys.request(KeyChord(.down, .command), keymap: bound, context: free) == nil)
+        #expect(
+            SessionKeys.request(KeyChord(.character("l"), .control), keymap: bound, context: free)
+                == .latest)
+    }
+
     @Test("a tool card's foot says how long the whole output is and how much is shown")
     func toolFoot() {
         #expect(ToolCard.tail(60, of: 212) == "212 lines · the last 60 shown")

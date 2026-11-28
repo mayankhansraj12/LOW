@@ -12,6 +12,7 @@ import SwiftUI
 public struct SessionScreen: View {
     @Bindable var model: SessionModel
     @Environment(WindowModel.self) private var window: WindowModel?
+    @Environment(\.keymap) private var keymap
     /// Without a window model (previews, tests), the inspector's own state.
     @State private var showInspector = false
 
@@ -32,6 +33,8 @@ public struct SessionScreen: View {
                     ComposerView(model: model.composer)
                     StatusBarView(model: model.status)
                 }
+                // ⌃T, ⌃O, End, ⌥↑, ⌥↓ and ⇧⌘C (7.1, Session).
+                .background(SessionKeyMonitor(keymap: keymap) { [model] in model.perform($0) })
             case .terminal:
                 TerminalView(model: model.terminal) {
                     model.viewMode = .rich

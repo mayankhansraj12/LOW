@@ -105,6 +105,11 @@ import Observation
         onChoose?(item.target)
     }
 
+    /// Go straight to an action's choices (`/theme` without a name: the themes).
+    public func begin(_ step: PaletteStep) {
+        enter(step)
+    }
+
     /// Backspace in an empty input: back from a step to the list it came from. False when
     /// there is no step to leave, so the key does what it always does.
     @discardableResult

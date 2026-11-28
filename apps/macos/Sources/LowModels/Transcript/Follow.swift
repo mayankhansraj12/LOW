@@ -32,6 +32,8 @@ public struct FollowState: Hashable, Sendable {
         case jumped
         /// The user sent a message.
         case sent
+        /// The user went to an earlier message (⌥↑, ⌥↓): the view leaves the end.
+        case leftEnd
         /// Cells were added, or a cell grew.
         case contentArrived
     }
@@ -58,6 +60,8 @@ public struct FollowState: Hashable, Sendable {
         case .jumped, .sent:
             following = true
             unseen = false
+        case .leftEnd:
+            following = false
         case .contentArrived:
             if !following { unseen = true }
         }

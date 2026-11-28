@@ -69,6 +69,10 @@ public enum AttachState: Equatable, Sendable {
     /// Set by the app: a rewound message could not go into the composer, which holds a
     /// draft, so a toast offers it ("Insert the old message", 6.10).
     @ObservationIgnored public var onOldMessage: (@MainActor (String) -> Void)?
+    /// Set by the app: a session key (⌃T, ⌃O, End, ⌥↑, ⌥↓, ⇧⌘C) for this session, which
+    /// the app carries out as the palette's session actions. Without it the session does
+    /// what it can itself.
+    @ObservationIgnored public var onSessionRequest: (@MainActor (SessionRequest) -> Void)?
     /// Set by the app: a button of the problem's error block (6.11).
     @ObservationIgnored public var onProblem: (@MainActor (ProblemAction) -> Void)?
 
@@ -199,6 +203,24 @@ public enum AttachState: Equatable, Sendable {
         let messages = transcript.cells.filter { $0.kind == .user && $0.item != nil }
         guard turns >= 1, turns <= messages.count else { return }
         transcript.rewind(to: messages[messages.count - turns])
+    }
+
+    /// A session key pressed in the rich view.
+    public func perform(_ request: SessionRequest) {
+        if let onSessionRequest {
+            onSessionRequest(request)
+            return
+        }
+        switch request {
+        case .toggleReasoning: transcript.toggleThinking()
+        case .toggleLastTool: transcript.toggleLastTool()
+        case .latest: transcript.jumpToLatest()
+        case .previousUserMessage: Task { await transcript.previousUserMessage() }
+        case .nextUserMessage: transcript.nextUserMessage()
+        case .compact: askCompact()
+        case .rewindLastTurn: rewindLast()
+        case .chooseModel, .chooseEffort, .copyReply, .allowOnce, .allowAlways, .deny: break
+        }
     }
 
     /// Session › Compact…: the Context tab's popover, which asks first.

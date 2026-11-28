@@ -61,6 +61,8 @@ import Observation
     @ObservationIgnored public var onRequest: (@MainActor () -> Void)?
     /// Bumped when the view should scroll to the end (a jump, or a message sent).
     public private(set) var endRequests = 0
+    /// A user message the view should scroll to, its top at the top (⌥↑, ⌥↓).
+    public private(set) var cellRequest: CellRequest?
 
     /// "Show reasoning" (Ctrl+T): whether reasoning rows start open.
     public var showThinking: Bool {
@@ -84,6 +86,11 @@ import Observation
     /// Cells whose growth waits for the next redraw.
     @ObservationIgnored private var waiting: Set<Int> = []
     @ObservationIgnored private var flush: Task<Void, Never>?
+    /// The first cells of the rows laid out now, which the view reports.
+    @ObservationIgnored private var laidOut: Set<Int> = []
+    /// The user message ⌥↑ or ⌥↓ went to last.
+    @ObservationIgnored private var userCursor: Int?
+    @ObservationIgnored private var cellSerial = 0
 
     public init(session: SessionID, client: any LowClient, env: AppEnvironment) {
         self.session = session
@@ -429,7 +436,55 @@ import Observation
     /// The user sent a message (the transcript also notices the new message arriving).
     public func didSend() {
         handle(.sent)
+        userCursor = nil
         endRequests &+= 1
+    }
+
+    // MARK: Moving between the user's messages
+
+    /// The view laid out a row (`firstIndex`: its first cell) or let it go.
+    public func rowAppeared(_ firstIndex: Int) { laidOut.insert(firstIndex) }
+    public func rowDisappeared(_ firstIndex: Int) { laidOut.remove(firstIndex) }
+
+    /// Where ⌥↑ and ⌥↓ count from: the message they went to last while it is still in
+    /// view; else the end while following; else the first row laid out.
+    private var userReference: Int {
+        if let userCursor, laidOut.contains(userCursor) { return userCursor }
+        if follow.following { return Int.max }
+        return laidOut.min() ?? Int.max
+    }
+
+    private var userIndices: [Int] { cells.filter { $0.kind == .user }.map(\.index) }
+
+    /// ⌥↑: the user's message before the one in view, its top at the view's top. From the
+    /// end, the latest. Before the first held, earlier cells are fetched first.
+    public func previousUserMessage() async {
+        let from = userReference
+        if let target = userIndices.last(where: { $0 < from }) {
+            scroll(toUser: target)
+            return
+        }
+        guard hasEarlier else { return }
+        try? await loadEarlier()
+        if let target = userIndices.last(where: { $0 < from }) { scroll(toUser: target) }
+    }
+
+    /// ⌥↓: the user's message after the one in view; after the last, the end.
+    public func nextUserMessage() {
+        let from = userReference
+        guard from != Int.max, let target = userIndices.first(where: { $0 > from }) else {
+            userCursor = nil
+            jumpToLatest()
+            return
+        }
+        scroll(toUser: target)
+    }
+
+    private func scroll(toUser index: Int) {
+        userCursor = index
+        handle(.leftEnd)
+        cellSerial &+= 1
+        cellRequest = CellRequest(index: index, serial: cellSerial)
     }
 
     private func handle(_ event: FollowState.Event) {
@@ -519,6 +574,17 @@ import Observation
     private func set<T: Equatable>(_ key: ReferenceWritableKeyPath<TranscriptModel, T>, _ value: T)
     {
         if self[keyPath: key] != value { self[keyPath: key] = value }
+    }
+}
+
+/// A cell the transcript view scrolls to; `serial` tells two asks for the same cell apart.
+public struct CellRequest: Hashable, Sendable {
+    public let index: Int
+    public let serial: Int
+
+    public init(index: Int, serial: Int) {
+        self.index = index
+        self.serial = serial
     }
 }
 

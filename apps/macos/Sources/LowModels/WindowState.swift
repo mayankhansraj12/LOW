@@ -34,6 +34,10 @@ public enum SessionRequest: String, Hashable, Sendable {
     case toggleLastTool
     /// `transcript.latest`: jump to the latest.
     case latest
+    /// `transcript.prev_user`, `transcript.next_user`: the user's message before or after
+    /// the one in view.
+    case previousUserMessage
+    case nextUserMessage
     /// `reply.copy`: copy the last reply.
     case copyReply
     /// `approval.allow_once`, `approval.allow_always`, `approval.deny`: the approval card's

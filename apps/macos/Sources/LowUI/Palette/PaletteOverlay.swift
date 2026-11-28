@@ -27,6 +27,8 @@ struct PaletteOverlay: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            // A palette the composer opens (`/help`, `/theme`) hands its choices here too.
+            .onAppear { [app, handOff] in app.paletteHandOff = handOff }
             .overlay {
                 if let palette = app.palette {
                     ZStack(alignment: .top) {
