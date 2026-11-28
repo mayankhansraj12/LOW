@@ -836,6 +836,10 @@ fn back_and_run_setup_again_leave_settings() {
         h.state().model.route,
         Route::Models(low_view::app::ModelsView::Installed)
     );
+    assert!(
+        h.state().effects.contains(&Effect::LoadModels),
+        "the model manager loads its overview"
+    );
 }
 
 /// The real host: a change goes through the effects into config.toml, in place, keeping
