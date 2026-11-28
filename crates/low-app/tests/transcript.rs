@@ -1270,6 +1270,72 @@ fn pill(h: &Harness<'_, SessionUi>) -> bool {
         .is_some()
 }
 
+/// The session's keys of the keyboard map (7.1): Alt+Up and Alt+Down move between the
+/// user's messages, Mod+Shift+C copies the last reply, Mod+L goes to the composer, and a
+/// key changed in `[keys]` is the one that works.
+#[test]
+fn the_session_keys_follow_the_keyboard_map() {
+    use low_view::keymap::{Action as KeyAction, Chord, Keymap, Platform};
+    let rec = Recorder::default();
+    let mut h = recorded(false, &rec);
+    long_chat(&mut h, 20);
+    h.run_ok();
+    let end = offset(&h);
+    assert!(end > 0.0);
+    h.key_press_modifiers(egui::Modifiers::ALT, Key::ArrowUp);
+    h.run_ok();
+    let up = offset(&h);
+    assert!(up < end, "{up} < {end}");
+    assert!(!h.state().transcript().follow().following());
+    h.key_press_modifiers(egui::Modifiers::ALT, Key::ArrowUp);
+    h.run_ok();
+    let second = offset(&h);
+    assert!(second < up);
+    h.key_press_modifiers(egui::Modifiers::ALT, Key::ArrowDown);
+    h.run_ok();
+    assert!(offset(&h) > second, "on to the later message");
+
+    // One event, so the frame that copies is the one looked at.
+    h.event(egui::Event::Key {
+        key: Key::C,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+    });
+    h.step();
+    let copied = h
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .any(|c| matches!(c, egui::OutputCommand::CopyText(t) if t.starts_with("Answer 19:")));
+    assert!(copied, "the last reply was copied");
+    h.run_ok();
+
+    h.key_press_modifiers(egui::Modifiers::COMMAND, Key::L);
+    h.run_ok();
+    assert!(
+        h.get_by_role_and_label(Role::MultilineTextInput, "Message")
+            .is_focused()
+    );
+
+    // Rebound in `[keys]`: Ctrl+Alt+R shows reasoning, Ctrl+T does nothing any more.
+    let mut map = Keymap::new(Platform::current());
+    map.set(
+        KeyAction::ToggleReasoning,
+        vec![Chord::parse("ctrl+alt+r").unwrap()],
+    );
+    h.state_mut().set_keymap(map);
+    let shown = h.state().state.show_thinking;
+    h.key_press_modifiers(egui::Modifiers::CTRL, Key::T);
+    h.run_ok();
+    assert_eq!(h.state().state.show_thinking, shown);
+    h.key_press_modifiers(egui::Modifiers::CTRL | egui::Modifiers::ALT, Key::R);
+    h.run_ok();
+    assert_ne!(h.state().state.show_thinking, shown);
+}
+
 #[test]
 fn at_the_end_a_transcript_that_gets_shorter_keeps_following() {
     let rec = Recorder::default();

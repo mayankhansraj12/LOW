@@ -355,6 +355,8 @@ pub struct Transcript {
     list_id: Option<Id>,
     stats: FrameStats,
     frame: u64,
+    /// The previous (false) or next (true) message of the user's was asked for.
+    to_user: Option<bool>,
 }
 
 impl Default for Transcript {
@@ -387,6 +389,7 @@ impl Transcript {
             list_id: None,
             stats: FrameStats::default(),
             frame: 0,
+            to_user: None,
         }
     }
 
@@ -435,7 +438,6 @@ impl Transcript {
         };
         let width = column.min(area.width() - 2.0 * pad).max(1.0).floor();
         let compact = ctx.content_rect().width() < t.layout.breakpoint_compact;
-        self.session_keys(&ctx, state, &mut out);
         self.observe(state, now);
 
         if state.cells.is_empty() && state.pending.is_empty() && !problem_block(state) {
@@ -1056,31 +1058,29 @@ impl Transcript {
     // -----------------------------------------------------------------------------------
     // Keys
 
-    /// Ctrl+O opens or closes the last tool; Ctrl+T shows or hides reasoning (ui-spec.md
-    /// 7.1, the session's keys).
-    fn session_keys(&mut self, ctx: &Context, state: &AppState, out: &mut Vec<Action>) {
-        let (o, t) = ctx.input_mut(|i| {
-            (
-                i.consume_key(Modifiers::CTRL, Key::O),
-                i.consume_key(Modifiers::CTRL, Key::T),
-            )
-        });
-        if o && let Some(i) = state.cells.iter().rposition(|c| c.kind == CellKind::Tool) {
-            let open = self.tool_open(i, state, ToolSteps::Grouped).is_open();
-            self.blocks.set_open(i, !open);
-            // A step in a group shows when its group is open.
-            if let Some(r) = self
-                .rows
-                .iter()
-                .find(|r| r.first <= i && i < r.end && r.end - r.first > 1)
-            {
-                let first = r.first;
-                self.blocks.set_open(first, true);
-            }
+    /// "Open or close the last tool" (`tool.toggle_last`, Ctrl+O): the session view takes
+    /// the key through the keyboard map.
+    pub fn toggle_last_tool(&mut self, state: &AppState) {
+        let Some(i) = state.cells.iter().rposition(|c| c.kind == CellKind::Tool) else {
+            return;
+        };
+        let open = self.tool_open(i, state, ToolSteps::Grouped).is_open();
+        self.blocks.set_open(i, !open);
+        // A step in a group shows when its group is open.
+        if let Some(r) = self
+            .rows
+            .iter()
+            .find(|r| r.first <= i && i < r.end && r.end - r.first > 1)
+        {
+            let first = r.first;
+            self.blocks.set_open(first, true);
         }
-        if t {
-            out.push(Action::ToggleThinking);
-        }
+    }
+
+    /// Scroll to the previous (`next` false) or next message of the user's
+    /// (`transcript.prev_user`, `transcript.next_user`: Alt+Up, Alt+Down), on the next frame.
+    pub fn to_user_message(&mut self, next: bool) {
+        self.to_user = Some(next);
     }
 
     /// With the transcript focused (one Tab stop): Up and Down move between blocks, which
@@ -1195,9 +1195,9 @@ impl Transcript {
         })
     }
 
-    /// Page Up, Page Down and Home with focus in the transcript (or nowhere); Alt+Up and
-    /// Alt+Down to the previous and next message of the user's. `Some(None)`: jump to the
-    /// end (Page Down at the end). End and Mod+Down are [`Self::jump_keys`].
+    /// Page Up, Page Down and Home with focus in the transcript (or nowhere); the previous
+    /// and next message of the user's when [`Self::to_user_message`] asked. `Some(None)`:
+    /// jump to the end (Page Down at the end). End and Mod+Down are [`Self::jump_keys`].
     fn scroll_keys(
         &mut self,
         ctx: &Context,
@@ -1207,7 +1207,6 @@ impl Transcript {
         max_off: f32,
         view_h: f32,
     ) -> Option<Option<f32>> {
-        let typing = ctx.text_edit_focused();
         let free = focused || ctx.memory(|m| m.focused()).is_none();
         let page = (view_h - 2.0 * look_gap() - 24.0).max(view_h * 0.5);
         ctx.input_mut(|i| {
@@ -1223,23 +1222,23 @@ impl Transcript {
                     return Some(if y >= max_off { None } else { Some(y) });
                 }
             }
-            if !typing {
-                let users = self
-                    .rows
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, r)| r.user)
-                    .map(|(k, _)| pos[k] - look_gap());
-                if i.consume_key(Modifiers::ALT, Key::ArrowUp) {
-                    let prev = users.rev().find(|y| *y < offset - 1.0);
-                    return prev.map(Some);
-                }
-                if i.consume_key(Modifiers::ALT, Key::ArrowDown) {
-                    let next = users.into_iter().find(|y| *y > offset + 1.0);
-                    return Some(next.filter(|y| *y < max_off));
-                }
-            }
             None
+        })
+        .or_else(|| {
+            // The previous or next message of the user's, asked for by its key.
+            let next = self.to_user.take()?;
+            let mut users = self
+                .rows
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.user)
+                .map(|(k, _)| pos[k] - look_gap());
+            if next {
+                let y = users.find(|y| *y > offset + 1.0);
+                Some(y.filter(|y| *y < max_off))
+            } else {
+                users.rev().find(|y| *y < offset - 1.0).map(Some)
+            }
         })
     }
 

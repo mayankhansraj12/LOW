@@ -384,6 +384,8 @@ impl Shell {
         let settings = transcript_settings(&self.exec.host().config().app);
         for v in self.views.values_mut() {
             v.ui.set_transcript_settings(settings);
+            // `[keys]` may have changed too.
+            v.ui.set_keymap(self.model.keymap.clone());
         }
         theme::apply(ctx, self.look());
         self.cache.clear();
@@ -481,6 +483,7 @@ impl Shell {
         );
         ui.set_embedded(true);
         ui.set_plan(plan);
+        ui.set_keymap(self.model.keymap.clone());
         // Tool steps, wide transcript and wrap code, as Settings › Appearance has them.
         ui.set_transcript_settings(transcript_settings(&self.exec.host().config().app));
         // The user's own commands, and the folder's when it is trusted.
@@ -675,8 +678,9 @@ impl Shell {
         }
     }
 
-    /// Actions of the keyboard map the model does not carry out (`Request::Action`). Those
-    /// of the session view (focus, the turn, the transcript, approvals) are its own keys.
+    /// Actions of the keyboard map the model does not carry out (`Request::Action`): the
+    /// app's, and those of the session on screen (focus, the turn, the transcript), which
+    /// its view carries out.
     fn action(&mut self, a: Action, ctx: &egui::Context) {
         match a {
             Action::SearchSessions => {
@@ -699,7 +703,12 @@ impl Shell {
                 }
             }
             Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-            _ => {}
+            // The session on screen's own: the composer, the turn, the transcript.
+            a => {
+                if let Some(v) = self.active_view() {
+                    v.session_action(ctx, a);
+                }
+            }
         }
     }
 

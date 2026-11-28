@@ -28,8 +28,9 @@ use egui::RichText;
 use low_core::commands::{self, UserCommand};
 use low_core::engine::EngineHandle;
 use low_types::{Event, Level, Op, Pending, Snapshot, TodoStatus};
+use low_view::keymap::{Action as KeyAction, Keymap, Platform};
 use low_view::slash::{self, UiCommand};
-use low_view::{AppState, Theme, UiPrefs};
+use low_view::{AppState, CellKind, Theme, UiPrefs};
 use std::path::PathBuf;
 
 /// Where a session's operations go.
@@ -98,6 +99,8 @@ pub struct SessionUi {
     command_items: Vec<CommandItem>,
     /// The server log of the problem's error block is open.
     log_open: bool,
+    /// The keyboard map (`[keys]`), for the session's own keys (ui-spec.md 7.1).
+    keymap: Keymap,
 }
 
 /// What the session view asks of the shell around it.
@@ -150,6 +153,70 @@ impl SessionUi {
             commands: Vec::new(),
             command_items: Vec::new(),
             log_open: false,
+            keymap: Keymap::new(Platform::current()),
+        }
+    }
+
+    /// The keyboard map the session's own keys follow (`[keys]` of config.toml).
+    pub fn set_keymap(&mut self, keymap: Keymap) {
+        self.keymap = keymap;
+    }
+
+    /// Carry out a session action of the keyboard map (7.1), from its key or the palette.
+    /// `false` for an action that is not the session view's.
+    pub fn session_action(&mut self, ctx: &egui::Context, action: KeyAction) -> bool {
+        match action {
+            KeyAction::FocusComposer => self.focus_composer(ctx),
+            KeyAction::StopTurn => {
+                if self.state.busy {
+                    self.sink.send(Op::Interrupt);
+                }
+            }
+            KeyAction::ToggleReasoning => self.toggle_thinking(),
+            KeyAction::ToggleLastTool => self.transcript.toggle_last_tool(&self.state),
+            KeyAction::JumpToLatest => self.transcript.jump(),
+            KeyAction::PreviousMessage => self.transcript.to_user_message(false),
+            KeyAction::NextMessage => self.transcript.to_user_message(true),
+            KeyAction::CopyReply => {
+                let last = self
+                    .state
+                    .cells
+                    .iter()
+                    .rev()
+                    .find(|c| c.kind == CellKind::Assistant && !c.text.trim().is_empty());
+                if let Some(c) = last {
+                    ctx.copy_text(c.text.clone());
+                }
+            }
+            _ => return false,
+        }
+        ctx.request_repaint();
+        true
+    }
+
+    /// The session's own keys, through the keyboard map: taken before the composer and the
+    /// transcript see them. Moving between the user's messages waits while text is being
+    /// typed (Alt+Up moves the caret in it); in an empty composer it works.
+    fn session_keys(&mut self, ctx: &egui::Context) {
+        if ctx.memory(|m| m.top_modal_layer().is_some()) {
+            return;
+        }
+        const KEYS: [KeyAction; 6] = [
+            KeyAction::FocusComposer,
+            KeyAction::ToggleReasoning,
+            KeyAction::ToggleLastTool,
+            KeyAction::PreviousMessage,
+            KeyAction::NextMessage,
+            KeyAction::CopyReply,
+        ];
+        let typing = ctx.text_edit_focused() && !self.input.is_empty();
+        for action in KEYS {
+            if typing && matches!(action, KeyAction::PreviousMessage | KeyAction::NextMessage) {
+                continue;
+            }
+            for _ in crate::ui::palette::take_bound(ctx, &self.keymap, action) {
+                self.session_action(ctx, action);
+            }
         }
     }
 
@@ -292,6 +359,7 @@ impl SessionUi {
             theme::apply(&ctx, Look::new(&self.theme));
             self.applied = self.theme.name.clone();
         }
+        self.session_keys(&ctx);
         self.header_area(ui);
         // In the app the shell mounts the inspector in its own pane.
         if self.side && !self.embedded {

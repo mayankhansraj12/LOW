@@ -125,8 +125,14 @@ pub fn keys_of(chord: Chord, platform: Platform) -> Keys {
 
 /// Take the key presses bound to `action` out of this frame's input; their chords, in order.
 pub(crate) fn take_chords(ctx: &Context, model: &AppModel, action: Action) -> Vec<Chord> {
-    let bound = model.keymap.chords(action);
-    let platform = model.keymap.platform();
+    take_bound(ctx, &model.keymap, action)
+}
+
+/// Take the key presses `keymap` binds to `action` out of this frame's input; their
+/// chords, in order.
+pub fn take_bound(ctx: &Context, keymap: &keymap::Keymap, action: Action) -> Vec<Chord> {
+    let bound = keymap.chords(action);
+    let platform = keymap.platform();
     let mut taken = Vec::new();
     ctx.input_mut(|i| {
         i.events.retain(|e| match e {
