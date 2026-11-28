@@ -420,11 +420,13 @@ public struct ContextSummary: Hashable, Sendable {
     }
 
     /// The right side before the meter: for a local model with known speeds "read 118
-    /// tok/s · wrote 12.4 tok/s"; for a cloud model with a cost, the session's cost.
+    /// tok/s · wrote 12.4 tok/s"; for a cloud model who pays (7.9): "$0.042", "$0.042 +"
+    /// when some requests had no price, "no price", "ChatGPT plan". An older host, which
+    /// does not say who pays, gets the cost when there is one.
     public var rates: String? {
         guard let status else { return nil }
         let stats = status.stats
-        if isLocal {
+        let speeds: String? = {
             var parts: [String] = []
             if let read = stats.lastReadTps, read > 0 {
                 parts.append("read " + StatusFormat.speed(read))
@@ -433,8 +435,13 @@ public struct ContextSummary: Hashable, Sendable {
                 parts.append("wrote " + StatusFormat.speed(wrote))
             }
             return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        }()
+        if status.billing == nil || status.billing == .unknown {
+            if isLocal { return speeds }
+            return stats.costUsd > 0 ? StatusFormat.money(stats.costUsd) : nil
         }
-        return stats.costUsd > 0 ? StatusFormat.money(stats.costUsd) : nil
+        let words = UsageWords.sessionCost(stats, billing: status.billing, price: status.price)
+        return words.status ?? (status.billing == .local || isLocal ? speeds : nil)
     }
 
     /// The context meter.

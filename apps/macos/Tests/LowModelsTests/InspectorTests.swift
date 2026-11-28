@@ -657,7 +657,7 @@ struct InspectorTests {
             facts.session.map { "\($0.label): \($0.value)" } == [
                 "Turns: 1", "Requests: 1", "Tokens read: 4.7K · 0 from cache",
                 "Tokens written: 998", "Time reading: 11.4 s", "Time writing: 21.4 s",
-                "Time in tools: 0.0 s", "Folder: /Users/demo/code/parsekit",
+                "Time in tools: 0.0 s", "Cost: Local", "Folder: /Users/demo/code/parsekit",
             ])
         #expect(facts.sessionID == "20261127-0915-k3f9aq")
         #expect(facts.resumeCommand == "low --resume 20261127-0915-k3f9aq")

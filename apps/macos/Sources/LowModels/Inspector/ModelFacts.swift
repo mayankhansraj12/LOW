@@ -20,7 +20,8 @@ public struct ModelFacts: Equatable, Sendable {
     public var detail: String?
     /// A local model's last speeds: "Reads 413 tok/s", "Writes 46.7 tok/s".
     public var speeds: [String]
-    /// A cloud model: the session's cost, "$0.042".
+    /// A cloud model: who pays and the session's cost (7.9), "$0.042", "Included in your
+    /// ChatGPT plan", "No price for this model".
     public var cost: String?
     /// The "This session" card: turns, requests, tokens, time, cost and folder.
     public var session: [ContextFacts.Fact]
@@ -51,23 +52,40 @@ public struct ModelFacts: Equatable, Sendable {
             state = nil
             detail = status.meter.window > 0 ? "\(W.tokens(status.meter.window)) context" : nil
             speeds = []
-            cost = W.money(stats.costUsd)
+            cost = nil
         }
+        // Who pays (7.9); an older host, which does not say, words it as before.
+        let words: String? =
+            switch status.billing {
+            case nil, .unknown: isLocal ? nil : W.money(stats.costUsd)
+            default:
+                UsageWords.sessionCost(stats, billing: status.billing, price: status.price)
+                    .inspector
+            }
+        if !isLocal { cost = words }
         let usage = stats.usage
+        var read =
+            "\(W.tokens(usage.input + usage.cacheRead + usage.cacheWrite)) · "
+            + "\(W.tokens(usage.cacheRead)) from cache"
+        if usage.cacheWrite > 0 { read += " · \(W.tokens(usage.cacheWrite)) written to cache" }
         var rows = [
             ContextFacts.Fact("Turns", W.count(stats.turns)),
             ContextFacts.Fact("Requests", W.count(stats.requests)),
-            ContextFacts.Fact(
-                "Tokens read",
-                "\(W.tokens(usage.input + usage.cacheRead + usage.cacheWrite)) · "
-                    + "\(W.tokens(usage.cacheRead)) from cache"
-            ),
+            ContextFacts.Fact("Tokens read", read),
             ContextFacts.Fact("Tokens written", W.tokens(usage.output)),
+        ]
+        if let reasoning = usage.reasoning, reasoning > 0 {
+            rows.append(ContextFacts.Fact("Reasoning tokens", W.tokens(reasoning)))
+        }
+        rows += [
             ContextFacts.Fact("Time reading", W.took(ms: ModelFacts.ms(stats.readMs))),
             ContextFacts.Fact("Time writing", W.took(ms: ModelFacts.ms(stats.genMs))),
             ContextFacts.Fact("Time in tools", W.took(ms: stats.toolMs)),
         ]
-        if let cost { rows.append(ContextFacts.Fact("Cost", cost)) }
+        if let words { rows.append(ContextFacts.Fact("Cost", words)) }
+        if let price = status.price, status.billing == .metered {
+            rows.append(ContextFacts.Fact("Price", UsageWords.price(price)))
+        }
         if !cwd.isEmpty { rows.append(ContextFacts.Fact("Folder", cwd)) }
         session = rows
         sessionID = id.rawValue

@@ -217,4 +217,45 @@ struct UsageFormatTests {
         _ = cache.bars(s.series, version: 2, metric: .tokens, width: 640, height: 120)
         #expect(cache.layouts == 4)
     }
+
+    @Test("the status line and the inspector say who pays, as the fixture words it")
+    @MainActor func statusAndInspector() throws {
+        let f = try Self.format()
+        let id: SessionID = "20261129-0915-k3f9aq"
+        for c in f.sessionCost {
+            var status = Status(model: c.billing == .local ? "local/bonsai-2.5-27b" : "anthropic/claude-opus-5-5")
+            status.stats = c.stats
+            status.billing = c.billing
+            status.price = c.price
+            let line = StatusModel(session: id, client: FakeHost(), env: .testing())
+            line.reset(SessionState(id: id, cwd: "/p", totalCells: 0, cells: [], status: status))
+            // `nil`: the speeds, which these stats do not have.
+            #expect(line.rates == c.status, "\(c.case)")
+            let facts = ModelFacts(status: status, session: id, cwd: "/p")
+            let cost = facts.session.first { $0.label == "Cost" }?.value
+            #expect(cost == c.inspector, "\(c.case)")
+        }
+        // A metered session also shows its price and what it wrote to the cache.
+        var status = Status(model: "anthropic/claude-opus-5-5")
+        status.stats.usage.input = 1200
+        status.stats.usage.cacheRead = 48000
+        status.stats.usage.cacheWrite = 900
+        status.stats.usage.reasoning = 300
+        status.billing = .metered
+        var rate = Rate(id: "shipped:2026-11-29:434e229b", input: 4, output: 20)
+        rate.asOf = "2026-11-29"
+        status.price = rate
+        let facts = ModelFacts(status: status, session: id, cwd: "")
+        let rows = Dictionary(uniqueKeysWithValues: facts.session.map { ($0.label, $0.value) })
+        #expect(rows["Tokens read"] == "50.1K · 48K from cache · 900 written to cache")
+        #expect(rows["Reasoning tokens"] == "300")
+        #expect(rows["Price"] == "$4 in / $20 out per million tokens · as of 29 Nov 2026")
+        // A local model keeps its speeds on the line.
+        var local = Status(model: "local/bonsai-2.5-27b")
+        local.billing = .local
+        local.stats.lastReadTps = 400
+        let line = StatusModel(session: id, client: FakeHost(), env: .testing())
+        line.reset(SessionState(id: id, cwd: "/p", totalCells: 0, cells: [], status: local))
+        #expect(line.rates == "read 400 tok/s")
+    }
 }
