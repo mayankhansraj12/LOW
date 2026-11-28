@@ -98,8 +98,9 @@ pub fn ensure(paths: &Paths, keys: &Keys) -> std::io::Result<String> {
             }
             Ok(id)
         }
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => read(&file)
-            .ok_or_else(|| std::io::Error::other("the saved host id cannot be read")),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            read(&file).ok_or_else(|| std::io::Error::other("the saved host id cannot be read"))
+        }
         Err(e) => Err(e),
     }
 }
@@ -151,7 +152,10 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(path(&paths)).unwrap().permissions().mode();
+            let mode = std::fs::metadata(path(&paths))
+                .unwrap()
+                .permissions()
+                .mode();
             assert_eq!(mode & 0o777, 0o600);
         }
         // Another LOW_HOME is another host.
