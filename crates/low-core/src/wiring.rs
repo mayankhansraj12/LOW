@@ -82,17 +82,84 @@ fn anthropic_target(
 
 const DEFAULT_LOCAL_URL: &str = "http://127.0.0.1:8080/v1";
 
+/// The window when neither the config nor the catalog names one.
+const CHATGPT_DEFAULT_WINDOW: u32 = 128_000;
+
 /// A ChatGPT plan slot as a target. Bails, without the network, when the slot is not
-/// signed in or its plan use is off.
-fn chatgpt_target(
+/// signed in or its plan use is off. An empty `model` is the first one the plan lists.
+async fn chatgpt_target(
     id: &str,
     model: String,
     pc: Option<&ProviderConfig>,
     keys: &Keys,
     ep: &AuthEndpoints,
 ) -> anyhow::Result<Target> {
-    let _ = (id, model, pc, keys, ep);
-    bail!("signing in with ChatGPT is not implemented yet")
+    use crate::auth::chatgpt::{self, ChatGptAuth};
+    use low_types::SignInState;
+    let auth = ChatGptAuth::new(id, keys.clone(), keys.paths(), ep.clone());
+    let account = auth.account().unwrap_or_default();
+    match account.state {
+        SignInState::SignedIn => {}
+        SignInState::Expired => bail!(
+            "your ChatGPT sign-in has expired or was disconnected; sign in again: \
+             `low auth login {id}`"
+        ),
+        SignInState::None | SignInState::SignedOut => {
+            bail!("not signed in to ChatGPT: run `low auth login {id}`")
+        }
+    }
+    if !account.plan_usage {
+        bail!(
+            "ChatGPT plan use isn't enabled for LOW: enable it with `low auth login {id} \
+             --consent`, or use an API key"
+        );
+    }
+    let configured = |m: &str| {
+        pc.and_then(|pc| pc.models.iter().find(|c| c.id == m))
+            .and_then(|c| c.context_window)
+    };
+    let mut window = (!model.is_empty()).then(|| configured(&model)).flatten();
+    let mut model = model;
+    if model.is_empty() || window.is_none() {
+        // The plan's catalog: its first model, and the window it names.
+        match chatgpt::catalog(&auth, ep).await {
+            Ok(v) => {
+                if model.is_empty() {
+                    model = chatgpt::listed(&v)
+                        .into_iter()
+                        .next()
+                        .map(|m| m.id)
+                        .with_context(|| format!("the ChatGPT plan of `{id}` lists no models"))?;
+                    window = configured(&model);
+                }
+                if window.is_none() {
+                    window = v["models"]
+                        .as_array()
+                        .and_then(|ms| ms.iter().find(|m| m["slug"].as_str() == Some(&model)))
+                        .and_then(|m| m["context_window"].as_u64())
+                        .and_then(|w| u32::try_from(w).ok())
+                        .filter(|w| *w > 0);
+                }
+            }
+            Err(e) if model.is_empty() => bail!("cannot list the ChatGPT plan's models: {e}"),
+            Err(e) => tracing::debug!("no window from the ChatGPT catalog: {e}"),
+        }
+    }
+    let provider = low_providers::responses::OpenAiResponses::new(id, &ep.api, auth);
+    Ok(Target {
+        provider: Arc::new(provider),
+        label: format!("{id}/{model}"),
+        model,
+        kind: ProviderKind::OpenAiResponses,
+        thinking: None,
+        sampling: SamplingProfiles::default(),
+        window: window.unwrap_or(CHATGPT_DEFAULT_WINDOW),
+        read_tps: None,
+        server: None,
+        owned_server: None,
+        // Plan usage: there is nothing to price.
+        pricing: None,
+    })
 }
 
 /// [`resolve_in`] with the process's default keychain and the production sign-in
@@ -132,6 +199,13 @@ pub async fn resolve_in(
             "anthropic",
             low_providers::anthropic::DEFAULT_MODEL,
         )),
+        // `chatgpt` (or a slot of that type) alone: the first model its plan lists.
+        Some(s)
+            if !s.contains('/')
+                && crate::settings::provider_kind(cfg, s) == ProviderType::Chatgpt =>
+        {
+            Some(ModelRef::new(s.as_str(), ""))
+        }
         Some(s) => Some(
             s.parse()
                 .map_err(anyhow::Error::msg)
@@ -174,7 +248,7 @@ pub async fn resolve_in(
                 );
             }
             ProviderType::Chatgpt => {
-                return chatgpt_target(&r.provider, r.model, Some(pc), keys, ep);
+                return chatgpt_target(&r.provider, r.model, Some(pc), keys, ep).await;
             }
         };
         let url = pc
@@ -256,7 +330,7 @@ pub async fn resolve_in(
             Ok(t)
         }
         "anthropic" => anthropic_target("anthropic", r.model, None, None, cfg, keys),
-        "chatgpt" => chatgpt_target("chatgpt", r.model, None, keys, ep),
+        "chatgpt" => chatgpt_target("chatgpt", r.model, None, keys, ep).await,
         other => {
             bail!("unknown provider `{other}`; add it under [providers.{other}] in config.toml")
         }

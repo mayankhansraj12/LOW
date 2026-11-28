@@ -629,7 +629,19 @@ impl Host {
     async fn target(&self, req: &ModelRequest, cfg: &Config) -> anyhow::Result<Target> {
         match &self.inner.targets {
             Some(f) => f(req),
-            None => wiring::resolve(req, cfg, &self.inner.paths, &|_| {}).await,
+            None => {
+                // The host's own keychain and endpoints, as its jobs use.
+                let env = self.inner.jobs.env();
+                wiring::resolve_in(
+                    req,
+                    cfg,
+                    &self.inner.paths,
+                    &|_| {},
+                    &env.keys,
+                    &env.endpoints.chatgpt,
+                )
+                .await
+            }
         }
     }
 

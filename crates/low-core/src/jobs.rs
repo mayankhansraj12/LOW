@@ -1,4 +1,5 @@
-//! Background jobs for the app: model downloads, API key checks and model lists.
+//! Background jobs for the app: model downloads, API key checks, model lists, and signing
+//! in to and out of ChatGPT (a sign-in reports [`JobEvent::OpenUrl`] once).
 //!
 //! [`crate::host::Host::start_job`] returns a [`JobId`] at once; the job then reports on
 //! the host's event stream as [`AppEvent::Job`]: `Started`, any number of `Progress` (at
@@ -8,8 +9,9 @@
 //! quits) keeps its `.part` files and stays listed in `<state>/jobs.json`, so starting the
 //! same spec again resumes it. API keys given to a job are never logged or echoed.
 
+use crate::auth::chatgpt::{self, LoginOptions, LoginProgress};
 use crate::config::edit::Added;
-use crate::config::{Config, Paths};
+use crate::config::{Config, Paths, ProviderType};
 use crate::models::{self, Machine, PullProgress};
 use crate::secrets::Keys;
 use crate::setup::{self, Endpoints};
@@ -287,6 +289,14 @@ impl Jobs {
             {
                 return *id;
             }
+            // One sign-in per provider at a time: the browser answers only one listener.
+            if let JobSpec::SignIn { provider, .. } = &spec
+                && let Some((id, _)) = st.running.iter().find(|(_, r)| {
+                    matches!(&r.spec, JobSpec::SignIn { provider: p, .. } if p == provider)
+                })
+            {
+                return *id;
+            }
             let id = JobId(self.next.fetch_add(1, Ordering::SeqCst));
             st.running.insert(
                 id,
@@ -314,9 +324,15 @@ impl Jobs {
                     jobs.run_validate(provider, key, &cfg, &cancel).await
                 }
                 JobSpec::ListModels { provider } => jobs.run_list(provider, &cfg, &cancel).await,
-                JobSpec::SignIn { .. } | JobSpec::SignOut { .. } => {
-                    Outcome::failed("not implemented")
+                JobSpec::SignIn {
+                    provider,
+                    consent,
+                    fresh,
+                } => {
+                    jobs.run_sign_in(id, provider, *consent, *fresh, &cfg, &cancel)
+                        .await
                 }
+                JobSpec::SignOut { provider } => jobs.run_sign_out(provider, &cfg, &cancel).await,
             };
             after(out.config_changed);
             jobs.state.lock().unwrap().running.remove(&id);
@@ -620,6 +636,89 @@ impl Jobs {
                 config_changed: false,
             },
             Err(e) => Outcome::failed(e),
+        }
+    }
+}
+
+impl Jobs {
+    async fn run_sign_in(
+        &self,
+        id: JobId,
+        provider: &str,
+        consent: bool,
+        fresh: bool,
+        cfg: &Config,
+        cancel: &CancellationToken,
+    ) -> Outcome {
+        if crate::settings::provider_kind(cfg, provider) != ProviderType::Chatgpt {
+            return Outcome::failed(format!("{provider} does not sign in; it takes an API key"));
+        }
+        let opts = LoginOptions {
+            slot: provider.to_string(),
+            consent,
+            fresh,
+            port: chatgpt::auth_port_from_env(),
+            timeout: chatgpt::LOGIN_TIMEOUT,
+        };
+        // The page to open is sent once; the other steps are quick and not reported.
+        let on = |p: LoginProgress| {
+            if let LoginProgress::OpenUrl(url) = p {
+                self.emit(id, JobEvent::OpenUrl { url });
+            }
+        };
+        let ep = &self.env.endpoints.chatgpt;
+        match chatgpt::login(&self.env.keys, &self.paths, ep, opts, &on, cancel.clone()).await {
+            Ok(result) => {
+                let who = result
+                    .account
+                    .label
+                    .clone()
+                    .unwrap_or_else(|| "your ChatGPT account".into());
+                let message = if result.account.plan_usage {
+                    format!("Signed in as {who}")
+                } else {
+                    format!(
+                        "Signed in as {who}, but ChatGPT plan use isn't enabled for LOW. \
+                         Enable it, or use an API key."
+                    )
+                };
+                Outcome {
+                    ok: true,
+                    message,
+                    data: serde_json::to_value(&result).ok(),
+                    config_changed: false,
+                }
+            }
+            Err(e) => Outcome::failed(e.user_message()),
+        }
+    }
+
+    async fn run_sign_out(
+        &self,
+        provider: &str,
+        cfg: &Config,
+        cancel: &CancellationToken,
+    ) -> Outcome {
+        if crate::settings::provider_kind(cfg, provider) != ProviderType::Chatgpt {
+            return Outcome::failed(format!("{provider} does not sign in"));
+        }
+        let ep = &self.env.endpoints.chatgpt;
+        // Not cancelled half-way: the tokens are always cleared once revocation was tried.
+        let _ = cancel;
+        match chatgpt::sign_out(&self.env.keys, &self.paths, ep, provider).await {
+            Ok(result) => Outcome {
+                ok: true,
+                message: if result.revoked {
+                    "Signed out of ChatGPT".into()
+                } else {
+                    "Signed out on this computer. OpenAI did not confirm it; you can \
+                     disconnect LOW in ChatGPT settings."
+                        .into()
+                },
+                data: serde_json::to_value(&result).ok(),
+                config_changed: false,
+            },
+            Err(e) => Outcome::failed(format!("Could not sign out of ChatGPT: {e}")),
         }
     }
 }

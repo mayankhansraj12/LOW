@@ -81,8 +81,32 @@ pub struct AuthorizeParams<'a> {
 /// The authorize URL for `p`. It is sent to the browser only through the loopback
 /// server's redirect, never shown or logged.
 pub fn authorize_url(ep: &AuthEndpoints, p: &AuthorizeParams<'_>) -> String {
-    let _ = (ep, p);
-    unimplemented!("not implemented")
+    let mut q = form_urlencoded::Serializer::new(String::new());
+    q.append_pair("response_type", "code")
+        .append_pair("client_id", p.client_id)
+        .append_pair("redirect_uri", p.redirect_uri)
+        .append_pair("scope", SCOPES)
+        .append_pair("resource", RESOURCE)
+        .append_pair("state", p.state)
+        .append_pair("nonce", p.nonce)
+        .append_pair("code_challenge", p.code_challenge)
+        .append_pair("code_challenge_method", "S256")
+        .append_pair("ext_agent_host_id", p.host_id);
+    if p.first_registration {
+        // Only on a first registration; the hints identify an account already registered.
+        q.append_pair("agent_name_hint", AGENT_NAME_HINT);
+    } else {
+        if let Some(hint) = p.id_token_hint {
+            q.append_pair("id_token_hint", hint);
+        }
+        if let Some(hint) = p.login_hint {
+            q.append_pair("login_hint", hint);
+        }
+    }
+    if p.consent {
+        q.append_pair("prompt", "consent");
+    }
+    format!("{}?{}", ep.authorize, q.finish())
 }
 
 /// The token endpoint's answer. `Debug` shows no token.
@@ -160,6 +184,134 @@ impl TokenError {
     }
 }
 
+/// How long one request to the sign-in server may take.
+const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn http() -> reqwest::Client {
+    low_providers::http::client(std::time::Duration::from_secs(10))
+}
+
+fn form(pairs: &[(&str, &str)]) -> String {
+    form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(pairs)
+        .finish()
+}
+
+/// The form body of an authorization-code exchange.
+pub(crate) fn exchange_body(
+    client_id: &str,
+    code: &str,
+    verifier: &str,
+    redirect_uri: &str,
+) -> String {
+    form(&[
+        ("grant_type", "authorization_code"),
+        ("client_id", client_id),
+        ("code", code),
+        ("code_verifier", verifier),
+        ("redirect_uri", redirect_uri),
+        ("resource", RESOURCE),
+    ])
+}
+
+/// The form body of a refresh. No `scope`, so the grant stays as it is.
+pub(crate) fn refresh_body(client_id: &str, refresh_token: &str) -> String {
+    form(&[
+        ("grant_type", "refresh_token"),
+        ("client_id", client_id),
+        ("refresh_token", refresh_token),
+        ("resource", RESOURCE),
+    ])
+}
+
+/// The request id OpenAI gave an answer, for messages and logs.
+pub(crate) fn request_id(headers: &reqwest::header::HeaderMap) -> Option<String> {
+    ["x-request-id", "openai-request-id"]
+        .iter()
+        .find_map(|h| headers.get(*h)?.to_str().ok())
+        .map(str::to_string)
+}
+
+/// The OAuth error code in an error body: `{"error": "code"}`, `{"error": {"code": …}}`
+/// or `{"code": …}`.
+pub(crate) fn error_code(body: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(body).ok()?;
+    let code = match &v["error"] {
+        Value::String(s) => Some(s.as_str()),
+        Value::Object(o) => o
+            .get("code")
+            .and_then(Value::as_str)
+            .or_else(|| o.get("type").and_then(Value::as_str)),
+        _ => None,
+    }
+    .or_else(|| v["code"].as_str())?;
+    (!code.is_empty()).then(|| code.to_string())
+}
+
+/// Why a token request failed, from its answer. The body is read for its code only.
+fn failure(status: u16, body: &str, request_id: Option<String>) -> TokenError {
+    let code = error_code(body);
+    tracing::debug!(
+        status,
+        code = code.as_deref().unwrap_or("-"),
+        request_id = request_id.as_deref().unwrap_or("-"),
+        "the sign-in server refused a token request"
+    );
+    match code {
+        Some(c) if c == "invalid_client" => TokenError::InvalidClient,
+        Some(code) if status < 500 => TokenError::Grant { code },
+        _ => TokenError::Status { status, request_id },
+    }
+}
+
+fn unreachable(e: reqwest::Error) -> TokenError {
+    TokenError::Unreachable(e.without_url().to_string())
+}
+
+/// POST `body` to the token endpoint and read the tokens.
+async fn token_request(ep: &AuthEndpoints, body: String) -> Result<TokenResponse, TokenError> {
+    let resp = http()
+        .post(&ep.token)
+        .header(
+            reqwest::header::CONTENT_TYPE,
+            "application/x-www-form-urlencoded",
+        )
+        .header(reqwest::header::ACCEPT, "application/json")
+        .timeout(REQUEST_TIMEOUT)
+        .body(body)
+        .send()
+        .await
+        .map_err(unreachable)?;
+    let status = resp.status().as_u16();
+    let rid = request_id(resp.headers());
+    let text = resp.text().await.map_err(unreachable)?;
+    if !(200..300).contains(&status) {
+        return Err(failure(status, &text, rid));
+    }
+    let tokens: TokenResponse = serde_json::from_str(&text).map_err(|e| {
+        TokenError::BadReply(format!(
+            "the token answer does not parse ({})",
+            parse_problem(&e)
+        ))
+    })?;
+    if tokens.access_token.is_empty() {
+        return Err(TokenError::BadReply(
+            "the token answer holds no access token".into(),
+        ));
+    }
+    Ok(tokens)
+}
+
+/// What kind of parse error, without the input (which would hold tokens).
+fn parse_problem(e: &serde_json::Error) -> &'static str {
+    match e.classify() {
+        serde_json::error::Category::Io => "i/o",
+        serde_json::error::Category::Syntax => "not JSON",
+        serde_json::error::Category::Data => "unexpected fields",
+        serde_json::error::Category::Eof => "cut off",
+    }
+}
+
 /// Exchange an authorization code (with its PKCE verifier and the same redirect URI).
 pub async fn exchange_code(
     ep: &AuthEndpoints,
@@ -168,8 +320,7 @@ pub async fn exchange_code(
     verifier: &str,
     redirect_uri: &str,
 ) -> Result<TokenResponse, TokenError> {
-    let _ = (ep, client_id, code, verifier, redirect_uri);
-    Err(TokenError::BadReply("not implemented".into()))
+    token_request(ep, exchange_body(client_id, code, verifier, redirect_uri)).await
 }
 
 /// Renew the tokens. The refresh token rotates: the answer's replaces it.
@@ -178,8 +329,7 @@ pub async fn refresh(
     client_id: &str,
     refresh_token: &str,
 ) -> Result<TokenResponse, TokenError> {
-    let _ = (ep, client_id, refresh_token);
-    Err(TokenError::BadReply("not implemented".into()))
+    token_request(ep, refresh_body(client_id, refresh_token)).await
 }
 
 /// Revoke a refresh token at the endpoint discovery names. `Ok` once OpenAI confirmed.
@@ -188,6 +338,49 @@ pub async fn revoke(
     client_id: &str,
     refresh_token: &str,
 ) -> Result<(), TokenError> {
-    let _ = (ep, client_id, refresh_token);
-    Err(TokenError::BadReply("not implemented".into()))
+    let resp = http()
+        .get(&ep.discovery)
+        .timeout(REQUEST_TIMEOUT)
+        .send()
+        .await
+        .map_err(unreachable)?;
+    let status = resp.status().as_u16();
+    if !(200..300).contains(&status) {
+        return Err(TokenError::Status {
+            status,
+            request_id: request_id(resp.headers()),
+        });
+    }
+    let doc: Value = resp.json().await.map_err(unreachable)?;
+    let Some(endpoint) = doc["revocation_endpoint"]
+        .as_str()
+        .filter(|u| !u.is_empty())
+    else {
+        return Err(TokenError::BadReply(
+            "OpenID discovery names no revocation endpoint".into(),
+        ));
+    };
+    let body = form(&[
+        ("token", refresh_token),
+        ("token_type_hint", "refresh_token"),
+        ("client_id", client_id),
+    ]);
+    let resp = http()
+        .post(endpoint)
+        .header(
+            reqwest::header::CONTENT_TYPE,
+            "application/x-www-form-urlencoded",
+        )
+        .timeout(REQUEST_TIMEOUT)
+        .body(body)
+        .send()
+        .await
+        .map_err(unreachable)?;
+    let status = resp.status().as_u16();
+    let rid = request_id(resp.headers());
+    if status == 200 {
+        return Ok(());
+    }
+    let text = resp.text().await.unwrap_or_default();
+    Err(failure(status, &text, rid))
 }
