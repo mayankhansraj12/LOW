@@ -1899,6 +1899,16 @@ pub enum SettingsEffect {
         key: String,
         value: Value,
     },
+    /// Take a key of config.toml out, or a whole table, keeping comments and layout, and
+    /// reload the host's configuration: "Default" effort, "Automatic" port, a custom
+    /// server removed.
+    Unset(String),
+    /// Give an action of the keyboard map these chords in `[keys]` (`[]`: none), or back to
+    /// its default (`None`), and reload the host's configuration.
+    SetKeys {
+        action: String,
+        chords: Option<Vec<String>>,
+    },
     /// Write `ui.toml`.
     Prefs {
         theme: Option<String>,

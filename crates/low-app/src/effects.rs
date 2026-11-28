@@ -337,6 +337,8 @@ impl Executor {
                 Outcome::Settings(SettingsOutcome::Keys(key_rows(&h.config(), s.keys())))
             }),
             e @ (E::Set { .. }
+            | E::Unset(_)
+            | E::SetKeys { .. }
             | E::Prefs { .. }
             | E::SaveKey { .. }
             | E::RemoveKey(_)
@@ -763,6 +765,8 @@ fn settings_write(setup: &Setup, host: &Host, e: SettingsEffect) -> Option<Setti
                 reload(result).map(|()| serde_json::to_value(host.config()).unwrap_or_default());
             SettingsOutcome::ServerSaved { name, result }
         }
+        // Seam S2: KEYS writes `[keys]` and takes keys out; until then nothing changes.
+        E::Unset(_) | E::SetKeys { .. } => return None,
         _ => return None,
     })
 }
