@@ -546,8 +546,9 @@ impl ModelsState {
     }
 
     /// What a model picker says at the right of a row: a local model's state ("Ready",
-    /// "Loading", "Could not load"), or when it is stopped its fit ("Fits", "Tight", "Too
-    /// big"), else "Stopped". Nothing for other models.
+    /// "Loading", "Could not load"), or when it is stopped its fit when it does not fit
+    /// well ("Tight", "Too big"), else "Stopped" (ui-spec.md 5.17, as the Mac app says it).
+    /// Nothing for other models.
     pub fn row_note(&self, row: &ModelRow) -> Option<&'static str> {
         if row.source != ModelRowSource::Local {
             return None;
@@ -557,10 +558,9 @@ impl ModelsState {
             ModelState::Loading => "Loading",
             ModelState::Failed(_) => "Could not load",
             ModelState::Stopped => match row.fit {
-                Some(Fit::Fits) => "Fits",
                 Some(Fit::Tight) => "Tight",
                 Some(Fit::NoFit) => "Too big",
-                Some(Fit::Unknown) | None => "Stopped",
+                Some(Fit::Fits | Fit::Unknown) | None => "Stopped",
             },
         })
     }
@@ -1448,6 +1448,12 @@ mod tests {
         let mut fits = row("local/q", "Local models", ModelRowSource::Local);
         fits.fit = Some(Fit::Tight);
         assert_eq!(m.models.row_note(&fits), Some("Tight"));
+        fits.fit = Some(Fit::Fits);
+        assert_eq!(
+            m.models.row_note(&fits),
+            Some("Stopped"),
+            "as the Mac app says it"
+        );
 
         // ModelsChanged reads them again.
         let fx = m.apply(crate::app::AppAction::Host(
