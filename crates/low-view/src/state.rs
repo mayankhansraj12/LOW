@@ -45,6 +45,11 @@ pub struct Cell {
     /// Reasoning cells: how long the block took, in milliseconds, as the committed answer
     /// says ("Thought for 14 s").
     pub elapsed_ms: Option<u64>,
+    /// Tool cells: how many lines the whole output has, also past what `text` keeps
+    /// ("212 lines · last 60 shown").
+    pub lines: u32,
+    /// The output so far ends inside a line (counted in `lines`).
+    open_line: bool,
 }
 
 impl Cell {
@@ -62,7 +67,21 @@ impl Cell {
             item: None,
             attachments: Vec::new(),
             elapsed_ms: None,
+            lines: 0,
+            open_line: false,
         }
+    }
+
+    /// Count the lines of `chunk`, the next part of a tool's output.
+    fn count_lines(&mut self, chunk: &str) {
+        if chunk.is_empty() {
+            return;
+        }
+        let breaks = chunk.bytes().filter(|b| *b == b'\n').count() as u32;
+        let open_before = u32::from(self.open_line);
+        self.open_line = !chunk.ends_with('\n');
+        // A line left open before is closed by the chunk's first break, or goes on.
+        self.lines = self.lines - open_before + breaks + u32::from(self.open_line);
     }
 }
 
@@ -328,6 +347,7 @@ impl AppState {
                     let cell = &mut self.cells[i];
                     if cell.text.is_empty() {
                         cell.text = text.chars().take(MAX_TOOL_OUTPUT).collect();
+                        cell.count_lines(&text);
                     }
                     if cell.summary.is_none() {
                         cell.summary = Some(ToolSummary {
@@ -537,6 +557,7 @@ impl AppState {
                     if self.cells[i].text.len() < MAX_TOOL_OUTPUT {
                         self.cells[i].text.push_str(chunk);
                     }
+                    self.cells[i].count_lines(chunk);
                     self.bump(i);
                 }
             }
@@ -1102,6 +1123,33 @@ mod tests {
         s.apply(&finished("c1"));
         assert!(s.busy);
         assert_eq!(s.phase, Phase::Reading);
+    }
+
+    #[test]
+    fn a_tool_cell_counts_every_line_of_its_output_past_the_cap() {
+        let mut s = AppState::new(&snap(), false);
+        s.apply(&Event::ToolStarted {
+            call: "c1".into(),
+            name: "bash".into(),
+            title: "bash cargo test".into(),
+        });
+        let out = |chunk: &str| Event::ToolOutput {
+            call: "c1".into(),
+            chunk: chunk.into(),
+        };
+        let lines = |s: &AppState| s.cells.last().unwrap().lines;
+        assert_eq!(lines(&s), 0);
+        s.apply(&out("a\nb"));
+        assert_eq!(lines(&s), 2);
+        s.apply(&out("c\n"));
+        assert_eq!(lines(&s), 2, "b goes on as bc");
+        s.apply(&out(""));
+        s.apply(&out("d"));
+        assert_eq!(lines(&s), 3);
+        // Far past what the cell keeps: still counted (`d` goes on as `dx`).
+        let long = "x\n".repeat(MAX_TOOL_OUTPUT);
+        s.apply(&out(&long));
+        assert_eq!(lines(&s) as usize, 2 + MAX_TOOL_OUTPUT);
     }
 
     #[test]
