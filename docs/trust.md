@@ -1,0 +1,92 @@
+# Project settings and workspace trust
+
+A project can carry its own LOW settings in its folder. Because anyone could have written
+them (a repository you just cloned, say), LOW uses them only in folders you have said you
+trust.
+
+## The two project files
+
+| File | What it is for |
+|---|---|
+| `.low/settings.toml` | Settings shared with everyone who works on the repository. Commit it. |
+| `.low/settings.local.toml` | Your own settings for this folder on this computer. Do not commit it. |
+
+Both hold the same things, and only what belongs to a session:
+
+```toml
+default_effort = "medium"   # off, low, medium, high, xhigh or max
+
+[permissions]
+default_mode = "accept-edits"
+allow = ["bash(cargo test*)", "edit(src/**)"]
+ask = ["bash(git *)"]
+deny = ["bash(git push*)"]
+add_dirs = ["../shared-lib"]
+
+[context]
+warn_pct = 60
+
+[memory]
+files = ["AGENTS.md"]
+
+[anthropic]
+fallbacks = "off"
+```
+
+Anything else (`default_model`, `[ui]`, `[app]`, `[local]`, `[providers]`, `[keys]`, or a
+misspelt table) is an error that names the file and the table, and a trusted folder's
+sessions do not start until it is fixed. Those settings belong to you or to this computer,
+so they stay in `config.toml` ([config.md](config.md)).
+
+## Which setting wins
+
+From lowest to highest:
+
+1. LOW's defaults
+2. `config.toml`
+3. `.low/settings.toml`
+4. `.low/settings.local.toml`
+5. the command line (`--effort`, `--mode`, `--allow`)
+
+The rule lists in `[permissions]` (`allow`, `ask`, `deny` and `add_dirs`) add up across
+all five, and deny still wins over ask, and ask over allow, wherever each rule came from:
+a `deny` in your local file beats an `allow` on the command line. Any other value comes
+from the highest layer that sets it.
+
+"Always allow, for this project", when LOW asks for permission, adds the rule to
+`.low/settings.toml` and keeps the file's comments.
+
+## Trusting a folder
+
+A folder is **undecided** until you answer. While it is undecided, or after you choose
+"Don't trust", LOW ignores its `.low/settings.toml`, `.low/settings.local.toml` and
+`.low/commands`.
+
+LOW asks "Trust this folder?" before the first session of an undecided folder that has
+something to trust: either settings file, a `.low/commands` folder, or a `LOW.md` or
+`AGENTS.md` that imports other files with `@path` lines.
+
+- **The app** (both the Mac app and the one for Windows and Linux) shows a dialog before
+  the session opens. "Don't trust" is the default and what Esc does. The session opens
+  once the answer is saved.
+- **The terminal** asks before the interface starts: `Trust ~/code/website? [y/N]`.
+- **`low -p`** never asks; an undecided folder is not trusted.
+
+Settings › Projects shows each folder's answer with its "Trusted" toggle, and "Not
+decided yet" for a folder that has not been answered. The toggle changes the answer;
+trusting asks first.
+
+## Where answers are kept
+
+Answers are kept in `trust.toml` in the state folder (`~/.local/state/low/` on macOS and
+Linux, `%LOCALAPPDATA%\low\state\` on Windows), one line per folder, by its full path:
+
+```toml
+[folders]
+"/Users/you/code/website" = true
+"/Users/you/Downloads/someone-elses-repo" = false
+```
+
+You can edit it by hand; LOW changes only the line of the folder you answer for, and keeps
+your comments. Before this file existed, the "Trusted" toggle was kept in `projects.toml`;
+those folders are copied into `trust.toml` the first time LOW starts without one.
