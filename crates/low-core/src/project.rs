@@ -43,12 +43,23 @@ pub struct Projects {
     file: PathBuf,
     list: Vec<Project>,
     trust: Trust,
+    paths: Paths,
+    /// `trust.toml` as it was when read: its modification time and size.
+    trust_version: Option<(std::time::SystemTime, u64)>,
 }
 
-/// `p.trusted` and `p.trust_pending` as `trust.toml` and the folder say.
+/// `p.trusted` and `p.trust_pending` as `trust.toml` and the folder say, and `p.missing`
+/// as the disk does.
 fn with_trust(trust: &Trust, p: &mut Project) {
     p.trusted = trust.decision(&p.path) == Some(true);
     p.trust_pending = trust::is_pending(trust, &p.path);
+    p.missing = !p.path.is_dir();
+}
+
+/// A file's modification time and size, to see that it changed.
+fn version_of(file: &Path) -> Option<(std::time::SystemTime, u64)> {
+    let md = std::fs::metadata(file).ok()?;
+    Some((md.modified().ok()?, md.len()))
 }
 
 impl Projects {
@@ -62,6 +73,7 @@ impl Projects {
             .map(|f| f.project)
             .unwrap_or_default();
         let mut trust = Trust::load(paths);
+        let mut trust_version = version_of(trust.file());
         if !trust.exists() {
             let mut any = false;
             for p in list.iter().filter(|p| p.trusted) {
@@ -70,11 +82,32 @@ impl Projects {
             if any && let Err(e) = trust.save() {
                 tracing::warn!("cannot write {}: {e}", trust.file().display());
             }
+            trust_version = version_of(trust.file());
         }
         for p in &mut list {
             with_trust(&trust, p);
         }
-        Self { file, list, trust }
+        Self {
+            file,
+            list,
+            trust,
+            paths: paths.clone(),
+            trust_version,
+        }
+    }
+
+    /// Read `trust.toml` again when another process (a terminal `low`) wrote an answer
+    /// since, and look at each project's folder again (trust, waiting for trust, missing).
+    /// Answers are written as they are given ([`Projects::save`]), so none is lost.
+    pub fn refresh(&mut self) {
+        let now = version_of(self.trust.file());
+        if now != self.trust_version {
+            self.trust = Trust::load(&self.paths);
+            self.trust_version = now;
+        }
+        for p in &mut self.list {
+            with_trust(&self.trust, p);
+        }
     }
 
     /// Pinned first, then the most recently opened. Whether a folder waits for trust is
@@ -225,6 +258,7 @@ impl Projects {
     /// `trust.toml`.
     pub fn save(&mut self) -> std::io::Result<()> {
         self.trust.save()?;
+        self.trust_version = version_of(self.trust.file());
         if let Some(dir) = self.file.parent() {
             std::fs::create_dir_all(dir)?;
         }
