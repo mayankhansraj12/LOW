@@ -496,7 +496,11 @@ impl Engine {
             &cfg.config.permissions,
             cfg.mode,
             &cfg.cwd,
-            cfg.auto_allowed,
+            if cfg.auto_allowed {
+                crate::permissions::AutoBasis::Flag
+            } else {
+                crate::permissions::AutoBasis::None
+            },
         );
         perms.add_readable(&session_dir);
         let now = jiff::ZonedDateTime::now()
@@ -1220,6 +1224,7 @@ impl Engine {
                 list_limit: self.ctx.policy.list_limit(),
                 call_id: format!("mention:{raw}"),
                 live: None,
+                sandbox: None,
             };
             match read.run(input, &cx).await {
                 Ok(out) => {
@@ -2955,6 +2960,7 @@ impl Engine {
             list_limit: self.ctx.policy.list_limit(),
             call_id: call_id.to_string(),
             live: None,
+            sandbox: None,
         }
     }
 

@@ -1,7 +1,8 @@
 //! Tools the model can call.
 //!
 //! The tool set and its descriptions are fixed for an epoch (changing them would break the
-//! cached prefix). Small local models get the "lean" descriptions.
+//! cached prefix). Small local models get the "lean" descriptions. Tools from outside LOW
+//! (MCP servers) come from a [`ToolSource`], read again when an epoch starts.
 
 mod bash;
 mod edit;
@@ -9,6 +10,7 @@ mod fetch;
 mod fs;
 mod grep;
 mod meta;
+mod task;
 mod todo;
 
 pub use bash::Bash;
@@ -17,10 +19,11 @@ pub use fetch::Fetch;
 pub use fs::{Glob, Read, Write};
 pub use grep::Grep;
 pub use meta::{Ask, ExitPlan};
+pub use task::Task;
 pub use todo::{TodoTool, render as todo_render};
 
 use async_trait::async_trait;
-use low_types::{PreviewKind, Todo, ToolKind, ToolSpec};
+use low_types::{Level, PreviewKind, Todo, ToolKind, ToolSpec};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -90,6 +93,8 @@ pub struct ToolCx {
     pub call_id: String,
     /// Live output chunks (bash) for the UI.
     pub live: Option<tokio::sync::mpsc::UnboundedSender<String>>,
+    /// The OS sandbox shell commands run in; `None` runs them as v0.1 did.
+    pub sandbox: Option<Arc<crate::sandbox::Sandbox>>,
 }
 
 impl ToolCx {
@@ -194,7 +199,8 @@ pub enum ToolError {
 
 #[async_trait]
 pub trait Tool: Send + Sync {
-    fn name(&self) -> &'static str;
+    /// The name the model calls it by (`read`, `mcp__tracker__create_issue`).
+    fn name(&self) -> &str;
     fn kind(&self) -> ToolKind;
     fn spec(&self, profile: Profile) -> ToolSpec;
     /// e.g. `read src/lib.rs:1-150`; frontends title a call rebuilt from a session log the
@@ -209,7 +215,38 @@ pub trait Tool: Send + Sync {
     fn preview(&self, _input: &Value, _cx: &ToolCx) -> Option<(PreviewKind, String)> {
         None
     }
+    /// The tool name permission rules and hooks' `match` use for it, and the text their
+    /// pattern is matched against, when that is not the call's name and its command, URL
+    /// or paths: `("mcp", "tracker:create_issue")` for an MCP tool.
+    fn rule_subject(&self, _input: &Value) -> Option<(&'static str, String)> {
+        None
+    }
     async fn run(&self, input: Value, cx: &ToolCx) -> Result<ToolOutput, ToolError>;
+}
+
+/// The tools a [`ToolSource`] offers for one profile, and the [`ToolSource::stamp`] they
+/// were read at.
+#[derive(Clone, Default)]
+pub struct ToolSet {
+    pub tools: Vec<Arc<dyn Tool>>,
+    pub stamp: u64,
+}
+
+/// Tools from outside LOW: an MCP server's. The engine reads them when an epoch starts
+/// and keeps them for the epoch, so the cached prefix holds.
+#[async_trait]
+pub trait ToolSource: Send + Sync {
+    /// The tools as known now, from caches only: no process starts and nothing waits on
+    /// the network. In a fixed order.
+    fn tools(&self, profile: Profile) -> ToolSet;
+    /// Bumped whenever [`ToolSource::tools`] would answer differently.
+    fn stamp(&self) -> u64;
+    /// Some tools have never been listed, so the first turn of an epoch should
+    /// [`ToolSource::list`] before it sends anything.
+    fn wants_listing(&self) -> bool;
+    /// List what has not been listed (this may start servers), bounded by their start
+    /// timeouts and `cancel`. Notices for the user, such as a server that did not start.
+    async fn list(&self, cancel: &CancellationToken) -> Vec<(Level, String)>;
 }
 
 /// All built-in tools, sorted by name (the order is part of the cached prefix).
@@ -226,7 +263,7 @@ pub fn registry() -> Vec<Arc<dyn Tool>> {
         Arc::new(TodoTool),
         Arc::new(Write),
     ];
-    v.sort_by_key(|t| t.name());
+    v.sort_by(|a, b| a.name().cmp(b.name()));
     v
 }
 
@@ -376,6 +413,7 @@ pub(crate) mod testutil {
             list_limit: 50,
             call_id: "t1".into(),
             live: None,
+            sandbox: None,
         }
     }
 
@@ -422,8 +460,25 @@ mod tests {
     }
 
     #[test]
+    fn task_is_a_meta_tool_outside_the_registry() {
+        assert!(registry().iter().all(|t| t.name() != "task"));
+        let spec = Task.spec(Profile::Full);
+        assert_eq!(spec.name, "task");
+        assert_eq!(Task.kind(), ToolKind::Meta);
+        assert_eq!(
+            spec.input_schema["required"],
+            serde_json::json!(["description", "prompt"])
+        );
+        assert_eq!(
+            Task.title(&serde_json::json!({"description": "Find the parser"})),
+            "task Find the parser"
+        );
+    }
+
+    #[test]
     fn registry_is_sorted_and_unique() {
-        let names: Vec<&str> = registry().iter().map(|t| t.name()).collect();
+        let tools = registry();
+        let names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
         let mut sorted = names.clone();
         sorted.sort();
         sorted.dedup();

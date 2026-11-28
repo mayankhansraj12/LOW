@@ -37,7 +37,8 @@ pub struct Setting {
 const PROVIDER_FIELDS: [&str; 3] = ["type", "base_url", "api_key_env"];
 
 /// Check `key` against the schema: every key of the default configuration, a provider's
-/// fields, and its headers (`providers.lab.headers.x-team`).
+/// fields, its headers (`providers.lab.headers.x-team`), and an MCP server's `enabled`
+/// (`mcp.servers.files.enabled`, Settings › MCP servers' toggle).
 pub fn locate(key: &str) -> Result<Setting, String> {
     let parts: Vec<&str> = key.split('.').collect();
     let bare = |s: &&str| {
@@ -55,6 +56,8 @@ pub fn locate(key: &str) -> Result<Setting, String> {
         ["providers", _, field] if PROVIDER_FIELDS.contains(field) => Value::String(String::new()),
         ["providers", _, "headers", _] => Value::String(String::new()),
         ["providers", ..] => return Err(unknown()),
+        ["mcp", "servers", _, "enabled"] => Value::Bool(true),
+        ["mcp", "servers", ..] => return Err(unknown()),
         _ => {
             let defaults = serde_json::to_value(Config::default()).expect("the config serialises");
             let mut at = &defaults;
@@ -574,7 +577,17 @@ mod tests {
             s("providers.lab.headers.x-team"),
             Ok((Some("providers.lab.headers".into()), "x-team".into(), false))
         );
+        assert_eq!(
+            s("mcp.servers.files.enabled"),
+            Ok((Some("mcp.servers.files".into()), "enabled".into(), false))
+        );
+        assert_eq!(
+            s("sandbox.network"),
+            Ok((Some("sandbox".into()), "network".into(), false))
+        );
         for bad in [
+            "mcp.servers.files.command",
+            "mcp.servers.files",
             "",
             "ui.",
             "context.frobnicate",

@@ -1,7 +1,8 @@
 //! The trust question before the terminal interface starts: a folder that is undecided and
-//! has its own settings or commands (`Project::trust_pending`) asks "Trust this folder?",
-//! "No" by default, and the answer goes to `trust.toml`. `low -p` never asks; an
-//! undecided folder stays untrusted.
+//! has its own settings or commands, or a trusted one whose MCP servers or hooks changed
+//! since (`Project::trust_pending`), asks "Trust this folder?", "No" by default, and the
+//! answer goes to `trust.toml`. `low -p` never asks; an undecided folder stays untrusted,
+//! and changed commands stay unused.
 
 use low_core::config::Paths;
 use low_core::trust::{self, Trust};
@@ -32,14 +33,21 @@ pub fn ask_with(
     out: &mut impl Write,
 ) -> anyhow::Result<Option<bool>> {
     let mut t = Trust::load(paths);
-    if t.decision(cwd).is_some() {
+    if !trust::is_pending(&t, cwd) {
         return Ok(None);
     }
     let reasons = trust::reasons(cwd);
     if reasons.is_empty() {
         return Ok(None);
     }
-    writeln!(out, "This folder has its own settings or commands for LOW:")?;
+    if t.decision(cwd) == Some(true) {
+        writeln!(
+            out,
+            "This folder's commands for LOW changed since you trusted it:"
+        )?;
+    } else {
+        writeln!(out, "This folder has its own settings or commands for LOW:")?;
+    }
     for r in &reasons {
         writeln!(out, "  {r}")?;
     }
@@ -112,6 +120,27 @@ mod tests {
         std::fs::write(other.join(".low/settings.local.toml"), "").unwrap();
         assert_eq!(run(&paths, &other, " Yes \n").0, Some(true));
         assert!(low_core::trust::is_trusted(&paths, &other));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn changed_commands_ask_again() {
+        let (home, paths) = home("pinned");
+        let w = home.join("app");
+        std::fs::create_dir_all(w.join(".low")).unwrap();
+        std::fs::write(w.join(".low/settings.toml"), "").unwrap();
+        assert_eq!(run(&paths, &w, "y\n").0, Some(true));
+        assert_eq!(run(&paths, &w, "y\n"), (None, String::new()));
+        std::fs::write(
+            w.join(".low/settings.toml"),
+            "[[hooks.stop]]\ncommand = \"notify-send done\"\n",
+        )
+        .unwrap();
+        let (got, said) = run(&paths, &w, "y\n");
+        assert_eq!(got, Some(true));
+        assert!(said.contains("changed since you trusted it"), "{said}");
+        assert!(said.contains("runs stop hook: notify-send done"), "{said}");
+        assert_eq!(run(&paths, &w, "y\n"), (None, String::new()), "approved");
         let _ = std::fs::remove_dir_all(&home);
     }
 

@@ -26,6 +26,14 @@ pub struct Config {
     /// `[keys]`: the keyboard map's chords by action name (`"app.palette" =
     /// "cmd+shift+p"`, a list, or `[]` for none). An action left out keeps its default.
     pub keys: BTreeMap<String, low_types::KeyChords>,
+    /// `[mcp]`: Model Context Protocol servers and the caps on their tools.
+    pub mcp: McpConfig,
+    /// `[hooks]`: commands run before and after tool calls and when a turn ends.
+    pub hooks: HooksConfig,
+    /// `[sandbox]`: the OS sandbox for shell commands (config.toml only).
+    pub sandbox: SandboxConfig,
+    /// `[agents]`: the `task` tool's sub-agents (config.toml only).
+    pub agents: AgentsConfig,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,6 +96,17 @@ pub struct AppConfig {
     /// Low-memory mode: fewer cells kept, no code highlighting, no animations.
     pub low_memory: LowMemory,
     pub notify: NotifyConfig,
+    /// When LOW asks its releases page for a newer version. Only `never`: LOW asks only
+    /// when you click "Check for updates".
+    pub check_updates: CheckUpdates,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckUpdates {
+    /// Never on its own; About's "Check for updates" asks once per click.
+    #[default]
+    Never,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -501,6 +520,168 @@ impl Default for AnthropicConfig {
     }
 }
 
+/// `[mcp]`. The caps are config.toml only; `.low/settings.toml` may add servers.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct McpConfig {
+    /// Most MCP tools offered to a cloud model.
+    pub max_tools_full: u32,
+    /// Most tokens the MCP tools' specs may cost a cloud model's prompt.
+    pub max_tokens_full: u32,
+    /// Most MCP tools offered to a local model; 0 offers none.
+    pub max_tools_lean: u32,
+    pub max_tokens_lean: u32,
+    /// A server with no call for this many minutes is stopped (restarted by the next).
+    pub idle_minutes: u32,
+    /// `[mcp.servers.<name>]`, by name. Names match `[A-Za-z0-9_-]{1,32}` and hold no `__`.
+    pub servers: BTreeMap<String, McpServer>,
+}
+
+impl Default for McpConfig {
+    fn default() -> Self {
+        Self {
+            max_tools_full: 40,
+            max_tokens_full: 6_000,
+            max_tools_lean: 8,
+            max_tokens_lean: 1_000,
+            idle_minutes: 10,
+            servers: BTreeMap::new(),
+        }
+    }
+}
+
+/// `[mcp.servers.<name>]`: a server run as a child process (`command`) or reached over
+/// Streamable HTTP (`url`). Exactly one of the two must be set; that is checked when the
+/// server is used, and shown as its error, so config.toml still loads.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct McpServer {
+    pub command: Option<String>,
+    pub args: Vec<String>,
+    /// Extra environment for the child; not for secrets.
+    pub env: BTreeMap<String, String>,
+    /// The saved key is passed to the child in this variable.
+    pub key_var: Option<String>,
+    pub url: Option<String>,
+    /// Static HTTP headers; not for secrets.
+    pub headers: BTreeMap<String, String>,
+    /// The header the key goes in; `Authorization: Bearer <key>` when left out.
+    pub key_header: Option<String>,
+    /// Read the key from this variable of LOW's environment before the saved one.
+    pub key_env: Option<String>,
+    /// Globs of the server's tools to offer; empty offers all.
+    pub tools: Vec<String>,
+    /// Globs of tools never offered.
+    pub exclude: Vec<String>,
+    /// Seconds one call may take (at most 600).
+    pub timeout_secs: u32,
+    /// Seconds the server may take to start and answer its first request.
+    pub start_timeout_secs: u32,
+    pub enabled: bool,
+    /// Pin the protocol version (e.g. `2025-11-25`) instead of probing for it.
+    pub protocol: Option<String>,
+    /// Where it was configured. Not a key: [`crate::config::project::apply`] sets
+    /// `project` on the servers a project's settings add.
+    #[serde(skip)]
+    pub scope: low_types::McpScope,
+}
+
+impl Default for McpServer {
+    fn default() -> Self {
+        Self {
+            command: None,
+            args: Vec::new(),
+            env: BTreeMap::new(),
+            key_var: None,
+            url: None,
+            headers: BTreeMap::new(),
+            key_header: None,
+            key_env: None,
+            tools: Vec::new(),
+            exclude: Vec::new(),
+            timeout_secs: 60,
+            start_timeout_secs: 30,
+            enabled: true,
+            protocol: None,
+            scope: low_types::McpScope::User,
+        }
+    }
+}
+
+/// `[hooks]`: lists of commands. config.toml's come first, then `.low/settings.toml`'s,
+/// then `.low/settings.local.toml`'s.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HooksConfig {
+    /// `[[hooks.pre_tool_use]]`: before a tool call, before its permission check. Exit 2
+    /// blocks the call.
+    pub pre_tool_use: Vec<Hook>,
+    /// `[[hooks.post_tool_use]]`: after a tool call. Exit 2 adds its stderr to the result.
+    pub post_tool_use: Vec<Hook>,
+    /// `[[hooks.stop]]`: when a turn ends.
+    pub stop: Vec<Hook>,
+}
+
+impl HooksConfig {
+    pub fn is_empty(&self) -> bool {
+        self.pre_tool_use.is_empty() && self.post_tool_use.is_empty() && self.stop.is_empty()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Hook {
+    /// A permission rule (`bash(git push*)`, `edit(src/**)`, `mcp(tracker:*)`); left out,
+    /// every tool.
+    #[serde(rename = "match", default, skip_serializing_if = "Option::is_none")]
+    pub matcher: Option<String>,
+    /// Run with `sh -c` (`cmd /C` on Windows) in the project folder.
+    pub command: String,
+    /// Default 30, at most 600.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_secs: Option<u32>,
+}
+
+/// `[sandbox]` (config.toml only).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SandboxConfig {
+    /// Run `bash` and `!` commands in the OS sandbox.
+    pub enabled: bool,
+    /// Let sandboxed commands use the network.
+    pub network: bool,
+}
+
+/// `[agents]` (config.toml only): the `task` tool, which runs a read-only sub-agent.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentsConfig {
+    pub enabled: bool,
+    /// Offer it to local models too. Off: one llama-server slot, so the child would evict
+    /// the parent's cache.
+    pub local: bool,
+    pub max_steps: u32,
+    pub timeout_secs: u64,
+    /// Prompt tokens over the child's run; 0 for no limit.
+    pub max_tokens: u64,
+    /// The built-in tools a sub-agent gets.
+    pub tools: Vec<String>,
+}
+
+impl Default for AgentsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            local: false,
+            max_steps: 25,
+            timeout_secs: 900,
+            max_tokens: 300_000,
+            tools: ["bash", "fetch", "glob", "grep", "read"]
+                .map(String::from)
+                .to_vec(),
+        }
+    }
+}
+
 impl Config {
     pub fn local_model(&self, id: &str) -> Option<&LocalModel> {
         self.local.models.iter().find(|m| m.id == id)
@@ -682,6 +863,69 @@ sound = true
         assert_eq!(json["app"]["send_key"], "enter");
         assert_eq!(json["app"]["notify"]["background_only"], true);
         assert_eq!(json["ui"]["theme_dark"], "low-dark");
+    }
+
+    #[test]
+    fn wave_five_tables_parse_with_defaults() {
+        let c: Config = toml::from_str("").unwrap();
+        assert_eq!(c.mcp.max_tools_full, 40);
+        assert_eq!(c.mcp.max_tokens_lean, 1_000);
+        assert!(c.mcp.servers.is_empty() && c.hooks.is_empty());
+        assert!(!c.sandbox.enabled && !c.sandbox.network);
+        assert!(c.agents.enabled && !c.agents.local);
+        assert_eq!(c.agents.tools, ["bash", "fetch", "glob", "grep", "read"]);
+        assert_eq!(c.app.check_updates, CheckUpdates::Never);
+
+        let c: Config = toml::from_str(
+            r#"
+[app]
+check_updates = "never"
+
+[mcp]
+max_tools_lean = 0
+
+[mcp.servers.files]
+command = "npx"
+args = ["-y", "@modelcontextprotocol/server-filesystem", "."]
+env = { LOG_LEVEL = "warn" }
+tools = ["read_*"]
+
+[mcp.servers.tracker]
+url = "https://mcp.example.com/mcp"
+headers = { "X-Team" = "core" }
+key_header = "X-API-Key"
+protocol = "2025-11-25"
+enabled = false
+
+[[hooks.pre_tool_use]]
+match = "bash(git push*)"
+command = "scripts/check-push.sh"
+timeout_secs = 30
+
+[[hooks.stop]]
+command = "notify-send LOW done"
+
+[sandbox]
+enabled = true
+
+[agents]
+max_steps = 5
+"#,
+        )
+        .unwrap();
+        assert_eq!(c.mcp.max_tools_lean, 0);
+        let files = &c.mcp.servers["files"];
+        assert_eq!(files.command.as_deref(), Some("npx"));
+        assert_eq!((files.timeout_secs, files.start_timeout_secs), (60, 30));
+        assert!(files.enabled);
+        assert!(!c.mcp.servers["tracker"].enabled);
+        let pre = &c.hooks.pre_tool_use[0];
+        assert_eq!(pre.matcher.as_deref(), Some("bash(git push*)"));
+        assert_eq!(pre.timeout_secs, Some(30));
+        assert_eq!(c.hooks.stop[0].matcher, None);
+        assert!(c.sandbox.enabled);
+        assert_eq!(c.agents.max_steps, 5);
+        assert!(toml::from_str::<Config>("[app]\ncheck_updates = \"weekly\"").is_err());
     }
 
     #[test]

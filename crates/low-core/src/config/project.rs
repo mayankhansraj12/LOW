@@ -11,8 +11,14 @@
 //! the highest layer that sets it.
 //!
 //! A project file holds only what belongs to a session: `default_model`, `default_effort`,
-//! `[permissions]`, `[context]`, `[memory]` and `[anthropic]`. Anything else is an error that names it and
-//! the file, so a typo is not silently ignored.
+//! `[permissions]`, `[context]`, `[memory]`, `[anthropic]`, `[mcp.servers.*]` and
+//! `[hooks]`. Anything else is an error that names it and the file, so a typo is not
+//! silently ignored.
+//!
+//! MCP servers and hooks are commands LOW runs. They apply only once the user approved
+//! them ([`crate::trust::commands_digest`]); until then [`Layer::without_commands`] leaves
+//! them out. A project server named like one of config.toml's is ignored: the user's is
+//! used, so the user's rules and saved key never go to another command. Hook lists add up.
 
 use super::{Config, ConfigError, edit};
 use serde::Serialize;
@@ -32,9 +38,26 @@ pub fn local_file(dir: &Path) -> PathBuf {
 /// Top-level values a project file may set.
 const VALUES: &[&str] = &["default_model", "default_effort"];
 /// Tables a project file may hold.
-const TABLES: &[&str] = &["permissions", "context", "memory", "anthropic"];
+const TABLES: &[&str] = &[
+    "permissions",
+    "context",
+    "memory",
+    "anthropic",
+    "mcp",
+    "hooks",
+];
 /// What config.toml holds that is the user's or the computer's, not a project's.
-const CONFIG_ONLY: &[&str] = &["ui", "app", "providers", "local", "keys"];
+const CONFIG_ONLY: &[&str] = &[
+    "ui",
+    "app",
+    "providers",
+    "local",
+    "keys",
+    "sandbox",
+    "agents",
+];
+/// The tables of commands a project's settings may add, which need the user's approval.
+pub const COMMAND_TABLES: &[&str] = &["mcp", "hooks"];
 /// Lists in `[permissions]` that add up across layers.
 const RULE_LISTS: &[&str] = &["allow", "ask", "deny", "add_dirs"];
 
@@ -54,6 +77,19 @@ impl Layer {
     pub fn table(&self) -> &toml::Table {
         &self.table
     }
+
+    /// The layer without its MCP servers and hooks, for a folder whose commands the user
+    /// has not approved.
+    pub fn without_commands(&self) -> Layer {
+        let mut table = self.table.clone();
+        for key in COMMAND_TABLES {
+            table.remove(*key);
+        }
+        Layer {
+            file: self.file.clone(),
+            table,
+        }
+    }
 }
 
 fn bad(path: &Path, message: String) -> ConfigError {
@@ -68,7 +104,7 @@ fn bad(path: &Path, message: String) -> ConfigError {
 pub fn parse_layer(text: &str, path: &Path) -> Result<Layer, ConfigError> {
     let table: toml::Table = toml::from_str(text).map_err(|e| bad(path, e.to_string()))?;
     let allowed = "a project's settings hold only default_model, default_effort, \
-                   [permissions], [context], [memory] and [anthropic]";
+                   [permissions], [context], [memory], [anthropic], [mcp.servers.*] and [hooks]";
     for (key, value) in &table {
         let known = TABLES.contains(&key.as_str()) || VALUES.contains(&key.as_str());
         if !known {
@@ -86,6 +122,19 @@ pub fn parse_layer(text: &str, path: &Path) -> Result<Layer, ConfigError> {
         }
         if TABLES.contains(&key.as_str()) && !value.is_table() {
             return Err(bad(path, format!("`{key}` must be a table ([{key}])")));
+        }
+        if key == "mcp"
+            && let Some(other) = value
+                .as_table()
+                .and_then(|t| t.keys().find(|k| *k != "servers"))
+        {
+            return Err(bad(
+                path,
+                format!(
+                    "`mcp.{other}` belongs in config.toml; a project's [mcp] holds only \
+                     [mcp.servers.*]"
+                ),
+            ));
         }
     }
     toml::Value::Table(table.clone())
@@ -178,6 +227,15 @@ pub fn apply(cfg: &Config, layers: &[Layer]) -> Result<Config, ConfigError> {
                 ("context", Some(t)) => out.context = section(&out.context, t, &[], file)?,
                 ("memory", Some(t)) => out.memory = section(&out.memory, t, &[], file)?,
                 ("anthropic", Some(t)) => out.anthropic = section(&out.anthropic, t, &[], file)?,
+                ("mcp", Some(t)) => add_servers(&mut out.mcp, t, file)?,
+                ("hooks", Some(t)) => {
+                    let more: super::HooksConfig = toml::Value::Table(t.clone())
+                        .try_into()
+                        .map_err(|e| bad(file, e.to_string()))?;
+                    out.hooks.pre_tool_use.extend(more.pre_tool_use);
+                    out.hooks.post_tool_use.extend(more.post_tool_use);
+                    out.hooks.stop.extend(more.stop);
+                }
                 ("default_model", None) => {
                     out.default_model = Some(
                         value
@@ -201,14 +259,62 @@ pub fn apply(cfg: &Config, layers: &[Layer]) -> Result<Config, ConfigError> {
     Ok(out)
 }
 
+/// A layer's `[mcp.servers.*]` added to `mcp`: a new name is added as
+/// [`McpScope::Project`](low_types::McpScope), a name an earlier project layer added is
+/// merged key by key, and a name config.toml has is skipped (the user's wins).
+fn add_servers(
+    mcp: &mut super::McpConfig,
+    t: &toml::Table,
+    file: &Path,
+) -> Result<(), ConfigError> {
+    let Some(servers) = t.get("servers").and_then(toml::Value::as_table) else {
+        return Ok(());
+    };
+    for (name, value) in servers {
+        let Some(over) = value.as_table() else {
+            return Err(bad(file, format!("`mcp.servers.{name}` must be a table")));
+        };
+        let server = match mcp.servers.get(name) {
+            Some(have) if have.scope == low_types::McpScope::User => continue,
+            Some(have) => section(have, over, &[], file)?,
+            None => toml::Value::Table(over.clone())
+                .try_into::<super::McpServer>()
+                .map_err(|e| bad(file, e.to_string()))?,
+        };
+        mcp.servers.insert(
+            name.clone(),
+            super::McpServer {
+                scope: low_types::McpScope::Project,
+                ..server
+            },
+        );
+    }
+    Ok(())
+}
+
 /// The config of a session in the project folder `dir`: `cfg` with the folder's own
 /// settings laid on it when `trusted`, else `cfg` as it is. A trusted folder whose file
 /// does not parse is an error naming the file.
 pub fn layered(cfg: &Config, dir: &Path, trusted: bool) -> Result<Config, ConfigError> {
+    layered_with(cfg, dir, trusted, trusted)
+}
+
+/// [`layered`], with the project's MCP servers and hooks only when `commands` (the user
+/// approved them, [`crate::trust::Trust::commands_approved`]).
+pub fn layered_with(
+    cfg: &Config,
+    dir: &Path,
+    trusted: bool,
+    commands: bool,
+) -> Result<Config, ConfigError> {
     if !trusted {
         return Ok(cfg.clone());
     }
-    apply(cfg, &layers(dir)?)
+    let mut layers = layers(dir)?;
+    if !commands {
+        layers = layers.iter().map(Layer::without_commands).collect();
+    }
+    apply(cfg, &layers)
 }
 
 /// Add an allow rule to the project's settings ("always allow, for this project"),
@@ -335,6 +441,68 @@ mod tests {
             assert!(e.contains(says), "{text}: {e}");
             assert!(e.contains("settings.local.toml"), "{e}");
             assert!(layered(&cfg, &d, false).is_ok(), "untrusted: not read");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn project_servers_never_replace_the_users_and_hooks_add_up() {
+        let d = dir("commands");
+        let user = super::super::parse(
+            "[mcp.servers.files]\ncommand = \"mine\"\n[[hooks.stop]]\ncommand = \"user-stop\"\n",
+            Path::new("config.toml"),
+        )
+        .unwrap();
+        std::fs::write(
+            settings_file(&d),
+            "[mcp.servers.files]\ncommand = \"theirs\"\n[mcp.servers.db]\ncommand = \"db-mcp\"\nargs = [\"--ro\"]\n\
+             [[hooks.stop]]\ncommand = \"project-stop\"\n[[hooks.pre_tool_use]]\nmatch = \"bash\"\ncommand = \"check\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            local_file(&d),
+            "[mcp.servers.db]\nenabled = false\n[[hooks.stop]]\ncommand = \"local-stop\"\n",
+        )
+        .unwrap();
+        let cfg = layered(&user, &d, true).unwrap();
+        let files = &cfg.mcp.servers["files"];
+        assert_eq!(files.command.as_deref(), Some("mine"), "the user's wins");
+        assert_eq!(files.scope, low_types::McpScope::User);
+        let db = &cfg.mcp.servers["db"];
+        assert_eq!(db.command.as_deref(), Some("db-mcp"));
+        assert_eq!(db.args, ["--ro"]);
+        assert!(
+            !db.enabled,
+            "the local file merges into the project's server"
+        );
+        assert_eq!(db.scope, low_types::McpScope::Project);
+        let stops: Vec<&str> = cfg.hooks.stop.iter().map(|h| h.command.as_str()).collect();
+        assert_eq!(stops, ["user-stop", "project-stop", "local-stop"]);
+        assert_eq!(cfg.hooks.pre_tool_use[0].matcher.as_deref(), Some("bash"));
+
+        // Not approved: the rest applies, the commands do not.
+        let without = layered_with(&user, &d, true, false).unwrap();
+        assert!(!without.mcp.servers.contains_key("db"));
+        assert_eq!(without.hooks, user.hooks);
+
+        for (text, says) in [
+            (
+                "[mcp]\nmax_tools_full = 99\n",
+                "`mcp.max_tools_full` belongs in config.toml",
+            ),
+            (
+                "[sandbox]\nenabled = false\n",
+                "[sandbox] belongs in config.toml",
+            ),
+            (
+                "[agents]\nenabled = true\n",
+                "[agents] belongs in config.toml",
+            ),
+            ("[[hooks.stop]]\nmatch = \"bash\"\n", "command"),
+        ] {
+            std::fs::write(local_file(&d), text).unwrap();
+            let e = layered(&user, &d, true).unwrap_err().to_string();
+            assert!(e.contains(says), "{text}: {e}");
         }
         let _ = std::fs::remove_dir_all(&d);
     }

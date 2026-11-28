@@ -456,7 +456,9 @@ impl SessionOptions {
 /// The config of a session in the folder `cwd`, and whether the folder is trusted: `cfg`
 /// (LOW's defaults and config.toml) with the folder's `.low/settings.toml` and
 /// `.low/settings.local.toml` laid on it, when the folder is trusted. `trusted: None` asks
-/// `trust.toml`, so the terminal and the app agree. A trusted folder whose settings do not
+/// `trust.toml`, so the terminal and the app agree. The folder's MCP servers and hooks are
+/// left out until `trust.toml` approves them as they are now
+/// ([`crate::trust::Trust::commands_approved`]). A trusted folder whose settings do not
 /// parse is an error naming the file.
 pub fn session_config(
     cfg: &Config,
@@ -464,8 +466,14 @@ pub fn session_config(
     cwd: &std::path::Path,
     trusted: Option<bool>,
 ) -> anyhow::Result<(Config, bool)> {
-    let trusted = trusted.unwrap_or_else(|| crate::project::Projects::load(paths).trusted(cwd));
-    Ok((crate::config::project::layered(cfg, cwd, trusted)?, trusted))
+    // The project list copies old answers into trust.toml the first time.
+    let projects = crate::project::Projects::load(paths);
+    let trusted = trusted.unwrap_or_else(|| projects.trusted(cwd));
+    let commands = trusted && projects.trust().commands_approved(cwd);
+    Ok((
+        crate::config::project::layered_with(cfg, cwd, trusted, commands)?,
+        trusted,
+    ))
 }
 
 pub fn engine_config(
@@ -770,7 +778,12 @@ mod tests {
         // Rules add up, and deny still wins over allow whatever layer each came from: the
         // local file's deny beats the project's and the flags' allow.
         use crate::permissions::{Permissions, Verdict};
-        let perms = Permissions::new(&ec.config.permissions, PermissionMode::Ask, &dir, false);
+        let perms = Permissions::new(
+            &ec.config.permissions,
+            PermissionMode::Ask,
+            &dir,
+            crate::permissions::AutoBasis::None,
+        );
         let bash = |c: &str| perms.check(&crate::tools::Bash, &serde_json::json!({"command": c}));
         assert_eq!(bash("make test"), Verdict::Allow);
         assert_eq!(bash("cargo test -q"), Verdict::Allow);

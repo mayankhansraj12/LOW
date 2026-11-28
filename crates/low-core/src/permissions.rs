@@ -52,6 +52,11 @@ impl Rule {
         };
         match subject {
             Subject::Command(c) => wildcard(pat, c.trim()),
+            // `mcp(<server>)` is every tool of the server.
+            Subject::Text(t) if tool == "mcp" && !pat.contains(':') => {
+                wildcard(&format!("{pat}:*"), t)
+            }
+            Subject::Text(t) => wildcard(pat, t),
             Subject::Url(u) => {
                 let host = reqwest::Url::parse(u)
                     .ok()
@@ -72,6 +77,63 @@ enum Subject<'a> {
     Command(&'a str),
     Url(&'a str),
     Paths(Vec<PathBuf>, &'a Path),
+    /// What a tool's [`Tool::rule_subject`] names, e.g. `tracker:create_issue`.
+    Text(String),
+}
+
+/// The name a rule gives a call's tool (`bash`, `mcp`) and what its pattern is matched
+/// against, with the paths it touches (canonical) for the path guard.
+fn subject_of<'a>(
+    tool: &'a dyn Tool,
+    input: &'a Value,
+    workspace: &'a Path,
+) -> (&'a str, Subject<'a>, Vec<PathBuf>) {
+    let paths: Vec<PathBuf> = tool
+        .paths(input, workspace)
+        .iter()
+        .map(|p| canonical(p))
+        .collect();
+    if let Some((name, text)) = tool.rule_subject(input) {
+        return (name, Subject::Text(text), paths);
+    }
+    let name = tool.name();
+    let subject = match name {
+        "bash" => Subject::Command(input.get("command").and_then(Value::as_str).unwrap_or("")),
+        "fetch" => Subject::Url(input.get("url").and_then(Value::as_str).unwrap_or("")),
+        _ => Subject::Paths(paths.clone(), workspace),
+    };
+    (name, subject, paths)
+}
+
+/// Whether `rule` covers this call, as a permission rule would: `bash(cargo *)`,
+/// `edit(src/**)`, `mcp(tracker:create_*)`. For hooks' `match`.
+pub fn rule_matches(rule: &Rule, tool: &dyn Tool, input: &Value, workspace: &Path) -> bool {
+    let workspace = canonical(workspace);
+    let (name, subject, _) = subject_of(tool, input, &workspace);
+    rule.matches(name, &subject)
+}
+
+/// Why auto mode cannot be chosen.
+pub const AUTO_NEEDS: &str = "auto mode needs --dangerously-auto (LOW has no OS sandbox yet)";
+
+/// What auto mode rests on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AutoBasis {
+    /// Auto mode is not offered.
+    #[default]
+    None,
+    /// `--dangerously-auto`: as v0.1, everything a mode default allows.
+    Flag,
+    /// The OS sandbox is on and verified: commands and in-root edits are allowed, but
+    /// `fetch` and MCP tools (which run outside it) still ask unless a rule allows them.
+    Sandbox,
+}
+
+impl AutoBasis {
+    /// Whether auto mode may be chosen.
+    pub fn allowed(self) -> bool {
+        self != AutoBasis::None
+    }
 }
 
 /// `*` matches any run of characters.
@@ -188,7 +250,10 @@ fn is_env_file(p: &Path) -> bool {
 
 pub struct Permissions {
     pub mode: PermissionMode,
-    pub auto_allowed: bool,
+    /// What auto mode rests on; [`AutoBasis::None`] when it is not offered.
+    pub auto: AutoBasis,
+    /// Shell commands run in the OS sandbox, so `bash`'s `outside_sandbox` means something.
+    pub sandboxed: bool,
     allow: Vec<Rule>,
     ask: Vec<Rule>,
     deny: Vec<Rule>,
@@ -204,7 +269,7 @@ impl Permissions {
         cfg: &PermissionsConfig,
         mode: PermissionMode,
         workspace: &Path,
-        auto_allowed: bool,
+        auto: AutoBasis,
     ) -> Self {
         let parse = |v: &[String]| v.iter().filter_map(|s| Rule::parse(s)).collect::<Vec<_>>();
         let workspace = canonical(workspace);
@@ -212,7 +277,8 @@ impl Permissions {
         roots.extend(cfg.add_dirs.iter().map(|d| canonical(d)));
         Self {
             mode,
-            auto_allowed,
+            auto,
+            sandboxed: false,
             allow: parse(&cfg.allow),
             ask: parse(&cfg.ask),
             deny: parse(&cfg.deny),
@@ -237,6 +303,16 @@ impl Permissions {
         }
     }
 
+    /// The rules granted for this session ("allow for the session"), oldest first.
+    pub fn session_rules(&self) -> &[Rule] {
+        &self.session
+    }
+
+    /// Auto mode under `--dangerously-auto` (or a mode set without saying why): v0.1's.
+    fn auto_by_flag(&self) -> bool {
+        self.mode == PermissionMode::Auto && self.auto != AutoBasis::Sandbox
+    }
+
     fn inside_roots(&self, p: &Path) -> bool {
         self.roots.iter().any(|r| p.starts_with(r))
     }
@@ -249,18 +325,8 @@ impl Permissions {
     }
 
     pub fn check(&self, tool: &dyn Tool, input: &Value) -> Verdict {
-        let name = tool.name();
         let kind = tool.kind();
-        let paths: Vec<PathBuf> = tool
-            .paths(input, &self.workspace)
-            .iter()
-            .map(|p| canonical(p))
-            .collect();
-        let subject = match name {
-            "bash" => Subject::Command(input.get("command").and_then(Value::as_str).unwrap_or("")),
-            "fetch" => Subject::Url(input.get("url").and_then(Value::as_str).unwrap_or("")),
-            _ => Subject::Paths(paths.clone(), &self.workspace),
-        };
+        let (name, subject, paths) = subject_of(tool, input, &self.workspace);
 
         for p in &paths {
             if let Some(what) = sensitive(p) {
@@ -390,7 +456,7 @@ impl Permissions {
                 }
             }
             ToolKind::Network => {
-                if self.allowed_by_rules(name, &subject) || self.mode == PermissionMode::Auto {
+                if self.allowed_by_rules(name, &subject) || self.auto_by_flag() {
                     Verdict::Allow
                 } else {
                     let host = input
@@ -404,10 +470,27 @@ impl Permissions {
                     }
                 }
             }
-            ToolKind::Mcp => Verdict::Ask {
-                risk: Vec::new(),
-                suggested: None,
-            },
+            ToolKind::Mcp => {
+                if self.allowed_by_rules(name, &subject) {
+                    return Verdict::Allow;
+                }
+                if self.mode == PermissionMode::Plan {
+                    return Verdict::Deny {
+                        reason: "plan mode: MCP tools run only when a rule allows them".into(),
+                    };
+                }
+                if self.auto_by_flag() {
+                    return Verdict::Allow;
+                }
+                let suggested = match &subject {
+                    Subject::Text(t) => Some(format!("mcp({t})")),
+                    _ => None,
+                };
+                Verdict::Ask {
+                    risk: Vec::new(),
+                    suggested,
+                }
+            }
         }
     }
 }
@@ -727,7 +810,7 @@ mod tests {
         let w = ws();
         std::fs::write(w.join("a.rs"), "x").unwrap();
         let mut cfg = PermissionsConfig::default();
-        let ask = Permissions::new(&cfg, PermissionMode::Ask, &w, false);
+        let ask = Permissions::new(&cfg, PermissionMode::Ask, &w, AutoBasis::None);
         assert_eq!(ask.check(&Read, &json!({"path": "a.rs"})), Verdict::Allow);
         assert!(matches!(
             ask.check(&Edit, &json!({"path": "a.rs", "old": "x", "new": "y"})),
@@ -750,7 +833,7 @@ mod tests {
             Verdict::Ask { .. }
         ));
 
-        let plan = Permissions::new(&cfg, PermissionMode::Plan, &w, false);
+        let plan = Permissions::new(&cfg, PermissionMode::Plan, &w, AutoBasis::None);
         assert!(matches!(
             plan.check(&Edit, &json!({"path": "a.rs", "old": "x", "new": "y"})),
             Verdict::Deny { .. }
@@ -764,7 +847,7 @@ mod tests {
             Verdict::Deny { .. }
         ));
 
-        let edits = Permissions::new(&cfg, PermissionMode::AcceptEdits, &w, false);
+        let edits = Permissions::new(&cfg, PermissionMode::AcceptEdits, &w, AutoBasis::None);
         assert_eq!(
             edits.check(&Edit, &json!({"path": "a.rs", "old": "x", "new": "y"})),
             Verdict::Allow
@@ -772,7 +855,7 @@ mod tests {
 
         cfg.allow.push("bash(cargo build*)".into());
         cfg.deny.push("bash(git push*)".into());
-        let ruled = Permissions::new(&cfg, PermissionMode::Ask, &w, false);
+        let ruled = Permissions::new(&cfg, PermissionMode::Ask, &w, AutoBasis::None);
         assert_eq!(
             ruled.check(&Bash, &json!({"command": "cargo build --release"})),
             Verdict::Allow
@@ -786,7 +869,7 @@ mod tests {
             &PermissionsConfig::default(),
             PermissionMode::Auto,
             &w,
-            true,
+            AutoBasis::Flag,
         );
         assert_eq!(
             auto.check(&Bash, &json!({"command": "cargo build"})),
@@ -798,6 +881,164 @@ mod tests {
         ));
     }
 
+    /// An MCP tool as the MCP lane's `McpTool` presents itself.
+    struct FakeMcp;
+
+    #[async_trait::async_trait]
+    impl Tool for FakeMcp {
+        fn name(&self) -> &str {
+            "mcp__tracker__create_issue"
+        }
+        fn kind(&self) -> ToolKind {
+            ToolKind::Mcp
+        }
+        fn spec(&self, _: crate::tools::Profile) -> low_types::ToolSpec {
+            unimplemented!()
+        }
+        fn rule_subject(&self, _: &Value) -> Option<(&'static str, String)> {
+            Some(("mcp", "tracker:create_issue".into()))
+        }
+        async fn run(
+            &self,
+            _: Value,
+            _: &crate::tools::ToolCx,
+        ) -> Result<crate::tools::ToolOutput, crate::tools::ToolError> {
+            unimplemented!()
+        }
+    }
+
+    #[test]
+    fn mcp_tools_ask_unless_a_rule_allows_them() {
+        let w = ws();
+        let input = json!({"title": "x"});
+        let with = |mode, auto, allow: &[&str], deny: &[&str]| {
+            let cfg = PermissionsConfig {
+                allow: allow.iter().map(|s| s.to_string()).collect(),
+                deny: deny.iter().map(|s| s.to_string()).collect(),
+                ..Default::default()
+            };
+            Permissions::new(&cfg, mode, &w, auto).check(&FakeMcp, &input)
+        };
+        assert_eq!(
+            with(PermissionMode::Ask, AutoBasis::None, &[], &[]),
+            Verdict::Ask {
+                risk: Vec::new(),
+                suggested: Some("mcp(tracker:create_issue)".into())
+            }
+        );
+        assert!(matches!(
+            with(PermissionMode::AcceptEdits, AutoBasis::None, &[], &[]),
+            Verdict::Ask { .. }
+        ));
+        for rule in [
+            "mcp",
+            "mcp(tracker)",
+            "mcp(tracker:*)",
+            "mcp(tracker:create_*)",
+            "mcp(tracker:create_issue)",
+        ] {
+            assert_eq!(
+                with(PermissionMode::Ask, AutoBasis::None, &[rule], &[]),
+                Verdict::Allow,
+                "{rule}"
+            );
+        }
+        for rule in [
+            "mcp(files)",
+            "mcp(tracker:close_*)",
+            "bash",
+            "mcp__tracker__create_issue",
+        ] {
+            assert!(
+                matches!(
+                    with(PermissionMode::Ask, AutoBasis::None, &[rule], &[]),
+                    Verdict::Ask { .. }
+                ),
+                "{rule}"
+            );
+        }
+        let Verdict::Deny { reason } = with(PermissionMode::Plan, AutoBasis::None, &[], &[]) else {
+            panic!("plan denies");
+        };
+        assert!(reason.contains("MCP tools run only when a rule allows them"));
+        assert_eq!(
+            with(
+                PermissionMode::Plan,
+                AutoBasis::None,
+                &["mcp(tracker)"],
+                &[]
+            ),
+            Verdict::Allow
+        );
+        assert!(
+            matches!(
+                with(
+                    PermissionMode::Auto,
+                    AutoBasis::Flag,
+                    &["mcp"],
+                    &["mcp(tracker:create_*)"]
+                ),
+                Verdict::Deny { .. }
+            ),
+            "a deny rule wins"
+        );
+        assert_eq!(
+            with(PermissionMode::Auto, AutoBasis::Flag, &[], &[]),
+            Verdict::Allow
+        );
+        // The sandbox does not reach MCP servers or fetch: auto on its strength asks.
+        assert!(matches!(
+            with(PermissionMode::Auto, AutoBasis::Sandbox, &[], &[]),
+            Verdict::Ask { .. }
+        ));
+        let sandboxed = Permissions::new(
+            &PermissionsConfig::default(),
+            PermissionMode::Auto,
+            &w,
+            AutoBasis::Sandbox,
+        );
+        assert!(matches!(
+            sandboxed.check(&Fetch, &json!({"url": "https://docs.rs"})),
+            Verdict::Ask { .. }
+        ));
+        assert_eq!(
+            sandboxed.check(&Bash, &json!({"command": "cargo build"})),
+            Verdict::Allow
+        );
+        assert!(AutoBasis::Sandbox.allowed() && AutoBasis::Flag.allowed());
+        assert!(!AutoBasis::None.allowed());
+    }
+
+    #[test]
+    fn rules_match_calls_as_hooks_use_them() {
+        let w = ws();
+        let rule = |s: &str| Rule::parse(s).unwrap();
+        let cmd = json!({"command": "git push origin"});
+        assert!(rule_matches(&rule("bash(git push*)"), &Bash, &cmd, &w));
+        assert!(!rule_matches(&rule("bash(cargo *)"), &Bash, &cmd, &w));
+        let edit = json!({"path": "src/a.rs", "old": "x", "new": "y"});
+        assert!(rule_matches(&rule("edit(src/**)"), &Edit, &edit, &w));
+        assert!(!rule_matches(&rule("edit(docs/**)"), &Edit, &edit, &w));
+        assert!(rule_matches(
+            &rule("mcp(tracker:*)"),
+            &FakeMcp,
+            &json!({}),
+            &w
+        ));
+        assert!(!rule_matches(&rule("mcp(files)"), &FakeMcp, &json!({}), &w));
+        assert!(rule_matches(&rule("*"), &FakeMcp, &json!({}), &w));
+
+        let mut p = Permissions::new(
+            &PermissionsConfig::default(),
+            PermissionMode::Ask,
+            &w,
+            AutoBasis::None,
+        );
+        p.grant_session(rule("mcp(tracker)"));
+        p.grant_session(rule("mcp(tracker)"));
+        assert_eq!(p.session_rules(), [rule("mcp(tracker)")]);
+    }
+
     #[test]
     fn sensitive_paths_are_always_denied() {
         let w = ws();
@@ -805,7 +1046,7 @@ mod tests {
             &PermissionsConfig::default(),
             PermissionMode::Auto,
             &w,
-            true,
+            AutoBasis::Flag,
         );
         assert!(matches!(
             p.check(&Read, &json!({"path": "~/.ssh/id_ed25519"})),
