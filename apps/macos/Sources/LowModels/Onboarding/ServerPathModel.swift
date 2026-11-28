@@ -211,7 +211,8 @@ extension OnboardingModel {
                 // The model's window, as egui writes it (`set_model_window`). An older host
                 // refuses the key with `bad_params`; the server may report its window anyway.
                 do {
-                    try await ctx.client.setModelWindow(provider: name, model: model, tokens: window)
+                    try await ctx.client.setModelWindow(
+                        provider: name, model: model, tokens: window)
                 } catch let error as LowError where error.kind == .badParams {
                     // Without the window: LOW asks the server, or uses its default.
                 }
