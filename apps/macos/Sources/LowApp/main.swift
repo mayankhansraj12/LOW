@@ -13,15 +13,22 @@ import LowProtocol
 //   LowApp --self-test          the same against the real `low host --stdio` with a mock
 //                               model, in a temporary LOW_HOME
 //
-// More flags: --fixture NAME|PATH (default chat_basic), --pace-ms N (default 30).
+// More flags: --fixture NAME|PATH (default chat_basic), --pace-ms N (default 30), and
+// --case NAME with --self-test (the cases of ui-spec 10.5; low_view::selftest names them).
 
 struct LaunchOptions: Sendable {
     var demo = false
     var selfTest = false
     var fixture = "chat_basic"
     var paceMs = 30
+    /// `--case`: the screens of ui-spec 10.5 to hold still and count host updates on, by
+    /// the names `low_view::selftest::Case` gives them, in that order, each once.
+    var selfTestCases: [String] = []
     var help = false
     var problem: String?
+
+    /// The self-test's cases, in the order they run (`low_view::selftest::Case::ALL`).
+    static let selfTestCaseNames = ["workspace", "terminal", "models", "settings", "background"]
 
     static func parse(_ arguments: [String]) -> LaunchOptions {
         var o = LaunchOptions()
@@ -42,6 +49,18 @@ struct LaunchOptions: Sendable {
                     break
                 }
                 o.paceMs = value
+            case "--case":
+                guard let value = args.next(),
+                    value == "all" || selfTestCaseNames.contains(value)
+                else {
+                    let names = (selfTestCaseNames + ["all"]).joined(separator: ", ")
+                    o.problem = "--case needs one of \(names)"
+                    break
+                }
+                let wanted = value == "all" ? selfTestCaseNames : [value]
+                o.selfTestCases = selfTestCaseNames.filter {
+                    o.selfTestCases.contains($0) || wanted.contains($0)
+                }
             case "-h", "--help": o.help = true
             // Arguments the system adds when it launches an app.
             case _ where arg.hasPrefix("-NS") || arg.hasPrefix("-Apple") || arg.hasPrefix("-psn"):
@@ -53,7 +72,7 @@ struct LaunchOptions: Sendable {
     }
 
     static let usage = """
-        usage: LowApp [--demo [--fixture NAME|PATH] [--pace-ms N]] [--self-test]
+        usage: LowApp [--demo [--fixture NAME|PATH] [--pace-ms N]] [--self-test [--case NAME]]
 
           --demo        run on a recorded conversation (tests/fixtures/bridge), without the host
           --self-test   open the window, run a scripted session, print timings and memory as JSON
@@ -61,6 +80,9 @@ struct LaunchOptions: Sendable {
                         with a mock model)
           --fixture     the fixture to replay: a name such as chat_basic, or a .jsonl path
           --pace-ms     milliseconds between replayed notifications (default 30)
+          --case        with --self-test: also hold a screen still and count host updates
+                        (workspace, terminal, models, settings, background, or all;
+                        repeatable)
         """
 }
 

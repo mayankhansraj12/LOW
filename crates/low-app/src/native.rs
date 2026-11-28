@@ -211,6 +211,10 @@ struct SelfTest {
     last_input: Option<Instant>,
     /// What asked for the frames in the idle window (file:line and reason).
     idle_causes: std::collections::BTreeMap<String, u32>,
+    /// The cases of ui-spec.md 10.5 asked for with `--case` (`low_view::selftest`), each
+    /// reported under `cases`. Seam S4: none is measured yet; the scripted turn above runs
+    /// as before.
+    cases: Vec<low_view::selftest::Case>,
     report: Arc<Mutex<Option<String>>>,
 }
 
@@ -319,8 +323,25 @@ impl SelfTest {
                         .iter()
                         .map(|(c, n)| format!("\"{} x{n}\"", c.replace('"', "'")))
                         .collect();
+                    let cases: Vec<low_view::selftest::CaseReport> = self
+                        .cases
+                        .iter()
+                        .map(|c| low_view::selftest::CaseReport {
+                            case: c.name().to_string(),
+                            problem: Some("not measured yet".into()),
+                            ..Default::default()
+                        })
+                        .collect();
+                    let cases = if cases.is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            ",\"ui\":\"egui\",\"ok\":false,\"cases\":{}",
+                            serde_json::to_string(&cases).expect("cases serialise")
+                        )
+                    };
                     let report = format!(
-                        "{{\"renderer\":\"{}\",\"first_frame_ms\":{:.0},\"rss_mb\":{:.1},\"idle_frames_2s\":{},\"input_frames_2s\":{},\"frame_ms_p95\":{:.2},\"frames\":{},\"sessions\":{},\"idle_causes\":[{}]}}",
+                        "{{\"renderer\":\"{}\",\"first_frame_ms\":{:.0},\"rss_mb\":{:.1},\"idle_frames_2s\":{},\"input_frames_2s\":{},\"frame_ms_p95\":{:.2},\"frames\":{},\"sessions\":{},\"idle_causes\":[{}]{cases}}}",
                         self.renderer,
                         self.first_frame_ms.unwrap_or(0.0),
                         rss_mb(),
@@ -366,7 +387,11 @@ fn mock_target(_req: &ModelRequest) -> anyhow::Result<Target> {
 /// talk to a scripted model. It opens a session, sends a message, waits for the reply,
 /// then prints one line of JSON with start-up time, memory, frame times and whether the
 /// idle window kept drawing.
-fn self_test(rt: &tokio::runtime::Runtime, process_start: Instant) -> anyhow::Result<ExitCode> {
+fn self_test(
+    rt: &tokio::runtime::Runtime,
+    process_start: Instant,
+    cases: Vec<low_view::selftest::Case>,
+) -> anyhow::Result<ExitCode> {
     let home = std::env::temp_dir().join(format!("low-app-self-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     let project = home.join("project");
@@ -416,6 +441,7 @@ fn self_test(rt: &tokio::runtime::Runtime, process_start: Instant) -> anyhow::Re
         input_frames: 0,
         last_input: None,
         idle_causes: Default::default(),
+        cases: cases.clone(),
         report: report.clone(),
     };
     let result = run_shell(shell, None, rt, host, Some(st), Raise::default());
@@ -424,7 +450,12 @@ fn self_test(rt: &tokio::runtime::Runtime, process_start: Instant) -> anyhow::Re
     match report.lock().unwrap().take() {
         Some(line) => {
             println!("{line}");
-            Ok(ExitCode::SUCCESS)
+            // A case asked for and not measured fails.
+            Ok(if cases.is_empty() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            })
         }
         None => {
             eprintln!("low-app: the self-test window closed before the test finished");
@@ -443,6 +474,9 @@ Usage: low-app [OPTIONS] [FOLDER]
       --owned-server MODEL
                       adopt the running server of a local model, as if this app started it
       --self-test     open a scripted session, print timings and memory as JSON, exit
+      --case NAME     with --self-test: also hold a screen still and count its frames
+                      (workspace, terminal, models, settings, background, or all;
+                      repeatable)
   -V, --version       print the version
   -h, --help          print this help
 
@@ -472,6 +506,7 @@ pub fn main(args: Vec<String>, process_start: Instant) -> anyhow::Result<ExitCod
     let mut resume = None;
     let mut owned_server = None;
     let mut test = false;
+    let mut case_names = Vec::new();
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -484,6 +519,7 @@ pub fn main(args: Vec<String>, process_start: Instant) -> anyhow::Result<ExitCod
                 return Ok(ExitCode::SUCCESS);
             }
             "--self-test" => test = true,
+            "--case" => case_names.push(it.next().context("--case needs a case name")?),
             "-m" | "--model" => model_arg = Some(it.next().context("--model needs a value")?),
             "-r" | "--resume" => {
                 resume = Some(SessionId(it.next().context("--resume needs a session id")?));
@@ -499,8 +535,12 @@ pub fn main(args: Vec<String>, process_start: Instant) -> anyhow::Result<ExitCod
         .worker_threads(2)
         .enable_all()
         .build()?;
+    let cases = low_view::selftest::cases_from(&case_names).map_err(anyhow::Error::msg)?;
+    if !cases.is_empty() && !test {
+        anyhow::bail!("--case goes with --self-test");
+    }
     if test {
-        return self_test(&rt, process_start);
+        return self_test(&rt, process_start, cases);
     }
 
     let paths = Paths::resolve();

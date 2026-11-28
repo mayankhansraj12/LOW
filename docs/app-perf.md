@@ -26,6 +26,30 @@ It prints one line of JSON:
 | `sessions` | session views open at the end |
 | `idle_causes` | what requested the idle frames, if any (file:line) |
 
+## The cases of ui-spec.md 10.5 (both apps)
+
+Seam S4 names what both apps' self-tests report, in `low_view::selftest`;
+`tests/fixtures/ui/selftest-report.json` is an example both apps' tests read. Both take
+`--case NAME`, repeatable, after `--self-test`: `workspace` (the composer focused),
+`terminal`, `models` (a paused download), `settings`, `background` (a background session
+runs a scripted turn), or `all`. Each holds its screen still for two seconds and counts
+what nothing the user did caused: frames (egui) or host updates applied (macOS). The
+report adds:
+
+| Field | Meaning |
+|---|---|
+| `ui` | `egui` or `swiftui` |
+| `ok` | every case and measurement passed |
+| `memory_mb` | memory with one session open (egui: resident set; macOS: footprint) |
+| `stream_redraws_per_s` | redraws a second while a scripted reply streams; at most 30 |
+| `read_redraws_per_s` | redraws a second while a scripted prompt is read; at most 4 |
+| `low_memory_shadows` | shadows drawn in low-memory mode; 0 |
+| `cases` | per case: `case`, `idle_2s` (must be 0), `input_2s`, `idle_causes`, `problem` |
+
+Until a case is built, it is reported with `"problem":"not measured yet"` and the run
+fails. Measure in the `perf` profile, release code without fat LTO:
+`cargo build -p low-app --profile perf`, or `cargo test -p low-app --profile perf`.
+
 ## Results
 
 Release build on a MacBook Air (Apple M5, 16 GB, macOS 27), 2026-11-27. Binary: 10.9 MB.
