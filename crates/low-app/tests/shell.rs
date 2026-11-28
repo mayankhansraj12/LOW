@@ -540,3 +540,877 @@ fn open_sessions_and_the_layout_survive_a_restart() {
     );
     assert!(!next.layout.sidebar.visible);
 }
+
+// ---------------------------------------------------------------------------------------
+// The frame drawn straight from model fixtures (the E2 checks of ui-spec.md 12.4).
+
+use egui_kittest::Node;
+use low_app::ui::icons::Glyph;
+use low_app::ui::theme::{self as look_theme, Look};
+use low_app::ui::{UiCache, sidebar};
+use low_types::{AppEvent, Project, SessionId, SessionMeta};
+use low_view::app::{Effect, EngineState, Outcome, RowState, SessionFacts};
+use low_view::group::Pane;
+
+/// The wall clock of the fixtures: 18 Nov 2026, 11:06 UTC.
+const NOW: i64 = 1_795_000_000;
+const MIN: i64 = 60;
+const HOUR: i64 = 3600;
+const DAY: i64 = 86_400;
+
+/// A model on screen: the frame draws it, and what the user does goes through the reducer,
+/// as the shell does, with the effects kept for the test to read.
+struct Screen {
+    model: AppModel,
+    cache: UiCache,
+    effects: Vec<Effect>,
+}
+
+fn screen(model: AppModel, width: f32) -> Harness<'static, Screen> {
+    Harness::builder()
+        .with_size(egui::vec2(width, 800.0))
+        .with_max_steps(8)
+        .with_context_setup(|ctx| look_theme::apply(ctx, Look::new(&low_view::theme::low_dark())))
+        .build_ui_state(
+            |ui, s: &mut Screen| {
+                let r = ui.ctx().content_rect();
+                let fx = s.model.apply(AppAction::Ui(UiAction::WindowSize {
+                    width: r.width(),
+                    height: r.height(),
+                }));
+                s.effects.extend(fx);
+                let out = low_app::ui::frame(ui, &s.model, &mut s.cache, None);
+                if !out.is_empty() {
+                    ui.ctx().request_repaint();
+                }
+                for a in out {
+                    let fx = s.model.apply(AppAction::Ui(a));
+                    s.effects.extend(fx);
+                }
+                low_app::ui::end_frame(ui.ctx());
+            },
+            Screen {
+                model,
+                cache: UiCache::default(),
+                effects: Vec::new(),
+            },
+        )
+}
+
+fn pid(s: &str) -> ProjectId {
+    ProjectId(s.into())
+}
+
+fn sid(s: &str) -> SessionId {
+    SessionId(s.into())
+}
+
+fn project(id: &str, name: &str) -> Project {
+    Project {
+        id: pid(id),
+        path: PathBuf::from(format!("/work/{name}")),
+        name: name.into(),
+        last_opened: 0,
+        pinned: false,
+        trusted: false,
+    }
+}
+
+/// A saved session last written `ago` seconds before [`NOW`].
+fn meta(id: &str, title: &str, model: &str, turns: u32, ago: i64) -> SessionMeta {
+    SessionMeta {
+        id: sid(id),
+        title: title.into(),
+        model: model.into(),
+        turns,
+        updated: NOW - ago,
+        cost_usd: 0.0,
+    }
+}
+
+/// The workspace with these projects and their sessions, as the host lists them.
+fn fixture(projects: Vec<(Project, Vec<SessionMeta>)>) -> AppModel {
+    let mut m = AppModel::new(true);
+    m.start(&SavedState::default());
+    m.apply(AppAction::Clock {
+        unix: NOW,
+        utc_offset: 0,
+    });
+    m.apply(AppAction::Done(Outcome::Projects(
+        projects.iter().map(|(p, _)| p.clone()).collect(),
+    )));
+    for (p, list) in projects {
+        m.apply(AppAction::Done(Outcome::Sessions {
+            project: p.id,
+            list,
+        }));
+    }
+    m
+}
+
+/// A session's state changed `ago` seconds before [`NOW`].
+fn status(m: &mut AppModel, id: &str, status: SessionStatus, detail: Option<&str>, ago: i64) {
+    m.apply(AppAction::Clock {
+        unix: NOW - ago,
+        utc_offset: 0,
+    });
+    m.apply(AppAction::Host(AppEvent::Status {
+        id: sid(id),
+        status,
+        detail: detail.map(str::to_string),
+    }));
+    m.apply(AppAction::Clock {
+        unix: NOW,
+        utc_offset: 0,
+    });
+}
+
+/// Put a saved session on screen, its engine running.
+fn open(m: &mut AppModel, project: &str, id: &str, model: &str) {
+    m.apply(AppAction::Ui(UiAction::SelectSession {
+        project: pid(project),
+        id: sid(id),
+    }));
+    m.apply(AppAction::Done(Outcome::Opened {
+        request: low_types::OpenSession::Resume {
+            project: pid(project),
+            id: sid(id),
+        },
+        id: sid(id),
+        project: pid(project),
+        model: model.into(),
+    }));
+}
+
+fn no_projects() -> AppModel {
+    fixture(Vec::new())
+}
+
+fn one_idle_session() -> AppModel {
+    fixture(vec![(
+        project("p1", "api-server"),
+        vec![meta(
+            "s1",
+            "Check for dead links",
+            "local/granite-4.2-8b",
+            4,
+            3 * DAY,
+        )],
+    )])
+}
+
+/// The mockup's sessions (docs/design/mockups/workspace.html), one in each state the host
+/// sends, the first on screen.
+fn every_state() -> AppModel {
+    let mut m = fixture(vec![
+        (
+            project("p1", "api-server"),
+            vec![
+                meta("a1", "Fix flaky parser test", "local/bonsai-2.5-27b", 3, 0),
+                meta(
+                    "a2",
+                    "Add retry to the fetch client",
+                    "local/bonsai-2.5-27b",
+                    2,
+                    2 * MIN,
+                ),
+                meta(
+                    "a3",
+                    "Document the config options",
+                    "anthropic/claude-opus-5-5",
+                    5,
+                    5 * MIN,
+                ),
+                meta(
+                    "a4",
+                    "Upgrade dependencies",
+                    "local/bonsai-2.5-27b",
+                    6,
+                    18 * MIN,
+                ),
+                meta(
+                    "a5",
+                    "Pick a log format",
+                    "local/bonsai-2.5-27b",
+                    1,
+                    2 * HOUR,
+                ),
+            ],
+        ),
+        (
+            project("p2", "notes-site"),
+            vec![
+                meta(
+                    "b1",
+                    "Draft the 0.4 changelog",
+                    "local/bonsai-2.5-27b",
+                    2,
+                    DAY,
+                ),
+                meta(
+                    "b2",
+                    "Check for dead links",
+                    "local/granite-4.2-8b",
+                    4,
+                    3 * DAY,
+                ),
+                meta(
+                    "b3",
+                    "Move the site to a new host",
+                    "local/granite-4.2-8b",
+                    9,
+                    10 * DAY,
+                ),
+            ],
+        ),
+    ]);
+    open(&mut m, "p1", "a1", "local/bonsai-2.5-27b");
+    status(
+        &mut m,
+        "a1",
+        SessionStatus::NeedsApproval,
+        Some("edit tests/parser.rs"),
+        0,
+    );
+    status(&mut m, "a2", SessionStatus::Starting, None, 2 * MIN);
+    status(
+        &mut m,
+        "a3",
+        SessionStatus::Running,
+        Some("Writing"),
+        5 * MIN,
+    );
+    status(
+        &mut m,
+        "a4",
+        SessionStatus::Finished,
+        Some("6 files changed"),
+        18 * MIN,
+    );
+    status(
+        &mut m,
+        "a5",
+        SessionStatus::Asked,
+        Some("Which format?"),
+        2 * HOUR,
+    );
+    status(
+        &mut m,
+        "b1",
+        SessionStatus::Failed,
+        Some("model ran out of memory"),
+        DAY,
+    );
+    m.apply(AppAction::SessionFacts {
+        id: sid("a1"),
+        facts: SessionFacts {
+            files: 2,
+            added: 42,
+            removed: 4,
+            ..Default::default()
+        },
+    });
+    m
+}
+
+/// The workspace's outline: one line per element with a name or a text, its role, name,
+/// value and state, indented under the named element it is in.
+fn outline<S>(h: &Harness<'_, S>) -> String {
+    fn walk(n: Node<'_>, depth: usize, out: &mut Vec<String>) {
+        let a = n.accesskit_node();
+        let label = a.label().filter(|l| !l.is_empty());
+        let value = a.value().filter(|v| !v.is_empty());
+        let next = if label.is_some() || value.is_some() {
+            let mut line = format!("{}{:?}", "  ".repeat(depth), a.role());
+            if let Some(l) = &label {
+                line += &format!(" {l}");
+            }
+            if let Some(v) = &value {
+                line += &format!(" = {v}");
+            }
+            if a.toggled() == Some(Toggled::True) {
+                line += " (on)";
+            }
+            if a.is_selected() == Some(true) {
+                line += " (selected)";
+            }
+            if a.is_disabled() {
+                line += " (disabled)";
+            }
+            out.push(line);
+            depth + 1
+        } else {
+            depth
+        };
+        for c in n.children() {
+            walk(c, next, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(h.root(), 0, &mut out);
+    out.join("\n")
+}
+
+const OUTLINE_NO_PROJECTS: &str = "\
+Button New session
+TextInput Search sessions
+List Sessions
+  Label = No projects yet
+  Button Add a project
+Button Local models
+Button Settings
+Button Sidebar (on)
+Label = LOW
+Label = Open a project folder
+Label = LOW works inside a folder: it reads, edits and runs code there. You can also drop a folder on this window.
+Button Add a project…";
+
+const OUTLINE_ONE_IDLE_SESSION: &str = "\
+Button New session
+TextInput Search sessions
+List Sessions
+  Row api-server, project
+  Row Check for dead links = Idle, api-server, 3d
+Button Local models
+Button Settings
+Button Sidebar (on)
+Label = LOW
+Label = Start a session in api-server
+Button New session";
+
+const OUTLINE_EVERY_STATE: &str = "\
+Button New session
+TextInput Search sessions
+List Sessions
+  Row api-server, project = 2 need you
+  Row Fix flaky parser test = Needs approval, edit tests/parser.rs, api-server, now (selected)
+  Row Add retry to the fetch client = Starting, api-server, 2m
+  Row Document the config options = Working, Writing, api-server, 5m
+  Row Upgrade dependencies = Finished, 6 files changed, api-server, 18m
+  Row Pick a log format = Asked a question, Which format?, api-server, 2h
+  Row notes-site, project
+  Row Draft the 0.4 changelog = Failed, model ran out of memory, notes-site, 1d
+  Row Check for dead links = Idle, notes-site, 3d
+  Row Move the site to a new host = Idle, notes-site, 8 Nov
+Button Local models
+Button Settings
+Button Sidebar (on)
+Button api-server
+Heading Fix flaky parser test
+RadioGroup View
+  RadioButton Rich (on)
+  RadioButton Terminal
+Button Changes = 2 files, 42 added, 4 removed
+Button Inspector (on)
+Button More actions
+ProgressIndicator Loading
+TabList Inspector
+  Tab Changes (selected)
+  Tab Plan
+  Tab Context
+  Tab Model
+TabPanel Changes";
+
+/// 12.4 E2: the outline of the workspace for three fixtures.
+#[test]
+fn the_workspace_outline_follows_the_three_fixtures() {
+    for (name, m, want) in [
+        ("no projects", no_projects(), OUTLINE_NO_PROJECTS),
+        (
+            "one idle session",
+            one_idle_session(),
+            OUTLINE_ONE_IDLE_SESSION,
+        ),
+        ("every state", every_state(), OUTLINE_EVERY_STATE),
+    ] {
+        let h = screen(m, 1440.0);
+        assert_eq!(outline(&h), want, "{name}");
+    }
+}
+
+/// 12.4 E2: state to glyph, word and colour follows 5.9 for all nine states.
+#[test]
+fn every_state_has_the_glyph_word_and_colour_of_5_9() {
+    let look = Look::new(&low_view::theme::low_dark());
+    let role = |r: &str| look_theme::color(look.palette.color(r).unwrap());
+    /// A state, its glyph and colour role (none for idle), its word, and its second line's role.
+    type Row5_9 = (
+        RowState,
+        Option<&'static str>,
+        Option<&'static str>,
+        &'static str,
+        &'static str,
+    );
+    let table: [Row5_9; 9] = [
+        (RowState::Idle, None, None, "Idle", "text_muted"),
+        (
+            RowState::Starting,
+            Some("half_ring"),
+            Some("accent"),
+            "Starting",
+            "text_muted",
+        ),
+        (
+            RowState::Running,
+            Some("ring_dot"),
+            Some("accent"),
+            "Working",
+            "text_muted",
+        ),
+        (
+            RowState::NeedsApproval,
+            Some("diamond_filled"),
+            Some("warning"),
+            "Needs approval",
+            "warning",
+        ),
+        (
+            RowState::Asked,
+            Some("diamond_dot"),
+            Some("warning"),
+            "Asked a question",
+            "warning",
+        ),
+        (
+            RowState::Failed,
+            Some("cross"),
+            Some("error"),
+            "Failed",
+            "error",
+        ),
+        (
+            RowState::Finished,
+            Some("dot"),
+            Some("accent"),
+            "Finished",
+            "text_muted",
+        ),
+        (
+            RowState::Queued,
+            Some("clock"),
+            Some("text_muted"),
+            "Queued",
+            "text_muted",
+        ),
+        (
+            RowState::Disconnected,
+            Some("dash"),
+            Some("text_disabled"),
+            "Disconnected",
+            "text_disabled",
+        ),
+    ];
+    for (state, glyph, colour, word, line2) in table {
+        let drawn = sidebar::state(state);
+        assert_eq!(
+            drawn.glyph(),
+            glyph.map(|g| Glyph::from_name(g).unwrap()),
+            "{state:?}"
+        );
+        if let Some(c) = colour {
+            assert_eq!(drawn.color(&look), role(c), "{state:?}");
+        }
+        assert_eq!(state.word(), word);
+        assert_eq!(drawn.word(), word, "the row says the model's word");
+        assert_eq!(state.line2_role(), line2, "{state:?}");
+    }
+
+    // While the engine is down every row is disconnected, nothing new starts, and the app
+    // banner says why.
+    let mut m = every_state();
+    m.apply(AppAction::Engine(EngineState::Restarting {
+        attempt: 2,
+        of: 3,
+    }));
+    let h = screen(m, 1440.0);
+    let rows: Vec<String> = h
+        .query_all_by(|n| {
+            n.role() == Role::Row && !n.label().unwrap_or_default().ends_with("project")
+        })
+        .map(|n| n.value().unwrap_or_default())
+        .collect();
+    assert_eq!(rows.len(), 8);
+    assert!(
+        rows.iter().all(|v| v.starts_with("Disconnected")),
+        "{rows:?}"
+    );
+    assert!(
+        h.get_by_role_and_label(Role::Button, "New session")
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert!(
+        h.query_all_by(|n| n.role() == Role::Alert
+            && n.label().as_deref() == Some("LOW's engine stopped. Restarting (attempt 2 of 3)."))
+            .next()
+            .is_some()
+    );
+}
+
+/// 12.4 E2: relative times and second lines follow 5.13; times follow the clock when the
+/// sidebar is drawn again.
+#[test]
+fn rows_say_their_time_and_second_line() {
+    let m = every_state();
+    let lines: Vec<(String, String)> = m
+        .sidebar()
+        .iter()
+        .flat_map(|p| &p.sessions)
+        .map(|s| (s.title.clone(), s.line2()))
+        .collect();
+    let want = [
+        (
+            "Fix flaky parser test",
+            "Needs approval · edit tests/parser.rs",
+        ),
+        ("Add retry to the fetch client", "Starting bonsai-2.5-27b"),
+        ("Document the config options", "Writing · claude-opus-5-5"),
+        ("Upgrade dependencies", "Finished · 6 files changed"),
+        ("Pick a log format", "Asked a question"),
+        (
+            "Draft the 0.4 changelog",
+            "Failed · model ran out of memory",
+        ),
+        ("Check for dead links", "granite-4.2-8b · 4 turns"),
+        ("Move the site to a new host", "granite-4.2-8b · 9 turns"),
+    ];
+    let got: Vec<(&str, &str)> = lines
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    assert_eq!(got, want);
+    let mut h = screen(m, 1440.0);
+    let value = |h: &Harness<'_, Screen>, title: &str| row(h, title).and_then(|n| n.value());
+    assert_eq!(
+        value(&h, "Upgrade dependencies").as_deref(),
+        Some("Finished, 6 files changed, api-server, 18m")
+    );
+    h.state_mut().model.apply(AppAction::Clock {
+        unix: NOW + 3 * MIN,
+        utc_offset: 0,
+    });
+    h.run();
+    assert_eq!(
+        value(&h, "Fix flaky parser test").as_deref(),
+        Some("Needs approval, edit tests/parser.rs, api-server, 3m"),
+    );
+    assert_eq!(
+        value(&h, "Check for dead links").as_deref(),
+        Some("Idle, notes-site, 3d")
+    );
+    // From a week on, the date.
+    assert_eq!(
+        value(&h, "Move the site to a new host").as_deref(),
+        Some("Idle, notes-site, 8 Nov")
+    );
+}
+
+fn sessions_list(h: &Harness<'_, Screen>) -> Option<egui::Rect> {
+    h.query_all_by_role_and_label(Role::List, "Sessions")
+        .next()
+        .map(|n| n.rect())
+}
+
+fn inspector_tabs(h: &Harness<'_, Screen>) -> Option<egui::Rect> {
+    h.query_all_by_role_and_label(Role::TabList, "Inspector")
+        .next()
+        .map(|n| n.rect())
+}
+
+fn toggle<'h>(h: &'h Harness<'_, Screen>, name: &'h str) -> Node<'h> {
+    h.get_by_role_and_label(Role::Button, name)
+}
+
+fn press(h: &mut Harness<'_, Screen>, m: egui::Modifiers, key: egui::Key) {
+    h.key_press_modifiers(m, key);
+    h.run();
+}
+
+const CMD_SHIFT: egui::Modifiers = egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT);
+
+/// 12.4 E2: the pane rule of 4.5 at 1280, 1000, 700 and 600: which panes are docked, which
+/// are drawers.
+#[test]
+fn the_pane_rule_holds_at_four_widths() {
+    // Both panes open (the inspector opened by itself on the session's changes).
+    let mut h = screen(every_state(), 1280.0);
+    assert!(h.state().model.layout.sidebar.visible && h.state().model.layout.inspector.visible);
+    let near = |a: f32, b: f32| (a - b).abs() < 1.5;
+    // The harness draws the window 8 in from its edges.
+    const EDGE: f32 = 8.0;
+
+    // Wide: both docked, the header between them.
+    let list = sessions_list(&h).expect("the sidebar is docked");
+    let tabs = inspector_tabs(&h).expect("the inspector is docked");
+    assert!(
+        near(list.left(), EDGE) && near(list.right(), EDGE + 264.0),
+        "{list:?}"
+    );
+    assert!(
+        near(tabs.left(), 1280.0 - EDGE - 360.0) && near(tabs.right(), 1280.0 - EDGE),
+        "{tabs:?}"
+    );
+    assert!(near(
+        toggle(&h, "Sidebar").rect().left(),
+        EDGE + 264.0 + 8.0
+    ));
+
+    // Medium: one pane, the sidebar; the inspector waits.
+    h.set_size(egui::vec2(1000.0, 800.0));
+    h.run();
+    assert!(sessions_list(&h).is_some());
+    assert!(inspector_tabs(&h).is_none());
+    assert_eq!(toggled(&h, "Inspector"), Some(Toggled::False));
+
+    // Narrow and compact: nothing docked; each pane opens as a drawer over the chat area.
+    for width in [700.0, 600.0] {
+        h.set_size(egui::vec2(width, 800.0));
+        h.run();
+        assert!(sessions_list(&h).is_none(), "{width}");
+        assert!(inspector_tabs(&h).is_none(), "{width}");
+        assert!(
+            near(toggle(&h, "Sidebar").rect().left(), EDGE + 8.0),
+            "{width}"
+        );
+        press(&mut h, egui::Modifiers::COMMAND, egui::Key::B);
+        let list = sessions_list(&h).expect("the sidebar's drawer");
+        assert!(
+            near(list.left(), EDGE) && near(list.right(), EDGE + 264.0),
+            "{width} {list:?}"
+        );
+        assert!(
+            near(toggle(&h, "Sidebar").rect().left(), EDGE + 8.0),
+            "the drawer lies over the header: {width}"
+        );
+        assert_eq!(h.state().model.layout.drawer, Some(Pane::Sidebar));
+        press(&mut h, CMD_SHIFT, egui::Key::B);
+        assert!(sessions_list(&h).is_none(), "one drawer at a time");
+        let tabs = inspector_tabs(&h).expect("the inspector's drawer");
+        assert!(
+            near(tabs.left(), width - EDGE - 360.0) && near(tabs.right(), width - EDGE),
+            "{tabs:?}"
+        );
+        press(&mut h, CMD_SHIFT, egui::Key::B);
+        assert!(inspector_tabs(&h).is_none());
+    }
+
+    // Wide again: both panes docked as they were.
+    h.set_size(egui::vec2(1280.0, 800.0));
+    h.run();
+    assert!(sessions_list(&h).is_some() && inspector_tabs(&h).is_some());
+}
+
+fn toggled(h: &Harness<'_, Screen>, name: &str) -> Option<Toggled> {
+    toggle(h, name).accesskit_node().toggled()
+}
+
+/// 12.4 E2: the sidebar and inspector keys toggle (Mod+B, Ctrl+Shift+B), and so do the
+/// header's buttons and the changes chip.
+#[test]
+fn the_sidebar_and_inspector_keys_toggle() {
+    let mut h = screen(every_state(), 1280.0);
+    assert_eq!(toggled(&h, "Sidebar"), Some(Toggled::True));
+    press(&mut h, egui::Modifiers::COMMAND, egui::Key::B);
+    assert!(sessions_list(&h).is_none());
+    assert_eq!(toggled(&h, "Sidebar"), Some(Toggled::False));
+    press(&mut h, egui::Modifiers::COMMAND, egui::Key::B);
+    assert!(sessions_list(&h).is_some());
+
+    assert_eq!(toggled(&h, "Inspector"), Some(Toggled::True));
+    press(&mut h, CMD_SHIFT, egui::Key::B);
+    assert!(inspector_tabs(&h).is_none());
+    assert_eq!(toggled(&h, "Inspector"), Some(Toggled::False));
+    toggle(&h, "Inspector").click();
+    h.run();
+    assert!(inspector_tabs(&h).is_some());
+    // The chip closes it when it shows Changes, and opens it on Changes.
+    toggle(&h, "Changes").click();
+    h.run();
+    assert!(inspector_tabs(&h).is_none());
+    press(&mut h, CMD_SHIFT, egui::Key::D);
+    assert!(inspector_tabs(&h).is_some());
+    assert_eq!(
+        h.get_by_role_and_label(Role::Tab, "Changes")
+            .accesskit_node()
+            .is_selected(),
+        Some(true)
+    );
+    // F2 switches the session on screen to the terminal view, and back.
+    press(&mut h, egui::Modifiers::NONE, egui::Key::F2);
+    assert_eq!(
+        h.get_by_role_and_label(Role::RadioButton, "Terminal")
+            .accesskit_node()
+            .toggled(),
+        Some(Toggled::True)
+    );
+    press(&mut h, egui::Modifiers::NONE, egui::Key::F2);
+    assert_eq!(
+        h.state().model.view(&sid("a1")),
+        low_view::app::ViewMode::Rich
+    );
+}
+
+/// 12.4 E2: Esc closes a drawer; so does a click on the scrim, and choosing a session.
+#[test]
+fn esc_closes_a_drawer() {
+    let mut h = screen(every_state(), 700.0);
+    press(&mut h, egui::Modifiers::COMMAND, egui::Key::B);
+    assert!(sessions_list(&h).is_some());
+    press(&mut h, egui::Modifiers::NONE, egui::Key::Escape);
+    assert!(sessions_list(&h).is_none(), "Esc closed it");
+    assert_eq!(h.state().model.layout.drawer, None);
+
+    press(&mut h, CMD_SHIFT, egui::Key::B);
+    assert!(inspector_tabs(&h).is_some());
+    h.hover_at(egui::pos2(100.0, 400.0));
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: egui::pos2(100.0, 400.0),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    h.run();
+    assert!(
+        inspector_tabs(&h).is_none(),
+        "a click on the scrim closed it"
+    );
+
+    press(&mut h, egui::Modifiers::COMMAND, egui::Key::B);
+    row(&h, "Check for dead links").unwrap().click();
+    h.run();
+    assert!(sessions_list(&h).is_none(), "choosing a session closed it");
+    assert_eq!(h.state().model.active, Some(sid("b2")));
+
+    // A toast is above a drawer: Esc dismisses it first.
+    press(&mut h, egui::Modifiers::COMMAND, egui::Key::B);
+    h.state_mut()
+        .model
+        .apply(AppAction::Ui(UiAction::CopyResumeCommand(sid("b2"))));
+    h.run();
+    press(&mut h, egui::Modifiers::NONE, egui::Key::Escape);
+    assert!(h.state().model.toasts.is_empty());
+    assert!(sessions_list(&h).is_some());
+    press(&mut h, egui::Modifiers::NONE, egui::Key::Escape);
+    assert!(sessions_list(&h).is_none());
+}
+
+/// 12.4 E2: search filters rows, by the letters of their titles in order.
+#[test]
+fn search_filters_rows() {
+    let mut h = screen(every_state(), 1280.0);
+    let titles = |h: &Harness<'_, Screen>| -> Vec<String> {
+        h.query_all_by_role(Role::Row)
+            .filter_map(|n| n.accesskit_node().label())
+            .collect()
+    };
+    assert_eq!(titles(&h).len(), 10);
+    h.get_by_role_and_label(Role::TextInput, "Search sessions")
+        .focus();
+    h.run();
+    h.get_by_role_and_label(Role::TextInput, "Search sessions")
+        .type_text("chk lnk");
+    h.run();
+    assert_eq!(
+        titles(&h),
+        ["notes-site, project", "Check for dead links"],
+        "only the project with a match, shown open"
+    );
+    h.get_by_role_and_label(Role::TextInput, "Search sessions")
+        .type_text("zz");
+    h.run();
+    assert!(titles(&h).is_empty());
+    assert!(
+        h.query_all_by(|n| n.value().as_deref() == Some("No sessions match 'chk lnkzz'"))
+            .next()
+            .is_some()
+    );
+    // Esc clears the search.
+    press(&mut h, egui::Modifiers::NONE, egui::Key::Escape);
+    assert_eq!(h.state().model.search, "");
+    assert_eq!(titles(&h).len(), 10);
+}
+
+/// The list is one Tab stop: arrows move across projects, Enter opens, Delete archives.
+#[test]
+fn the_list_moves_with_the_arrow_keys() {
+    let mut h = screen(every_state(), 1280.0);
+    h.get_by_role_and_label(Role::List, "Sessions").focus();
+    h.run();
+    press(&mut h, egui::Modifiers::NONE, egui::Key::ArrowDown);
+    press(&mut h, egui::Modifiers::NONE, egui::Key::Enter);
+    assert_eq!(h.state().model.active, Some(sid("a2")));
+    press(&mut h, egui::Modifiers::NONE, egui::Key::End);
+    press(&mut h, egui::Modifiers::NONE, egui::Key::Delete);
+    assert!(
+        h.state().effects.contains(&Effect::ArchiveSession {
+            project: pid("p2"),
+            id: sid("b3"),
+            archived: true,
+        }),
+        "{:?}",
+        h.state().effects
+    );
+    assert!(row(&h, "Move the site to a new host").is_none());
+    assert!(
+        h.query_all_by(|n| n.label().as_deref() == Some("Session archived"))
+            .next()
+            .is_some(),
+        "a toast offers Undo"
+    );
+    // Left folds the project of the current row's heading.
+    press(&mut h, egui::Modifiers::NONE, egui::Key::Home);
+    press(&mut h, egui::Modifiers::NONE, egui::Key::ArrowLeft);
+    assert!(h.state().model.collapsed.contains(&pid("p1")));
+}
+
+/// The header's title renames in place (Enter saves), and archiving a working session
+/// from More asks first.
+#[test]
+fn the_header_renames_and_archives_through_the_host() {
+    let mut h = screen(every_state(), 1280.0);
+    h.get_by_role_and_label(Role::Heading, "Fix flaky parser test")
+        .focus();
+    h.run();
+    press(&mut h, egui::Modifiers::NONE, egui::Key::Enter);
+    let field = h.get_by_role_and_label(Role::TextInput, "Session title");
+    assert!(field.is_focused());
+    press(&mut h, egui::Modifiers::COMMAND, egui::Key::A);
+    h.get_by_role_and_label(Role::TextInput, "Session title")
+        .type_text("Fix the lexer");
+    h.run();
+    press(&mut h, egui::Modifiers::NONE, egui::Key::Enter);
+    assert!(h.state().effects.contains(&Effect::RenameSession {
+        project: pid("p1"),
+        id: sid("a1"),
+        title: "Fix the lexer".into(),
+    }));
+    assert!(
+        h.query_all_by_role_and_label(Role::Heading, "Fix the lexer")
+            .next()
+            .is_some()
+    );
+
+    h.get_by_role_and_label(Role::Button, "More actions")
+        .click();
+    h.run();
+    h.get_by_role_and_label(Role::MenuItem, "Archive").click();
+    h.run();
+    assert!(
+        h.query_all_by(
+            |n| n.role() == Role::Dialog && n.label().as_deref() == Some("Archive Fix the lexer?")
+        )
+        .next()
+        .is_some(),
+        "it is working: LOW asks first"
+    );
+    h.get_by_role_and_label(Role::Button, "Archive").click();
+    h.run();
+    assert!(h.state().effects.contains(&Effect::ArchiveSession {
+        project: pid("p1"),
+        id: sid("a1"),
+        archived: true,
+    }));
+    assert_eq!(h.state().model.active, None);
+}
