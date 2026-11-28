@@ -10,12 +10,17 @@ import SwiftUI
 /// anywhere in the window, unless text is being typed.
 public struct ApprovalsView: View {
     let model: ApprovalsModel
+    /// Whether the card watches the window's approval keys itself. In the transcript it
+    /// does not: a lazy stack lets go of a card scrolled far away, so the session screen
+    /// watches them (`ApprovalWindowKeys`).
+    let windowKeys: Bool
     @FocusState private var cardFocused: Bool
     @Environment(\.look) private var look
     @Environment(\.keymap) private var keymap
 
-    public init(model: ApprovalsModel) {
+    public init(model: ApprovalsModel, windowKeys: Bool = true) {
         self.model = model
+        self.windowKeys = windowKeys
     }
 
     /// The key a press on the focused card is, if it is one of the card's.
@@ -63,11 +68,7 @@ public struct ApprovalsView: View {
                         ? .handled : .ignored
                 }
                 .background {
-                    ApprovalKeyMonitor(keymap: keymap) { [model] key, context in
-                        model.key(key, context)
-                    }
-                    .frame(width: 0, height: 0)
-                    .accessibilityHidden(true)
+                    if windowKeys { ApprovalWindowKeys(model: model) }
                 }
                 .onAppear { if model.focusRequest > 0 { cardFocused = true } }
                 .onChange(of: model.focusRequest) { cardFocused = true }
@@ -89,6 +90,27 @@ public struct ApprovalsView: View {
             QuestionCard(ask: ask, model: model)
         case .unknown:
             EmptyView()
+        }
+    }
+}
+
+/// The approval keys that work anywhere in the window (Mod+Enter, ...), watched while a
+/// card waits.
+public struct ApprovalWindowKeys: View {
+    let model: ApprovalsModel
+    @Environment(\.keymap) private var keymap
+
+    public init(model: ApprovalsModel) {
+        self.model = model
+    }
+
+    public var body: some View {
+        if model.current != nil {
+            ApprovalKeyMonitor(keymap: keymap) { [model] key, context in
+                model.key(key, context)
+            }
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
         }
     }
 }

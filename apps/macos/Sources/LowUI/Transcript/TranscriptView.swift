@@ -9,20 +9,23 @@ import SwiftUI
 /// new-session block.
 public struct TranscriptView: View {
     let model: TranscriptModel
+    /// The cards that wait (5.21): the one on show is the last block.
+    let approvals: ApprovalsModel?
     @Environment(\.look) private var look
 
-    public init(model: TranscriptModel) {
+    public init(model: TranscriptModel, approvals: ApprovalsModel? = nil) {
         self.model = model
+        self.approvals = approvals
     }
 
     public var body: some View {
         Group {
             if !model.isLoaded {
                 TranscriptSkeleton()
-            } else if model.cells.isEmpty && !model.hasEarlier {
+            } else if model.cells.isEmpty && !model.hasEarlier && approvals?.current == nil {
                 NewSessionView(model: model)
             } else {
-                TranscriptScroll(model: model)
+                TranscriptScroll(model: model, approvals: approvals)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -68,17 +71,21 @@ public struct TranscriptView: View {
 /// macOS 14 it is the last row, then the space under it once that row is laid out.
 struct TranscriptScroll: View {
     let model: TranscriptModel
+    var approvals: ApprovalsModel? = nil
 
     /// The id of the space under the last block: scrolling to it shows the end.
     static let endID = Int.min
+    /// The id of the card that waits, the last block.
+    static let cardID = Int.min + 1
 
     @Environment(\.transcriptScrollsByRow) private var byRow
 
     var body: some View {
         if #available(macOS 15, *), !byRow {
-            EdgeScroll(model: model)
+            EdgeScroll(model: model, approvals: approvals)
         } else {
-            TranscriptScroller(model: model, position: EmptyModifier()) { proxy, jump in
+            TranscriptScroller(model: model, approvals: approvals, position: EmptyModifier()) {
+                proxy, jump in
                 if jump, let last = model.rows.last?.id {
                     // The space under the last block is laid out only once that block is.
                     proxy.scrollTo(last, anchor: .bottom)
@@ -108,10 +115,13 @@ extension EnvironmentValues {
 @available(macOS 15, *)
 private struct EdgeScroll: View {
     let model: TranscriptModel
+    let approvals: ApprovalsModel?
     @State private var position = ScrollPosition(idType: Int.self)
 
     var body: some View {
-        TranscriptScroller(model: model, position: Positioned(position: $position)) {
+        TranscriptScroller(
+            model: model, approvals: approvals, position: Positioned(position: $position)
+        ) {
             proxy, jump in
             if jump {
                 // The user's scrolling sets the position, so this is always a change.
@@ -135,6 +145,7 @@ private struct EdgeScroll: View {
 /// (`true`) or for another pass after one (`false`).
 private struct TranscriptScroller<Position: ViewModifier>: View {
     let model: TranscriptModel
+    let approvals: ApprovalsModel?
     let position: Position
     let toEnd: @MainActor (ScrollViewProxy, _ jump: Bool) -> Void
     @State private var tracker = ScrollTracker()
@@ -146,7 +157,7 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                TranscriptColumn(model: model)
+                TranscriptColumn(model: model, approvals: approvals)
                     .onGeometryChange(for: CGRect.self) { geometry in
                         geometry.frame(in: .scrollView)
                     } action: { frame in
@@ -233,6 +244,7 @@ private struct PillOverlay: View {
 /// 16 of space at the end.
 struct TranscriptColumn: View {
     let model: TranscriptModel
+    var approvals: ApprovalsModel? = nil
     @Environment(\.look) private var look
 
     /// The space above the first block and below the last (6.1.3).
@@ -247,6 +259,12 @@ struct TranscriptColumn: View {
             }
             ForEach(model.rows) { row in
                 TranscriptRowView(model: model, row: row, isFirst: row.id == firstID)
+            }
+            if let approvals, approvals.current != nil {
+                // The card that waits, always the last block (5.21).
+                ApprovalsView(model: approvals, windowKeys: false)
+                    .padding(.top, firstID == nil ? 0 : look.size.blockGap)
+                    .id(TranscriptScroll.cardID)
             }
             Color.clear
                 .frame(height: TranscriptColumn.edge)

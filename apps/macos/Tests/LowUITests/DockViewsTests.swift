@@ -89,6 +89,29 @@ struct DockViewsTests {
         }
     }
 
+    @Test("a card that waits is the transcript's last block; the window still has its keys")
+    func cardInTranscript() async throws {
+        let session = try await waitingSession()
+        #expect(session.approvals.current != nil)
+        let host = hosted(SessionScreen(model: session).frame(height: 800))
+        host.layoutSubtreeIfNeeded()
+        let scroll = try #require(find(NSScrollView.self, in: host))
+        // The window's approval keys are watched outside the scrolling column, and the
+        // card's own (y, a, n) inside it.
+        let monitors = all(ApprovalKeyMonitor.MonitorView.self, in: host)
+        #expect(monitors.count == 1)
+        #expect(monitors.allSatisfy { !$0.isDescendant(of: scroll) })
+        // Nothing waits: no card, and nothing watches the keys.
+        session.approvals.reset(state(Status(model: "local/m")))
+        host.layoutSubtreeIfNeeded()
+        #expect(all(ApprovalKeyMonitor.MonitorView.self, in: host).isEmpty)
+    }
+
+    private func all<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+        let own: [T] = (view as? T).map { [$0] } ?? []
+        return own + view.subviews.flatMap { all(type, in: $0) }
+    }
+
     @Test("each card and each phase of the status line renders")
     func cardsAndPhases() throws {
         let look = Look()

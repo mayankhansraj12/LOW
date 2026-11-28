@@ -7,8 +7,8 @@ import SwiftUI
 // (`Shell/HeaderToolbar.swift`), and whether the inspector is open, and how wide, is the
 // window's (`WindowModel`, from the environment), so the pane rule of 4.5 can decide.
 
-/// One session: the transcript, pending approvals, the composer and the status bar, or the
-/// terminal view in their place; the inspector on the side.
+/// One session: the transcript with a pending approval as its last block, the composer and
+/// the status bar, or the terminal view in their place; the inspector on the side.
 public struct SessionScreen: View {
     @Bindable var model: SessionModel
     @Environment(WindowModel.self) private var window: WindowModel?
@@ -25,14 +25,15 @@ public struct SessionScreen: View {
             switch model.viewMode {
             case .rich:
                 VStack(spacing: 0) {
-                    TranscriptView(model: model.transcript)
+                    // A card that waits is the transcript's last block (5.21).
+                    TranscriptView(model: model.transcript, approvals: model.approvals)
                     if let block = model.problemBlock {
                         ProblemBlockView(block: block) { [model] in model.onProblem?($0) }
                     }
-                    ApprovalsView(model: model.approvals)
                     ComposerView(model: model.composer)
                     StatusBarView(model: model.status)
                 }
+                .background(ApprovalWindowKeys(model: model.approvals))
                 // ⌃T, ⌃O, End, ⌥↑, ⌥↓ and ⇧⌘C (7.1, Session).
                 .background(SessionKeyMonitor(keymap: keymap) { [model] in model.perform($0) })
             case .terminal:
