@@ -287,6 +287,24 @@ struct DockViewsTests {
                 == A(fill: .overlay, outline: .borderStrong, foreground: .text))
     }
 
+    @Test("the effort menu lists the levels given; queued rows take back what the host queued")
+    func effortAndQueue() {
+        let menu = EffortPicker.menu(current: .low, price: "p", choices: [nil, .low, .high]) { _ in
+        }
+        let names = menu.compactMap { entry -> String? in
+            if case .item(let item) = entry { return item.title }
+            return nil
+        }
+        #expect(names == ["Default", "Low", "High"])
+        var taken: [Int] = []
+        let rows = QueuedRows(
+            rows: [ComposerQueuedRow(id: 9, text: "Then run clippy")],
+            takeBack: { taken.append($0) })
+        #expect(ImageRenderer(content: rows.frame(width: 600)).nsImage != nil)
+        rows.takeBack?(9)
+        #expect(taken == [9])
+    }
+
     @Test("the diff view uses one number column below 420, and shows 200 of more than 400 lines")
     func diffRules() {
         #expect(DiffView.usesOneColumn(width: 419))

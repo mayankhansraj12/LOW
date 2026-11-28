@@ -20,8 +20,11 @@ public struct ComposerView: View {
         DockColumn {
             VStack(alignment: .leading, spacing: 0) {
                 if !model.queued.isEmpty {
-                    QueuedRows(rows: model.queued)
-                        .padding(.bottom, Tokens.Space.sp6)
+                    QueuedRows(
+                        rows: model.queued,
+                        takeBack: model.hostQueue ? { [model] in model.unqueue($0) } : nil
+                    )
+                    .padding(.bottom, Tokens.Space.sp6)
                 }
                 if let strip = model.planStrip {
                     PlanStrip(strip: strip) { model.openPlan() }
@@ -53,7 +56,7 @@ public struct ComposerView: View {
                 AddButton(model: model)
                 ModePicker(model: model)
                 ModelPicker(model: model)
-                EffortPicker(model: model)
+                if model.effortChoices != nil { EffortPicker(model: model) }
                 Spacer(minLength: Tokens.Space.sp8)
                 SendStopButtons(
                     controls: controls, send: { [model] in model.submit() },

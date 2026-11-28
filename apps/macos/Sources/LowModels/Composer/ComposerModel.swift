@@ -48,13 +48,13 @@ import Observation
     public private(set) var pending: [PendingView] = []
     public private(set) var todos: [Todo] = []
     /// Messages sent during the turn that wait for it to end, oldest first. When the host
-    /// sends its queue (`queued`, proposed D9) this is that list, with the engine's ids;
-    /// until it does, the composer lists what it sent during a turn and drops each when it
-    /// appears in the transcript. Taking one back needs `Op::Unqueue`, which the protocol
-    /// does not carry yet.
+    /// sends its queue (`queued`, D9) this is that list, with the engine's ids, and a row
+    /// can be taken back (`Op::Unqueue`); when it does not, the composer lists what it sent
+    /// during a turn and drops each when it appears in the transcript.
     public private(set) var queued: [ComposerQueuedRow] = []
-    /// The host sends the queue: the composer does not keep its own.
-    @ObservationIgnored private var hostQueue = false
+    /// The host sends the queue: the composer does not keep its own, and its rows can be
+    /// taken back.
+    public private(set) var hostQueue = false
     /// The session has had a turn.
     public private(set) var hasTurns = false
     /// The project folder: the history is the project's.
@@ -143,6 +143,12 @@ import Observation
 
     /// The reasoning level; nil is the provider's default.
     public var reasoning: ReasoningLevel? { status?.reasoning }
+
+    /// The effort picker's items, as the model's `reasoning_control` allows; `nil` hides
+    /// the picker.
+    public var effortChoices: [ReasoningLevel?]? {
+        ComposerEfforts.choices(for: status?.reasoningControl)
+    }
 
     /// What changing the effort costs, the line under the effort picker's items.
     public var effortPrice: String {
@@ -661,6 +667,19 @@ import Observation
         run { [self] in
             do {
                 try await client.op(session, .setReasoning(level))
+            } catch {
+                lastError = "\(error)"
+            }
+        }
+    }
+
+    /// A queued row's take-back button: `Op::Unqueue`. The row leaves when the host's queue
+    /// no longer holds it. Only the host's rows have the engine's ids.
+    public func unqueue(_ id: Int) {
+        guard hostQueue else { return }
+        run { [self] in
+            do {
+                try await client.op(session, .unqueue(id: id))
             } catch {
                 lastError = "\(error)"
             }

@@ -52,10 +52,18 @@ public enum ComposerModes {
 
 /// The reasoning levels as the effort picker offers them.
 public enum ComposerEfforts {
-    /// The menu: Default (the provider's own, `nil`), Off, Low, Medium, High, Extra high,
-    /// Max. Which levels a model accepts is not sent yet (ui-spec 11.4, D6), so all are
-    /// offered and the engine uses the nearest lower one.
+    /// The whole menu: Default (the provider's own, `nil`), Off, Low, Medium, High, Extra
+    /// high, Max. Offered while the host does not say what the model accepts; the engine
+    /// then uses the nearest lower one.
     public static let choices: [ReasoningLevel?] = [nil, .off, .low, .medium, .high, .xhigh, .max]
+
+    /// The menu for a model's `reasoning_control` (D6): Default and the levels it accepts;
+    /// `nil` when it has no control, and the picker is hidden; the whole menu when unknown.
+    public static func choices(for control: ReasoningControl?) -> [ReasoningLevel?]? {
+        guard let control else { return choices }
+        guard control.adjustable else { return nil }
+        return [nil] + control.levels.filter { $0 != .unknown }
+    }
 
     /// A menu item's name.
     public static func name(_ level: ReasoningLevel?) -> String {

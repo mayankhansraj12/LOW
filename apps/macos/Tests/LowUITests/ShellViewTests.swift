@@ -299,6 +299,23 @@ struct ShellViewTests {
         #expect(session.inspector.rewind?.message == "What does this project do?")
     }
 
+    @Test("Session › Effort… is off for a model without a reasoning control")
+    func effortMenu() async throws {
+        let api: ProjectID = "api"
+        let fake = host([project(api, "api-server")], [api: [row("s1", "One", .idle)]])
+        fake.on(RPC.SessionAttach.self) { p in
+            SessionState(
+                id: p.id, cwd: "/home/demo/code", totalCells: 0, cells: [],
+                status: Status(
+                    model: "local/granite-4.2-3b",
+                    reasoningControl: ReasoningControl(adjustable: false)))
+        }
+        let app = await app(fake, now: Date(timeIntervalSince1970: TimeInterval(now)))
+        await app.select("s1")
+        #expect(AppMenu.isEnabled(.chooseModel, app))
+        #expect(!AppMenu.isEnabled(.chooseEffort, app))
+    }
+
     @Test("the palette's choices go to the shell's actions; the rest are listed")
     func paletteRoutes() {
         #expect(PaletteRoute.of(.action("view.sidebar")) == .command(.sidebar))

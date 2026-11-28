@@ -200,9 +200,14 @@ public enum AppMenu {
             } != nil
         let connected = model.host == .connected
         switch command {
+        case .chooseEffort:
+            // Hidden for a model without a reasoning control.
+            return session
+                && model.selection.flatMap { model.sessions.model(for: $0) }?.composer
+                    .effortChoices != nil
         case .newSession, .newSessionIn, .addProject: return connected
-        case .changes, .richView, .terminalView, .stop, .nextMode, .chooseModel, .chooseEffort,
-            .compact, .rewindLastTurn, .rename, .archive:
+        case .changes, .richView, .terminalView, .stop, .nextMode, .chooseModel, .compact,
+            .rewindLastTurn, .rename, .archive:
             return session
         case .models: return model.route != .onboarding
         default: return true

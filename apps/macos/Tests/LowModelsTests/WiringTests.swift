@@ -272,4 +272,36 @@ struct WiringTests {
         await app.request(.deny)
         #expect(model.approvals.denyFormOpen)
     }
+
+    // MARK: 4. Effort and queue data
+
+    @Test("the effort picker offers the levels of the model's reasoning control")
+    func effortLevels() async throws {
+        func choices(_ control: ReasoningControl?) async throws -> [ReasoningLevel?]? {
+            let status = Status(model: "local/m", reasoningControl: control)
+            return try await attached(state(status: status)).1.composer.effortChoices
+        }
+        // Unknown: every level, and the engine takes the nearest lower one.
+        #expect(try await choices(nil) == ComposerEfforts.choices)
+        #expect(try await choices(ReasoningControl(adjustable: false)) == nil)
+        #expect(
+            try await choices(ReasoningControl(adjustable: true, levels: [.low, .high]))
+                == [nil, .low, .high])
+    }
+
+    @Test("a queued row the host sends is taken back with Op::Unqueue")
+    func takeBackQueued() async throws {
+        let queued = [QueuedMessage(id: 9, text: "Then run clippy")]
+        let (host, model) = try await attached(state(queued: queued))
+        #expect(model.composer.hostQueue)
+        model.composer.unqueue(9)
+        await model.settle()
+        #expect(try ops(host) == [.unqueue(id: 9)])
+        // The composer's own rows have no engine ids to take back.
+        let (own, mine) = try await attached()
+        #expect(!mine.composer.hostQueue)
+        mine.composer.unqueue(1)
+        await mine.settle()
+        #expect(own.params(of: "session.op").isEmpty)
+    }
 }
