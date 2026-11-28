@@ -24,3 +24,21 @@
 {"dir":"h2c","msg":{"id":5,"result":{}}}
 {"dir":"c2h","note":"A download's Remove: forget the stopped download and delete what it fetched. A job this host does not know is not an error.","msg":{"id":6,"method":"jobs.discard","params":{"job":4}}}
 {"dir":"h2c","msg":{"id":6,"result":{}}}
+{"dir":"c2h","note":"The config banner's Reload while config.toml still does not read: the answer says why, as the event does; the host keeps what it read before.","msg":{"id":7,"method":"config.reload","params":{}}}
+{"dir":"h2c","msg":{"method":"app.event","params":{"type":"config_problem","data":{"problem":{"file":"~/.config/low/config.toml","line":14,"message":"expected a string"}}}}}
+{"dir":"h2c","msg":{"id":7,"result":{"config_problem":{"file":"~/.config/low/config.toml","line":14,"message":"expected a string"}}}}
+{"dir":"c2h","note":"Fixed, then Reload: the host uses the file from now on, and the banner goes.","msg":{"id":8,"method":"config.reload","params":{}}}
+{"dir":"h2c","msg":{"method":"app.event","params":{"type":"config_problem","data":{}}}}
+{"dir":"h2c","msg":{"id":8,"result":{}}}
+{"dir":"c2h","note":"Locate… on the folder-missing banner: api-server moved. The project keeps its id, sessions (archived ones too), pin and trust answer; a name that was the old folder's becomes the new one's. `sessions_changed` follows `projects_changed`.","msg":{"id":9,"method":"projects.update","params":{"id":"7d40b2e91c35","path":"/Users/demo/work/api-server"}}}
+{"dir":"h2c","msg":{"method":"app.event","params":{"type":"projects_changed"}}}
+{"dir":"h2c","msg":{"method":"app.event","params":{"type":"sessions_changed","data":{"project":"7d40b2e91c35"}}}}
+{"dir":"h2c","msg":{"id":9,"result":{"id":"7d40b2e91c35","path":"/Users/demo/work/api-server","name":"api-server","last_opened":1795684800,"pinned":false,"trusted":true}}}
+{"dir":"c2h","note":"Its open sessions start again in the new folder, and a folder-missing banner goes. One that is working when asked holds the move back.","msg":{"id":10,"method":"projects.update","params":{"id":"5c1e0a9f3b7d","path":"/Users/demo/code/parsekit-2"}}}
+{"dir":"h2c","msg":{"id":10,"error":{"code":-32602,"kind":"bad_params","message":"projects.update: a session of the project is working; move it once the session is idle"}}}
+{"dir":"c2h","note":"Not enough memory for granite-4.2-3b, \"Use a 32K context\": one [[local.models]] entry's ctx, in place, keeping comments. A running server keeps its settings until it starts again.","msg":{"id":11,"method":"settings.set","params":{"key":"local.models.ctx","value":32768,"model":"granite-4.2-3b"}}}
+{"dir":"h2c","msg":{"id":11,"result":{}}}
+{"dir":"c2h","note":"\"Use a q8_0 KV cache\".","msg":{"id":12,"method":"settings.set","params":{"key":"local.models.kv","value":"q8_0","model":"granite-4.2-3b"}}}
+{"dir":"h2c","msg":{"id":12,"result":{}}}
+{"dir":"c2h","note":"Back to the default context (`auto`).","msg":{"id":13,"method":"settings.unset","params":{"key":"local.models.ctx","model":"granite-4.2-3b"}}}
+{"dir":"h2c","msg":{"id":13,"result":{}}}

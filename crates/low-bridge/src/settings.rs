@@ -16,8 +16,8 @@ mod overview;
 
 use crate::dispatch::{Ctx, Reply, wire_theme};
 use crate::wire::{
-    self, ErrorKind, KeyList, KeySet, KeySource, KeyStatus, KeymapSetParams, PrefsParams, Request,
-    RpcError, RuleCheck, SettingSet, Settings, ThemeList,
+    self, ConfigReloaded, ErrorKind, KeyList, KeyParams, KeySet, KeySource, KeyStatus,
+    KeymapSetParams, PrefsParams, Request, RpcError, RuleCheck, SettingSet, Settings, ThemeList,
 };
 use low_core::config::{ConfigError, Paths, ProviderType};
 use low_core::secrets;
@@ -25,8 +25,9 @@ use low_core::settings::{self, KeyOrigin};
 use low_view::{UiPrefs, theme};
 use std::sync::{Arc, Mutex};
 
-/// Package R2: answer `models.overview`, `settings.get`, `settings.set`, `prefs.set`,
-/// `themes.list`, `themes.get`, `keys.status`, `keys.set`, `keys.remove` and `rules.check`
+/// Package R2: answer `models.overview`, `settings.get`, `settings.set`, `settings.unset`,
+/// `config.reload`, `prefs.set`, `themes.list`, `themes.get`, `keys.status`, `keys.set`,
+/// `keys.remove`, `keymap.set` and `rules.check`
 /// (`dispatch.rs` says what a handler may use).
 pub(crate) async fn handle(ctx: &Arc<Ctx>, req: &Request) -> Option<Reply> {
     use Request as R;
@@ -63,9 +64,10 @@ pub(crate) async fn handle(ctx: &Arc<Ctx>, req: &Request) -> Option<Reply> {
         }
         R::RulesCheck(p) => Reply::ok(&rule_check(&p.rule)),
         R::SettingsUnset(p) => {
-            let key = p.key.clone();
-            blocking(move || one_at_a_time(&c, || settings_unset(&c, &key))).await
+            let p = p.clone();
+            blocking(move || one_at_a_time(&c, || settings_unset(&c, &p))).await
         }
+        R::ConfigReload(_) => blocking(move || config_reload(&c)).await,
         R::KeymapSet(p) => {
             let p = p.clone();
             blocking(move || one_at_a_time(&c, || keymap_set(&c, &p))).await
@@ -124,6 +126,9 @@ fn settings_get(ctx: &Ctx) -> Reply {
 }
 
 fn settings_set(ctx: &Ctx, p: &SettingSet) -> Reply {
+    if let Some(r) = local_model_setting(ctx, &p.key, p.model.as_deref(), Some(&p.value)) {
+        return r;
+    }
     let at = match settings::locate(&p.key) {
         Ok(at) => at,
         Err(e) => return bad(e),
@@ -143,13 +148,76 @@ fn settings_set(ctx: &Ctx, p: &SettingSet) -> Reply {
     }
 }
 
+/// `settings.set` and `settings.unset` of a `[[local.models]]` entry's own setting
+/// (`local.models.ctx` with `model`): `None` for any other key. `value` `None` unsets it.
+fn local_model_setting(
+    ctx: &Ctx,
+    key: &str,
+    model: Option<&str>,
+    value: Option<&serde_json::Value>,
+) -> Option<Reply> {
+    let method = if value.is_some() {
+        "settings.set"
+    } else {
+        "settings.unset"
+    };
+    let field = settings::local_model_key(key);
+    let model = match (field, model) {
+        (None, None) => return None,
+        (Some(_), Some(m)) => m,
+        (Some(_), None) => {
+            return Some(bad(format!(
+                "{method} {key}: name the local model it is for in `model`"
+            )));
+        }
+        (None, Some(_)) => {
+            return Some(bad(format!(
+                "{method} {key}: `model` goes only with {}",
+                settings::LOCAL_MODEL_KEYS
+                    .map(|k| format!("local.models.{k}"))
+                    .join(" and ")
+            )));
+        }
+    };
+    let field = field.expect("matched above");
+    let value = match value.map(|v| settings::toml_value(v, false)) {
+        None => None,
+        Some(Some(v)) => Some(v),
+        Some(None) => {
+            return Some(bad(format!(
+                "{method} {key}: a value is a string or a number"
+            )));
+        }
+    };
+    if let Err(e) = settings::set_local_model(ctx.host.paths(), model, field, value) {
+        return Some(match e {
+            settings::SetError::Key(message) => bad(format!("{method} {key}: {message}")),
+            settings::SetError::Config(e) => config_error(e),
+        });
+    }
+    Some(reload(ctx))
+}
+
 /// `settings.unset`: the key, or a whole table, leaves config.toml (comments and layout
 /// kept), and the host reads it again. One that is not there is no error.
-fn settings_unset(ctx: &Ctx, key: &str) -> Reply {
-    if let Err(e) = settings::unset(ctx.host.paths(), key) {
+fn settings_unset(ctx: &Ctx, p: &KeyParams) -> Reply {
+    if let Some(r) = local_model_setting(ctx, &p.key, p.model.as_deref(), None) {
+        return r;
+    }
+    if let Err(e) = settings::unset(ctx.host.paths(), &p.key) {
         return set_error(e);
     }
     reload(ctx)
+}
+
+/// `config.reload`: read config.toml again. When it reads, the host uses it from now on
+/// and a `config_problem` event without a problem clears the banner; when it does not,
+/// the answer and the event say why, and the host keeps what it read before.
+fn config_reload(ctx: &Ctx) -> Reply {
+    let _ = ctx.host.reload_config();
+    Reply::ok(&ConfigReloaded {
+        config_problem: ctx.host.config_problem(),
+    })
 }
 
 /// `keymap.set`: an action's chords go to `[keys]` in config.toml, or the entry goes

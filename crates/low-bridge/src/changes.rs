@@ -34,7 +34,7 @@ pub(crate) async fn handle(ctx: &Arc<Ctx>, req: &Request) -> Option<Reply> {
         Request::SessionDiff(q) => diff(ctx, q).await,
         Request::SessionsRename(p) => rename(ctx, p),
         Request::SessionsArchive(p) => archive(ctx, p),
-        Request::ProjectsUpdate(p) => update_project(ctx, p),
+        Request::ProjectsUpdate(p) => update_project(ctx, p).await,
         _ => return None,
     })
 }
@@ -139,8 +139,18 @@ fn archive(ctx: &Ctx, p: &SessionArchive) -> Reply {
 }
 
 /// `projects.update`: the project as it is now; the host sends `projects_changed` when
-/// anything changed.
-fn update_project(ctx: &Ctx, p: &ProjectUpdate) -> Reply {
+/// anything changed. A `path` moves it first ("Locate…"), and `sessions_changed` follows;
+/// its open sessions start again in the new folder.
+async fn update_project(ctx: &Ctx, p: &ProjectUpdate) -> Reply {
+    if let Some(path) = &p.path {
+        match ctx.host.relocate_project(&p.id, Path::new(path)).await {
+            Ok(_) => {}
+            Err(HostError::Invalid(message)) => {
+                return Reply::err(RpcError::bad_params(format!("projects.update: {message}")));
+            }
+            Err(e) => return host_error(e),
+        }
+    }
     let flags = ProjectFlags {
         pinned: p.pinned,
         trusted: p.trusted,

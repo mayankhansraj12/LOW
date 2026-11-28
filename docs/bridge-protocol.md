@@ -61,11 +61,17 @@ notification  {"method":"session.update","params":{...}}               host to c
 ## 3. Errors
 
 ```json
-{"id":5,"error":{"code":-32000,"kind":"locked","message":"this session is open in another LOW process (terminal, pid 4242); close it there first"}}
+{"id":5,"error":{"code":-32000,"kind":"locked","message":"this session is open in another LOW process (terminal, pid 4242); close it there first","data":{"pid":4242,"app":"terminal"}}}
 ```
 
 Clients switch on `kind` and show `message` as it is (it is written for people). `code`
 follows JSON-RPC: -32601 for `unknown_method`, -32602 for `bad_params`, -32000 for the rest.
+`data` (optional, left out when there is none) carries facts for the app's own words, by
+kind:
+
+| `kind` | `data` |
+|---|---|
+| `locked` | `{pid, app?}`: the process that has the session open, and which program it is as its lock names it (`app`, `terminal`; older versions wrote `interactive` or `headless`). For "This session is open elsewhere. It is in use by low in a terminal (process 4242)." (ui-spec.md 6.12). |
 
 | `kind` | When |
 |---|---|
@@ -74,7 +80,7 @@ follows JSON-RPC: -32601 for `unknown_method`, -32602 for `bad_params`, -32000 f
 | `unknown_project` | No project has this id. |
 | `unknown_session` | No open session has this id (open it first, or it was closed). |
 | `not_attached` | The method needs `session.attach` (or `term.open`) first. |
-| `locked` | The session is open in another LOW process, e.g. `low` in a terminal. |
+| `locked` | The session is open in another LOW process, e.g. `low` in a terminal ("open elsewhere"); `data` names it. |
 | `open_failed` | The session could not start: no model configured, a missing API key, a local server that failed to load, an unreadable session log. |
 | `io` | Reading or writing a file failed. |
 | `cancelled` | The request was still running when the host shut down. |
@@ -160,7 +166,7 @@ Timeouts are 10 s unless noted. "Host" says which package implements the method 
 | `projects.list` | `{}` | `{projects}` | R1 |
 | `projects.add` | `{path}` | `Project` | R1 |
 | `projects.remove` | `{id}` | `{}` | R1 |
-| `projects.update` | `{id, name?, pinned?, trusted?}` | `Project` | R4 |
+| `projects.update` | `{id, name?, pinned?, trusted?, path?}` | `Project` | R4 (`path`: S4) |
 | `sessions.list` | `{project, archived?}` | `{sessions}` | R1 |
 | `sessions.rename` | `{project, id, title}` | `{}` | R4 |
 | `sessions.archive` | `{project, id, archived}` | `{}` | R4 |
@@ -190,8 +196,9 @@ Timeouts are 10 s unless noted. "Host" says which package implements the method 
 | `models.delete` | `{id, delete_file?}` | `{}` | W3 DATA |
 | `server.log` | `{model, lines}` | `{lines}` | W3 DATA |
 | `settings.get` | `{}` | `Settings` | R2 |
-| `settings.set` | `{key, value}` | `{}` | R2 |
-| `settings.unset` | `{key}` | `{}` | W2 KEYS |
+| `settings.set` | `{key, value, model?}` | `{}` | R2 (`model`: S4) |
+| `settings.unset` | `{key, model?}` | `{}` | W2 KEYS (`model`: S4) |
+| `config.reload` | `{}` | `{config_problem?}` | S4 |
 | `prefs.set` | `{theme?, show_thinking?}` | `{}` | R2 |
 | `themes.list` | `{}` | `{names}` | R2 |
 | `themes.get` | `{name}` | `Theme` | R2 |
@@ -271,10 +278,20 @@ is already listed returns it. `io` when the path does not exist or is not a fold
 **`projects.remove`** `{"id":…}` → `{}`. Removing an unknown project is not an error. The
 folder and its sessions are left on disk. Sends `projects_changed`.
 
-**`projects.update`** `{"id":…, "name":?, "pinned":?, "trusted":?}` → the updated
-`Project`. Fields left out stay as they are; an empty `name` goes back to the folder's
-name. `unknown_project`. Sends `projects_changed` when anything changed. A session reads
-`trusted` when it opens, so sessions already open keep the trust they started with.
+**`projects.update`** `{"id":…, "name":?, "pinned":?, "trusted":?, "path":?}` → the
+updated `Project`. Fields left out stay as they are; an empty `name` goes back to the
+folder's name. `unknown_project`. Sends `projects_changed` when anything changed. A session
+reads `trusted` when it opens, so sessions already open keep the trust they started with.
+
+`path` moves the project to another folder: "Locate…" on the folder-missing banner, or a
+folder the user moved (S4). It is done first, before the other fields. The project keeps
+its id, its saved sessions (archived ones stay archived), its pin, and its trust answer
+when the new folder has none; a name that was the old folder's becomes the new one's. Its
+open sessions stop their engines as when they hibernate and start again in the new folder,
+where a folder-missing banner goes. Sends `projects_changed`, then `sessions_changed`.
+Errors: `bad_params` when the folder is not there, is another project's, or a session of
+the project is working (move it once the session is idle); `locked` when another LOW
+process has one of its sessions open (`problems.jsonl`).
 
 A `SessionRow` (a saved session as the sidebar lists it):
 
@@ -295,7 +312,7 @@ first. `archived: true` lists the archived sessions instead of the others.
 open or not; an open one's engine takes the title too. The title is kept on one line, at
 most 200 characters. Sends `titled`, then `sessions_changed`. Errors: `bad_params` for a
 title that is empty or only spaces, `unknown_project`, `unknown_session` (no saved session
-with this id in the project), `locked` (open in another LOW process).
+with this id in the project), `locked` (open in another LOW process; `data` names it).
 
 **`sessions.archive`** `{"project":…, "id":…, "archived":true}` → `{}`. Archived sessions
 leave the normal list; `archived: false` brings one back. The log is kept, and an open
@@ -482,6 +499,23 @@ provider without `type`); the file stays as it was. `io` when it cannot be writt
 host's edits of its files (`settings.set`, `prefs.set`, `keys.set`, `keys.remove`) take
 turns, so edits sent together are all kept.
 
+One `[[local.models]]` entry's own settings take its id as `model` (S4): `key`
+`local.models.ctx` (a number of tokens from 512 to 1048576, or `"auto"`) or
+`local.models.kv` (a llama.cpp cache type: `f16`, `q8_0`, `q4_0`, …; `q8` is written
+`q8_0`), as the not-enough-memory remedies "Use a 32K context" and "Use a q8_0 KV cache" set
+them: `{"key":"local.models.ctx","value":32768,"model":"bonsai-2.5-27b"}`. Only that line of
+the entry changes, or is added at its end. A running server keeps its settings until it
+starts again. `bad_params` for those keys without `model`, a `model` with any other key, a
+model config.toml does not have, or a value out of range (`problems.jsonl`).
+
+**`config.reload`** `{}` → `{}` or `{"config_problem":ConfigProblem}`: reads config.toml
+again, what the config banner's Reload does (S4). When it reads, the host uses it from now
+on (new sessions, the model list, the local models' settings) and, if a problem was shown,
+sends `app.event` `config_problem` without one, so the banner goes. When it does not, the
+host keeps what it read before, and both the answer and a `config_problem` event say why.
+Nothing else is written. The host also reads the file again after each of its own edits,
+so this is for edits made elsewhere (`problems.jsonl`).
+
 **`prefs.set`** `{"theme":"low-light"}` or `{"show_thinking":true}` → `{}`. Preferences
 shared with the terminal interface (`<state>/ui.toml`). Fields left out stay as they are.
 `bad_params` for an unknown theme; an alias (`light`) is saved by the theme's name. A new
@@ -521,7 +555,9 @@ configuration: what Settings' "Default" effort, "Automatic" port and removing a 
 server do. `key` is a dotted path as for `settings.set`, or a table of it. Taking out a
 key that is not in the file is not an error. `bad_params` for a key that is not a setting
 or when the file would not parse afterwards; `io` when it cannot be written. It takes
-turns with the other edits.
+turns with the other edits. With `model`, `local.models.ctx` or `local.models.kv` of that
+`[[local.models]]` entry goes back to its default (`{"key":"local.models.ctx","model":"bonsai-2.5-27b"}`,
+S4).
 
 **`keymap.set`** `{"action":"app.palette","chords":["cmd+shift+p"]}` → `{}`. Gives an
 action of the keyboard map its chords in `[keys]` of config.toml (`"app.palette" =
@@ -1196,9 +1232,9 @@ may come out of order (`errors.jsonl` shows it).
 | `keys.jsonl` | `keymap.set` (chords, none, back to the default, errors), `settings.unset` (a key, a table, an error), and an attach reply with the user's `commands` |
 | `trust.jsonl` | A folder with `trust_pending`, answered "Don't trust" and later trusted with `projects.update` |
 | `queue.jsonl` | Two sessions on one local model: `queue` events and a `queued` status, then a `bench` job with its result |
-| `problems.jsonl` | `hello` with a `config_problem`, `config_problem` events, a project whose folder is `missing`, every `SessionProblem` in a status and one without, `compacting`, a tool cell's `lines` in `put` and `meta`, `server.log`, `models.delete` refused and done, `jobs.discard` |
+| `problems.jsonl` | `hello` with a `config_problem`, `config_problem` events, a project whose folder is `missing`, every `SessionProblem` in a status and one without, `compacting`, a tool cell's `lines` in `put` and `meta`, `server.log`, `models.delete` refused and done, `jobs.discard`; then the repairs: `config.reload` still broken and fixed, `projects.update` with a `path` and refused, a local model's `ctx` and `kv` by `settings.set` with `model`, and `settings.unset` with `model` |
 | `auth_chatgpt.jsonl` | Sign in with ChatGPT: `keys.status` before anyone signed in, a sign-in with its `open_url` cancelled while the browser is open, a sign-in that finishes (`first_time`), `keys.status` with the account, its model list, a consent request the user declines, sign-out, and `keys.status` after it |
-| `errors.jsonl` | Every error kind, an unknown method, bad params, a protocol mismatch, `cancelled` at shutdown, out-of-order replies |
+| `errors.jsonl` | Every error kind (`locked` with its `data`), an unknown method, bad params, a protocol mismatch, `cancelled` at shutdown, out-of-order replies |
 
 Who reads them:
 
@@ -1295,7 +1331,8 @@ The JSON is the contract; the type names differ a little per language.
 |---|---|---|
 | a method | `methods::SessionAttach` (`impl Method`), `Request::SessionAttach(AttachParams)` | `RPC.SessionAttach` (`RPCMethod`) |
 | a notification | `Notification` | `HostNotification` (Foundation has `Notification`) |
-| an error | `RpcError`, `ErrorKind` | `RPCError`, `ErrorKind` |
+| an error | `RpcError`, `ErrorKind`, `ErrorData` | `RPCError`, `ErrorKind`, `ErrorData` |
+| `config.reload`'s result | `ConfigReloaded` | `ConfigReloaded` |
 | the raw line | `Envelope` | `Inbound` (parse), `RequestLine` (write) |
 | `{}` | `Empty` | `Empty` |
 | a model to choose | `ModelRow` (from `low_types`), `ModelRowSource` | `ModelChoice`, `ModelChoiceSource` |

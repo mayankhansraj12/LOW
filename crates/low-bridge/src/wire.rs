@@ -285,7 +285,8 @@ methods! {
     /// Add a folder (or find it, when it is already listed).
     "projects.add" => ProjectsAdd(PathParams) -> Project;
     "projects.remove" => ProjectsRemove(ProjectRef) -> Empty;
-    /// Rename, pin or trust a project. Fields left out stay as they are.
+    /// Rename, pin or trust a project, or move it to another folder ("Locate…"). Fields
+    /// left out stay as they are.
     "projects.update" => ProjectsUpdate(ProjectUpdate) -> Project;
 
     /// Saved sessions of a project, newest first, with what each is doing now.
@@ -350,6 +351,9 @@ methods! {
     "settings.set" => SettingsSet(SettingSet) -> Empty;
     /// Take one key of config.toml out, or a whole table, keeping comments and layout.
     "settings.unset" => SettingsUnset(KeyParams) -> Empty;
+    /// Read config.toml again (the config banner's Reload): the host uses it from now on
+    /// when it reads, and says what is wrong when it does not.
+    "config.reload" => ConfigReload(Empty) -> ConfigReloaded;
     /// UI preferences shared with the terminal interface (`<state>/ui.toml`).
     "prefs.set" => PrefsSet(PrefsParams) -> Empty;
     "themes.list" => ThemesList(Empty) -> ThemeList;
@@ -560,6 +564,11 @@ pub struct ProjectUpdate {
     pub pinned: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trusted: Option<bool>,
+    /// The folder the project lives in now: its folder moved, or is gone and the user
+    /// found it. Its id, sessions (archived ones too), pin and trust answer stay. Refused
+    /// while one of its sessions is open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1515,6 +1524,10 @@ pub struct KeyParams {
     /// Dotted path of a key or a table, e.g. `default_effort`, `local.port`,
     /// `providers.work-proxy`.
     pub key: String,
+    /// With `key` `local.models.ctx` or `local.models.kv`: the id of the
+    /// `[[local.models]]` entry whose setting goes back to its default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// `keymap.set`.
@@ -1534,6 +1547,19 @@ pub struct SettingSet {
     pub key: String,
     /// A string, number, boolean, or an array of them.
     pub value: Value,
+    /// With `key` `local.models.ctx` or `local.models.kv`: the id of the
+    /// `[[local.models]]` entry to change (the not-enough-memory remedies).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+/// The answer to `config.reload`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ConfigReloaded {
+    /// config.toml still does not read: why, as `app.event` `config_problem` also says.
+    /// Left out when it reads (the host uses it from now on).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_problem: Option<ConfigProblem>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -14,7 +14,7 @@
 //! | Module | Package | Requests it is given |
 //! |---|---|---|
 //! | `jobs` | R2 | `jobs.start`, `jobs.cancel`, `jobs.list` |
-//! | `settings` | R2 | `models.overview`, `settings.get`, `settings.set`, `prefs.set`, `themes.list`, `themes.get`, `keys.status`, `keys.set`, `keys.remove`, `rules.check` |
+//! | `settings` | R2 | `models.overview`, `settings.get`, `settings.set`, `settings.unset`, `config.reload`, `prefs.set`, `themes.list`, `themes.get`, `keys.status`, `keys.set`, `keys.remove`, `keymap.set`, `rules.check` |
 //! | `local_ops` | W1 HUB | `models.list`, `models.run`, `models.stop` |
 //! | `term` | R3 | `term.open`, `term.input`, `term.resize`, `term.close` |
 //! | `changes` | R4 | `session.diff`, `projects.update`, `sessions.rename`, `sessions.archive` |
@@ -913,6 +913,7 @@ pub(crate) async fn dispatch(ctx: &Arc<Ctx>, req: Request) -> Reply {
         | R::SettingsGet(_)
         | R::SettingsSet(_)
         | R::SettingsUnset(_)
+        | R::ConfigReload(_)
         | R::PrefsSet(_)
         | R::ThemesList(_)
         | R::ThemesGet(_)
