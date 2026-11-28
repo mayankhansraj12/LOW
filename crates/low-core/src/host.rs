@@ -130,6 +130,18 @@ fn held_by(h: &crate::session::lock::LockInfo) -> String {
     )
 }
 
+/// The default model a trusted project's own settings name, when they name one other than
+/// config.toml's.
+fn project_default_model(cfg: &Config, project: &Project) -> Option<String> {
+    if !project.trusted {
+        return None;
+    }
+    let layered = config::project::layered(cfg, &project.path, true).ok()?;
+    layered
+        .default_model
+        .filter(|m| cfg.default_model.as_ref() != Some(m))
+}
+
 /// Name a session that is not open here, in its log. A rename is not new work, so the log
 /// keeps its time and the session its place in the list.
 fn append_title(log: &Path, title: &str) -> Result<(), HostError> {
@@ -214,6 +226,38 @@ struct Inner {
     hibernating: Mutex<BTreeSet<SessionId>>,
     /// The gates' changes are forwarded as [`AppEvent::Queue`].
     gating: AtomicBool,
+    /// Why config.toml did not read when it was last read, so LOW runs on defaults (at
+    /// start) or on what it read before (after a reload).
+    config_problem: Mutex<Option<low_types::ConfigProblem>>,
+}
+
+/// What a banner says of a config.toml that does not read: the file as the user writes
+/// it, the line the parser points at, and the parser's words without the excerpt.
+fn config_problem_of(paths: &Paths, e: &config::ConfigError) -> low_types::ConfigProblem {
+    let file = paths.config_file();
+    let (line, message) = match e {
+        config::ConfigError::Io { source, .. } => (None, source.to_string()),
+        config::ConfigError::Parse { message, .. } => {
+            let text = std::fs::read_to_string(&file).unwrap_or_default();
+            match toml::from_str::<Config>(&text) {
+                Err(te) => {
+                    let line = te.span().map(|span| {
+                        let upto = span.start.min(text.len());
+                        let n = text.as_bytes()[..upto].iter().filter(|b| **b == b'\n');
+                        u32::try_from(n.count() + 1).unwrap_or(u32::MAX)
+                    });
+                    (line, te.message().trim().to_string())
+                }
+                // Changed since: the first error stands.
+                Ok(_) => (None, message.clone()),
+            }
+        }
+    };
+    low_types::ConfigProblem {
+        file: Paths::pretty(&file),
+        line,
+        message,
+    }
 }
 
 #[derive(Clone)]
@@ -575,13 +619,16 @@ impl Front {
 impl Host {
     pub fn start(cfg: HostConfig) -> (Host, mpsc::UnboundedReceiver<AppEvent>) {
         let (tx, rx) = mpsc::unbounded_channel();
+        let mut config_problem = None;
         let config = match config::load_user(&cfg.paths) {
             Ok(c) => c,
             Err(e) => {
-                let _ = tx.send(AppEvent::Notice {
-                    level: Level::Error,
-                    text: format!("{e}; using the default settings"),
+                // The app's error banner says so: LOW runs on its defaults.
+                let problem = config_problem_of(&cfg.paths, &e);
+                let _ = tx.send(AppEvent::ConfigProblem {
+                    problem: Some(problem.clone()),
                 });
+                config_problem = Some(problem);
                 Config::default()
             }
         };
@@ -636,6 +683,8 @@ impl Host {
             keys: env.keys.clone(),
             chatgpt: env.endpoints.chatgpt.clone(),
             targets: cfg.targets.clone(),
+            free_mib: env.machine.as_ref().map(|m| m.free_mib),
+            stopped: Mutex::new(BTreeSet::new()),
         });
         let jobs = Jobs::new(cfg.paths.clone(), env, tx.clone());
         let host = Host {
@@ -657,6 +706,7 @@ impl Host {
                 hibernate_after,
                 hibernating: Mutex::new(BTreeSet::new()),
                 gating: AtomicBool::new(false),
+                config_problem: Mutex::new(config_problem),
             }),
         };
         host.forward_servers();
@@ -830,19 +880,42 @@ impl Host {
         self.inner.config.lock().unwrap().clone()
     }
 
-    /// Re-read config.toml (after setup or settings changed it).
+    /// Re-read config.toml (after setup or settings changed it). When it does not read,
+    /// the config read before stays, and [`AppEvent::ConfigProblem`] says why (after every
+    /// such reload); once it reads again, an `AppEvent::ConfigProblem` without a problem
+    /// says that.
     pub fn reload_config(&self) -> Result<(), config::ConfigError> {
-        let c = config::load_user(&self.inner.paths)?;
-        *self.inner.config.lock().unwrap() = c;
-        Ok(())
+        let read = config::load_user(&self.inner.paths);
+        let problem = read
+            .as_ref()
+            .err()
+            .map(|e| config_problem_of(&self.inner.paths, e));
+        let tell = {
+            let mut held = self.inner.config_problem.lock().unwrap();
+            let tell = problem.is_some() || held.is_some();
+            *held = problem.clone();
+            tell
+        };
+        let result = read.map(|c| *self.inner.config.lock().unwrap() = c);
+        if tell {
+            self.emit(AppEvent::ConfigProblem { problem });
+        }
+        result
     }
 
+    /// The projects, pinned first, then the most recently opened. `trust.toml` is read
+    /// again when it changed (an answer given in a terminal `low`), and each folder is
+    /// looked at for being there.
     pub fn projects(&self) -> Vec<Project> {
-        self.inner.projects.lock().unwrap().list()
+        let mut ps = self.inner.projects.lock().unwrap();
+        ps.refresh();
+        ps.list()
     }
 
     pub fn project(&self, id: &ProjectId) -> Option<Project> {
-        self.inner.projects.lock().unwrap().get(id).cloned()
+        let mut ps = self.inner.projects.lock().unwrap();
+        ps.refresh();
+        ps.get(id).cloned()
     }
 
     pub fn add_project(&self, path: &Path) -> std::io::Result<Project> {
@@ -1181,7 +1254,13 @@ impl Host {
             .ok_or(HostError::UnknownProject)?;
         let cfg = self.config();
         let (model, resume) = match &req {
-            OpenSession::New { model, .. } => (model.clone(), None),
+            // A trusted folder may name its own default model.
+            OpenSession::New { model, .. } => (
+                model
+                    .clone()
+                    .or_else(|| project_default_model(&cfg, &project)),
+                None,
+            ),
             OpenSession::Resume { id, .. } => {
                 if let Some(slot) = self.inner.slots.lock().unwrap().get(id) {
                     return Ok(SessionHandle {
@@ -1522,30 +1601,78 @@ impl Host {
     }
 
     /// Remove a local model (`models.delete`): its entry leaves config.toml, and its file
-    /// is deleted too when `delete_file`. Refused while its server runs or an open session
-    /// uses it.
-    ///
-    /// Seam S3: refuses every model until DATA builds it.
+    /// is deleted too when `delete_file` (every part of a split one). Refused while an
+    /// open session uses it or its server runs, and for a model config.toml does not have
+    /// ([`HostError::Invalid`], with words that say why). A file that cannot be deleted is
+    /// [`HostError::Io`]; its entry is gone by then. [`AppEvent::ModelsChanged`] follows.
     pub async fn delete_model(&self, id: &str, delete_file: bool) -> anyhow::Result<()> {
-        let _ = delete_file;
-        anyhow::bail!("{id} cannot be removed here yet")
+        let Some(model) = self.config().local_model(id).cloned() else {
+            return Err(HostError::Invalid(format!("config.toml has no local model {id}")).into());
+        };
+        let mut users: BTreeSet<SessionId> = self.inner.hub.users(id).into_iter().collect();
+        users.extend(
+            self.inner
+                .slots
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(_, s)| s.models.local().as_deref() == Some(id))
+                .map(|(k, _)| k.clone()),
+        );
+        match users.len() {
+            0 => {}
+            1 => {
+                let words =
+                    format!("{id} is in use by 1 session; close it or switch its model first");
+                return Err(HostError::Invalid(words).into());
+            }
+            n => {
+                let words = format!(
+                    "{id} is in use by {n} sessions; close them or switch their model first"
+                );
+                return Err(HostError::Invalid(words).into());
+            }
+        }
+        if matches!(
+            self.inner.hub.state(id),
+            LocalState::Ready { .. } | LocalState::Loading { .. }
+        ) {
+            return Err(HostError::Invalid(format!("{id} is running; stop it first")).into());
+        }
+        crate::models::remove_local_model(&self.inner.paths, id).map_err(|e| match e {
+            config::ConfigError::Io { source, .. } => HostError::Io(source),
+            e => HostError::Invalid(e.to_string()),
+        })?;
+        let _ = self.reload_config();
+        self.emit(AppEvent::ModelsChanged);
+        if delete_file {
+            crate::models::delete_model_file(&model.path).map_err(|e| {
+                HostError::Io(std::io::Error::new(
+                    e.kind(),
+                    format!("cannot delete {}: {e}", model.path.display()),
+                ))
+            })?;
+        }
+        Ok(())
     }
 
     /// The last `lines` lines of a local model's server log (`server.log`), at most
-    /// [`SERVER_LOG_MAX`], oldest first; empty when it has none.
-    ///
-    /// Seam S3: always empty until DATA builds it.
+    /// [`SERVER_LOG_MAX`], oldest first: its running server's, else the latest it wrote.
+    /// Empty when it has none.
     pub fn server_log(&self, model: &str, lines: usize) -> Vec<String> {
-        let _ = (model, lines);
-        Vec::new()
+        let running = self.inner.hub.record(model).map(|r| r.log);
+        crate::models::server_log(
+            &self.inner.paths,
+            model,
+            running.as_deref(),
+            lines.min(SERVER_LOG_MAX),
+        )
     }
 
     /// Why config.toml did not read, when it did not, so LOW runs on defaults; what the
     /// last [`AppEvent::ConfigProblem`] said.
-    ///
-    /// Seam S3: always `None` until DATA builds it.
     pub fn config_problem(&self) -> Option<low_types::ConfigProblem> {
-        None
+        self.inner.config_problem.lock().unwrap().clone()
     }
 
     /// Start a configured local model's llama-server (Run), or adopt the one already
@@ -1570,6 +1697,8 @@ impl Host {
     /// the others start it again on their next turn.
     pub async fn stop_local(&self, id: &str) -> anyhow::Result<bool> {
         self.forward_servers();
+        // A session answering then is told it was stopped, not that it crashed.
+        self.inner.models_env.stopping(id);
         Ok(self.inner.hub.stop(id).await?)
     }
 
@@ -3055,6 +3184,267 @@ mod tests {
         assert!(plan(&host.model_rows()) > 0);
         assert!(!host.inner.models.lock().unwrap().unread);
         host.shutdown().await;
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    fn home_with(tag: &str, config: &str) -> (PathBuf, Paths) {
+        let home = std::env::temp_dir().join(format!("low-host-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("config")).unwrap();
+        std::fs::write(home.join("config/config.toml"), config).unwrap();
+        let h = home.clone();
+        let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+        (home, paths)
+    }
+
+    #[tokio::test]
+    async fn a_config_that_does_not_read_is_a_problem_until_it_reads_again() {
+        let (home, paths) = home_with("config-problem", "# mine\ndefault_model = 3\n");
+        let mut cfg = HostConfig::new(paths.clone());
+        cfg.targets = Some(Arc::new(|_req: &ModelRequest| Ok(mock_target("done"))));
+        let (host, mut rx) = Host::start(cfg);
+        let AppEvent::ConfigProblem { problem: Some(p) } =
+            wait_for(&mut rx, |e| matches!(e, AppEvent::ConfigProblem { .. })).await
+        else {
+            panic!("no problem");
+        };
+        assert_eq!(p.file, Paths::pretty(&paths.config_file()));
+        assert_eq!(p.line, Some(2));
+        assert!(
+            !p.message.contains('\n') && !p.message.is_empty(),
+            "{}",
+            p.message
+        );
+        assert_eq!(host.config_problem(), Some(p));
+        assert_eq!(host.config(), Config::default(), "defaults");
+
+        std::fs::write(paths.config_file(), "default_model = \"mock/demo\"\n").unwrap();
+        host.reload_config().unwrap();
+        let e = wait_for(&mut rx, |e| matches!(e, AppEvent::ConfigProblem { .. })).await;
+        assert_eq!(e, AppEvent::ConfigProblem { problem: None });
+        assert_eq!(host.config_problem(), None);
+        assert_eq!(host.config().default_model.as_deref(), Some("mock/demo"));
+
+        // Broken again: said at each reload, and the config read before stays.
+        std::fs::write(paths.config_file(), "[ui\n").unwrap();
+        assert!(host.reload_config().is_err());
+        let AppEvent::ConfigProblem { problem: Some(p) } =
+            wait_for(&mut rx, |e| matches!(e, AppEvent::ConfigProblem { .. })).await
+        else {
+            panic!("no problem");
+        };
+        assert_eq!(p.line, Some(1));
+        assert_eq!(host.config().default_model.as_deref(), Some("mock/demo"));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// "Starts" `tiny` and `other` at once; manages both, so sessions on them go through
+    /// the hub.
+    struct Fake;
+
+    #[async_trait::async_trait]
+    impl Starter for Fake {
+        async fn ensure(
+            &self,
+            cfg: &Config,
+            model: &str,
+            _progress: &dyn crate::local_hub::LoadProgress,
+            _cancel: &low_providers::CancellationToken,
+        ) -> Result<crate::local::LocalTarget, crate::local::LocalSetupError> {
+            let rec = low_local::server::ServerRecord {
+                model_id: model.into(),
+                pid: std::process::id(),
+                port: 9,
+                api_key: "key".into(),
+                base_url: "http://127.0.0.1:9/v1".into(),
+                model_path: "/models/x.gguf".into(),
+                spec_hash: "fake".into(),
+                log: "/dev/null".into(),
+                started_unix: 1,
+                n_ctx: Some(32_768),
+            };
+            Ok(crate::local::target_of(cfg, rec, true, None))
+        }
+        async fn stop(&self, _model: &str) -> Result<bool, crate::local::LocalSetupError> {
+            Ok(true)
+        }
+        fn list(&self) -> Vec<low_local::server::ServerRecord> {
+            Vec::new()
+        }
+        fn alive(&self, _record: &low_local::server::ServerRecord) -> bool {
+            true
+        }
+        fn manages(&self, _model: &str) -> bool {
+            true
+        }
+    }
+
+    #[tokio::test]
+    async fn a_local_model_is_removed_unless_a_session_uses_it_or_it_runs() {
+        let dir = std::env::temp_dir().join(format!("low-host-rm-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let tiny = dir.join("tiny.gguf");
+        let other = dir.join("other.gguf");
+        std::fs::write(&tiny, "gguf").unwrap();
+        std::fs::write(&other, "gguf").unwrap();
+        let config = format!(
+            "# my models\n[[local.models]]\nid = \"tiny\"\npath = \"{}\"\n\n[local.models.sampling.plain]\ntemperature = 0.2\n\n[[local.models]]\nid = \"other\" # keep\npath = \"{}\"\n",
+            tiny.display(),
+            other.display()
+        );
+        let (home, paths) = home_with("rm", &config);
+        let mut cfg = HostConfig::new(paths.clone());
+        cfg.targets = Some(Arc::new(|_req: &ModelRequest| Ok(mock_target("done"))));
+        cfg.starter = Some(Arc::new(Fake));
+        let (host, mut rx) = Host::start(cfg);
+        let project = host.add_project(&dir).unwrap();
+        let s = host
+            .open(OpenSession::New {
+                project: project.id.clone(),
+                model: Some("local/tiny".into()),
+            })
+            .await
+            .unwrap();
+        let refused = |r: anyhow::Result<()>| match r {
+            Err(e) => match e.downcast::<HostError>() {
+                Ok(HostError::Invalid(words)) => words,
+                other => panic!("{other:?}"),
+            },
+            Ok(()) => panic!("removed"),
+        };
+        assert_eq!(
+            refused(host.delete_model("tiny", true).await),
+            "tiny is in use by 1 session; close it or switch its model first"
+        );
+        assert_eq!(
+            refused(host.delete_model("ghost", false).await),
+            "config.toml has no local model ghost"
+        );
+        host.run_local("other").await.unwrap();
+        for _ in 0..100 {
+            if matches!(host.local_hub().state("other"), LocalState::Ready { .. }) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            refused(host.delete_model("other", false).await),
+            "other is running; stop it first"
+        );
+
+        host.close(&s.id);
+        host.delete_model("tiny", true).await.unwrap();
+        wait_for(&mut rx, |e| matches!(e, AppEvent::ModelsChanged)).await;
+        assert!(!tiny.exists(), "the file went too");
+        assert!(other.exists());
+        let left = std::fs::read_to_string(paths.config_file()).unwrap();
+        assert!(left.starts_with("# my models\n"), "{left}");
+        assert!(left.contains("id = \"other\" # keep"), "{left}");
+        assert!(
+            !left.contains("tiny") && !left.contains("temperature"),
+            "{left}"
+        );
+        let ids: Vec<String> = host
+            .config()
+            .local
+            .models
+            .iter()
+            .map(|m| m.id.clone())
+            .collect();
+        assert_eq!(ids, ["other"]);
+        host.shutdown().await;
+        let _ = std::fs::remove_dir_all(&home);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_servers_log_is_its_latest_tail_and_at_most_five_hundred_lines() {
+        let (home, paths) = home_with("server-log", "");
+        let (host, _rx) = start(&home);
+        assert!(host.server_log("tiny", 10).is_empty(), "no log yet");
+        let logs = paths.logs_dir();
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("server-tiny-100.log"), "old\n").unwrap();
+        let lines: String = (1..=600).map(|i| format!("line {i}\n")).collect();
+        std::fs::write(logs.join("server-tiny-200.log"), lines).unwrap();
+        std::fs::write(logs.join("server-tiny-x-300.log"), "another model\n").unwrap();
+        assert_eq!(host.server_log("tiny", 2), ["line 599", "line 600"]);
+        let all = host.server_log("tiny", 10_000);
+        assert_eq!(all.len(), SERVER_LOG_MAX);
+        assert_eq!(all.last().map(String::as_str), Some("line 600"));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[tokio::test]
+    async fn a_trusted_project_opens_new_sessions_on_its_own_default_model() {
+        let (home, paths) = home_with("project-model", "default_model = \"mock/a\"\n");
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let a = asked.clone();
+        let mut cfg = HostConfig::new(paths);
+        cfg.targets = Some(Arc::new(move |req: &ModelRequest| {
+            a.lock().unwrap().push(req.model.clone());
+            Ok(mock_target("done"))
+        }));
+        let (host, _rx) = Host::start(cfg);
+        let dir = home.join("proj");
+        std::fs::create_dir_all(dir.join(".low")).unwrap();
+        std::fs::write(
+            dir.join(".low/settings.toml"),
+            "default_model = \"mock/b\"\n",
+        )
+        .unwrap();
+        let project = host.add_project(&dir).unwrap();
+        let new = || OpenSession::New {
+            project: project.id.clone(),
+            model: None,
+        };
+        let s = host.open(new()).await.unwrap();
+        host.close(&s.id);
+        let flags = ProjectFlags {
+            trusted: Some(true),
+            ..Default::default()
+        };
+        host.set_project_flags(&project.id, flags).unwrap();
+        let s = host.open(new()).await.unwrap();
+        host.close(&s.id);
+        let s = host
+            .open(OpenSession::New {
+                project: project.id.clone(),
+                model: Some("mock/c".into()),
+            })
+            .await
+            .unwrap();
+        host.close(&s.id);
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [None, Some("mock/b".into()), Some("mock/c".into())],
+            "untrusted: config.toml's; trusted: the project's; asked for: that one"
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[tokio::test]
+    async fn a_trust_answer_given_elsewhere_and_a_missing_folder_show_in_the_list() {
+        let (home, paths) = home_with("trust-elsewhere", "");
+        let (host, _rx) = start(&home);
+        let dir = home.join("proj");
+        std::fs::create_dir_all(dir.join(".low")).unwrap();
+        std::fs::write(dir.join(".low/settings.toml"), "").unwrap();
+        let p = host.add_project(&dir).unwrap();
+        assert!(!host.project(&p.id).unwrap().trusted);
+        // A terminal `low` is told "Trust".
+        std::thread::sleep(Duration::from_millis(20));
+        crate::trust::Trust::load(&paths).set(&dir, true).unwrap();
+        assert!(
+            host.project(&p.id).unwrap().trusted,
+            "seen without a restart"
+        );
+        assert!(host.projects()[0].trusted);
+        assert!(!host.projects()[0].missing);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(host.projects()[0].missing);
+        assert!(host.project(&p.id).unwrap().missing);
         let _ = std::fs::remove_dir_all(&home);
     }
 }

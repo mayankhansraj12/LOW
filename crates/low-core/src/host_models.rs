@@ -28,7 +28,7 @@ use crate::wiring::{self, ModelRequest, Target};
 use low_providers::CancellationToken;
 use low_types::{
     ListedModel, ModelRef, ModelRow, ModelRowSource, ProviderKind, ServerEvent, ServerStatus,
-    SignInState,
+    SessionProblem, SignInState,
 };
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -331,6 +331,42 @@ pub struct ModelsEnv {
     pub chatgpt: AuthEndpoints,
     /// The host's `TargetFactory` (tests, the bridge's mock), used instead of resolving.
     pub targets: Option<TargetFactory>,
+    /// The memory to plan with, in MiB (`HostConfig::machine`); `None` probes the machine.
+    pub free_mib: Option<u64>,
+    /// Local models stopped on purpose (Stop) since they last loaded: an answer their stop
+    /// cut off is no crash.
+    pub stopped: Mutex<BTreeSet<String>>,
+}
+
+impl ModelsEnv {
+    /// Local model `id` is being stopped on purpose.
+    pub fn stopping(&self, id: &str) {
+        self.stopped.lock().unwrap().insert(id.to_string());
+    }
+}
+
+/// A [`ModelSource`] for a session outside a host: the terminal `low`, so `/model` can
+/// move it to another model. Its local models load through `hub`, a local models hub of
+/// its own, whose servers the caller stops with [`LocalHub::shutdown`] when it is done.
+/// Call it from inside a tokio runtime.
+pub fn standalone(cfg: Config, paths: Paths) -> (Arc<HostModels>, Arc<LocalHub>) {
+    let config = Arc::new(Mutex::new(cfg));
+    let source = config.clone();
+    let read: ConfigSource = Arc::new(move || source.lock().unwrap().clone());
+    let starter = Arc::new(crate::local_hub::ManagerStarter::new(paths.clone()));
+    let hub = LocalHub::new(paths.clone(), read.clone(), starter);
+    let keys = Keys::new(&paths);
+    let env = Arc::new(ModelsEnv {
+        hub: hub.clone(),
+        config: read,
+        paths,
+        keys,
+        chatgpt: Endpoints::default().chatgpt,
+        targets: None,
+        free_mib: None,
+        stopped: Mutex::new(BTreeSet::new()),
+    });
+    (Arc::new(HostModels::new(env, None)), hub)
 }
 
 /// Whether `model` is a local model the hub serves: `local/<id>`, with no
@@ -529,6 +565,8 @@ impl ModelSource for HostModels {
             }
         }
         .map_err(|e| e.to_string())?;
+        // Loaded again: a stop before this was on purpose, a later one is not.
+        self.env.stopped.lock().unwrap().remove(&key);
         let cfg = (self.env.config)();
         let window = match target.record.n_ctx {
             Some(n) if n > 0 => n,
@@ -631,7 +669,51 @@ impl ModelSource for HostModels {
             self.env.hub.gate(&self.key_of(model)).release(user);
         }
     }
+
+    fn problem(&self, model: &ModelRef, error: &str) -> Option<SessionProblem> {
+        if !self.served(model) || error == crate::local::STOPPED {
+            return None;
+        }
+        let key = self.key_of(model);
+        if error.starts_with("llama-server not found") {
+            return Some(SessionProblem::LlamaMissing);
+        }
+        if error.contains("does not fit on this machine") {
+            let cfg = (self.env.config)();
+            let free = self.env.free_mib.unwrap_or_else(|| {
+                let hw = low_local::hw::probe();
+                hw.gpu_free_mib()
+                    .unwrap_or(hw.ram_available / low_local::MIB)
+            });
+            if let Some(p) = crate::models::no_memory(&cfg, &self.env.paths, &key, free) {
+                return Some(p);
+            }
+        }
+        let running = self.env.hub.record(&key).map(|r| r.log);
+        Some(SessionProblem::LoadFailed {
+            log_tail: crate::models::server_log(
+                &self.env.paths,
+                &key,
+                running.as_deref(),
+                LOAD_FAILED_LINES,
+            ),
+            model: key,
+        })
+    }
+
+    fn stopped_on_purpose(&self, model: &ModelRef) -> bool {
+        self.served(model)
+            && self
+                .env
+                .stopped
+                .lock()
+                .unwrap()
+                .contains(&self.key_of(model))
+    }
 }
+
+/// The server log lines a load-failed banner shows.
+pub const LOAD_FAILED_LINES: usize = 20;
 
 #[cfg(test)]
 mod tests {

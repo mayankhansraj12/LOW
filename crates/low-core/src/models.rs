@@ -627,7 +627,8 @@ pub fn server_log(paths: &Paths, id: &str, running: Option<&Path>, lines: usize)
 /// "Not enough memory" for local model `id` with `free_mib` of memory to plan with: what it
 /// needs as configured and what is available (both in MiB), and what would make it fit,
 /// in the order to offer them: a smaller context, a quantised KV cache, a smaller file,
-/// closing other applications. `None` when the model or its header cannot be read.
+/// closing other applications. `None` when the model or its header cannot be read, or
+/// when it fits in `free_mib` after all.
 pub fn no_memory(
     cfg: &Config,
     paths: &Paths,
@@ -646,6 +647,10 @@ pub fn no_memory(
         flash_attn: true,
     };
     let plan = fit::plan(&shape, free_mib, &prefs);
+    if plan.verdict != Verdict::NoFit {
+        // It fits now (memory was freed since): not this problem.
+        return None;
+    }
     let mb = |v: f64| v.max(0.0).round() as u64;
     let budget = plan.budget_mib as f64;
     let checkpoints = plan.ctx_checkpoints.unwrap_or(0);
@@ -1052,5 +1057,96 @@ mod tests {
         assert!(e.to_string().contains("org/Missing"), "{e}");
         let only = find(&hub, "org/Model-GGUF:Q8_0", None).await.unwrap();
         assert_eq!(only.candidates.len(), 1);
+    }
+
+    /// A model file whose KV cache is large: 0.25 MiB a token at f16.
+    fn big_cache_model(path: &Path) {
+        use low_local::gguf::builder::{Builder, V};
+        let data = Builder::new()
+            .kv("general.architecture", V::Str("llama".into()))
+            .kv("llama.block_count", V::U32(64))
+            .kv("llama.context_length", V::U32(131_072))
+            .kv("llama.embedding_length", V::U32(8192))
+            .kv("llama.attention.head_count", V::U32(64))
+            .kv("llama.attention.head_count_kv", V::U32(8))
+            .kv(
+                "tokenizer.ggml.tokens",
+                V::ArrStr(vec!["a".into(), "b".into()]),
+            )
+            .tensor("token_embd.weight", &[8192, 2], 0, 4096)
+            .build();
+        std::fs::write(path, data).unwrap();
+    }
+
+    #[test]
+    fn not_enough_memory_offers_a_smaller_context_and_cache_then_the_rest() {
+        use low_types::{MemoryRemedy, SessionProblem};
+        let paths = scratch("no-memory");
+        std::fs::create_dir_all(&paths.cache).unwrap();
+        let file = paths.cache.join("big.gguf");
+        big_cache_model(&file);
+        let cfg: Config = toml::from_str(&format!(
+            "[local]\ngpu_headroom_mib = 0\n[[local.models]]\nid = \"big\"\npath = \"{}\"\nctx = 32768\nkv = \"f16\"\n",
+            file.display()
+        ))
+        .unwrap();
+        let Some(SessionProblem::NoMemory {
+            model,
+            needed_mb,
+            available_mb,
+            remedies,
+        }) = no_memory(&cfg, &paths, "big", 2_000)
+        else {
+            panic!("no problem");
+        };
+        assert_eq!((model.as_str(), available_mb), ("big", 2_000));
+        assert!(needed_mb > available_mb, "{needed_mb}");
+        let fits = |n: &u64| *n <= available_mb;
+        assert!(
+            matches!(&remedies[0], MemoryRemedy::Context { ctx, needed_mb } if *ctx < 32_768 && fits(needed_mb)),
+            "{remedies:?}"
+        );
+        assert!(
+            matches!(&remedies[1], MemoryRemedy::KvCache { kv, needed_mb } if kv.starts_with('q') && fits(needed_mb)),
+            "{remedies:?}"
+        );
+        assert_eq!(
+            remedies[2..],
+            [MemoryRemedy::SmallerFile, MemoryRemedy::CloseApps]
+        );
+        assert!(no_memory(&cfg, &paths, "ghost", 2_000).is_none());
+        assert!(no_memory(&cfg, &paths, "big", 64_000).is_none(), "it fits");
+        let _ = std::fs::remove_dir_all(&paths.cache);
+    }
+
+    #[test]
+    fn a_models_entry_goes_with_its_own_tables_and_nothing_else() {
+        let text = "# top\n[local]\nport = 1\n\n[[local.models]]\nid = \"a\"\npath = \"/a.gguf\"\n[local.models.sampling.plain]\ntemperature = 0.1\n\n[[local.models]]\nid = 'b' # mine\npath = \"/b.gguf\"\n\n[providers.x]\ntype = \"ollama\"\n";
+        let without_b = without_local_model(text, "b").unwrap();
+        assert_eq!(
+            without_b,
+            "# top\n[local]\nport = 1\n\n[[local.models]]\nid = \"a\"\npath = \"/a.gguf\"\n[local.models.sampling.plain]\ntemperature = 0.1\n\n[providers.x]\ntype = \"ollama\"\n"
+        );
+        let without_a = without_local_model(text, "a").unwrap();
+        assert!(
+            without_a.starts_with("# top\n[local]\nport = 1\n\n[[local.models]]\nid = 'b'"),
+            "{without_a}"
+        );
+        assert!(!without_a.contains("temperature"));
+        assert_eq!(without_local_model(text, "c"), None);
+    }
+
+    #[test]
+    fn deleting_a_split_model_deletes_every_part() {
+        let paths = scratch("split-delete");
+        std::fs::create_dir_all(&paths.cache).unwrap();
+        let part = |k: u32| paths.cache.join(format!("m-{k:05}-of-00003.gguf"));
+        for k in [1, 3] {
+            std::fs::write(part(k), "x").unwrap();
+        }
+        delete_model_file(&part(1)).unwrap();
+        assert!(!part(1).exists() && !part(3).exists());
+        assert!(delete_model_file(&paths.cache.join("none.gguf")).is_err());
+        let _ = std::fs::remove_dir_all(&paths.cache);
     }
 }
