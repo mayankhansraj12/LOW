@@ -16,8 +16,7 @@ import Testing
 struct UsageOutlineTests {
     static var ui: URL { OutlineTests.ui }
 
-    /// The outline file's Mac lines. Its `table` and `link` roles are not among the 23 of
-    /// `ParityOutline.roles` yet, so this reads it on its own.
+    /// The outline file's Mac lines.
     static func expected() throws -> [String] {
         let text = try String(
             contentsOf: ui.appendingPathComponent("outline-usage.txt"), encoding: .utf8)
@@ -65,8 +64,7 @@ struct UsageOutlineTests {
             print("== usage\n" + have.map(\.description).joined(separator: "\n"))
         }
         #expect(have.map(\.description) == (try Self.expected()))
-        let roles = ParityOutline.roles.union(["table", "link"])
-        #expect(have.allSatisfy { roles.contains($0.role) && !$0.name.isEmpty })
+        #expect(have.allSatisfy { ParityOutline.roles.contains($0.role) && !$0.name.isEmpty })
     }
 
     @Test("the drill-down, the empty page and the import banner have their own lines")

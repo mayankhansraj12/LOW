@@ -51,7 +51,7 @@ public enum UsageOutline {
         if lines.contains(where: { $0.kind == .noPrice }), model.priceSnippet != nil {
             add(1, "button", UsageWords.addPrice)
         }
-        if lines.contains(where: { $0.kind == .plan }) { add(1, "link", UsageWords.seeLimits) }
+        if lines.contains(where: { $0.kind == .plan }) { add(1, "button", UsageWords.seeLimits) }
 
         add(0, "radio-group", chart)
         for m in UsageModel.Metric.allCases { add(1, "radio", m.label) }
@@ -64,7 +64,7 @@ public enum UsageOutline {
 
         add(0, "radio-group", groupBy)
         for g in UsageModel.groups { add(1, "radio", UsageWords.group(g)) }
-        add(0, "table", table)
+        add(0, "list", table)
         for row in model.visibleRows { add(1, "row", row.label) }
         if model.hiddenRows > 0 { add(1, "button", ShowMoreRow.label(model.hiddenRows)) }
 
@@ -81,7 +81,7 @@ public enum UsageOutline {
         }
         out.append(Line(depth: 0, role: "button", name: UsageWords.openSession))
         out.append(Line(depth: 0, role: "button", name: UsageWords.copyResume))
-        out.append(Line(depth: 0, role: "table", name: table))
+        out.append(Line(depth: 0, role: "list", name: table))
         for r in model.records {
             out.append(Line(depth: 1, role: "row", name: UsageRequestWords.name(r)))
         }

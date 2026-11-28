@@ -44,7 +44,7 @@ group Totals
   text Included in your ChatGPT plan
   text 12 requests have no price
   button Add a price…
-  link See your limits
+  button See your limits
 
 # Chart
 radio-group Chart
@@ -68,7 +68,7 @@ radio-group Group by
   radio Provider
   radio Day
   radio Session
-table Usage
+list Usage
   row claude-opus-5-5
   row gpt-6.2-sol
   row bonsai-2.5-27b
