@@ -1,0 +1,282 @@
+{
+  "_comment": "Inputs to the words of cost and usage (ui-spec.md 7.9; plan sections 2.3, 4.4 and 9): low_view::usage in Rust, its mirror in Swift. `status` null: the status line shows the speeds, as before; `inspector` null: no cost row. Money is low_view::format::money.",
+  "session_cost": [
+    {
+      "case": "local",
+      "stats": {
+        "turns": 2,
+        "requests": 4,
+        "usage": {
+          "input": 1200,
+          "cache_read": 48000,
+          "cache_write": 900,
+          "output": 412
+        },
+        "read_ms": 0.0,
+        "gen_ms": 0.0,
+        "tool_ms": 0,
+        "cost_usd": 0.0
+      },
+      "billing": "local",
+      "status": null,
+      "inspector": "Local"
+    },
+    {
+      "case": "plan",
+      "stats": {
+        "turns": 2,
+        "requests": 4,
+        "usage": {
+          "input": 1200,
+          "cache_read": 48000,
+          "cache_write": 900,
+          "output": 412
+        },
+        "read_ms": 0.0,
+        "gen_ms": 0.0,
+        "tool_ms": 0,
+        "cost_usd": 0.0
+      },
+      "billing": "plan",
+      "status": "ChatGPT plan",
+      "inspector": "Included in your ChatGPT plan"
+    },
+    {
+      "case": "metered with a price",
+      "stats": {
+        "turns": 2,
+        "requests": 4,
+        "usage": {
+          "input": 1200,
+          "cache_read": 48000,
+          "cache_write": 900,
+          "output": 412
+        },
+        "read_ms": 0.0,
+        "gen_ms": 0.0,
+        "tool_ms": 0,
+        "cost_usd": 0.042
+      },
+      "billing": "metered",
+      "price": {
+        "id": "shipped:2026-11-29:434e229b",
+        "input": 4.0,
+        "output": 20.0,
+        "cache_read": 0.2,
+        "cache_write": 5.0,
+        "cache_write_long": 8.0,
+        "as_of": "2026-11-29"
+      },
+      "status": "$0.042",
+      "inspector": "$0.042"
+    },
+    {
+      "case": "metered, some requests unpriced",
+      "stats": {
+        "turns": 2,
+        "requests": 4,
+        "usage": {
+          "input": 1200,
+          "cache_read": 48000,
+          "cache_write": 900,
+          "output": 412
+        },
+        "read_ms": 0.0,
+        "gen_ms": 0.0,
+        "tool_ms": 0,
+        "cost_usd": 0.042,
+        "unpriced": 3
+      },
+      "billing": "metered",
+      "price": {
+        "id": "shipped:2026-11-29:434e229b",
+        "input": 4.0,
+        "output": 20.0,
+        "cache_read": 0.2,
+        "cache_write": 5.0,
+        "cache_write_long": 8.0,
+        "as_of": "2026-11-29"
+      },
+      "status": "$0.042 +",
+      "inspector": "$0.042 · 3 requests have no price"
+    },
+    {
+      "case": "metered, one request unpriced",
+      "stats": {
+        "turns": 2,
+        "requests": 4,
+        "usage": {
+          "input": 1200,
+          "cache_read": 48000,
+          "cache_write": 900,
+          "output": 412
+        },
+        "read_ms": 0.0,
+        "gen_ms": 0.0,
+        "tool_ms": 0,
+        "cost_usd": 1.37,
+        "unpriced": 1
+      },
+      "billing": "metered",
+      "price": {
+        "id": "shipped:2026-11-29:434e229b",
+        "input": 4.0,
+        "output": 20.0,
+        "cache_read": 0.2,
+        "cache_write": 5.0,
+        "cache_write_long": 8.0,
+        "as_of": "2026-11-29"
+      },
+      "status": "$1.37 +",
+      "inspector": "$1.37 · 1 request has no price"
+    },
+    {
+      "case": "metered, no price",
+      "stats": {
+        "turns": 2,
+        "requests": 4,
+        "usage": {
+          "input": 1200,
+          "cache_read": 48000,
+          "cache_write": 900,
+          "output": 412
+        },
+        "read_ms": 0.0,
+        "gen_ms": 0.0,
+        "tool_ms": 0,
+        "cost_usd": 0.0,
+        "unpriced": 4
+      },
+      "billing": "metered",
+      "status": "no price",
+      "inspector": "No price for this model"
+    },
+    {
+      "case": "an older host, with a cost",
+      "stats": {
+        "turns": 2,
+        "requests": 4,
+        "usage": {
+          "input": 1200,
+          "cache_read": 48000,
+          "cache_write": 900,
+          "output": 412
+        },
+        "read_ms": 0.0,
+        "gen_ms": 0.0,
+        "tool_ms": 0,
+        "cost_usd": 0.042
+      },
+      "status": "$0.042",
+      "inspector": "$0.042"
+    },
+    {
+      "case": "an older host, no cost",
+      "stats": {
+        "turns": 2,
+        "requests": 4,
+        "usage": {
+          "input": 1200,
+          "cache_read": 48000,
+          "cache_write": 900,
+          "output": 412
+        },
+        "read_ms": 0.0,
+        "gen_ms": 0.0,
+        "tool_ms": 0,
+        "cost_usd": 0.0
+      },
+      "status": null,
+      "inspector": "$0.000"
+    }
+  ],
+  "cost_cell": [
+    {
+      "case": "priced",
+      "billing": "metered",
+      "cost_usd": 7.41,
+      "cell": "$7.41",
+      "long": "$7.41"
+    },
+    {
+      "case": "priced, some unpriced",
+      "billing": "metered",
+      "cost_usd": 2.45,
+      "unpriced": 12,
+      "cell": "$2.45 +",
+      "long": "$2.45 · 12 requests have no price"
+    },
+    {
+      "case": "no price",
+      "billing": "metered",
+      "unpriced": 12,
+      "cell": "no price",
+      "long": "No price for this model"
+    },
+    {
+      "case": "plan at API prices",
+      "billing": "plan",
+      "api_equiv_usd": 0.548,
+      "cell": "Plan · ~$0.548",
+      "long": "Included in your ChatGPT plan · about $0.548 at API prices"
+    },
+    {
+      "case": "plan, no API price",
+      "billing": "plan",
+      "cell": "ChatGPT plan",
+      "long": "Included in your ChatGPT plan"
+    },
+    {
+      "case": "local",
+      "billing": "local",
+      "cell": "Local",
+      "long": "Local"
+    }
+  ],
+  "series_unit": [
+    {
+      "days": 1,
+      "unit": "day"
+    },
+    {
+      "days": 7,
+      "unit": "day"
+    },
+    {
+      "days": 92,
+      "unit": "day"
+    },
+    {
+      "days": 93,
+      "unit": "week"
+    },
+    {
+      "days": 730,
+      "unit": "week"
+    },
+    {
+      "days": 731,
+      "unit": "month"
+    }
+  ],
+  "prices_as_of": [
+    {
+      "as_of": "2026-11-29",
+      "today": "2026-11-29",
+      "words": "Prices as of 29 Nov 2026 (shipped with LOW)"
+    },
+    {
+      "as_of": "2026-12-15",
+      "updated": "2026-12-16",
+      "today": "2026-12-20",
+      "words": "Prices as of 15 Dec 2026 (updated 16 Dec 2026)"
+    },
+    {
+      "as_of": "2026-05-01",
+      "today": "2026-11-29",
+      "words": "Prices as of 1 May 2026 (shipped with LOW). They may have changed."
+    }
+  ],
+  "estimate_foot": "Costs are estimates from list prices as of 29 Nov 2026. Your provider's invoice is what you pay. Usage is kept on this computer.",
+  "not_configured": "Price updates are not set up in this build."
+}

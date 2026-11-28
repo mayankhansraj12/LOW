@@ -1,0 +1,79 @@
+# The Usage screen (ui-spec.md 6.13) on 7 days by model, drawn from the `by_model` data of
+# usage-summary.json, with the sidebar of the model manager's mockup. 1440 x 960.
+# Format: low_view::outline (see outline-models.txt). A seam: the VIEW and MAC lanes draw
+# the page to this outline; neither app is checked against it until they land.
+
+# Sidebar
+button New session
+text-field Search sessions
+menu-button Filter sessions
+list Sessions
+  row api-server, project
+  row Fix flaky parser test
+  row Add retry to the fetch client
+  row Document the config options
+  row Upgrade dependencies
+  row notes-site, project
+  row Draft the 0.4 changelog
+  row Check for dead links
+button Local model bonsai-2.5-27b
+button Stop model
+button Local models
+button Usage
+button Settings
+[egui] splitter Resize sidebar
+
+# Page head
+toggle Sidebar
+heading Usage
+radio-group Range
+  radio Today
+  radio 7 days
+  radio 30 days
+  radio Year
+  radio All
+
+# Totals
+group Totals
+  text Cost
+  text Tokens read
+  text Tokens written
+  text Requests
+  text Time
+  text Local
+  text Included in your ChatGPT plan
+  text 12 requests have no price
+  button Add a price…
+  link See your limits
+
+# Chart
+radio-group Chart
+  radio Cost
+  radio Tokens
+image Cost per day, 23 to 29 Nov. Highest $0.534 on Wed 25 Nov
+
+# Filters
+menu-button All projects
+menu-button All models
+menu-button All providers
+menu-button All kinds
+toggle Current prices
+button Refresh
+button Export…
+
+# Table
+radio-group Group by
+  radio Model
+  radio Project
+  radio Provider
+  radio Day
+  radio Session
+table Usage
+  row claude-opus-5-5
+  row gpt-6.2-sol
+  row bonsai-2.5-27b
+  row gpt-x
+
+# Foot
+button Prices…
+button Open folder
