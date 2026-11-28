@@ -75,7 +75,8 @@ pub async fn overview(
     // Headers of local files and the server records: off the runtime's threads.
     let (cfg, paths) = (cfg.clone(), paths.clone());
     let listed =
-        tokio::task::spawn_blocking(move || (installed(&cfg, free_mib), running(&paths))).await;
+        tokio::task::spawn_blocking(move || (installed(&cfg, &paths, free_mib), running(&paths)))
+            .await;
     let Ok((installed, running)) = listed else {
         return Err(OverviewError::Models);
     };
@@ -170,7 +171,7 @@ fn prefs(cfg: &Config, m: &LocalModel) -> FitPrefs {
 
 /// A plan's memory by part: the KV cache with the sliding-window and recurrent state, so
 /// the parts add up to what the plan puts on the GPU.
-fn memory(p: &FitPlan) -> MemoryPlan {
+pub fn memory(p: &FitPlan) -> MemoryPlan {
     let e = &p.est;
     let mib = |v: f64| v.max(0.0).round() as u64;
     MemoryPlan {
@@ -183,15 +184,16 @@ fn memory(p: &FitPlan) -> MemoryPlan {
     }
 }
 
-/// The configured local models, each planned against `free_mib` from its own header.
-fn installed(cfg: &Config, free_mib: u64) -> Vec<InstalledModel> {
+/// The configured local models, each planned against `free_mib` from its own header (read
+/// once per file version: see [`shape`]). The verdicts are kept for [`cached_fit`].
+fn installed(cfg: &Config, paths: &Paths, free_mib: u64) -> Vec<InstalledModel> {
     cfg.local
         .models
         .iter()
         .map(|m| {
-            let plan = low_local::gguf::read_meta(&m.path)
-                .ok()
-                .map(|meta| fit::plan(&ModelShape::from_meta(&meta), free_mib, &prefs(cfg, m)));
+            let plan =
+                shape(paths, &m.path).map(|shape| fit::plan(&shape, free_mib, &prefs(cfg, m)));
+            remember_fit(paths, &m.path, plan.as_ref().map(|p| verdict(p.verdict)));
             let (fit, ctx) = match &plan {
                 Some(p) => (
                     verdict(p.verdict),
@@ -211,6 +213,130 @@ fn installed(cfg: &Config, free_mib: u64) -> Vec<InstalledModel> {
             }
         })
         .collect()
+}
+
+// ---------------------------------------------------------------------------------------
+// GGUF headers, read once per file version
+// ---------------------------------------------------------------------------------------
+
+/// What a model file's header said, and the fit last planned from it, for one version of
+/// the file (its size and modification time).
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct Meta {
+    path: PathBuf,
+    size: u64,
+    /// Modification time, in nanoseconds since the Unix epoch.
+    mtime: u128,
+    shape: ModelShape,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fit: Option<Fit>,
+}
+
+/// The headers known, by cache file (`<cache>/gguf-meta.json`), then by model file.
+type MetaCache = HashMap<PathBuf, HashMap<PathBuf, Meta>>;
+
+static METAS: Mutex<Option<MetaCache>> = Mutex::new(None);
+
+fn meta_file(paths: &Paths) -> PathBuf {
+    paths.cache.join("gguf-meta.json")
+}
+
+/// A file's size and modification time, which say whether a kept header is still its.
+fn version(path: &Path) -> Option<(u64, u128)> {
+    let md = std::fs::metadata(path).ok()?;
+    let mtime = md
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    Some((md.len(), mtime))
+}
+
+/// Run `f` on the kept headers of `paths`, read from the cache file the first time.
+fn with_metas<R>(paths: &Paths, f: impl FnOnce(&mut HashMap<PathBuf, Meta>) -> R) -> R {
+    let file = meta_file(paths);
+    let mut all = METAS.lock().unwrap();
+    let all = all.get_or_insert_with(HashMap::new);
+    let metas = all.entry(file.clone()).or_insert_with(|| {
+        std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Vec<Meta>>(&t).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|m| (m.path.clone(), m))
+            .collect()
+    });
+    f(metas)
+}
+
+fn save_metas(paths: &Paths, metas: &HashMap<PathBuf, Meta>) {
+    let mut list: Vec<&Meta> = metas.values().collect();
+    list.sort_by(|a, b| a.path.cmp(&b.path));
+    if let Ok(text) = serde_json::to_string(&list) {
+        let _ = std::fs::create_dir_all(&paths.cache);
+        let _ = std::fs::write(meta_file(paths), text);
+    }
+}
+
+/// The shape of the model file at `path` as its header says, when it was read before and
+/// the file has not changed since. Never reads the file itself.
+pub fn cached_shape(paths: &Paths, path: &Path) -> Option<ModelShape> {
+    let (size, mtime) = version(path)?;
+    with_metas(paths, |m| {
+        m.get(path)
+            .filter(|k| k.size == size && k.mtime == mtime)
+            .map(|k| k.shape.clone())
+    })
+}
+
+/// The shape of the model file at `path`: read from its header once per version of the
+/// file, then kept in memory and in `<cache>/gguf-meta.json`. `None` when it cannot be
+/// read.
+pub fn shape(paths: &Paths, path: &Path) -> Option<ModelShape> {
+    if let Some(s) = cached_shape(paths, path) {
+        return Some(s);
+    }
+    let (size, mtime) = version(path)?;
+    let shape = ModelShape::from_meta(&low_local::gguf::read_meta(path).ok()?);
+    with_metas(paths, |m| {
+        m.insert(
+            path.to_path_buf(),
+            Meta {
+                path: path.to_path_buf(),
+                size,
+                mtime,
+                shape: shape.clone(),
+                fit: None,
+            },
+        );
+        save_metas(paths, m);
+    });
+    Some(shape)
+}
+
+/// Keep the fit last planned for the model file at `path` (`None`: its header could not
+/// be read, so nothing is kept).
+fn remember_fit(paths: &Paths, path: &Path, fit: Option<Fit>) {
+    with_metas(paths, |m| {
+        if let Some(k) = m.get_mut(path)
+            && k.fit != fit
+        {
+            k.fit = fit;
+            save_metas(paths, m);
+        }
+    });
+}
+
+/// The fit last planned for the model file at `path` (by the model overview), while the
+/// file is unchanged. Reads no model file.
+pub fn cached_fit(paths: &Paths, path: &Path) -> Option<Fit> {
+    let (size, mtime) = version(path)?;
+    with_metas(paths, |m| {
+        m.get(path)
+            .filter(|k| k.size == size && k.mtime == mtime)
+            .and_then(|k| k.fit)
+    })
 }
 
 /// The parent of a process, when it can be found.
@@ -374,6 +500,41 @@ mod tests {
         assert_eq!(quick_fit(&m(3.0), free, budget), Fit::Tight);
         assert_eq!(quick_fit(&m(3.4), free, budget), Fit::NoFit);
         assert_eq!(quick_fit(&m(1.5), 0, 0), Fit::Unknown);
+    }
+
+    #[test]
+    fn a_header_is_read_once_per_version_of_the_file() {
+        let home = std::env::temp_dir().join(format!("low-gguf-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let h = home.clone();
+        let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+        std::fs::create_dir_all(&home).unwrap();
+        let file = home.join("tiny.gguf");
+        std::fs::write(&file, crate::testserver::model_bytes(0)).unwrap();
+
+        assert!(cached_shape(&paths, &file).is_none(), "never read yet");
+        let s = shape(&paths, &file).expect("a header");
+        assert_eq!(cached_shape(&paths, &file), Some(s.clone()));
+        assert!(meta_file(&paths).is_file(), "kept on disk");
+        remember_fit(&paths, &file, Some(Fit::Fits));
+        assert_eq!(cached_fit(&paths, &file), Some(Fit::Fits));
+
+        // Another process (the cache file only) knows it too.
+        METAS
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .remove(&meta_file(&paths));
+        assert_eq!(cached_shape(&paths, &file), Some(s));
+        assert_eq!(cached_fit(&paths, &file), Some(Fit::Fits));
+
+        // A changed file is read again.
+        std::fs::write(&file, crate::testserver::model_bytes(1000)).unwrap();
+        assert!(cached_shape(&paths, &file).is_none());
+        assert!(cached_fit(&paths, &file).is_none());
+        assert!(shape(&paths, &file).is_some());
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

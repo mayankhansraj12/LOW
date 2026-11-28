@@ -13,11 +13,23 @@ use std::path::{Path, PathBuf};
 pub enum LocalSetupError {
     #[error("{0}")]
     Msg(String),
+    /// The model does not fit in the memory free now; the words say why.
+    #[error("{0}")]
+    NoFit(String),
+    /// The caller stopped waiting (its cancellation token). A load others share goes on.
+    #[error("cancelled")]
+    Cancelled,
+    /// The model was stopped (Stop, or to make room) while it loaded or answered.
+    #[error("{STOPPED}")]
+    Stopped,
     #[error(transparent)]
     Local(#[from] low_local::LocalError),
     #[error("cannot read model metadata: {0}")]
     Gguf(#[from] gguf::GgufError),
 }
+
+/// What a session answering when its model is stopped is told.
+pub const STOPPED: &str = "The model was stopped.";
 
 fn msg(s: impl Into<String>) -> LocalSetupError {
     LocalSetupError::Msg(s.into())
@@ -209,6 +221,7 @@ pub async fn prepare(
 }
 
 /// A running local model, ready for an OpenAI-compatible client.
+#[derive(Clone, Debug)]
 pub struct LocalTarget {
     pub record: ServerRecord,
     /// This process started the server (so it may stop it at the end of the session).
@@ -230,13 +243,26 @@ pub async fn start(
     port: Option<u16>,
     on_event: &(dyn Fn(ServerEvent) + Send + Sync),
 ) -> Result<(ServerRecord, bool), LocalSetupError> {
+    let never = low_providers::CancellationToken::new();
+    start_cancellable(paths, prepared, port, on_event, &never).await
+}
+
+/// [`start`], given up when `cancel` is cancelled ([`LocalSetupError::Cancelled`]); a
+/// server still loading is killed then.
+pub async fn start_cancellable(
+    paths: &Paths,
+    prepared: &Prepared,
+    port: Option<u16>,
+    on_event: &(dyn Fn(ServerEvent) + Send + Sync),
+    cancel: &low_providers::CancellationToken,
+) -> Result<(ServerRecord, bool), LocalSetupError> {
     if prepared.plan.verdict == Verdict::NoFit {
         let mut text = format!("{} does not fit on this machine.", prepared.model.id);
         for n in &prepared.plan.notes {
             text.push_str("\n  ");
             text.push_str(n);
         }
-        return Err(msg(text));
+        return Err(LocalSetupError::NoFit(text));
     }
     let mut args = prepared
         .plan
@@ -252,7 +278,88 @@ pub async fn start(
         port,
         budget_mib: Some(prepared.plan.budget_mib),
     };
-    Ok(manager(paths).ensure(&spec, on_event).await?)
+    match manager(paths)
+        .ensure_cancellable(&spec, on_event, cancel)
+        .await
+    {
+        Err(low_local::LocalError::Other(m)) if m == low_local::server::CANCELLED => {
+            Err(LocalSetupError::Cancelled)
+        }
+        r => Ok(r?),
+    }
+}
+
+/// A local target for a server record: the config's thinking and sampling (the chat
+/// template's thinking controls when the config has none), and the shape's facts.
+pub fn target_of(
+    cfg: &Config,
+    record: ServerRecord,
+    owned: bool,
+    shape: Option<&ModelShape>,
+) -> LocalTarget {
+    let configured = cfg.local_model(&record.model_id).cloned();
+    let thinking = configured
+        .as_ref()
+        .and_then(|c| c.thinking.clone())
+        .or_else(|| shape.and_then(auto_thinking));
+    LocalTarget {
+        owned,
+        thinking,
+        sampling: configured
+            .as_ref()
+            .map(|c| c.sampling.clone())
+            .unwrap_or_default(),
+        recurrent: shape.is_some_and(|s| s.is_recurrent()),
+        read_tps: configured.as_ref().and_then(|c| c.read_tps),
+        record,
+    }
+}
+
+/// The context a local model's session plans with before its server is up, in this
+/// order: the running server's `n_ctx`; a fixed `ctx` in `[[local.models]]`; the last
+/// `n_ctx` a server of the model had (`<state>/local-ctx.json`); 8192. The real one
+/// replaces it before any request is built.
+pub fn provisional_window(
+    cfg: &Config,
+    paths: &Paths,
+    id: &str,
+    running: Option<&ServerRecord>,
+) -> u32 {
+    running
+        .and_then(|r| r.n_ctx)
+        .or_else(|| cfg.local_model(id).and_then(|m| m.ctx.fixed()))
+        .or_else(|| last_ctx(paths, id))
+        .filter(|n| *n > 0)
+        .unwrap_or(8192)
+}
+
+fn ctx_file(paths: &Paths) -> PathBuf {
+    paths.state.join("local-ctx.json")
+}
+
+fn read_ctx(paths: &Paths) -> std::collections::BTreeMap<String, u32> {
+    std::fs::read_to_string(ctx_file(paths))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+/// The last `n_ctx` a server of `id` had, as [`remember_ctx`] kept it.
+pub fn last_ctx(paths: &Paths, id: &str) -> Option<u32> {
+    read_ctx(paths).get(id).copied()
+}
+
+/// Keep the `n_ctx` a server of `id` came up with, for [`provisional_window`].
+pub fn remember_ctx(paths: &Paths, id: &str, n_ctx: u32) {
+    let mut all = read_ctx(paths);
+    if n_ctx == 0 || all.get(id) == Some(&n_ctx) {
+        return;
+    }
+    all.insert(id.to_string(), n_ctx);
+    let _ = std::fs::create_dir_all(&paths.state);
+    if let Ok(text) = serde_json::to_string_pretty(&all) {
+        let _ = std::fs::write(ctx_file(paths), text);
+    }
 }
 
 /// Resolve `local/<id>`: adopt a running server, or prepare and start the model.
@@ -283,26 +390,42 @@ pub async fn ensure_local(
             (rec, started, Some(prepared.shape))
         }
     };
-    let thinking = configured
-        .as_ref()
-        .and_then(|c| c.thinking.clone())
-        .or_else(|| shape.as_ref().and_then(auto_thinking));
-    Ok(LocalTarget {
-        record,
-        owned,
-        thinking,
-        sampling: configured
-            .as_ref()
-            .map(|c| c.sampling.clone())
-            .unwrap_or_default(),
-        recurrent: shape.as_ref().is_some_and(|s| s.is_recurrent()),
-        read_tps: configured.as_ref().and_then(|c| c.read_tps),
-    })
+    Ok(target_of(cfg, record, owned, shape.as_ref()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_provisional_window_prefers_what_is_known_best() {
+        let home = std::env::temp_dir().join(format!("low-local-ctx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let h = home.clone();
+        let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+        let mut cfg: Config =
+            toml::from_str("[[local.models]]\nid = \"m\"\npath = \"/m.gguf\"\n").unwrap();
+        assert_eq!(provisional_window(&cfg, &paths, "m", None), 8192);
+        remember_ctx(&paths, "m", 16384);
+        assert_eq!(last_ctx(&paths, "m"), Some(16384));
+        assert_eq!(provisional_window(&cfg, &paths, "m", None), 16384);
+        cfg.local.models[0].ctx = crate::config::CtxSetting::Fixed(4096);
+        assert_eq!(provisional_window(&cfg, &paths, "m", None), 4096);
+        let rec = ServerRecord {
+            model_id: "m".into(),
+            pid: 1,
+            port: 1,
+            api_key: String::new(),
+            base_url: String::new(),
+            model_path: "/m.gguf".into(),
+            spec_hash: String::new(),
+            log: "/m.log".into(),
+            started_unix: 0,
+            n_ctx: Some(32768),
+        };
+        assert_eq!(provisional_window(&cfg, &paths, "m", Some(&rec)), 32768);
+        let _ = std::fs::remove_dir_all(&home);
+    }
 
     #[test]
     fn ids_from_paths_are_tidy() {

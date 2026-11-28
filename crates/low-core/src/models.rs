@@ -17,7 +17,9 @@ use serde::Serialize;
 use std::path::{Component, Path, PathBuf};
 
 mod overview;
-pub use overview::{Devices, OverviewError, overview, repo_files};
+pub use overview::{
+    Devices, OverviewError, cached_fit, cached_shape, memory, overview, repo_files, shape,
+};
 
 /// GPU memory to plan with, and a description such as `12123 MiB free on Apple M5`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
