@@ -1298,6 +1298,9 @@ pub enum SettingsJob {
     PlanModels(String),
 }
 
+/// The toast after "Copy diagnostics".
+pub const COPIED_DIAGNOSTICS: &str = "Copied the diagnostics";
+
 /// The state of the Settings route.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
@@ -1313,6 +1316,8 @@ pub struct Settings {
     pub parse_error: Option<String>,
     /// The last write that failed, for the banner at the top of the content.
     pub error: Option<String>,
+    /// "Copy diagnostics" is making the report (it may run llama-server).
+    pub diagnosing: bool,
     pub keys: Vec<KeyRow>,
     pub accounts: Vec<AccountRow>,
     /// Sign-ins waiting for the browser, by provider.
@@ -1888,6 +1893,9 @@ pub enum SettingsAction {
     CancelConfirm,
     /// Advanced › Setup, "Run setup again": onboarding at Welcome.
     RunSetupAgain,
+    /// Advanced › Diagnostics, "Copy diagnostics": what `low doctor` prints, to the
+    /// clipboard.
+    CopyDiagnostics,
     /// "Make default" on a model (the model manager): `default_model` is written, and a
     /// toast says so, offering the model to the session on screen when it uses another.
     MakeDefault(String),
@@ -1914,6 +1922,9 @@ pub enum SettingsEffect {
     Load,
     /// Read where each provider's key comes from; answered with `Keys`.
     LoadKeys,
+    /// Make `low doctor`'s report (`low_core::diagnostics::report`), answered with
+    /// `Diagnostics`.
+    Diagnostics,
     /// Write a key of config.toml in place and reload the host's configuration.
     Set {
         key: String,
@@ -2025,6 +2036,8 @@ pub enum SettingsOutcome {
     },
     FolderPicked(Option<PathBuf>),
     ProgramPicked(Option<PathBuf>),
+    /// `low doctor`'s report, for the clipboard.
+    Diagnostics(String),
     /// A project change or removal failed.
     ProjectFailed(String),
 }
@@ -2493,6 +2506,13 @@ pub(crate) fn reduce(m: &mut AppModel, a: SettingsAction) -> Vec<Effect> {
                 Effect::LoadModelRows,
             ]
         }
+        A::CopyDiagnostics => {
+            if s.diagnosing {
+                return Vec::new();
+            }
+            s.diagnosing = true;
+            fx(SettingsEffect::Diagnostics)
+        }
         A::RunSetupAgain => {
             drop_drafts(s);
             // Onboarding's own reopen ("Set up a model"), then back to its first step.
@@ -2895,6 +2915,11 @@ pub(crate) fn done(m: &mut AppModel, o: SettingsOutcome) -> Vec<Effect> {
             }
             dirs.push(path);
             set(m, "permissions.add_dirs".into(), Value::from(dirs))
+        }
+        O::Diagnostics(text) => {
+            s.diagnosing = false;
+            m.toast(Level::Info, COPIED_DIAGNOSTICS);
+            vec![Effect::Copy(text)]
         }
         O::ProgramPicked(path) => match path {
             Some(p) => set(

@@ -338,6 +338,16 @@ impl Executor {
             E::Load => self.blocking(|h, s| {
                 Outcome::Settings(SettingsOutcome::Loaded(Box::new(settings_load(h, s))))
             }),
+            // It may run llama-server and ask servers for their models: off this thread.
+            E::Diagnostics => {
+                let (host, bus) = (self.host.clone(), self.bus.clone());
+                self.rt.spawn(async move {
+                    let text = low_core::diagnostics::report(host.paths(), &host.config()).await;
+                    bus.action(AppAction::Done(Outcome::Settings(
+                        SettingsOutcome::Diagnostics(text),
+                    )));
+                });
+            }
             E::LoadKeys => self.blocking(|h, s| {
                 Outcome::Settings(SettingsOutcome::Keys(key_rows(&h.config(), s.keys())))
             }),

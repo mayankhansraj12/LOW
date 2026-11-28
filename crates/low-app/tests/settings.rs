@@ -919,6 +919,34 @@ fn a_custom_server_is_removed_with_its_key() {
     );
 }
 
+/// "Copy diagnostics" makes `low doctor`'s report off the UI thread, then copies it.
+#[test]
+fn copy_diagnostics_copies_what_low_doctor_prints() {
+    let mut h = harness();
+    go(&mut h, Section::Advanced);
+    h.get_by_role_and_label(Role::Button, "Copy diagnostics")
+        .click();
+    h.run();
+    assert!(
+        h.state()
+            .effects
+            .contains(&Effect::Settings(SettingsEffect::Diagnostics))
+    );
+    assert!(h.state().model.settings.diagnosing);
+    let fx = h.state_mut().model.apply(AppAction::Done(Outcome::Settings(
+        SettingsOutcome::Diagnostics("low 0.1.0\n".into()),
+    )));
+    assert_eq!(fx, [Effect::Copy("low 0.1.0\n".into())]);
+    assert!(!h.state().model.settings.diagnosing);
+    assert!(
+        h.state()
+            .model
+            .toasts
+            .iter()
+            .any(|t| t.text == low_view::app::settings::COPIED_DIAGNOSTICS)
+    );
+}
+
 #[test]
 fn back_and_run_setup_again_leave_settings() {
     let mut h = harness();

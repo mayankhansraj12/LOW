@@ -2,15 +2,13 @@
 //! Claude's refusal fallbacks, diagnostics and setup.
 
 use super::{Page, gap, lit, row_button, table_row};
-use crate::ui::widgets::{Card, SettingsRow};
+use crate::ui::widgets::{Button, Card, SettingsRow};
 use egui::Ui;
 use low_view::app::settings::{SettingsAction, row_by_id};
 use std::path::PathBuf;
 
 /// Why "Restart the engine" cannot run: the engine runs inside the app.
 pub const RESTART_REASON: &str = "The engine runs inside LOW; it restarts with LOW.";
-/// Why "Copy diagnostics" cannot run.
-pub const DIAGNOSTICS_REASON: &str = "Run low doctor in a terminal for the report.";
 /// The credentials file is named but never opened or shown.
 pub const CREDENTIALS_REASON: &str = "The credentials file is never opened from here.";
 
@@ -62,7 +60,11 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
         Card::separator(ui);
         lit(ui, p.lit("advanced.diagnostics"), |ui| {
             SettingsRow::new("Diagnostics").show(ui, |ui| {
-                row_button(ui, "Copy diagnostics", Some(DIAGNOSTICS_REASON))
+                let busy = p.s.diagnosing;
+                let b = Button::new("Copy diagnostics").small().loading(busy);
+                if ui.add(b).clicked() && !busy {
+                    p.send(SettingsAction::CopyDiagnostics);
+                }
             });
         });
         Card::separator(ui);
