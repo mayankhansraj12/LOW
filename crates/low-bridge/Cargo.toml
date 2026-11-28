@@ -28,6 +28,14 @@ toml.workspace = true
 tracing.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "io-util", "io-std", "macros", "time"] }
 
+[features]
+# The `ui_fixtures` example: `low_view::fixtures` in bridge form.
+fixtures = ["low-view/fixtures"]
+
+[[example]]
+name = "ui_fixtures"
+required-features = ["fixtures"]
+
 [dev-dependencies]
 # `low_core::auth::fake`, standing in for OpenAI in the sign-in test.
 low-core = { workspace = true, features = ["testkit"] }
