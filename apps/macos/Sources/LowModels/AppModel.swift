@@ -378,7 +378,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         jobs = JobsModel(client: client, env: env)
         // The manager shares the app's jobs, which get their events from the app.
         models = ModelsModel(client: client, env: env, jobs: jobs)
-        usage = UsageModel(client: client)
+        usage = UsageModel(client: client, env: env)
         onboarding = OnboardingModel(client: client, env: env)
         settings = SettingsModel(client: client, env: env)
         notifications = NotificationPolicy(client: client, env: env)
@@ -387,6 +387,11 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         settings.activeProject = { [weak self] in
             guard let self, let id = self.selection else { return nil }
             return self.project(of: id)
+        }
+        usage.onOpenSession = { [weak self] id in
+            guard let self else { return }
+            self.route = .workspace
+            Task { await self.select(id) }
         }
         models.onStop = { [weak self] local in await self?.requestStopModel(local) }
         models.onDefaultChanged = { [weak self] model in self?.defaultModelChanged(to: model) }
@@ -490,7 +495,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
 
     /// Every app-level part, in the order events reach them.
     public var parts: [any AppPart] {
-        [sessions, sidebar, modelChoices, jobs, models, onboarding, settings, notifications]
+        [sessions, sidebar, modelChoices, jobs, models, usage, onboarding, settings, notifications]
     }
 
     /// The client's version, sent in `hello`.

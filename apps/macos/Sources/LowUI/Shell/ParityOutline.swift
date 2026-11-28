@@ -145,6 +145,10 @@ public enum ParityOutline {
             out += models(model.models, sidebar: model.window.sidebarOpen)
             return out
         }
+        if model.route == .usage {
+            out += UsageOutline.lines(model.usage, sidebar: model.window.sidebarOpen)
+            return out
+        }
         out += header(model, keymap: keymap)
         guard case .session(let id) = model.chatArea, let session = model.sessions.model(for: id)
         else {

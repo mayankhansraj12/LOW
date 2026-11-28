@@ -28,7 +28,9 @@ struct LaunchOptions: Sendable {
     var problem: String?
 
     /// The self-test's cases, in the order they run (`low_view::selftest::Case::ALL`).
-    static let selfTestCaseNames = ["workspace", "terminal", "models", "settings", "background"]
+    static let selfTestCaseNames = [
+        "workspace", "terminal", "models", "settings", "background", "usage",
+    ]
 
     static func parse(_ arguments: [String]) -> LaunchOptions {
         var o = LaunchOptions()

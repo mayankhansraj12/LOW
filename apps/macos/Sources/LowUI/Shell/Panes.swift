@@ -67,6 +67,7 @@ public struct WorkspaceView: View {
         }
         .background { WindowHooks(model: model, grow: window.growRequest) }
         .environment(window)
+        .environment(\.openUsage) { [model] in model.openUsage($0) }
     }
 }
 
