@@ -25,25 +25,29 @@
 use super::a11y::names;
 use super::icons::Icon;
 use super::inspector::{self, InspectorAction, InspectorInput, InspectorUi};
+use super::session::terminal;
 use super::theme::look;
 use super::widgets::{
     Badge, Dialog, DialogAction, DialogOutcome, EmptyState, Menu, Skeleton, Tab, Tabs,
 };
 use super::{UiCache, banners, failure, header, pages, palette, panes, sidebar, switcher, toasts};
 use crate::session_ui::SessionUi;
+use crate::term::TerminalView;
 use egui::os::OperatingSystem;
 use egui::{CentralPanel, Context, Frame, Key, Modifiers, Popup, Ui, UiBuilder};
 use low_types::{ProjectId, SessionId};
 use low_view::app::{
-    AppModel, InspectorTab, ModelsView, Route, SettingsSection, Starting, UiAction,
+    AppModel, InspectorTab, ModelsView, Route, SettingsSection, Starting, UiAction, ViewMode,
 };
 use low_view::group::{Pane, PaneShown};
 use low_view::tokens::Tokens;
 
 /// The session on screen: its view, what its inspector keeps, and what the user did in the
-/// inspector, for the shell to carry out (operations go to the session's engine).
+/// inspector, for the shell to carry out (operations go to the session's engine). `term` is
+/// its terminal view while its view mode is Terminal; `view` stays, and feeds the inspector.
 pub struct OnScreen<'a> {
     pub view: &'a mut SessionUi,
+    pub term: Option<&'a mut TerminalView>,
     pub inspector: &'a mut InspectorUi,
     pub actions: &'a mut Vec<InspectorAction>,
 }
@@ -267,7 +271,12 @@ fn workspace(
     let width = ctx.content_rect().width();
     let shown = model.layout.panes(width);
     let (sidebar_w, inspector_w) = model.layout.docked_widths(width);
-    let search_had_focus = ctx.memory(|m| m.has_focus(sidebar::search_id()));
+    // Esc in a focused terminal grid is the terminal program's (ui-spec.md 6.2).
+    let term_focus = session
+        .as_ref()
+        .and_then(|s| s.term.as_deref())
+        .is_some_and(|t| t.has_focus(&ctx));
+    let search_had_focus = ctx.memory(|m| m.has_focus(sidebar::search_id())) || term_focus;
     let mut inner = Vec::new();
     if shown.sidebar == PaneShown::Docked {
         panes::docked(ui, Pane::Sidebar, sidebar_w, out, |ui| {
@@ -303,13 +312,7 @@ fn workspace(
     drawers(&ctx, model, cache, area, shown, session.as_mut(), out);
     escape(&ctx, model, search_had_focus, out);
     banners::session(ui, model, cache, out);
-    chat_area(
-        ui,
-        model,
-        cache,
-        session.as_mut().map(|s| &mut *s.view),
-        out,
-    );
+    chat_area(ui, model, cache, session.as_mut(), out);
     if let Some(rect) = inspector {
         ui.scope_builder(
             UiBuilder::new()
@@ -443,11 +446,12 @@ fn centred(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     add(ui);
 }
 
+/// The chat area: the session's rich view, or its terminal view in place of it (6.2).
 fn chat_area(
     ui: &mut Ui,
     model: &AppModel,
     cache: &mut UiCache,
-    session: Option<&mut SessionUi>,
+    session: Option<&mut OnScreen<'_>>,
     out: &mut Vec<UiAction>,
 ) {
     let c = look(ui).colors();
@@ -465,10 +469,18 @@ fn chat_area(
         return;
     }
     match (model.active_row(), session) {
-        (Some(row), Some(view)) => {
+        (Some(row), Some(s)) => {
             // Each session gets its own ids, so scroll positions and panel sizes stay
             // with it.
-            ui.push_id(("session", row.id.0.as_str()), |ui| view.show(ui));
+            let id = row.id.clone();
+            ui.push_id(("session", id.0.as_str()), |ui| {
+                match s.term.as_deref_mut() {
+                    Some(term) if model.view(&id) == ViewMode::Terminal => {
+                        terminal::show(ui, model, &id, term, out)
+                    }
+                    _ => s.view.show(ui),
+                }
+            });
         }
         (Some(row), None) => {
             let what = format!("session {}", row.id);

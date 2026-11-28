@@ -156,6 +156,20 @@ impl SessionUi {
         &self.input
     }
 
+    /// Replace the composer's draft, the caret at its end: the terminal view hands back
+    /// what was typed in its prompt (ui-spec.md 6.2).
+    pub fn set_draft(&mut self, ctx: &egui::Context, text: &str) {
+        let id = composer::text_id(&self.state.session.id.0);
+        self.input = text.to_string();
+        composer::set_caret(ctx, id, self.input.chars().count());
+    }
+
+    /// Move the focus to the composer (back from the terminal view, ui-spec.md 7.2).
+    pub fn focus_composer(&self, ctx: &egui::Context) {
+        let id = composer::text_id(&self.state.session.id.0);
+        ctx.memory_mut(|m| m.request_focus(id));
+    }
+
     /// Put a reference (`@src/lexer.rs:40-49`) at the composer's caret and move the focus
     /// there, leaving the sentence to the user (the inspector's "Comment to the agent").
     pub fn mention(&mut self, ctx: &egui::Context, reference: &str) {

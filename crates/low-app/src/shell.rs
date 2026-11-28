@@ -9,9 +9,11 @@ use crate::effects::{Executor, Picker};
 use crate::persist::Persister;
 use crate::session_ui::{GuiOptions, SessionUi};
 use crate::setup::Setup;
+use crate::term::TuiOptions;
 use crate::ui::UiCache;
 use crate::ui::frame::OnScreen;
 use crate::ui::inspector::{InspectorAction, InspectorUi};
+use crate::ui::session::terminal::TerminalSlot;
 use crate::ui::theme::{self, Look};
 use low_core::config;
 use low_core::engine::EngineHandle;
@@ -57,6 +59,8 @@ struct View {
     ui: SessionUi,
     /// What the session's inspector keeps between frames.
     inspector: InspectorUi,
+    /// Its terminal view, while its view mode is Terminal (ui-spec.md 6.2).
+    term: TerminalSlot,
     /// The session's engine, for the inspector's operations (the view keeps its own).
     engine: EngineHandle,
     feed: Arc<Feed>,
@@ -215,6 +219,7 @@ impl Shell {
             &ctx,
         );
 
+        self.sync_terminals(&ctx);
         let active = self.model.active.clone();
         let mut inspected = Vec::new();
         let view = active
@@ -222,6 +227,7 @@ impl Shell {
             .and_then(|id| self.views.get_mut(id))
             .map(|v| OnScreen {
                 view: &mut v.ui,
+                term: v.term.view_mut(),
                 inspector: &mut v.inspector,
                 actions: &mut inspected,
             });
@@ -233,11 +239,16 @@ impl Shell {
             ctx.request_repaint();
         }
 
-        if let Some(v) = active.as_ref().and_then(|id| self.views.get(id))
-            && v.ui.theme().name != self.theme.name
+        if let Some(theme) = active
+            .as_ref()
+            .and_then(|id| self.views.get(id))
+            .map(|v| v.term.view().map_or(v.ui.theme(), |t| t.theme()))
+            .filter(|t| t.name != self.theme.name)
+            .cloned()
         {
-            // The theme was changed in the session on screen: use it everywhere.
-            self.theme = v.ui.theme().clone();
+            // The theme was changed in the session on screen (in either view): use it
+            // everywhere.
+            self.theme = theme;
             for other in self.views.values_mut() {
                 other.ui.use_theme(self.theme.clone());
             }
@@ -252,6 +263,7 @@ impl Shell {
             // Draw the result (a different session, a new page) right away.
             ctx.request_repaint();
         }
+        self.sync_terminals(&ctx);
         self.update_visibility();
         if let Some(t) = self.model.next_expiry() {
             ctx.request_repaint_after(Duration::from_secs_f64((t - now).max(0.0)));
@@ -339,6 +351,7 @@ impl Shell {
         for (id, v) in self.views.iter_mut() {
             for e in v.feed.take() {
                 v.ui.apply(&e);
+                v.term.apply(&e);
             }
             // The header and the inspector's badges show what the session's state says.
             let f = SessionFacts::of(&v.ui.state);
@@ -407,11 +420,38 @@ impl Shell {
             View {
                 ui,
                 inspector: InspectorUi::default(),
+                term: TerminalSlot::default(),
                 engine,
                 feed,
                 titled: false,
             },
         );
+    }
+
+    /// Give each session the view its view mode asks for: the session on screen gets its
+    /// terminal view when it is in Terminal, and a session back in Rich loses it, its draft
+    /// returning to the composer (ui-spec.md 6.2).
+    fn sync_terminals(&mut self, ctx: &egui::Context) {
+        let shown = (self.model.route == Route::Workspace)
+            .then(|| self.model.active.clone())
+            .flatten();
+        let (o, theme) = (&self.options, &self.theme);
+        for (id, v) in self.views.iter_mut() {
+            let on_screen = shown.as_ref() == Some(id);
+            let engine = &v.engine;
+            v.term
+                .sync(self.model.view(id), on_screen, &mut v.ui, ctx, || {
+                    let options = TuiOptions {
+                        theme: theme.clone(),
+                        themes_dir: o.themes_dir.clone(),
+                        prefs: o.prefs.clone(),
+                        prefs_file: o.prefs_file.clone(),
+                        auto_allowed: o.auto_allowed,
+                        gui_available: true,
+                    };
+                    (options, Box::new(engine.clone()))
+                });
+        }
     }
 
     /// Only the session on screen asks for frames.
