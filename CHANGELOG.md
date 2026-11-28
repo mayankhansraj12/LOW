@@ -29,6 +29,9 @@ All notable changes to LOW are documented here. The format follows
   `docs/sandbox.md`.
 - **Check for updates**, only when you click: one request to LOW's releases page, with
   nothing about you or your computer. See `docs/updates.md`.
+- **Commands are found when the app starts from the desktop.** The egui app and the Mac
+  app's helper adopt the login shell's PATH once, so MCP servers and hooks find `npx` and
+  other tools. Host protocol: `hello.has_releases` says whether update checks can run.
 - **Prompt caching on OpenAI.** Requests to the ChatGPT plan and to api.openai.com carry a
   per-session `prompt_cache_key`, so a session's repeated prefix is read from the cache.
 - **Sign in with ChatGPT**, so eligible requests use your ChatGPT plan (Plus or Pro):
