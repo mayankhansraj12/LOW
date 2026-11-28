@@ -1033,12 +1033,13 @@ impl Host {
     /// grouped by source (see [`crate::host_models::rows`]): local models, each signed-in
     /// ChatGPT plan's models, cloud providers with a key, servers in config.toml. It runs
     /// no program, reads no model file and never waits on the network: the plans' lists
-    /// are cached, and the first call starts [`Host::refresh_models`] (when that changes
-    /// the list, [`AppEvent::ModelsChanged`] follows). It reads which providers have a key
+    /// are cached, and the first call starts [`Host::refresh_models`], as does any call
+    /// while a signed-in plan's list could not be read (Settings' Retry). When that changes
+    /// the list, [`AppEvent::ModelsChanged`] follows. It reads which providers have a key
     /// as `keys.status` does, so call it off the UI thread.
     pub fn model_rows(&self) -> Vec<low_types::ModelRow> {
         let cache = self.inner.models.lock().unwrap().clone();
-        if !cache.refreshed {
+        if cache.wants_refresh() {
             self.refresh_models();
         }
         let cfg = self.config();
@@ -1054,7 +1055,7 @@ impl Host {
 
     /// Read the ChatGPT plans' model lists again, in the background: the models of each
     /// signed-in slot whose sign-in allows plan use. Done after every sign-in and
-    /// sign-out, and by the first [`Host::model_rows`]. Emits [`AppEvent::ModelsChanged`]
+    /// sign-out, and by [`Host::model_rows`] (see [`crate::host_models::ModelCache::wants_refresh`]). Emits [`AppEvent::ModelsChanged`]
     /// when a list changed. Does nothing outside a tokio runtime.
     pub fn refresh_models(&self) {
         let Ok(rt) = tokio::runtime::Handle::try_current() else {
@@ -1063,6 +1064,7 @@ impl Host {
         let (generation, old) = {
             let mut cache = self.inner.models.lock().unwrap();
             cache.refreshed = true;
+            cache.pending = true;
             cache.generation += 1;
             (cache.generation, cache.plans.clone())
         };
@@ -1079,6 +1081,8 @@ impl Host {
                 }
                 let changed = cache.plans != new.plans;
                 cache.plans = new.plans;
+                cache.unread = new.unread;
+                cache.pending = false;
                 changed
             };
             if changed {
@@ -2339,6 +2343,78 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, HostError::Locked(_)), "{err:?}");
         assert_eq!(std::fs::read_to_string(&log).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn listing_models_reads_an_unread_plan_list_again() {
+        use crate::auth::chatgpt::{LoginOptions, LoginProgress, login};
+        use crate::auth::fake::{FAKE_MODELS, FakeOpenAi};
+        let fake = FakeOpenAi::start().await;
+        let home = std::env::temp_dir().join(format!("low-host-retry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let h = home.clone();
+        let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+        let mut cfg = HostConfig::new(paths.clone());
+        cfg.endpoints = crate::setup::Endpoints::all_at(&fake.url);
+        cfg.key_store = Some(Arc::new(crate::secrets::MemoryKeyStore::new()));
+        let (host, mut rx) = Host::start(cfg);
+
+        // Signed in, but the plan's list cannot be read.
+        let keys = host.inner.jobs.env().keys.clone();
+        let (tx, mut urls) = mpsc::unbounded_channel();
+        let on = move |p: LoginProgress| {
+            if let LoginProgress::OpenUrl(u) = p {
+                let _ = tx.send(u);
+            }
+        };
+        let browser = async {
+            if let Some(url) = urls.recv().await {
+                fake.browse(&url).await.unwrap();
+            }
+        };
+        let opts = LoginOptions {
+            slot: "chatgpt".into(),
+            timeout: Duration::from_secs(10),
+            ..LoginOptions::default()
+        };
+        let ep = fake.endpoints();
+        let (r, ()) = tokio::join!(
+            login(
+                &keys,
+                &paths,
+                &ep,
+                opts,
+                &on,
+                low_providers::CancellationToken::new()
+            ),
+            browser
+        );
+        assert!(r.unwrap().account.plan_usage);
+        fake.set_models("not a list");
+        host.refresh_models();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while host.inner.models.lock().unwrap().pending {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the read ends");
+        assert!(host.inner.models.lock().unwrap().unread);
+        let plan = |rows: &[low_types::ModelRow]| {
+            rows.iter()
+                .filter(|r| r.source == low_types::ModelRowSource::ChatgptPlan)
+                .count()
+        };
+
+        // Retry: listing the models again reads the plan's list, in the background.
+        fake.set_models(FAKE_MODELS);
+        assert_eq!(plan(&host.model_rows()), 0, "what is cached, at once");
+        wait_for(&mut rx, |e| *e == AppEvent::ModelsChanged).await;
+        assert!(plan(&host.model_rows()) > 0);
+        assert!(!host.inner.models.lock().unwrap().unread);
+        host.shutdown().await;
         let _ = std::fs::remove_dir_all(&home);
     }
 }

@@ -46,8 +46,21 @@ pub struct ModelCache {
     pub refreshed: bool,
     /// The latest refresh started; an older one that ends later is dropped.
     pub generation: u64,
+    /// The latest refresh has not ended yet.
+    pub pending: bool,
+    /// A signed-in slot with plan use whose list could not be read (and none was kept):
+    /// the next [`crate::Host::model_rows`] tries again (Settings' Retry).
+    pub unread: bool,
     /// Signed-in ChatGPT slots with plan use, in the order Settings lists accounts.
     pub plans: Vec<PlanModels>,
+}
+
+impl ModelCache {
+    /// Whether listing the models should read the plans' lists again in the background:
+    /// never read yet, or a signed-in plan's list is missing and no read is under way.
+    pub fn wants_refresh(&self) -> bool {
+        !self.refreshed || (self.unread && !self.pending)
+    }
 }
 
 /// The group heading of a provider's models.
@@ -261,6 +274,7 @@ pub async fn gather(cfg: Config, keys: Keys, ep: Endpoints, old: &[PlanModels]) 
             .unwrap_or_default()
     };
     let mut plans = Vec::new();
+    let mut unread = false;
     for (slot, info, _) in accounts {
         if info.state != SignInState::SignedIn || !info.plan_usage {
             continue;
@@ -277,7 +291,10 @@ pub async fn gather(cfg: Config, keys: Keys, ep: Endpoints, old: &[PlanModels]) 
                 tracing::debug!("the {slot} plan's models could not be read: {e}");
                 match old.iter().find(|p| p.slot == slot) {
                     Some(p) => p.models.clone(),
-                    None => continue,
+                    None => {
+                        unread = true;
+                        continue;
+                    }
                 }
             }
         };
@@ -290,6 +307,8 @@ pub async fn gather(cfg: Config, keys: Keys, ep: Endpoints, old: &[PlanModels]) 
     ModelCache {
         refreshed: true,
         generation: 0,
+        pending: false,
+        unread,
         plans,
     }
 }
@@ -650,5 +669,17 @@ type = "chatgpt"
             && r.group == "Anthropic"
             && r.source == ModelRowSource::ApiKey
             && r.id.starts_with("anthropic/")));
+    }
+
+    #[test]
+    fn an_unread_plan_list_is_read_again_unless_a_read_is_under_way() {
+        let mut c = ModelCache::default();
+        assert!(c.wants_refresh(), "never read");
+        c.refreshed = true;
+        assert!(!c.wants_refresh());
+        c.unread = true;
+        assert!(c.wants_refresh(), "Retry");
+        c.pending = true;
+        assert!(!c.wants_refresh(), "one read at a time");
     }
 }
