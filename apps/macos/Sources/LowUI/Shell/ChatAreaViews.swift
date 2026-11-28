@@ -23,6 +23,8 @@ enum ChatAreaWords {
 
     /// Roles, names and values of what the chat area shows.
     @MainActor static func descriptors(_ model: AppModel) -> [A11yDescriptor] {
+        // Adding a project and starting a session need the engine (6.11).
+        let connected = model.host == .connected
         switch model.chatArea {
         case .engineFailure:
             return [EmptyState.descriptor(EngineFailureView.title, message: EngineFailureView.text)]
@@ -30,13 +32,13 @@ enum ChatAreaWords {
         case .noProjects:
             return [
                 EmptyState.descriptor(noProjectsTitle, message: noProjectsText),
-                LowButton.descriptor(addProject),
+                LowButton.descriptor(addProject, isEnabled: connected),
             ]
         case .pickSession(let project):
             guard let name = project.flatMap({ model.sidebar.project($0)?.name }) else { return [] }
             return [
                 EmptyState.descriptor(startIn(name), message: nil),
-                LowButton.descriptor(newSession),
+                LowButton.descriptor(newSession, isEnabled: connected),
             ]
         case .opening:
             return [Skeleton.descriptor]
@@ -69,6 +71,7 @@ struct ChatAreaPlaceholder: View {
                     Task { await model.addProject() }
                 }
             )
+            .disabled(model.host != .connected)
             .dropDestination(for: URL.self) { urls, _ in
                 guard let folder = urls.first(where: \.hasDirectoryPath) ?? urls.first else {
                     return false
@@ -82,7 +85,9 @@ struct ChatAreaPlaceholder: View {
                     ChatAreaWords.startIn(name), icon: .chat,
                     primary: EmptyStateAction(ChatAreaWords.newSession) {
                         Task { await model.newSession(in: project) }
-                    })
+                    }
+                )
+                .disabled(model.host != .connected)
             } else {
                 Color.clear
             }
