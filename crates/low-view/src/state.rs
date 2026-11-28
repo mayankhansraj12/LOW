@@ -4,8 +4,8 @@ use crate::markdown::{self, MdBlock};
 use low_types::{
     Attachment, BlockKind, Compaction, ContentBlock, ContextMeter, EpochReason, Event,
     FileChangeSummary, Level, Origin, Pending, PermissionMode, Pin, QueuedMessage,
-    ReadProgressInfo, ReasoningControl, ReasoningLevel, SessionInfo, SessionStats, Snapshot,
-    Timings, Todo, ToolSummary, TurnStats, result_text,
+    ReadProgressInfo, ReasoningControl, ReasoningLevel, ServerEvent, SessionInfo, SessionStats,
+    Snapshot, Timings, Todo, ToolSummary, TurnStats, result_text,
 };
 use std::collections::VecDeque;
 use std::time::Instant;
@@ -42,6 +42,9 @@ pub struct Cell {
     /// User cells: the files and lines the message's `@` mentions attached (its file
     /// chips). The cell's text is the message as typed, without them.
     pub attachments: Vec<Attachment>,
+    /// Reasoning cells: how long the block took, in milliseconds, as the committed answer
+    /// says ("Thought for 14 s").
+    pub elapsed_ms: Option<u64>,
 }
 
 impl Cell {
@@ -58,6 +61,7 @@ impl Cell {
             version: 0,
             item: None,
             attachments: Vec::new(),
+            elapsed_ms: None,
         }
     }
 }
@@ -262,10 +266,16 @@ impl AppState {
                 "earlier conversation compacted",
             )),
             Origin::Assistant => {
+                let mut timed = item.shown.reasoning_ms.iter().copied();
                 for b in &item.message.content {
                     match b {
-                        ContentBlock::Thinking { text, .. } if !text.trim().is_empty() => {
-                            self.push(Cell::new(CellKind::Thinking, text.clone()))
+                        ContentBlock::Thinking { text, .. } => {
+                            let ms = timed.next();
+                            if !text.trim().is_empty() {
+                                let mut c = Cell::new(CellKind::Thinking, text.clone());
+                                c.elapsed_ms = ms;
+                                self.push(c);
+                            }
                         }
                         ContentBlock::Text { text } if !text.trim().is_empty() => {
                             self.push(Cell::new(CellKind::Assistant, text.clone()))
@@ -435,6 +445,8 @@ impl AppState {
                     // The last answer cell that streamed until now, if any.
                     let mut streamed = None;
                     let mut saw_thinking = false;
+                    // The answer's reasoning blocks took this long, in order.
+                    let mut timed = item.shown.reasoning_ms.iter().copied();
                     for i in 0..self.cells.len() {
                         if self.cells[i].streaming
                             && matches!(
@@ -444,6 +456,8 @@ impl AppState {
                         {
                             if self.cells[i].kind == CellKind::Assistant {
                                 streamed = Some(i);
+                            } else {
+                                self.cells[i].elapsed_ms = timed.next();
                             }
                             saw_thinking |= self.cells[i].kind == CellKind::Thinking;
                             self.cells[i].streaming = false;
@@ -463,7 +477,11 @@ impl AppState {
                     if !saw_thinking {
                         let th = item.message.thinking();
                         if !th.trim().is_empty() {
-                            self.push(Cell::new(CellKind::Thinking, th));
+                            // One cell for every block: they took as long together.
+                            let mut c = Cell::new(CellKind::Thinking, th);
+                            let ms = &item.shown.reasoning_ms;
+                            c.elapsed_ms = (!ms.is_empty()).then(|| ms.iter().sum());
+                            self.push(c);
                         }
                     }
                     if !saw_text && !text.trim().is_empty() {
@@ -1394,5 +1412,120 @@ mod tests {
         s.apply(&Event::CompactionFinished { ok: true });
         assert!(!s.busy);
         assert_eq!(s.phase, Phase::Idle);
+    }
+    #[test]
+    fn a_model_change_brings_its_effort_levels_when_known() {
+        let mut s = AppState::new(&snap(), false);
+        s.reasoning_control = Some(ReasoningControl::fixed());
+        let levels = ReasoningControl::levels([ReasoningLevel::Low, ReasoningLevel::High]);
+        s.apply(&Event::ModelChanged {
+            model: ModelRef::new("local", "granite-4.2-3b"),
+            reasoning_control: Some(levels.clone()),
+        });
+        assert_eq!(s.model, "local/granite-4.2-3b");
+        assert_eq!(s.reasoning_control, Some(levels.clone()));
+        // Not known: what was offered stays.
+        s.apply(&Event::ModelChanged {
+            model: ModelRef::new("anthropic", "claude-opus-5-5"),
+            reasoning_control: None,
+        });
+        assert_eq!(s.model, "anthropic/claude-opus-5-5");
+        assert_eq!(s.reasoning_control, Some(levels));
+    }
+
+    #[test]
+    fn a_loading_model_shows_until_it_is_ready_exits_or_the_turn_ends() {
+        let mut s = AppState::new(&snap(), false);
+        s.apply(&Event::TurnStarted { turn: 1 });
+        s.apply(&Event::Server(ServerEvent::Loading { model: "m".into() }));
+        assert_eq!(
+            s.loading,
+            Some(Loading {
+                model: "m".into(),
+                needed_mib: None,
+                budget_mib: None
+            })
+        );
+        s.apply(&Event::Server(ServerEvent::Projection {
+            needed_mib: 2900,
+            free_mib: 10_854,
+        }));
+        let l = s.loading.clone().unwrap();
+        assert_eq!((l.needed_mib, l.budget_mib), (Some(2900), Some(10_854)));
+        s.apply(&Event::Server(ServerEvent::Ready {
+            ctx: 32768,
+            port: 41231,
+        }));
+        assert_eq!(s.loading, None);
+        s.apply(&Event::Server(ServerEvent::Loading { model: "m".into() }));
+        s.apply(&Event::Server(ServerEvent::Exited { code: Some(1) }));
+        assert_eq!(s.loading, None);
+        s.apply(&Event::Server(ServerEvent::Loading { model: "m".into() }));
+        s.apply(&Event::TurnFinished {
+            reason: StopReason::EndTurn,
+            stats: Default::default(),
+        });
+        assert_eq!(s.loading, None);
+    }
+
+    #[test]
+    fn reasoning_cells_take_their_times_from_the_committed_answer() {
+        let thought = |text: &str| ContentBlock::Thinking {
+            text: text.into(),
+            signature: None,
+            origin: low_types::ProviderKind::Anthropic,
+        };
+        let answer = Message::new(
+            Role::Assistant,
+            vec![
+                thought("first"),
+                ContentBlock::Text { text: "a".into() },
+                thought("second"),
+            ],
+        );
+        let mut committed = item(Origin::Assistant, answer);
+        committed.shown.reasoning_ms = vec![14_200, 3_000];
+        // Live: the streamed reasoning cells get their times in order.
+        let mut s = AppState::new(&snap(), false);
+        s.apply(&Event::TurnStarted { turn: 1 });
+        for (i, kind) in [BlockKind::Thinking, BlockKind::Text, BlockKind::Thinking]
+            .into_iter()
+            .enumerate()
+        {
+            s.apply(&Event::BlockStart {
+                index: i as u32,
+                kind,
+            });
+            let text = format!("piece {i}");
+            s.apply(&match i {
+                1 => Event::TextDelta {
+                    index: 1,
+                    text: "a".into(),
+                },
+                _ => Event::ThinkingDelta {
+                    index: i as u32,
+                    text,
+                },
+            });
+        }
+        s.apply(&Event::ItemCommitted(committed.clone()));
+        let times: Vec<Option<u64>> = s
+            .cells
+            .iter()
+            .filter(|c| c.kind == CellKind::Thinking)
+            .map(|c| c.elapsed_ms)
+            .collect();
+        assert_eq!(times, [Some(14_200), Some(3_000)]);
+        // Replayed from the log.
+        let mut snapshot = snap();
+        snapshot.items = vec![committed];
+        let s = AppState::new(&snapshot, false);
+        let times: Vec<Option<u64>> = s
+            .cells
+            .iter()
+            .filter(|c| c.kind == CellKind::Thinking)
+            .map(|c| c.elapsed_ms)
+            .collect();
+        assert_eq!(times, [Some(14_200), Some(3_000)]);
     }
 }
