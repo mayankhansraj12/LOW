@@ -252,35 +252,13 @@ extension SidebarItem {
     }
 }
 
-/// The foot (6.1.1): a `border_subtle` line above, padding 8, 2 between rows: the local
-/// model and downloads (the model manager's package draws them), then "Local models" and
-/// "Settings".
+/// The foot (6.1.1): the model manager's package draws it (the local model, downloads and
+/// the navigation rows "Local models" and "Settings"); given the app, its rows open the
+/// model manager and Settings.
 struct SidebarFoot: View {
     let model: AppModel
-    @Environment(\.look) private var look
-    @Environment(\.openSettings) private var openSettings
-
-    /// The navigation rows' roles, names and states (8.3).
-    static func descriptors(route: Route) -> [A11yDescriptor] {
-        [
-            NavRow.descriptor(A11y.localModels, isSelected: route == .models),
-            NavRow.descriptor(A11y.settings, isSelected: false),
-        ]
-    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.sp2) {
-            SidebarFooter(model: model.jobs)
-            NavRow(A11y.localModels, icon: .chip, isSelected: model.route == .models) {
-                model.openModels()
-            }
-            NavRow(A11y.settings, icon: .settings, trailing: .keycap(.settings)) {
-                openSettings()
-            }
-        }
-        .padding(Tokens.Space.sp8)
-        .overlay(alignment: .top) {
-            Rectangle().fill(look.color(.borderSubtle)).frame(height: Tokens.Stroke.hairline)
-        }
+        SidebarFooter(model: model)
     }
 }

@@ -66,7 +66,7 @@ enum WorkspaceOutline {
                 }
             }
         }
-        out += SidebarFoot.descriptors(route: model.route)
+        out += ModelsOutline.foot(model.models.jobs.foot, route: model.route)
         return out
     }
 }
