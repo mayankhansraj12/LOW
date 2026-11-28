@@ -28,27 +28,100 @@ It prints one line of JSON:
 
 ## The cases of ui-spec.md 10.5 (both apps)
 
-Seam S4 names what both apps' self-tests report, in `low_view::selftest`;
-`tests/fixtures/ui/selftest-report.json` is an example both apps' tests read. Both take
-`--case NAME`, repeatable, after `--self-test`: `workspace` (the composer focused),
-`terminal`, `models` (a paused download), `settings`, `background` (a background session
-runs a scripted turn), or `all`. Each holds its screen still for two seconds and counts
-what nothing the user did caused: frames (egui) or host updates applied (macOS). The
-report adds:
+Both apps' self-tests report the same thing, named in `low_view::selftest`
+(`crates/low-view/src/selftest.rs`); `tests/fixtures/ui/selftest-report.json` is an
+example that both apps' tests read.
+
+**How to run it.** `--case NAME` after `--self-test`, repeatable, or `--case all`:
+
+```sh
+cargo build -p low-app --profile perf
+./target/perf/low-app --self-test --case all
+./target/perf/low-app --self-test --case workspace --case terminal
+dist/LOW.app/Contents/MacOS/LOW --self-test --case all          # the bundled host
+dist/LOW.app/Contents/MacOS/LOW --self-test --demo --case all   # FakeHost
+```
+
+Measure in the `perf` profile: release code without fat LTO, so a build takes minutes
+rather than the release profile's link time, and the numbers are close to a release
+build's. `cargo test -p low-app --profile perf` runs the performance tests the same way.
+The figures in `cargo test`'s default profile are not optimised and say little. Only the
+lead runs `--self-test` and records figures, on a quiet machine: a build running beside
+it changes every number.
+
+**Method.** Each run first does what the self-test always did (open the window, run one
+scripted turn against a scripted model, no network and no model). Then each case asked
+for, in the order below, sets up its screen, waits until it is drawn, and holds it still
+for two seconds (`IDLE_WINDOW_SECS`) with no input. In that window it counts what nothing
+the user did caused: frames drawn (egui) or host updates applied (macOS). Input that
+arrives anyway, such as the pointer moving over the window, is counted apart and not held
+against the case.
+
+| Case | The screen held still |
+|---|---|
+| `workspace` | the workspace with a session on screen and its composer focused |
+| `terminal` | the same session in the terminal view |
+| `models` | the model manager with a download paused |
+| `settings` | the settings page |
+| `background` | the workspace while a session in the background runs a scripted turn; its sidebar row's state changes may be drawn, nothing else |
+
+Around the cases it measures the redraws a second while a scripted reply streams and
+while a scripted prompt is read, the shadows drawn in low-memory mode, memory with one
+session open, the time to the first frame and the frame build time.
+
+**The report** is one line of JSON. Fields an app does not measure yet are left out; an
+app may add its own after these (egui's `renderer`, the macOS host's footprint).
 
 | Field | Meaning |
 |---|---|
 | `ui` | `egui` or `swiftui` |
-| `ok` | every case and measurement passed |
-| `memory_mb` | memory with one session open (egui: resident set; macOS: footprint) |
-| `stream_redraws_per_s` | redraws a second while a scripted reply streams; at most 30 |
-| `read_redraws_per_s` | redraws a second while a scripted prompt is read; at most 4 |
-| `low_memory_shadows` | shadows drawn in low-memory mode; 0 |
-| `cases` | per case: `case`, `idle_2s` (must be 0), `input_2s`, `idle_causes`, `problem` |
+| `ok` | every case and every measurement passed; the exit code is 1 otherwise |
+| `first_frame_ms` | from the process starting to the first frame on screen |
+| `memory_mb` | the app's memory with one session open (egui: resident set; macOS: physical footprint) |
+| `stream_redraws_per_s` | redraws a second while the scripted reply streamed; at most 30 |
+| `read_redraws_per_s` | redraws a second while the scripted prompt was read; at most 4 |
+| `low_memory_shadows` | shadows drawn in low-memory mode; must be 0 |
+| `frame_ms_p95` | the 95th percentile of the time to lay out and draw a frame, in ms |
+| `cases` | the cases that ran, in order (below) |
+| `problem` | why the self-test stopped before it finished |
 
-Until a case is built, it is reported with `"problem":"not measured yet"` and the run
-fails. Measure in the `perf` profile, release code without fat LTO:
-`cargo build -p low-app --profile perf`, or `cargo test -p low-app --profile perf`.
+Each entry of `cases`:
+
+| Field | Meaning |
+|---|---|
+| `case` | its name, as `--case` takes it |
+| `idle_2s` | frames (egui) or host updates (macOS) in the idle window that nothing the user did caused; must be 0 |
+| `input_2s` | what the user did cause in that window; not counted |
+| `idle_causes` | what asked for each counted one: `file:line reason` (egui) or an event's kind (macOS), with `xN` when it came N times; left out when empty |
+| `problem` | why the case could not be measured, e.g. the screen did not appear in time; left out when it was |
+
+A case asked for and not built yet is reported with `"problem":"not measured yet"`, and
+the run fails.
+
+### Figures for 10.5
+
+Measured by the lead, perf profile, on the reference Mac (Apple M5, 16 GB, macOS 27). A
+dash: not measured yet. The cases are being built in both apps in this wave; this table
+is filled in at the release check.
+
+| Figure | Limit | egui (wgpu) | macOS |
+|---|---|---|---|
+| `workspace` idle | 0 | — | — |
+| `terminal` idle | 0 | — | — |
+| `models` idle | 0 | — | — |
+| `settings` idle | 0 | — | — |
+| `background` idle | 0 | — | — |
+| Stream redraws a second | at most 30 | — | — |
+| Read redraws a second | at most 4 | — | — |
+| Low-memory shadows | 0 | — | — |
+| Memory, one session | | — | — |
+| First frame | | — | — |
+| Frame build p95 in a 10,000-cell session (`crates/low-app/tests/perf.rs`, perf profile) | 4 ms | — | n/a |
+
+Earlier figures, from the single-turn self-test before the cases existed: egui in the
+table below; the macOS bundle on the real host (lead, at the end of the M packages):
+first frame 1171 ms, 51.1 MB, 0 idle updates, 46 idle wakeups. The macOS bundle with
+`--demo` is in [mac-app.md](mac-app.md#the-self-test).
 
 ## Results
 
