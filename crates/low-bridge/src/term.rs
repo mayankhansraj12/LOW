@@ -1193,6 +1193,8 @@ mod tests {
             problem: None,
             place: None,
             auto_allowed: None,
+            billing: None,
+            price: None,
         }
     }
 

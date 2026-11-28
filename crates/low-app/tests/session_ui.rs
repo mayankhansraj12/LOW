@@ -47,6 +47,8 @@ fn snapshot(busy: bool) -> Snapshot {
         problem: None,
         place: None,
         auto_allowed: None,
+        billing: None,
+        price: None,
     }
 }
 

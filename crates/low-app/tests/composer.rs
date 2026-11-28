@@ -67,6 +67,8 @@ fn snapshot(busy: bool) -> Snapshot {
         problem: None,
         place: None,
         auto_allowed: None,
+        billing: None,
+        price: None,
     }
 }
 
@@ -759,6 +761,7 @@ fn the_status_line_follows_5_18_for_each_phase() {
                     cache_write: 0,
                     output: 412,
                     reasoning: None,
+                    cache_write_long: None,
                 },
                 wall_ms: 42_000,
                 ..Default::default()

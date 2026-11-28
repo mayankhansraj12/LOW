@@ -1017,6 +1017,7 @@ mod tests {
                 cache_write: 0,
                 output: 412,
                 reasoning: None,
+                cache_write_long: None,
             },
             wall_ms: 42_000,
             ..Default::default()
@@ -1229,6 +1230,8 @@ mod tests {
                 problem: None,
                 place: None,
                 auto_allowed: None,
+                billing: None,
+                price: None,
             },
             false,
         );
