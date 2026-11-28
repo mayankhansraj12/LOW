@@ -76,7 +76,8 @@ public enum RPC {
         public static let name = "sessions.archive"
     }
 
-    /// May load a local model: 180 s.
+    /// 180 s: opening may ask a provider or server about the model, and resuming reads
+    /// the log. It never waits for a local model to load.
     public enum SessionOpen: RPCMethod {
         public typealias Params = OpenSession
         public typealias Result = SessionOpened

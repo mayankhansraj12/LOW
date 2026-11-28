@@ -527,7 +527,8 @@ impl Ctx {
             self.host.open(req.clone()).await
         };
         tokio::pin!(opening);
-        // A saved session that takes a while (a local model loading) shows as starting.
+        // A saved session that takes a while to open (asking a provider or server about its
+        // model, reading a long log) shows as starting; no local model loads here.
         let mut starting = None;
         let opened = match &resume {
             Some(id) => tokio::select! {

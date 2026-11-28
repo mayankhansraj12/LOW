@@ -584,7 +584,7 @@ Rules:
 | `streaming` | bool | The cell is still growing. |
 | `item` | int? | User cells: the transcript item, for `Op` `rewind`. |
 | `summary` | `ToolSummary`? | Tool cells, once the call finished. A cell replayed from a session log has the summary the call had live, and the same `title`. From a log written before LOW kept summaries it has only `ok` and `title`: `detail` and `spilled` are left out and `tokens` and `elapsed_ms` are 0. |
-| `elapsed_ms` | int? | How long the cell streamed ("thought for 4 s"), once it stopped; left out when not known (cells replayed from a session log). |
+| `elapsed_ms` | int? | How long the cell streamed ("thought for 4 s"), once it stopped; left out when not known. A cell replayed from a session log has the time the engine recorded (`reasoning_ms`). |
 | `attachments` | `[Attachment]`? | User cells: the files and lines the message's `@` mentions attached, in the order typed, for its file chips (`{"path":"src/lexer.rs","range":[40,52],"lines":13}`). Left out when there are none. |
 
 What `text` holds:
