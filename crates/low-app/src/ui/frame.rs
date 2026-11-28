@@ -640,6 +640,7 @@ fn chat_area(
                                 SessionRequest::Rewind { to, text } => {
                                     s.inspector.open_rewind(to, &text)
                                 }
+                                SessionRequest::Ui(a) => out.push(a),
                                 SessionRequest::Problem(a) => {
                                     problem_action(model, cache, Some(&mut *s), a, out)
                                 }

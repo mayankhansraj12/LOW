@@ -488,7 +488,6 @@ fn gui_options() -> GuiOptions {
         prefs: o.prefs,
         prefs_file: o.prefs_file,
         auto_allowed: false,
-        can_switch_to_tui: false,
     }
 }
 

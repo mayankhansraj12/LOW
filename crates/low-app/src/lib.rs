@@ -22,6 +22,6 @@ pub mod ui;
 #[cfg(feature = "native")]
 pub mod native;
 
-pub use session_ui::{GuiExit, GuiOptions, OpSink, SessionUi};
+pub use session_ui::{GuiOptions, OpSink, SessionUi};
 pub use shell::{Shell, ShellOptions, ShellParts};
 pub use term::TerminalView;

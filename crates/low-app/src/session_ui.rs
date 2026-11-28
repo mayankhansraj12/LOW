@@ -7,11 +7,9 @@
 //!   ([`SessionUi::composer_area`], `ui::session::composer::dock`). The "Jump to latest"
 //!   pill floats 12 above it.
 //!
-//! The interim header ([`SessionUi::header_area`]) keeps the theme picker and, in a window
-//! that shows only this session (`low gui`), the mark, the folder and "Terminal ↩"; such a
-//! window also has a side panel ([`SessionUi::inspector_area`]). In the app the shell draws
-//! the header and mounts the inspector; "Rewind to here" and `/rewind` ask it for the
-//! inspector's rewind dialog ([`SessionRequest::Rewind`]).
+//! The shell draws the header and mounts the inspector around it; what the view needs of
+//! them it asks for ([`SessionRequest`]): the inspector's rewind dialog for "Rewind to
+//! here" and `/rewind`, a tab of the inspector, the model manager.
 //!
 //! Plain egui: it runs inside the app's window, and without any window in tests. It sends
 //! [`Op`]s through an [`OpSink`] (an engine handle in the app, a recorder in tests) and draws
@@ -23,11 +21,11 @@ use crate::ui::session::completion::{CommandItem, ProjectFiles};
 use crate::ui::session::composer::{self, ComposerProps, DockAction};
 use crate::ui::session::pickers::{ModelAction, ModelChoice, Place};
 use crate::ui::session::transcript::{self, Action, Settings, Transcript};
-use crate::ui::theme::{self, Look, color};
-use egui::RichText;
+use crate::ui::theme::{self, Look};
 use low_core::commands::{self, UserCommand};
 use low_core::engine::EngineHandle;
-use low_types::{Event, Level, Op, Pending, Snapshot, TodoStatus};
+use low_types::{Event, Level, Op, Pending, Snapshot};
+use low_view::app::{InspectorTab, UiAction};
 use low_view::keymap::{Action as KeyAction, Keymap, Platform};
 use low_view::slash::{self, UiCommand};
 use low_view::{AppState, CellKind, Theme, UiPrefs};
@@ -50,14 +48,6 @@ pub struct GuiOptions {
     pub prefs: UiPrefs,
     pub prefs_file: PathBuf,
     pub auto_allowed: bool,
-    /// Offer "Terminal ↩" (only when a terminal started us).
-    pub can_switch_to_tui: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GuiExit {
-    Closed,
-    SwitchToTui,
 }
 
 pub struct SessionUi {
@@ -71,15 +61,11 @@ pub struct SessionUi {
     themes_dir: PathBuf,
     prefs: UiPrefs,
     prefs_file: PathBuf,
-    exit: Option<GuiExit>,
     auto_allowed: bool,
-    can_switch_to_tui: bool,
-    side: bool,
     /// The project's files for `@` completion, walked when first asked for.
     files: ProjectFiles,
     want_files: bool,
-    /// Inside the app shell, whose header names the project and session, and which applies
-    /// the look.
+    /// Inside the app shell, which applies the look.
     embedded: bool,
     transcript: Transcript,
     settings: Settings,
@@ -104,8 +90,11 @@ pub struct SessionUi {
 }
 
 /// What the session view asks of the shell around it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum SessionRequest {
+    /// An action for the app's reducer: `/help`'s list of shortcuts, `/quit`, the terminal
+    /// view for `/tui`, the inspector on a tab.
+    Ui(low_view::app::UiAction),
     /// The model picker's "Manage models": the model manager.
     ManageModels,
     /// "Rewind to here" or `/rewind [n]`: the rewind dialog (ui-spec.md 6.10) of the
@@ -113,15 +102,6 @@ pub enum SessionRequest {
     Rewind { to: low_types::ItemId, text: String },
     /// A button of the problem's error block at the end of the transcript (6.11).
     Problem(ProblemAction),
-}
-
-/// Give a drop-down an accessible name (screen readers, and the UI tests find it by name).
-fn name_combo(resp: &egui::Response, name: &str, value: &str) {
-    resp.widget_info(|| {
-        let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, name);
-        info.current_text_value = Some(value.to_string());
-        info
-    });
 }
 
 impl SessionUi {
@@ -136,10 +116,7 @@ impl SessionUi {
             themes_dir: opts.themes_dir,
             prefs: opts.prefs,
             prefs_file: opts.prefs_file,
-            exit: None,
             auto_allowed: opts.auto_allowed,
-            can_switch_to_tui: opts.can_switch_to_tui,
-            side: true,
             files: ProjectFiles::new(&snapshot.session.cwd),
             want_files: false,
             embedded: false,
@@ -259,8 +236,8 @@ impl SessionUi {
         self.plan = on;
     }
 
-    /// Leave the "LOW" mark and the folder out of the top bar (the shell shows them), and
-    /// leave the look to the shell.
+    /// Leave the look to the shell around the view (the app); a view on its own (tests)
+    /// applies its theme's look itself.
     pub fn set_embedded(&mut self, on: bool) {
         self.embedded = on;
     }
@@ -351,11 +328,6 @@ impl SessionUi {
         });
     }
 
-    /// Set once the user asked to close the window or switch to the terminal.
-    pub fn exit(&self) -> Option<GuiExit> {
-        self.exit
-    }
-
     /// Draw one frame.
     pub fn show(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
@@ -366,11 +338,6 @@ impl SessionUi {
             self.applied = self.theme.name.clone();
         }
         self.session_keys(&ctx);
-        self.header_area(ui);
-        // In the app the shell mounts the inspector in its own pane.
-        if self.side && !self.embedded {
-            self.inspector_area(ui);
-        }
         let look = theme::look(ui);
         egui::Panel::bottom("dock")
             .frame(egui::Frame::NONE.fill(look.colors().background))
@@ -379,11 +346,6 @@ impl SessionUi {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(look.colors().background))
             .show(ui, |ui| self.transcript_area(ui));
-    }
-
-    fn close(&mut self, ctx: &egui::Context, how: GuiExit) {
-        self.exit = Some(how);
-        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
     fn submit(&mut self, ctx: &egui::Context, text: String) {
@@ -408,18 +370,20 @@ impl SessionUi {
         }
         match slash::parse(&text) {
             Some(UiCommand::Op(op)) => self.sink.send(op),
-            Some(UiCommand::Help) => self.side = true,
-            Some(UiCommand::Quit) => self.close(ctx, GuiExit::Closed),
+            // The list of shortcuts and commands: Settings › Keyboard shortcuts.
+            Some(UiCommand::Help) => self.ask(
+                ctx,
+                UiAction::OpenSettings(low_view::app::SettingsSection::Keybindings),
+            ),
+            Some(UiCommand::Quit) => self.ask(ctx, UiAction::Invoke(KeyAction::Quit)),
             Some(UiCommand::ToggleThinking) => self.toggle_thinking(),
-            Some(UiCommand::SwitchUi) if self.can_switch_to_tui => {
-                self.close(ctx, GuiExit::SwitchToTui)
-            }
-            Some(UiCommand::SwitchUi) => self.state.note(
-                Level::Info,
-                format!(
-                    "to continue in a terminal, run: low --resume {}",
-                    self.state.session.id
-                ),
+            // `/tui`, `/app`: the session's other view, the terminal one (ui-spec.md 6.2).
+            Some(UiCommand::SwitchUi) => self.ask(
+                ctx,
+                UiAction::SetView {
+                    id: self.state.session.id.clone(),
+                    view: low_view::app::ViewMode::Terminal,
+                },
             ),
             // The rewind dialog asks first, as "Rewind to here" does (ui-spec.md 6.10).
             Some(UiCommand::Rewind(n)) => match self.state.user_turn_back(n) {
@@ -447,6 +411,12 @@ impl SessionUi {
                 self.sink.send(Op::UserMessage { text });
             }
         }
+    }
+
+    /// Ask the shell for an action of the app's.
+    fn ask(&mut self, ctx: &egui::Context, a: UiAction) {
+        self.requests.push(SessionRequest::Ui(a));
+        ctx.request_repaint();
     }
 
     fn toggle_thinking(&mut self) {
@@ -590,7 +560,10 @@ impl SessionUi {
             match a {
                 DockAction::Submit(text) => self.submit(&ctx, text),
                 DockAction::Answered(id) => self.answered(id),
-                DockAction::OpenPlan | DockAction::OpenContext => self.side = true,
+                DockAction::OpenPlan => self.ask(&ctx, UiAction::ShowInspector(InspectorTab::Plan)),
+                DockAction::OpenContext => {
+                    self.ask(&ctx, UiAction::ShowInspector(InspectorTab::Context))
+                }
                 DockAction::WantFiles => self.want_files = true,
                 DockAction::Model(ModelAction::Use { model }) => self.use_model(&model),
                 DockAction::Model(ModelAction::Manage) => {
@@ -628,196 +601,6 @@ impl SessionUi {
             Ok(model) => self.sink.send(Op::SetModel { model }),
             Err(e) => self.state.note(Level::Warn, e),
         }
-    }
-
-    // -----------------------------------------------------------------------------------
-    // Interim parts outside the chat area
-
-    /// The interim top bar: the model and the theme picker, and in a window that shows only
-    /// this session (`low gui`) the mark, the folder and "Terminal ↩". The mode, model and
-    /// effort pickers are the composer's.
-    fn header_area(&mut self, root: &mut egui::Ui) {
-        let ctx = root.ctx().clone();
-        let ctx = &ctx;
-        let k = theme::look(root).palette.base.clone();
-        let accent = color(k.accent);
-        let muted = color(k.text_muted);
-        egui::Panel::top("top").show(root, |ui| {
-            ui.horizontal(|ui| {
-                if !self.embedded {
-                    ui.label(RichText::new("LOW").strong().color(accent).size(16.0));
-                }
-                ui.label(RichText::new(&self.state.model));
-                if !self.embedded {
-                    ui.label(RichText::new(&self.state.session.cwd).color(muted));
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if self.can_switch_to_tui
-                        && ui
-                            .button("Terminal ↩")
-                            .on_hover_text("Continue this session in the terminal interface")
-                            .clicked()
-                    {
-                        self.close(ctx, GuiExit::SwitchToTui);
-                    }
-                    if ui.selectable_label(self.side, "Panel").clicked() {
-                        self.side = !self.side;
-                    }
-                    let mut theme = self.theme.name.clone();
-                    let r = egui::ComboBox::from_id_salt("theme")
-                        .selected_text(format!("theme: {theme}"))
-                        .show_ui(ui, |ui| {
-                            for t in &self.themes.clone() {
-                                ui.selectable_value(&mut theme, t.clone(), t);
-                            }
-                        });
-                    name_combo(&r.response, "Theme", &theme);
-                    if theme != self.theme.name {
-                        self.set_theme(&theme);
-                    }
-                });
-            });
-        });
-    }
-
-    /// The side panel of a window that shows only this session (`low gui`): context,
-    /// to-dos, the session and the commands. In the app the shell mounts the inspector
-    /// (`ui/inspector/`) in its pane instead.
-    fn inspector_area(&mut self, root: &mut egui::Ui) {
-        let muted = color(theme::look(root).palette.base.text_muted);
-        egui::Panel::right("side")
-            .resizable(true)
-            .default_size(270.0)
-            .show(root, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    egui::CollapsingHeader::new("Context")
-                        .default_open(true)
-                        .show(ui, |ui| {
-                            let m = &self.state.meter;
-                            ui.label(format!(
-                                "{} of {} tokens ({:.0}%)",
-                                m.used,
-                                m.window,
-                                m.percent()
-                            ));
-                            let by = &m.by;
-                            for (name, n) in [
-                                ("system prompt", by.system),
-                                ("tools", by.tools),
-                                ("memory / summary", by.memory),
-                                ("your messages", by.user),
-                                ("replies", by.assistant),
-                                ("reasoning", by.thinking),
-                                ("tool results", by.tool_results),
-                            ] {
-                                if n > 0 {
-                                    ui.label(
-                                        RichText::new(format!("{name}: {n}"))
-                                            .color(muted)
-                                            .size(12.0),
-                                    );
-                                }
-                            }
-                            if m.cached_prefix > 0 {
-                                ui.label(
-                                    RichText::new(format!(
-                                        "cached on the server: {}",
-                                        m.cached_prefix
-                                    ))
-                                    .color(muted)
-                                    .size(12.0),
-                                );
-                            }
-                            if m.read_tps > 0.0 && m.read_tps < 5000.0 {
-                                ui.label(
-                                    RichText::new(format!(
-                                        "re-reading everything: ~{:.0}s",
-                                        m.full_reread_secs
-                                    ))
-                                    .color(muted)
-                                    .size(12.0),
-                                );
-                            }
-                            ui.horizontal(|ui| {
-                                if ui.button("Report").clicked() {
-                                    self.sink.send(Op::Command {
-                                        command: low_types::Command::ContextReport,
-                                    });
-                                }
-                                if ui.button("Compact").clicked() {
-                                    self.sink.send(Op::Command {
-                                        command: low_types::Command::Compact,
-                                    });
-                                }
-                            });
-                        });
-                    if !self.state.todos.is_empty() {
-                        egui::CollapsingHeader::new("Todos")
-                            .default_open(true)
-                            .show(ui, |ui| {
-                                for t in &self.state.todos {
-                                    let mark = match t.status {
-                                        TodoStatus::Done => "[x]",
-                                        TodoStatus::InProgress => "[~]",
-                                        TodoStatus::Pending => "[ ]",
-                                    };
-                                    ui.label(format!("{mark} {}", t.text));
-                                }
-                            });
-                    }
-                    egui::CollapsingHeader::new("Session")
-                        .default_open(false)
-                        .show(ui, |ui| {
-                            let s = &self.state.stats;
-                            ui.label(
-                                RichText::new(format!(
-                                    "turns {} · requests {}",
-                                    s.turns, s.requests
-                                ))
-                                .size(12.0),
-                            );
-                            ui.label(
-                                RichText::new(format!(
-                                    "prompt tokens {} ({} cached)",
-                                    s.usage.prompt_total(),
-                                    s.usage.cache_read
-                                ))
-                                .size(12.0),
-                            );
-                            ui.label(
-                                RichText::new(format!("output tokens {}", s.usage.output))
-                                    .size(12.0),
-                            );
-                            ui.label(
-                                RichText::new(format!("session {}", self.state.session.id))
-                                    .color(muted)
-                                    .size(11.0),
-                            );
-                        });
-                    egui::CollapsingHeader::new("Commands")
-                        .default_open(false)
-                        .show(ui, |ui| {
-                            for (cmd, args, desc) in slash::COMMANDS {
-                                ui.label(
-                                    RichText::new(format!("{cmd} {args}"))
-                                        .monospace()
-                                        .size(12.0),
-                                );
-                                ui.label(RichText::new(*desc).color(muted).size(11.0));
-                            }
-                            for c in &self.commands {
-                                let args = c.argument_hint.as_deref().unwrap_or("");
-                                ui.label(
-                                    RichText::new(format!("{} {args}", c.name))
-                                        .monospace()
-                                        .size(12.0),
-                                );
-                                let about = c.description.as_deref().unwrap_or("your command");
-                                ui.label(RichText::new(about).color(muted).size(11.0));
-                            }
-                        });
-                });
-            });
     }
 }
 

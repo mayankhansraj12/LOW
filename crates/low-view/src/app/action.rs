@@ -105,6 +105,8 @@ pub enum UiAction {
     /// already there.
     ShowChanges,
     InspectorTab(InspectorTab),
+    /// Show the inspector on a tab (the plan strip, the context meter).
+    ShowInspector(InspectorTab),
     /// Esc, or a click on the scrim.
     CloseDrawer,
     SidebarWidth(f32),

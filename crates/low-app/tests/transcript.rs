@@ -91,7 +91,6 @@ fn options(dir: &std::path::Path) -> GuiOptions {
         prefs: Default::default(),
         prefs_file: dir.join("ui.toml"),
         auto_allowed: false,
-        can_switch_to_tui: false,
     }
 }
 
@@ -959,8 +958,11 @@ fn the_transcript_holds_a_window_of_cells_and_shows_earlier_pages() {
 
 fn assert_within_view_and_overscan(h: &Harness<'_, SessionUi>) {
     let s = h.state().transcript().stats();
-    let lo = s.offset - s.view;
-    let hi = s.offset + 2.0 * s.view;
+    // The row that crosses the overscan's edge is laid out too; only the gap above the
+    // next row may lie between them.
+    let gap = 32.0;
+    let lo = s.offset - s.view - gap;
+    let hi = s.offset + 2.0 * s.view + gap;
     assert!(!s.laid_out.is_empty());
     for (cell, top, bottom) in &s.laid_out {
         assert!(

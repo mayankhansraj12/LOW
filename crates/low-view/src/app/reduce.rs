@@ -424,6 +424,12 @@ pub(super) fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
             }
             vec![Effect::SaveState]
         }
+        UiAction::ShowInspector(tab) => {
+            m.layout.inspector.auto = false;
+            m.layout.inspector.tab = tab;
+            m.layout.set_shown(Pane::Inspector, true);
+            vec![Effect::SaveState]
+        }
         UiAction::InspectorTab(tab) => {
             if m.layout.inspector.tab == tab {
                 return Vec::new();
@@ -1677,6 +1683,14 @@ mod tests {
         ui(&mut m, UiAction::InspectorTab(InspectorTab::Plan));
         ui(&mut m, UiAction::ToggleInspector);
         assert_eq!(m.inspector_shown(), Some(InspectorTab::Plan));
+        ui(&mut m, UiAction::ShowInspector(InspectorTab::Context));
+        assert_eq!(m.inspector_shown(), Some(InspectorTab::Context));
+        ui(&mut m, UiAction::ShowInspector(InspectorTab::Plan));
+        assert_eq!(
+            m.inspector_shown(),
+            Some(InspectorTab::Plan),
+            "shown, not toggled"
+        );
         ui(&mut m, UiAction::ShowChanges);
         assert_eq!(m.inspector_shown(), Some(InspectorTab::Changes));
         ui(&mut m, UiAction::ToggleInspector);

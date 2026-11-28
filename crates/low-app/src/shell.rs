@@ -501,7 +501,6 @@ impl Shell {
                 prefs: o.prefs.clone(),
                 prefs_file: o.prefs_file.clone(),
                 auto_allowed: o.auto_allowed,
-                can_switch_to_tui: false,
             },
         );
         ui.set_embedded(true);

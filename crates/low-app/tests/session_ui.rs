@@ -57,7 +57,6 @@ fn options() -> GuiOptions {
         prefs: Default::default(),
         prefs_file: dir.join("ui.toml"),
         auto_allowed: false,
-        can_switch_to_tui: false,
     }
 }
 
@@ -100,6 +99,51 @@ fn send_is_enabled_only_with_text_and_sends_the_message() {
     drop(ops);
     // The composer is empty again.
     assert!(h.get_by_label("Send").accesskit_node().is_disabled());
+}
+
+/// Commands about the window ask the shell: `/help` the list of shortcuts, `/tui` the
+/// terminal view, `/quit` to quit; the view has no header or side panel of its own.
+#[test]
+fn window_commands_go_to_the_shell() {
+    use low_app::session_ui::SessionRequest;
+    use low_view::app::{SettingsSection, UiAction, ViewMode};
+    let rec = Recorder::default();
+    let mut h = harness(false, &rec);
+    h.run();
+    assert!(
+        h.query_by_role(Role::ComboBox).is_none(),
+        "no theme picker of its own"
+    );
+    let send = |h: &mut Harness<'_, SessionUi>, line: &str| {
+        h.get_by_role(Role::MultilineTextInput).focus();
+        h.run();
+        h.get_by_role(Role::MultilineTextInput).type_text(line);
+        h.run();
+        h.get_by_label("Send").click();
+        h.run();
+        h.state_mut().take_requests()
+    };
+    assert_eq!(
+        send(&mut h, "/help"),
+        [SessionRequest::Ui(UiAction::OpenSettings(
+            SettingsSection::Keybindings
+        ))]
+    );
+    let id = h.state().state.session.id.clone();
+    assert_eq!(
+        send(&mut h, "/tui"),
+        [SessionRequest::Ui(UiAction::SetView {
+            id,
+            view: ViewMode::Terminal
+        })]
+    );
+    assert_eq!(
+        send(&mut h, "/quit"),
+        [SessionRequest::Ui(UiAction::Invoke(
+            low_view::keymap::Action::Quit
+        ))]
+    );
+    assert!(rec.0.lock().unwrap().is_empty());
 }
 
 #[test]
