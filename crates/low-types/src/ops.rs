@@ -613,6 +613,12 @@ pub enum Event {
         call: ToolCallId,
         summary: ToolSummary,
     },
+    /// One request that joins the running turn, as it ends: every request of the turn is
+    /// told, a compaction's summary request and a request cut off partway (recorded
+    /// `partial`, with what the provider had counted) included. A turn's `TurnStats` is the
+    /// sum of these, so a parent's turn holds exactly the requests its sub-agents recorded.
+    /// A request outside a turn is not told: a `/compact` updates the session's stats, and a
+    /// pre-warm joins no totals.
     Usage {
         usage: Usage,
         #[serde(default, skip_serializing_if = "Option::is_none")]
