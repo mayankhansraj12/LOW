@@ -20,6 +20,19 @@ struct ComposerWireTests {
         #expect(op == .unqueue(id: 7))
     }
 
+    @Test("run_shell is written and read as the engine's serde does")
+    func runShell() throws {
+        let op = Op.command(.runShell(command: "cargo test", addToContext: true))
+        #expect(
+            try json(op)
+                == #"{"data":{"command":{"data":{"add_to_context":true,"command":"cargo test"},"type":"run_shell"}},"type":"command"}"#
+        )
+        #expect(try Wire.decode(Op.self, from: Data(try json(op).utf8)) == op)
+        let bare = try Wire.decode(
+            Command.self, from: Data(#"{"type":"run_shell","data":{"command":"ls"}}"#.utf8))
+        #expect(bare == .runShell(command: "ls"))
+    }
+
     @Test("a status may carry the model's reasoning levels, and reads without them")
     func reasoningControl() throws {
         let control = try Wire.decode(

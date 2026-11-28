@@ -603,6 +603,10 @@ public enum Command: Codable, Hashable, Sendable {
     case remember(text: String)
     case contextReport
     case stats
+    /// The composer's `!command`: run it as the model's `bash` tool runs, with the same
+    /// permission check, shown as a tool call. With `addToContext` its output goes to the
+    /// model with the next message; without, only the user sees it.
+    case runShell(command: String, addToContext: Bool = false)
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: TypeData.self)
@@ -620,6 +624,12 @@ public enum Command: Codable, Hashable, Sendable {
             self = .remember(text: try data().decode(String.self, forKey: AnyKey("text")))
         case "context_report": self = .contextReport
         case "stats": self = .stats
+        case "run_shell":
+            let d = try data()
+            self = .runShell(
+                command: try d.decode(String.self, forKey: AnyKey("command")),
+                addToContext: try d.decodeIfPresent(Bool.self, forKey: AnyKey("add_to_context"))
+                    ?? false)
         default:
             throw DecodingError.dataCorruptedError(
                 forKey: .type, in: c, debugDescription: "unknown command `\(type)`")
@@ -646,6 +656,11 @@ public enum Command: Codable, Hashable, Sendable {
             try d.encode(text, forKey: AnyKey("text"))
         case .contextReport: try c.encode("context_report", forKey: .type)
         case .stats: try c.encode("stats", forKey: .type)
+        case .runShell(let command, let addToContext):
+            try c.encode("run_shell", forKey: .type)
+            var d = c.nestedContainer(keyedBy: AnyKey.self, forKey: .data)
+            try d.encode(command, forKey: AnyKey("command"))
+            try d.encode(addToContext, forKey: AnyKey("add_to_context"))
         }
     }
 }
