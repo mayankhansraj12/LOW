@@ -1469,9 +1469,12 @@ One line under the composer, `status_line` high, as wide as the column, side pad
 | Thinking | spinner | Thinking | · 0:09 |
 | Writing | spinner | Writing | · 0:12 · 12.4 tok/s |
 | Running a tool | spinner | Running cargo test parser | · 0:03 |
+| Compacting | spinner | Compacting | · 0:05 |
 | Waiting for approval | `diamond_filled`, `warning` | Waiting for your approval | · 0:42 this turn |
 | Waiting for an answer | `diamond_dot`, `warning` | Waiting for your answer | |
 | Queued for a local model | `clock`, `text_muted` | Queued for bonsai-2.5-27b | · behind "Fix flaky parser test" · will re-read 18K tok, about 2.5 min |
+
+Compacting is shown whatever the phase under it; a loading local model is shown before it.
 
 While a turn runs and is not waiting for the user, the left side ends with the keycap Esc
 and "stops". The spinner is 14, in `accent`. Times count from `phase_since`; the label
@@ -2924,8 +2927,9 @@ provider.
     was used: "ChatGPT plan: about $0.548 at API prices", never added to the cost.
   - Under the cells, one line per class that has usage: Local, the plan, and no price.
     The plan line ends with the link "See your limits" (`CHATGPT_USAGE_URL`).
-  - "Add a price…" opens a popover with the `[[prices]]` snippet for the first unpriced
-    model, with "Copy" and "Open config.toml".
+  - "Add a price…" opens a popover with the `[[prices]]` snippet for the first model none
+    of whose requests has a price, else the first with an unpriced request, with "Copy"
+    and "Open config.toml".
 - **Chart**: bars per day up to 92 days, per ISO week up to two years, then per month.
   - Cost: one `accent` bar per bucket.
   - Tokens: three stacked segments 1 pt apart, with the memory-fit bar's legend (5.10):
@@ -3473,8 +3477,9 @@ is a set of switches (`[low_memory]`), and the user is told once, by a neutral t
 | Theme previews in Settings drawn for every theme | Drawn for the visible rows only |
 
 The model manager also warns in this mode when a plan leaves less than 1 GB for the rest
-of the system: a warning banner, "This model leaves 0.6 GB for everything else. LOW and
-other applications may become slow."
+of the system: a warning banner on the model's card, "This model leaves 614 MB for
+everything else. LOW and other applications may become slow." (sizes as 7.9 writes
+them; the sum is in 12.7).
 
 ### 10.4 What each toolkit must do
 
@@ -3604,7 +3609,7 @@ code for markdown, tool cells and diff lines is the starting point for `session/
 ### 11.4 Data the design needed that did not exist
 
 Each is additive. Until it lands, the fallback applies; nothing in the design is blocked.
-All thirteen have landed, D3 and D8 in part (status column); the fallbacks stay as what
+All thirteen have landed, D3 in part (status column); the fallbacks stay as what
 an app does with an older host.
 
 | # | Addition | Used by | Fallback | Status (Wave 4) |
@@ -3615,8 +3620,8 @@ an app does with an older host.
 | D4 | In terminal view the host keeps sending `status`, `pending`, `todos` and `changes` for the session, without cell patches | The inspector and sidebar staying live (6.2) | The app re-attaches the rich view in the background | Landed: the host pauses cell patches in the terminal view and keeps the rest live. |
 | D5 | `elapsed_ms` on finished reasoning cells | "Thought for 14 s" (5.19) | "Thought · 96 words" | Landed: `elapsed_ms`, from the engine's `reasoning_ms` on replay. |
 | D6 | The reasoning levels the model accepts, and whether it has a control at all, in the session's status | The effort picker (5.17) | All six levels are offered; the nearest lower one is used | Landed: `Status.reasoning_control`; both effort pickers read it. |
-| D7 | The list of pins (number and text) in the session state | Context tab (6.1.5) | "Pinned notes are listed in the full report." | Landed: `pins` in the snapshot and on the wire. The macOS Context tab still shows the fallback line: list the pins there. |
-| D8 | In the model overview, per running server: the plan's memory parts (weights, KV, compute, budget), the sessions using it, and who is queued | Memory-fit bar, Running view, sidebar foot (5.10, 6.5) | Total only; no session list | Landed: `memory`, `sessions`, `holder` and `queued` of `models.overview`'s running servers. Not built: `ServerStatus.memory_mb`, and the "less than 1 GB left" warning that would use it. |
+| D7 | The list of pins (number and text) in the session state | Context tab (6.1.5) | "Pinned notes are listed in the full report." | Landed: `pins` in the snapshot and on the wire; both apps list the pins. |
+| D8 | In the model overview, per running server: the plan's memory parts (weights, KV, compute, budget), the sessions using it, and who is queued | Memory-fit bar, Running view, sidebar foot (5.10, 6.5) | Total only; no session list | Landed: `memory`, `sessions`, `holder` and `queued` of `models.overview`'s running servers. The inspector's Model tab reads its model's running server there; `ServerStatus.memory_mb` is withdrawn. The "less than 1 GB left" warning needs no new field (12.7). |
 | D9 | An operation to take back a queued message | A remove button on queued rows (5.17) | Queued rows cannot be removed | Landed: `Op::Unqueue`, both apps. |
 | D10 | Table cells kept apart, and link targets, in parsed markdown (already listed in the macOS plan) | Tables and links (5.19) | Table rows as mono text; links not clickable | Landed: table cells and `href` on the wire and in `low_view::markdown`. |
 | D11 | `Decision::AllowProject` writing the rule to the project's settings | "For this project" in the approval menu (5.21) | The item is not shown | Landed: the engine writes the rule to `.low/settings.toml`; both approval menus offer it. |
@@ -3822,21 +3827,21 @@ with the app that changes. Everything else here is what both apps do already.
 | Where | Words |
 |---|---|
 | Trust dialog (4.3), before the first session of an undecided folder with its own settings or commands | Title "Trust {folder}?"; text "This folder has its own settings or commands for LOW, in .low/ or imported by LOW.md. They are used only in folders you trust, since anyone could have written them. You can change this in Settings › Projects."; buttons "Don't trust" (the default, also Esc) and "Trust". |
-| Settings › Projects | Beside the "Trusted" toggle of a folder nobody has answered for: "Not decided yet". Turning it on asks: "Trust {project}?", "The project's own rules and commands will apply.", "Cancel", "Trust" (egui to change from "Its own rules and commands will apply."). Removing: "Remove {project} from LOW?", "The folder and its files are not touched." (6.4; macOS to change from "The folder and its sessions stay on disk."). |
+| Settings › Projects | Beside the "Trusted" toggle of a folder nobody has answered for: "Not decided yet". Turning it on asks: "Trust {project}?", "The project's own rules and commands will apply.", "Cancel", "Trust". Removing: "Remove {project} from LOW?", "The folder and its files are not touched." (6.4). |
 | Stop on a model sessions use (5.17, 6.5), in a popover | One session: "1 session uses this model." over "If it is answering, it stops; otherwise it loads the model again on its next message." Several: "{n} sessions use this model." over "One that is answering stops; the others load it again on their next message." Buttons "Cancel" and "Stop". No question when no session uses it. |
 | Making a model the default (6.4, 6.5) | Toast "{model} is the default for new sessions." ({model} without its provider), with the button "Use in this session" when a session is on screen and runs another model; it sends `Op::SetModel` (D12). |
 | Model picker, a stopped local model that fits | "Stopped" (5.17); "Tight" and "Too big" for the others. |
-| Revert (6.9) | One file: "Reverted {path}". "Revert all": one toast, "Reverted {n} files" (egui to change from one toast per file). |
+| Revert (6.9) | One file: "Reverted {path}". "Revert all": one toast, "Reverted {n} files". |
 | Rewind (6.10) | "Rewound · {n} files restored", "Rewound · 1 file restored", or "Rewound" when no file changed. "Files only" keeps the conversation, so its note is only "This cannot be undone." |
-| Copying | "Copied the diagnostics" (Settings › Advanced); "Copied the install command" (How to install); "Copied" elsewhere. Each is the toast's title, with no text under it (macOS to change: its install toast is "Copied" with the command as text). |
+| Copying | "Copied the diagnostics" (Settings › Advanced); "Copied the install command" (How to install); "Copied" elsewhere. Each is the toast's title, with no text under it. |
 | Dropping files (7.4) | Ten at most, in the composer and in the terminal view; the rest are left out with the toast "{n} files were left out" ("1 file was left out"). |
 | Rewinding with a draft in the composer (6.10) | The rewound message goes back into the composer only when it is empty; otherwise the draft stays and a toast titled "Your draft was kept", with the message's first line, offers "Insert the old message". |
 | Queued message (5.17) | Its remove button is named "Take back" (8.3, D9). |
-| Machine line (6.5) | "16 GB memory · Apple M5 · 10.6 GB usable for models": installed memory in whole GB; "· llama.cpp b6123" only once the host reports a version (it does not yet). Nothing about llama.cpp when it is found; the warning row when it is not (macOS to change from "16.0 GB memory … · llama.cpp found"). |
-| Model inspector tab, "Tokens read" (6.1.5) | Everything the model read: input, cache reads and cache writes (`Usage::prompt_total`), then "· {n} from cache" (macOS to change from input + cache reads). |
+| Machine line (6.5) | "16 GB memory · Apple M5 · 10.6 GB usable for models": installed memory in whole GB; then "· llama.cpp b6123" when the host reports the server's version (`server_version` of `models.overview`'s machine). Nothing else about llama.cpp when it is found; the warning row when it is not. |
+| Model inspector tab, "Tokens read" (6.1.5) | Everything the model read: input, cache reads and cache writes (`Usage::prompt_total`), then "· {n} from cache". |
 | Context categories (6.1.5, 5.18) | System prompt, Tool definitions, Memory and summary, Pinned notes, Your messages, Replies, Reasoning, Tool results, Images. |
-| Status line (5.18) | Its accessible name is the "Text" column ("Waiting for your approval"); the rest is its value (8.3). Both apps to change: today the name is the whole line, clock included. |
-| Open elsewhere (6.11) | "It is in use by {program} (process {pid})." where {program} is "low in a terminal" (the lock says `terminal`, or from older versions `interactive` or `headless`), "the LOW app" (`app`), or "another LOW process" (anything else, or nothing). egui to change from "low without a window" and "another LOW program". |
+| Status line (5.18) | Its accessible name is the "Text" column ("Waiting for your approval"); the rest is its value (8.3). |
+| Open elsewhere (6.11) | "It is in use by {program} (process {pid})." where {program} is "low in a terminal" (the lock says `terminal`, or from older versions `interactive` or `headless`), "the LOW app" (`app`), or "another LOW process" (anything else, or nothing). |
 | Sidebar filter's value (8.3) | "Grouped by project" or "Most recent first", then ", archived shown" when archived sessions are shown: "Grouped by project, archived shown". |
 
 **Remedies** on session banners (6.11), the same in both apps: "Try again" (a load that
@@ -3866,7 +3871,7 @@ is the banner's sentence.
 - `/quit` in the rich view closes the session view: nothing is selected, as after closing
   a session.
 - Typing while the first model downloads (6.12): the composer takes the message and sends
-  it once the session opens (egui does; macOS to change).
+  it once the session opens.
 - Plan cards draw their plan with the transcript's markdown renderer.
 - The palette (6.6): `tests/fixtures/ui/palette.json`, made from `low_view::palette`, is the
   reference for groups, titles, order and limits, not the mockup's list. A `>` or `/` query
@@ -3891,7 +3896,7 @@ is the banner's sentence.
   `low://session/{id}`, `low://project/{path}`, `low://open?project={path}&session={id}`
   (either or both; percent-encoded), and `low://` or any other link of the scheme for the
   window alone. A session id is letters, digits, `-` and `_`; anything else in a link is
-  left out (macOS to change: it registered the scheme and ignored its links).
+  left out.
 - "Add a .gguf file…" (6.5) is never disabled. It opens the file chooser and adds the
   file it picks at once (`models.add_file`); the dialog with the file's plan waits for a
   host plan of a file on this computer. "Add from Hugging Face…" looks the address up
@@ -3900,8 +3905,7 @@ is the banner's sentence.
   line, then the memory bar (`image Memory`) and the facts.
 - The parity outlines keep only the differences 12.4 allows. The approval card's title is
   not a heading (the card's name already says it), the welcome card of 6.12 is not a named
-  group, and a ChatGPT account's row is not a group inside "Use your ChatGPT plan" (macOS
-  to change: it labelled all three).
+  group, and a ChatGPT account's row is not a group inside "Use your ChatGPT plan".
 
 **Status of 12.4.** The checks of W0 and of the E and M packages run in both apps' test
 suites. For X1, the shared parts are in place: the six screens' state and their bridge
@@ -3922,6 +3926,33 @@ the end of Wave 4.
 
 A pre-tool hook cannot block `task` itself; it sees and can block each tool call the
 sub-agent makes.
+
+### 12.7 Settled in W5.5
+
+| Where | Words |
+|---|---|
+| Model card in low-memory mode (10.3, 6.5) | A warning banner on the card of an installed model that is not running and has a `plan`, on a machine with no GPU or a `unified` one, when `left = machine.ram_available_mb − plan.used_mib()` (both from `models.overview`) is below 1024: "This model leaves {n} MB for everything else. LOW and other applications may become slow." {n} is `left` in whole MB (7.9), and 0 when the plan needs more than is available. Not shown outside low-memory mode. |
+| Status line during a compaction (5.18) | Spinner, "Compacting", then the clock, with Esc "stops". It is shown over every phase; only a loading local model comes before it. A compaction on a local model shows no reading progress, in both apps. |
+| "Add a price…" (6.13) | Names the first model none of whose requests has a price; when every unpriced model has some priced requests, the first with an unpriced request. |
+| Settings › Advanced, Renderer (egui app, 6.4) | Automatic, OpenGL or wgpu, written to `[app] renderer` as `"auto"`, `"opengl"` or `"wgpu"`; "Takes effect when LOW restarts." `LOW_RENDERER` still wins. The Linux build has no wgpu: there `"wgpu"` means Automatic. |
+
+**Behaviour.**
+
+- The inspector's Model tab (6.1.5) takes its memory-fit bar, "· q8_0 KV cache" and "1
+  other session is waiting for this model" from the running server of its model in
+  `models.overview` (D8). The overview is read when the tab is shown and again on `server`
+  events, never on a timer. Without a running server, no bar.
+- "Copy diagnostics" (Settings › Advanced) asks the host (`app.diagnostics`) in both apps;
+  an older host without the method leaves the Mac's button disabled with its reason.
+- A custom server's model window is written with `settings.set` and `model`
+  (`providers.<id>.models.context_window`), never as a table.
+- The parity of the settings rows (6.4): `tests/fixtures/ui/settings-rows.json`, made from
+  `low_view::app::settings::ROWS`, is the reference for the rows each app lists; every
+  palette setting is a row there or one of the listed composites.
+- The inspector's diff view and the common diff view stay apart; they share the line
+  numbering.
+- `-m MODEL` reaches only an app that `low app` starts; an app already running opens the
+  folder or session and ignores the model.
 
 ## 13. Open questions
 
