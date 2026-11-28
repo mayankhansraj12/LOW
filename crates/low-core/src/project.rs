@@ -2,9 +2,13 @@
 //!
 //! Folders used from the terminal before the app existed are found from their saved
 //! sessions ([`Projects::discover`]), so they appear in the app's sidebar too.
+//!
+//! Whether a project is trusted comes from `trust.toml` ([`crate::trust`]), not from this
+//! file: `Project::trusted` and `Project::trust_pending` are filled in from it.
 
 use crate::config::Paths;
 use crate::session::index::SessionIndex;
+use crate::trust::{self, Trust};
 use low_types::{Project, ProjectFlags, ProjectId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -38,22 +42,48 @@ struct File {
 pub struct Projects {
     file: PathBuf,
     list: Vec<Project>,
+    trust: Trust,
+}
+
+/// `p.trusted` and `p.trust_pending` as `trust.toml` and the folder say.
+fn with_trust(trust: &Trust, p: &mut Project) {
+    p.trusted = trust.decision(&p.path) == Some(true);
+    p.trust_pending = trust::is_pending(trust, &p.path);
 }
 
 impl Projects {
+    /// Read `projects.toml` and `trust.toml`. When there is no `trust.toml` yet, the
+    /// projects `projects.toml` marks `trusted = true` are copied into it, once.
     pub fn load(paths: &Paths) -> Self {
         let file = paths.state.join("projects.toml");
-        let list = std::fs::read_to_string(&file)
+        let mut list = std::fs::read_to_string(&file)
             .ok()
             .and_then(|t| toml::from_str::<File>(&t).ok())
             .map(|f| f.project)
             .unwrap_or_default();
-        Self { file, list }
+        let mut trust = Trust::load(paths);
+        if !trust.exists() {
+            let mut any = false;
+            for p in list.iter().filter(|p| p.trusted) {
+                any |= trust.record(&p.path, true);
+            }
+            if any && let Err(e) = trust.save() {
+                tracing::warn!("cannot write {}: {e}", trust.file().display());
+            }
+        }
+        for p in &mut list {
+            with_trust(&trust, p);
+        }
+        Self { file, list, trust }
     }
 
-    /// Pinned first, then the most recently opened.
+    /// Pinned first, then the most recently opened. Whether a folder waits for trust is
+    /// looked at again, since its settings or commands may have appeared since.
     pub fn list(&self) -> Vec<Project> {
         let mut v = self.list.clone();
+        for p in &mut v {
+            with_trust(&self.trust, p);
+        }
         v.sort_by(|a, b| {
             b.pinned
                 .cmp(&a.pinned)
@@ -67,10 +97,15 @@ impl Projects {
         self.list.iter().find(|p| &p.id == id)
     }
 
-    /// Whether the folder `dir` is a project the user trusts (one not listed is not).
+    /// Whether the user trusts the folder `dir` (`trust.toml`; listed as a project or
+    /// not). An undecided folder is not trusted.
     pub fn trusted(&self, dir: &Path) -> bool {
-        let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-        self.list.iter().any(|p| p.path == dir && p.trusted)
+        self.trust.decision(dir) == Some(true)
+    }
+
+    /// The answers in `trust.toml`.
+    pub fn trust(&self) -> &Trust {
+        &self.trust
     }
 
     /// Add a folder (or find it if it is already there) and mark it opened now.
@@ -85,9 +120,10 @@ impl Projects {
         let id = project_id(&path);
         if let Some(p) = self.list.iter_mut().find(|p| p.id == id) {
             p.last_opened = now_secs();
+            with_trust(&self.trust, p);
             return Ok(p.clone());
         }
-        let p = Project {
+        let mut p = Project {
             id,
             name: display_name(&path),
             path,
@@ -96,6 +132,7 @@ impl Projects {
             trusted: false,
             trust_pending: false,
         };
+        with_trust(&self.trust, &mut p);
         self.list.push(p.clone());
         Ok(p)
     }
@@ -114,15 +151,20 @@ impl Projects {
 
     /// Rename, pin or trust a project. `None` when there is no such project, else the
     /// project as it is now and whether anything changed. Names are kept on one line; an
-    /// empty one goes back to the folder's name.
+    /// empty one goes back to the folder's name. A trust answer, "Don't trust" included,
+    /// is recorded for [`Projects::save`] to write to `trust.toml`, so the folder is not
+    /// asked about again.
     pub fn update(&mut self, id: &ProjectId, flags: &ProjectFlags) -> Option<(Project, bool)> {
         let p = self.list.iter_mut().find(|p| &p.id == id)?;
+        with_trust(&self.trust, p);
         let before = p.clone();
+        let mut answered = false;
         if let Some(pinned) = flags.pinned {
             p.pinned = pinned;
         }
         if let Some(trusted) = flags.trusted {
-            p.trusted = trusted;
+            answered = self.trust.record(&p.path, trusted);
+            with_trust(&self.trust, p);
         }
         if let Some(name) = &flags.name {
             let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -132,7 +174,7 @@ impl Projects {
                 name
             };
         }
-        Some((p.clone(), *p != before))
+        Some((p.clone(), answered || *p != before))
     }
 
     pub fn remove(&mut self, id: &ProjectId) -> bool {
@@ -161,7 +203,7 @@ impl Projects {
             if !path.is_dir() || self.list.iter().any(|p| p.path == path) {
                 continue;
             }
-            self.list.push(Project {
+            let mut p = Project {
                 id: project_id(&path),
                 name: display_name(&path),
                 last_opened: sessions.first().map(|s| s.updated).unwrap_or(0),
@@ -169,13 +211,18 @@ impl Projects {
                 pinned: false,
                 trusted: false,
                 trust_pending: false,
-            });
+            };
+            with_trust(&self.trust, &mut p);
+            self.list.push(p);
             added += 1;
         }
         added
     }
 
-    pub fn save(&self) -> std::io::Result<()> {
+    /// Write `projects.toml`, and the trust answers given since it was read to
+    /// `trust.toml`.
+    pub fn save(&mut self) -> std::io::Result<()> {
+        self.trust.save()?;
         if let Some(dir) = self.file.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -288,6 +335,85 @@ mod tests {
         assert_eq!(p.discover(&paths, &mut index), 1);
         assert_eq!(p.list()[0].path, work);
         assert_eq!(p.discover(&paths, &mut index), 0, "only once");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn trust_comes_from_trust_toml_and_projects_toml_is_copied_once() {
+        let (home, paths) = home("migrate");
+        let a = home.join("alpha");
+        let b = home.join("beta");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        let mut p = Projects::load(&paths);
+        let pa = p.add(&a).unwrap();
+        p.add(&b).unwrap();
+        p.save().unwrap();
+        assert!(!paths.trust_file().exists(), "nothing to record yet");
+        // Before trust.toml: `trusted = true` in projects.toml.
+        let file = paths.state.join("projects.toml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let mut doc: toml::Table = toml::from_str(&text).unwrap();
+        for t in doc["project"].as_array_mut().unwrap() {
+            let t = t.as_table_mut().unwrap();
+            let mine = t["id"].as_str() == Some(pa.id.0.as_str());
+            t.insert("trusted".into(), mine.into());
+        }
+        std::fs::write(&file, toml::to_string(&doc).unwrap()).unwrap();
+
+        let mut p = Projects::load(&paths);
+        assert!(p.trusted(&a) && !p.trusted(&b));
+        assert_eq!(Trust::load(&paths).decision(&a), Some(true), "copied over");
+        // From now on trust.toml decides; projects.toml's flag is not read again.
+        let distrust = ProjectFlags {
+            trusted: Some(false),
+            ..Default::default()
+        };
+        p.update(&pa.id, &distrust).unwrap();
+        p.save().unwrap();
+        std::fs::write(&file, toml::to_string(&doc).unwrap()).unwrap();
+        let p = Projects::load(&paths);
+        assert!(!p.trusted(&a) && !p.get(&pa.id).unwrap().trusted);
+        assert_eq!(Trust::load(&paths).decision(&a), Some(false));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_folder_with_its_own_settings_waits_for_an_answer() {
+        let (home, paths) = home("pending");
+        let w = home.join("website");
+        std::fs::create_dir_all(w.join(".low")).unwrap();
+        let mut p = Projects::load(&paths);
+        let pw = p.add(&w).unwrap();
+        assert!(!pw.trust_pending, "nothing to trust");
+        std::fs::write(w.join(".low/settings.toml"), "[permissions]\n").unwrap();
+        // Looked at again when listed and when added again.
+        assert!(p.list()[0].trust_pending);
+        let pw = p.add(&w).unwrap();
+        assert!(pw.trust_pending && !pw.trusted);
+        // "Don't trust" is an answer: recorded, so it is not asked again.
+        let no = ProjectFlags {
+            trusted: Some(false),
+            ..Default::default()
+        };
+        let (now, changed) = p.update(&pw.id, &no).unwrap();
+        assert!(changed && !now.trust_pending && !now.trusted);
+        p.save().unwrap();
+        let again = Projects::load(&paths);
+        assert!(!again.list()[0].trust_pending);
+        assert_eq!(again.trust().decision(&w), Some(false));
+        // Trusting it later.
+        let mut again = again;
+        let yes = ProjectFlags {
+            trusted: Some(true),
+            ..Default::default()
+        };
+        let (now, changed) = again.update(&pw.id, &yes).unwrap();
+        assert!(changed && now.trusted && !now.trust_pending);
+        assert!(
+            !again.update(&pw.id, &yes).unwrap().1,
+            "the same answer again"
+        );
         let _ = std::fs::remove_dir_all(&home);
     }
 }
