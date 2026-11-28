@@ -455,6 +455,28 @@ struct Engine {
     problem: Option<SessionProblem>,
 }
 
+/// The built-ins a sub-agent never gets, whatever `[agents] tools` says: it cannot edit,
+/// ask, plan or start sub-agents of its own.
+const CHILD_NEVER: [&str; 6] = ["ask", "edit", "exit_plan", "task", "todo", "write"];
+
+/// How long an interrupted sub-agent has to end its turn before it is shut down.
+const CHILD_GRACE: Duration = Duration::from_secs(5);
+
+/// The system prompt of a session (`child`: a sub-agent's).
+fn system_prompt(
+    profile: Profile,
+    env: &crate::prompt::PromptEnv,
+    memory: &str,
+    extra: Option<&str>,
+    child: bool,
+) -> String {
+    if child {
+        crate::prompt::build_child(profile, env, memory)
+    } else {
+        crate::prompt::build(profile, env, memory, extra)
+    }
+}
+
 pub fn spawn(cfg: EngineConfig) -> EngineHandle {
     spawn_with(cfg, Extras::default())
 }
@@ -504,11 +526,12 @@ impl Engine {
             cfg.trusted,
         );
         let env = crate::prompt::PromptEnv::detect(&cfg.cwd);
-        let system = crate::prompt::build(
+        let system = system_prompt(
             profile,
             &env,
             &crate::memory::render(&memory, &cfg.cwd),
             cfg.system_extra.as_deref(),
+            extras.child.is_some(),
         );
         let (tools, tools_stamp) = Self::load_tools(&cfg, &extras, profile);
         let specs = tools::specs(&tools, profile);
@@ -650,14 +673,17 @@ impl Engine {
     ) -> (Vec<Arc<dyn Tool>>, u64) {
         let mut tools = tools::registry();
         if let Some(child) = &extras.child {
-            tools.retain(|t| child.tools.iter().any(|n| n == t.name()));
+            // Read-only in v0.2, and nobody to ask: whatever `[agents] tools` names.
+            tools.retain(|t| {
+                child.tools.iter().any(|n| n == t.name()) && !CHILD_NEVER.contains(&t.name())
+            });
         }
         if crate::subagent::offered(&cfg.config, cfg.kind, extras.child.is_some()) {
             tools.push(Arc::new(tools::Task));
         }
         tools.sort_by(|a, b| a.name().cmp(b.name()));
         let mut stamp = 0;
-        if let Some(source) = &extras.tools {
+        if let Some(source) = extras.tools.as_ref().filter(|_| extras.child.is_none()) {
             let set = source.tools(profile);
             stamp = set.stamp;
             tools.extend(set.tools);
@@ -1266,11 +1292,12 @@ impl Engine {
             self.cfg.trusted,
         );
         let env = crate::prompt::PromptEnv::detect(&self.cfg.cwd);
-        crate::prompt::build(
+        system_prompt(
             profile,
             &env,
             &crate::memory::render(&memory, &self.cfg.cwd),
             self.cfg.system_extra.as_deref(),
+            self.extras.child.is_some(),
         )
     }
 
@@ -2713,7 +2740,13 @@ impl Engine {
             }
         }
 
-        if let Some(hooks) = self.extras.hooks.clone() {
+        // A sub-agent's turn is a step of its parent's, whose stop hooks run once it ends.
+        if let Some(hooks) = self
+            .extras
+            .hooks
+            .clone()
+            .filter(|_| self.extras.child.is_none())
+        {
             let last = self.last_answer_text();
             let session = self.info.id.clone();
             let stop = CancellationToken::new();
@@ -3214,17 +3247,351 @@ impl Engine {
         }
     }
 
-    /// The `task` tool: run a sub-agent and give its report.
+    /// The config of a sub-agent of this session: the model as it is now, the mode in
+    /// force, `[agents] max_steps`, and a session of its own.
+    fn child_config(&self) -> EngineConfig {
+        EngineConfig {
+            provider: self.cfg.provider.clone(),
+            model: self.cfg.model.clone(),
+            model_ref: self.cfg.model_ref.clone(),
+            kind: self.cfg.kind,
+            window: self.cfg.window,
+            max_output: self.cfg.max_output,
+            thinking: self.cfg.thinking.clone(),
+            sampling: self.cfg.sampling.clone(),
+            reasoning: self.reasoning,
+            mode: self.perms.mode,
+            auto_allowed: self.cfg.auto_allowed,
+            auto_basis: self.cfg.auto_basis,
+            trusted: self.cfg.trusted,
+            cwd: self.cfg.cwd.clone(),
+            config: self.cfg.config.clone(),
+            paths: self.cfg.paths.clone(),
+            headless: self.cfg.headless,
+            max_steps: self.cfg.config.agents.max_steps.max(1),
+            read_tps: self.cfg.read_tps,
+            strict_history: self.cfg.strict_history,
+            system_extra: None,
+            server: self.cfg.server.clone(),
+            resume: None,
+            pricing: self.cfg.pricing.clone(),
+            sandbox_roots: self.cfg.sandbox_roots.clone(),
+        }
+    }
+
+    /// The `task` tool: run a sub-agent on the call's prompt and give its report. The child
+    /// is an engine of its own; its approvals are asked here, labelled with the task, its
+    /// steps show as the call's output, and its usage counts in this turn's. An interrupt
+    /// stops both; a limit of `[agents]` stops the child, and its result says which.
     async fn run_task(
         &mut self,
-        _call: &ToolCall,
-        _cancel: &CancellationToken,
-        _stats: &mut TurnStats,
+        call: &ToolCall,
+        cancel: &CancellationToken,
+        stats: &mut TurnStats,
     ) -> tools::ToolOutput {
-        tools::ToolOutput {
-            text: "sub-agents are not available".into(),
+        use crate::subagent::Limit;
+        let failed = |text: &str, detail: &str| tools::ToolOutput {
+            text: text.into(),
             is_error: true,
-            detail: Some("not available".into()),
+            detail: Some(detail.into()),
+            ..Default::default()
+        };
+        if self.extras.child.is_some()
+            || !crate::subagent::offered(&self.cfg.config, self.cfg.kind, false)
+        {
+            return failed(
+                "Sub-agents are not available in this session.",
+                "not available",
+            );
+        }
+        let field = |k: &str| {
+            call.input
+                .get(k)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        };
+        let prompt = field("prompt");
+        if prompt.is_empty() {
+            return failed(
+                "`prompt` is empty: put everything the sub-agent needs to know in it.",
+                "error",
+            );
+        }
+        let label = match field("description") {
+            d if d.is_empty() => "sub-agent".to_string(),
+            d => d.chars().take(60).collect(),
+        };
+        let agents = self.cfg.config.agents.clone();
+        let root = self.session_dir.join("agents");
+        let extras = Extras {
+            models: self.extras.models.clone(),
+            local_events: None,
+            resume_kind: ResumeKind::Restart,
+            tools: None,
+            hooks: self.extras.hooks.clone(),
+            child: Some(ChildOf {
+                root: root.clone(),
+                tools: agents.tools.clone(),
+                granted: self.perms.session_rules().to_vec(),
+                label: label.clone(),
+            }),
+        };
+        let child = spawn_with(self.child_config(), extras);
+        let Some((snap, mut events)) = child.attach().await else {
+            return failed("The sub-agent did not start.", "error");
+        };
+        let log = root.join(format!("{}.jsonl", snap.session.id.0));
+        child.send(Op::UserMessage { text: prompt });
+
+        let started = Instant::now();
+        let now = tokio::time::Instant::now;
+        // The time limit does not run while the user is asked.
+        let mut deadline =
+            (agents.timeout_secs > 0).then(|| now() + Duration::from_secs(agents.timeout_secs));
+        let mut asking_since: Option<tokio::time::Instant> = None;
+        // (the parent's request, the child's, the child's tool, the rule it suggests)
+        let mut relayed: Vec<(RequestId, RequestId, String, Option<String>)> = Vec::new();
+        let mut stopped: Option<Limit> = None;
+        // Set once the child was told to stop: by then it must have ended its turn.
+        let mut grace: Option<tokio::time::Instant> = None;
+        let mut wrote: Vec<String> = Vec::new();
+        let mut prompt_tokens: u64 = 0;
+        let mut steps: u32 = 0;
+        let mut ended: Option<StopReason> = None;
+        let mut gone = false;
+
+        loop {
+            let timer = grace.or(deadline.filter(|_| relayed.is_empty()));
+            tokio::select! {
+                ev = events.recv() => {
+                    let Some(ev) = ev else {
+                        gone = true;
+                        break;
+                    };
+                    match ev {
+                        Event::ApprovalRequested(r) => {
+                            let id = self.request_id();
+                            let req = ApprovalRequest {
+                                id,
+                                call: ToolCall {
+                                    id: call.id.clone(),
+                                    name: r.call.name.clone(),
+                                    input: r.call.input.clone(),
+                                },
+                                kind: r.kind,
+                                title: r.title.clone(),
+                                preview: r.preview.clone(),
+                                preview_kind: r.preview_kind,
+                                risk: r.risk.clone(),
+                                suggested_rule: r.suggested_rule.clone(),
+                                agent: Some(label.clone()),
+                            };
+                            if relayed.is_empty() {
+                                asking_since = Some(now());
+                            }
+                            relayed.push((id, r.id, r.call.name.clone(), r.suggested_rule.clone()));
+                            self.pending.push(Pending::Approval(req.clone()));
+                            self.emit(Event::ApprovalRequested(req));
+                        }
+                        Event::ToolStarted { title, .. } => {
+                            self.emit(Event::ToolOutput {
+                                call: call.id.clone(),
+                                chunk: format!("{title}\n"),
+                            });
+                        }
+                        Event::ToolFinished { summary, .. } if !summary.ok => {
+                            let detail = summary.detail.as_deref().unwrap_or("error");
+                            self.emit(Event::ToolOutput {
+                                call: call.id.clone(),
+                                chunk: format!("  failed: {detail}\n"),
+                            });
+                        }
+                        Event::Usage { usage, timings } => {
+                            steps += 1;
+                            prompt_tokens += usage.prompt_total();
+                            stats.usage.add(&usage);
+                            stats.requests += 1;
+                            if let Some(p) = &self.cfg.pricing {
+                                *stats.cost_usd.get_or_insert(0.0) += p.cost(&usage);
+                            }
+                            if let Some(t) = &timings {
+                                stats.read_ms += t.prompt_ms;
+                                stats.gen_ms += t.predicted_ms;
+                            }
+                            if agents.max_tokens > 0
+                                && prompt_tokens >= agents.max_tokens
+                                && stopped.is_none()
+                            {
+                                stopped = Some(Limit::Tokens(agents.max_tokens));
+                                child.send(Op::Interrupt);
+                                grace = Some(now() + CHILD_GRACE);
+                            }
+                        }
+                        Event::Server(e) => self.server_event(e),
+                        Event::ItemCommitted(item) if item.message.role == Role::Assistant => {
+                            wrote.push(item.message.text());
+                        }
+                        Event::TurnFinished { reason, .. } => {
+                            ended = Some(reason);
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                op = self.ops.recv(), if !self.shutdown => match op {
+                    Some(Op::Approval { request, decision }) => {
+                        let Some(i) = relayed.iter().position(|r| r.0 == request) else {
+                            continue;
+                        };
+                        let (_, theirs, tool, suggested) = relayed.remove(i);
+                        self.pending
+                            .retain(|p| !matches!(p, Pending::Approval(a) if a.id == request));
+                        self.decided(request, &call.id, Some(&decision));
+                        let decision = match decision {
+                            d @ (Decision::AllowSession | Decision::AllowProject) => {
+                                if d == Decision::AllowProject {
+                                    self.allow_for_project(suggested.as_deref());
+                                }
+                                let rule = suggested
+                                    .and_then(|s| Rule::parse(&s))
+                                    .unwrap_or(Rule { tool, pattern: None });
+                                // This session's: the next sub-agent gets it too.
+                                self.log(crate::session::Record::Allow {
+                                    rule: rule.to_string_form(),
+                                });
+                                self.perms.grant_session(rule);
+                                Decision::AllowSession
+                            }
+                            d => d,
+                        };
+                        child.send(Op::Approval { request: theirs, decision });
+                        if relayed.is_empty()
+                            && let (Some(since), Some(d)) = (asking_since.take(), deadline.as_mut())
+                        {
+                            *d += now() - since;
+                        }
+                    }
+                    Some(Op::Interrupt) => {
+                        cancel.cancel();
+                        if stopped.is_none() {
+                            stopped = Some(Limit::Interrupted);
+                        }
+                        child.send(Op::Interrupt);
+                        grace.get_or_insert(now() + CHILD_GRACE);
+                    }
+                    Some(Op::Shutdown) | None => {
+                        cancel.cancel();
+                        self.shutdown = true;
+                        stopped.get_or_insert(Limit::Interrupted);
+                        child.send(Op::Shutdown);
+                        break;
+                    }
+                    Some(other) => self.defer(other),
+                },
+                Some(tx) = self.attach_rx.recv() => self.handle_attach(tx),
+                ev = next_local(&mut self.extras.local_events) => self.local_event(ev),
+                _ = sleep_until(timer), if timer.is_some() => {
+                    if grace.is_some() {
+                        // It did not end its turn in time.
+                        break;
+                    }
+                    stopped = Some(Limit::Time(agents.timeout_secs));
+                    child.send(Op::Interrupt);
+                    grace = Some(now() + CHILD_GRACE);
+                }
+            }
+        }
+        child.send(Op::Shutdown);
+        let _ = tokio::time::timeout(CHILD_GRACE, child.closed()).await;
+        for (id, ..) in relayed {
+            self.pending
+                .retain(|p| !matches!(p, Pending::Approval(a) if a.id == id));
+        }
+        stats.tool_ms += started.elapsed().as_millis() as u64;
+
+        let mut error = None;
+        match &ended {
+            Some(StopReason::Other { detail }) if detail == "max_steps" => {
+                stopped.get_or_insert(Limit::Steps(agents.max_steps));
+            }
+            // Told to stop, it may end with what that cut short.
+            Some(StopReason::Other { .. }) if stopped.is_some() => {}
+            Some(StopReason::Other { detail }) => error = Some(detail.clone()),
+            Some(StopReason::ContextOverflow) => error = Some("its context is full".into()),
+            Some(StopReason::Interrupted) => {
+                stopped.get_or_insert(Limit::Interrupted);
+            }
+            Some(_) => {}
+            None if stopped.is_none() => {
+                error = Some(
+                    if gone {
+                        "it stopped"
+                    } else {
+                        "it did not finish"
+                    }
+                    .into(),
+                );
+            }
+            None => {}
+        }
+        let wrote: Vec<String> = wrote
+            .iter()
+            .map(|t| {
+                let t = t.trim();
+                t.strip_suffix("(interrupted)")
+                    .unwrap_or(t)
+                    .trim()
+                    .to_string()
+            })
+            .filter(|t| !t.is_empty() && t != "(no response)")
+            .collect();
+        // A report when it finished; else everything it wrote on the way.
+        let mut text = if stopped.is_some() || error.is_some() {
+            wrote.join("\n\n")
+        } else {
+            wrote.last().cloned().unwrap_or_default()
+        };
+        if text.is_empty() {
+            text = "The sub-agent wrote no report.".into();
+        }
+        if let Some(limit) = stopped {
+            text.push_str("\n\n");
+            text.push_str(&limit.marker());
+        }
+        if let Some(e) = &error {
+            text.push_str(&format!("\n\n[the sub-agent failed: {e}]"));
+        }
+        self.emit(Event::ToolOutput {
+            call: call.id.clone(),
+            chunk: format!("\n{text}\n\nsub-agent log: {}\n", Paths::pretty(&log)),
+        });
+        if self.cfg.kind.is_local() && !self.shutdown {
+            let secs = self.ctx.meter().full_reread_secs;
+            let cost = if secs.is_finite() && secs > 0.0 {
+                format!(" (about {})", duration_words(secs))
+            } else {
+                String::new()
+            };
+            self.notice(
+                Level::Info,
+                format!(
+                    "The sub-agent used the local model's cache: this conversation is read again on the next step{cost}."
+                ),
+            );
+        }
+        let tokens = tokens_words(u32::try_from(prompt_tokens).unwrap_or(u32::MAX));
+        let plural = if steps == 1 { "" } else { "s" };
+        let interrupted = stopped == Some(Limit::Interrupted);
+        tools::ToolOutput {
+            text,
+            is_error: interrupted || error.is_some(),
+            detail: Some(if interrupted {
+                "interrupted".to_string()
+            } else {
+                format!("{steps} step{plural} · {tokens}")
+            }),
             ..Default::default()
         }
     }
@@ -3472,6 +3839,14 @@ impl Engine {
         ));
         let spilled = admitted.spilled.map(|p| p.display().to_string());
         (admitted.tokens, spilled)
+    }
+}
+
+/// Sleep until `at`; never, without one.
+async fn sleep_until(at: Option<tokio::time::Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
     }
 }
 
@@ -7316,5 +7691,535 @@ mod tests {
         let listed =
             crate::session::index::SessionIndex::open(&paths).project(parent_dir.parent().unwrap());
         assert!(listed.iter().all(|m| m.id != snap.session.id));
+    }
+
+    // -----------------------------------------------------------------------------------
+    // Sub-agents (`task`)
+
+    /// Sends a sub-agent's requests (its system prompt says it is one) to `child`, the
+    /// session's own to `parent`, so neither script depends on how the two interleave.
+    struct Router {
+        parent: Arc<dyn Provider>,
+        child: Arc<dyn Provider>,
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for Router {
+        fn id(&self) -> &str {
+            "mock"
+        }
+        fn kind(&self) -> ProviderKind {
+            ProviderKind::Mock
+        }
+        async fn list_models(&self) -> Result<Vec<low_types::ModelInfo>, ProviderError> {
+            self.parent.list_models().await
+        }
+        async fn stream(
+            &self,
+            req: ChatRequest,
+            cancel: CancellationToken,
+        ) -> Result<low_providers::EventStream, ProviderError> {
+            if req.system.contains("LOW sub-agent") {
+                self.child.stream(req, cancel).await
+            } else {
+                self.parent.stream(req, cancel).await
+            }
+        }
+        fn cache_profile(&self) -> low_providers::CacheProfile {
+            self.parent.cache_profile()
+        }
+    }
+
+    /// A model that never answers: each request waits until it is cancelled or dropped.
+    #[derive(Default)]
+    struct Hang {
+        asked: std::sync::atomic::AtomicUsize,
+        /// Requests waiting now.
+        waiting: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    struct Waiting(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl Drop for Waiting {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for Hang {
+        fn id(&self) -> &str {
+            "hang"
+        }
+        fn kind(&self) -> ProviderKind {
+            ProviderKind::Mock
+        }
+        async fn list_models(&self) -> Result<Vec<low_types::ModelInfo>, ProviderError> {
+            Ok(Vec::new())
+        }
+        async fn stream(
+            &self,
+            _req: ChatRequest,
+            cancel: CancellationToken,
+        ) -> Result<low_providers::EventStream, ProviderError> {
+            use std::sync::atomic::Ordering::SeqCst;
+            self.asked.fetch_add(1, SeqCst);
+            self.waiting.fetch_add(1, SeqCst);
+            let _guard = Waiting(self.waiting.clone());
+            cancel.cancelled().await;
+            Err(ProviderError::Cancelled)
+        }
+        fn cache_profile(&self) -> low_providers::CacheProfile {
+            MockProvider::new([]).cache_profile()
+        }
+    }
+
+    fn task_call(id: &str, description: &str, prompt: &str) -> MockReply {
+        MockReply::tool(
+            id,
+            "task",
+            json!({"description": description, "prompt": prompt}),
+        )
+    }
+
+    fn routed(parent: &Arc<MockProvider>, child: Arc<dyn Provider>) -> Arc<dyn Provider> {
+        Arc::new(Router {
+            parent: parent.clone(),
+            child,
+        })
+    }
+
+    /// What the `task` call `call` streamed as its output.
+    fn task_output(events: &[Event], call: &str) -> String {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                Event::ToolOutput { call: c, chunk } if c == call => Some(chunk.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn task_summary(events: &[Event], call: &str) -> ToolSummary {
+        events
+            .iter()
+            .find_map(|e| match e {
+                Event::ToolFinished { call: c, summary } if c == call => Some(summary.clone()),
+                _ => None,
+            })
+            .expect("the task finished")
+    }
+
+    /// The result the model got for `call` in its request `i`.
+    fn result_of(mock: &MockProvider, i: usize, call: &str) -> (String, bool) {
+        let reqs = mock.requests.lock().unwrap();
+        reqs[i]
+            .messages
+            .iter()
+            .flat_map(|m| m.content.iter())
+            .find_map(|b| match b {
+                ContentBlock::ToolResult {
+                    tool_use_id,
+                    content,
+                    is_error,
+                } if tool_use_id == call => Some((low_types::result_text(content), *is_error)),
+                _ => None,
+            })
+            .expect("the result was sent")
+    }
+
+    #[tokio::test]
+    async fn a_task_runs_a_sub_agent_on_its_own_prompt_and_tools_and_gives_its_report() {
+        let dir = tmp("task");
+        std::fs::write(dir.join("notes.txt"), "parse() lives here\n").unwrap();
+        let parent = Arc::new(MockProvider::new([
+            task_call("t1", "Find the parser", "Where is the input parsed?"),
+            MockReply::text("It is in notes.txt."),
+        ]));
+        let child = Arc::new(MockProvider::new([
+            MockReply::tool("c1", "read", json!({"path": "notes.txt"})),
+            MockReply::text("Report: notes.txt:1 has parse()."),
+        ]));
+        let cfg = config(
+            routed(&parent, child.clone()),
+            dir.clone(),
+            false,
+            PermissionMode::Ask,
+        );
+        let paths = cfg.paths.clone();
+        let handle = spawn(cfg);
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage {
+            text: "secret words of the parent".into(),
+        });
+        let events = run_until_finished(&mut rx, &handle, |_| None).await;
+
+        // The parent is offered `task`; the child is not, and gets only its own tools.
+        assert!(tool_names(&parent.requests.lock().unwrap()[0]).contains(&"task".into()));
+        let first = child.requests.lock().unwrap()[0].clone();
+        assert_eq!(
+            tool_names(&first),
+            ["bash", "fetch", "glob", "grep", "read"]
+        );
+        assert!(first.system.contains("LOW sub-agent"), "{}", first.system);
+        assert_eq!(first.messages.len(), 1, "only its prompt");
+        let sent = serde_json::to_string(&*first.messages).unwrap();
+        assert!(sent.contains("Where is the input parsed?"), "{sent}");
+        assert!(!sent.contains("secret words"), "{sent}");
+
+        // Its steps, then its report and its log, are the call's output.
+        let out = task_output(&events, "t1");
+        assert!(out.starts_with("read notes.txt\n"), "{out}");
+        assert!(out.contains("Report: notes.txt:1 has parse()."), "{out}");
+        assert!(out.trim_end().ends_with(".jsonl") && out.contains("sub-agent log: "));
+        let summary = task_summary(&events, "t1");
+        assert!(summary.ok);
+        assert_eq!(summary.title, "task Find the parser");
+        let detail = summary.detail.unwrap();
+        assert!(detail.starts_with("2 steps · "), "{detail}");
+
+        // The model gets the report only.
+        let (result, is_error) = result_of(&parent, 1, "t1");
+        assert!(!is_error);
+        assert_eq!(result, "Report: notes.txt:1 has parse().");
+
+        // The child's usage counts in the parent's turn.
+        let Some(Event::TurnFinished { stats, .. }) = events.last() else {
+            panic!("no turn end");
+        };
+        assert_eq!(stats.requests, 4);
+        let child_prompt: u64 = child
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|r| r.system.len() as u64)
+            .sum();
+        assert!(stats.usage.input > child_prompt / 4);
+
+        // Its log is under the parent session's folder, and not listed as a session.
+        handle.send(Op::Shutdown);
+        handle.closed().await;
+        let project = paths.sessions_dir().join(project_key(&dir));
+        let agents = project.join(&snap.session.id.0).join("agents");
+        let logs: Vec<_> = std::fs::read_dir(&agents)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().is_some_and(|x| x == "jsonl"))
+            .collect();
+        assert_eq!(logs.len(), 1, "{}", agents.display());
+        assert!(out.contains(&*logs[0].file_name().to_string_lossy()));
+        let listed = crate::session::index::SessionIndex::open(&paths).project(&project);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, snap.session.id);
+    }
+
+    /// Run one `task` in a session whose `[agents]` are `agents` and whose sub-agent's model
+    /// is `child`; the events of the turn and the result the model got.
+    async fn run_one_task(
+        tag: &str,
+        agents: crate::config::AgentsConfig,
+        child: Arc<dyn Provider>,
+    ) -> (Vec<Event>, String, bool) {
+        let dir = tmp(tag);
+        std::fs::write(dir.join("a.txt"), "alpha\n").unwrap();
+        let parent = Arc::new(MockProvider::new([
+            task_call("t1", "Look around", "Read a.txt again and again."),
+            MockReply::text("Stopped, then."),
+        ]));
+        let mut cfg = config(
+            routed(&parent, child),
+            dir.clone(),
+            true,
+            PermissionMode::Ask,
+        );
+        cfg.config.agents = agents;
+        let handle = spawn(cfg);
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage { text: "go".into() });
+        let events = tokio::time::timeout(
+            Duration::from_secs(20),
+            run_until_finished(&mut rx, &handle, |_| None),
+        )
+        .await
+        .expect("the turn ended");
+        let (result, is_error) = result_of(&parent, 1, "t1");
+        handle.send(Op::Shutdown);
+        (events, result, is_error)
+    }
+
+    fn reads(n: usize) -> Vec<MockReply> {
+        (0..n)
+            .map(|i| MockReply::tool(&format!("r{i}"), "read", json!({"path": "a.txt"})))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn each_limit_of_agents_stops_the_sub_agent_with_its_marker() {
+        let base = crate::config::AgentsConfig::default();
+
+        // Steps.
+        let child = Arc::new(MockProvider::new(reads(5)));
+        let agents = crate::config::AgentsConfig {
+            max_steps: 2,
+            ..base.clone()
+        };
+        let (events, result, is_error) = run_one_task("task-steps", agents, child.clone()).await;
+        assert!(!is_error, "what it wrote is still worth having");
+        assert!(result.ends_with("[stopped: step limit of 2]"), "{result}");
+        assert_eq!(child.request_count(), 2);
+        assert!(task_summary(&events, "t1").ok);
+
+        // Prompt tokens over the run; a model that takes its time, as real ones do.
+        let child = Arc::new(Paced {
+            inner: MockProvider::new(reads(5)),
+            pause: Duration::from_millis(50),
+        });
+        let agents = crate::config::AgentsConfig {
+            max_tokens: 1,
+            ..base.clone()
+        };
+        let (_, result, _) = run_one_task("task-tokens", agents, child.clone()).await;
+        assert!(result.ends_with("[stopped: token limit of 1]"), "{result}");
+        assert!(child.inner.request_count() < 5, "stopped early");
+
+        // Wall clock.
+        let hang = Arc::new(Hang::default());
+        let agents = crate::config::AgentsConfig {
+            timeout_secs: 1,
+            ..base
+        };
+        let started = Instant::now();
+        let (events, result, _) = run_one_task("task-time", agents, hang.clone()).await;
+        assert!(started.elapsed() < Duration::from_secs(8));
+        assert!(result.ends_with("[stopped: time limit of 1 s]"), "{result}");
+        assert!(
+            result.starts_with("The sub-agent wrote no report."),
+            "{result}"
+        );
+        assert_eq!(
+            task_summary(&events, "t1").detail.as_deref(),
+            Some("0 steps · 0 tokens")
+        );
+        assert_eq!(
+            hang.waiting.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "its request was stopped"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_sub_agents_approval_is_relayed_with_its_label_and_for_the_session_holds_for_the_next()
+     {
+        let dir = tmp("task-approve");
+        let parent = Arc::new(MockProvider::new([
+            calls(&[
+                (
+                    "t1",
+                    "task",
+                    json!({"description": "Make a file", "prompt": "Touch made.txt."}),
+                ),
+                (
+                    "t2",
+                    "task",
+                    json!({"description": "Again", "prompt": "Touch made.txt again."}),
+                ),
+            ]),
+            MockReply::text("Both done."),
+        ]));
+        let child = Arc::new(MockProvider::new([
+            MockReply::tool("c1", "bash", json!({"command": "touch made.txt"})),
+            MockReply::text("Made it."),
+            MockReply::tool("c1", "bash", json!({"command": "touch made.txt"})),
+            MockReply::text("Made it again."),
+        ]));
+        let handle = spawn(config(
+            routed(&parent, child.clone()),
+            dir.clone(),
+            false,
+            PermissionMode::Ask,
+        ));
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage { text: "go".into() });
+        let mut asked = Vec::new();
+        let events = run_until_finished(&mut rx, &handle, |r| {
+            asked.push(r.clone());
+            Some(Decision::AllowSession)
+        })
+        .await;
+        assert_eq!(
+            asked.len(),
+            1,
+            "the second sub-agent has the rule: {asked:?}"
+        );
+        let r = &asked[0];
+        assert_eq!(r.agent.as_deref(), Some("Make a file"));
+        assert_eq!(r.call.id, "t1", "the row of the task waits");
+        assert_eq!(r.call.name, "bash");
+        assert_eq!(r.title, "bash touch made.txt");
+        assert!(events.iter().any(
+            |e| matches!(e, Event::ApprovalDecided { request, call, allowed: true }
+            if *request == r.id && call == "t1")
+        ));
+        assert!(dir.join("made.txt").is_file(), "the child went on");
+        assert_eq!(result_of(&parent, 1, "t1").0, "Made it.");
+        assert_eq!(result_of(&parent, 1, "t2").0, "Made it again.");
+        // Granted in the parent's session, and logged for its resume.
+        let snap = handle.attach().await.unwrap().0;
+        assert!(snap.pending.is_empty());
+        handle.send(Op::Shutdown);
+    }
+
+    #[tokio::test]
+    async fn an_interrupt_stops_the_sub_agent_and_the_turn_and_a_shutdown_leaves_no_child() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let dir = tmp("task-stop");
+        let parent = Arc::new(MockProvider::new([
+            task_call("t1", "Wait forever", "Think hard."),
+            task_call("t2", "Wait again", "Think harder."),
+        ]));
+        let hang = Arc::new(Hang::default());
+        let cfg = config(
+            routed(&parent, hang.clone()),
+            dir.clone(),
+            false,
+            PermissionMode::Ask,
+        );
+        let paths = cfg.paths.clone();
+        let handle = spawn(cfg);
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        let agents = paths
+            .sessions_dir()
+            .join(project_key(&dir))
+            .join(&snap.session.id.0)
+            .join("agents");
+        handle.send(Op::UserMessage { text: "go".into() });
+        let mut stopped = false;
+        let events = tokio::time::timeout(Duration::from_secs(10), async {
+            let mut seen = Vec::new();
+            while let Some(e) = rx.recv().await {
+                if !stopped && hang.waiting.load(SeqCst) == 1 {
+                    stopped = true;
+                    handle.send(Op::Interrupt);
+                }
+                let done = matches!(e, Event::TurnFinished { .. });
+                seen.push(e);
+                if done {
+                    break;
+                }
+                if !stopped {
+                    // The child's request starts on its own task: look again soon.
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    if hang.waiting.load(SeqCst) == 1 {
+                        stopped = true;
+                        handle.send(Op::Interrupt);
+                    }
+                }
+            }
+            seen
+        })
+        .await
+        .expect("the interrupt ended the turn");
+        assert!(matches!(
+            events.last(),
+            Some(Event::TurnFinished {
+                reason: StopReason::Interrupted,
+                ..
+            })
+        ));
+        let summary = task_summary(&events, "t1");
+        assert!(!summary.ok);
+        assert_eq!(summary.detail.as_deref(), Some("interrupted"));
+        assert_eq!(hang.waiting.load(SeqCst), 0, "the child's request stopped");
+        assert_eq!(parent.request_count(), 1, "the turn stopped too");
+
+        // A shutdown while a sub-agent runs stops it, and its lock goes with it.
+        handle.send(Op::UserMessage {
+            text: "once more".into(),
+        });
+        let until = Instant::now() + Duration::from_secs(10);
+        while hang.waiting.load(SeqCst) == 0 {
+            assert!(Instant::now() < until, "the second sub-agent never asked");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        handle.send(Op::Shutdown);
+        tokio::time::timeout(Duration::from_secs(10), handle.closed())
+            .await
+            .expect("the parent stopped");
+        assert_eq!(hang.waiting.load(SeqCst), 0);
+        let locks: Vec<_> = std::fs::read_dir(&agents)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().is_some_and(|x| x == "lock"))
+            .collect();
+        assert!(locks.is_empty(), "no child engine is left: {locks:?}");
+        assert_eq!(hang.asked.load(SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn task_is_offered_to_cloud_models_not_to_local_ones_or_with_agents_off() {
+        let dir = tmp("task-offered");
+        // Off in config.toml.
+        let mock = Arc::new(MockProvider::new([MockReply::text("hi")]));
+        let mut cfg = config(mock.clone(), dir.clone(), true, PermissionMode::Ask);
+        cfg.config.agents.enabled = false;
+        let handle = spawn(cfg);
+        let (_s, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage { text: "hi".into() });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        assert!(!tool_names(&mock.requests.lock().unwrap()[0]).contains(&"task".into()));
+        handle.send(Op::Shutdown);
+
+        // A local model (the lean profile) gets none, until it is switched to a cloud one.
+        let local = Arc::new(MockProvider::new([MockReply::text("lean")]));
+        let cloud = Arc::new(MockProvider::new([MockReply::text("full")]));
+        let to = ModelRef::new("anthropic", "claude-test");
+        let source = Arc::new(FakeSource::cloud().with_swap(swap_to(
+            cloud.clone(),
+            to.clone(),
+            ProviderKind::Anthropic,
+        )));
+        let handle = with_source(local_config(local.clone(), dir.clone(), "qwen"), &source);
+        let (_s, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage { text: "hi".into() });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        let lean = tool_names(&local.requests.lock().unwrap()[0]);
+        assert!(!lean.contains(&"task".into()), "{lean:?}");
+        handle.send(Op::SetModel { model: to });
+        handle.send(Op::UserMessage { text: "hi".into() });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        let full = tool_names(&cloud.requests.lock().unwrap()[0]);
+        assert!(full.contains(&"task".into()), "{full:?}");
+        handle.send(Op::Shutdown);
+    }
+
+    #[tokio::test]
+    async fn a_sub_agent_never_gets_tools_that_edit_ask_or_start_sub_agents() {
+        let dir = tmp("task-never");
+        let mock = Arc::new(MockProvider::new([MockReply::text("ok")]));
+        let mut cfg = config(mock.clone(), dir.clone(), true, PermissionMode::Ask);
+        cfg.config.agents.tools = ["edit", "write", "ask", "todo", "task", "read"]
+            .map(String::from)
+            .to_vec();
+        let parent = tmp("task-never-parent");
+        let handle = with_extras(
+            cfg,
+            Extras {
+                child: Some(ChildOf {
+                    root: parent.join("agents"),
+                    tools: ["edit", "write", "ask", "todo", "task", "exit_plan", "read"]
+                        .map(String::from)
+                        .to_vec(),
+                    granted: Vec::new(),
+                    label: "x".into(),
+                }),
+                ..Default::default()
+            },
+        );
+        let (_s, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage { text: "hi".into() });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        assert_eq!(tool_names(&mock.requests.lock().unwrap()[0]), ["read"]);
+        handle.send(Op::Shutdown);
     }
 }
