@@ -1,17 +1,14 @@
 //! [`reduce`]: the only place the app model changes.
 
-use super::action::{ApiKey, AppAction, Effect, HostChange, Outcome, UiAction};
+use super::action::{AppAction, Effect, HostChange, Outcome, UiAction};
 use super::layout::{InspectorTab, WindowSize, clamp_width};
 use super::model::{AfterAdd, AppModel, Clock, EngineState, OpenRow, Route, Starting, ToastAction};
-use super::onboarding::{
-    Check, CloudForm, CloudProvider, Download, JobPurpose, OnboardingAction, ServerForm, Source,
-    Step,
-};
+use super::onboarding::{self, JobPurpose, Step, models_page_effects, reduce as onboarding};
 use super::{notify, overlays};
 use crate::group::{Pane, WidthClass};
 use low_types::{
-    AppEvent, JobEvent, JobId, JobSpec, KeyCheck, KeyCheckResult, Level, ModelList, OpenSession,
-    ProjectFlags, ProjectId, PulledModel, SessionId, SessionStatus,
+    AppEvent, JobEvent, JobId, Level, OpenSession, ProjectFlags, ProjectId, SessionId,
+    SessionStatus,
 };
 
 /// Finished jobs kept while the app waits to hear they started (normally none).
@@ -158,166 +155,11 @@ fn job_event(m: &mut AppModel, id: JobId, event: JobEvent) -> Vec<Effect> {
         }
         return Vec::new();
     };
-    match event {
-        JobEvent::Progress { done, total, note } => {
-            if let Some(d) = m.onboarding.local.download.as_mut()
-                && d.job == Some(id)
-            {
-                d.done = done;
-                d.total = total;
-                d.note = note;
-            }
-            Vec::new()
-        }
-        JobEvent::Started { .. } | JobEvent::Log { .. } => Vec::new(),
-        JobEvent::Finished { message, data, .. } => {
-            m.jobs.remove(&id);
-            job_finished(m, Some(id), purpose, message, data)
-        }
+    if matches!(event, JobEvent::Finished { .. }) {
+        m.jobs.remove(&id);
     }
-}
-
-fn rejected(p: CloudProvider) -> String {
-    format!(
-        "{} rejected this key. Check that it was copied whole, or create a new one.",
-        p.name()
-    )
-}
-
-/// A job's result: what the page that started it should show. `id` is `None` for a job
-/// that could not be started.
-fn job_finished(
-    m: &mut AppModel,
-    id: Option<JobId>,
-    purpose: JobPurpose,
-    message: String,
-    data: Option<serde_json::Value>,
-) -> Vec<Effect> {
-    let o = &mut m.onboarding;
-    match purpose {
-        JobPurpose::KeyCheck(p) => {
-            let c = &mut o.cloud;
-            if c.provider != p || !c.check.is_running() {
-                return Vec::new();
-            }
-            let result = data.and_then(|d| serde_json::from_value::<KeyCheckResult>(d).ok());
-            let Some(r) = result else {
-                c.check = Check::Failed(message);
-                return Vec::new();
-            };
-            match r.check {
-                KeyCheck::Rejected => {
-                    c.check = Check::Failed(rejected(p));
-                    return Vec::new();
-                }
-                KeyCheck::Works => {
-                    c.check = Check::Done {
-                        verified: true,
-                        note: None,
-                    }
-                }
-                KeyCheck::Unknown => {
-                    c.check = Check::Done {
-                        verified: false,
-                        note: Some(format!(
-                            "Could not check the key right now ({message}). You can still continue."
-                        )),
-                    }
-                }
-            }
-            if r.models.is_empty() {
-                // OpenRouter checks the key without listing models; offline, a list may
-                // still be known. Ask for it.
-                c.listing = true;
-                return vec![Effect::StartJob {
-                    spec: JobSpec::ListModels {
-                        provider: p.id().to_string(),
-                    },
-                    purpose: JobPurpose::CloudModels(p),
-                }];
-            }
-            let suggested = c
-                .suggested
-                .as_ref()
-                .and_then(|s| r.models.iter().position(|m| m == s));
-            c.model = suggested.or(Some(0)).and_then(|i| r.models.get(i).cloned());
-            c.models = r.models;
-            Vec::new()
-        }
-        JobPurpose::CloudModels(p) => {
-            let c = &mut o.cloud;
-            if c.provider != p || !c.listing {
-                return Vec::new();
-            }
-            c.listing = false;
-            match data.and_then(|d| serde_json::from_value::<ModelList>(d).ok()) {
-                Some(list) => {
-                    let ids: Vec<String> = list.models.into_iter().map(|m| m.id).collect();
-                    c.model = list.default.or(Some(0)).and_then(|i| ids.get(i).cloned());
-                    c.models = ids;
-                }
-                None => {
-                    let note = format!("Could not list the models ({message}).");
-                    c.check = match &c.check {
-                        Check::Done { verified, .. } => Check::Done {
-                            verified: *verified,
-                            note: Some(note),
-                        },
-                        _ => Check::Failed(note),
-                    };
-                }
-            }
-            Vec::new()
-        }
-        JobPurpose::ServerModels { url } => {
-            let s = &mut o.server;
-            if s.url != url || !s.check.is_running() {
-                return Vec::new();
-            }
-            match data.and_then(|d| serde_json::from_value::<ModelList>(d).ok()) {
-                Some(list) => {
-                    let ids: Vec<String> = list.models.into_iter().map(|m| m.id).collect();
-                    s.check = Check::Done {
-                        verified: true,
-                        note: ids
-                            .is_empty()
-                            .then(|| "The server answered but lists no models.".to_string()),
-                    };
-                    s.base_url = Some(list.base_url.unwrap_or(url));
-                    s.model = ids.first().cloned();
-                    s.models = ids;
-                }
-                None => {
-                    s.check = Check::Failed(message);
-                    s.base_url = None;
-                    s.models.clear();
-                    s.model = None;
-                }
-            }
-            Vec::new()
-        }
-        JobPurpose::Download { .. } => {
-            let l = &mut o.local;
-            if l.download.as_ref().is_some_and(|d| d.job == id) {
-                l.download = None;
-            }
-            let pulled = data.and_then(|d| serde_json::from_value::<PulledModel>(d).ok());
-            match pulled.and_then(|p| p.model) {
-                Some(model) => {
-                    let id = model.strip_prefix("local/").unwrap_or(&model).to_string();
-                    let info = l.info.get_or_insert_with(Default::default);
-                    if !info.models.contains(&id) {
-                        info.models.push(id.clone());
-                    }
-                    l.model = Some(id);
-                    l.error = None;
-                }
-                None if message.contains("cancel") => {}
-                None => l.error = Some(message),
-            }
-            Vec::new()
-        }
-    }
+    // Every job the app starts is onboarding's: key checks, model lists and downloads.
+    onboarding::job_event(m, id, purpose, event)
 }
 
 /// Choosing a session closes the sidebar's drawer (ui-spec.md 4.5).
@@ -350,7 +192,7 @@ pub(super) fn select(m: &mut AppModel, project: ProjectId, id: SessionId) -> Vec
     fx
 }
 
-fn new_session(m: &mut AppModel, project: ProjectId) -> Vec<Effect> {
+pub(super) fn new_session(m: &mut AppModel, project: ProjectId) -> Vec<Effect> {
     let model = m.new_session_model.clone();
     new_session_with(m, project, model)
 }
@@ -381,7 +223,7 @@ pub(super) fn new_session_with(
     vec![Effect::Open(req)]
 }
 
-fn add_folder_then_start(m: &mut AppModel, path: std::path::PathBuf) -> Vec<Effect> {
+pub(super) fn add_folder_then_start(m: &mut AppModel, path: std::path::PathBuf) -> Vec<Effect> {
     m.after_add = Some(AfterAdd::NewSession);
     m.starting = Some(Starting::Folder(path.clone()));
     vec![Effect::AddProject(path)]
@@ -708,197 +550,6 @@ pub(super) fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
     }
 }
 
-/// What the model page needs loaded for the current choice.
-fn models_page_effects(m: &AppModel) -> Vec<Effect> {
-    match m.onboarding.source {
-        Source::Local if m.onboarding.local.info.is_none() => vec![Effect::LoadLocal],
-        Source::Cloud => vec![Effect::FindKey(m.onboarding.cloud.provider)],
-        _ => Vec::new(),
-    }
-}
-
-fn onboarding(m: &mut AppModel, a: OnboardingAction) -> Vec<Effect> {
-    let o = &mut m.onboarding;
-    match a {
-        OnboardingAction::Start => {
-            m.route = Route::Onboarding(Step::Models);
-            models_page_effects(m)
-        }
-        OnboardingAction::Skip => {
-            m.route = Route::Workspace;
-            match m.active_row().cloned() {
-                Some(row) => m.resume(&row.project, &row.id),
-                None => Vec::new(),
-            }
-        }
-        OnboardingAction::Back => {
-            if let Route::Onboarding(step) = m.route {
-                m.route = Route::Onboarding(match step {
-                    Step::Welcome | Step::Models => Step::Welcome,
-                    Step::Project => Step::Models,
-                });
-            }
-            Vec::new()
-        }
-        OnboardingAction::Continue => {
-            let Some(model) = o.chosen_model() else {
-                return Vec::new();
-            };
-            if o.saving {
-                return Vec::new();
-            }
-            o.saving = true;
-            o.error = None;
-            let mut fx = Vec::new();
-            match o.source {
-                Source::Cloud => {
-                    if !o.cloud.key.is_blank() {
-                        fx.push(Effect::StoreKey {
-                            provider: o.cloud.provider.id().to_string(),
-                            key: ApiKey::new(o.cloud.key.trimmed()),
-                        });
-                    }
-                }
-                Source::Server => fx.push(Effect::AddProvider {
-                    name: o.server.name.trim().to_string(),
-                    base_url: o.server.base_url.clone().unwrap_or_default(),
-                    key: (!o.server.key.is_blank()).then(|| ApiKey::new(o.server.key.trimmed())),
-                }),
-                Source::Local => {}
-            }
-            fx.push(Effect::SetDefaultModel(model));
-            fx
-        }
-        OnboardingAction::Source(s) => {
-            o.source = s;
-            o.error = None;
-            models_page_effects(m)
-        }
-        OnboardingAction::Provider(p) => {
-            if o.cloud.provider == p {
-                return Vec::new();
-            }
-            o.cloud = CloudForm {
-                provider: p,
-                ..Default::default()
-            };
-            vec![Effect::FindKey(p)]
-        }
-        OnboardingAction::Key(k) => {
-            let c = &mut o.cloud;
-            c.key = k;
-            c.check = Check::Idle;
-            c.listing = false;
-            c.models.clear();
-            c.model = None;
-            Vec::new()
-        }
-        OnboardingAction::TestKey => {
-            let c = &mut o.cloud;
-            if !c.has_key() {
-                c.check = Check::Failed("Paste a key first.".into());
-                return Vec::new();
-            }
-            c.check = Check::Running;
-            c.listing = false;
-            let key = (!c.key.is_blank()).then(|| ApiKey::new(c.key.trimmed()));
-            vec![Effect::CheckKey {
-                provider: c.provider,
-                key,
-            }]
-        }
-        OnboardingAction::CloudModel(id) => {
-            o.cloud.model = Some(id);
-            Vec::new()
-        }
-        OnboardingAction::ServerUrl(url) => {
-            let s = &mut o.server;
-            let suggested = ServerForm::suggest_name(&s.url).unwrap_or("lmstudio");
-            if s.name.trim().is_empty() || s.name == suggested {
-                s.name = ServerForm::suggest_name(&url)
-                    .unwrap_or(suggested)
-                    .to_string();
-            }
-            s.url = url;
-            s.check = Check::Idle;
-            s.base_url = None;
-            s.models.clear();
-            s.model = None;
-            Vec::new()
-        }
-        OnboardingAction::ServerKey(k) => {
-            o.server.key = k;
-            Vec::new()
-        }
-        OnboardingAction::ServerName(n) => {
-            o.server.name = n;
-            Vec::new()
-        }
-        OnboardingAction::TestServer => {
-            let url = o.server.url.trim().trim_end_matches('/').to_string();
-            if url.is_empty() {
-                o.server.check = Check::Failed("Type the server's address first.".into());
-                return Vec::new();
-            }
-            o.server.check = Check::Running;
-            o.server.url = url.clone();
-            vec![Effect::StartJob {
-                spec: JobSpec::ListModels {
-                    provider: url.clone(),
-                },
-                purpose: JobPurpose::ServerModels { url },
-            }]
-        }
-        OnboardingAction::ServerModel(id) => {
-            o.server.model = Some(id);
-            Vec::new()
-        }
-        OnboardingAction::LocalModel(id) => {
-            o.local.model = Some(id);
-            Vec::new()
-        }
-        OnboardingAction::AddModelFile => vec![Effect::PickModelFile],
-        OnboardingAction::Download(model) => {
-            if o.local.download.is_some() {
-                return Vec::new();
-            }
-            o.local.error = None;
-            o.local.download = Some(Download {
-                model: model.clone(),
-                ..Default::default()
-            });
-            vec![Effect::StartJob {
-                spec: JobSpec::Pull {
-                    spec: model.clone(),
-                    file: None,
-                },
-                purpose: JobPurpose::Download { model },
-            }]
-        }
-        OnboardingAction::CancelDownload => match o.local.download.as_ref().and_then(|d| d.job) {
-            Some(job) => vec![Effect::CancelJob(job)],
-            None => Vec::new(),
-        },
-        OnboardingAction::PickFolder => vec![Effect::PickFolder],
-        OnboardingAction::ChooseProject(id) => {
-            o.project.existing = Some(id);
-            o.project.path = None;
-            Vec::new()
-        }
-        OnboardingAction::Finish => {
-            if let Some(id) = o.project.existing.clone() {
-                m.route = Route::Workspace;
-                new_session(m, id)
-            } else if let Some(path) = o.project.path.clone() {
-                m.route = Route::Workspace;
-                add_folder_then_start(m, path)
-            } else {
-                Vec::new()
-            }
-        }
-    }
-}
-
 /// What a failed change through the host says.
 fn change_failed(what: HostChange, error: &str) -> String {
     let what = match what {
@@ -1033,26 +684,13 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
             m.onboarding.local.error = None;
             vec![Effect::AddLocalModel(path)]
         }
-        Outcome::Local(info) => {
-            let local = &mut m.onboarding.local;
-            if local.model.is_none() {
-                local.model = info.models.first().cloned();
-            }
-            local.info = Some(info);
-            Vec::new()
-        }
-        Outcome::KeyFound {
-            provider,
-            source,
-            suggested,
-        } => {
-            let c = &mut m.onboarding.cloud;
-            if c.provider == provider {
-                c.saved_key = source;
-                c.suggested = suggested;
-            }
-            Vec::new()
-        }
+        o @ (Outcome::Local(_)
+        | Outcome::KeyFound { .. }
+        | Outcome::LocalAdded(_)
+        | Outcome::DefaultModelSet(_)
+        | Outcome::ServerBinaryPicked(_)
+        | Outcome::ServerBinarySet(_)
+        | Outcome::DefaultModeSet(_)) => onboarding::outcome(m, o),
         Outcome::JobStarted { id, purpose } => {
             if let JobPurpose::Download { model } = &purpose
                 && let Some(d) = m.onboarding.local.download.as_mut()
@@ -1068,41 +706,10 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
             }
         }
         // Settled like a job that finished with an error.
-        Outcome::JobFailed { purpose, error } => job_finished(m, None, purpose, error, None),
-        Outcome::LocalAdded(result) => {
-            let local = &mut m.onboarding.local;
-            local.adding = false;
-            match result {
-                Ok(id) => {
-                    let info = local.info.get_or_insert_with(Default::default);
-                    if !info.models.contains(&id) {
-                        info.models.push(id.clone());
-                    }
-                    local.model = Some(id);
-                }
-                Err(e) => local.error = Some(e),
-            }
-            Vec::new()
-        }
+        Outcome::JobFailed { purpose, error } => onboarding::job_failed(m, purpose, error),
         Outcome::KeyStored(r) | Outcome::ProviderAdded(r) => {
             if let Err(e) = r {
                 m.onboarding.error = Some(e);
-            }
-            Vec::new()
-        }
-        Outcome::DefaultModelSet(result) => {
-            let o = &mut m.onboarding;
-            o.saving = false;
-            match result {
-                Ok(model) => {
-                    m.has_model = true;
-                    if o.error.is_none() && m.route == Route::Onboarding(Step::Models) {
-                        m.route = Route::Onboarding(Step::Project);
-                    } else if m.route == Route::Workspace {
-                        m.toast(Level::Info, format!("Default model: {model}"));
-                    }
-                }
-                Err(e) => o.error = Some(e),
             }
             Vec::new()
         }
@@ -1125,54 +732,11 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
 mod tests {
     use super::*;
     use crate::app::{
-        LocalInfo, ModelsView, OpenRef, RowState, SavedState, SessionFacts, SettingsSection,
-        SidebarState, ViewMode,
+        ModelsView, OpenRef, RowState, SavedState, SessionFacts, SettingsSection, SidebarState,
+        ViewMode,
     };
-    use low_types::{ListedModel, Project, SessionMeta};
-    use serde_json::json;
+    use low_types::{Project, SessionMeta};
     use std::path::PathBuf;
-
-    /// The host's answer to a job: started, then finished with `data`.
-    fn finish(m: &mut AppModel, id: u64, ok: bool, message: &str, data: serde_json::Value) {
-        host(
-            m,
-            AppEvent::Job {
-                id: JobId(id),
-                event: JobEvent::Finished {
-                    ok,
-                    message: message.into(),
-                    data: (!data.is_null()).then_some(data),
-                },
-            },
-        );
-    }
-
-    fn started(m: &mut AppModel, id: u64, purpose: JobPurpose) -> Vec<Effect> {
-        done(
-            m,
-            Outcome::JobStarted {
-                id: JobId(id),
-                purpose,
-            },
-        )
-    }
-
-    fn listed(provider: &str, base_url: Option<&str>, ids: &[&str]) -> serde_json::Value {
-        serde_json::to_value(ModelList {
-            provider: provider.into(),
-            base_url: base_url.map(str::to_string),
-            models: ids
-                .iter()
-                .map(|id| ListedModel {
-                    id: id.to_string(),
-                    name: None,
-                    detail: None,
-                })
-                .collect(),
-            default: None,
-        })
-        .unwrap()
-    }
 
     fn pid(s: &str) -> ProjectId {
         ProjectId(s.into())
@@ -1202,9 +766,6 @@ mod tests {
     }
     fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
         reduce(m, AppAction::Ui(a))
-    }
-    fn ob(m: &mut AppModel, a: OnboardingAction) -> Vec<Effect> {
-        reduce(m, AppAction::Ui(UiAction::Onboarding(a)))
     }
     fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
         reduce(m, AppAction::Done(o))
@@ -1644,433 +1205,6 @@ mod tests {
         let s = m.saved();
         assert_eq!(s.sidebar.width, 320.0);
         assert_eq!(s.window.unwrap().height, 700.0);
-    }
-
-    #[test]
-    fn onboarding_cloud_path_stores_the_key_then_the_default_model() {
-        let mut m = AppModel::new(false);
-        let fx = ob(&mut m, OnboardingAction::Start);
-        assert_eq!(m.route, Route::Onboarding(Step::Models));
-        assert_eq!(fx, [Effect::LoadLocal]);
-        let fx = ob(&mut m, OnboardingAction::Source(Source::Cloud));
-        assert_eq!(fx, [Effect::FindKey(CloudProvider::Anthropic)]);
-        done(
-            &mut m,
-            Outcome::KeyFound {
-                provider: CloudProvider::Anthropic,
-                source: None,
-                suggested: Some("claude-opus-5-5".into()),
-            },
-        );
-        ob(&mut m, OnboardingAction::Key(ApiKey::new(" sk-ant-test\n")));
-        let fx = ob(&mut m, OnboardingAction::TestKey);
-        assert_eq!(
-            fx,
-            [Effect::CheckKey {
-                provider: CloudProvider::Anthropic,
-                key: Some(ApiKey::new("sk-ant-test")),
-            }]
-        );
-        assert!(m.onboarding.cloud.check.is_running());
-        assert!(!m.onboarding.can_continue());
-        started(&mut m, 1, JobPurpose::KeyCheck(CloudProvider::Anthropic));
-        finish(
-            &mut m,
-            1,
-            true,
-            "the key works",
-            json!({"provider": "anthropic", "check": "works",
-                   "models": ["claude-haiku-5-5", "claude-opus-5-5"]}),
-        );
-        let c = &m.onboarding.cloud;
-        assert_eq!(
-            c.check,
-            Check::Done {
-                verified: true,
-                note: None
-            }
-        );
-        assert_eq!(
-            c.model.as_deref(),
-            Some("claude-opus-5-5"),
-            "the suggested one"
-        );
-        let fx = ob(&mut m, OnboardingAction::Continue);
-        assert_eq!(
-            fx,
-            [
-                Effect::StoreKey {
-                    provider: "anthropic".into(),
-                    key: ApiKey::new("sk-ant-test"),
-                },
-                Effect::SetDefaultModel("anthropic/claude-opus-5-5".into()),
-            ]
-        );
-        // The key never shows up in logs.
-        assert!(!format!("{fx:?}").contains("sk-ant"));
-        assert!(ob(&mut m, OnboardingAction::Continue).is_empty(), "saving");
-        done(&mut m, Outcome::KeyStored(Ok(())));
-        done(
-            &mut m,
-            Outcome::DefaultModelSet(Ok("anthropic/claude-opus-5-5".into())),
-        );
-        assert!(m.has_model);
-        assert_eq!(m.route, Route::Onboarding(Step::Project));
-
-        // Project step: pick a folder, then open the first session there.
-        assert_eq!(
-            ob(&mut m, OnboardingAction::PickFolder),
-            [Effect::PickFolder]
-        );
-        done(
-            &mut m,
-            Outcome::FolderPicked(Some(PathBuf::from("/work/first"))),
-        );
-        let fx = ob(&mut m, OnboardingAction::Finish);
-        assert_eq!(fx, [Effect::AddProject(PathBuf::from("/work/first"))]);
-        assert_eq!(m.route, Route::Workspace);
-        let fx = done(&mut m, Outcome::ProjectAdded(Ok(project("f", "first"))));
-        assert_eq!(
-            fx,
-            [Effect::LoadSessions(pid("f")), Effect::Open(new_req("f"))]
-        );
-        done(
-            &mut m,
-            Outcome::Opened {
-                request: new_req("f"),
-                id: sid("s1"),
-                project: pid("f"),
-                model: "anthropic/claude-opus-5-5".into(),
-            },
-        );
-        assert_eq!(m.active, Some(sid("s1")));
-    }
-
-    #[test]
-    fn a_rejected_key_or_failed_save_keeps_the_user_on_the_page() {
-        let mut m = AppModel::new(false);
-        ob(&mut m, OnboardingAction::Start);
-        ob(&mut m, OnboardingAction::Source(Source::Cloud));
-        ob(&mut m, OnboardingAction::Provider(CloudProvider::OpenAi));
-        assert_eq!(
-            ob(&mut m, OnboardingAction::TestKey),
-            [],
-            "no key, no request"
-        );
-        assert!(matches!(m.onboarding.cloud.check, Check::Failed(_)));
-        ob(&mut m, OnboardingAction::Key(ApiKey::new("sk-bad")));
-        ob(&mut m, OnboardingAction::TestKey);
-        started(&mut m, 4, JobPurpose::KeyCheck(CloudProvider::OpenAi));
-        finish(
-            &mut m,
-            4,
-            false,
-            "openai rejected this key",
-            json!({"provider": "openai", "check": "rejected", "models": []}),
-        );
-        assert!(
-            matches!(&m.onboarding.cloud.check, Check::Failed(e) if e.contains("OpenAI rejected"))
-        );
-        assert!(!m.onboarding.can_continue());
-
-        // A key saved earlier (here in the environment) is enough to test and continue.
-        done(
-            &mut m,
-            Outcome::KeyFound {
-                provider: CloudProvider::OpenAi,
-                source: Some("$OPENAI_API_KEY".into()),
-                suggested: None,
-            },
-        );
-        ob(&mut m, OnboardingAction::Key(ApiKey::default()));
-        let fx = ob(&mut m, OnboardingAction::TestKey);
-        assert_eq!(
-            fx,
-            [Effect::CheckKey {
-                provider: CloudProvider::OpenAi,
-                key: None
-            }]
-        );
-        // The job can finish before the app hears it started.
-        finish(
-            &mut m,
-            5,
-            true,
-            "the key works",
-            json!({"provider": "openai", "check": "works", "models": ["gpt-6", "gpt-5"]}),
-        );
-        assert!(m.onboarding.cloud.check.is_running());
-        started(&mut m, 5, JobPurpose::KeyCheck(CloudProvider::OpenAi));
-        assert_eq!(m.onboarding.cloud.model.as_deref(), Some("gpt-6"));
-        let fx = ob(&mut m, OnboardingAction::Continue);
-        assert_eq!(fx, [Effect::SetDefaultModel("openai/gpt-6".into())]);
-        done(&mut m, Outcome::DefaultModelSet(Err("disk full".into())));
-        assert_eq!(m.route, Route::Onboarding(Step::Models));
-        assert_eq!(m.onboarding.error.as_deref(), Some("disk full"));
-        assert!(m.onboarding.can_continue(), "can try again");
-
-        // No key anywhere: the check cannot start.
-        let mut m = AppModel::new(false);
-        ob(&mut m, OnboardingAction::Start);
-        ob(&mut m, OnboardingAction::Source(Source::Cloud));
-        ob(&mut m, OnboardingAction::Key(ApiKey::new("sk")));
-        ob(&mut m, OnboardingAction::TestKey);
-        done(
-            &mut m,
-            Outcome::JobFailed {
-                purpose: JobPurpose::KeyCheck(CloudProvider::Anthropic),
-                error: "no key".into(),
-            },
-        );
-        assert_eq!(m.onboarding.cloud.check, Check::Failed("no key".into()));
-    }
-
-    #[test]
-    fn a_key_check_without_models_asks_for_the_list() {
-        let mut m = AppModel::new(false);
-        ob(&mut m, OnboardingAction::Start);
-        ob(&mut m, OnboardingAction::Source(Source::Cloud));
-        ob(
-            &mut m,
-            OnboardingAction::Provider(CloudProvider::OpenRouter),
-        );
-        ob(&mut m, OnboardingAction::Key(ApiKey::new("sk-or-1")));
-        ob(&mut m, OnboardingAction::TestKey);
-        started(&mut m, 2, JobPurpose::KeyCheck(CloudProvider::OpenRouter));
-        let p = CloudProvider::OpenRouter;
-        // OpenRouter checks a key without listing models, so the list is asked for next.
-        let fx = host(
-            &mut m,
-            AppEvent::Job {
-                id: JobId(2),
-                event: JobEvent::Finished {
-                    ok: true,
-                    message: "the key works".into(),
-                    data: Some(json!({"provider": "openrouter", "check": "works"})),
-                },
-            },
-        );
-        assert_eq!(
-            fx,
-            [Effect::StartJob {
-                spec: JobSpec::ListModels {
-                    provider: "openrouter".into()
-                },
-                purpose: JobPurpose::CloudModels(p),
-            }]
-        );
-        assert!(m.onboarding.cloud.listing);
-        assert_eq!(
-            m.onboarding.cloud.check,
-            Check::Done {
-                verified: true,
-                note: None
-            }
-        );
-        started(&mut m, 3, JobPurpose::CloudModels(p));
-        finish(
-            &mut m,
-            3,
-            true,
-            "2 models",
-            listed("openrouter", None, &["a/one", "b/two"]),
-        );
-        assert!(!m.onboarding.cloud.listing);
-        assert_eq!(m.onboarding.cloud.models, ["a/one", "b/two"]);
-        assert_eq!(
-            m.onboarding.chosen_model().as_deref(),
-            Some("openrouter/a/one")
-        );
-    }
-
-    #[test]
-    fn the_list_job_is_asked_for_when_a_check_lists_nothing() {
-        let mut m = AppModel::new(false);
-        ob(&mut m, OnboardingAction::Start);
-        ob(&mut m, OnboardingAction::Source(Source::Cloud));
-        ob(&mut m, OnboardingAction::Key(ApiKey::new("sk-ant")));
-        ob(&mut m, OnboardingAction::TestKey);
-        started(&mut m, 7, JobPurpose::KeyCheck(CloudProvider::Anthropic));
-        let fx = host(
-            &mut m,
-            AppEvent::Job {
-                id: JobId(7),
-                event: JobEvent::Finished {
-                    ok: false,
-                    message: "could not check the key right now (offline)".into(),
-                    data: Some(json!({"provider": "anthropic", "check": "unknown"})),
-                },
-            },
-        );
-        assert_eq!(
-            fx,
-            [Effect::StartJob {
-                spec: JobSpec::ListModels {
-                    provider: "anthropic".into()
-                },
-                purpose: JobPurpose::CloudModels(CloudProvider::Anthropic),
-            }]
-        );
-        assert!(matches!(
-            &m.onboarding.cloud.check,
-            Check::Done { verified: false, note: Some(n) } if n.contains("offline")
-        ));
-    }
-
-    #[test]
-    fn onboarding_server_path_adds_the_provider() {
-        let mut m = AppModel::new(false);
-        ob(&mut m, OnboardingAction::Start);
-        ob(&mut m, OnboardingAction::Source(Source::Server));
-        ob(
-            &mut m,
-            OnboardingAction::ServerUrl("http://127.0.0.1:11434/".into()),
-        );
-        assert_eq!(m.onboarding.server.name, "ollama-server");
-        ob(&mut m, OnboardingAction::ServerKey(ApiKey::new("tok")));
-        let url = "http://127.0.0.1:11434".to_string();
-        let fx = ob(&mut m, OnboardingAction::TestServer);
-        assert_eq!(
-            fx,
-            [Effect::StartJob {
-                spec: JobSpec::ListModels {
-                    provider: url.clone()
-                },
-                purpose: JobPurpose::ServerModels { url: url.clone() },
-            }]
-        );
-        started(&mut m, 1, JobPurpose::ServerModels { url: url.clone() });
-        finish(
-            &mut m,
-            1,
-            true,
-            "1 model",
-            listed(&url, Some("http://127.0.0.1:11434/v1"), &["qwen3:8b"]),
-        );
-        let fx = ob(&mut m, OnboardingAction::Continue);
-        assert_eq!(
-            fx,
-            [
-                Effect::AddProvider {
-                    name: "ollama-server".into(),
-                    base_url: "http://127.0.0.1:11434/v1".into(),
-                    key: Some(ApiKey::new("tok")),
-                },
-                Effect::SetDefaultModel("ollama-server/qwen3:8b".into()),
-            ]
-        );
-        // A reserved name cannot be saved.
-        let mut m2 = AppModel::new(false);
-        m2.onboarding = m.onboarding.clone();
-        m2.onboarding.saving = false;
-        ob(&mut m2, OnboardingAction::ServerName("openai".into()));
-        assert!(ob(&mut m2, OnboardingAction::Continue).is_empty());
-
-        // A server that does not answer.
-        let mut m3 = AppModel::new(false);
-        ob(&mut m3, OnboardingAction::Source(Source::Server));
-        ob(&mut m3, OnboardingAction::TestServer);
-        let url = m3.onboarding.server.url.clone();
-        started(&mut m3, 2, JobPurpose::ServerModels { url });
-        finish(&mut m3, 2, false, "no model list at it", json!(null));
-        assert!(matches!(m3.onboarding.server.check, Check::Failed(_)));
-        assert!(!m3.onboarding.can_continue());
-    }
-
-    #[test]
-    fn onboarding_local_path_uses_a_model_adds_a_file_or_downloads_one() {
-        let mut m = AppModel::new(false);
-        ob(&mut m, OnboardingAction::Start);
-        done(
-            &mut m,
-            Outcome::Local(LocalInfo {
-                models: vec!["granite-8b".into()],
-                install_hint: "brew install llama.cpp".into(),
-                ..Default::default()
-            }),
-        );
-        assert_eq!(m.onboarding.local.model.as_deref(), Some("granite-8b"));
-        assert_eq!(
-            ob(&mut m, OnboardingAction::AddModelFile),
-            [Effect::PickModelFile]
-        );
-        let fx = done(
-            &mut m,
-            Outcome::ModelFilePicked(Some(PathBuf::from("/models/q.gguf"))),
-        );
-        assert_eq!(fx, [Effect::AddLocalModel(PathBuf::from("/models/q.gguf"))]);
-        done(&mut m, Outcome::LocalAdded(Ok("q".into())));
-        assert_eq!(
-            ob(&mut m, OnboardingAction::Continue),
-            [Effect::SetDefaultModel("local/q".into())]
-        );
-
-        // Downloading a suggested model, with progress, cancel and the result.
-        let mut m = AppModel::new(false);
-        ob(&mut m, OnboardingAction::Start);
-        let fx = ob(&mut m, OnboardingAction::Download("qwen3.5-4b".into()));
-        let purpose = JobPurpose::Download {
-            model: "qwen3.5-4b".into(),
-        };
-        assert_eq!(
-            fx,
-            [Effect::StartJob {
-                spec: JobSpec::Pull {
-                    spec: "qwen3.5-4b".into(),
-                    file: None
-                },
-                purpose: purpose.clone(),
-            }]
-        );
-        assert!(
-            ob(&mut m, OnboardingAction::Download("other".into())).is_empty(),
-            "one at a time"
-        );
-        started(&mut m, 8, purpose);
-        host(
-            &mut m,
-            AppEvent::Job {
-                id: JobId(8),
-                event: JobEvent::Progress {
-                    done: 50,
-                    total: 200,
-                    note: "Qwen3.5-4B-Q4_K_M.gguf".into(),
-                },
-            },
-        );
-        let d = m.onboarding.local.download.clone().unwrap();
-        assert_eq!((d.done, d.total), (50, 200));
-        assert_eq!(
-            ob(&mut m, OnboardingAction::CancelDownload),
-            [Effect::CancelJob(JobId(8))]
-        );
-        finish(
-            &mut m,
-            8,
-            true,
-            "downloaded",
-            json!({"model": "local/qwen3.5-4b", "path": "/models/q.gguf", "bytes": 200,
-                   "fetched": 150, "source": "https://huggingface.co/x"}),
-        );
-        assert!(m.onboarding.local.download.is_none());
-        assert_eq!(m.onboarding.local.model.as_deref(), Some("qwen3.5-4b"));
-        assert_eq!(
-            m.onboarding.chosen_model().as_deref(),
-            Some("local/qwen3.5-4b")
-        );
-    }
-
-    #[test]
-    fn skipping_onboarding_goes_to_the_workspace_with_no_model() {
-        let mut m = AppModel::new(false);
-        ob(&mut m, OnboardingAction::Skip);
-        assert_eq!(m.route, Route::Workspace);
-        assert!(!m.has_model);
-        let fx = ui(&mut m, UiAction::SetUpModel);
-        assert_eq!(m.route, Route::Onboarding(Step::Models));
-        assert_eq!(fx, [Effect::LoadLocal]);
-        ob(&mut m, OnboardingAction::Back);
-        assert_eq!(m.route, Route::Onboarding(Step::Welcome));
     }
 
     #[test]

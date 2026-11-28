@@ -234,6 +234,12 @@ pub enum Outcome {
     },
     /// A model file was registered under this id.
     LocalAdded(Result<String, String>),
+    /// The llama-server program chosen with "Locate…" (`None`: the dialog was cancelled).
+    ServerBinaryPicked(Option<PathBuf>),
+    /// `local.server_binary` was written to config.toml.
+    ServerBinarySet(Result<(), String>),
+    /// `permissions.default_mode` was written to config.toml.
+    DefaultModeSet(Result<(), String>),
     KeyStored(Result<(), String>),
     ProviderAdded(Result<(), String>),
     /// `default_model` was written to config.toml.
@@ -305,6 +311,22 @@ pub enum Effect {
     },
     AddLocalModel(PathBuf),
     SetDefaultModel(String),
+    /// Forget a download that stopped before it finished, and delete what it fetched.
+    DiscardJob(JobId),
+    /// The file dialog for the llama-server program ("Locate…"), answered with
+    /// `Outcome::ServerBinaryPicked`.
+    PickServerBinary,
+    /// Use this llama-server program for local models (`local.server_binary`).
+    SetServerBinary(PathBuf),
+    /// The permission mode new sessions start in (`permissions.default_mode`).
+    SetDefaultMode(low_types::PermissionMode),
+    /// The context window of a server's model, for when the server does not report it
+    /// (`[[providers.<provider>.models]]`), answered with `Outcome::ProviderAdded`.
+    SetModelWindow {
+        provider: String,
+        model: String,
+        tokens: u32,
+    },
     /// Write `app.toml` (the frontend limits this to once a second).
     SaveState,
     Notify(Notification),

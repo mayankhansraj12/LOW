@@ -28,8 +28,11 @@ pub use model::{
 };
 pub use notify::{NotifyKind, NotifySettings, NotifyState, Standing, duration};
 pub use onboarding::{
-    Check, CloudForm, CloudProvider, Download, JobPurpose, LocalForm, LocalInfo, Onboarding,
-    OnboardingAction, ProjectForm, ServerForm, Source, Step, Suggestion,
+    BarTone, Check, CloudForm, CloudProvider, DEFAULT_WINDOW, Download, DownloadButton,
+    DownloadState, DownloadView, Ended, FirstSession, Fit, Installed, JobPurpose, KEEP_GOING,
+    LineMark, LocalChoice, LocalForm, LocalInfo, NO_MODEL, Onboarding, OnboardingAction, Preset,
+    ProjectForm, SET_UP_MODEL, ServerForm, Source, Step, Stop, Suggestion, context_label,
+    last_used,
 };
 pub use overlays::{
     Offer, PaletteAction, PaletteState, RECENT_KEPT, SWITCHER_REVEAL_SECS, SwitcherAction,

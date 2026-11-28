@@ -75,6 +75,12 @@ impl Picker for NativePicker {
             .add_filter("GGUF model", &["gguf"])
             .pick_file()
     }
+
+    fn pick_program(&self) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .set_title("Locate llama-server")
+            .pick_file()
+    }
 }
 
 // ---------------------------------------------------------------------------------------

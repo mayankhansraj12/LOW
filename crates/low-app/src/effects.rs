@@ -17,6 +17,10 @@ pub trait Picker: Send + Sync {
     fn pick_folder(&self) -> Option<PathBuf>;
     /// A `.gguf` model file.
     fn pick_model_file(&self) -> Option<PathBuf>;
+    /// A program: llama-server, for onboarding's "Locate…".
+    fn pick_program(&self) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// A picker that never picks anything (no dialogs available).
@@ -182,10 +186,20 @@ impl Executor {
                 return Some(Outcome::JobStarted { id, purpose });
             }
             Effect::CancelJob(id) => self.host.cancel_job(id),
+            Effect::DiscardJob(id) => {
+                // A running job is not discarded; onboarding asks only once it stopped.
+                self.host.discard_job(id);
+            }
+            Effect::PickServerBinary => {
+                return Some(Outcome::ServerBinaryPicked(self.picker.pick_program()));
+            }
             e @ (Effect::StoreKey { .. }
             | Effect::AddProvider { .. }
             | Effect::AddLocalModel(_)
-            | Effect::SetDefaultModel(_)) => {
+            | Effect::SetDefaultModel(_)
+            | Effect::SetServerBinary(_)
+            | Effect::SetDefaultMode(_)
+            | Effect::SetModelWindow { .. }) => {
                 let _ = self.writes.send(e);
             }
             Effect::Notify(n) => notify(ctx, &n, &NoOsNotifications),
@@ -299,6 +313,17 @@ fn write(setup: &Setup, host: &Host, e: Effect) -> Option<Outcome> {
         Effect::SetDefaultModel(model) => {
             Outcome::DefaultModelSet(reload(setup.set_default_model(&model)).map(|()| model))
         }
+        Effect::SetServerBinary(path) => {
+            Outcome::ServerBinarySet(reload(setup.set_server_binary(&path)))
+        }
+        Effect::SetDefaultMode(mode) => {
+            Outcome::DefaultModeSet(reload(setup.set_default_mode(mode)))
+        }
+        Effect::SetModelWindow {
+            provider,
+            model,
+            tokens,
+        } => Outcome::ProviderAdded(reload(setup.set_model_window(&provider, &model, tokens))),
         _ => return None,
     })
 }

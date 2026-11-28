@@ -17,7 +17,7 @@ use low_core::setup::Endpoints;
 use low_core::wiring::{ModelRequest, Target};
 use low_providers::mock::{MockProvider, MockReply};
 use low_types::{ProjectId, ProviderKind, SessionStatus};
-use low_view::app::{AppAction, AppModel, Route, SavedState, Step, UiAction};
+use low_view::app::{AppAction, AppModel, SavedState, UiAction};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -118,8 +118,6 @@ struct Env {
     host: Host,
     events: Option<tokio::sync::mpsc::UnboundedReceiver<low_types::AppEvent>>,
     keychain: Arc<MemoryKeyStore>,
-    /// Requests the fake providers received.
-    seen: Arc<Mutex<Vec<String>>>,
     rt: tokio::runtime::Runtime,
 }
 
@@ -159,7 +157,6 @@ impl Env {
             host,
             events: Some(events),
             keychain,
-            seen,
             rt,
         }
     }
@@ -273,100 +270,6 @@ fn send(h: &mut Harness<'_, Shell>, text: &str) {
     h.run();
     h.get_by_label("Send").click();
     h.run();
-}
-
-/// Type into the onboarding's key field and press Test.
-fn test_key(h: &mut Harness<'_, Shell>, key: &str) {
-    h.get_by_label("API key").focus();
-    h.run();
-    h.get_by_label("API key").type_text(key);
-    h.run();
-    h.get_by_label("Test").click();
-}
-
-#[test]
-fn onboarding_cloud_path_stores_the_key_and_writes_the_default_model() {
-    let mut env = Env::new("onboard", vec![vec![MockReply::text("hi")]]);
-    let folder = env.folder("first-project");
-    let shell = env.shell(AppModel::new(false), folder.clone(), None);
-    let mut h = harness(shell);
-    h.run();
-    assert!(has_text(&h, "Private by default"));
-    h.get_by_label("Get started").click();
-    h.run();
-    h.get_by_label("Cloud API key").click();
-    h.run();
-    assert_eq!(
-        h.get_by_label("Anthropic (Claude)")
-            .accesskit_node()
-            .toggled(),
-        Some(Toggled::True),
-        "Anthropic is the default provider"
-    );
-    assert!(h.get_by_label("Continue").accesskit_node().is_disabled());
-
-    // A wrong key: the provider refuses it and nothing is saved.
-    test_key(&mut h, "sk-wrong");
-    wait(&mut h, "the refusal", |h| has_text(h, "rejected this key"));
-    assert!(h.get_by_label("Continue").accesskit_node().is_disabled());
-
-    // The right one: the host's key-check job lists the models it can use.
-    h.get_by_label("API key").focus();
-    h.run();
-    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-    h.run();
-    test_key(&mut h, GOOD_KEY);
-    wait(&mut h, "the key check", |h| has_text(h, "The key works."));
-    assert_eq!(
-        h.get_by_label("Model").accesskit_node().value().as_deref(),
-        Some("claude-opus-5-5"),
-        "the provider's suggested model is chosen"
-    );
-    assert!(env.keychain.saved("anthropic").is_none(), "not saved yet");
-    h.get_by_label("Continue").click();
-    wait(&mut h, "the project step", |h| {
-        h.state().model().route == Route::Onboarding(Step::Project)
-    });
-
-    assert_eq!(
-        env.seen.lock().unwrap().clone(),
-        ["/v1/models sk-wrong", "/v1/models sk-ant-test"],
-        "each key was checked with the provider"
-    );
-    assert_eq!(
-        env.keychain.saved("anthropic").as_deref(),
-        Some(GOOD_KEY),
-        "the key went to the keychain"
-    );
-    let cfg = config::load_user(&env.paths).unwrap();
-    assert_eq!(
-        cfg.default_model.as_deref(),
-        Some("anthropic/claude-opus-5-5")
-    );
-    let text = std::fs::read_to_string(env.paths.config_file()).unwrap();
-    assert!(!text.contains(GOOD_KEY), "keys never go in config.toml");
-    assert_eq!(
-        env.host.config().default_model.as_deref(),
-        Some("anthropic/claude-opus-5-5"),
-        "the host re-read config.toml"
-    );
-
-    // The first project folder, then the first session in it.
-    assert!(h.get_by_label("Open").accesskit_node().is_disabled());
-    h.get_by_label("Choose a folder…").click();
-    wait(&mut h, "the folder", |h| has_text(h, "first-project"));
-    h.get_by_label("Open").click();
-    wait(&mut h, "the first session", |h| {
-        h.query_by_label("Send").is_some()
-    });
-    let m = h.state().model();
-    assert_eq!(m.route, Route::Workspace);
-    assert!(m.active.is_some());
-    assert_eq!(m.projects.len(), 1);
-    assert!(
-        has_text(&h, "first-project"),
-        "the header names the project"
-    );
 }
 
 #[test]

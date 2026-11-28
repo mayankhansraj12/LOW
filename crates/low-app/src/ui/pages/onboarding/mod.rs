@@ -1,493 +1,600 @@
-//! First run: welcome, where models run, the first project folder (ui-spec.md 6.3).
+//! First run (ui-spec.md 6.3): a top band with the mark, the stepper and "Skip for now";
+//! the step's page in a column 640 wide; and, after the welcome, a bottom band with "Back"
+//! and the main button. Enter presses the main button and Esc goes back, unless a control
+//! has focus. No sidebar.
 //!
-//! This is the A1 shell's onboarding, drawn until the onboarding package (E6) rebuilds it
-//! in this folder from the components of `ui::widgets`.
+//! The pages draw from [`AppModel::onboarding`] and report what the user did as
+//! [`OnboardingAction`]s; every decision (what is enabled, what a download shows) is in
+//! `low_view::app`.
 
 pub mod model;
 pub mod project;
 pub mod welcome;
 
-use crate::ui::theme::color;
-use crate::ui::widgets::Spinner;
-use egui::RichText;
-use low_view::Theme;
-use low_view::app::{
-    ApiKey, AppModel, Check, CloudProvider, OnboardingAction as A, Source, Step, UiAction,
+use crate::ui::UiCache;
+use crate::ui::icons::{self, Glyph, Icon};
+use crate::ui::theme::{self, Fit, Look, Type, look};
+use crate::ui::widgets::{self, Button, Menu};
+use egui::{
+    Align, Color32, CornerRadius, Frame, Key, Layout, Modifiers, Rect, Response, Role, Sense,
+    Stroke, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
 };
+use low_view::Theme;
+use low_view::app::{AppModel, OnboardingAction as A, Step, UiAction};
+
+/// The bottom band's height (ui-spec.md 4.4; no token).
+const FOOT_H: f32 = 56.0;
+/// A step's circle in the stepper, and the line between two steps (ui-spec.md 6.3).
+const STEP_DOT: f32 = 18.0;
+const STEP_LINE: f32 = 24.0;
 
 fn send(out: &mut Vec<UiAction>, a: A) {
     out.push(UiAction::Onboarding(a));
 }
 
-pub fn show(
-    root: &mut egui::Ui,
-    model: &AppModel,
-    step: Step,
-    theme: &Theme,
-    out: &mut Vec<UiAction>,
-) {
-    egui::CentralPanel::default().show(root, |ui| {
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                let width = ui.available_width().min(640.0);
-                let margin = ((ui.available_width() - width) / 2.0).max(0.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(margin);
-                    ui.vertical(|ui| {
-                        ui.set_width(width);
-                        ui.add_space(24.0);
-                        egui::Sides::new().show(
-                            ui,
-                            |ui| {
-                                ui.label(
-                                    RichText::new("Welcome to LOW")
-                                        .size(22.0)
-                                        .color(color(theme.colors.accent)),
-                                );
-                            },
-                            |ui| {
-                                ui.label(
-                                    RichText::new(format!(
-                                        "step {} of {}",
-                                        step.number(),
-                                        Step::COUNT
-                                    ))
-                                    .color(color(theme.colors.text_muted)),
-                                );
-                            },
-                        );
-                        ui.add_space(12.0);
-                        match step {
-                            Step::Welcome => welcome(ui, theme, out),
-                            Step::Models => models(ui, model, theme, out),
-                            Step::Project => project(ui, model, theme, out),
-                        }
-                        ui.add_space(24.0);
-                    });
+/// The onboarding route, as the A1 frame calls it.
+pub fn show(root: &mut Ui, model: &AppModel, step: Step, _theme: &Theme, out: &mut Vec<UiAction>) {
+    page(root, model, step, out);
+}
+
+/// The onboarding route in the form of ui-spec.md 12.3, for the shell's frame.
+pub fn screen(root: &mut Ui, model: &AppModel, _cache: &mut UiCache, out: &mut Vec<UiAction>) {
+    if let low_view::app::Route::Onboarding(step) = model.route {
+        page(root, model, step, out);
+    }
+}
+
+/// One step of onboarding, filling `root`.
+pub fn page(root: &mut Ui, model: &AppModel, step: Step, out: &mut Vec<UiAction>) {
+    let look = look(root);
+    let c = look.colors();
+    // Enter and Esc belong to the page only while no control has focus (7.2: focus starts
+    // nowhere on onboarding).
+    let free_keys = root.ctx().memory(|m| m.focused().is_none());
+    let width = root.max_rect().width();
+    let mut acted = Vec::new();
+    top_band(root, step, &mut acted);
+    if step != Step::Welcome {
+        bottom_band(root, model, step, &mut acted);
+    }
+    egui::CentralPanel::default()
+        .frame(Frame::new().fill(c.background))
+        .show(root, |ui| match step {
+            Step::Welcome => welcome::page(ui, &mut acted),
+            Step::Models => column(ui, |ui| {
+                model::page(ui, model, width, &mut acted);
+            }),
+            Step::Project => column(ui, |ui| project::page(ui, model, &mut acted)),
+        });
+    if free_keys && !Menu::any_open(root.ctx()) {
+        keys(root.ctx(), model, step, &mut acted);
+    }
+    out.extend(acted);
+}
+
+/// Enter presses the main button; Esc goes back.
+fn keys(ctx: &egui::Context, model: &AppModel, step: Step, out: &mut Vec<UiAction>) {
+    let (enter, esc) = ctx.input_mut(|i| {
+        (
+            i.consume_key(Modifiers::NONE, Key::Enter),
+            i.consume_key(Modifiers::NONE, Key::Escape),
+        )
+    });
+    let o = &model.onboarding;
+    if enter {
+        match step {
+            Step::Welcome => send(out, A::Start),
+            Step::Models if o.can_continue() => send(out, A::Continue),
+            Step::Project if o.can_start() => send(out, A::Finish),
+            _ => {}
+        }
+    }
+    if esc && step != Step::Welcome {
+        send(out, A::Back);
+    }
+}
+
+/// The page's column: 640 wide (less on a narrow window), centred, 32 below the band,
+/// scrolling when it is longer than the window.
+fn column(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    let look = look(ui);
+    let t = look.tokens();
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let w = ui.available_width();
+            let col = column_width(w, &look);
+            ui.horizontal_top(|ui| {
+                ui.add_space(((w - col) / 2.0).max(0.0));
+                ui.vertical(|ui| {
+                    ui.set_width(col);
+                    ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    ui.add_space(t.space.sp32);
+                    add(ui);
+                    ui.add_space(t.space.sp32);
                 });
             });
-    });
-}
-
-fn muted(ui: &mut egui::Ui, theme: &Theme, text: impl Into<String>) {
-    ui.add(egui::Label::new(RichText::new(text).color(color(theme.colors.text_muted))).wrap());
-}
-
-fn welcome(ui: &mut egui::Ui, theme: &Theme, out: &mut Vec<UiAction>) {
-    ui.add(
-        egui::Label::new(
-            "LOW is an AI agent for your project folders. It reads code, runs commands and \
-             edits files, and asks before it changes anything.",
-        )
-        .wrap(),
-    );
-    ui.add_space(8.0);
-    muted(
-        ui,
-        theme,
-        "Private by default: LOW sends nothing anywhere unless you choose a cloud model, and \
-         has no telemetry. API keys are kept in a file only you can read, never in config.toml.",
-    );
-    ui.add_space(16.0);
-    ui.horizontal(|ui| {
-        if ui.button("Get started").clicked() {
-            send(out, A::Start);
-        }
-        if ui.button("Skip for now").clicked() {
-            send(out, A::Skip);
-        }
-    });
-}
-
-/// "Back" and the main button of a page.
-fn footer(ui: &mut egui::Ui, primary: &str, enabled: bool, out: &mut Vec<UiAction>, on: A) {
-    ui.add_space(16.0);
-    ui.horizontal(|ui| {
-        if ui.button("Back").clicked() {
-            send(out, A::Back);
-        }
-        if ui
-            .add_enabled(enabled, egui::Button::new(primary))
-            .clicked()
-        {
-            send(out, on);
-        }
-        if ui.button("Skip for now").clicked() {
-            send(out, A::Skip);
-        }
-    });
-}
-
-fn check_line(ui: &mut egui::Ui, check: &Check, ok: &str, theme: &Theme) {
-    let k = &theme.colors;
-    match check {
-        Check::Idle => {}
-        Check::Running => {
-            ui.horizontal(|ui| {
-                ui.add(Spinner::row());
-                ui.label(RichText::new("Checking…").color(color(k.text_muted)));
-            });
-        }
-        Check::Done {
-            verified: true,
-            note,
-        } => {
-            ui.label(RichText::new(ok).color(color(k.success)));
-            if let Some(n) = note {
-                muted(ui, theme, n.as_str());
-            }
-        }
-        Check::Done {
-            verified: false,
-            note,
-        } => {
-            let text = note.as_deref().unwrap_or("Could not check it right now.");
-            ui.add(egui::Label::new(RichText::new(text).color(color(k.warning))).wrap());
-        }
-        Check::Failed(e) => {
-            ui.add(egui::Label::new(RichText::new(e).color(color(k.error))).wrap());
-        }
-    }
-}
-
-/// A drop-down of model ids.
-fn model_picker(
-    ui: &mut egui::Ui,
-    salt: &str,
-    models: &[String],
-    chosen: Option<&String>,
-    out: &mut Vec<UiAction>,
-    pick: impl Fn(String) -> A,
-) {
-    if models.is_empty() {
-        return;
-    }
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        let label = ui.label("Model");
-        let current = chosen.cloned().unwrap_or_default();
-        let r = egui::ComboBox::from_id_salt(salt)
-            .selected_text(if current.is_empty() {
-                "choose a model"
-            } else {
-                current.as_str()
-            })
-            .width(320.0)
-            .height(320.0)
-            .show_ui(ui, |ui| {
-                for m in models {
-                    if ui.selectable_label(Some(m) == chosen, m).clicked() {
-                        send(out, pick(m.clone()));
-                    }
-                }
-            });
-        let r = r.response.labelled_by(label.id);
-        r.widget_info(|| {
-            let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Model");
-            info.current_text_value = Some(current.clone());
-            info
         });
-    });
 }
 
-/// A label and the single-line text field it names; returns the new text when edited.
-fn field(
-    ui: &mut egui::Ui,
-    label: &str,
-    value: &str,
-    hint: &str,
-    password: bool,
-) -> Option<String> {
-    let mut text = value.to_string();
-    let l = ui.label(label);
-    let changed = ui
-        .add(
-            egui::TextEdit::singleline(&mut text)
-                .hint_text(hint)
-                .password(password)
-                .desired_width(360.0),
-        )
-        .labelled_by(l.id)
-        .changed();
-    changed.then_some(text)
+fn column_width(w: f32, look: &Look) -> f32 {
+    let t = look.tokens();
+    t.layout
+        .onboarding_column
+        .min(w - 2.0 * t.space.sp16)
+        .max(0.0)
 }
 
-fn models(ui: &mut egui::Ui, model: &AppModel, theme: &Theme, out: &mut Vec<UiAction>) {
-    let o = &model.onboarding;
-    ui.label(
-        RichText::new("Where should the model run?")
-            .size(16.0)
-            .strong(),
-    );
-    ui.add_space(6.0);
-    for (source, title, about) in [
-        (Source::Local, "On this computer", "private, free, slower"),
-        (Source::Cloud, "Cloud API key", "Claude, OpenAI, OpenRouter"),
-        (
-            Source::Server,
-            "A server I already run",
-            "Ollama, LM Studio, llama-server",
-        ),
-    ] {
-        ui.horizontal(|ui| {
-            if ui.radio(o.source == source, title).clicked() {
-                send(out, A::Source(source));
-            }
-            ui.label(RichText::new(about).color(color(theme.colors.text_muted)));
-        });
-    }
-    ui.separator();
-    match o.source {
-        Source::Local => local(ui, model, theme, out),
-        Source::Cloud => cloud(ui, model, theme, out),
-        Source::Server => server(ui, model, theme, out),
-    }
-    if let Some(e) = &o.error {
-        ui.add(egui::Label::new(RichText::new(e).color(color(theme.colors.error))).wrap());
-    }
-    let label = if o.saving { "Saving…" } else { "Continue" };
-    footer(ui, label, o.can_continue(), out, A::Continue);
-}
-
-fn local(ui: &mut egui::Ui, model: &AppModel, theme: &Theme, out: &mut Vec<UiAction>) {
-    let l = &model.onboarding.local;
-    let Some(info) = &l.info else {
-        ui.horizontal(|ui| {
-            ui.add(Spinner::row());
-            ui.label("Looking at this computer and its models…");
-        });
-        return;
-    };
-    muted(ui, theme, format!("This computer: {}", info.machine));
-    match &info.server {
-        Some(path) => muted(ui, theme, format!("llama-server: {path}")),
-        None => {
-            let warn = RichText::new("llama.cpp, which runs local models, is not installed yet.")
-                .color(color(theme.colors.warning));
-            ui.add(egui::Label::new(warn).wrap());
-            muted(
-                ui,
-                theme,
-                format!(
-                    "{}. You can choose a model now and install it afterwards.",
-                    info.install_hint
-                ),
+/// The top band: the mark and "LOW", the stepper centred, "Skip for now" at the right.
+fn top_band(root: &mut Ui, step: Step, out: &mut Vec<UiAction>) {
+    let look = look(root);
+    let t = look.tokens();
+    let c = look.colors();
+    egui::Panel::top("onboarding-top")
+        .exact_size(look.size.header)
+        .resizable(false)
+        .show_separator_line(false)
+        .frame(Frame::new().fill(c.background))
+        .show(root, |ui| {
+            let band = ui.max_rect();
+            ui.painter().hline(
+                band.x_range(),
+                band.bottom() - 0.5,
+                Stroke::new(t.stroke.hairline, c.border_subtle),
             );
-        }
-    }
-    ui.add_space(6.0);
-    if !info.models.is_empty() {
-        ui.label("Set up already:");
-    }
-    for m in &info.models {
-        if ui.radio(l.model.as_ref() == Some(m), m).clicked() {
-            send(out, A::LocalModel(m.clone()));
-        }
-    }
-    ui.add_space(6.0);
-    suggestions(ui, model, theme, out);
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        if ui
-            .add_enabled(!l.adding, egui::Button::new("Choose a .gguf file…"))
-            .clicked()
-        {
-            send(out, A::AddModelFile);
-        }
-        if l.adding {
-            ui.add(Spinner::row());
-        }
-    });
-    if let Some(e) = &l.error {
-        ui.add(egui::Label::new(RichText::new(e).color(color(theme.colors.error))).wrap());
-    }
+            // The mark and the name.
+            let y = band.center().y;
+            let icon = t.size.fixed.icon;
+            let x = band.left() + t.space.sp16;
+            icons::paint(
+                ui.painter(),
+                Icon::Logo,
+                pos2(x + icon / 2.0, y),
+                icon,
+                c.accent,
+            );
+            let g = look.layout(ui.ctx(), "LOW", Type::UiStrong, c.text_strong, Fit::Extend);
+            ui.painter().galley(
+                widgets::text_pos(x + icon + t.space.sp8, y, g.size().y),
+                g,
+                c.text_strong,
+            );
+            stepper(ui, band, step, out);
+            let skip = Button::new("Skip for now").ghost();
+            let w = skip.width(ui);
+            let h = look.size.control;
+            let r = Rect::from_min_size(
+                pos2(band.right() - t.space.sp8 - w, y - h / 2.0),
+                vec2(w, h),
+            );
+            if ui.put(r, skip).clicked() {
+                send(out, A::Skip);
+            }
+        });
 }
 
-/// Catalog models that fit, each with a download button, and the download in progress.
-fn suggestions(ui: &mut egui::Ui, model: &AppModel, theme: &Theme, out: &mut Vec<UiAction>) {
-    let l = &model.onboarding.local;
-    let Some(info) = &l.info else {
-        return;
-    };
-    if let Some(d) = &l.download {
-        let frac = if d.total > 0 {
-            d.done as f32 / d.total as f32
+/// The stepper: per step a circle 18 across and its label, joined by lines 24 long. Done
+/// steps can be clicked to go back.
+fn stepper(ui: &mut Ui, band: Rect, step: Step, out: &mut Vec<UiAction>) {
+    let look = look(ui);
+    let t = look.tokens();
+    let c = look.colors();
+    let gap = t.space.sp8;
+    let label_gap = t.space.sp6;
+    // Labels are `small` (the spec's weight 500 has no step of its own in the scale).
+    let labels: Vec<f32> = Step::ALL
+        .iter()
+        .map(|s| look.text_width(ui.ctx(), s.label(), Type::Small))
+        .collect();
+    let widths: Vec<f32> = labels.iter().map(|l| STEP_DOT + label_gap + l).collect();
+    let total = widths.iter().sum::<f32>() + (Step::ALL.len() - 1) as f32 * (2.0 * gap + STEP_LINE);
+    let y = band.center().y;
+    let mut x = band.center().x - total / 2.0;
+    let whole = Rect::from_min_size(pos2(x, y - STEP_DOT / 2.0), vec2(total, STEP_DOT));
+    let group = ui.interact(whole, ui.scope_id().with("stepper"), Sense::hover());
+    let name = format!("Step {} of {}", step.number(), Step::COUNT);
+    group.widget_info(|| WidgetInfo::labeled(Role::Group, true, &name));
+    let child = ui.new_child(
+        UiBuilder::new()
+            .max_rect(whole.expand(t.space.sp4))
+            .accessibility_parent(group.id),
+    );
+    for (i, s) in Step::ALL.into_iter().enumerate() {
+        let w = widths[i];
+        let r = Rect::from_min_size(pos2(x, y - STEP_DOT / 2.0), vec2(w, STEP_DOT));
+        let done = s.number() < step.number();
+        let current = s == step;
+        let mut hovered = false;
+        if done {
+            let resp = child.interact(
+                r.expand(t.space.sp2),
+                child.scope_id().with(i),
+                Sense::click(),
+            );
+            hovered = resp.hovered();
+            if resp.clicked() {
+                send(out, A::GoTo(s));
+            }
+            let label = s.label();
+            resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+            if widgets::state(ui, &resp, true, None).ring {
+                widgets::focus_ring(ui.painter(), r, STEP_DOT / 2.0, &look);
+            }
+        }
+        let p = ui.painter();
+        let dot = pos2(r.left() + STEP_DOT / 2.0, y);
+        let radius = STEP_DOT / 2.0 - 0.5;
+        let label_ink = if current {
+            c.text_strong
+        } else if done && hovered {
+            c.text
         } else {
-            0.0
+            c.text_muted
         };
-        ui.label(format!("Downloading {}…", d.model));
-        ui.add(
-            egui::ProgressBar::new(frac)
-                .desired_width(360.0)
-                .text(format!(
-                    "{:.1} of {:.1} GB",
-                    d.done as f64 / 1e9,
-                    d.total as f64 / 1e9
-                )),
-        );
-        if ui.button("Cancel download").clicked() {
-            send(out, A::CancelDownload);
+        if current {
+            p.circle_filled(dot, STEP_DOT / 2.0, c.accent);
+            let g = look.layout_numbers(
+                ui.ctx(),
+                s.number().to_string(),
+                Type::Micro,
+                c.on_accent,
+                Fit::Extend,
+            );
+            p.galley(dot - g.size() / 2.0, g, c.on_accent);
+        } else if done {
+            p.circle_stroke(dot, radius, Stroke::new(t.stroke.hairline, c.accent));
+            icons::paint(p, Glyph::Check, dot, t.size.fixed.status_glyph, c.accent);
+        } else {
+            p.circle_stroke(dot, radius, Stroke::new(t.stroke.hairline, c.border_strong));
+            let g = look.layout_numbers(
+                ui.ctx(),
+                s.number().to_string(),
+                Type::Micro,
+                c.text_muted,
+                Fit::Extend,
+            );
+            p.galley(dot - g.size() / 2.0, g, c.text_muted);
         }
-        return;
-    }
-    if info.suggestions.is_empty() {
-        muted(
-            ui,
-            theme,
-            "None of the suggested models fit in this computer's memory.",
+        let g = look.layout(ui.ctx(), s.label(), Type::Small, label_ink, Fit::Extend);
+        p.galley(
+            widgets::text_pos(r.left() + STEP_DOT + label_gap, y, g.size().y),
+            g,
+            label_ink,
         );
-        return;
+        x += w;
+        if i + 1 < Step::ALL.len() {
+            let line = Rect::from_min_size(
+                pos2(x + gap, y - t.stroke.hairline / 2.0),
+                vec2(STEP_LINE, t.stroke.hairline),
+            );
+            p.rect_filled(line, 0.0, c.border);
+            x += 2.0 * gap + STEP_LINE;
+        }
     }
-    ui.label("Suggested for this computer:");
-    for (i, s) in info.suggestions.iter().enumerate() {
-        ui.horizontal(|ui| {
-            let mark = if info.suggested == Some(i) {
-                " (suggested)"
-            } else {
-                ""
+}
+
+/// The bottom band: "Back" and the main button, right-aligned to the column.
+fn bottom_band(root: &mut Ui, model: &AppModel, step: Step, out: &mut Vec<UiAction>) {
+    let look = look(root);
+    let t = look.tokens();
+    let c = look.colors();
+    let o = &model.onboarding;
+    egui::Panel::bottom("onboarding-foot")
+        .exact_size(FOOT_H)
+        .resizable(false)
+        .show_separator_line(false)
+        .frame(Frame::new().fill(c.background))
+        .show(root, |ui| {
+            let band = ui.max_rect();
+            ui.painter().hline(
+                band.x_range(),
+                band.top() + 0.5,
+                Stroke::new(t.stroke.hairline, c.border_subtle),
+            );
+            let col = column_width(band.width(), &look);
+            let right = band.center().x + col / 2.0;
+            let (label, blocker, action) = match step {
+                Step::Project => (
+                    "Start",
+                    (!o.can_start()).then_some("Choose or tick a folder first"),
+                    A::Finish,
+                ),
+                _ => ("Continue", o.continue_blocker(), A::Continue),
             };
-            ui.label(format!("{} · {:.1} GB{mark}", s.name, s.size_gb));
-            let b = ui.small_button("Download").on_hover_text(&s.about);
-            let name = format!("Download {}", s.name);
-            b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
-            if b.clicked() {
-                send(out, A::Download(s.id.clone()));
+            let mut main = Button::new(label).primary().large();
+            if o.saving && step == Step::Models {
+                main = main.loading(true);
+            } else if let Some(why) = blocker {
+                main = main.disabled(why);
+            }
+            let back = Button::new("Back").large();
+            let h = look.size.control_lg;
+            let top = band.top() + t.space.sp12;
+            let main_w = main.width(ui);
+            let back_w = back.width(ui);
+            let main_r = Rect::from_min_size(pos2(right - main_w, top), vec2(main_w, h));
+            let back_r = Rect::from_min_size(
+                pos2(main_r.left() - t.space.sp8 - back_w, top),
+                vec2(back_w, h),
+            );
+            if ui.put(back_r, back).clicked() {
+                send(out, A::Back);
+            }
+            if ui.put(main_r, main).clicked() {
+                send(out, action);
             }
         });
-    }
-    if info.too_big > 0 {
-        muted(
-            ui,
-            theme,
-            format!(
-                "{} larger models are left out: they need more memory than this computer has.",
-                info.too_big
-            ),
+}
+
+// ---------------------------------------------------------------------------------------
+// What the pages share
+
+/// One run of text as a label node.
+pub(super) fn text(ui: &mut Ui, text: &str, ty: Type, color: Color32, fit: Fit) -> Response {
+    let look = look(ui);
+    let g = look.layout(ui.ctx(), text, ty, color, fit);
+    let (r, resp) = ui.allocate_exact_size(g.size(), Sense::hover());
+    let cut = g.elided;
+    ui.painter().galley(r.min, g, color);
+    let t = text.to_string();
+    resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, &t));
+    if cut { resp.on_hover_text(text) } else { resp }
+}
+
+/// Paint one line of text at `x`, centred on `y`, cut to `max_w`.
+pub(super) fn line_at(
+    ui: &mut Ui,
+    s: &str,
+    ty: Type,
+    color: Color32,
+    x: f32,
+    y: f32,
+    max_w: f32,
+) -> Rect {
+    let look = look(ui);
+    let g = look.layout(ui.ctx(), s, ty, color, Fit::Truncate(max_w.max(0.0)));
+    paint_galley(ui, g, color, x, y)
+}
+
+/// [`line_at`] for numbers that change in place, in tabular figures.
+pub(super) fn numbers_at(
+    ui: &mut Ui,
+    s: &str,
+    ty: Type,
+    color: Color32,
+    x: f32,
+    y: f32,
+    max_w: f32,
+) -> Rect {
+    let look = look(ui);
+    let g = look.layout_numbers(ui.ctx(), s, ty, color, Fit::Truncate(max_w.max(0.0)));
+    paint_galley(ui, g, color, x, y)
+}
+
+fn paint_galley(ui: &Ui, g: std::sync::Arc<egui::Galley>, color: Color32, x: f32, y: f32) -> Rect {
+    let r = Rect::from_min_size(widgets::text_pos(x, y, g.size().y), g.size());
+    ui.painter().galley(r.min, g, color);
+    r
+}
+
+/// The page's title in `title` type, and one line of `ui` `text_muted` under it.
+pub(super) fn heading(ui: &mut Ui, title: &str, line: &str) {
+    let look = look(ui);
+    let t = look.tokens();
+    let c = look.colors();
+    let w = ui.available_width();
+    let g = look.layout(ui.ctx(), title, Type::Title, c.text_strong, Fit::Wrap(w));
+    let (r, resp) = ui.allocate_exact_size(g.size(), Sense::hover());
+    ui.painter().galley(r.min, g, c.text_strong);
+    let name = title.to_string();
+    resp.widget_info(|| WidgetInfo::labeled(Role::Heading, true, &name));
+    ui.add_space(t.space.sp4);
+    text(ui, line, Type::Ui, c.text_muted, Fit::Wrap(w));
+}
+
+/// A section's heading in `subheading`, with a line in `small` `text_muted` after it.
+pub(super) fn section(ui: &mut Ui, title: &str, line: Option<&str>) {
+    let look = look(ui);
+    let t = look.tokens();
+    let c = look.colors();
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = t.space.sp8;
+        let g = look.layout(
+            ui.ctx(),
+            title,
+            Type::Subheading,
+            c.text_strong,
+            Fit::Extend,
         );
+        let (r, resp) = ui.allocate_exact_size(g.size(), Sense::hover());
+        ui.painter().galley(r.min, g, c.text_strong);
+        let name = title.to_string();
+        resp.widget_info(|| WidgetInfo::labeled(Role::Heading, true, &name));
+        if let Some(l) = line {
+            text(ui, l, Type::Small, c.text_muted, Fit::Extend);
+        }
+    });
+}
+
+/// A glyph or icon and a line of text: a check's result, a download's state.
+pub(super) fn state_line(
+    ui: &mut Ui,
+    mark: Option<(icons::Mark, Color32)>,
+    s: &str,
+    color: Color32,
+) {
+    let look = look(ui);
+    let t = look.tokens();
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = t.space.sp6;
+        if let Some((m, tint)) = mark {
+            let sz = match m {
+                icons::Mark::Glyph(_) => t.size.fixed.status_glyph,
+                icons::Mark::Icon(_) => t.size.fixed.icon_sm,
+            };
+            let h = look.line(Type::Ui);
+            let (r, _) = ui.allocate_exact_size(vec2(sz, h), Sense::hover());
+            icons::paint(ui.painter(), m, r.center(), sz, tint);
+        }
+        text(ui, s, Type::Ui, color, Fit::Truncate(ui.available_width()));
+    });
+}
+
+/// The corners of row `i` of `n` in a card: the first and last take the card's radius.
+pub(super) fn row_corners(i: usize, n: usize, radius: f32) -> CornerRadius {
+    let r = radius.round().clamp(0.0, 255.0) as u8;
+    CornerRadius {
+        nw: if i == 0 { r } else { 0 },
+        ne: if i == 0 { r } else { 0 },
+        sw: if i + 1 == n { r } else { 0 },
+        se: if i + 1 == n { r } else { 0 },
     }
 }
 
-fn cloud(ui: &mut egui::Ui, model: &AppModel, theme: &Theme, out: &mut Vec<UiAction>) {
-    let c = &model.onboarding.cloud;
-    ui.horizontal(|ui| {
-        for p in CloudProvider::ALL {
-            if ui.radio(c.provider == p, p.name()).clicked() {
-                send(out, A::Provider(p));
-            }
-        }
-    });
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("Get a key at").color(color(theme.colors.text_muted)));
-        ui.hyperlink(c.provider.key_url());
-    });
-    ui.horizontal(|ui| {
-        if let Some(k) = field(ui, "API key", c.key.expose(), "Paste your API key", true) {
-            send(out, A::Key(ApiKey::new(k)));
-        }
-        if ui
-            .add_enabled(!c.check.is_running(), egui::Button::new("Test"))
-            .on_hover_text("Check the key and list the models it can use")
-            .clicked()
-        {
-            send(out, A::TestKey);
-        }
-    });
-    if let Some(src) = &c.saved_key {
-        muted(ui, theme, format!("Or leave it empty to use {src}."));
-    }
-    check_line(ui, &c.check, "The key works.", theme);
-    if c.listing {
-        ui.horizontal(|ui| {
-            ui.add(Spinner::row());
-            ui.label("Loading the model list…");
-        });
-    }
-    model_picker(
-        ui,
-        "cloud-model",
-        &c.models,
-        c.model.as_ref(),
-        out,
-        A::CloudModel,
+/// Lay out `add` inside `rect` with `layout`.
+pub(super) fn cell<R>(
+    ui: &mut Ui,
+    rect: Rect,
+    layout: Layout,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    ui.scope_builder(UiBuilder::new().max_rect(rect).layout(layout), add)
+        .inner
+}
+
+pub(super) fn right_centered() -> Layout {
+    Layout::right_to_left(Align::Center)
+}
+
+pub(super) fn left_centered() -> Layout {
+    Layout::left_to_right(Align::Center)
+}
+
+/// One option of a radio group: where it is, whether it can be chosen, and its name and
+/// description for assistive technology.
+pub(super) struct Item {
+    pub rect: Rect,
+    pub enabled: bool,
+    pub name: String,
+    pub description: String,
+}
+
+/// What a radio group's options did this frame.
+pub(super) struct Group {
+    pub items: Vec<Response>,
+    /// An option clicked, or moved to with the arrow keys (not the current one).
+    pub chosen: Option<usize>,
+    /// The focus ring shows, on the current option.
+    pub ring: bool,
+}
+
+/// A radio group over the options `items` laid out in `rect` (allocated as `resp`): one Tab
+/// stop, the arrow keys move and choose, a click chooses (ui-spec.md 5.7, 7.2).
+pub(super) fn radio_group(
+    ui: &mut Ui,
+    name: &str,
+    rect: Rect,
+    resp: &Response,
+    items: &[Item],
+    value: Option<usize>,
+) -> Group {
+    let enabled = ui.is_enabled() && items.iter().any(|i| i.enabled);
+    let flags: Vec<bool> = items.iter().map(|i| i.enabled && enabled).collect();
+    let mut chosen = arrow_choice(ui, resp, value, &flags);
+    let ring = widgets::state(ui, resp, enabled, None).ring;
+    let child = ui.new_child(
+        UiBuilder::new()
+            .max_rect(rect)
+            .accessibility_parent(resp.id),
     );
+    let mut out = Vec::with_capacity(items.len());
+    for (i, it) in items.iter().enumerate() {
+        let live = flags[i];
+        let r = child.interact(
+            it.rect,
+            resp.id.with(i),
+            if live { Sense::CLICK } else { Sense::hover() },
+        );
+        if r.clicked() && live {
+            chosen = Some(i);
+        }
+        let selected = value == Some(i);
+        let (n, d) = (it.name.clone(), it.description.clone());
+        r.widget_info(|| WidgetInfo::selected(Role::RadioButton, live, selected, &n));
+        if !d.is_empty() {
+            ui.ctx()
+                .accesskit_node_builder(r.id, |node| node.set_description(d));
+        }
+        out.push(r);
+    }
+    let name = name.to_string();
+    resp.widget_info(|| WidgetInfo::labeled(Role::RadioGroup, enabled, &name));
+    Group {
+        items: out,
+        chosen: chosen.filter(|c| Some(*c) != value),
+        ring,
+    }
 }
 
-fn server(ui: &mut egui::Ui, model: &AppModel, theme: &Theme, out: &mut Vec<UiAction>) {
-    let s = &model.onboarding.server;
-    egui::Grid::new("server-form")
-        .num_columns(2)
-        .spacing([8.0, 6.0])
-        .show(ui, |ui| {
-            if let Some(u) = field(ui, "Address", &s.url, "http://127.0.0.1:1234/v1", false) {
-                send(out, A::ServerUrl(u));
-            }
-            ui.end_row();
-            if let Some(k) = field(ui, "API key", s.key.expose(), "only if it needs one", true) {
-                send(out, A::ServerKey(ApiKey::new(k)));
-            }
-            ui.end_row();
-            if let Some(n) = field(ui, "Name", &s.name, "lmstudio", false) {
-                send(out, A::ServerName(n));
-            }
-            ui.end_row();
-        });
-    match s.name_problem() {
-        Some(p) => ui.label(RichText::new(p).color(color(theme.colors.error))),
-        None => ui.label(
-            RichText::new(format!(
-                "Saved as [providers.{}] in config.toml.",
-                s.name.trim()
-            ))
-            .color(color(theme.colors.text_muted)),
-        ),
+/// The arrow keys of a radio group with focus: the option they move to, if any.
+fn arrow_choice(ui: &Ui, resp: &Response, value: Option<usize>, enabled: &[bool]) -> Option<usize> {
+    if !resp.has_focus() || enabled.is_empty() {
+        return None;
+    }
+    ui.memory_mut(|m| {
+        m.set_focus_lock_filter(
+            resp.id,
+            egui::EventFilter {
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                ..Default::default()
+            },
+        )
+    });
+    let (back, fwd) = ui.input_mut(|i| {
+        let back = i.consume_key(Modifiers::NONE, Key::ArrowUp)
+            | i.consume_key(Modifiers::NONE, Key::ArrowLeft);
+        let fwd = i.consume_key(Modifiers::NONE, Key::ArrowDown)
+            | i.consume_key(Modifiers::NONE, Key::ArrowRight);
+        (back, fwd)
+    });
+    if !(back || fwd) {
+        return None;
+    }
+    let n = enabled.len();
+    let mut i = value.unwrap_or(if fwd { n - 1 } else { 0 }).min(n - 1);
+    for _ in 0..n {
+        i = if fwd { (i + 1) % n } else { (i + n - 1) % n };
+        if enabled[i] {
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// The fill and outline of a radio card (ui-spec.md 5.7).
+pub(super) fn paint_card(ui: &Ui, r: Rect, selected: bool, hovered: bool, ring: bool) {
+    let look = look(ui);
+    let t = look.tokens();
+    let c = look.colors();
+    let p = widgets::painter(ui);
+    let radius = theme::corner(t.radius.md);
+    p.rect_filled(r, radius, c.surface);
+    let outline = if selected {
+        p.rect_filled(r, radius, c.accent_soft);
+        c.accent
+    } else if hovered {
+        c.border_strong
+    } else {
+        c.border
     };
-    ui.add_space(4.0);
-    if ui
-        .add_enabled(!s.check.is_running(), egui::Button::new("Connect"))
-        .on_hover_text("Ask the server which models it has")
-        .clicked()
-    {
-        send(out, A::TestServer);
-    }
-    check_line(ui, &s.check, "The server answered.", theme);
-    model_picker(
-        ui,
-        "server-model",
-        &s.models,
-        s.model.as_ref(),
-        out,
-        A::ServerModel,
+    p.rect_stroke(
+        r,
+        radius,
+        Stroke::new(t.stroke.hairline, outline),
+        egui::StrokeKind::Inside,
     );
-}
-
-fn project(ui: &mut egui::Ui, model: &AppModel, theme: &Theme, out: &mut Vec<UiAction>) {
-    let f = &model.onboarding.project;
-    ui.label(RichText::new("Pick a project folder").size(16.0).strong());
-    ui.add_space(4.0);
-    muted(
-        ui,
-        theme,
-        "LOW works in one folder at a time. It reads the files there and asks before it runs \
-         a command or changes a file.",
-    );
-    ui.add_space(8.0);
-    for p in model.projects.iter().take(8) {
-        let r = ui
-            .radio(f.existing.as_ref() == Some(&p.id), &p.name)
-            .on_hover_text(p.path.display().to_string());
-        if r.clicked() {
-            send(out, A::ChooseProject(p.id.clone()));
-        }
+    if selected && ring {
+        widgets::focus_ring(&p, r, t.radius.md, &look);
     }
-    ui.horizontal(|ui| {
-        if ui.button("Choose a folder…").clicked() {
-            send(out, A::PickFolder);
-        }
-        if let Some(path) = &f.path {
-            ui.label(RichText::new(path.display().to_string()).monospace());
-        }
-    });
-    footer(ui, "Open", f.is_chosen(), out, A::Finish);
 }
