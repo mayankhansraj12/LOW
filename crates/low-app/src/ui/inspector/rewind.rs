@@ -217,15 +217,24 @@ pub fn show(
         "\u{201C}{}\u{201D}",
         cut(ctx, first_line(&r.message), inner_w)
     );
-    // Cancel is the default either way: the rewind cannot be undone. (`Dialog` makes the
-    // default its main action unless it is destructive, so it is that.)
+    // Cancel is the default either way: the rewind cannot be undone. The main button is a
+    // solid danger one when files change, a primary one when they do not, and disabled
+    // during a turn ("Stop the turn first").
+    let now_chosen = RewindChoice::ALL[r.choice.min(2)];
     let mut d = Dialog::new(DIALOG, TITLE)
         .text(quote)
-        .destructive()
         .action(DialogAction::cancel("Cancel"));
-    if !busy {
-        d = d.action(DialogAction::main(ACTION));
-    }
+    d = if now_chosen.changes_files(preview) {
+        d.destructive()
+    } else {
+        d.cancel_default()
+    };
+    let main = DialogAction::main(ACTION);
+    d = d.action(if busy {
+        main.disabled(STOP_FIRST)
+    } else {
+        main
+    });
     let mut stop = false;
     let choice = &mut r.choice;
     let outcome = d.show(ctx, |ui| {
@@ -297,27 +306,16 @@ fn contents(
     ui.add_space(t.space.sp8);
     text(ui, chosen.note(), Type::Ui, c.text_muted, Fit::Wrap(w));
     if busy {
-        // `Dialog` cannot disable an action of its own, so the main button sits here.
+        // "Stop turn" beside the disabled main button, at the right.
         ui.add_space(t.space.sp8);
         let ghost = Button::new(names::STOP_TURN).ghost().large().in_dialog();
-        let main = Button::new(ACTION).large().in_dialog();
-        let main = if chosen.changes_files(preview) {
-            main.danger_solid()
-        } else {
-            main.primary()
-        };
-        let gap = t.space.sp8;
-        let row_w = ghost.width(ui) + gap + main.width(ui);
         ui.allocate_ui_with_layout(
             vec2(w, look.size.control_lg),
-            Layout::left_to_right(Align::Center),
+            Layout::right_to_left(Align::Center),
             |ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                ui.add_space((w - row_w).max(0.0));
                 if ui.add(ghost).clicked() {
                     *stop = true;
                 }
-                ui.add(main.disabled(STOP_FIRST));
             },
         );
     }

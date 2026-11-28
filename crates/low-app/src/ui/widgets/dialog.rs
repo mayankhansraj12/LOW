@@ -30,6 +30,8 @@ pub enum ActionKind {
 pub struct DialogAction<'a> {
     pub label: Cow<'a, str>,
     pub kind: ActionKind,
+    /// Why it cannot be used now (its tooltip); `None`: it can.
+    pub disabled: Option<Cow<'a, str>>,
 }
 
 impl<'a> DialogAction<'a> {
@@ -37,6 +39,7 @@ impl<'a> DialogAction<'a> {
         Self {
             label: label.into(),
             kind: ActionKind::Cancel,
+            disabled: None,
         }
     }
 
@@ -44,6 +47,7 @@ impl<'a> DialogAction<'a> {
         Self {
             label: label.into(),
             kind: ActionKind::Main,
+            disabled: None,
         }
     }
 
@@ -51,7 +55,14 @@ impl<'a> DialogAction<'a> {
         Self {
             label: label.into(),
             kind: ActionKind::Other,
+            disabled: None,
         }
+    }
+
+    /// Shown but not usable, with why ("Stop the turn first"); it is never the default.
+    pub fn disabled(mut self, reason: impl Into<Cow<'a, str>>) -> Self {
+        self.disabled = Some(reason.into());
+        self
     }
 }
 
@@ -70,6 +81,8 @@ pub struct Dialog<'a> {
     title: Cow<'a, str>,
     text: Option<Cow<'a, str>>,
     destructive: bool,
+    /// Cancel is the default though the main action is not destructive.
+    cancel_default: bool,
     actions: Vec<DialogAction<'a>>,
 }
 
@@ -80,6 +93,7 @@ impl<'a> Dialog<'a> {
             title: title.into(),
             text: None,
             destructive: false,
+            cancel_default: false,
             actions: Vec::new(),
         }
     }
@@ -96,15 +110,27 @@ impl<'a> Dialog<'a> {
         self
     }
 
+    /// Cancel is the default button, the main one primary: an action that cannot be undone
+    /// but destroys nothing this time (a rewind that changes no file).
+    pub fn cancel_default(mut self) -> Self {
+        self.cancel_default = true;
+        self
+    }
+
     pub fn action(mut self, action: DialogAction<'a>) -> Self {
         self.actions.push(action);
         self
     }
 
-    /// The index of the default button: Cancel in a destructive dialog, else the main one.
+    /// The index of the default button: Cancel in a destructive dialog (or one that asks
+    /// for it), else the main one; never a disabled one.
     fn default_action(&self) -> Option<usize> {
-        let find = |k: ActionKind| self.actions.iter().position(|a| a.kind == k);
-        if self.destructive {
+        let find = |k: ActionKind| {
+            self.actions
+                .iter()
+                .position(|a| a.kind == k && a.disabled.is_none())
+        };
+        if self.destructive || self.cancel_default {
             find(ActionKind::Cancel).or_else(|| find(ActionKind::Main))
         } else {
             find(ActionKind::Main).or_else(|| find(ActionKind::Cancel))
@@ -208,6 +234,9 @@ impl<'a> Dialog<'a> {
                     for i in order {
                         let a = &self.actions[i];
                         let mut b = Button::new(a.label.clone()).large().in_dialog();
+                        if let Some(why) = &a.disabled {
+                            b = b.disabled(why.clone());
+                        }
                         if a.kind == ActionKind::Main {
                             b = if self.destructive {
                                 b.danger_solid()

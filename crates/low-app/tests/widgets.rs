@@ -682,6 +682,58 @@ fn a_destructive_dialog_starts_on_cancel_and_esc_cancels() {
     );
 }
 
+/// A dialog whose main action is primary can still have Cancel as its default, and an
+/// action can be disabled with why: it is never the default and cannot be chosen.
+#[test]
+fn a_dialog_can_disable_its_main_action_and_default_to_cancel() {
+    use low_app::ui::widgets::{Dialog, DialogAction, DialogOutcome};
+    #[derive(Default)]
+    struct S {
+        busy: bool,
+        outcome: Option<DialogOutcome>,
+    }
+    let mut h = Harness::builder()
+        .with_size(vec2(800.0, 600.0))
+        .build_ui_state(
+            |ui, s: &mut S| {
+                let main = DialogAction::main("Rewind");
+                let main = if s.busy {
+                    main.disabled("Stop the turn first")
+                } else {
+                    main
+                };
+                let o = Dialog::new("t", "Rewind to this message?")
+                    .cancel_default()
+                    .action(DialogAction::cancel("Cancel"))
+                    .action(main)
+                    .show(ui.ctx(), |_| ());
+                if o.is_some() {
+                    s.outcome = o;
+                }
+            },
+            S {
+                busy: true,
+                outcome: None,
+            },
+        );
+    h.run();
+    assert!(h.get_by_role_and_label(Role::Button, "Cancel").is_focused());
+    let main = h.get_by_role_and_label(Role::Button, "Rewind");
+    assert!(main.accesskit_node().is_disabled());
+    main.click();
+    h.run();
+    assert_eq!(h.state().outcome, None, "a disabled action is not chosen");
+    h.state_mut().busy = false;
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(
+        h.state().outcome,
+        Some(DialogOutcome::Cancelled),
+        "Cancel is the default"
+    );
+}
+
 #[test]
 fn a_popover_takes_focus_and_gives_it_back() {
     let mut h = harness();
