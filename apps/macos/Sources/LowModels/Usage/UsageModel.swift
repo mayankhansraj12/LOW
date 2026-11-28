@@ -498,13 +498,14 @@ public final class UsageModel: AppPart {
         return out
     }
 
-    /// The first model without a price, for "Add a price…": its provider and id.
+    /// The model "Add a price…" names (6.13): its provider and id. The first none of whose
+    /// requests has a price, else the first with an unpriced request.
     public var unpricedModel: (provider: String, model: String)? {
         guard let summary else { return nil }
         let rows = summary.group == .model ? summary.rows : []
-        guard let row = rows.first(where: { ($0.totals.unpriced ?? 0) > 0 }) else {
-            return nil
-        }
+        let unpriced = rows.filter { ($0.totals.unpriced ?? 0) > 0 }
+        guard let row = unpriced.first(where: { $0.totals.costUsd == nil }) ?? unpriced.first
+        else { return nil }
         let parts = row.key.split(separator: "/", maxSplits: 1).map(String.init)
         if parts.count == 2 { return (row.provider ?? parts[0], parts[1]) }
         return (row.provider ?? "", row.label)

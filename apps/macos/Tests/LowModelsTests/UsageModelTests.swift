@@ -83,6 +83,39 @@ struct UsageModelTests {
         #expect(host.params(of: "jobs.start").isEmpty)
     }
 
+    @Test("Add a price… names a model with no priced request before a partly priced one")
+    func unpricedRule() async throws {
+        let all = try Self.data("by_model").decode(UsageSummary.self)
+        // Claude's row becomes partly priced: 4 of its requests have no price.
+        var partly = all
+        partly.rows[0].totals.unpriced = 4
+        var onlyPartly = partly
+        onlyPartly.rows.removeAll { $0.key == "openai/gpt-x" }
+        for (summary, expected) in [
+            (all, "openai/gpt-x"), (partly, "openai/gpt-x"),
+            (onlyPartly, "anthropic/claude-opus-5-5"),
+        ] {
+            let host = FakeHost()
+            host.reply(RPC.UsageSummary.self, with: summary)
+            let model = UsageModel(client: host, env: .testing(hello: Self.hello()))
+            model.open(nil, current: nil)
+            model.appeared()
+            await model.settled()
+            let named = try #require(model.unpricedModel)
+            #expect("\(named.provider)/\(named.model)" == expected)
+        }
+        // A day's rows name no model.
+        var byDay = all
+        byDay.group = .day
+        let host = FakeHost()
+        host.reply(RPC.UsageSummary.self, with: byDay)
+        let model = UsageModel(client: host, env: .testing(hello: Self.hello()))
+        model.open(nil, current: nil)
+        model.appeared()
+        await model.settled()
+        #expect(model.unpricedModel == nil)
+    }
+
     @Test("`/usage day`, `all` and an unknown range open on their ranges")
     func ranges() async throws {
         let (host, model) = try Self.make()
