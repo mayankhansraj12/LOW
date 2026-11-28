@@ -42,5 +42,7 @@ the reason "LOW has no public address yet.", and a check makes no request at all
 
 - `latest` is the newer of this version and the release's, so `latest == current` means
   there is nothing newer;
-- `latest` and `url` are left out while there is no releases address;
+- `latest` and `url` are left out while there is no releases address; `hello`'s
+  `has_releases` says whether there is one (left out when there is none), and the buttons
+  follow it;
 - a failed request is the error `io`, with the reason as its message.
