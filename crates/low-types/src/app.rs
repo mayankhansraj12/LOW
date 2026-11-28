@@ -434,6 +434,56 @@ mod tests {
     use super::*;
 
     #[test]
+    fn sign_in_jobs_and_accounts_round_trip() {
+        let spec: JobSpec =
+            serde_json::from_str(r#"{"kind":"sign_in","provider":"chatgpt"}"#).unwrap();
+        assert_eq!(
+            spec,
+            JobSpec::SignIn {
+                provider: "chatgpt".into(),
+                consent: false,
+                fresh: false
+            }
+        );
+        assert_eq!(spec.title(), "Sign in to ChatGPT");
+        let out = JobSpec::SignOut {
+            provider: "chatgpt-work".into(),
+        };
+        assert_eq!(out.title(), "Sign out of ChatGPT");
+        let text = serde_json::to_string(&out).unwrap();
+        assert_eq!(text, r#"{"kind":"sign_out","provider":"chatgpt-work"}"#);
+        let ev = JobEvent::OpenUrl {
+            url: "http://127.0.0.1:1/auth/start?a=x".into(),
+        };
+        let back: JobEvent = serde_json::from_str(&serde_json::to_string(&ev).unwrap()).unwrap();
+        assert_eq!(back, ev);
+        let r = SignInResult {
+            provider: "chatgpt".into(),
+            account: AccountInfo {
+                state: SignInState::SignedIn,
+                label: Some("ada@example.com".into()),
+                email: Some("ada@example.com".into()),
+                plan_usage: true,
+            },
+            first_time: true,
+        };
+        assert_eq!(
+            serde_json::to_value(&r).unwrap(),
+            serde_json::json!({"provider":"chatgpt","first_time":true,"account":{
+                "state":"signed_in","label":"ada@example.com","email":"ada@example.com",
+                "plan_usage":true}})
+        );
+        let none: AccountInfo = serde_json::from_str(r#"{"state":"signed_out"}"#).unwrap();
+        assert_eq!(none.state, SignInState::SignedOut);
+        assert!(!none.plan_usage && none.label.is_none());
+        assert_eq!(
+            serde_json::to_string(&AccountInfo::default()).unwrap(),
+            r#"{"state":"none","plan_usage":false}"#
+        );
+        assert_eq!(CHATGPT_USAGE_URL, "https://chatgpt.com/settings/usage");
+    }
+
+    #[test]
     fn app_events_round_trip() {
         let e = AppEvent::Status {
             id: SessionId("s1".into()),
