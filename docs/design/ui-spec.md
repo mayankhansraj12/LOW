@@ -2985,7 +2985,7 @@ into "Tokens".
   `refresh`, when the import job ends, and when a session's status leaves "running" while
   the page is the route (at most once every 5 seconds).
 - No timers, no animation, no polling.
-- The chart is at most 276 flat rectangles with whole-point heights. Its geometry is cached
+- The chart is at most 315 flat rectangles (105 weekly bars of three segments) with whole-point heights. Its geometry is cached
   by data version, width, metric and theme. The tooltip repaints only when the hovered bar
   changes. egui: `painter.rect_filled`; SwiftUI: one `Canvas`, no Swift Charts, no implicit
   animation.
