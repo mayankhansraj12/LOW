@@ -242,16 +242,32 @@ pub fn count_shadows(ctx: &Context) -> u32 {
     })
 }
 
-/// Frames drawn in a phase, and over how long.
+/// Frames drawn in a phase, and over how long. The frames of the phase's first step
+/// (`settle`: a reading step, a streaming frame) are left out: they show the phase
+/// beginning (the message, the new status, egui's second pass of a new layout), not the
+/// progress whose rate is limited.
 #[derive(Clone, Copy, Debug, Default)]
 struct Rate {
+    settle: Duration,
+    began: Option<Instant>,
     frames: u32,
     first: Option<Instant>,
     last: Option<Instant>,
 }
 
 impl Rate {
+    fn new(settle: Duration) -> Rate {
+        Rate {
+            settle,
+            ..Rate::default()
+        }
+    }
+
     fn frame(&mut self, now: Instant) {
+        let began = *self.began.get_or_insert(now);
+        if now - began < self.settle {
+            return;
+        }
         self.frames += 1;
         self.first.get_or_insert(now);
         self.last = Some(now);
@@ -294,6 +310,11 @@ pub fn cause_name(c: &egui::RepaintCause) -> String {
 /// changes among them) and from sessions.
 pub fn from_the_inbox(c: &egui::RepaintCause) -> bool {
     c.file.ends_with("bus.rs")
+}
+
+/// The self-test's own repaint requests: the timers that end its settle and idle windows.
+pub fn from_the_driver(c: &egui::RepaintCause) -> bool {
+    c.file.ends_with("selftest.rs")
 }
 
 // ---------------------------------------------------------------------------------------
@@ -375,8 +396,8 @@ impl Driver {
             frames: 0,
             frame_ms: Vec::new(),
             stage: Stage::Opening(Instant::now()),
-            read: Rate::default(),
-            stream: Rate::default(),
+            read: Rate::new(crate::bus::read_frame()),
+            stream: Rate::new(crate::bus::STREAM_FRAME),
             memory_mb: None,
             workspace: Window::default(),
             window: Window::default(),
@@ -545,7 +566,14 @@ impl Driver {
         }
         let causes = ctx.repaint_causes();
         let background = matches!(next, Next::Case(i) if self.cases[i] == Case::Background);
-        if background && !causes.is_empty() && causes.iter().all(from_the_inbox) {
+        // The driver's own timer (the end of the window) is among the causes egui lists
+        // for any frame drawn while it waits; it is not what drew the frame.
+        if background
+            && causes.iter().any(from_the_inbox)
+            && causes
+                .iter()
+                .all(|c| from_the_inbox(c) || from_the_driver(c))
+        {
             self.window.allowed += 1;
             return;
         }
@@ -852,5 +880,15 @@ mod tests {
             r.frame(t + Duration::from_millis(100 * i));
         }
         assert!((r.per_second().unwrap() - 10.0).abs() < 1e-9);
+        // The frames of the first step are the phase beginning: not counted.
+        let mut r = Rate::new(Duration::from_millis(250));
+        for ms in [0, 8, 12, 40] {
+            r.frame(t + Duration::from_millis(ms));
+        }
+        assert_eq!(r.per_second(), None);
+        for i in 1..=4 {
+            r.frame(t + Duration::from_millis(250 * i));
+        }
+        assert!((r.per_second().unwrap() - 4.0).abs() < 1e-9);
     }
 }
