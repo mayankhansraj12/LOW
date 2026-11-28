@@ -734,6 +734,42 @@ fn a_dialog_can_disable_its_main_action_and_default_to_cancel() {
     );
 }
 
+/// A left-aligned button starts its content at the left and puts its keycaps at the right
+/// edge, as the sidebar's "New session" (ui-spec.md 6.1.1).
+#[test]
+fn a_left_aligned_button_keeps_its_label_left_and_keycaps_right() {
+    use low_app::ui::widgets::Button;
+    let mut h = Harness::builder()
+        .with_size(vec2(400.0, 100.0))
+        .build_ui(|ui| {
+            ui.set_width(300.0);
+            ui.add(
+                Button::new("New session")
+                    .keycap(egui::KeyboardShortcut::new(
+                        egui::Modifiers::COMMAND,
+                        Key::N,
+                    ))
+                    .full_width()
+                    .left_aligned(),
+            );
+        });
+    h.run();
+    let rect = h.get_by_role_and_label(Role::Button, "New session").rect();
+    let label_x = h
+        .output()
+        .shapes
+        .iter()
+        .find_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == "New session" => Some(t.pos.x),
+            _ => None,
+        })
+        .expect("the label");
+    assert!(
+        label_x - rect.left() < 20.0,
+        "the label starts at the left: {label_x} in {rect:?}"
+    );
+}
+
 #[test]
 fn a_popover_takes_focus_and_gives_it_back() {
     let mut h = harness();

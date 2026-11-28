@@ -121,6 +121,7 @@ fn top_part(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<Ui
         .icon(Icon::Plus)
         .keycap(mod_keys(ui, Key::N))
         .full_width()
+        .left_aligned()
         .enabled(!model.engine.is_down());
     if ui.add(new).clicked() {
         out.push(UiAction::NewSession(None));

@@ -63,6 +63,8 @@ pub struct Button<'a> {
     menu: bool,
     dialog: bool,
     full_width: bool,
+    /// The content starts at the left, the keycaps at the right edge.
+    left: bool,
     focusable: bool,
     preview: Option<Preview>,
 }
@@ -82,6 +84,7 @@ impl<'a> Button<'a> {
             menu: false,
             dialog: false,
             full_width: false,
+            left: false,
             focusable: true,
             preview: None,
         }
@@ -168,6 +171,13 @@ impl<'a> Button<'a> {
     }
 
     /// As wide as the space it is in.
+    /// Content at the left and keycaps at the right ("New session" in the sidebar,
+    /// ui-spec.md 6.1.1), for a button wider than its content.
+    pub fn left_aligned(mut self) -> Self {
+        self.left = true;
+        self
+    }
+
     pub fn full_width(mut self) -> Self {
         self.full_width = true;
         self
@@ -369,7 +379,11 @@ impl Widget for Button<'_> {
             // The content, centred in the button.
             let inner = w - 2.0 * pad;
             let content = (lead + label_w + keys_w + chevron_w).min(inner);
-            let mut x = rect.left() + pad + (inner - content).max(0.0) / 2.0;
+            let mut x = if self.left {
+                rect.left() + pad
+            } else {
+                rect.left() + pad + (inner - content).max(0.0) / 2.0
+            };
             let y = rect.center().y;
             if loading {
                 icons::paint(
@@ -398,6 +412,10 @@ impl Widget for Button<'_> {
             p.galley(text_pos(x, y, label.size().y), label.clone(), paint.text);
             cut = label.elided;
             x += label.size().x;
+            if self.left {
+                // The keycaps (and the chevron) sit at the right edge.
+                x = x.max(rect.right() - pad - keys_w - chevron_w);
+            }
             if let Some(keys) = &self.keys {
                 let filled = self.enabled && ui.is_enabled();
                 let on = match self.variant {
