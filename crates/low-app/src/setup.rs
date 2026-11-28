@@ -18,6 +18,7 @@ use std::time::Duration;
 
 fn kind(p: CloudProvider) -> ProviderType {
     match p {
+        CloudProvider::ChatGpt => ProviderType::Chatgpt,
         CloudProvider::Anthropic => ProviderType::Anthropic,
         CloudProvider::OpenAi => ProviderType::Openai,
         CloudProvider::OpenRouter => ProviderType::Openrouter,

@@ -281,6 +281,8 @@ pub struct AppModel {
     pub recent: Vec<SessionId>,
     /// What notifications keep: settings, focus, what stands for each session (6.7).
     pub notify: NotifyState,
+    /// "You're using your ChatGPT plan" is shown: the first sign-in that allows plan use.
+    pub plan_welcome: bool,
     next_toast: u64,
 }
 
@@ -327,6 +329,7 @@ impl AppModel {
             switcher: SwitcherState::default(),
             recent: Vec::new(),
             notify: NotifyState::default(),
+            plan_welcome: false,
             next_toast: 1,
         }
     }

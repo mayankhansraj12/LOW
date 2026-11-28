@@ -7,12 +7,14 @@
 //! download's events map to the states of ui-spec.md 6.5 through [`Download::apply`].
 
 use super::action::{ApiKey, Effect, Outcome};
+use super::chatgpt::{self, SignInWait};
 use super::model::{AppModel, Route, Starting};
 use crate::format;
 use low_types::{
-    JobEvent, JobId, JobSpec, KeyCheck, KeyCheckResult, Level, ModelList, PermissionMode,
-    ProjectId, PulledModel,
+    AccountInfo, JobEvent, JobId, JobSpec, KeyCheck, KeyCheckResult, Level, ModelList,
+    PermissionMode, ProjectId, PulledModel, SignInResult,
 };
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// The onboarding pages, in order.
@@ -63,7 +65,7 @@ pub enum Source {
     /// A model file on this computer, run by llama-server.
     #[default]
     Local,
-    /// A cloud API key.
+    /// A ChatGPT plan (sign in) or a cloud API key.
     Cloud,
     /// An OpenAI-compatible server the user already runs (Ollama, LM Studio, llama-server).
     Server,
@@ -85,7 +87,7 @@ impl Source {
     pub fn about(self) -> &'static str {
         match self {
             Self::Local => "Private, free, slower",
-            Self::Cloud => "Claude, OpenAI, OpenRouter",
+            Self::Cloud => "ChatGPT plan, or an API key: Claude, OpenAI, OpenRouter",
             Self::Server => "Ollama, LM Studio, llama-server",
         }
     }
@@ -93,18 +95,26 @@ impl Source {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum CloudProvider {
+    /// A ChatGPT plan, through Sign in with ChatGPT: no key.
     #[default]
+    ChatGpt,
     Anthropic,
     OpenAi,
     OpenRouter,
 }
 
 impl CloudProvider {
-    pub const ALL: [CloudProvider; 3] = [Self::Anthropic, Self::OpenAi, Self::OpenRouter];
+    pub const ALL: [CloudProvider; 4] = [
+        Self::ChatGpt,
+        Self::Anthropic,
+        Self::OpenAi,
+        Self::OpenRouter,
+    ];
 
     /// The provider id in config.toml and the credentials file.
     pub fn id(self) -> &'static str {
         match self {
+            Self::ChatGpt => chatgpt::CHATGPT,
             Self::Anthropic => "anthropic",
             Self::OpenAi => "openai",
             Self::OpenRouter => "openrouter",
@@ -113,6 +123,7 @@ impl CloudProvider {
 
     pub fn name(self) -> &'static str {
         match self {
+            Self::ChatGpt => "ChatGPT plan",
             Self::Anthropic => "Anthropic",
             Self::OpenAi => "OpenAI",
             Self::OpenRouter => "OpenRouter",
@@ -122,19 +133,26 @@ impl CloudProvider {
     /// What its models are, beside its name.
     pub fn about(self) -> &'static str {
         match self {
+            Self::ChatGpt => "Sign in with your ChatGPT account; no API key",
             Self::Anthropic => "Claude models",
             Self::OpenAi => "GPT models",
             Self::OpenRouter => "Models from many vendors with one key",
         }
     }
 
-    /// Where to create a key.
+    /// Where to create a key (for the ChatGPT plan: where its usage is managed).
     pub fn key_url(self) -> &'static str {
         match self {
+            Self::ChatGpt => low_types::CHATGPT_USAGE_URL,
             Self::Anthropic => "https://console.anthropic.com/settings/keys",
             Self::OpenAi => "https://platform.openai.com/api-keys",
             Self::OpenRouter => "https://openrouter.ai/settings/keys",
         }
+    }
+
+    /// The user signs in instead of pasting a key.
+    pub fn signs_in(self) -> bool {
+        self == Self::ChatGpt
     }
 }
 
@@ -170,8 +188,11 @@ impl Check {
 pub enum JobPurpose {
     /// Check a cloud API key (it lists the models when the provider allows).
     KeyCheck(CloudProvider),
-    /// The cloud provider's model list, when the key check gave none.
+    /// The cloud provider's model list, when the key check gave none (and the ChatGPT
+    /// plan's, after signing in).
     CloudModels(CloudProvider),
+    /// Sign in to the ChatGPT plan in the browser.
+    SignIn(CloudProvider),
     /// The models of a server the user runs, by the address typed.
     ServerModels { url: String },
     /// Download a catalog model or a Hugging Face repository.
@@ -659,13 +680,49 @@ pub struct CloudForm {
     /// The model to choose first once the models are listed, when the provider has one.
     pub suggested: Option<String>,
     pub check: Check,
-    /// The model list is being fetched after the key check.
+    /// The model list is being fetched after the key check (or the sign-in).
     pub listing: bool,
     pub models: Vec<String>,
     pub model: Option<String>,
+    /// Models' display names by id, when the provider gives them (the ChatGPT plan's).
+    pub names: BTreeMap<String, String>,
+    /// The ChatGPT plan: who is signed in, as last read or as the sign-in left it.
+    pub account: Option<AccountInfo>,
+    /// A ChatGPT sign-in waits for the browser.
+    pub signing_in: Option<SignInWait>,
+    /// Why the last sign-in or the plan's model list failed, in the host's words.
+    pub plan_error: Option<String>,
 }
 
 impl CloudForm {
+    /// Signed in to the ChatGPT plan with plan use allowed.
+    pub fn plan_ready(&self) -> bool {
+        self.provider.signs_in() && self.account.as_ref().is_some_and(chatgpt::plan_ready)
+    }
+
+    /// Signed in, but plan use is not allowed: "Enable ChatGPT plan usage" asks again.
+    pub fn plan_off(&self) -> bool {
+        self.account
+            .as_ref()
+            .is_some_and(|a| a.state == low_types::SignInState::SignedIn && !a.plan_usage)
+    }
+
+    /// The line about the account once there is one: "Signed in as ada@example.com", that
+    /// plan use is off, or that the sign-in expired.
+    pub fn account_line(&self) -> Option<String> {
+        use low_types::SignInState as S;
+        let a = self
+            .account
+            .as_ref()
+            .filter(|a| matches!(a.state, S::SignedIn | S::Expired))?;
+        Some(chatgpt::status(a))
+    }
+
+    /// What a listed model is called: its display name, else its id.
+    pub fn model_name<'a>(&'a self, id: &'a str) -> &'a str {
+        self.names.get(id).map_or(id, String::as_str)
+    }
+
     /// The key found for the provider is the one to use: the field gives way to it.
     pub fn uses_saved(&self) -> bool {
         self.saved_key.is_some() && !self.replace_saved
@@ -1023,6 +1080,12 @@ impl Onboarding {
                 Some(LocalChoice::Installed(id)) => Some(format!("local/{id}")),
                 _ => None,
             },
+            Source::Cloud if self.cloud.provider.signs_in() => self
+                .cloud
+                .model
+                .as_ref()
+                .filter(|_| self.cloud.plan_ready() && !self.cloud.listing)
+                .map(|m| format!("{}/{m}", self.cloud.provider.id())),
             Source::Cloud => self
                 .cloud
                 .model
@@ -1070,6 +1133,20 @@ impl Onboarding {
                             (Some(_), _) => None,
                         }
                     }
+                }
+            }
+            Source::Cloud if self.cloud.provider.signs_in() => {
+                let c = &self.cloud;
+                if c.signing_in.is_some() {
+                    Some("Finish signing in in your browser")
+                } else if c.plan_off() {
+                    Some("Enable ChatGPT plan usage first")
+                } else if !c.plan_ready() {
+                    Some("Sign in first")
+                } else if c.listing {
+                    Some("Listing the models")
+                } else {
+                    self.chosen_model().is_none().then_some("Choose a model")
                 }
             }
             Source::Cloud if !self.cloud.check.passed() => Some("Test the key first"),
@@ -1121,6 +1198,16 @@ pub enum OnboardingAction {
     UseDifferentKey,
     TestKey,
     CloudModel(String),
+    /// "Continue with ChatGPT": sign in in the browser. `consent` asks for the consent page
+    /// again ("Enable ChatGPT plan usage"); `fresh` registers LOW again ("Register again").
+    SignIn {
+        consent: bool,
+        fresh: bool,
+    },
+    /// Stop waiting for the browser.
+    CancelSignIn,
+    /// "Open the page again".
+    OpenSignInAgain,
     Preset(Preset),
     ServerUrl(String),
     ServerKey(ApiKey),
@@ -1174,8 +1261,17 @@ pub(super) fn models_page_effects(m: &mut AppModel) -> Vec<Effect> {
             o.local.probing = Some(now);
             vec![Effect::LoadLocal]
         }
-        Source::Cloud => vec![Effect::FindKey(o.cloud.provider)],
+        Source::Cloud => vec![find(o.cloud.provider)],
         _ => Vec::new(),
+    }
+}
+
+/// What a cloud provider needs read first: the key found for it, or who is signed in.
+fn find(p: CloudProvider) -> Effect {
+    if p.signs_in() {
+        Effect::FindAccount(p)
+    } else {
+        Effect::FindKey(p)
     }
 }
 
@@ -1223,11 +1319,21 @@ pub(super) fn reduce(m: &mut AppModel, a: OnboardingAction) -> Vec<Effect> {
             if o.cloud.provider == p {
                 return Vec::new();
             }
+            // A sign-in waiting for the browser stops: its result would have nowhere to go.
+            let mut fx: Vec<Effect> = o
+                .cloud
+                .signing_in
+                .as_ref()
+                .and_then(|w| w.job)
+                .map(Effect::CancelJob)
+                .into_iter()
+                .collect();
             o.cloud = CloudForm {
                 provider: p,
                 ..Default::default()
             };
-            vec![Effect::FindKey(p)]
+            fx.push(find(p));
+            fx
         }
         A::Key(k) => {
             let c = &mut o.cloud;
@@ -1249,6 +1355,9 @@ pub(super) fn reduce(m: &mut AppModel, a: OnboardingAction) -> Vec<Effect> {
         }
         A::TestKey => {
             let c = &mut o.cloud;
+            if c.provider.signs_in() {
+                return Vec::new();
+            }
             if !c.has_key() {
                 c.check = Check::Failed("Paste a key first.".into());
                 return Vec::new();
@@ -1265,6 +1374,42 @@ pub(super) fn reduce(m: &mut AppModel, a: OnboardingAction) -> Vec<Effect> {
             o.cloud.model = Some(id);
             Vec::new()
         }
+        A::SignIn { consent, fresh } => {
+            let c = &mut o.cloud;
+            if !c.provider.signs_in() || c.signing_in.is_some() {
+                return Vec::new();
+            }
+            c.plan_error = None;
+            c.signing_in = Some(SignInWait::default());
+            c.listing = false;
+            c.models.clear();
+            c.names.clear();
+            c.model = None;
+            vec![Effect::StartJob {
+                spec: chatgpt::sign_in_spec(c.provider.id(), consent, fresh),
+                purpose: JobPurpose::SignIn(c.provider),
+            }]
+        }
+        A::CancelSignIn => {
+            let Some(w) = o.cloud.signing_in.as_mut() else {
+                return Vec::new();
+            };
+            if w.cancelling {
+                return Vec::new();
+            }
+            w.cancelling = true;
+            // Before the job is known to have started, it is cancelled once it is.
+            w.job.map(Effect::CancelJob).into_iter().collect()
+        }
+        A::OpenSignInAgain => o
+            .cloud
+            .signing_in
+            .as_ref()
+            .filter(|w| !w.cancelling)
+            .and_then(|w| w.url.clone())
+            .map(Effect::OpenUrl)
+            .into_iter()
+            .collect(),
         A::Preset(p) => {
             let s = &mut o.server;
             s.preset = p;
@@ -1633,9 +1778,49 @@ pub(super) fn job_event(
 ) -> Vec<Effect> {
     match (&purpose, &event) {
         (JobPurpose::Download { .. }, _) => download_event(m, id, &event),
+        (JobPurpose::SignIn(p), JobEvent::OpenUrl { url }) => {
+            let c = &mut m.onboarding.cloud;
+            match c
+                .signing_in
+                .as_mut()
+                .filter(|w| c.provider == *p && w.job == Some(id))
+            {
+                Some(w) => w.open(url).map(Effect::OpenUrl).into_iter().collect(),
+                None => Vec::new(),
+            }
+        }
         (_, JobEvent::Finished { .. }) => finished(m, Some(id), purpose, event),
         _ => Vec::new(),
     }
+}
+
+/// The host started a job onboarding asked for: a sign-in learns its job, and one
+/// cancelled before that is cancelled now.
+pub(super) fn started(m: &mut AppModel, id: JobId, purpose: &JobPurpose) -> Vec<Effect> {
+    let c = &mut m.onboarding.cloud;
+    match (purpose, c.signing_in.as_mut()) {
+        (JobPurpose::SignIn(p), Some(w)) if c.provider == *p && w.job.is_none() => {
+            w.job = Some(id);
+            if w.cancelling {
+                vec![Effect::CancelJob(id)]
+            } else {
+                Vec::new()
+            }
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The ChatGPT plan's models, listed by the host.
+fn list_plan(c: &mut CloudForm) -> Vec<Effect> {
+    c.listing = true;
+    c.plan_error = None;
+    vec![Effect::StartJob {
+        spec: JobSpec::ListModels {
+            provider: c.provider.id().to_string(),
+        },
+        purpose: JobPurpose::CloudModels(c.provider),
+    }]
 }
 
 fn download_event(m: &mut AppModel, id: JobId, event: &JobEvent) -> Vec<Effect> {
@@ -1708,11 +1893,42 @@ fn finished(
     purpose: JobPurpose,
     event: JobEvent,
 ) -> Vec<Effect> {
-    let JobEvent::Finished { message, data, .. } = event else {
+    let JobEvent::Finished { ok, message, data } = event else {
         return Vec::new();
     };
     let o = &mut m.onboarding;
     match purpose {
+        JobPurpose::SignIn(p) => {
+            let c = &mut o.cloud;
+            let ours = c.provider == p
+                && c.signing_in
+                    .as_ref()
+                    .is_some_and(|w| id.is_none() || w.job == id);
+            if !ours {
+                return Vec::new();
+            }
+            let wait = c.signing_in.take().unwrap_or_default();
+            let result = data
+                .filter(|_| ok)
+                .and_then(|d| serde_json::from_value::<SignInResult>(d).ok());
+            let Some(r) = result else {
+                // Cancelled here or by the host: back to the button, with nothing to say.
+                if !wait.cancelling && !chatgpt::is_cancelled(&message) {
+                    c.plan_error = Some(message);
+                }
+                return Vec::new();
+            };
+            let ready = chatgpt::plan_ready(&r.account);
+            c.account = Some(r.account);
+            if r.first_time && ready {
+                m.plan_welcome = true;
+            }
+            if ready {
+                list_plan(&mut m.onboarding.cloud)
+            } else {
+                Vec::new()
+            }
+        }
         JobPurpose::KeyCheck(p) => {
             let c = &mut o.cloud;
             if c.provider != p || !c.check.is_running() {
@@ -1766,10 +1982,18 @@ fn finished(
             c.listing = false;
             match data.and_then(|d| serde_json::from_value::<ModelList>(d).ok()) {
                 Some(list) => {
+                    c.names = list
+                        .models
+                        .iter()
+                        .filter_map(|m| Some((m.id.clone(), m.name.clone()?)))
+                        .collect();
                     let ids: Vec<String> = list.models.into_iter().map(|m| m.id).collect();
                     c.model = list.default.or(Some(0)).and_then(|i| ids.get(i).cloned());
                     c.models = ids;
                 }
+                // The plan's list says why in the host's words (an expired sign-in, a plan
+                // that cannot be used here).
+                None if p.signs_in() => c.plan_error = Some(sentence(&message)),
                 None => {
                     let note = format!("Could not list the models ({message}).");
                     c.check = match &c.check {
@@ -1855,6 +2079,17 @@ pub(super) fn outcome(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
                 l.choice = info.first_choice();
             }
             l.info = Some(info);
+            Vec::new()
+        }
+        Outcome::AccountFound { provider, account } => {
+            let c = &mut m.onboarding.cloud;
+            if c.provider != provider || c.signing_in.is_some() {
+                return Vec::new();
+            }
+            c.account = account;
+            if c.plan_ready() && c.models.is_empty() && !c.listing {
+                return list_plan(c);
+            }
             Vec::new()
         }
         Outcome::KeyFound {
@@ -2066,6 +2301,13 @@ mod tests {
         m
     }
 
+    /// The cloud path with Anthropic chosen (the ChatGPT plan comes first).
+    fn on_anthropic() -> AppModel {
+        let mut m = on_models(Source::Cloud);
+        ob(&mut m, OnboardingAction::Provider(CloudProvider::Anthropic));
+        m
+    }
+
     #[test]
     fn server_names_are_checked_and_suggested() {
         let mut f = ServerForm::default();
@@ -2217,7 +2459,7 @@ mod tests {
     #[test]
     fn continue_is_enabled_as_6_3_says() {
         // Cloud: once a key has passed its test.
-        let mut m = on_models(Source::Cloud);
+        let mut m = on_anthropic();
         assert_eq!(m.onboarding.continue_blocker(), Some("Test the key first"));
         ob(&mut m, OnboardingAction::Key(ApiKey::new("sk-1")));
         assert!(!m.onboarding.can_continue(), "typed, not tested");
@@ -2320,7 +2562,7 @@ mod tests {
 
     #[test]
     fn the_cloud_path_tests_then_stores_the_key() {
-        let mut m = on_models(Source::Cloud);
+        let mut m = on_anthropic();
         done(
             &mut m,
             Outcome::KeyFound {
@@ -2423,7 +2665,7 @@ mod tests {
 
     #[test]
     fn a_key_from_the_environment_replaces_the_field() {
-        let mut m = on_models(Source::Cloud);
+        let mut m = on_anthropic();
         done(
             &mut m,
             Outcome::KeyFound {
@@ -2457,7 +2699,7 @@ mod tests {
             "nothing to store"
         );
         // "Use a different key" brings the field back.
-        let mut m = on_models(Source::Cloud);
+        let mut m = on_anthropic();
         m.onboarding.cloud.saved_key = Some("$ANTHROPIC_API_KEY".into());
         ob(&mut m, OnboardingAction::UseDifferentKey);
         assert_eq!(m.onboarding.cloud.saved_line(), None);
@@ -2874,5 +3116,346 @@ mod tests {
         assert_eq!(m.route, Route::Onboarding(Step::Models));
         ob(&mut m, OnboardingAction::Back);
         assert_eq!(m.route, Route::Onboarding(Step::Welcome));
+    }
+
+    // -----------------------------------------------------------------------------------
+    // The ChatGPT plan
+
+    const START: &str = "http://127.0.0.1:49152/auth/start?a=Zk3vQ0pXr1cT9w";
+
+    fn account(plan: bool) -> low_types::AccountInfo {
+        low_types::AccountInfo {
+            state: low_types::SignInState::SignedIn,
+            label: Some("ada@example.com".into()),
+            email: Some("ada@example.com".into()),
+            plan_usage: plan,
+        }
+    }
+    fn signed_in(plan: bool, first_time: bool) -> serde_json::Value {
+        serde_json::to_value(SignInResult {
+            provider: "chatgpt".into(),
+            account: account(plan),
+            first_time,
+        })
+        .unwrap()
+    }
+    fn plan_models() -> serde_json::Value {
+        json!({"provider": "chatgpt", "models": [
+            {"id": "gpt-6.2-sol", "name": "GPT-6.2 Sol"},
+            {"id": "gpt-6.1-sol", "name": "GPT-6.1 Sol"}], "default": 0})
+    }
+    fn sign_in_fx(consent: bool, fresh: bool) -> Vec<Effect> {
+        vec![Effect::StartJob {
+            spec: JobSpec::SignIn {
+                provider: "chatgpt".into(),
+                consent,
+                fresh,
+            },
+            purpose: JobPurpose::SignIn(CloudProvider::ChatGpt),
+        }]
+    }
+    fn list_fx() -> Vec<Effect> {
+        vec![Effect::StartJob {
+            spec: JobSpec::ListModels {
+                provider: "chatgpt".into(),
+            },
+            purpose: JobPurpose::CloudModels(CloudProvider::ChatGpt),
+        }]
+    }
+    fn sign_in(consent: bool, fresh: bool) -> OnboardingAction {
+        OnboardingAction::SignIn { consent, fresh }
+    }
+    /// The cloud path, nobody signed in yet, and a sign-in started as job `id`.
+    fn signing_in(id: u64) -> AppModel {
+        let mut m = on_models(Source::Cloud);
+        done(
+            &mut m,
+            Outcome::AccountFound {
+                provider: CloudProvider::ChatGpt,
+                account: None,
+            },
+        );
+        assert_eq!(ob(&mut m, sign_in(false, false)), sign_in_fx(false, false));
+        started(&mut m, id, JobPurpose::SignIn(CloudProvider::ChatGpt));
+        m
+    }
+
+    #[test]
+    fn the_chatgpt_plan_comes_first_and_reads_the_account() {
+        assert_eq!(CloudProvider::ALL[0], CloudProvider::ChatGpt);
+        assert_eq!(
+            Source::Cloud.about(),
+            "ChatGPT plan, or an API key: Claude, OpenAI, OpenRouter"
+        );
+        let mut m = AppModel::new(false);
+        ob(&mut m, OnboardingAction::Start);
+        let fx = ob(&mut m, OnboardingAction::Source(Source::Cloud));
+        assert_eq!(fx, [Effect::FindAccount(CloudProvider::ChatGpt)]);
+        assert_eq!(m.onboarding.continue_blocker(), Some("Sign in first"));
+        // No key to test for it.
+        assert!(ob(&mut m, OnboardingAction::TestKey).is_empty());
+        // Back from another provider, it is read again.
+        ob(&mut m, OnboardingAction::Provider(CloudProvider::OpenAi));
+        let fx = ob(&mut m, OnboardingAction::Provider(CloudProvider::ChatGpt));
+        assert_eq!(fx, [Effect::FindAccount(CloudProvider::ChatGpt)]);
+    }
+
+    #[test]
+    fn signing_in_opens_the_page_once_then_lists_the_plans_models() {
+        let mut m = signing_in(1);
+        let c = &m.onboarding.cloud;
+        assert_eq!(c.signing_in.as_ref().and_then(|w| w.job), Some(JobId(1)));
+        assert_eq!(
+            m.onboarding.continue_blocker(),
+            Some("Finish signing in in your browser")
+        );
+        // A second click does not start a second sign-in.
+        assert!(ob(&mut m, sign_in(false, false)).is_empty());
+        // The page opens once per job; "Open the page again" opens it again.
+        assert!(
+            ob(&mut m, OnboardingAction::OpenSignInAgain).is_empty(),
+            "no page yet"
+        );
+        let note = JobEvent::Progress {
+            done: 0,
+            total: 0,
+            note: "Waiting for you to finish signing in in your browser".into(),
+        };
+        assert!(job(&mut m, 1, note).is_empty());
+        let open = JobEvent::OpenUrl { url: START.into() };
+        assert_eq!(
+            job(&mut m, 1, open.clone()),
+            [Effect::OpenUrl(START.into())]
+        );
+        assert!(job(&mut m, 1, open).is_empty(), "once per job");
+        assert_eq!(
+            ob(&mut m, OnboardingAction::OpenSignInAgain),
+            [Effect::OpenUrl(START.into())]
+        );
+        // Another job's page is not opened.
+        assert!(
+            job(
+                &mut m,
+                9,
+                JobEvent::OpenUrl {
+                    url: "http://127.0.0.1:2/x".into()
+                }
+            )
+            .is_empty()
+        );
+        // Signed in, the first time with plan use: the welcome, then the plan's models.
+        let fx = job(
+            &mut m,
+            1,
+            finished(true, "Signed in as ada@example.com", signed_in(true, true)),
+        );
+        assert_eq!(fx, list_fx());
+        assert!(m.plan_welcome);
+        let c = &m.onboarding.cloud;
+        assert!(c.signing_in.is_none());
+        assert_eq!(
+            c.account_line().as_deref(),
+            Some("Signed in as ada@example.com")
+        );
+        assert_eq!(m.onboarding.continue_blocker(), Some("Listing the models"));
+        started(&mut m, 2, JobPurpose::CloudModels(CloudProvider::ChatGpt));
+        job(&mut m, 2, finished(true, "2 models", plan_models()));
+        let c = &m.onboarding.cloud;
+        assert_eq!(c.models, ["gpt-6.2-sol", "gpt-6.1-sol"]);
+        assert_eq!(c.model.as_deref(), Some("gpt-6.2-sol"), "the first listed");
+        assert_eq!(
+            c.model_name("gpt-6.1-sol"),
+            "GPT-6.1 Sol",
+            "the name is shown"
+        );
+        ob(&mut m, OnboardingAction::CloudModel("gpt-6.1-sol".into()));
+        // Continue saves the model under the slot, and no key.
+        assert_eq!(
+            ob(&mut m, OnboardingAction::Continue),
+            [Effect::SetDefaultModel("chatgpt/gpt-6.1-sol".into())]
+        );
+        // "Got it" closes the welcome.
+        app_reduce(&mut m, AppAction::Ui(UiAction::DismissPlanWelcome));
+        assert!(!m.plan_welcome);
+    }
+
+    #[test]
+    fn a_later_sign_in_shows_no_welcome() {
+        let mut m = signing_in(1);
+        job(&mut m, 1, finished(true, "ok", signed_in(true, false)));
+        assert!(!m.plan_welcome);
+    }
+
+    #[test]
+    fn cancel_stops_the_job_and_says_nothing() {
+        let mut m = signing_in(1);
+        assert_eq!(
+            ob(&mut m, OnboardingAction::CancelSignIn),
+            [Effect::CancelJob(JobId(1))]
+        );
+        assert!(
+            ob(&mut m, OnboardingAction::CancelSignIn).is_empty(),
+            "once"
+        );
+        // A page reported after Cancel is not opened.
+        assert!(job(&mut m, 1, JobEvent::OpenUrl { url: START.into() }).is_empty());
+        assert!(ob(&mut m, OnboardingAction::OpenSignInAgain).is_empty());
+        job(&mut m, 1, finished(false, "Cancelled.", json!(null)));
+        let c = &m.onboarding.cloud;
+        assert!(c.signing_in.is_none());
+        assert_eq!(c.plan_error, None);
+        assert_eq!(m.onboarding.continue_blocker(), Some("Sign in first"));
+        // Cancelled before the host said it started: cancelled once it has.
+        let mut m = on_models(Source::Cloud);
+        ob(&mut m, sign_in(false, false));
+        assert!(ob(&mut m, OnboardingAction::CancelSignIn).is_empty());
+        assert_eq!(
+            started(&mut m, 2, JobPurpose::SignIn(CloudProvider::ChatGpt)),
+            [Effect::CancelJob(JobId(2))]
+        );
+        // Choosing another provider stops a sign-in that waits.
+        let mut m = signing_in(3);
+        assert_eq!(
+            ob(&mut m, OnboardingAction::Provider(CloudProvider::Anthropic)),
+            [
+                Effect::CancelJob(JobId(3)),
+                Effect::FindKey(CloudProvider::Anthropic)
+            ]
+        );
+        job(&mut m, 3, finished(true, "ok", signed_in(true, true)));
+        assert!(m.onboarding.cloud.account.is_none(), "too late");
+        assert!(!m.plan_welcome);
+    }
+
+    /// Every way a sign-in fails shows the host's sentence as it is, and the button comes
+    /// back (with "Register again" as a fresh registration).
+    #[test]
+    fn each_sign_in_error_is_shown_in_the_plans_words() {
+        let errors = [
+            "You declined to connect LOW to your ChatGPT plan. Nothing was changed.",
+            "OpenAI did not finish registering LOW. Try again.",
+            "The sign-in came back for a different registration. Nothing was changed.",
+            "The sign-in could not be completed. Try again.",
+            "LOW could not verify the sign-in from OpenAI. Nothing was saved.",
+            "You signed in as bo@example.com, but this account is ada@example.com. Nothing was \
+             changed. To add another account: `low auth login chatgpt --as <name>`.",
+            "Sign-in timed out. Try again. If the browser showed an error from OpenAI, choose \
+             Register again.",
+        ];
+        for (i, e) in errors.iter().enumerate() {
+            let id = i as u64 + 1;
+            let mut m = signing_in(id);
+            job(&mut m, id, JobEvent::OpenUrl { url: START.into() });
+            assert!(job(&mut m, id, finished(false, e, json!(null))).is_empty());
+            let c = &m.onboarding.cloud;
+            assert_eq!(c.plan_error.as_deref(), Some(*e));
+            assert!(c.signing_in.is_none() && c.account.is_none());
+            assert!(!m.onboarding.can_continue());
+            assert!(!m.plan_welcome);
+            // Trying again clears it; "Register again" registers afresh.
+            assert_eq!(ob(&mut m, sign_in(false, true)), sign_in_fx(false, true));
+            assert_eq!(m.onboarding.cloud.plan_error, None);
+        }
+        // A sign-in that could not be started says why.
+        let mut m = on_models(Source::Cloud);
+        ob(&mut m, sign_in(false, false));
+        done(
+            &mut m,
+            Outcome::JobFailed {
+                purpose: JobPurpose::SignIn(CloudProvider::ChatGpt),
+                error: "LOW could not listen for the browser on this computer (in use).".into(),
+            },
+        );
+        let c = &m.onboarding.cloud;
+        assert!(c.signing_in.is_none());
+        assert_eq!(
+            c.plan_error.as_deref(),
+            Some("LOW could not listen for the browser on this computer (in use).")
+        );
+    }
+
+    #[test]
+    fn plan_use_not_allowed_asks_for_consent_again() {
+        let mut m = signing_in(1);
+        let fx = job(&mut m, 1, finished(true, "ok", signed_in(false, true)));
+        assert!(fx.is_empty(), "no models without plan use");
+        assert!(!m.plan_welcome, "not using the plan yet");
+        assert_eq!(
+            m.onboarding.cloud.account_line().as_deref(),
+            Some(
+                "Signed in as ada@example.com, but ChatGPT plan use isn't enabled for LOW. \
+                 Enable it, or use an API key."
+            )
+        );
+        assert_eq!(
+            m.onboarding.continue_blocker(),
+            Some("Enable ChatGPT plan usage first")
+        );
+        assert_eq!(ob(&mut m, sign_in(true, false)), sign_in_fx(true, false));
+        started(&mut m, 2, JobPurpose::SignIn(CloudProvider::ChatGpt));
+        assert_eq!(
+            job(&mut m, 2, finished(true, "ok", signed_in(true, true))),
+            list_fx()
+        );
+        assert!(m.plan_welcome);
+    }
+
+    #[test]
+    fn an_account_signed_in_before_lists_its_models_at_once() {
+        let mut m = on_models(Source::Cloud);
+        let fx = done(
+            &mut m,
+            Outcome::AccountFound {
+                provider: CloudProvider::ChatGpt,
+                account: Some(account(true)),
+            },
+        );
+        assert_eq!(fx, list_fx());
+        assert!(!m.plan_welcome, "only after a sign-in");
+        // Its list fails in the host's words.
+        let expired = "Your ChatGPT sign-in has expired or was disconnected. Sign in again.";
+        started(&mut m, 5, JobPurpose::CloudModels(CloudProvider::ChatGpt));
+        job(&mut m, 5, finished(false, expired, json!(null)));
+        assert_eq!(m.onboarding.cloud.plan_error.as_deref(), Some(expired));
+        assert!(!m.onboarding.can_continue());
+        // An expired sign-in lists nothing and says so.
+        let mut m = on_models(Source::Cloud);
+        let gone = low_types::AccountInfo {
+            state: low_types::SignInState::Expired,
+            ..account(true)
+        };
+        let fx = done(
+            &mut m,
+            Outcome::AccountFound {
+                provider: CloudProvider::ChatGpt,
+                account: Some(gone),
+            },
+        );
+        assert!(fx.is_empty());
+        assert_eq!(m.onboarding.cloud.account_line().as_deref(), Some(expired));
+        assert_eq!(m.onboarding.continue_blocker(), Some("Sign in first"));
+    }
+
+    #[test]
+    fn a_usage_limit_notice_offers_manage_usage() {
+        let mut m = AppModel::new(true);
+        let text = format!(
+            "Usage limit reached. Review your plan or app limit in ChatGPT settings: {}",
+            low_types::CHATGPT_USAGE_URL
+        );
+        app_reduce(
+            &mut m,
+            AppAction::Host(AppEvent::Notice {
+                level: Level::Error,
+                text,
+            }),
+        );
+        let t = m.toasts.back().unwrap();
+        let a = t.action.clone().unwrap();
+        assert_eq!(a.label, "Manage usage");
+        assert_eq!(
+            app_reduce(&mut m, AppAction::Ui(a.then)),
+            [Effect::OpenUrl(low_types::CHATGPT_USAGE_URL.into())]
+        );
     }
 }

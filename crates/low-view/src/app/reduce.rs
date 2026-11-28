@@ -141,7 +141,14 @@ fn host(m: &mut AppModel, e: AppEvent) -> Vec<Effect> {
         AppEvent::SessionsChanged { project } => vec![Effect::LoadSessions(project)],
         AppEvent::ProjectsChanged => vec![Effect::LoadProjects],
         AppEvent::Notice { level, text } => {
-            m.toast(level, text);
+            // A ChatGPT plan's usage limit points at its settings: "Manage usage" opens them.
+            let action = text
+                .contains(low_types::CHATGPT_USAGE_URL)
+                .then(|| ToastAction {
+                    label: super::chatgpt::MANAGE_USAGE.into(),
+                    then: UiAction::OpenUrl(low_types::CHATGPT_USAGE_URL.into()),
+                });
+            m.toast_with(level, text, action);
             Vec::new()
         }
         AppEvent::Job { id, event } => job_event(m, id, event),
@@ -569,6 +576,11 @@ pub(super) fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
         UiAction::WindowFocus(focused) => notify::focus(m, focused),
         UiAction::Models(a) => models(m, a),
         UiAction::Settings(a) => super::settings::reduce(m, a),
+        UiAction::OpenUrl(url) => vec![Effect::OpenUrl(url)],
+        UiAction::DismissPlanWelcome => {
+            m.plan_welcome = false;
+            Vec::new()
+        }
     }
 }
 
@@ -861,6 +873,7 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
         }
         o @ (Outcome::Local(_)
         | Outcome::KeyFound { .. }
+        | Outcome::AccountFound { .. }
         | Outcome::LocalAdded(_)
         | Outcome::DefaultModelSet(_)
         | Outcome::ServerBinaryPicked(_)
@@ -892,12 +905,13 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
             {
                 d.job = Some(id);
             }
+            let mut fx = onboarding::started(m, id, &purpose);
             m.jobs.insert(id, purpose);
             // It may have finished already.
-            match m.early.remove(&id) {
-                Some(event) => job_event(m, id, event),
-                None => Vec::new(),
+            if let Some(event) = m.early.remove(&id) {
+                fx.extend(job_event(m, id, event));
             }
+            fx
         }
         // Settled like a job that finished with an error.
         Outcome::JobFailed { purpose, error } => onboarding::job_failed(m, purpose, error),

@@ -143,6 +143,10 @@ pub enum UiAction {
     OpenLogs,
     /// From the "no model yet" banner: back to the model step of onboarding.
     SetUpModel,
+    /// Open a web page in the system browser ("Manage usage").
+    OpenUrl(String),
+    /// "Got it" on "You're using your ChatGPT plan".
+    DismissPlanWelcome,
     Onboarding(OnboardingAction),
     /// The command palette (ui-spec.md 6.6).
     Palette(PaletteAction),
@@ -229,6 +233,12 @@ pub enum Outcome {
         source: Option<String>,
         suggested: Option<String>,
     },
+    /// Who is signed in to a provider that signs in (`None`: nobody has yet). Never a
+    /// token.
+    AccountFound {
+        provider: CloudProvider,
+        account: Option<low_types::AccountInfo>,
+    },
     /// The host started a job; its progress arrives as `AppEvent::Job`.
     JobStarted {
         id: JobId,
@@ -314,6 +324,12 @@ pub enum Effect {
     /// models that suit this computer.
     LoadLocal,
     FindKey(CloudProvider),
+    /// Read who is signed in to a provider that signs in, answered with
+    /// `Outcome::AccountFound`.
+    FindAccount(CloudProvider),
+    /// Open a page in the system browser: a sign-in's page (an address on this computer
+    /// that holds no token), or "Manage usage".
+    OpenUrl(String),
     /// Start a host job that checks a key (`None`: the key already saved), answered with
     /// `Outcome::JobStarted` or `Outcome::JobFailed`.
     CheckKey {

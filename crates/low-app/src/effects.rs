@@ -169,6 +169,15 @@ impl Executor {
                 source: s.saved_key(provider),
                 suggested: s.suggested_model(provider),
             }),
+            Effect::FindAccount(provider) => self.blocking(move |h, s| Outcome::AccountFound {
+                provider,
+                account: settings::account_status(&h.config(), s.keys())
+                    .into_iter()
+                    .find(|(id, ..)| id == provider.id())
+                    .map(|(_, account, _)| account),
+            }),
+            // A sign-in's page (on this computer, holding no token) or "Manage usage".
+            Effect::OpenUrl(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
             Effect::CheckKey { provider, key } => {
                 // Reading a saved key may wait on the keychain, so it happens off this
                 // thread; the reducer copes with the job finishing before it hears of it.

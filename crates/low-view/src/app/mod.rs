@@ -9,6 +9,7 @@
 //! all of it is tested here.
 
 mod action;
+pub mod chatgpt;
 mod layout;
 mod model;
 mod models;
