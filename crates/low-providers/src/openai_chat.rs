@@ -721,6 +721,7 @@ impl ChatStreamState {
                     cache_write: 0,
                     output: t.predicted_n as u64,
                     reasoning: None,
+                    cache_write_long: None,
                 };
                 (usage, Some(ttft))
             }
@@ -767,6 +768,7 @@ fn parse_usage(u: &Value) -> Usage {
         cache_write: 0,
         output: n("/completion_tokens"),
         reasoning,
+        cache_write_long: None,
     }
 }
 

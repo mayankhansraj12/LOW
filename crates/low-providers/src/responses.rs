@@ -442,6 +442,7 @@ impl ResponsesStream {
             cache_write: 0,
             output: n("/output_tokens").unwrap_or(0),
             reasoning: n("/output_tokens_details/reasoning_tokens"),
+            cache_write_long: None,
         };
     }
 

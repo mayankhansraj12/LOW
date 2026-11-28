@@ -17,8 +17,8 @@ use crate::{
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use low_types::{
-    BlockKind, Capabilities, ContentBlock, ModelInfo, Pricing, ProviderKind, ProviderNote,
-    ReasoningKind, ReasoningLevel, ResultPart, Role, StopReason, StreamEvent, Timings, Usage,
+    BlockKind, Capabilities, ContentBlock, ModelInfo, ProviderKind, ProviderNote, ReasoningKind,
+    ReasoningLevel, ResultPart, Role, StopReason, StreamEvent, Timings, Usage,
 };
 use serde_json::{Map, Value, json};
 use std::time::{Duration, Instant};
@@ -28,7 +28,7 @@ pub const API_VERSION: &str = "2026-10-21";
 pub const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 pub const DEFAULT_MODEL: &str = "claude-opus-5-5";
 
-/// Built-in model table (prices per million tokens, from Anthropic's published table).
+/// Built-in model table. Prices live in `low-core`'s price book (`prices.toml`).
 pub fn models() -> Vec<ModelInfo> {
     let caps = |levels: &[ReasoningLevel]| Capabilities {
         tools: true,
@@ -43,24 +43,18 @@ pub fn models() -> Vec<ModelInfo> {
     };
     use ReasoningLevel::*;
     let all = [Low, Medium, High, XHigh, Max];
-    let m = |id: &str, name: &str, input: f64, output: f64, read: f64| ModelInfo {
+    let m = |id: &str, name: &str| ModelInfo {
         id: id.into(),
         name: name.into(),
         context_window: 1_000_000,
         max_output: 128_000,
         caps: caps(&all),
-        pricing: Some(Pricing {
-            input,
-            output,
-            cache_read: read,
-            cache_write: input * 1.25,
-        }),
     };
     vec![
-        m("claude-opus-5-5", "Claude Opus 5.5", 4.0, 20.0, 0.20),
-        m("claude-sonnet-5-5", "Claude Sonnet 5.5", 2.0, 10.0, 0.10),
-        m("claude-haiku-5-5", "Claude Haiku 5.5", 0.10, 0.50, 0.01),
-        m("claude-fable-5-2", "Claude Fable 5.2", 8.0, 40.0, 0.20),
+        m("claude-opus-5-5", "Claude Opus 5.5"),
+        m("claude-sonnet-5-5", "Claude Sonnet 5.5"),
+        m("claude-haiku-5-5", "Claude Haiku 5.5"),
+        m("claude-fable-5-2", "Claude Fable 5.2"),
     ]
 }
 
@@ -77,16 +71,18 @@ pub fn model_info(id: &str) -> ModelInfo {
         })
 }
 
-/// Models that accept server-side `fallbacks: "default"`.
+/// Models that accept server-side `fallbacks: "default"`; the server may answer with one
+/// of them, so the price book knows each id.
+pub const FALLBACK_MODELS: [&str; 5] = [
+    "claude-fable-5-2",
+    "claude-fable-5-1",
+    "claude-opus-5-5",
+    "claude-opus-5",
+    "claude-sonnet-5-5",
+];
+
 fn supports_fallbacks(model: &str) -> bool {
-    [
-        "claude-fable-5-2",
-        "claude-fable-5-1",
-        "claude-opus-5-5",
-        "claude-opus-5",
-        "claude-sonnet-5-5",
-    ]
-    .contains(&model)
+    FALLBACK_MODELS.contains(&model)
 }
 
 fn effort_word(l: ReasoningLevel) -> &'static str {
@@ -785,11 +781,6 @@ impl Provider for Anthropic {
     }
 }
 
-/// Cost of one request in USD.
-pub fn cost(usage: &Usage, p: &Pricing) -> f64 {
-    p.cost(usage)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1005,15 +996,5 @@ mod tests {
             )
             .retryable()
         );
-        let p = model_info("claude-opus-5-5").pricing.unwrap();
-        let c = cost(
-            &Usage {
-                input: 1_000_000,
-                output: 100_000,
-                ..Default::default()
-            },
-            &p,
-        );
-        assert!((c - 6.0).abs() < 1e-9);
     }
 }

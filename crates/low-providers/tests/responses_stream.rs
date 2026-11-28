@@ -649,6 +649,6 @@ fn parse_models_keeps_listed_models_in_server_order() {
     );
     assert_eq!(m[0].context_window, 400_000);
     assert_eq!(m[1].context_window, 128_000);
-    assert!(m.iter().all(|m| m.pricing.is_none() && !m.caps.sampling));
+    assert!(m.iter().all(|m| !m.caps.sampling));
     assert!(parse_models(&json!({"data": []})).is_empty());
 }
