@@ -7,7 +7,8 @@ import LowProtocol
 
 /// What the popup completes.
 public enum ComposerCompletionKind: Hashable, Sendable {
-    /// Slash commands from `Hello.commands`, matched here as the user types.
+    /// Slash commands from `Hello.commands` and the session's own (`SessionState.commands`),
+    /// matched here as the user types.
     case commands
     /// Files and folders of the project, from `complete.files`.
     case files

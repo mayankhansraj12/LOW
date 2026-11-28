@@ -132,8 +132,11 @@ import Observation
 
     // MARK: - What the composer shows
 
-    /// Slash commands for completion and help.
-    public var commands: [CommandInfo] { env.info.commands }
+    /// Slash commands for completion and help: the host's, then the user's own this
+    /// session can run (`SessionState.commands`).
+    public var commands: [CommandInfo] { env.info.commands + userCommands }
+    /// The user's own commands (`<config>/commands`, and the folder's when trusted).
+    public private(set) var userCommands: [CommandInfo] = []
 
     /// The permission mode, as last asked for.
     public var mode: PermissionMode { requestedMode ?? status?.mode ?? .ask }
@@ -813,6 +816,7 @@ import Observation
         pending = state.pending
         todos = state.todos
         cwd = state.cwd
+        userCommands = state.commands ?? []
         userCells = Set(state.cells.filter { $0.kind == .user }.map(\.index))
         hasTurns =
             state.status.stats.turns > 0 || !userCells.isEmpty

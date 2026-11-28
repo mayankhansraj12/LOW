@@ -23,7 +23,9 @@ extension AppModel {
         }
         var catalog = PaletteCatalog(
             sessions: listed, projects: projects, current: selection,
-            recent: SessionHistory.load(env.defaults), commands: env.info.commands)
+            recent: SessionHistory.load(env.defaults),
+            commands: selection.flatMap { sessions.model(for: $0)?.composer.commands }
+                ?? env.info.commands)
         let status = selection.flatMap { sessions.model(for: $0)?.status.status }
         catalog.options[.mode] = PaletteOption.modes(
             auto: env.info.hello?.autoAllowed ?? false, current: status?.mode)
@@ -101,7 +103,7 @@ extension AppModel {
             guard let composer = selection.flatMap({ sessions.model(for: $0)?.composer }) else {
                 return false
             }
-            let needsArgument = env.info.commands.first { $0.name == name }?.args.hasPrefix("<")
+            let needsArgument = composer.commands.first { $0.name == name }?.args.hasPrefix("<")
             if needsArgument == true {
                 composer.draft = name + " "
             } else {

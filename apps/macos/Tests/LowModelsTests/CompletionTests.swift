@@ -80,6 +80,21 @@ struct CompletionTests {
         #expect(mode.args == "plan|ask|accept-edits|auto")
     }
 
+    @Test("the session's own commands are completed after the host's")
+    func userCommands() throws {
+        var state = Kit.state()
+        state.commands = [
+            CommandInfo(name: "/review", args: "<file>", about: "review a file for bugs"),
+            CommandInfo(name: "/release-notes", args: "", about: "draft the release notes"),
+        ]
+        let composer = try Kit.composer(FakeHost(), state)
+        Kit.type("/re", into: composer)
+        let names = composer.completion?.items.map(\.insert) ?? []
+        #expect(names.contains("/review") && names.contains("/release-notes"))
+        #expect(names.first == "/rewind", "the host's first")
+        #expect(composer.commands.last?.about == "draft the release notes")
+    }
+
     @Test("nothing matches: one disabled line, and Enter sends what was typed")
     func noMatch() async throws {
         let host = FakeHost()
