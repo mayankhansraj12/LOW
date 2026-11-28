@@ -1,0 +1,208 @@
+import Foundation
+import LowClient
+import LowModels
+import LowProtocol
+import Testing
+
+@MainActor
+@Suite("The model manager from the model overview")
+struct ModelsModelTests {
+    @Test("the fixture's overviews yield Installed, Catalog, Downloads and Running")
+    func fourLists() async throws {
+        let (host, env) = try await JobsFixture.playing()
+        let models = ModelsModel(client: host, env: env)
+        host.start { events in
+            for event in events { models.apply(event) }
+        }
+        try await models.load()
+
+        // First run: nothing installed or running; a catalog sized to an 8 GB Mac; the two
+        // downloads the host kept.
+        #expect(
+            models.machine?.line
+                == "8.0 GB memory · Apple M2 · 4.3 GB usable for models · llama.cpp found")
+        #expect(models.machine?.serverPath == "/opt/homebrew/bin/llama-server")
+        #expect(models.installedCards.isEmpty)
+        #expect(models.runningCards.isEmpty)
+        #expect(models.catalogRows.map(\.id) == ["granite-4.2-3b", "bonsai-2-9b", "qwen3.5-4b"])
+        #expect(models.catalogRows.map(\.entry.fit) == [.fits, .fits, .tight])
+        #expect(models.catalogRows.map(\.action) == [.download, .download, .download])
+        #expect(models.catalogRows.map(\.size) == ["1.5 GB", "2.0 GB", "3.0 GB"])
+        #expect(models.hiddenCount == 10)
+        #expect(models.downloads.map(\.state) == [.failed, .paused])
+        #expect(ModelsModel.Tab.allCases.map(models.count) == [nil, nil, 2, nil])
+        #expect(models.modelsFolder == "/Users/demo/.local/share/low/models")
+
+        // "Download" on the catalog's first model: jobs.start with its id.
+        host.clearCalls()
+        await models.download("granite-4.2-3b")
+        #expect(
+            host.params(of: "jobs.start") == [["spec": ["kind": "pull", "spec": "granite-4.2-3b"]]])
+        await host.settle()
+        await models.jobs.settle()
+
+        // Downloaded, and the overview asked for again: installed, and its server runs.
+        let cards = models.installedCards
+        #expect(cards.map(\.id) == ["granite-4.2-3b"])
+        #expect(cards[0].state == .running)
+        #expect(cards[0].file == "granite-4.2-3b-Q4_K_M.gguf")
+        #expect(cards[0].facts == "2.0 GB on disk · port 41231 · 32K context")
+        #expect(cards[0].actions == [.details])
+        #expect(cards[0].isDefault == false)
+        // The overview carries no plan parts (ui-spec 11.4, D8): no memory-fit bar.
+        #expect(cards[0].memory == nil)
+        #expect(models.runningCards.map(\.id) == ["granite-4.2-3b"])
+        #expect(models.runningCards[0].actions.isEmpty)
+        #expect(models.catalogRows.first?.action == .installed)
+        #expect(models.downloads.map(\.state) == [.failed, .paused, .finished])
+        #expect(ModelsModel.Tab.allCases.map(models.count) == [1, nil, 2, 1])
+    }
+
+    @Test("a stopped model offers Make default, which sets default_model")
+    func makeDefault() async throws {
+        let overview = ModelsOverview(
+            machine: JobsFixture.machine(),
+            installed: [JobsFixture.installed("granite-4.2-3b")], running: [])
+        let host = JobsFixture.host(overview)
+        host.on(RPC.SettingsSet.self) { _ in Empty() }
+        let models = ModelsModel(client: host, env: JobsFixture.env(defaultModel: nil))
+        await models.jobs.refreshOverview()
+        let card = try #require(models.installedCards.first)
+        #expect(card.state == .stopped)
+        #expect(card.fit == .fits)
+        #expect(card.facts == "1.9 GB on disk · 64K context")
+        // Run, Benchmark and Remove… have no host method: only Make default is offered.
+        #expect(card.actions == [.makeDefault])
+        #expect(ModelsModel.served == [.details, .makeDefault])
+
+        await models.perform(.makeDefault, on: card)
+        #expect(
+            host.params(of: "settings.set") == [
+                ["key": "default_model", "value": "local/granite-4.2-3b"]
+            ])
+        let after = try #require(models.installedCards.first)
+        #expect(after.isDefault)
+        #expect(after.actions.isEmpty)
+        // The sidebar foot follows the new default.
+        #expect(models.jobs.foot.local == .init(name: "granite-4.2-3b", state: .stopped))
+    }
+
+    @Test("Details opens Running; the view is remembered for the next start")
+    func tabs() async throws {
+        let env = JobsFixture.env(defaultModel: nil)
+        let overview = ModelsOverview(
+            machine: JobsFixture.machine(), installed: [JobsFixture.installed("granite-4.2-3b")],
+            running: [JobsFixture.server("granite-4.2-3b")])
+        let models = ModelsModel(client: JobsFixture.host(overview), env: env)
+        await models.jobs.refreshOverview()
+        #expect(models.tab == .installed)
+        let card = try #require(models.installedCards.first)
+        #expect(card.actions == [.details])
+        await models.perform(.details, on: card)
+        #expect(models.tab == .running)
+        #expect(ModelsModel(client: FakeHost(), env: env).tab == .running)
+        #expect(models.runningCards.first?.facts == "1.9 GB on disk · port 51234 · 64K context")
+    }
+
+    @Test("a running server the config does not list still has a card")
+    func strayServer() async {
+        let overview = ModelsOverview(
+            machine: JobsFixture.machine(), running: [JobsFixture.server("qwen3.8-27b")])
+        let models = ModelsModel(
+            client: JobsFixture.host(overview), env: JobsFixture.env(defaultModel: nil))
+        await models.jobs.refreshOverview()
+        #expect(models.installedCards.isEmpty)
+        let card = models.runningCards.first
+        #expect(card?.id == "qwen3.8-27b")
+        #expect(card?.model == "local/qwen3.8-27b")
+        #expect(card?.file == nil)
+        #expect(card?.facts == "port 51234 · 64K context")
+    }
+
+    @Test("Show lists the models that are too big, their Download disabled")
+    func tooBig() async throws {
+        let (host, env) = try await JobsFixture.playing()
+        let models = ModelsModel(client: host, env: env)
+        try await models.load()
+        models.showTooBig = true
+        #expect(models.hiddenCount == 0)
+        let rows = models.catalogRows
+        #expect(rows.count == 13)
+        #expect(
+            rows.filter { $0.action == .tooBig }.map(\.id).prefix(2) == [
+                "granite-4.2-8b", "gemma-4-e4b",
+            ])
+        #expect(rows.last?.size == "63.4 GB")
+    }
+
+    @Test("Check again and Locate… ask the host to look at this computer again")
+    func checkAgain() async throws {
+        let overview = ModelsOverview(machine: JobsFixture.machine(server: nil))
+        let host = JobsFixture.host(overview)
+        host.on(RPC.SettingsSet.self) { _ in Empty() }
+        let models = ModelsModel(client: host, env: JobsFixture.env(defaultModel: nil))
+        await models.jobs.refreshOverview()
+        #expect(models.machine?.serverMissing == true)
+        #expect(models.machine?.line == "16.0 GB memory · Apple M5 · 10.6 GB usable for models")
+        await models.checkAgain()
+        #expect(!models.checking)
+        #expect(host.params(of: "models.overview").count == 2)
+        await models.locateServer(at: "/opt/llama.cpp/bin/llama-server")
+        #expect(
+            host.params(of: "settings.set") == [
+                ["key": "local.server_binary", "value": "/opt/llama.cpp/bin/llama-server"]
+            ])
+        #expect(host.params(of: "models.overview").count == 3)
+    }
+
+    @Test("a failed call becomes the page's problem until dismissed")
+    func problems() async {
+        let host = FakeHost()
+        host.fail("jobs.start", .badParams, "nothing in o/m matches `Q9`")
+        let models = ModelsModel(client: host, env: .testing())
+        await models.download("o/m:Q9")
+        #expect(models.problem == "nothing in o/m matches `Q9`")
+        models.dismissProblem()
+        #expect(models.problem == nil)
+        await models.loadIfNeeded()
+        #expect(models.problem == "FakeHost has no reply for `jobs.list`")
+        #expect(!models.isLooking)
+    }
+
+    @Test("the manager shares the app's jobs when given them")
+    func sharing() {
+        let host = FakeHost()
+        let env = AppEnvironment.testing()
+        let jobs = JobsModel(client: host, env: env)
+        let shared = ModelsModel(client: host, env: env, jobs: jobs)
+        #expect(shared.jobs === jobs)
+        let job = Job(
+            id: 1, spec: .pull(spec: "granite-4.2-3b"), title: "Download granite-4.2-3b",
+            state: .running, started: 1, updated: 1)
+        // The app gives a shared JobsModel its events itself; the manager does not again.
+        shared.apply(.job(job))
+        #expect(jobs.jobs.isEmpty)
+        let own = ModelsModel(client: host, env: env)
+        own.apply(.job(job))
+        #expect(own.jobs.jobs[1] == job)
+    }
+
+    @Test("catalog ids, repos, quantisations and links name their catalog model")
+    func catalogNames() async throws {
+        let (host, env) = try await JobsFixture.playing()
+        let jobs = JobsModel(client: host, env: env)
+        await jobs.refreshOverview()
+        let catalog = try #require(jobs.overview?.catalog)
+        func entry(_ spec: String) -> String? {
+            JobsModel.Download.entry(for: .pull(spec: spec), in: catalog)?.id
+        }
+        #expect(entry("granite-4.2-8b") == "granite-4.2-8b")
+        #expect(entry("ibm-granite/granite-4.2-8b-GGUF") == "granite-4.2-8b")
+        #expect(entry("ibm-granite/granite-4.2-8b-GGUF:Q4_K_M") == "granite-4.2-8b")
+        #expect(entry("bonsai-2.5-27b:Q2_0") == "bonsai-2.5-27b")
+        #expect(
+            entry("https://huggingface.co/ibm-granite/granite-4.2-3b-GGUF/blob/main/x.gguf")
+                == "granite-4.2-3b")
+        #expect(entry("someone/else") == nil)
+    }
+}

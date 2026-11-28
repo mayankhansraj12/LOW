@@ -3,22 +3,413 @@ import LowClient
 import LowProtocol
 import Observation
 
-/// The model manager: installed models, the catalog with fit hints, running servers.
-/// (Package S7.)
+/// The model manager (ui-spec 6.5): this computer, then one of four views, Installed,
+/// Catalog, Downloads and Running, from the model overview and the jobs. (Package S7.)
+///
+/// The overview and the jobs live in a `JobsModel`, which the sidebar foot shows too. The
+/// manager makes its own unless it is given the app's (`init(client:env:jobs:)`).
+///
+/// Of the model buttons the host serves "Make default" (`settings.set default_model`).
+/// Run, Stop, Benchmark and Remove have no method yet (bridge-protocol 16 proposes
+/// `models.stop` and `models.delete`), so they are not offered (`served`).
 @MainActor @Observable public final class ModelsModel: AppPart {
-    public private(set) var overview: ModelsOverview?
+    /// The four views of the page.
+    public enum Tab: String, CaseIterable, Codable, Hashable, Sendable {
+        case installed
+        case catalog
+        case downloads
+        case running
 
+        public var label: String {
+            switch self {
+            case .installed: "Installed"
+            case .catalog: "Catalog"
+            case .downloads: "Downloads"
+            case .running: "Running"
+            }
+        }
+    }
+
+    /// The view on show; remembered for the next start (4.6).
+    public var tab: Tab {
+        didSet {
+            if tab != oldValue { env.defaults.setValue(tab, forKey: Self.tabKey) }
+        }
+    }
+    /// The catalog shows the models that are too big for this computer.
+    public var showTooBig = false
+    /// "Check again" is asking the host to look at this computer.
+    public private(set) var checking = false
+    /// Catalog models and local models with a call of the user's in flight.
+    public private(set) var busy: Set<String> = []
+    private var ownProblem: String?
+
+    /// The overview, the jobs and the default model.
+    public let jobs: JobsModel
+
+    @ObservationIgnored private let ownsJobs: Bool
     @ObservationIgnored private let client: any LowClient
     @ObservationIgnored private let env: AppEnvironment
 
-    public init(client: any LowClient, env: AppEnvironment) {
+    static let tabKey = "models.view"
+
+    /// The model buttons the host serves (`served.contains(action)`).
+    public nonisolated static let served: Set<Card.Action> = [.details, .makeDefault]
+
+    /// With a `JobsModel` of its own, fed the events this part gets.
+    public convenience init(client: any LowClient, env: AppEnvironment) {
+        self.init(client: client, env: env, jobs: nil)
+    }
+
+    /// - Parameter jobs: the app's `JobsModel`, which gets its events from the app; `nil`
+    ///   makes one for this part.
+    public init(client: any LowClient, env: AppEnvironment, jobs: JobsModel?) {
         self.client = client
         self.env = env
+        self.jobs = jobs ?? JobsModel(client: client, env: env)
+        ownsJobs = jobs == nil
+        tab = env.defaults.value(Tab.self, forKey: Self.tabKey) ?? .installed
     }
+
+    public var overview: ModelsOverview? { jobs.overview }
 
     public func load() async throws {
-        overview = try await client.modelsOverview()
+        try await jobs.load()
     }
 
-    public func apply(_ event: HostEvent) {}
+    /// The first `load()`, shared with the sidebar foot.
+    public func loadIfNeeded() async {
+        await jobs.loadIfNeeded()
+    }
+
+    public func apply(_ event: HostEvent) {
+        if ownsJobs { jobs.apply(event) }
+    }
+
+    /// What went wrong with the last call, for the page's banner.
+    public var problem: String? { ownProblem ?? jobs.problem }
+
+    public func dismissProblem() {
+        ownProblem = nil
+        jobs.dismissProblem()
+    }
+
+    // MARK: This computer
+
+    /// The machine card (6.5); `nil` until the overview is in.
+    public var machine: MachineSummary? { overview.map { MachineSummary($0.machine) } }
+
+    /// "Check again": the host looks at this computer again (the overview).
+    public func checkAgain() async {
+        checking = true
+        await jobs.refreshOverview()
+        checking = false
+    }
+
+    /// "Locate…": use this llama-server (`local.server_binary`), then look again.
+    public func locateServer(at path: String) async {
+        do {
+            try await client.setSetting("local.server_binary", .string(path))
+            ownProblem = nil
+        } catch {
+            ownProblem = "\(error)"
+            return
+        }
+        await checkAgain()
+    }
+
+    /// Where downloaded models are kept, `<data>/models`, the home folder written `~`.
+    public var modelsFolder: String? {
+        env.info.hello.map {
+            Self.pretty(($0.paths.data as NSString).appendingPathComponent("models"))
+        }
+    }
+
+    /// A path with the home folder written `~`, as the host writes paths for people.
+    static func pretty(_ path: String, home: String = NSHomeDirectory()) -> String {
+        guard path == home || path.hasPrefix(home + "/") else { return path }
+        return "~" + path.dropFirst(home.count)
+    }
+
+    /// The host is looking at this computer: the first load, or "Check again".
+    public var isLooking: Bool { checking || (overview == nil && jobs.isLoading) }
+
+    // MARK: Views
+
+    /// The count each view shows in the switch, or `nil` for none: installed models,
+    /// downloads not finished, running servers. The catalog has none.
+    public func count(_ tab: Tab) -> Int? {
+        let n: Int
+        switch tab {
+        case .installed: n = overview?.installed.count ?? 0
+        case .catalog: return nil
+        case .downloads: n = jobs.downloads.filter { $0.state != .finished }.count
+        case .running: n = overview?.running.count ?? 0
+        }
+        return n > 0 ? n : nil
+    }
+
+    /// Installed: one card per local model, in config order.
+    public var installedCards: [Card] {
+        guard let overview else { return [] }
+        return overview.installed.map { installed in
+            let server = overview.running.first { $0.model == installed.id }
+            return card(installed, server: server, on: .installed)
+        }
+    }
+
+    /// Running: a card per running server.
+    public var runningCards: [Card] {
+        guard let overview else { return [] }
+        return overview.running.map { server in
+            if let installed = overview.installed.first(where: { $0.id == server.model }) {
+                return card(installed, server: server, on: .running)
+            }
+            // A server of a model this config does not list (another LOW started it).
+            let model = JobsModel.localPrefix + server.model
+            return Card(
+                id: server.model, model: model, state: .running, isDefault: isDefault(model),
+                fit: .unknown, file: nil, path: nil,
+                facts: Card.serverFacts(server, ctx: nil).joined(separator: " · "),
+                server: server, actions: [], memory: nil)
+        }
+    }
+
+    /// The downloads (6.5), from the jobs.
+    public var downloads: [JobsModel.Download] { jobs.downloads }
+
+    /// The downloads under way, which Installed lists first.
+    public var activeDownloads: [JobsModel.Download] { jobs.activeDownloads }
+
+    private func isDefault(_ model: String) -> Bool {
+        jobs.defaultModel == model
+    }
+
+    private func card(_ installed: InstalledModel, server: RunningServer?, on tab: Tab) -> Card {
+        let isDefault = isDefault(installed.model)
+        var facts = ["\(ModelsFormat.bytes(installed.bytes)) \(ModelsWords.onDisk)"]
+        var actions: [Card.Action]
+        if let server {
+            facts += Card.serverFacts(server, ctx: installed.ctx)
+            actions = [.stop, .benchmark] + (tab == .installed ? [.details] : [])
+        } else {
+            // What it would use: the plan's total is not sent (11.4, D8); its context is.
+            if let ctx = installed.ctx { facts.append("\(ModelsFormat.context(ctx)) context") }
+            actions = [.run, .benchmark] + (isDefault ? [] : [.makeDefault]) + [.remove]
+        }
+        return Card(
+            id: installed.id, model: installed.model, state: server == nil ? .stopped : .running,
+            isDefault: isDefault, fit: installed.fit,
+            file: URL(fileURLWithPath: installed.path).lastPathComponent, path: installed.path,
+            facts: facts.joined(separator: " · "), server: server,
+            actions: actions.filter(Self.served.contains),
+            // The overview does not carry the plan's parts (11.4, D8): no bar yet.
+            memory: nil)
+    }
+
+    /// A card's button.
+    public func perform(_ action: Card.Action, on card: Card) async {
+        switch action {
+        case .details: tab = .running
+        case .makeDefault: await makeDefault(card.id)
+        case .run, .stop, .benchmark, .remove: break
+        }
+    }
+
+    /// "Make default": `settings.set default_model local/<id>`.
+    public func makeDefault(_ id: String) async {
+        guard let installed = overview?.installed.first(where: { $0.id == id }) else { return }
+        busy.insert(id)
+        defer { busy.remove(id) }
+        do {
+            try await client.setSetting("default_model", .string(installed.model))
+            jobs.defaultChanged(to: installed.model)
+            ownProblem = nil
+        } catch {
+            ownProblem = "\(error)"
+        }
+    }
+
+    // MARK: Catalog
+
+    /// The catalog's rows, smallest first; the models too big for this computer are left
+    /// out unless `showTooBig`.
+    public var catalogRows: [CatalogRow] {
+        guard let overview else { return [] }
+        let downloading = Set(
+            jobs.activeDownloads.compactMap {
+                JobsModel.Download.entry(for: $0.job.spec, in: overview.catalog)?.id
+            })
+        return overview.catalog.compactMap { entry in
+            let tooBig = CatalogRow.isTooBig(entry)
+            if tooBig && !showTooBig { return nil }
+            let action: CatalogRow.Action =
+                entry.installed
+                ? .installed
+                : downloading.contains(entry.id) ? .downloading : tooBig ? .tooBig : .download
+            return CatalogRow(entry: entry, action: action)
+        }
+    }
+
+    /// How many models the folded last row stands for; 0 when they are shown.
+    public var hiddenCount: Int {
+        guard !showTooBig, let overview else { return 0 }
+        return overview.catalog.filter(CatalogRow.isTooBig).count
+    }
+
+    /// "Download": `jobs.start` with the catalog id; the host picks the file that fits.
+    public func download(_ id: String) async {
+        busy.insert(id)
+        defer { busy.remove(id) }
+        do {
+            _ = try await jobs.start(.pull(spec: id))
+            ownProblem = nil
+        } catch {
+            ownProblem = "\(error)"
+        }
+    }
+}
+
+// MARK: - What the views show
+
+extension ModelsModel {
+    /// The machine card (6.5): "16.0 GB memory · Apple M5 · 10.6 GB usable for models ·
+    /// llama.cpp found". The host sends llama-server's path, not its version.
+    public struct MachineSummary: Hashable, Sendable {
+        public var line: String
+        /// The llama-server LOW would start; `nil`: none was found.
+        public var serverPath: String?
+
+        public var serverMissing: Bool { serverPath == nil }
+
+        public init(_ machine: Machine) {
+            var parts = ["\(ModelsFormat.memory(machine.ramTotalMb)) memory"]
+            if !machine.cpu.isEmpty { parts.append(machine.cpu) }
+            parts.append("\(ModelsFormat.memory(machine.budgetMb)) usable for models")
+            if machine.serverBinary != nil { parts.append(ModelsWords.serverFound) }
+            line = parts.joined(separator: " · ")
+            serverPath = machine.serverBinary
+        }
+    }
+
+    /// A local model's card, on Installed and Running (6.5).
+    public struct Card: Identifiable, Hashable, Sendable {
+        /// "Loading" and "Could not load" are not among them: the host does not say.
+        public enum State: Hashable, Sendable {
+            case running
+            case stopped
+        }
+
+        /// The buttons of 6.5's table, in its order.
+        public enum Action: String, Hashable, Sendable, CaseIterable {
+            case run
+            case stop
+            case benchmark
+            /// Goes to Running.
+            case details
+            case makeDefault
+            case remove
+
+            public var label: String {
+                switch self {
+                case .run: "Run"
+                case .stop: "Stop"
+                case .benchmark: "Benchmark"
+                case .details: "Details"
+                case .makeDefault: "Make default"
+                case .remove: "Remove…"
+                }
+            }
+        }
+
+        /// The id in config.toml: `granite-4.2-3b`.
+        public var id: String
+        /// The model to choose: `local/granite-4.2-3b`.
+        public var model: String
+        public var state: State
+        public var isDefault: Bool
+        /// The fit planner's verdict, the chip of a stopped model.
+        public var fit: Fit
+        /// The file's name, in the mono font.
+        public var file: String?
+        public var path: String?
+        /// The rest of the meta line: "1.9 GB on disk · port 41231 · 32K context".
+        public var facts: String
+        public var server: RunningServer?
+        /// The buttons the host serves, in order.
+        public var actions: [Action]
+        /// The plan's parts for the memory-fit bar (5.10); `nil`: no bar. The overview
+        /// does not carry them yet (ui-spec 11.4, D8).
+        public var memory: MemoryParts?
+
+        public init(
+            id: String, model: String, state: State, isDefault: Bool, fit: Fit,
+            file: String?, path: String?, facts: String, server: RunningServer?,
+            actions: [Action], memory: MemoryParts?
+        ) {
+            self.id = id
+            self.model = model
+            self.state = state
+            self.isDefault = isDefault
+            self.fit = fit
+            self.file = file
+            self.path = path
+            self.facts = facts
+            self.server = server
+            self.actions = actions
+            self.memory = memory
+        }
+
+        /// "port 41231 · 32K context" (the KV cache type is not sent).
+        static func serverFacts(_ server: RunningServer, ctx: Int?) -> [String] {
+            var facts = ["port \(server.port)"]
+            if let ctx = server.ctx ?? ctx { facts.append("\(ModelsFormat.context(ctx)) context") }
+            return facts
+        }
+    }
+
+    /// What a local model takes of the memory budget, in MiB (5.10).
+    public struct MemoryParts: Hashable, Sendable {
+        public var weightsMib: Int
+        public var kvCacheMib: Int
+        public var computeMib: Int
+        /// GPU memory free minus the headroom: the bar's full width.
+        public var budgetMib: Int
+
+        public init(weightsMib: Int, kvCacheMib: Int, computeMib: Int, budgetMib: Int) {
+            self.weightsMib = weightsMib
+            self.kvCacheMib = kvCacheMib
+            self.computeMib = computeMib
+            self.budgetMib = budgetMib
+        }
+    }
+
+    /// A row of the catalog (6.5).
+    public struct CatalogRow: Identifiable, Hashable, Sendable {
+        public enum Action: Hashable, Sendable {
+            /// "Download": the file LOW recommends.
+            case download
+            /// `check` and "Installed".
+            case installed
+            /// The spinner glyph and "Downloading".
+            case downloading
+            /// "Download", disabled: it needs more memory than this computer has.
+            case tooBig
+        }
+
+        public var entry: CatalogEntry
+        public var action: Action
+
+        public var id: String { entry.id }
+
+        /// "1.5 GB", after "from".
+        public var size: String {
+            ModelsFormat.bytes(Int((entry.smallestGb * 1e9).rounded()))
+        }
+
+        /// A model whose smallest file cannot fit, folded into the last row.
+        public static func isTooBig(_ entry: CatalogEntry) -> Bool {
+            entry.fit == .noFit && !entry.installed
+        }
+    }
 }
