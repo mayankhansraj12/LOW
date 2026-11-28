@@ -1,2 +1,92 @@
-//! The model manager's Installed view (ui-spec.md 6.5). Filled in by the model manager
-//! package (E8).
+//! The model manager's Installed view (ui-spec.md 6.5): downloads in progress, one card per
+//! installed model, and the ways to add one.
+
+use super::{catalog, downloads, model_card, text};
+use crate::ui::UiCache;
+use crate::ui::icons::Icon;
+use crate::ui::theme::{Type, look};
+use crate::ui::widgets::{Button, Dialog, DialogAction, DialogOutcome, EmptyState, TextField};
+use egui::Ui;
+use low_view::app::{AppModel, LOOKUP, ModelDownload, ModelsAction, ModelsTab, UiAction};
+
+/// The "Add from Hugging Face…" dialog, kept between frames.
+#[derive(Default)]
+struct Lookup {
+    open: bool,
+    text: String,
+}
+
+const LOOKUP_DIALOG: &str = "models-hf-lookup";
+
+pub fn show(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<UiAction>) {
+    let s = &model.models;
+    let look = look(ui);
+    let c = look.colors();
+    let active: Vec<&ModelDownload> = s.active().collect();
+    if !active.is_empty() {
+        downloads::card(ui, s, &active, out);
+    }
+    let installed = s.overview.as_ref().map_or(&[][..], |o| &o.installed[..]);
+    let lookup = cache.get::<Lookup>();
+    if installed.is_empty() {
+        let (mut browse, mut add) = (false, false);
+        ui.add(
+            EmptyState::new("No local models yet")
+                .icon(Icon::Chip)
+                .text("Pick one from the catalog. LOW chooses the file that fits this computer.")
+                .primary("Browse the catalog", &mut browse)
+                .secondary("Add a .gguf file…", &mut add),
+        );
+        if browse {
+            out.push(UiAction::Models(ModelsAction::Tab(ModelsTab::Catalog)));
+        }
+        if add {
+            out.push(UiAction::Models(ModelsAction::AddFile));
+        }
+    } else {
+        let running = s.overview.as_ref().map_or(&[][..], |o| &o.running[..]);
+        for m in installed {
+            let server = running.iter().find(|r| r.model == m.id);
+            model_card(ui, model, m, server, true, out);
+        }
+        ui.horizontal(|ui| {
+            if ui.add(Button::new("Add from Hugging Face…")).clicked() {
+                lookup.open = true;
+            }
+            if ui.add(Button::new("Add a .gguf file…")).clicked() {
+                out.push(UiAction::Models(ModelsAction::AddFile));
+            }
+        });
+        if let Some(dir) = &s.models_dir {
+            text(
+                ui,
+                &format!("Files are kept in {dir}."),
+                Type::Small,
+                c.text_muted,
+            );
+        }
+    }
+    if lookup.open {
+        let mut close = false;
+        let outcome = Dialog::new(LOOKUP_DIALOG, "Add from Hugging Face")
+            .action(DialogAction::cancel("Cancel"))
+            .action(DialogAction::main("Look up"))
+            .show(ui.ctx(), |ui| {
+                ui.add(TextField::new(&mut lookup.text, "Repository or file address").labelled());
+                if s.files.contains_key(LOOKUP) && s.lookup == lookup.text.trim() {
+                    close = catalog::file_table(ui, s, LOOKUP, &s.lookup, out);
+                }
+            });
+        match outcome {
+            Some(DialogOutcome::Action(1)) => {
+                out.push(UiAction::Models(ModelsAction::LookUp(lookup.text.clone())));
+            }
+            Some(_) => close = true,
+            None => {}
+        }
+        if close {
+            lookup.open = false;
+            Dialog::reset(ui.ctx(), LOOKUP_DIALOG);
+        }
+    }
+}
