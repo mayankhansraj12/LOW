@@ -2193,7 +2193,7 @@ mod tests {
         assert!(host.mcp_refresh("files", None).await.is_err());
         assert!(host.mcp_set_key("files", None, Some("k")).is_err());
         assert_eq!(host.sandbox_status().state, low_types::SandboxState::Off);
-        // "Check again" runs the probes even while `[sandbox]` is off; it stays off.
+        // With `[sandbox]` off, "Check again" runs nothing and says it is off.
         let status = host.sandbox_check().await;
         assert_eq!(status.state, low_types::SandboxState::Off);
         assert!(!status.auto);

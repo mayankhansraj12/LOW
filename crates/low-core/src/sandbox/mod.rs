@@ -744,8 +744,15 @@ fn status_of(cfg: &Config, entry: Option<&cache::Entry>, checking: bool) -> Sand
     status
 }
 
-/// The status as last checked, from the cache only: it runs nothing.
+/// The status as last checked, from the cache only: it runs nothing. Off is only off, the
+/// same on every system.
 pub fn status(cfg: &Config, paths: &Paths) -> SandboxStatus {
+    if !cfg.sandbox.enabled {
+        return SandboxStatus {
+            network: cfg.sandbox.network,
+            ..Default::default()
+        };
+    }
     let Some((c, key, gate)) = keyed(cfg, paths) else {
         let c = candidates();
         let mut s = cache::Entry::new("");
@@ -766,9 +773,12 @@ pub fn status(cfg: &Config, paths: &Paths) -> SandboxStatus {
     status_of(cfg, entry.as_ref(), checking)
 }
 
-/// Check the sandbox again: run the probe battery and cache the result. It runs whether
-/// or not `[sandbox]` is on, so the status can say whether turning it on would work.
+/// Check the sandbox again: run the probe battery and cache the result. With `[sandbox]`
+/// off it runs nothing and says so (`low doctor` checks as if it were on).
 pub async fn check(cfg: &Config, paths: &Paths) -> SandboxStatus {
+    if !cfg.sandbox.enabled {
+        return status(cfg, paths);
+    }
     let Some((_, key, gate)) = keyed(cfg, paths) else {
         return status(cfg, paths);
     };
