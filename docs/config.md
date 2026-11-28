@@ -106,8 +106,8 @@ and animations. The app never notifies you about the session you are looking at.
 
 `renderer` applies when the egui app starts (Settings › Advanced › Renderer). "auto" is
 `wgpu` (Metal) on macOS and OpenGL elsewhere, since OpenGL 2.0 runs on the oldest GPUs.
-The Linux build has no `wgpu`, so there "wgpu" means "auto". The `LOW_RENDERER` environment variable (`glow` or `wgpu`) wins over
-it. The macOS app ignores the key.
+The Linux build has no `wgpu`, so there "wgpu" means "auto". The `LOW_RENDERER`
+environment variable (`glow` or `wgpu`) wins over it. The macOS app ignores the key.
 
 ## `[local]` and `[[local.models]]`
 
