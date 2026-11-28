@@ -4,13 +4,12 @@
 //! [`Op`]s through an [`OpSink`] (an engine handle in the app, a recorder in tests) and
 //! repaints only when events arrive or, during a turn, a few times a second for the timer.
 
-use crate::ui::widgets::Spinner;
+use crate::ui::session::approval::{self, CardAction, CardProps};
+use crate::ui::session::completion::ProjectFiles;
+use crate::ui::session::composer::{self, ComposerProps, DockAction};
 use egui::{Color32, FontId, RichText, Stroke, text::LayoutJob};
 use low_core::engine::EngineHandle;
-use low_types::{
-    Decision, Event, Level, Op, Pending, PermissionMode, PreviewKind, ReasoningLevel, Snapshot,
-    TodoStatus,
-};
+use low_types::{Event, Level, Op, Pending, RequestId, Snapshot, TodoStatus};
 use low_view::markdown::{BlockKind, MdBlock};
 use low_view::slash::{self, UiCommand};
 use low_view::{AppState, CellKind, Phase, Rgb, Theme, UiPrefs};
@@ -87,7 +86,9 @@ pub struct SessionUi {
     auto_allowed: bool,
     can_switch_to_tui: bool,
     side: bool,
-    feedback: String,
+    /// The project's files for `@` completion, walked when first asked for.
+    files: ProjectFiles,
+    want_files: bool,
     /// Inside the app shell, whose header names the project and session.
     embedded: bool,
 }
@@ -99,14 +100,6 @@ fn name_combo(resp: &egui::Response, name: &str, value: &str) {
         info.current_text_value = Some(value.to_string());
         info
     });
-}
-
-fn fmt_k(n: u32) -> String {
-    if n >= 1000 {
-        format!("{:.1}K", n as f32 / 1000.0)
-    } else {
-        n.to_string()
-    }
 }
 
 impl SessionUi {
@@ -125,7 +118,8 @@ impl SessionUi {
             auto_allowed: opts.auto_allowed,
             can_switch_to_tui: opts.can_switch_to_tui,
             side: true,
-            feedback: String::new(),
+            files: ProjectFiles::new(&snapshot.session.cwd),
+            want_files: false,
             embedded: false,
         }
     }
@@ -187,7 +181,6 @@ impl SessionUi {
             self.side_panel(ui);
         }
         self.center(ui);
-        self.modals(&ctx);
     }
 
     fn col(&self, rgb: Rgb) -> Color32 {
@@ -199,8 +192,7 @@ impl SessionUi {
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
-    fn submit(&mut self, ctx: &egui::Context) {
-        let text = std::mem::take(&mut self.input);
+    fn submit(&mut self, ctx: &egui::Context, text: String) {
         if text.trim().is_empty() {
             return;
         }
@@ -310,171 +302,45 @@ impl SessionUi {
                     if theme != self.theme.name {
                         self.set_theme(&theme);
                     }
-                    let mut effort = self.state.reasoning;
-                    let label = effort
-                        .map(|e| e.to_string())
-                        .unwrap_or_else(|| "default".into());
-                    let r = egui::ComboBox::from_id_salt("effort")
-                        .selected_text(format!("effort: {label}"))
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut effort, None, "default");
-                            for l in ReasoningLevel::ALL {
-                                ui.selectable_value(&mut effort, Some(l), l.as_str());
-                            }
-                        });
-                    name_combo(&r.response, "Reasoning effort", &label);
-                    if effort != self.state.reasoning {
-                        self.sink.send(Op::SetReasoning { level: effort });
-                    }
-                    let mut mode = self.state.mode;
-                    let r = egui::ComboBox::from_id_salt("mode")
-                        .selected_text(format!("mode: {mode}"))
-                        .show_ui(ui, |ui| {
-                            let mut modes = vec![
-                                PermissionMode::Plan,
-                                PermissionMode::Ask,
-                                PermissionMode::AcceptEdits,
-                            ];
-                            if self.auto_allowed {
-                                modes.push(PermissionMode::Auto);
-                            }
-                            for m in modes {
-                                ui.selectable_value(&mut mode, m, m.as_str());
-                            }
-                        });
-                    name_combo(&r.response, "Permission mode", mode.as_str());
-                    if mode != self.state.mode {
-                        self.sink.send(Op::SetMode { mode });
-                    }
                 });
             });
         });
     }
 
+    /// The dock: queued messages, the plan strip, the composer and the status line
+    /// (ui-spec.md 6.1.4).
     fn bottom(&mut self, root: &mut egui::Ui) {
         let ctx = root.ctx().clone();
-        let ctx = &ctx;
-        let muted = self.col(self.theme.colors.text_muted);
-        let accent = self.col(self.theme.colors.accent);
+        let files = if self.want_files {
+            self.files.get(&ctx)
+        } else {
+            None
+        };
+        let mut out = Vec::new();
         egui::Panel::bottom("bottom").show(root, |ui| {
-            ui.add_space(4.0);
-            // Activity
-            let st = &self.state;
-            let secs = st.phase_since.elapsed().as_secs();
-            let activity = if !st.busy {
-                "Enter to send · Shift+Enter for a new line · / for commands".to_string()
-            } else {
-                match &st.phase {
-                    Phase::Reading => match &st.reading {
-                        Some(r) if r.total > 0 => format!(
-                            "reading {}/{} tokens · {} cached · {:.0} t/s{}",
-                            fmt_k(r.processed),
-                            fmt_k(r.total),
-                            fmt_k(r.cached),
-                            r.tok_per_s,
-                            st.read_eta()
-                                .map(|e| format!(" · ~{e:.0}s left"))
-                                .unwrap_or_default()
-                        ),
-                        _ => format!("reading… {secs}s"),
-                    },
-                    Phase::Thinking => format!("thinking… {secs}s"),
-                    Phase::Writing => format!("writing… {secs}s"),
-                    Phase::Tool(t) => format!("running {t} · {secs}s"),
-                    Phase::Waiting => "waiting for you".into(),
-                    Phase::Idle => String::new(),
-                }
-            };
-            ui.horizontal(|ui| {
-                if st.busy && !matches!(st.phase, Phase::Waiting) {
-                    let reading = matches!(st.phase, Phase::Reading);
-                    ui.add(Spinner::status_line().reading(reading));
-                }
-                ui.label(RichText::new(activity).color(muted).size(12.0));
-            });
-            // Composer
-            let asking = matches!(self.state.pending.front(), Some(Pending::Ask(_)));
-            let enter = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
-            ui.horizontal(|ui| {
-                let hint = if asking {
-                    "Type your answer…"
-                } else {
-                    "Ask LOW anything about this project…"
-                };
-                let edit = egui::TextEdit::multiline(&mut self.input)
-                    .desired_rows(3)
-                    .desired_width(ui.available_width() - 90.0)
-                    .hint_text(hint)
-                    .font(egui::TextStyle::Body);
-                let resp = ui.add(edit);
-                if enter && resp.has_focus() {
-                    self.submit(ctx);
-                    resp.request_focus();
-                }
-                ui.vertical(|ui| {
-                    if ui
-                        .add_enabled(!self.input.trim().is_empty(), egui::Button::new("Send"))
-                        .clicked()
-                    {
-                        self.submit(ctx);
-                    }
-                    if self.state.busy && ui.button("Stop").clicked() {
-                        self.sink.send(Op::Interrupt);
-                    }
-                });
-            });
-            // Status
-            let m = &self.state.meter;
-            ui.horizontal(|ui| {
-                let frac = if m.window > 0 {
-                    (m.used as f32 / m.window as f32).min(1.0)
-                } else {
-                    0.0
-                };
-                let color = if m.compact_at > 0 && m.used >= m.compact_at {
-                    self.col(self.theme.colors.meter_crit)
-                } else if m.warn_at > 0 && m.used >= m.warn_at {
-                    self.col(self.theme.colors.meter_warn)
-                } else {
-                    self.col(self.theme.colors.meter_ok)
-                };
-                ui.add(
-                    egui::ProgressBar::new(frac)
-                        .desired_width(160.0)
-                        .fill(color)
-                        .text(format!(
-                            "ctx {}/{} {:.0}%",
-                            fmt_k(m.used),
-                            fmt_k(m.window),
-                            frac * 100.0
-                        )),
-                );
-                let mut parts = Vec::new();
-                if m.cached_prefix > 0 {
-                    parts.push(format!("cached {}", fmt_k(m.cached_prefix)));
-                }
-                if let Some(t) = &self.state.last_timings {
-                    if let Some(r) = t.read_tps() {
-                        parts.push(format!("read {r:.0} t/s"));
-                    }
-                    if let Some(g) = t.gen_tps() {
-                        parts.push(format!("gen {g:.1} t/s"));
-                    }
-                }
-                if self.state.stats.cost_usd > 0.0 {
-                    parts.push(format!("${:.3}", self.state.stats.cost_usd));
-                }
-                ui.label(RichText::new(parts.join(" · ")).color(muted).size(12.0));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        RichText::new(format!("mode {}", self.state.mode))
-                            .color(accent)
-                            .size(12.0),
-                    );
-                });
-            });
-            ui.add_space(2.0);
+            let mut props = ComposerProps::new(&self.state);
+            props.auto_allowed = self.auto_allowed;
+            props.chat_height = ctx.content_rect().height();
+            props.files = files.as_deref().map(Vec::as_slice);
+            composer::dock(ui, &mut self.input, &props, &*self.sink, &mut out);
         });
+        for a in out {
+            match a {
+                DockAction::Submit(text) => self.submit(&ctx, text),
+                DockAction::Answered(id) => self.answered(id),
+                DockAction::OpenPlan | DockAction::OpenContext => self.side = true,
+                DockAction::WantFiles => self.want_files = true,
+                // Changing the model is the shell's: it opens sessions.
+                DockAction::Model(_) => {}
+            }
+        }
+    }
+
+    /// A question was answered: no event takes it out of `pending`.
+    fn answered(&mut self, id: RequestId) {
+        if matches!(self.state.pending.front(), Some(Pending::Ask(q)) if q.id == id) {
+            self.state.pending.pop_front();
+        }
     }
 
     fn side_panel(&mut self, root: &mut egui::Ui) {
@@ -693,6 +559,7 @@ impl SessionUi {
 
     fn center(&mut self, root: &mut egui::Ui) {
         let k = self.theme.colors.clone();
+        let mut cards = Vec::new();
         egui::CentralPanel::default().show(root, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
                 ui.set_max_width(ui.available_width().min(900.0));
@@ -795,138 +662,15 @@ impl SessionUi {
                 if let Some(i) = toggle_tool {
                     self.state.cells[i].expanded = !self.state.cells[i].expanded;
                 }
+                // What waits for the user is the transcript's last block (ui-spec.md 5.21).
+                let id = composer::text_id(&self.state.session.id.0);
+                let mut props = CardProps::new(&self.state, id, !self.input.trim().is_empty());
+                props.transcript_height = ui.clip_rect().height();
+                approval::approval_block(ui, &props, &*self.sink, &mut cards);
             });
         });
-    }
-
-    fn modals(&mut self, ctx: &egui::Context) {
-        let Some(p) = self.state.pending.front().cloned() else {
-            return;
-        };
-        let k = self.theme.colors.clone();
-        match p {
-            Pending::Approval(r) => {
-                let is_plan = r.kind == low_types::ToolKind::Meta;
-                let title = if is_plan {
-                    r.title.clone()
-                } else {
-                    format!("Allow {}?", r.title)
-                };
-                let mut decision: Option<Decision> = None;
-                let mut stop = false;
-                egui::Window::new(title)
-                    .collapsible(false)
-                    .resizable(true)
-                    .default_width(640.0)
-                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                    .show(ctx, |ui| {
-                        for risk in &r.risk {
-                            ui.label(RichText::new(format!("! {risk}")).color(c(k.warning)));
-                        }
-                        if let Some(prev) = &r.preview {
-                            egui::ScrollArea::vertical()
-                                .max_height(360.0)
-                                .show(ui, |ui| {
-                                    for l in prev.lines() {
-                                        let col = match r.preview_kind {
-                                            PreviewKind::Diff
-                                                if l.starts_with('+') && !l.starts_with("+++") =>
-                                            {
-                                                c(k.diff_add)
-                                            }
-                                            PreviewKind::Diff
-                                                if l.starts_with('-') && !l.starts_with("---") =>
-                                            {
-                                                c(k.diff_del)
-                                            }
-                                            PreviewKind::Command => c(k.code),
-                                            _ => c(k.text),
-                                        };
-                                        ui.label(RichText::new(l).monospace().color(col));
-                                    }
-                                });
-                        }
-                        ui.separator();
-                        ui.horizontal(|ui| {
-                            if is_plan {
-                                if ui.button("Approve, allow edits").clicked() {
-                                    decision = Some(Decision::AllowSession);
-                                }
-                                if ui.button("Approve, ask per edit").clicked() {
-                                    decision = Some(Decision::AllowOnce);
-                                }
-                                if ui.button("Keep planning").clicked() {
-                                    decision = Some(Decision::Deny {
-                                        feedback: (!self.feedback.trim().is_empty())
-                                            .then(|| self.feedback.clone()),
-                                    });
-                                }
-                            } else {
-                                if ui.button("Allow once").clicked() {
-                                    decision = Some(Decision::AllowOnce);
-                                }
-                                let always = r
-                                    .suggested_rule
-                                    .as_ref()
-                                    .map(|x| format!("Always ({x})"))
-                                    .unwrap_or_else(|| "Allow for this session".into());
-                                if ui.button(always).clicked() {
-                                    decision = Some(Decision::AllowSession);
-                                }
-                                if ui.button("Deny").clicked() {
-                                    decision = Some(Decision::Deny {
-                                        feedback: (!self.feedback.trim().is_empty())
-                                            .then(|| self.feedback.clone()),
-                                    });
-                                }
-                            }
-                            if ui.button("Stop turn").clicked() {
-                                stop = true;
-                            }
-                        });
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.feedback)
-                                .hint_text("optional note for the model if you deny"),
-                        );
-                    });
-                if let Some(d) = decision {
-                    self.sink.send(Op::Approval {
-                        request: r.id,
-                        decision: d,
-                    });
-                    self.state.pending.pop_front();
-                    self.feedback.clear();
-                } else if stop {
-                    self.sink.send(Op::Interrupt);
-                    self.state.pending.pop_front();
-                }
-            }
-            Pending::Ask(q) => {
-                let mut answer: Option<String> = None;
-                egui::Window::new("Question")
-                    .collapsible(false)
-                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                    .show(ctx, |ui| {
-                        ui.label(&q.question);
-                        for o in &q.options {
-                            if ui.button(o).clicked() {
-                                answer = Some(o.clone());
-                            }
-                        }
-                        ui.label(
-                            RichText::new("Or type an answer in the message box and press Enter.")
-                                .color(c(k.text_muted))
-                                .size(12.0),
-                        );
-                    });
-                if let Some(a) = answer {
-                    self.sink.send(Op::AskAnswer {
-                        request: q.id,
-                        answer: a,
-                    });
-                    self.state.pending.pop_front();
-                }
-            }
+        for CardAction::Answered(id) in cards {
+            self.answered(id);
         }
     }
 }
