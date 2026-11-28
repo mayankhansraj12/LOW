@@ -147,6 +147,14 @@ fn project_default_model(cfg: &Config, project: &Project) -> Option<String> {
         .filter(|m| cfg.default_model.as_ref() != Some(m))
 }
 
+/// Why a project cannot move to `path`, as [`HostError::Invalid`].
+fn relocate_error(path: &Path, e: std::io::Error) -> HostError {
+    match e.kind() {
+        std::io::ErrorKind::NotFound => HostError::Invalid(format!("{}: {e}", path.display())),
+        _ => HostError::Invalid(e.to_string()),
+    }
+}
+
 /// Move a project's saved sessions from `from` to `to` (both under `<state>/sessions`):
 /// the folder is renamed, or, when `to` has sessions already, each log and folder that
 /// `to` does not have moves into it. Refused, with nothing moved, while another process
@@ -517,6 +525,9 @@ struct Front {
     subscribers: Vec<mpsc::UnboundedSender<Event>>,
     /// The mode and effort the session had when it hibernated, which its log does not keep.
     kept: Option<(low_types::PermissionMode, Option<low_types::ReasoningLevel>)>,
+    /// The problem it had when it hibernated: when the engine that wakes has another (its
+    /// folder is back), the frontends hear it.
+    problem: Option<low_types::SessionProblem>,
 }
 
 impl Front {
@@ -597,6 +608,7 @@ impl Front {
             return false;
         }
         self.kept = Some((snapshot.mode, snapshot.reasoning));
+        self.problem = snapshot.problem.clone();
         real.send(Op::Shutdown);
         real.closed().await;
         // The engine's lock goes with it; the next engine takes its own.
@@ -636,9 +648,15 @@ impl Front {
             }
         };
         tracing::debug!("session {} wakes", self.id);
-        let now = real.attach().await.map(|(s, _)| (s.mode, s.reasoning));
+        let snapshot = real.attach().await.map(|(s, _)| s);
+        let now = snapshot.as_ref().map(|s| (s.mode, s.reasoning));
+        let problem = snapshot.and_then(|s| s.problem);
+        let changed = problem != self.problem.take();
         self.subscribers.retain(|s| !s.is_closed());
         for s in &self.subscribers {
+            if changed {
+                let _ = s.send(Event::Problem(problem.clone()));
+            }
             if let Some((_, rx)) = real.attach().await {
                 pipe(rx, s.clone());
             }
@@ -1016,52 +1034,84 @@ impl Host {
     /// with it, archived ones still archived. Refused while one of its sessions is open
     /// here or in another process. Sends [`AppEvent::ProjectsChanged`] and
     /// [`AppEvent::SessionsChanged`].
-    pub fn relocate_project(&self, id: &ProjectId, path: &Path) -> Result<Project, HostError> {
-        let open = self
+    pub async fn relocate_project(
+        &self,
+        id: &ProjectId,
+        path: &Path,
+    ) -> Result<Project, HostError> {
+        {
+            let ps = self.inner.projects.lock().unwrap();
+            match ps.check_relocate(id, path) {
+                Ok(Some(_)) => {}
+                Ok(None) => return ps.get(id).cloned().ok_or(HostError::UnknownProject),
+                Err(_) if ps.get(id).is_none() => return Err(HostError::UnknownProject),
+                Err(e) => return Err(relocate_error(path, e)),
+            }
+        }
+        // Its open sessions stop their engines, as when they hibernate, so their logs can
+        // move; they start again in the new folder.
+        let fronts: Vec<mpsc::UnboundedSender<FrontCtl>> = self
             .inner
             .slots
             .lock()
             .unwrap()
             .values()
-            .any(|s| &s.project == id);
-        if open {
-            return Err(HostError::Invalid(
-                "close the project's open sessions before moving it".into(),
-            ));
-        }
-        let project = {
-            let mut ps = self.inner.projects.lock().unwrap();
-            let Some(before) = ps.get(id).cloned() else {
-                return Err(HostError::UnknownProject);
-            };
-            let to = match ps.check_relocate(id, path) {
-                Ok(Some(to)) => to,
-                Ok(None) => return Ok(before),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    return Err(HostError::Invalid(format!("{}: {e}", path.display())));
+            .filter(|s| &s.project == id)
+            .map(|s| s.front.clone())
+            .collect();
+        let mut stopped = Vec::new();
+        let mut busy = false;
+        for front in fronts {
+            let (tx, rx) = oneshot::channel();
+            if front.send(FrontCtl::Hibernate(tx)).is_ok() {
+                if rx.await == Ok(true) {
+                    stopped.push(front);
+                } else {
+                    busy = true;
                 }
-                Err(e) => return Err(HostError::Invalid(e.to_string())),
-            };
-            let (old_key, new_key) = (engine::project_key(&before.path), engine::project_key(&to));
-            let sessions = self.inner.paths.sessions_dir();
-            move_sessions(&sessions.join(&old_key), &sessions.join(&new_key))?;
-            let (project, _) = ps.relocate(id, to).ok_or(HostError::UnknownProject)?;
-            ps.save()?;
-            let mut archive = self.inner.archive.lock().unwrap();
-            if archive.rekey(&old_key, &new_key) {
-                archive.save()?;
             }
-            let mut idx = self.inner.index.lock().unwrap();
-            // The old folder's entries go; the new one's are read.
-            idx.project(&sessions.join(&old_key));
-            idx.project(&sessions.join(&new_key));
-            let _ = idx.save();
-            project
+        }
+        let moved = if busy {
+            Err(HostError::Invalid(
+                "a session of the project is working; move it once the session is idle".into(),
+            ))
+        } else {
+            self.move_project(id, path)
         };
+        for front in stopped {
+            let _ = front.send(FrontCtl::Wake);
+        }
+        let project = moved?;
         self.emit(AppEvent::ProjectsChanged);
         self.emit(AppEvent::SessionsChanged {
             project: id.clone(),
         });
+        Ok(project)
+    }
+
+    /// [`Host::relocate_project`] once no engine of the project runs.
+    fn move_project(&self, id: &ProjectId, path: &Path) -> Result<Project, HostError> {
+        let mut ps = self.inner.projects.lock().unwrap();
+        let before = ps.get(id).cloned().ok_or(HostError::UnknownProject)?;
+        let to = match ps.check_relocate(id, path) {
+            Ok(Some(to)) => to,
+            Ok(None) => return Ok(before),
+            Err(e) => return Err(relocate_error(path, e)),
+        };
+        let (old_key, new_key) = (engine::project_key(&before.path), engine::project_key(&to));
+        let sessions = self.inner.paths.sessions_dir();
+        move_sessions(&sessions.join(&old_key), &sessions.join(&new_key))?;
+        let (project, _) = ps.relocate(id, to).ok_or(HostError::UnknownProject)?;
+        ps.save()?;
+        let mut archive = self.inner.archive.lock().unwrap();
+        if archive.rekey(&old_key, &new_key) {
+            archive.save()?;
+        }
+        let mut idx = self.inner.index.lock().unwrap();
+        // The old folder's entries go; the new one's are read.
+        idx.project(&sessions.join(&old_key));
+        idx.project(&sessions.join(&new_key));
+        let _ = idx.save();
         Ok(project)
     }
 
@@ -1516,6 +1566,7 @@ impl Host {
             real: Some(real),
             subscribers: vec![tx],
             kept: None,
+            problem: None,
         };
         tokio::spawn(front.run(ops, attaches, ctl));
         (EngineHandle::from_channels(ops_tx, att_tx), ctl_tx, rx)
@@ -3259,21 +3310,38 @@ mod tests {
             })
             .await;
             ids.push(s.id.clone());
-            // Moving is refused while a session of it is open.
-            let err = host.relocate_project(&proj.id, &home).unwrap_err();
-            assert!(matches!(err, HostError::Invalid(_)), "{err:?}");
-            host.close(&s.id);
         }
+        // The first is closed and archived; the second stays open.
+        host.close(&ids[0]);
         tokio::time::sleep(Duration::from_millis(50)).await;
         host.archive_session(&proj.id, &ids[0], true).unwrap();
+        let open = host.engine(&ids[1]).unwrap();
+        let (_, mut events) = open.attach().await.unwrap();
 
         // The folder moves; the project shows it missing until it is located.
         let new = home.join("moved/api");
         std::fs::create_dir_all(new.parent().unwrap()).unwrap();
         std::fs::rename(&old, &new).unwrap();
         assert!(host.project(&proj.id).unwrap().missing);
+        // The open session hears its folder is gone at its next turn.
+        open.send(Op::UserMessage {
+            text: "still there?".into(),
+        });
+        let gone = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(Event::Problem(Some(p))) = events.recv().await {
+                    return p;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert!(matches!(
+            gone,
+            low_types::SessionProblem::FolderMissing { .. }
+        ));
         while rx.try_recv().is_ok() {}
-        let moved = host.relocate_project(&proj.id, &new).unwrap();
+        let moved = host.relocate_project(&proj.id, &new).await.unwrap();
         assert_eq!(moved.id, proj.id, "the id stays");
         assert_eq!(moved.path, std::fs::canonicalize(&new).unwrap());
         assert_eq!(
@@ -3297,11 +3365,26 @@ mod tests {
             .map(|m| m.id)
             .collect();
         assert_eq!(archived, [ids[0].clone()], "still archived");
+        // The open session started again in the new folder, and its banner went.
+        let cleared = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(Event::Problem(p)) = events.recv().await {
+                    return p;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(cleared, None);
+        let (snap, _) = open.attach().await.unwrap();
+        assert_eq!(snap.session.cwd, moved.path.display().to_string());
+        assert_eq!(snap.problem, None);
+        host.close(&ids[1]);
         // A saved session opens from where it is now, in the new folder.
         let s = host
             .open(OpenSession::Resume {
                 project: proj.id.clone(),
-                id: ids[1].clone(),
+                id: ids[0].clone(),
             })
             .await
             .unwrap();
@@ -3315,17 +3398,19 @@ mod tests {
         let other = home.join("other");
         std::fs::create_dir_all(&other).unwrap();
         host.add_project(&other).unwrap();
-        let err = host.relocate_project(&proj.id, &other).unwrap_err();
+        let err = host.relocate_project(&proj.id, &other).await.unwrap_err();
         assert!(
             err.to_string().contains("is already the project other"),
             "{err}"
         );
         let err = host
             .relocate_project(&proj.id, &home.join("nowhere"))
+            .await
             .unwrap_err();
         assert!(matches!(err, HostError::Invalid(_)), "{err:?}");
         let err = host
             .relocate_project(&ProjectId("nope".into()), &new)
+            .await
             .unwrap_err();
         assert!(matches!(err, HostError::UnknownProject), "{err:?}");
         let _ = std::fs::remove_dir_all(&home);

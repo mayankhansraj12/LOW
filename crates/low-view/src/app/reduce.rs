@@ -1479,12 +1479,14 @@ mod tests {
             Outcome::Changed {
                 what: HostChange::Relocate,
                 project: pid("a"),
-                result: Err("close the project's open sessions before moving it".into()),
+                result: Err(
+                    "a session of the project is working; move it once the session is idle".into(),
+                ),
             },
         );
         assert_eq!(
             m.toasts[0].text,
-            "Could not move the project: close the project's open sessions before moving it"
+            "Could not move the project: a session of the project is working; move it once the session is idle"
         );
     }
 

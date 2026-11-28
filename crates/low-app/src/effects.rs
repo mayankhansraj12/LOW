@@ -157,10 +157,17 @@ impl Executor {
                 let list = h.sessions_archived(&project);
                 Outcome::Archived { project, list }
             }),
-            Effect::RelocateProject { project, path } => self.blocking(move |h, _| {
-                let result = h.relocate_project(&project, &path).map(|_| ());
-                changed(HostChange::Relocate, project, result)
-            }),
+            Effect::RelocateProject { project, path } => {
+                let (host, bus) = (self.host.clone(), self.bus.clone());
+                self.rt.spawn(async move {
+                    let result = host.relocate_project(&project, &path).await.map(|_| ());
+                    bus.action(AppAction::Done(changed(
+                        HostChange::Relocate,
+                        project,
+                        result,
+                    )));
+                });
+            }
             Effect::PickFolder => return Some(Outcome::FolderPicked(self.picker.pick_folder())),
             Effect::PickModelFile => {
                 return Some(Outcome::ModelFilePicked(self.picker.pick_model_file()));
