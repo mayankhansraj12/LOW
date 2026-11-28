@@ -1,0 +1,539 @@
+import AppKit
+import LowClient
+import LowModels
+import LowProtocol
+import SwiftUI
+import Testing
+
+@testable import LowUI
+
+/// The composer, the status line, the cards and the diff view: rendered in every palette
+/// and density, laid out in a window, and their pure parts against the tables of 5.17,
+/// 5.18, 5.21 and 5.23.
+@MainActor
+@Suite("Composer, status line, approval cards and diff view")
+struct DockViewsTests {
+    static let toolsSession: SessionID = "20261127-0931-r7c2xd"
+
+    private func hello() throws -> Hello {
+        let fixture = try Fixture.named("hello")
+        let reply = try #require(fixture.lines.first { $0.isReply && $0.id == 1 })
+        return try #require(reply.message["result"]).decode(Hello.self)
+    }
+
+    /// The tools fixture up to its first approval: a turn running, a plan, an edit waiting.
+    private func waitingSession() async throws -> SessionModel {
+        let host = FakeHost()
+        FixturePlayer.install(try Fixture.named("chat_tools_approval"), on: host)
+        let model = SessionModel(
+            id: Self.toolsSession, client: host, env: .testing(hello: try hello()))
+        try await model.attach()
+        host.start { events in
+            for case .session(let u) in events { model.apply(u) }
+        }
+        try await model.composer.send(
+            "The test number_accepts_leading_zeros fails in @src/parse.rs. Fix it.")
+        await host.settle()
+        return model
+    }
+
+    private func state(_ status: Status, pending: [PendingView] = [], todos: [Todo] = [])
+        -> SessionState
+    {
+        SessionState(
+            id: "s1", cwd: "/Users/demo/code/parsekit", totalCells: 0, cells: [], status: status,
+            pending: pending, todos: todos)
+    }
+
+    private func renders(_ view: some View, _ look: Look, width: CGFloat = 720) -> Bool {
+        let renderer = ImageRenderer(content: view.frame(width: width).look(look))
+        renderer.scale = 1
+        return renderer.cgImage != nil
+    }
+
+    /// A view in an offscreen window, laid out as the app does, AppKit views included.
+    private func hosted(_ view: some View, width: CGFloat = 720) -> NSHostingView<AnyView> {
+        let host = NSHostingView(rootView: AnyView(view.frame(width: width)))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: width, height: 800), styleMask: [.borderless],
+            backing: .buffered, defer: false)
+        window.contentView = host
+        host.frame = NSRect(
+            origin: .zero, size: CGSize(width: width, height: host.fittingSize.height))
+        host.layoutSubtreeIfNeeded()
+        return host
+    }
+
+    private func find<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+        if let view = view as? T { return view }
+        for sub in view.subviews {
+            if let found = find(type, in: sub) { return found }
+        }
+        return nil
+    }
+
+    // MARK: - Rendering
+
+    @Test("every view renders in each palette and density", arguments: Palette.builtinNames)
+    func renders(theme: String) async throws {
+        let session = try await waitingSession()
+        let composer = session.composer
+        DockTestFixtures.type("/co", into: composer)
+        for density in Density.allCases {
+            let look = try #require(Look(theme: theme, density: density))
+            #expect(renders(ComposerView(model: composer), look), "\(theme) \(density)")
+            #expect(renders(StatusBarView(model: session.status), look))
+            #expect(renders(ApprovalsView(model: session.approvals), look))
+            #expect(renders(DiffView(unified: DockTestFixtures.unified), look, width: 600))
+            #expect(renders(DiffView(unified: DockTestFixtures.unified), look, width: 380))
+        }
+    }
+
+    @Test("each card and each phase of the status line renders")
+    func cardsAndPhases() throws {
+        let look = Look()
+        for pending in DockTestFixtures.cards {
+            let model = ApprovalsModel(session: "s1", client: FakeHost(), env: .testing())
+            model.reset(
+                state(Status(busy: true, phase: .waiting, model: "local/m"), pending: [pending]))
+            #expect(renders(ApprovalsView(model: model), look))
+            model.perform(.openDeny)
+            #expect(renders(ApprovalsView(model: model), look, width: 480))
+        }
+        for status in DockTestFixtures.phases {
+            let model = StatusModel(session: "s1", client: FakeHost(), env: .testing())
+            model.reset(state(status))
+            #expect(renders(StatusBarView(model: model), look))
+        }
+    }
+
+    // MARK: - The composer in a window
+
+    @Test("the composer is one line high at rest, 80 [66], as 4.4 adds it up")
+    func composerHeight() async throws {
+        for (density, height) in [(Density.comfortable, 80.0), (.compact, 66.0)] {
+            let model = ComposerModel(
+                session: "s1", client: FakeHost(), env: .testing(hello: try hello()))
+            model.reset(state(Status(model: "local/granite-4.2-3b")))
+            let host = hosted(ComposerView(model: model).look(Look(density: density)))
+            // The dock column adds no height; the box is the composer.
+            #expect(abs(host.fittingSize.height - height) < 0.01, "\(density)")
+            let text = try #require(find(ComposerNSTextView.self, in: host))
+            #expect(text.placeholder == "Ask LOW to explain, change or run something")
+            #expect(text.accessibilityLabel() == A11y.message)
+        }
+    }
+
+    @Test("the text view and the model stay in step")
+    func textSync() async throws {
+        let client = FakeHost()
+        client.reply(RPC.SessionSend.self, with: SendResult(action: .sent))
+        let model = ComposerModel(session: "s1", client: client, env: .testing(hello: try hello()))
+        model.reset(state(Status(model: "local/m")))
+        // In a window 800 high, as the app's would be: the text may take 40 % of it.
+        func page() -> AnyView {
+            AnyView(
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    ComposerView(model: model)
+                }
+                .frame(width: 720, height: 800))
+        }
+        let host = hosted(page())
+        let text = try #require(find(ComposerNSTextView.self, in: host))
+        let scroll = try #require(text.enclosingScrollView)
+        func update() {
+            host.rootView = AnyView(page().frame(width: 720))
+            host.layoutSubtreeIfNeeded()
+        }
+        let line = Look().size.bodyLine
+        #expect(scroll.frame.height == line)
+        // Typing reaches the model.
+        text.insertText("/co", replacementRange: NSRange(location: 0, length: 0))
+        #expect(model.draft == "/co" && model.caret == 3)
+        #expect(model.completion?.items.map(\.insert) == ["/context", "/compact"])
+        // A completion the model makes reaches the text view.
+        model.acceptCompletion()
+        update()
+        #expect(text.string == "/context ")
+        #expect(text.selectedRange() == NSRange(location: 9, length: 0))
+        // Three lines: the text is three lines high.
+        text.insertText("\nsecond\nthird", replacementRange: text.selectedRange())
+        update()
+        #expect(scroll.frame.height == 3 * line)
+        // Ten lines at most, then it scrolls.
+        text.insertText(
+            String(repeating: "\nmore", count: 20), replacementRange: text.selectedRange())
+        update()
+        #expect(scroll.frame.height == 10 * line)
+        #expect(text.frame.height == 23 * line)
+        // Sending clears the text view too.
+        try await model.send()
+        update()
+        #expect(text.string.isEmpty)
+        #expect(scroll.frame.height == line)
+    }
+
+    @Test("a text view shown for another session takes that session's draft")
+    func anotherSession() throws {
+        func composer(_ draft: String) throws -> ComposerModel {
+            let model = ComposerModel(
+                session: "s1", client: FakeHost(), env: .testing(hello: try hello()))
+            model.reset(state(Status(model: "local/m")))
+            DockTestFixtures.type(draft, into: model)
+            return model
+        }
+        let first = try composer("first draft")
+        let second = try composer("second")
+        let host = hosted(ComposerView(model: first))
+        let text = try #require(find(ComposerNSTextView.self, in: host))
+        #expect(text.string == "first draft")
+        host.rootView = AnyView(ComposerView(model: second).frame(width: 720))
+        host.layoutSubtreeIfNeeded()
+        #expect(text.string == "second")
+        #expect(first.draft == "first draft")
+    }
+
+    @Test("the composer's keys reach the model from the text view's key presses")
+    func keyMap() {
+        let none: NSEvent.ModifierFlags = []
+        let cases: [(UInt16, String?, NSEvent.ModifierFlags, ComposerKey?)] = [
+            (36, "\r", none, .enter([])),
+            (36, "\r", .shift, .enter(.shift)),
+            (36, "\r", .option, .enter(.option)),
+            (36, "\r", .command, .enter(.command)),
+            (76, "\u{3}", none, .enter([])),
+            (38, "j", .control, .lineFeed),
+            (38, "j", none, nil),
+            (48, "\t", none, .tab),
+            (48, "\t", .shift, .backtab),
+            (53, "\u{1b}", none, .escape),
+            (126, nil, none, .up),
+            (125, nil, none, .down),
+            (126, nil, .shift, nil),
+            (18, "1", none, .character("1")),
+            (18, "1", .command, nil),
+            (0, "a", none, nil),
+        ]
+        for (code, chars, mods, expected) in cases {
+            #expect(
+                ComposerKeyMap.key(keyCode: code, characters: chars, modifiers: mods) == expected,
+                "\(code) \(chars ?? "") \(mods.rawValue)")
+        }
+    }
+
+    // MARK: - Approval keys
+
+    @Test("the approval keys come from the key map; the card's own keys from its letters")
+    func approvalKeys() {
+        let keymap = Keymap()
+        #expect(ApprovalKeys.windowKey(KeyChord(.enter, .command), keymap: keymap) == .allowOnce)
+        #expect(
+            ApprovalKeys.windowKey(KeyChord(.enter, [.shift, .command]), keymap: keymap)
+                == .allowAlways)
+        #expect(
+            ApprovalKeys.windowKey(KeyChord(.backspace, [.shift, .command]), keymap: keymap)
+                == .deny)
+        #expect(ApprovalKeys.windowKey(KeyChord(.enter), keymap: keymap) == nil)
+        // A user's own binding wins.
+        let rebound = Keymap([KeyBinding(action: "approval.allow_once", chord: "ctrl+enter")])
+        #expect(ApprovalKeys.windowKey(KeyChord(.enter, .control), keymap: rebound) == .allowOnce)
+        #expect(ApprovalKeys.windowKey(KeyChord(.enter, .command), keymap: rebound) == nil)
+
+        #expect(ApprovalsView.cardKey("y", modifiers: []) == .yes)
+        #expect(ApprovalsView.cardKey("A", modifiers: .shift) == .always)
+        #expect(ApprovalsView.cardKey("n", modifiers: []) == .no)
+        #expect(ApprovalsView.cardKey("3", modifiers: []) == .digit(3))
+        #expect(ApprovalsView.cardKey("0", modifiers: []) == nil)
+        #expect(ApprovalsView.cardKey("y", modifiers: .command) == nil)
+        #expect(
+            ApprovalsView.announcement(DockTestFixtures.cards[0])
+                == "Approval needed: edit src/parse.rs")
+    }
+
+    @Test("typing in the composer keeps the approval keys out of the keystroke")
+    func approvalKeysWhileTyping() throws {
+        let model = ComposerModel(
+            session: "s1", client: FakeHost(), env: .testing(hello: try hello()))
+        model.reset(state(Status(model: "local/m")))
+        let host = hosted(ComposerView(model: model))
+        let text = try #require(find(ComposerNSTextView.self, in: host))
+        let window = try #require(host.window)
+        #expect(window.makeFirstResponder(text))
+        #expect(ApprovalKeys.context(in: window).typing == false)
+        text.insertText("I am typing", replacementRange: NSRange(location: 0, length: 0))
+        #expect(ApprovalKeys.context(in: window).typing)
+    }
+
+    // MARK: - Pure parts
+
+    @Test("Send and Stop are painted as the table of 5.17 says")
+    func sendStop() {
+        typealias A = Appearance
+        #expect(
+            SendStopButtons.appearance(.send(enabled: false), state: .normal)
+                == A(layers: [.hover], foreground: .textDisabled))
+        #expect(
+            SendStopButtons.appearance(.send(enabled: true), state: .normal)
+                == A(fill: .accent, foreground: .onAccent))
+        #expect(
+            SendStopButtons.appearance(.send(enabled: true), state: .hovered)
+                == A(fill: .accentHover, foreground: .onAccent))
+        #expect(
+            SendStopButtons.appearance(.send(enabled: true), state: .pressed)
+                == A(fill: .accentPressed, foreground: .onAccent))
+        #expect(
+            SendStopButtons.appearance(.stop, state: .normal)
+                == A(fill: .overlay, outline: .borderStrong, foreground: .text))
+    }
+
+    @Test("the diff view uses one number column below 420, and shows 200 of more than 400 lines")
+    func diffRules() {
+        #expect(DiffView.usesOneColumn(width: 419))
+        #expect(!DiffView.usesOneColumn(width: 420))
+        let rows = (0..<401).map { DiffRow(id: $0, kind: .context, old: $0, new: $0, text: "") }
+        #expect(DiffView.shown(rows, showAll: false).count == 200)
+        #expect(DiffView.shown(rows, showAll: true).count == 401)
+        #expect(DiffView.shown(Array(rows.prefix(400)), showAll: false).count == 400)
+        let parsed = DiffNumbering.rows(DiffNumbering.parse(unified: DockTestFixtures.unified))
+        let d = DiffView.descriptor(path: "src/lexer.rs", rows: parsed)
+        #expect(d.role == .textArea && d.name == "Diff of src/lexer.rs")
+        #expect(d.value.contains("removed:         let tok = self.next()?;"))
+        #expect(d.value.contains("added:         let tok = self.scan()?;"))
+    }
+
+    @Test("the dock is as wide as the transcript's column")
+    func column() {
+        #expect(DockColumn.width(in: 1200) == 760)
+        #expect(DockColumn.width(in: 700) == 652)
+        #expect(DockColumn.width(in: 500) == 468)
+    }
+
+    @Test("the model's limits are the token file's")
+    func limits() {
+        #expect(ComposerModel.historyLimit == Tokens.Limits.composerHistory)
+        #expect(ComposerModel.mentionLimit == Tokens.Limits.mentionsPerDrop)
+        #expect(ComposerModel.fileDebounce == .milliseconds(Tokens.Motion.completionDebounceMs))
+        #expect(Tokens.Layout.completionRows == 8)
+    }
+
+    @Test("descriptors of the plan strip, the meter and the always-allow menu")
+    func descriptors() {
+        let strip = ComposerPlanStrip(status: .inProgress, text: "Fix it", done: 3, total: 5)
+        #expect(
+            PlanStrip.descriptor(strip)
+                == A11yDescriptor(.button, A11y.plan, value: "3 of 5 done. Now: Fix it"))
+        var meter = ContextMeter()
+        meter.window = 64_000
+        meter.used = 18_200
+        let reading = ContextMeterReading.of(meter, local: false, autoCompact: true)
+        #expect(ContextMeterView.descriptor(reading).name == A11y.context)
+        #expect(
+            ContextMeterView.descriptor(reading).value == "28 percent used, 18.2K of 64K tokens")
+        #expect(ContextMeterView.fill(.warning) == .meterWarn)
+        #expect(ContextMeterView.alert(.critical) == .error && ContextMeterView.alert(.ok) == nil)
+        let titles = AlwaysAllowButton.menu(projectRules: true) { _ in }.compactMap { entry in
+            if case .item(let item) = entry { return item.title }
+            return nil
+        }
+        #expect(titles == ["For this session", "For this project · saved to .low/settings.toml"])
+        #expect(AlwaysAllowButton.menu(projectRules: false) { _ in }.count == 1)
+        #expect(ModePicker.tone(.plan) == .accent && ModePicker.tone(.auto) == .error)
+        #expect(ModePicker.tone(.acceptEdits) == .warning && ModePicker.tone(.ask) == .normal)
+        #expect(
+            ActionsLayout.wraps(width: 495, below: 496)
+                && !ActionsLayout.wraps(width: 496, below: 496))
+    }
+
+    /// With `LOW_DOCK_OUT` set to a folder, writes the dock's views as PNG there, drawn by
+    /// AppKit so that the composer's text shows, for review against the mockups.
+    @Test("snapshots for review")
+    func snapshots() async throws {
+        guard let out = ProcessInfo.processInfo.environment["LOW_DOCK_OUT"], !out.isEmpty else {
+            return
+        }
+        let folder = URL(fileURLWithPath: out, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let session = try await waitingSession()
+        func write(_ name: String, _ view: some View, width: CGFloat = 820) throws {
+            for theme in ["low-dark", "low-light"] {
+                let look = try #require(Look(theme: theme))
+                let page = view.look(look).padding(.vertical, 12).background(
+                    look.color(.background))
+                let host = hosted(page, width: width)
+                let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: rep)
+                let data = try #require(rep.representation(using: .png, properties: [:]))
+                try data.write(to: folder.appendingPathComponent("\(name)-\(theme).png"))
+            }
+        }
+        try write(
+            "dock",
+            VStack(spacing: 0) {
+                ApprovalsView(model: session.approvals).padding(.horizontal, 54)
+                Spacer().frame(height: 12)
+                ComposerView(model: session.composer)
+                StatusBarView(model: session.status)
+            })
+        let idle = ComposerModel(
+            session: "s1", client: FakeHost(), env: .testing(hello: try hello()))
+        idle.reset(state(Status(model: "local/granite-4.2-3b", reasoning: .medium)))
+        DockTestFixtures.type("/m", into: idle)
+        try write(
+            "completion",
+            VStack(spacing: 0) {
+                Spacer().frame(height: 280); ComposerView(model: idle)
+            })
+        for (i, pending) in DockTestFixtures.cards.enumerated() {
+            let model = ApprovalsModel(session: "s1", client: FakeHost(), env: .testing())
+            model.reset(
+                state(
+                    Status(busy: true, phase: .waiting, model: "local/m"),
+                    pending: [pending, pending]))
+            try write("card-\(i)", ApprovalsView(model: model).padding(.horizontal, 24), width: 720)
+            try write(
+                "card-\(i)-narrow", ApprovalsView(model: model).padding(.horizontal, 24), width: 500
+            )
+        }
+        for (i, status) in DockTestFixtures.phases.enumerated() {
+            let model = StatusModel(session: "s1", client: FakeHost(), env: .testing())
+            model.reset(state(status))
+            try write("status-\(i)", StatusBarView(model: model))
+        }
+        let deny = ApprovalsModel(session: "s1", client: FakeHost(), env: .testing())
+        deny.reset(
+            state(
+                Status(busy: true, phase: .waiting, model: "local/m"),
+                pending: [DockTestFixtures.cards[1]]))
+        deny.openDenyForm()
+        deny.denyNote = "Don't commit; I'll review the change first."
+        try write("deny", ApprovalsView(model: deny).padding(.horizontal, 24), width: 720)
+        let client = FakeHost()
+        client.reply(RPC.SessionSend.self, with: SendResult(action: .sent))
+        let queued = ComposerModel(session: "s1", client: client, env: .testing(hello: try hello()))
+        queued.reset(
+            state(
+                Status(busy: true, phase: .writing, model: "local/m"),
+                todos: [
+                    Todo(text: "Fix it", status: .done), Todo(text: "Ship it", status: .pending),
+                ]))
+        for text in ["and then run the tests", "second", "third", "fourth"] {
+            DockTestFixtures.type(text, into: queued)
+            try await queued.send()
+        }
+        try write("queued", ComposerView(model: queued))
+        let popover = StatusModel(session: "s1", client: FakeHost(), env: .testing())
+        var meter = ContextMeter()
+        meter.window = 64_000
+        meter.used = 18_200
+        meter.free = 37_800
+        meter.reservedOutput = 8000
+        meter.warnAt = 44_800
+        meter.compactAt = 57_600
+        meter.readTps = 118
+        meter.fullRereadSecs = 150
+        meter.cachedPrefix = 17_900
+        meter.epoch = 2
+        meter.by.toolResults = 9100
+        meter.by.assistant = 3900
+        meter.by.tools = 2200
+        meter.by.system = 1600
+        meter.by.memory = 900
+        meter.by.user = 500
+        popover.reset(state(Status(model: "local/m", meter: meter)))
+        try write("popover", PopoverShell { ContextPopover(model: popover) {} }, width: 360)
+        try write(
+            "diff-two", DiffView(unified: DockTestFixtures.unified).padding(.horizontal, 24),
+            width: 600)
+        try write(
+            "diff-one", DiffView(unified: DockTestFixtures.unified).padding(.horizontal, 24),
+            width: 400)
+    }
+}
+
+/// Sample cards, phases and a diff for the dock's views.
+@MainActor
+enum DockTestFixtures {
+    static func type(_ text: String, into composer: ComposerModel) {
+        composer.edited(text, caret: text.utf16.count)
+    }
+
+    static let unified = """
+        --- a/src/lexer.rs
+        +++ b/src/lexer.rs
+        @@ -40,4 +40,4 @@ impl Lexer {
+             pub fn peek(&mut self) -> Option<&Token> {
+        -        let tok = self.next()?;
+        +        let tok = self.scan()?;
+        +        self.peeked = Some(tok);
+                 Some(tok)
+        @@ -118 +119 @@ fn tokens_after_comment() {
+        -a
+        +b
+        \\ No newline at end of file
+
+        """
+
+    static let cards: [PendingView] = [
+        .approval(
+            PendingView.Approval(
+                id: 1, title: "edit src/parse.rs", kind: .edit, previewKind: .diff,
+                preview: DiffNumbering.parse(unified: unified), suggestedRule: "edit(src/**)")),
+        .approval(
+            PendingView.Approval(
+                id: 4, title: "bash git commit -am \"Allow leading zeros\" && git push --force",
+                kind: .execute, previewKind: .command,
+                preview: [
+                    DiffLine(.ctx, "git commit -am \"Allow leading zeros\" && git push --force")
+                ],
+                risk: ["force-pushes git history"])),
+        .approval(
+            PendingView.Approval(
+                id: 5, title: "plan", kind: .meta, previewKind: .text,
+                preview: [
+                    DiffLine(.ctx, "1. Find why number() rejects leading zeros"),
+                    DiffLine(.ctx, "2. Drop the check and run the tests"),
+                ])),
+        .ask(
+            PendingView.Ask(
+                id: 2, question: "Run the whole test suite, or only the parser tests?",
+                options: ["All tests", "Only parser tests"])),
+    ]
+
+    static var phases: [Status] {
+        var turn = TurnStats()
+        turn.usage.input = 200
+        turn.usage.cacheRead = 7900
+        turn.usage.output = 412
+        turn.wallMs = 42_000
+        var reading = ReadProgressInfo()
+        reading.processed = 4100
+        reading.total = 8100
+        reading.tokPerS = 128
+        var meter = ContextMeter()
+        meter.window = 64_000
+        meter.used = 46_100
+        meter.warnAt = 44_800
+        meter.compactAt = 57_600
+        meter.readTps = 118
+        meter.fullRereadSecs = 150
+        var stats = SessionStats()
+        stats.lastReadTps = 118
+        stats.lastGenTps = 12.4
+        let now = Int(Date().timeIntervalSince1970 * 1000) - 42_000
+        return [
+            Status(model: "local/m"),
+            Status(model: "local/m", lastTurn: turn),
+            Status(
+                busy: true, phase: .reading, phaseSinceMs: now, reading: reading, model: "local/m"),
+            Status(
+                busy: true, phase: .thinking, phaseSinceMs: now, model: "anthropic/claude-sonnet-5"),
+            Status(
+                busy: true, phase: .tool, phaseLabel: "bash cargo test parser", phaseSinceMs: now,
+                model: "local/m"),
+            Status(
+                busy: true, phase: .waiting, phaseSinceMs: now, model: "local/m", meter: meter,
+                stats: stats),
+        ]
+    }
+}
