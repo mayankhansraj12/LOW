@@ -396,7 +396,7 @@ impl App {
                 } else {
                     self.state.note(
                         Level::Info,
-                        "this build has no graphical interface (build with --features gui)",
+                        "no LOW app was found: install the app, or run `low-app`",
                     );
                 }
             }

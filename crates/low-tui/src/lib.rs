@@ -728,6 +728,19 @@ mod tests {
     }
 
     #[test]
+    fn app_without_an_app_says_how_to_get_one() {
+        let mut tui = TuiSession::new(&snapshot(), options());
+        tui.set_draft("/app");
+        tui.on_key(key(KeyCode::Enter), &Sent::default());
+        assert_eq!(tui.exit(), None);
+        let mut term = Terminal::new(TestBackend::new(100, 20)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        let s = screen(&term);
+        assert!(s.contains("no LOW app was found"), "{s}");
+        assert!(!s.contains("--features gui"), "{s}");
+    }
+
+    #[test]
     fn a_user_command_sends_its_text_and_a_builtin_name_wins() {
         use low_core::commands::UserCommand;
         let cmd = |name: &str, body: &str| UserCommand {
