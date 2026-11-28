@@ -1376,6 +1376,30 @@ fn press(h: &mut Harness<'_, Screen>, m: egui::Modifiers, key: egui::Key) {
 
 const CMD_SHIFT: egui::Modifiers = egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT);
 
+/// Below 640 the header's view switch shows its icons only; its segments keep their names.
+#[test]
+fn a_compact_header_shows_the_view_switch_as_icons() {
+    let painted = |h: &Harness<'_, Screen>, text: &str| {
+        h.output()
+            .shapes
+            .iter()
+            .any(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == text))
+    };
+    let h = {
+        let mut h = screen(every_state(), 1280.0);
+        h.run();
+        h
+    };
+    assert!(painted(&h, "Terminal"));
+    let mut h = screen(every_state(), 600.0);
+    h.run();
+    assert!(
+        h.query_by_role_and_label(Role::RadioButton, "Terminal")
+            .is_some()
+    );
+    assert!(!painted(&h, "Terminal"), "icons only");
+}
+
 /// 12.4 E2: the pane rule of 4.5 at 1280, 1000, 700 and 600: which panes are docked, which
 /// are drawers.
 #[test]

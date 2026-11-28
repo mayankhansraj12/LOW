@@ -78,6 +78,9 @@ pub struct Segmented<'a> {
     segments: Vec<Segment<'a>>,
     enabled: bool,
     preview: Option<Preview>,
+    /// Segments with an icon show it alone, their label in a tooltip and to assistive
+    /// technology (a compact header, ui-spec.md 4.5).
+    icons_only: bool,
 }
 
 impl<'a> Segmented<'a> {
@@ -94,7 +97,14 @@ impl<'a> Segmented<'a> {
             segments: segments.into_iter().map(Into::into).collect(),
             enabled: true,
             preview: None,
+            icons_only: false,
         }
+    }
+
+    /// Show the icons of segments that have one, without their labels.
+    pub fn icons_only(mut self, on: bool) -> Self {
+        self.icons_only = on;
+        self
     }
 
     pub fn enabled(mut self, enabled: bool) -> Self {
@@ -150,6 +160,9 @@ impl Widget for Segmented<'_> {
             .segments
             .iter()
             .map(|s| {
+                if self.icons_only && s.icon.is_some() {
+                    return 2.0 * t.space.sp6 + icon;
+                }
                 let mut w = 2.0 * t.space.sp8 + look.text_width(ui.ctx(), &s.label, Type::Small);
                 if s.icon.is_some() {
                     w += icon + inner_gap;
@@ -223,6 +236,9 @@ impl Widget for Segmented<'_> {
             let label = seg.label.to_string();
             let selected = i == *self.value;
             sr.widget_info(|| WidgetInfo::selected(Role::RadioButton, seg_on, selected, &label));
+            if self.icons_only && seg.icon.is_some() {
+                super::tooltip::show(&sr, &seg.label, None);
+            }
             seg_rects.push((r, sr.hovered() && seg_on));
             x += w + gap;
         }
@@ -256,8 +272,14 @@ impl Widget for Segmented<'_> {
                 } else {
                     c.text_muted
                 };
-                let mut sx = r.left() + t.space.sp8;
                 let cy = r.center().y;
+                if self.icons_only
+                    && let Some(ic) = seg.icon
+                {
+                    icons::paint(&p, ic, pos2(r.center().x, cy), icon, ink);
+                    continue;
+                }
+                let mut sx = r.left() + t.space.sp8;
                 if let Some(ic) = seg.icon {
                     icons::paint(&p, ic, pos2(sx + icon / 2.0, cy), icon, ink);
                     sx += icon + inner_gap;

@@ -370,11 +370,16 @@ pub fn show(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<Ui
         ViewMode::Rich => 0,
         ViewMode::Terminal => 1,
     };
-    let switch = r.add(Segmented::new(
-        names::VIEW,
-        &mut view,
-        [(names::RICH, Icon::Chat), (names::TERMINAL, Icon::Terminal)],
-    ));
+    // A compact window shows the view switch's icons only (ui-spec.md 4.5).
+    let compact = ui.ctx().content_rect().width() < t.layout.breakpoint_compact;
+    let switch = r.add(
+        Segmented::new(
+            names::VIEW,
+            &mut view,
+            [(names::RICH, Icon::Chat), (names::TERMINAL, Icon::Terminal)],
+        )
+        .icons_only(compact),
+    );
     widgets::tooltip::show(&switch, "Terminal view", Some(&Keys::from(Key::F2)));
     if switch.changed() {
         out.push(UiAction::SetView {
