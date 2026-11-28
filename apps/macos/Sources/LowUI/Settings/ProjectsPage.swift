@@ -105,6 +105,12 @@ private struct ProjectRow: View {
                 LowButton("Locate…", size: .small) {}
                     .disabled(true, reason: ProjectRow.locateReason)
             }
+            if project.trustPending {
+                // Undecided: LOW asks before its first session.
+                Text(TrustModel.notDecided)
+                    .lowFont(.small)
+                    .foregroundStyle(look.color(.textMuted))
+            }
             LowToggle("Trusted", isOn: binding(trusted: true))
             LowToggle("Pinned", isOn: binding(trusted: false))
             IconButton(.more, name: A11y.moreActions, size: .small, menu: menu)

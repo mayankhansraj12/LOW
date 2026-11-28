@@ -293,6 +293,8 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
     public let onboarding: OnboardingModel
     public let settings: SettingsModel
     public let notifications: NotificationPolicy
+    /// "Trust this folder?" before the first session of an undecided folder (`Trust.swift`).
+    public let trust: TrustModel
     public var palette: PaletteModel?
     public private(set) var toasts: [Toast] = []
     public private(set) var host: HostState = .connecting
@@ -347,6 +349,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         onboarding = OnboardingModel(client: client, env: env)
         settings = SettingsModel(client: client, env: env)
         notifications = NotificationPolicy(client: client, env: env)
+        trust = TrustModel(client: client)
         display = DisplayPrefs()
         models.onStop = { [weak self] local in await self?.requestStopModel(local) }
         models.onDefaultChanged = { [weak self] model in self?.defaultModelChanged(to: model) }
@@ -520,6 +523,8 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             window.setSelection(project.map { OpenRef(project: $0, id: id) })
             if let project {
                 problems[id] = nil
+                // A saved session of an undecided folder waits for "Trust this folder?".
+                await trust.ensureAnswered(sidebar.project(project)) { toast($0) }
                 do {
                     _ = try await sessions.show(id, project: project)
                     if selection == id { try? await client.seen(id) }
@@ -562,6 +567,9 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             await addProject(thenStartSession: true)
             return
         }
+        // An undecided folder with its own settings asks first; the session opens with the
+        // answer applied.
+        await trust.ensureAnswered(sidebar.project(target)) { toast($0) }
         let model = chosen ?? env.info.hello?.defaultModel ?? ""
         let placeholder = sidebar.addPlaceholder(project: target, model: model, now: now)
         route = .workspace
