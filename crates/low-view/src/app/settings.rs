@@ -834,7 +834,7 @@ pub static ROWS: &[Row] = &[
                 c(V::Str("opengl"), "OpenGL"),
                 c(V::Str("wgpu"), "wgpu"),
             ]),
-            Store::Unavailable("the renderer"),
+            Store::Config("app.renderer"),
         ),
         "Takes effect when LOW restarts.",
     ),
@@ -957,6 +957,78 @@ pub fn updates_line(s: &Settings) -> Option<(String, Option<String>)> {
         // No address: the button's reason says so.
         Ok(UpdateInfo { latest: None, .. }) => None,
         Err(e) => Some((format!("Could not check: {e}"), None)),
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// The renderer (Advanced › Renderer)
+// ---------------------------------------------------------------------------------------
+
+/// What the egui app draws with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backend {
+    /// OpenGL, through `glow`.
+    Glow,
+    Wgpu,
+}
+
+impl Backend {
+    /// The name `LOW_RENDERER` and the self-test report use: `glow` or `wgpu`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Backend::Glow => "glow",
+            Backend::Wgpu => "wgpu",
+        }
+    }
+}
+
+/// What a build of the egui app can draw with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenderPlatform {
+    /// wgpu (Metal) by default, OpenGL on request.
+    MacOs,
+    /// OpenGL by default, wgpu on request.
+    Windows,
+    /// OpenGL only: the build has no wgpu.
+    Other,
+}
+
+impl RenderPlatform {
+    /// The platform this build is for.
+    pub fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            RenderPlatform::MacOs
+        } else if cfg!(windows) {
+            RenderPlatform::Windows
+        } else {
+            RenderPlatform::Other
+        }
+    }
+}
+
+/// The renderer the egui app starts with (`docs/config.md`, `[app] renderer`):
+/// `LOW_RENDERER` (`glow` or `wgpu`) wins over `configured` (`"auto"`, `"opengl"` or
+/// `"wgpu"`). Automatic is wgpu (Metal) on macOS and OpenGL elsewhere; a build without wgpu
+/// takes `wgpu` as Automatic. Any other value is Automatic too.
+pub fn choose_renderer(env: Option<&str>, configured: &str, platform: RenderPlatform) -> Backend {
+    let has_wgpu = platform != RenderPlatform::Other;
+    let auto = match platform {
+        RenderPlatform::MacOs => Backend::Wgpu,
+        RenderPlatform::Windows | RenderPlatform::Other => Backend::Glow,
+    };
+    let want = match env.map(str::trim) {
+        Some("glow") => Some(Backend::Glow),
+        Some("wgpu") => Some(Backend::Wgpu),
+        _ => match configured.trim() {
+            "opengl" => Some(Backend::Glow),
+            "wgpu" => Some(Backend::Wgpu),
+            _ => None,
+        },
+    };
+    match want {
+        Some(Backend::Wgpu) if !has_wgpu => auto,
+        Some(b) => b,
+        None => auto,
     }
 }
 
@@ -3265,7 +3337,9 @@ mod tests {
         let mut ids = BTreeSet::new();
         for r in ROWS {
             assert!(ids.insert(r.id), "{} twice", r.id);
-            if let Some(k) = r.key() {
+            // The renderer row kept its id when it became stored: the settings-rows
+            // fixture and the Mac name it so.
+            if let Some(k) = r.key().filter(|_| r.id != "advanced.renderer") {
                 assert_eq!(r.id, k, "a stored row is named by its key");
             }
         }
@@ -3293,6 +3367,75 @@ mod tests {
         assert!(m.settings.highlighted(&search, "context.warn_pct"));
         act(&mut m, SettingsAction::Section(Section::General));
         assert!(!m.settings.highlighted(&search, "context.warn_pct"));
+    }
+
+    #[test]
+    fn the_renderer_row_writes_app_renderer() {
+        let mut m = loaded();
+        let row = row_by_id("advanced.renderer").unwrap();
+        assert_eq!(row.store, Store::Config("app.renderer"));
+        assert_eq!(unavailable_reason(row), None, "it can be changed");
+        // Nothing in config.toml yet: no choice is shown until the host says.
+        assert_eq!(m.settings.choice_index(row), None);
+        let fx = act(
+            &mut m,
+            SettingsAction::Set {
+                key: "app.renderer".into(),
+                value: json!("opengl"),
+            },
+        );
+        assert_eq!(
+            fx,
+            [Effect::Settings(SettingsEffect::Set {
+                key: "app.renderer".into(),
+                value: json!("opengl")
+            })]
+        );
+        assert_eq!(m.settings.choice_index(row), Some(1), "OpenGL");
+        let labels: Vec<&str> = row.choices().iter().map(|c| c.label).collect();
+        assert_eq!(labels, ["Automatic", "OpenGL", "wgpu"]);
+    }
+
+    /// `LOW_RENDERER` wins; then `[app] renderer`; Automatic is wgpu on macOS and OpenGL
+    /// elsewhere, and a build without wgpu takes `wgpu` as Automatic.
+    #[test]
+    fn the_renderer_follows_the_env_then_the_key_then_the_platform() {
+        use Backend::{Glow, Wgpu};
+        use RenderPlatform::{MacOs, Other, Windows};
+        let table: [(Option<&str>, &str, RenderPlatform, Backend); 21] = [
+            (None, "auto", MacOs, Wgpu),
+            (None, "auto", Windows, Glow),
+            (None, "auto", Other, Glow),
+            (None, "opengl", MacOs, Glow),
+            (None, "opengl", Windows, Glow),
+            (None, "opengl", Other, Glow),
+            (None, "wgpu", MacOs, Wgpu),
+            (None, "wgpu", Windows, Wgpu),
+            (None, "wgpu", Other, Glow),
+            (None, "", MacOs, Wgpu),
+            (None, "vulkan", Windows, Glow),
+            // The environment wins over the key.
+            (Some("glow"), "wgpu", MacOs, Glow),
+            (Some("glow"), "auto", MacOs, Glow),
+            (Some("wgpu"), "opengl", MacOs, Wgpu),
+            (Some("wgpu"), "opengl", Windows, Wgpu),
+            (Some("wgpu"), "auto", Other, Glow),
+            (Some("glow"), "auto", Other, Glow),
+            // An empty or unknown value leaves the key to decide.
+            (Some(""), "opengl", MacOs, Glow),
+            (Some("metal"), "wgpu", Windows, Wgpu),
+            (Some(""), "auto", MacOs, Wgpu),
+            (Some(" glow "), "auto", Windows, Glow),
+        ];
+        for (env, key, platform, want) in table {
+            assert_eq!(
+                choose_renderer(env, key, platform),
+                want,
+                "{env:?} {key:?} {platform:?}"
+            );
+        }
+        assert_eq!(Glow.name(), "glow");
+        assert_eq!(Wgpu.name(), "wgpu");
     }
 
     #[test]

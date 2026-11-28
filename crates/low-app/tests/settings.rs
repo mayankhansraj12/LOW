@@ -586,6 +586,12 @@ fn every_row_writes_its_key_and_value() {
         ),
         (
             Section::Advanced,
+            "advanced.renderer",
+            vec![Pick("Renderer", "OpenGL")],
+            c("app.renderer", json!("opengl")),
+        ),
+        (
+            Section::Advanced,
             "anthropic.fallbacks",
             vec![Toggle("Fall back to another Claude model after a refusal")],
             c("anthropic.fallbacks", json!("off")),
@@ -620,14 +626,23 @@ fn every_row_writes_its_key_and_value() {
     }
 }
 
-/// Rows whose place 6.4 names but config.toml does not have cannot be changed.
+/// Advanced › Renderer is kept in `[app] renderer` (12.7), so it can be changed.
 #[test]
-fn rows_config_toml_lacks_are_disabled() {
+fn the_renderer_is_written_to_app_renderer() {
     let mut h = harness();
     go(&mut h, Section::Advanced);
     let node = h.get_by_role_and_label(Role::Button, "Renderer");
-    assert!(node.accesskit_node().is_disabled(), "Renderer");
-    assert!(h.state().writes().is_empty());
+    assert!(!node.accesskit_node().is_disabled(), "Renderer");
+    act(&mut h, Do::Pick("Renderer", "OpenGL"));
+    assert_eq!(
+        h.state().writes().last(),
+        Some(&Write::Config("app.renderer".into(), json!("opengl")))
+    );
+    act(&mut h, Do::Pick("Renderer", "Automatic"));
+    assert_eq!(
+        h.state().writes().last(),
+        Some(&Write::Config("app.renderer".into(), json!("auto")))
+    );
 }
 
 #[test]

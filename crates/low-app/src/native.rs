@@ -20,28 +20,29 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// Which renderer to use: `LOW_RENDERER=glow|wgpu`, else Metal (wgpu) on macOS and
-/// OpenGL (glow) elsewhere, since GL 2.0 runs on the oldest GPUs.
-pub fn renderer() -> (eframe::Renderer, &'static str) {
-    let want = std::env::var("LOW_RENDERER").unwrap_or_default();
-    #[cfg(any(target_os = "macos", windows))]
-    if want == "wgpu" {
-        return (eframe::Renderer::Wgpu, "wgpu");
-    }
-    if want == "glow" {
-        return (eframe::Renderer::Glow, "glow");
-    }
-    #[cfg(target_os = "macos")]
-    {
-        (eframe::Renderer::Wgpu, "wgpu")
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        (eframe::Renderer::Glow, "glow")
+/// Which renderer to use (`low_view::app::settings::choose_renderer`): `LOW_RENDERER`
+/// (`glow` or `wgpu`), else `[app] renderer`, else Metal (wgpu) on macOS and OpenGL (glow)
+/// elsewhere, since GL 2.0 runs on the oldest GPUs. The Linux build has no wgpu.
+pub fn renderer(configured: config::Renderer) -> (eframe::Renderer, &'static str) {
+    use low_view::app::settings::{Backend, RenderPlatform, choose_renderer};
+    let key = match configured {
+        config::Renderer::Auto => "auto",
+        config::Renderer::Opengl => "opengl",
+        config::Renderer::Wgpu => "wgpu",
+    };
+    let env = std::env::var("LOW_RENDERER").ok();
+    match choose_renderer(env.as_deref(), key, RenderPlatform::current()) {
+        #[cfg(any(target_os = "macos", windows))]
+        Backend::Wgpu => (eframe::Renderer::Wgpu, "wgpu"),
+        _ => (eframe::Renderer::Glow, "glow"),
     }
 }
 
-fn native_options(title: &str, size: [f32; 2]) -> eframe::NativeOptions {
+fn native_options(
+    title: &str,
+    size: [f32; 2],
+    renderer: eframe::Renderer,
+) -> eframe::NativeOptions {
     eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(title)
@@ -51,7 +52,7 @@ fn native_options(title: &str, size: [f32; 2]) -> eframe::NativeOptions {
             .with_inner_size(size)
             // ui-spec.md 4.4: 480 x 360; below it the panes are drawers.
             .with_min_inner_size(low_view::tokens::Tokens::get().layout.window_min_egui),
-        renderer: renderer().0,
+        renderer,
         ..Default::default()
     }
 }
@@ -89,7 +90,8 @@ fn show_message(title: &str, text: String) -> anyhow::Result<()> {
     let title = title.to_string();
     eframe::run_ui_native(
         &title.clone(),
-        native_options(&title, [560.0, 380.0]),
+        // Before the settings are read: as LOW_RENDERER or the platform says.
+        native_options(&title, [560.0, 380.0], renderer(config::Renderer::Auto).0),
         move |ui, _frame| {
             egui::CentralPanel::default().show(ui, |ui| {
                 ui.add_space(12.0);
@@ -165,6 +167,7 @@ impl eframe::App for ShellWindow {
 fn run_shell(
     shell: Shell,
     window: Option<WindowSize>,
+    renderer: eframe::Renderer,
     rt: &tokio::runtime::Runtime,
     host: Host,
     self_test: Option<SelfTest>,
@@ -185,7 +188,7 @@ fn run_shell(
     };
     let result = eframe::run_native(
         "LOW",
-        native_options("LOW", size),
+        native_options("LOW", size, renderer),
         Box::new(move |_cc| Ok(Box::new(app))),
     );
     if !stopped.swap(true, Ordering::SeqCst) {
@@ -264,17 +267,18 @@ fn self_test(
         project.id.clone(),
     ))));
     let report = Arc::new(Mutex::new(None));
+    let (render, render_name) = renderer(cfg.app.renderer);
     let st = SelfTest {
         driver: crate::selftest::Driver::new(
             process_start,
-            renderer().1,
+            render_name,
             cases,
             project.id,
             Box::new(rss_mb),
         ),
         report: report.clone(),
     };
-    let result = run_shell(shell, None, rt, host, Some(st), Raise::default());
+    let result = run_shell(shell, None, render, rt, host, Some(st), Raise::default());
     let _ = std::fs::remove_dir_all(&home);
     result?;
     match report.lock().unwrap().take() {
@@ -483,6 +487,7 @@ pub fn main(args: Vec<String>, process_start: Instant) -> anyhow::Result<ExitCod
         shell.bus(),
         raise.clone(),
     );
-    run_shell(shell, saved.window, &rt, host, None, raise)?;
+    let render = renderer(cfg.app.renderer).0;
+    run_shell(shell, saved.window, render, &rt, host, None, raise)?;
     Ok(ExitCode::SUCCESS)
 }
