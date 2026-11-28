@@ -8,8 +8,9 @@
 //!   (`YYYY-MM.idx.json`), catching up on new lines when it is read; writers never do.
 //! - [`import`]: once, sessions saved before LOW kept each request are read in.
 //!
-//! The API here is frozen for the wave (usage-seam.md); the STORE lane fills the bodies
-//! in `rollup.rs`, `query.rs`, `import.rs`, `export.rs` and `report.rs`.
+//! The API here is frozen for the wave (usage-seam.md). The bodies are in `rollup.rs` (the
+//! month indexes), `query.rs` (summaries, records, current prices), `import.rs` (older
+//! sessions), `export.rs` (CSV and JSON) and `report.rs` (`/usage` in a session).
 
 mod export;
 mod import;
@@ -32,6 +33,10 @@ use std::io::{self, Write};
 /// The usage history's reader. Cheap to open: it touches no file until it is asked.
 pub struct Store {
     paths: Paths,
+    /// The parsed month indexes, caught up on each read (`rollup.rs`).
+    months: std::sync::Mutex<std::collections::BTreeMap<String, rollup::MonthIndex>>,
+    /// Ledger bytes read so far: tests check that a warm read reads none.
+    ledger_bytes: std::sync::atomic::AtomicU64,
 }
 
 impl Store {
@@ -39,6 +44,8 @@ impl Store {
     pub fn open(paths: &Paths) -> Store {
         Store {
             paths: paths.clone(),
+            months: Default::default(),
+            ledger_bytes: Default::default(),
         }
     }
 
