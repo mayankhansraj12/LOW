@@ -15,6 +15,7 @@ use low_app::setup::Setup;
 use low_app::ui::pages::onboarding;
 use low_app::ui::theme::{self, Look};
 use low_app::{Shell, ShellOptions, ShellParts};
+use low_core::auth::fake::FakeOpenAi;
 use low_core::config::{self, Paths};
 use low_core::host::{Host, HostConfig};
 use low_core::models::Machine;
@@ -149,11 +150,22 @@ struct Env {
     keychain: Arc<MemoryKeyStore>,
     providers: String,
     seen: Arc<Mutex<Vec<String>>>,
+    /// The fake OpenAI the host's endpoints point at, for the ChatGPT sign-in.
+    fake: Option<FakeOpenAi>,
     rt: tokio::runtime::Runtime,
 }
 
 impl Env {
     fn new(tag: &str) -> Self {
+        Self::build(tag, false)
+    }
+
+    /// With the host's endpoints at a fake OpenAI (sign-in, tokens, models).
+    fn with_fake_openai(tag: &str) -> Self {
+        Self::build(tag, true)
+    }
+
+    fn build(tag: &str, fake: bool) -> Self {
         let home =
             std::env::temp_dir().join(format!("low-app-onboarding-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
@@ -168,6 +180,7 @@ impl Env {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let providers = rt.block_on(fake_providers(seen.clone()));
         let hub = rt.block_on(silent_hub());
+        let fake = fake.then(|| rt.block_on(FakeOpenAi::start()));
         let keychain = Arc::new(MemoryKeyStore::new());
         let n = Arc::new(AtomicUsize::new(0));
         let mut hc = HostConfig::new(paths.clone());
@@ -175,7 +188,7 @@ impl Env {
             n.fetch_add(1, Ordering::SeqCst);
             Ok(mock_target(vec![MockReply::text("hi")]))
         }));
-        hc.endpoints = Endpoints::all_at(&providers);
+        hc.endpoints = Endpoints::all_at(fake.as_ref().map_or(&providers, |f| &f.url));
         hc.key_store = Some(keychain.clone());
         hc.machine = Some(test_machine());
         hc.hub = Some(Hub::new(&hub, None));
@@ -191,6 +204,7 @@ impl Env {
             keychain,
             providers,
             seen,
+            fake,
             rt,
         }
     }
@@ -1100,4 +1114,76 @@ fn the_chatgpt_plan_shows_errors_and_asks_for_plan_use() {
                 fresh: false
             }))
     );
+}
+
+/// The whole sign-in against a fake OpenAI: the page opened in the "browser" is approved,
+/// the account and the plan's models show, the first-time dialog is shown once, and
+/// Continue saves `chatgpt/<slug>` (no key, no token in config.toml).
+#[test]
+fn the_chatgpt_plan_signs_in_against_openai_and_saves_its_model() {
+    let mut env = Env::with_fake_openai("chatgpt-fake");
+    let folder = env.folder("plan");
+    let shell = env.shell(folder);
+    let mut h = harness(shell);
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Get started").click();
+    wait(&mut h, "the model step", |h| {
+        route(h) == Route::Onboarding(Step::Models)
+    });
+    click_radio(&mut h, "Cloud API key");
+    let mut opened = Vec::new();
+    h.get_by_role_and_label(Role::Button, "Continue with ChatGPT")
+        .click();
+    step_until(&mut h, "the sign-in page", &mut opened, |h| {
+        h.state()
+            .model()
+            .onboarding
+            .cloud
+            .signing_in
+            .as_ref()
+            .is_some_and(|w| w.url.is_some())
+    });
+    assert_eq!(opened.len(), 1, "opened once: {opened:?}");
+    // The user approves in the browser.
+    let fake = env.fake.clone().unwrap();
+    let (status, _) = env.rt.block_on(fake.browse(&opened[0])).unwrap();
+    assert_eq!(status, 200, "LOW's page after the callback");
+    wait(&mut h, "the account", |h| {
+        has_text(h, "Signed in as ada@example.com")
+    });
+    wait(&mut h, "the plan's models", |h| {
+        !h.state().model().onboarding.cloud.models.is_empty()
+    });
+    h.run();
+    let c = &h.state().model().onboarding.cloud;
+    assert_eq!(
+        c.models,
+        ["gpt-6.2-sol", "gpt-6.1-sol"],
+        "listed only, in order"
+    );
+    assert_eq!(
+        h.get_by_role_and_label(Role::Button, "Model")
+            .accesskit_node()
+            .value()
+            .as_deref(),
+        Some("GPT-6.2 Sol")
+    );
+    // The first sign-in with plan use: the dialog, once.
+    assert!(h.state().model().plan_welcome);
+    assert!(has_text(&h, "You're using your ChatGPT plan"));
+    h.get_by_role_and_label(Role::Button, "Got it").click();
+    h.run();
+    assert!(!h.state().model().plan_welcome);
+    assert!(!has_text(&h, "You're using your ChatGPT plan"));
+    assert!(!button_disabled(&h, "Continue"));
+    h.get_by_role_and_label(Role::Button, "Continue").click();
+    wait(&mut h, "the project step", |h| {
+        route(h) == Route::Onboarding(Step::Project)
+    });
+    let cfg = config::load_user(&env.paths).unwrap();
+    assert_eq!(cfg.default_model.as_deref(), Some("chatgpt/gpt-6.2-sol"));
+    let text = std::fs::read_to_string(env.paths.config_file()).unwrap();
+    assert!(!text.contains("token"), "no token in config.toml:\n{text}");
+    // The browser reached OpenAI only through LOW's page; the models were asked for.
+    assert!(!fake.requests_to("/v1/models").is_empty());
 }
