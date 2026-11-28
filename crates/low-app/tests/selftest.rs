@@ -1,0 +1,304 @@
+//! The screens of `--self-test`'s cases (ui-spec.md 10.5), put up headless the way the
+//! self-test puts them up ([`low_app::selftest::Screens`]), against a real host whose
+//! sessions talk to the self-test's scripted model on 127.0.0.1. Once settled, none of
+//! them asks for a frame within the idle window; the background case's only wake-ups are
+//! the inbox's (the background session's state changes). In low-memory mode the palette
+//! and a toast cast no shadow. Run with `cargo test -p low-app --no-default-features`.
+//!
+//! The window itself, its frames and timings are the self-test's; only the lead runs it.
+
+use egui::vec2;
+use egui_kittest::Harness;
+use low_app::selftest::{self, Pace, Screens};
+use low_app::setup::Setup;
+use low_app::ui::theme;
+use low_app::{Shell, ShellOptions, ShellParts};
+use low_core::config::{self, Paths};
+use low_core::host::{Host, HostConfig};
+use low_core::models::Machine;
+use low_core::secrets::Keys;
+use low_core::wiring::{ModelRequest, Target};
+use low_types::{AppEvent, Level, ProjectId};
+use low_view::CellKind;
+use low_view::app::{AppAction, AppModel, PaletteAction, SavedState, UiAction};
+use low_view::selftest::{Case, IDLE_WINDOW_SECS};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+const IDLE: Duration = Duration::from_secs(IDLE_WINDOW_SECS as u64);
+
+/// The first turn quickly; the background session's turn long enough to hold its case.
+const FAST: Pace = Pace {
+    read: Duration::from_millis(80),
+    read_every: Duration::from_millis(20),
+    stream: Duration::from_millis(150),
+    word_every: Duration::from_millis(5),
+};
+const LONG: Pace = Pace {
+    read: Duration::from_millis(100),
+    read_every: Duration::from_millis(20),
+    stream: Duration::from_millis(8_000),
+    word_every: Duration::from_millis(10),
+};
+
+/// The shell, and the shadows its last frame drew.
+struct App {
+    shell: Shell,
+    shadows: u32,
+}
+
+struct Env {
+    home: PathBuf,
+    host: Host,
+    rt: tokio::runtime::Runtime,
+    project: ProjectId,
+}
+
+impl Drop for Env {
+    fn drop(&mut self) {
+        self.rt.block_on(self.host.shutdown());
+        let _ = std::fs::remove_dir_all(&self.home);
+    }
+}
+
+fn machine() -> Machine {
+    Machine {
+        free_mib: 8_000,
+        about: "a test machine".into(),
+    }
+}
+
+/// A host on a temporary LOW_HOME with the scripted model as every session's model, and
+/// the shell on it, in a harness.
+fn start(tag: &str) -> (Env, Harness<'static, App>) {
+    let home = std::env::temp_dir().join(format!("low-app-selftest-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(home.join("project")).unwrap();
+    let h = home.clone();
+    let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+    config::edit::set_string(&paths, None, "default_model", "mock/self-test").unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let url = rt.block_on(selftest::serve_with(FAST, LONG)).unwrap();
+    let mut hc = HostConfig::new(paths.clone());
+    hc.targets = Some(Arc::new(move |_req: &ModelRequest| {
+        Ok::<Target, anyhow::Error>(selftest::target(&url))
+    }));
+    hc.machine = Some(machine());
+    let (host, events) = {
+        let _g = rt.enter();
+        Host::start(hc)
+    };
+    let project = host.add_project(&home.join("project")).unwrap().id;
+    let keys = Keys::with_store(&paths, None).with_env(|_| None);
+    let shell = Shell::new(
+        AppModel::new(true),
+        &SavedState::default(),
+        ShellParts {
+            host: host.clone(),
+            host_events: events,
+            rt: rt.handle().clone(),
+            setup: Arc::new(Setup::new(paths.clone(), keys).with_machine(machine())),
+            picker: Arc::new(low_app::effects::NoPicker),
+            options: ShellOptions {
+                theme: low_view::theme::low_dark(),
+                themes_dir: home.join("themes"),
+                prefs: Default::default(),
+                prefs_file: home.join("ui.toml"),
+                auto_allowed: false,
+            },
+            state_file: None,
+        },
+    );
+    let harness = Harness::builder()
+        .with_size(vec2(1120.0, 760.0))
+        .with_max_steps(60)
+        .build_ui_state(
+            |ui, app: &mut App| {
+                app.shell.show(ui);
+                app.shadows = selftest::count_shadows(ui.ctx());
+            },
+            App { shell, shadows: 0 },
+        );
+    let env = Env {
+        home,
+        host,
+        rt,
+        project,
+    };
+    (env, harness)
+}
+
+/// Draw frames until `done`, or fail after `timeout`.
+fn until(
+    h: &mut Harness<'static, App>,
+    what: &str,
+    timeout: Duration,
+    mut done: impl FnMut(&mut Shell) -> bool,
+) {
+    let start = Instant::now();
+    loop {
+        h.step();
+        if done(&mut h.state_mut().shell) {
+            return;
+        }
+        assert!(start.elapsed() < timeout, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The first session, its scripted turn done.
+fn first_turn(env: &Env, h: &mut Harness<'static, App>) -> Screens {
+    h.state_mut()
+        .shell
+        .dispatch(AppAction::Ui(UiAction::NewSession(Some(
+            env.project.clone(),
+        ))));
+    until(h, "the session to open", Duration::from_secs(20), |s| {
+        s.active_view().is_some()
+    });
+    let mut screens = Screens::new(env.project.clone());
+    screens.first = h.state().shell.model().active.clone();
+    h.state_mut()
+        .shell
+        .active_view()
+        .unwrap()
+        .send_user_text(selftest::MESSAGE);
+    until(h, "the reply", Duration::from_secs(20), |s| {
+        let v = s.active_view().unwrap();
+        !v.state.busy && v.state.cells.iter().any(|c| c.kind == CellKind::Assistant)
+    });
+    screens
+}
+
+/// Put up a case's screen, as the self-test does, and let it settle.
+fn put_up(h: &mut Harness<'static, App>, screens: &mut Screens, case: Case) {
+    let start = Instant::now();
+    let mut step = 0;
+    loop {
+        h.step();
+        let ctx = h.ctx.clone();
+        match screens.prepare(case, step, &mut h.state_mut().shell, &ctx) {
+            Some(true) => break,
+            Some(false) => step += 1,
+            None => std::thread::sleep(Duration::from_millis(10)),
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(15),
+            "{}: the screen did not appear",
+            case.name()
+        );
+    }
+    // What the screen asked the host for comes back.
+    let settle = Instant::now();
+    while settle.elapsed() < Duration::from_millis(400) {
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    h.run_ok();
+}
+
+fn repaint_delay(h: &Harness<'static, App>) -> Duration {
+    h.output()
+        .viewport_output
+        .get(&egui::ViewportId::ROOT)
+        .map(|v| v.repaint_delay)
+        .unwrap_or(Duration::MAX)
+}
+
+/// What asked for each of a few frames drawn 50 ms apart, past the first, with no input;
+/// `allowed` causes are left out.
+fn causes(h: &mut Harness<'static, App>, allowed: fn(&egui::RepaintCause) -> bool) -> Vec<String> {
+    let mut out = Vec::new();
+    h.step();
+    for _ in 0..6 {
+        std::thread::sleep(Duration::from_millis(50));
+        h.step();
+        out.extend(
+            h.ctx
+                .repaint_causes()
+                .iter()
+                .filter(|c| !allowed(c))
+                .map(selftest::cause_name),
+        );
+    }
+    out
+}
+
+/// Each still screen asks for nothing within the idle window.
+#[test]
+fn the_self_test_cases_ask_for_no_frame_while_still() {
+    let (env, mut h) = start("still");
+    let mut screens = first_turn(&env, &mut h);
+    for case in [
+        Case::Workspace,
+        Case::Terminal,
+        Case::Models,
+        Case::Settings,
+    ] {
+        put_up(&mut h, &mut screens, case);
+        if case == Case::Models {
+            let m = &h.state().shell.model().models;
+            assert!(
+                m.downloads
+                    .iter()
+                    .any(|d| d.facts().starts_with("Paused at")),
+                "a paused download shows"
+            );
+        }
+        let asked = causes(&mut h, |_| false);
+        assert!(
+            asked.is_empty(),
+            "{}: frames asked for by {asked:?}",
+            case.name()
+        );
+        let delay = repaint_delay(&h);
+        assert!(
+            delay >= IDLE,
+            "{}: a frame is asked for in {delay:?}",
+            case.name()
+        );
+    }
+
+    // The background case: another session runs a turn while the first one is on screen.
+    put_up(&mut h, &mut screens, Case::Background);
+    let other = screens.background.clone().unwrap();
+    let asked = causes(&mut h, selftest::from_the_inbox);
+    assert!(
+        asked.is_empty(),
+        "background: frames asked for by {asked:?}"
+    );
+    assert!(
+        h.state_mut().shell.view(&other).unwrap().state.busy,
+        "the background turn is still running"
+    );
+    assert_eq!(h.state().shell.model().active, screens.first);
+}
+
+/// The palette and a toast cast shadows, and none in low-memory mode.
+#[test]
+fn low_memory_mode_draws_no_shadow() {
+    let (_env, mut h) = start("shadows");
+    h.run_ok();
+    let shell = &mut h.state_mut().shell;
+    shell.dispatch(AppAction::Host(AppEvent::Notice {
+        level: Level::Info,
+        text: "A toast with a shadow.".into(),
+    }));
+    shell.dispatch(AppAction::Ui(UiAction::Palette(PaletteAction::Open(None))));
+    h.run_ok();
+    h.step();
+    assert!(
+        h.state().shadows > 0,
+        "the palette and the toast cast shadows"
+    );
+    let look = (*theme::look_of(&h.ctx)).clone();
+    theme::apply(&h.ctx, look.with_low_memory(true));
+    h.run_ok();
+    h.step();
+    assert_eq!(h.state().shadows, 0, "no shadow in low-memory mode");
+}

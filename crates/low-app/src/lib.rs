@@ -13,6 +13,7 @@ pub mod bus;
 pub mod effects;
 pub mod fx_ipc;
 pub mod persist;
+pub mod selftest;
 pub mod session_ui;
 pub mod setup;
 pub mod shell;

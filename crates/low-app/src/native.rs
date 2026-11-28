@@ -195,50 +195,9 @@ fn run_shell(
 // ---------------------------------------------------------------------------------------
 // `--self-test`
 
-/// Measurements for `--self-test`.
-struct SelfTest {
-    process_start: Instant,
-    renderer: &'static str,
-    first_frame_ms: Option<f64>,
-    frames: u32,
-    frame_ms: Vec<f64>,
-    stage: Stage,
-    idle_frames: u32,
-    /// Frames in the idle window caused by input (the pointer moving over the window), with
-    /// the few frames egui draws while the pointer comes to rest.
-    input_frames: u32,
-    /// When the last frame with input was drawn.
-    last_input: Option<Instant>,
-    /// What asked for the frames in the idle window (file:line and reason).
-    idle_causes: std::collections::BTreeMap<String, u32>,
-    /// The cases of ui-spec.md 10.5 asked for with `--case` (`low_view::selftest`), each
-    /// reported under `cases`. Seam S4: none is measured yet; the scripted turn above runs
-    /// as before.
-    cases: Vec<low_view::selftest::Case>,
-    report: Arc<Mutex<Option<String>>>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Stage {
-    /// Waiting for the session to open.
-    Opening(Instant),
-    Streaming,
-    Settling(Instant),
-    Idle(Instant),
-    Done,
-}
-
-const OPEN_TIMEOUT: Duration = Duration::from_secs(20);
-const SETTLE: Duration = Duration::from_millis(500);
-const IDLE_WINDOW: Duration = Duration::from_secs(2);
-/// Frames this soon after input are counted as caused by it.
-const AFTER_INPUT: Duration = Duration::from_millis(250);
-
-fn rss_mb() -> f64 {
+fn rss_mb() -> Option<f64> {
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
-    let Ok(mut sys) = System::new() else {
-        return 0.0;
-    };
+    let mut sys = System::new().ok()?;
     let pid = Pid::from_u32(std::process::id());
     sys.refresh_processes_specifics(
         ProcessesToUpdate::Some(&[pid]),
@@ -247,146 +206,14 @@ fn rss_mb() -> f64 {
     );
     sys.process(pid)
         .map(|p| p.memory() as f64 / (1024.0 * 1024.0))
-        .unwrap_or(0.0)
-}
-
-fn p95(v: &[f64]) -> f64 {
-    if v.is_empty() {
-        return 0.0;
-    }
-    let mut s = v.to_vec();
-    s.sort_by(f64::total_cmp);
-    s[((s.len() as f64 * 0.95) as usize).min(s.len() - 1)]
-}
-
-impl SelfTest {
-    /// Called after each frame; drives the scripted session and the measurements.
-    fn after_frame(&mut self, shell: &mut Shell, ctx: &egui::Context, took: Duration) {
-        self.frames += 1;
-        self.frame_ms.push(took.as_secs_f64() * 1000.0);
-        if self.first_frame_ms.is_none() {
-            self.first_frame_ms = Some(self.process_start.elapsed().as_secs_f64() * 1000.0);
-        }
-        let now = Instant::now();
-        match self.stage {
-            Stage::Opening(since) => {
-                if let Some(view) = shell.active_view() {
-                    view.send_user_text("Show me what LOW can draw.");
-                    self.stage = Stage::Streaming;
-                } else if now - since > OPEN_TIMEOUT {
-                    self.stage = Stage::Done;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            }
-            Stage::Streaming => {
-                if let Some(view) = shell.active_view()
-                    && !view.state.busy
-                    && view.state.cells.len() >= 2
-                {
-                    self.stage = Stage::Settling(now);
-                    ctx.request_repaint_after(SETTLE);
-                }
-            }
-            Stage::Settling(since) => {
-                if now - since >= SETTLE {
-                    self.stage = Stage::Idle(now);
-                    ctx.request_repaint_after(IDLE_WINDOW);
-                } else {
-                    ctx.request_repaint_after(SETTLE - (now - since));
-                }
-            }
-            Stage::Idle(since) => {
-                // Mouse movement and other input legitimately draw frames (and egui draws a
-                // few more while the pointer comes to rest); only frames with no recent
-                // input and no state change count against the idle budget.
-                if ctx.input(|i| !i.raw.events.is_empty() || i.pointer.is_moving()) {
-                    self.last_input = Some(now);
-                }
-                let input = self.last_input.is_some_and(|t| now - t < AFTER_INPUT);
-                if now - since < IDLE_WINDOW && input {
-                    self.input_frames += 1;
-                    ctx.request_repaint_after(IDLE_WINDOW - (now - since));
-                } else if now - since < IDLE_WINDOW {
-                    // Something asked for a frame while nothing changed.
-                    self.idle_frames += 1;
-                    for c in ctx.repaint_causes() {
-                        let file = c.file.rsplit(['/', '\\']).next().unwrap_or(c.file);
-                        *self
-                            .idle_causes
-                            .entry(format!("{file}:{} {}", c.line, c.reason).trim().to_string())
-                            .or_default() += 1;
-                    }
-                    ctx.request_repaint_after(IDLE_WINDOW - (now - since));
-                } else {
-                    let causes: Vec<String> = self
-                        .idle_causes
-                        .iter()
-                        .map(|(c, n)| format!("\"{} x{n}\"", c.replace('"', "'")))
-                        .collect();
-                    let cases: Vec<low_view::selftest::CaseReport> = self
-                        .cases
-                        .iter()
-                        .map(|c| low_view::selftest::CaseReport {
-                            case: c.name().to_string(),
-                            problem: Some("not measured yet".into()),
-                            ..Default::default()
-                        })
-                        .collect();
-                    let cases = if cases.is_empty() {
-                        String::new()
-                    } else {
-                        format!(
-                            ",\"ui\":\"egui\",\"ok\":false,\"cases\":{}",
-                            serde_json::to_string(&cases).expect("cases serialise")
-                        )
-                    };
-                    let report = format!(
-                        "{{\"renderer\":\"{}\",\"first_frame_ms\":{:.0},\"rss_mb\":{:.1},\"idle_frames_2s\":{},\"input_frames_2s\":{},\"frame_ms_p95\":{:.2},\"frames\":{},\"sessions\":{},\"idle_causes\":[{}]{cases}}}",
-                        self.renderer,
-                        self.first_frame_ms.unwrap_or(0.0),
-                        rss_mb(),
-                        self.idle_frames,
-                        self.input_frames,
-                        p95(&self.frame_ms),
-                        self.frames,
-                        shell.view_count(),
-                        causes.join(",")
-                    );
-                    *self.report.lock().unwrap() = Some(report);
-                    self.stage = Stage::Done;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            }
-            Stage::Done => {}
-        }
-    }
-}
-
-const SELF_TEST_REPLY: &str = "## What LOW draws\n\nA reply with **bold**, *italic*, `code` and a list:\n\n- one\n- two\n  - nested\n\n```rust\nfn main() {\n    println!(\"hello from the self-test\");\n}\n```\n\n> A quote, to finish.";
-
-fn mock_target(_req: &ModelRequest) -> anyhow::Result<Target> {
-    let mock = low_providers::mock::MockProvider::new([low_providers::mock::MockReply::text(
-        SELF_TEST_REPLY,
-    )]);
-    Ok(Target {
-        provider: Arc::new(mock),
-        model: "self-test".into(),
-        kind: low_types::ProviderKind::Mock,
-        label: "mock/self-test".into(),
-        thinking: None,
-        sampling: Default::default(),
-        window: 32_768,
-        read_tps: None,
-        server: None,
-        owned_server: None,
-        pricing: None,
-    })
 }
 
 /// `low-app --self-test`: the app's shell in a real window, with a host whose sessions
-/// talk to a scripted model. It opens a session, sends a message, waits for the reply,
-/// then prints one line of JSON with start-up time, memory, frame times and whether the
-/// idle window kept drawing.
+/// talk to a scripted model on 127.0.0.1 (`crate::selftest`). It opens a session, sends a
+/// message, counts the redraws while the reply is read and streamed, holds the workspace
+/// and each case asked for still, counts shadows in low-memory mode, then prints one line
+/// of JSON (`low_view::selftest::Report` and egui's own fields). It fails when the report
+/// does.
 fn self_test(
     rt: &tokio::runtime::Runtime,
     process_start: Instant,
@@ -401,8 +228,11 @@ fn self_test(
     // A default model, so the app opens on the workspace rather than onboarding.
     config::edit::set_string(&paths, None, "default_model", "mock/self-test")?;
     let cfg = config::load_user(&paths)?;
+    let url = rt.block_on(crate::selftest::serve())?;
     let mut hc = HostConfig::new(paths.clone());
-    hc.targets = Some(Arc::new(mock_target));
+    hc.targets = Some(Arc::new(move |_req: &ModelRequest| {
+        Ok::<Target, anyhow::Error>(crate::selftest::target(&url))
+    }));
     let (host, events) = {
         let _guard = rt.enter();
         Host::start(hc)
@@ -428,30 +258,27 @@ fn self_test(
         },
     );
     // What "+ New session" does.
-    shell.dispatch(AppAction::Ui(UiAction::NewSession(Some(project.id))));
+    shell.dispatch(AppAction::Ui(UiAction::NewSession(Some(
+        project.id.clone(),
+    ))));
     let report = Arc::new(Mutex::new(None));
     let st = SelfTest {
-        process_start,
-        renderer: renderer().1,
-        first_frame_ms: None,
-        frames: 0,
-        frame_ms: Vec::new(),
-        stage: Stage::Opening(Instant::now()),
-        idle_frames: 0,
-        input_frames: 0,
-        last_input: None,
-        idle_causes: Default::default(),
-        cases: cases.clone(),
+        driver: crate::selftest::Driver::new(
+            process_start,
+            renderer().1,
+            cases,
+            project.id,
+            Box::new(rss_mb),
+        ),
         report: report.clone(),
     };
     let result = run_shell(shell, None, rt, host, Some(st), Raise::default());
     let _ = std::fs::remove_dir_all(&home);
     result?;
     match report.lock().unwrap().take() {
-        Some(line) => {
+        Some((line, ok)) => {
             println!("{line}");
-            // A case asked for and not measured fails.
-            Ok(if cases.is_empty() {
+            Ok(if ok {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::from(1)
@@ -460,6 +287,26 @@ fn self_test(
         None => {
             eprintln!("low-app: the self-test window closed before the test finished");
             Ok(ExitCode::from(1))
+        }
+    }
+}
+
+/// The self-test in the window: the driver, and where its line goes once it is done.
+struct SelfTest {
+    driver: crate::selftest::Driver,
+    /// The report's line and whether it passed.
+    report: Arc<Mutex<Option<(String, bool)>>>,
+}
+
+impl SelfTest {
+    fn after_frame(&mut self, shell: &mut Shell, ctx: &egui::Context, took: Duration) {
+        if self.driver.done() {
+            return;
+        }
+        self.driver.after_frame(shell, ctx, took);
+        if let Some(line) = self.driver.finished() {
+            let ok = self.driver.report().ok;
+            *self.report.lock().unwrap() = Some((line.to_string(), ok));
         }
     }
 }

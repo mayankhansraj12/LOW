@@ -1,0 +1,856 @@
+//! `low-app --self-test` (ui-spec.md 10.5, 12.4): what it runs and measures, apart from
+//! the window. The `native` feature opens the window and feeds each frame to a
+//! [`Driver`]; the tests drive the same screens headless.
+//!
+//! - A scripted model ([`serve`]) on 127.0.0.1 answers like an OpenAI-compatible server
+//!   that reads the prompt for a while (`prompt_progress`) and then streams its reply word
+//!   by word, so the redraws a second while reading and while streaming can be counted.
+//! - The first session sends a message and the reply is read and streamed: the frames
+//!   drawn in each phase give `read_redraws_per_s` and `stream_redraws_per_s`.
+//! - Then the workspace is held still for two seconds (the fields `idle_frames_2s`,
+//!   `input_frames_2s` and `idle_causes`), and each case asked for with `--case` is put on
+//!   screen ([`Case`]), settled, and held still for two seconds.
+//! - Last, the palette and a toast are opened, and the shadows they cast are counted with
+//!   the look in low-memory mode (`low_memory_shadows`, 0 to pass).
+
+use crate::shell::Shell;
+use crate::ui::theme;
+use egui::Context;
+use low_core::wiring::Target;
+use low_types::{AppEvent, JobId, JobSpec, Level, ProjectId, SessionId, UnfinishedJob};
+use low_view::app::{
+    AppAction, ModelsView, Outcome, PaletteAction, Route, SettingsSection, UiAction, ViewMode,
+};
+use low_view::selftest::{Case, CaseReport, IDLE_WINDOW_SECS, Report};
+use low_view::{CellKind, Phase};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+/// How long the session may take to open, a turn to finish, and a case's screen to appear.
+pub const OPEN_TIMEOUT: Duration = Duration::from_secs(20);
+pub const TURN_TIMEOUT: Duration = Duration::from_secs(30);
+pub const APPEAR_TIMEOUT: Duration = Duration::from_secs(10);
+/// A screen is left to settle this long before it is held still.
+pub const SETTLE: Duration = Duration::from_millis(500);
+pub const IDLE_WINDOW: Duration = Duration::from_secs(IDLE_WINDOW_SECS as u64);
+/// Frames this soon after input are counted as caused by it.
+pub const AFTER_INPUT: Duration = Duration::from_millis(250);
+
+/// What the first session is asked.
+pub const MESSAGE: &str = "Show me what LOW can draw.";
+
+/// What the scripted model answers, word by word.
+pub const REPLY: &str = "## What LOW draws\n\nA reply with **bold**, *italic*, `code` and a list:\n\n- one\n- two\n  - nested\n\n```rust\nfn main() {\n    println!(\"hello from the self-test\");\n}\n```\n\n> A quote, to finish.";
+
+// ---------------------------------------------------------------------------------------
+// The scripted model
+
+/// How the scripted model answers one request: it reads for `read` (a progress chunk
+/// every `read_every`), then streams [`REPLY`] over `stream` (repeated to fill it).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pace {
+    pub read: Duration,
+    pub read_every: Duration,
+    pub stream: Duration,
+    pub word_every: Duration,
+}
+
+impl Pace {
+    /// The first session's turn: long enough to count frames in each phase.
+    pub const FIRST: Pace = Pace {
+        read: Duration::from_millis(1_500),
+        read_every: Duration::from_millis(40),
+        stream: Duration::from_millis(2_000),
+        word_every: Duration::from_millis(12),
+    };
+    /// Later turns (the background session's): they outlast its case's idle window.
+    pub const LATER: Pace = Pace {
+        read: Duration::from_millis(500),
+        read_every: Duration::from_millis(40),
+        stream: Duration::from_millis(6_000),
+        word_every: Duration::from_millis(12),
+    };
+}
+
+/// The SSE chunks of one answer and the pause before each.
+pub fn script(pace: Pace) -> Vec<(Duration, String)> {
+    let mut out = Vec::new();
+    let reads = (pace.read.as_millis() / pace.read_every.as_millis().max(1)).max(1) as u32;
+    let total = 8_100u32;
+    for i in 1..=reads {
+        let processed = total * i / reads;
+        let ms = pace.read_every.as_secs_f64() * 1000.0 * f64::from(i);
+        out.push((
+            pace.read_every,
+            serde_json::json!({
+                "choices": [],
+                "prompt_progress": {"processed": processed, "total": total, "cache": 0, "time_ms": ms},
+            })
+            .to_string(),
+        ));
+    }
+    let words = (pace.stream.as_millis() / pace.word_every.as_millis().max(1)).max(1) as usize;
+    let pieces: Vec<&str> = REPLY.split_inclusive([' ', '\n']).collect();
+    for i in 0..words {
+        // The reply, then again after a rule, as often as the time asks for.
+        let piece = if i > 0 && i % pieces.len() == 0 {
+            "\n\n---\n\n"
+        } else {
+            pieces[i % pieces.len()]
+        };
+        out.push((
+            pace.word_every,
+            serde_json::json!({"choices": [{"index": 0, "delta": {"content": piece}}]}).to_string(),
+        ));
+    }
+    out.push((
+        Duration::ZERO,
+        serde_json::json!({
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": total, "completion_tokens": words},
+        })
+        .to_string(),
+    ));
+    out.push((Duration::ZERO, "[DONE]".into()));
+    out
+}
+
+/// Start the scripted model on 127.0.0.1 and return its base URL. The first chat request
+/// is answered at [`Pace::FIRST`], the others at [`Pace::LATER`]. It needs tokio's `net`
+/// and `io-util`, which `low-core` turns on.
+pub async fn serve() -> std::io::Result<String> {
+    serve_with(Pace::FIRST, Pace::LATER).await
+}
+
+/// [`serve`], answering the first chat request at `first` and the others at `later`.
+pub async fn serve_with(first: Pace, later: Pace) -> std::io::Result<String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/v1", listener.local_addr()?);
+    let chats = Arc::new(AtomicUsize::new(0));
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let chats = chats.clone();
+            tokio::spawn(async move {
+                let _ = sock.set_nodelay(true);
+                let mut req = Vec::new();
+                let mut buf = [0u8; 8192];
+                let head_end = loop {
+                    if let Some(i) = req.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break i + 4;
+                    }
+                    match sock.read(&mut buf).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => req.extend_from_slice(&buf[..n]),
+                    }
+                };
+                let head = String::from_utf8_lossy(&req[..head_end]).into_owned();
+                let length = head
+                    .lines()
+                    .find_map(|l| {
+                        let (k, v) = l.split_once(':')?;
+                        k.trim()
+                            .eq_ignore_ascii_case("content-length")
+                            .then(|| v.trim().parse::<usize>().ok())?
+                    })
+                    .unwrap_or(0);
+                while req.len() < head_end + length {
+                    match sock.read(&mut buf).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => req.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
+                if path.ends_with("/chat/completions") {
+                    let pace = if chats.fetch_add(1, Ordering::SeqCst) == 0 {
+                        first
+                    } else {
+                        later
+                    };
+                    let start = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncache-control: no-cache\r\nconnection: close\r\n\r\n";
+                    if sock.write_all(start.as_bytes()).await.is_err() {
+                        return;
+                    }
+                    for (wait, data) in script(pace) {
+                        if !wait.is_zero() {
+                            tokio::time::sleep(wait).await;
+                        }
+                        let chunk = format!("data: {data}\n\n");
+                        if sock.write_all(chunk.as_bytes()).await.is_err() {
+                            return;
+                        }
+                    }
+                } else {
+                    let (status, body) = if path.ends_with("/models") {
+                        ("200 OK", r#"{"data":[{"id":"self-test"}]}"#)
+                    } else {
+                        ("404 Not Found", r#"{"error":"not here"}"#)
+                    };
+                    let reply = format!(
+                        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = sock.write_all(reply.as_bytes()).await;
+                }
+                let _ = sock.shutdown().await;
+            });
+        }
+    });
+    Ok(url)
+}
+
+/// The scripted model at `url` as a session's model.
+pub fn target(url: &str) -> Target {
+    use low_providers::openai_chat::{Dialect, OpenAiCompat};
+    Target {
+        provider: Arc::new(OpenAiCompat::new("mock", url, None, Dialect::Generic)),
+        model: "self-test".into(),
+        kind: low_types::ProviderKind::OpenAiCompat,
+        label: "mock/self-test".into(),
+        thinking: None,
+        sampling: Default::default(),
+        window: 32_768,
+        read_tps: None,
+        server: None,
+        owned_server: None,
+        pricing: None,
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Counting
+
+/// The shadows drawn in the frame so far: egui draws a shadow as a blurred rectangle.
+pub fn count_shadows(ctx: &Context) -> u32 {
+    fn count(shape: &egui::Shape) -> u32 {
+        match shape {
+            egui::Shape::Rect(r) => u32::from(r.blur_width > 0.0),
+            egui::Shape::Vec(v) => v.iter().map(count).sum(),
+            _ => 0,
+        }
+    }
+    let layers: Vec<egui::LayerId> = ctx.memory(|m| m.layer_ids().collect());
+    ctx.graphics(|g| {
+        layers
+            .iter()
+            .filter_map(|l| g.get(*l))
+            .flat_map(|list| list.all_entries())
+            .map(|c| count(&c.shape))
+            .sum()
+    })
+}
+
+/// Frames drawn in a phase, and over how long.
+#[derive(Clone, Copy, Debug, Default)]
+struct Rate {
+    frames: u32,
+    first: Option<Instant>,
+    last: Option<Instant>,
+}
+
+impl Rate {
+    fn frame(&mut self, now: Instant) {
+        self.frames += 1;
+        self.first.get_or_insert(now);
+        self.last = Some(now);
+    }
+
+    /// Frames a second between the first frame and the last; `None` with fewer than two.
+    fn per_second(&self) -> Option<f64> {
+        let span = (self.last? - self.first?).as_secs_f64();
+        (self.frames >= 2 && span > 0.0).then(|| f64::from(self.frames - 1) / span)
+    }
+}
+
+/// One idle window's counts.
+#[derive(Clone, Debug, Default)]
+struct Window {
+    idle: u32,
+    input: u32,
+    /// Frames the background session's state changes caused ([`Case::Background`]).
+    allowed: u32,
+    causes: BTreeMap<String, u32>,
+    last_input: Option<Instant>,
+}
+
+impl Window {
+    fn causes(&self) -> Vec<String> {
+        self.causes
+            .iter()
+            .map(|(c, n)| format!("{c} x{n}"))
+            .collect()
+    }
+}
+
+/// Where a repaint was asked for, as `file:line reason`.
+pub fn cause_name(c: &egui::RepaintCause) -> String {
+    let file = c.file.rsplit(['/', '\\']).next().unwrap_or(c.file);
+    format!("{file}:{} {}", c.line, c.reason).trim().to_string()
+}
+
+/// The wake-ups of the window's inbox: events from the host (a background session's state
+/// changes among them) and from sessions.
+pub fn from_the_inbox(c: &egui::RepaintCause) -> bool {
+    c.file.ends_with("bus.rs")
+}
+
+// ---------------------------------------------------------------------------------------
+// The driver
+
+/// What the run is doing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stage {
+    /// Waiting for the first session to open.
+    Opening(Instant),
+    /// The first session's turn runs: frames are counted by phase.
+    Turn(Instant),
+    /// The workspace after the turn, settling, then held still.
+    Settle(Next, Instant),
+    Hold(Next, Instant),
+    /// A case's screen is being put up; `step` counts what was done for it.
+    Prepare {
+        case: usize,
+        since: Instant,
+        step: u8,
+    },
+    /// The palette and a toast, counted with and without low-memory mode.
+    Shadows {
+        step: u8,
+        frames: u8,
+    },
+    Done,
+}
+
+/// What a settled screen is held still for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Next {
+    /// The workspace after the turn (the fields of the first self-test).
+    Workspace,
+    /// The case at this index of [`Driver::cases`].
+    Case(usize),
+}
+
+/// The self-test, fed each frame of the window after the shell drew it.
+pub struct Driver {
+    process_start: Instant,
+    renderer: String,
+    cases: Vec<Case>,
+    screens: Screens,
+    memory: Box<dyn Fn() -> Option<f64>>,
+    first_frame_ms: Option<f64>,
+    frames: u32,
+    frame_ms: Vec<f64>,
+    stage: Stage,
+    read: Rate,
+    stream: Rate,
+    memory_mb: Option<f64>,
+    workspace: Window,
+    window: Window,
+    reports: Vec<CaseReport>,
+    shadows: Option<u32>,
+    low_memory_shadows: Option<u32>,
+    sessions: usize,
+    problem: Option<String>,
+    line: Option<String>,
+}
+
+impl Driver {
+    /// `memory` reads the process's memory in MB, when it can.
+    pub fn new(
+        process_start: Instant,
+        renderer: &str,
+        cases: Vec<Case>,
+        project: ProjectId,
+        memory: Box<dyn Fn() -> Option<f64>>,
+    ) -> Driver {
+        Driver {
+            process_start,
+            renderer: renderer.to_string(),
+            cases,
+            screens: Screens::new(project),
+            memory,
+            first_frame_ms: None,
+            frames: 0,
+            frame_ms: Vec::new(),
+            stage: Stage::Opening(Instant::now()),
+            read: Rate::default(),
+            stream: Rate::default(),
+            memory_mb: None,
+            workspace: Window::default(),
+            window: Window::default(),
+            reports: Vec::new(),
+            shadows: None,
+            low_memory_shadows: None,
+            sessions: 0,
+            problem: None,
+            line: None,
+        }
+    }
+
+    /// The report's line, once the run is over.
+    pub fn finished(&self) -> Option<&str> {
+        self.line.as_deref()
+    }
+
+    /// Whether the window may close: the report is written.
+    pub fn done(&self) -> bool {
+        self.stage == Stage::Done
+    }
+
+    /// Call after each frame with how long it took to build.
+    pub fn after_frame(&mut self, shell: &mut Shell, ctx: &Context, took: Duration) {
+        self.after_frame_at(shell, ctx, took, Instant::now());
+    }
+
+    pub fn after_frame_at(
+        &mut self,
+        shell: &mut Shell,
+        ctx: &Context,
+        took: Duration,
+        now: Instant,
+    ) {
+        self.frames += 1;
+        self.frame_ms.push(took.as_secs_f64() * 1000.0);
+        if self.first_frame_ms.is_none() {
+            self.first_frame_ms = Some((now - self.process_start).as_secs_f64() * 1000.0);
+        }
+        match self.stage {
+            Stage::Opening(since) => {
+                if let Some(id) = shell.model().active.clone()
+                    && let Some(view) = shell.view(&id)
+                {
+                    view.send_user_text(MESSAGE);
+                    self.screens.first = Some(id);
+                    self.stage = Stage::Turn(now);
+                    ctx.request_repaint();
+                } else if now - since > OPEN_TIMEOUT {
+                    self.stop("the session did not open", shell, ctx);
+                }
+            }
+            Stage::Turn(since) => {
+                let Some(view) = self.screens.first.clone().and_then(|id| shell.view(&id)) else {
+                    return self.stop("the session closed", shell, ctx);
+                };
+                let s = &view.state;
+                if s.busy && s.phase == Phase::Reading {
+                    self.read.frame(now);
+                } else if s
+                    .cells
+                    .iter()
+                    .any(|c| c.streaming && c.kind == CellKind::Assistant)
+                {
+                    self.stream.frame(now);
+                }
+                if !s.busy && s.cells.iter().any(|c| c.kind == CellKind::Assistant) {
+                    self.memory_mb = (self.memory)();
+                    self.stage = Stage::Settle(Next::Workspace, now);
+                    ctx.request_repaint_after(SETTLE);
+                } else if now - since > TURN_TIMEOUT {
+                    self.stop("the scripted turn did not finish", shell, ctx);
+                }
+            }
+            Stage::Settle(next, since) => {
+                if now - since >= SETTLE {
+                    self.window = Window::default();
+                    self.stage = Stage::Hold(next, now);
+                    ctx.request_repaint_after(IDLE_WINDOW);
+                } else {
+                    ctx.request_repaint_after(SETTLE - (now - since));
+                }
+            }
+            Stage::Hold(next, since) => {
+                if now - since < IDLE_WINDOW {
+                    self.count(ctx, now, next);
+                    ctx.request_repaint_after(IDLE_WINDOW - (now - since));
+                    return;
+                }
+                let window = std::mem::take(&mut self.window);
+                match next {
+                    Next::Workspace => {
+                        self.workspace = window;
+                        self.begin_case(0, now, ctx);
+                    }
+                    Next::Case(i) => {
+                        let case = self.cases[i];
+                        let mut problem = None;
+                        if case == Case::Background
+                            && !self
+                                .screens
+                                .background
+                                .clone()
+                                .and_then(|id| shell.view(&id))
+                                .is_some_and(|v| v.state.busy)
+                        {
+                            problem = Some("the background turn ended before the window".into());
+                        }
+                        self.reports.push(CaseReport {
+                            case: case.name().into(),
+                            idle_2s: window.idle,
+                            input_2s: window.input,
+                            idle_causes: window.causes(),
+                            problem,
+                        });
+                        self.begin_case(i + 1, now, ctx);
+                    }
+                }
+            }
+            Stage::Prepare { case, since, step } => {
+                let c = self.cases[case];
+                match self.screens.prepare(c, step, shell, ctx) {
+                    Some(true) => {
+                        self.stage = Stage::Settle(Next::Case(case), now);
+                        ctx.request_repaint_after(SETTLE);
+                    }
+                    Some(false) => {
+                        self.stage = Stage::Prepare {
+                            case,
+                            since,
+                            step: step + 1,
+                        };
+                        ctx.request_repaint();
+                    }
+                    None if now - since > APPEAR_TIMEOUT => {
+                        self.reports.push(CaseReport {
+                            case: c.name().into(),
+                            problem: Some("the screen did not appear".into()),
+                            ..Default::default()
+                        });
+                        self.begin_case(case + 1, now, ctx);
+                    }
+                    None => ctx.request_repaint_after(Duration::from_millis(20)),
+                }
+            }
+            Stage::Shadows { step, frames } => self.shadows(step, frames, shell, ctx),
+            Stage::Done => {}
+        }
+    }
+
+    /// Count a frame of an idle window.
+    fn count(&mut self, ctx: &Context, now: Instant, next: Next) {
+        // Mouse movement and other input legitimately draw frames (and egui draws a few
+        // more while the pointer comes to rest); only frames with no recent input and no
+        // state change count against the idle budget.
+        if ctx.input(|i| !i.raw.events.is_empty() || i.pointer.is_moving()) {
+            self.window.last_input = Some(now);
+        }
+        if self
+            .window
+            .last_input
+            .is_some_and(|t| now - t < AFTER_INPUT)
+        {
+            self.window.input += 1;
+            return;
+        }
+        let causes = ctx.repaint_causes();
+        let background = matches!(next, Next::Case(i) if self.cases[i] == Case::Background);
+        if background && !causes.is_empty() && causes.iter().all(from_the_inbox) {
+            self.window.allowed += 1;
+            return;
+        }
+        self.window.idle += 1;
+        for c in &causes {
+            *self.window.causes.entry(cause_name(c)).or_default() += 1;
+        }
+    }
+
+    fn begin_case(&mut self, case: usize, now: Instant, ctx: &Context) {
+        self.stage = if case < self.cases.len() {
+            Stage::Prepare {
+                case,
+                since: now,
+                step: 0,
+            }
+        } else {
+            Stage::Shadows { step: 0, frames: 0 }
+        };
+        ctx.request_repaint();
+    }
+
+    /// Open the palette and a toast, count their shadows, then again in low-memory mode.
+    fn shadows(&mut self, step: u8, frames: u8, shell: &mut Shell, ctx: &Context) {
+        // Each step is given a few frames: what opens is drawn in the frame after.
+        const FRAMES: u8 = 3;
+        let next = |d: &mut Driver, step| {
+            d.stage = Stage::Shadows { step, frames: 0 };
+            ctx.request_repaint();
+        };
+        if frames < FRAMES {
+            self.stage = Stage::Shadows {
+                step,
+                frames: frames + 1,
+            };
+            if step == 0 && frames == 0 {
+                if shell.model().route != Route::Workspace {
+                    shell.dispatch(AppAction::Ui(UiAction::LeaveRoute));
+                }
+                shell.dispatch(AppAction::Host(AppEvent::Notice {
+                    level: Level::Info,
+                    text: "The self-test counts the shadows of this toast.".into(),
+                }));
+                shell.dispatch(AppAction::Ui(UiAction::Palette(PaletteAction::Open(None))));
+            }
+            ctx.request_repaint();
+            return;
+        }
+        match step {
+            0 => {
+                self.shadows = Some(count_shadows(ctx));
+                let look = (*theme::look_of(ctx)).clone();
+                theme::apply(ctx, look.with_low_memory(true));
+                next(self, 1);
+            }
+            _ => {
+                self.low_memory_shadows = Some(count_shadows(ctx));
+                let look = (*theme::look_of(ctx)).clone();
+                theme::apply(ctx, look.with_low_memory(false));
+                shell.dispatch(AppAction::Ui(UiAction::Palette(PaletteAction::Close)));
+                self.finish(shell, ctx);
+            }
+        }
+    }
+
+    fn stop(&mut self, problem: &str, shell: &mut Shell, ctx: &Context) {
+        self.problem = Some(problem.into());
+        self.finish(shell, ctx);
+    }
+
+    fn finish(&mut self, shell: &mut Shell, ctx: &Context) {
+        self.sessions = shell.view_count();
+        self.line = Some(self.report_line());
+        self.stage = Stage::Done;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    /// The report: [`Report`]'s fields, then egui's own.
+    pub fn report(&self) -> Report {
+        let mut r = Report {
+            ui: "egui".into(),
+            ok: false,
+            first_frame_ms: self.first_frame_ms.map(round1),
+            memory_mb: self.memory_mb.map(round1),
+            stream_redraws_per_s: self.stream.per_second().map(round1),
+            read_redraws_per_s: self.read.per_second().map(round1),
+            low_memory_shadows: self.low_memory_shadows,
+            frame_ms_p95: Some(round2(p95(&self.frame_ms))),
+            cases: self.reports.clone(),
+            problem: self.problem.clone(),
+        };
+        if self.problem.is_none() {
+            if r.stream_redraws_per_s.is_none() {
+                r.problem = Some("no frame was drawn while the reply streamed".into());
+            } else if self.shadows == Some(0) {
+                r.problem = Some("the palette and the toast drew no shadow to count".into());
+            }
+        }
+        r.settle();
+        r
+    }
+
+    fn report_line(&self) -> String {
+        let mut v = serde_json::to_value(self.report()).expect("a report serialises");
+        let w = &self.workspace;
+        let extra = serde_json::json!({
+            "renderer": self.renderer,
+            "rss_mb": round1(self.memory_mb.unwrap_or(0.0)),
+            "idle_frames_2s": w.idle,
+            "input_frames_2s": w.input,
+            "frames": self.frames,
+            "sessions": self.sessions,
+            "shadows": self.shadows,
+            "stream_frames": self.stream.frames,
+            "read_frames": self.read.frames,
+            "idle_causes": w.causes(),
+        });
+        if let (Some(map), serde_json::Value::Object(more)) = (v.as_object_mut(), extra) {
+            map.extend(more);
+        }
+        v.to_string()
+    }
+}
+
+/// The sessions the cases' screens are made of, and how each screen is put up.
+#[derive(Clone, Debug)]
+pub struct Screens {
+    /// The project the sessions are in.
+    pub project: ProjectId,
+    /// The session that ran the first turn: the one on screen.
+    pub first: Option<SessionId>,
+    /// The session [`Case::Background`] runs a turn in.
+    pub background: Option<SessionId>,
+}
+
+impl Screens {
+    pub fn new(project: ProjectId) -> Screens {
+        Screens {
+            project,
+            first: None,
+            background: None,
+        }
+    }
+
+    /// Put up `case`'s screen, a step a frame: `Some(true)` once it is there, `Some(false)`
+    /// when this step is done and the next is due, `None` while waiting.
+    pub fn prepare(
+        &mut self,
+        case: Case,
+        step: u8,
+        shell: &mut Shell,
+        ctx: &Context,
+    ) -> Option<bool> {
+        let first = self.first.clone()?;
+        // What the screen is now, read before anything is asked of the shell.
+        let model = shell.model();
+        let on_workspace = model.route == Route::Workspace;
+        let active = model.active.clone();
+        let shows_first = on_workspace && active.as_ref() == Some(&first);
+        let first_view = model.view(&first);
+        let on_models = matches!(model.route, Route::Models(_));
+        let on_settings = matches!(model.route, Route::Settings(_));
+        let downloads = model.models.downloads.len();
+        match (case, step) {
+            (Case::Workspace | Case::Terminal | Case::Background, 0) => {
+                if !on_workspace {
+                    shell.dispatch(AppAction::Ui(UiAction::LeaveRoute));
+                }
+                let view = if case == Case::Terminal {
+                    ViewMode::Terminal
+                } else {
+                    ViewMode::Rich
+                };
+                shell.dispatch(AppAction::Ui(UiAction::SetView {
+                    id: first.clone(),
+                    view,
+                }));
+                if case == Case::Background {
+                    shell.dispatch(AppAction::Ui(UiAction::NewSession(Some(
+                        self.project.clone(),
+                    ))));
+                }
+                Some(false)
+            }
+            (Case::Workspace, _) => {
+                shell.view(&first)?.focus_composer(ctx);
+                (shows_first && first_view == ViewMode::Rich).then_some(true)
+            }
+            (Case::Terminal, _) => {
+                (shows_first && first_view == ViewMode::Terminal).then_some(true)
+            }
+            (Case::Background, 1) => {
+                // The new session opened: it is asked something, and the first one shown.
+                let id = active.filter(|id| *id != first)?;
+                shell.view(&id)?.send_user_text(MESSAGE);
+                self.background = Some(id);
+                shell.dispatch(AppAction::Ui(UiAction::SelectSession {
+                    project: self.project.clone(),
+                    id: first,
+                }));
+                Some(false)
+            }
+            (Case::Background, _) => {
+                let other = self.background.clone()?;
+                (shows_first && shell.view(&other)?.state.busy).then_some(true)
+            }
+            (Case::Models, 0) => {
+                shell.dispatch(AppAction::Ui(UiAction::OpenModels(ModelsView::Downloads)));
+                Some(false)
+            }
+            (Case::Models, 1) => {
+                on_models.then_some(())?;
+                // A download an earlier run paused, as the host lists it.
+                shell.dispatch(AppAction::Done(Outcome::Unfinished(
+                    vec![paused_download()],
+                )));
+                Some(false)
+            }
+            (Case::Models, _) => (on_models && downloads > 0).then_some(true),
+            (Case::Settings, 0) => {
+                shell.dispatch(AppAction::Ui(UiAction::OpenSettings(
+                    SettingsSection::General,
+                )));
+                Some(false)
+            }
+            (Case::Settings, _) => on_settings.then_some(true),
+        }
+    }
+}
+
+/// A download an earlier run left paused, for the model manager's case.
+pub fn paused_download() -> UnfinishedJob {
+    UnfinishedJob {
+        id: JobId(9_001),
+        spec: JobSpec::Pull {
+            spec: "ibm-granite/granite-4.2-8b-GGUF".into(),
+            file: None,
+        },
+        title: "ibm-granite/granite-4.2-8b-GGUF: granite-4.2-8b-Q4_K_M.gguf".into(),
+        done: 1_200_000_000,
+        total: 4_900_000_000,
+        error: None,
+        updated: 0,
+    }
+}
+
+fn round1(x: f64) -> f64 {
+    (x * 10.0).round() / 10.0
+}
+
+fn round2(x: f64) -> f64 {
+    (x * 100.0).round() / 100.0
+}
+
+pub fn p95(v: &[f64]) -> f64 {
+    if v.is_empty() {
+        return 0.0;
+    }
+    let mut s = v.to_vec();
+    s.sort_by(f64::total_cmp);
+    s[((s.len() as f64 * 0.95) as usize).min(s.len() - 1)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_script_reads_then_streams_and_finishes() {
+        let s = script(Pace::FIRST);
+        let reads = s
+            .iter()
+            .filter(|(_, d)| d.contains("prompt_progress"))
+            .count();
+        assert_eq!(reads, 37);
+        let took: Duration = s.iter().map(|(w, _)| *w).sum();
+        assert!(took >= Duration::from_millis(3_400), "{took:?}");
+        assert!(
+            s[reads].1.contains("content"),
+            "the reply follows the reading"
+        );
+        assert_eq!(s.last().unwrap().1, "[DONE]");
+        assert!(s[s.len() - 2].1.contains("finish_reason"));
+        let text: String = s
+            .iter()
+            .filter_map(|(_, d)| serde_json::from_str::<serde_json::Value>(d).ok())
+            .filter_map(|v| {
+                v["choices"][0]["delta"]["content"]
+                    .as_str()
+                    .map(String::from)
+            })
+            .collect();
+        assert!(text.starts_with(REPLY), "{text}");
+    }
+
+    #[test]
+    fn a_rate_counts_frames_between_the_first_and_the_last() {
+        let t = Instant::now();
+        let mut r = Rate::default();
+        assert_eq!(r.per_second(), None);
+        r.frame(t);
+        assert_eq!(r.per_second(), None);
+        for i in 1..=10 {
+            r.frame(t + Duration::from_millis(100 * i));
+        }
+        assert!((r.per_second().unwrap() - 10.0).abs() < 1e-9);
+    }
+}
