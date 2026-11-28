@@ -177,6 +177,44 @@ struct ModelsViewTests {
         #expect(words.filter { $0 == "Too big" }.count == 10)
     }
 
+    @Test("the sidebar foot follows jobs and servers")
+    func foot() async throws {
+        // The fixture's replies, its job events applied one at a time.
+        let host = FakeHost()
+        FixturePlayer.install(try Fixture.named("jobs_pull"), on: host)
+        let jobs = JobsModel(client: host, env: .testing())
+        await jobs.loadIfNeeded()
+        let nav = ["button | Local models", "button | Settings"]
+        func lines(_ route: Route? = .workspace) -> [String] {
+            ModelsOutline.foot(jobs.foot, route: route).map(\.description)
+        }
+        #expect(lines() == nav)
+
+        // A download under way shows a row; done, the server it started shows instead.
+        let events = try Fixture.named("jobs_pull").events()
+        for event in events.prefix(3) { jobs.apply(event) }
+        #expect(lines() == ["button | granite-4.2-3b | 26 %, 1.4 min"] + nav)
+        jobs.apply(events[4])
+        await jobs.settle()
+        #expect(lines() == ["button | Local model granite-4.2-3b | Ready"] + nav)
+        #expect(renders(SidebarFooter(model: jobs).frame(width: 264)))
+
+        // In the app, the rows open the model manager on their view, and "Local models" is
+        // selected while it is open.
+        let app = AppModel(client: FakeHost(), env: .testing())
+        #expect(app.route == .workspace)
+        SidebarFooter.open(.running, in: app)
+        #expect(app.route == .models && app.models.tab == .running)
+        app.route = .workspace
+        SidebarFooter.open(nil, in: app)
+        #expect(app.route == .models && app.models.tab == .running)
+        SidebarFooter.open(.downloads, in: app)
+        #expect(app.models.tab == .downloads)
+        #expect(
+            lines(app.route).suffix(2) == ["button | Local models | selected", "button | Settings"])
+        #expect(renders(SidebarFooter(model: app).frame(width: 264)))
+    }
+
     @Test("every view and every download state renders, in every palette")
     func renders() async throws {
         let (host, models) = try await manager()

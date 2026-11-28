@@ -2,30 +2,184 @@ import LowModels
 import LowProtocol
 import SwiftUI
 
-/// Running jobs under the sidebar: downloads with their progress. (Package S7.)
+/// The sidebar's foot (ui-spec 6.1.1): a `border_subtle` line above, padding 8, 2 between
+/// rows. The local model row, shown while a server runs or when the default model is local,
+/// opens the model manager on Running; a row for each of the first two downloads under way
+/// (then "1 more download") opens it on Downloads; then the navigation rows "Local models"
+/// and "Settings". (Package S7.)
+///
+/// Given the `AppModel`, the foot follows the model manager's jobs and servers and its rows
+/// change the route. Given only a `JobsModel` it shows that model's state, and the rows
+/// that would open the model manager do nothing: the shell passes the app.
 public struct SidebarFooter: View {
-    let model: JobsModel
+    let jobs: JobsModel
+    let app: AppModel?
+    @Environment(\.look) private var look
+    @Environment(\.openSettings) private var openSettings
 
+    /// The foot of the app's sidebar.
+    public init(model: AppModel) {
+        jobs = model.models.jobs
+        app = model
+    }
+
+    /// The foot of a `JobsModel`, without a way to the model manager.
     public init(model: JobsModel) {
-        self.model = model
+        jobs = model
+        app = nil
     }
 
     public var body: some View {
-        let running = model.running
-        if !running.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(running) { job in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(job.title).font(.caption).lineLimit(1)
-                        if let fraction = job.fraction {
-                            ProgressView(value: fraction)
-                        } else {
-                            ProgressView().controlSize(.small)
-                        }
+        let foot = jobs.foot
+        VStack(alignment: .leading, spacing: Tokens.Space.sp2) {
+            if let local = foot.local {
+                LocalModelRow(local: local) { open(.running) }
+            }
+            ForEach(foot.downloads) { download in
+                FootDownloadRow(download: download) { open(.downloads) }
+            }
+            if let more = foot.moreLine {
+                FootTextRow(text: more) { open(.downloads) }
+            }
+            NavRow(A11y.localModels, icon: .chip, isSelected: app?.route == .models) {
+                open(nil)
+            }
+            NavRow(A11y.settings, icon: .settings, trailing: .keycap(.settings)) {
+                openSettings()
+            }
+        }
+        .padding(Tokens.Space.sp8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .top) { CardDivider() }
+        .task { await jobs.loadIfNeeded() }
+    }
+
+    private func open(_ tab: ModelsModel.Tab?) {
+        if let app { SidebarFooter.open(tab, in: app) }
+    }
+
+    /// Opens the model manager, on `tab` or on the view it showed last.
+    static func open(_ tab: ModelsModel.Tab?, in app: AppModel) {
+        if let tab { app.models.tab = tab }
+        app.route = .models
+    }
+}
+
+/// The local model row: the `chip` icon, the model's name in `ui_medium` and a second line
+/// in `small`: `text_muted`, or `warning` when llama.cpp is missing.
+struct LocalModelRow: View {
+    let local: JobsModel.Foot.Local
+    let action: () -> Void
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Button(action: action) {
+            Interactive { state in
+                HStack(alignment: .top, spacing: Tokens.Space.sp8) {
+                    LowIcon(.chip)
+                        .foregroundStyle(look.color(.textMuted))
+                        .padding(.top, Tokens.Stroke.hairline)
+                    VStack(alignment: .leading, spacing: Tokens.Space.sp2) {
+                        Text(local.name)
+                            .lowFont(.uiMedium)
+                            .foregroundStyle(look.color(.text))
+                            .lineLimit(1)
+                        Text(local.line)
+                            .lowFont(.small)
+                            .foregroundStyle(look.color(tone))
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.vertical, Tokens.Space.sp6)
+                .padding(.horizontal, Tokens.Space.sp8)
+                .help("\(local.name)\n\(local.line)")
+                .rowChrome(state)
+            }
+        }
+        .buttonStyle(PressReporting())
+        .focusEffectDisabled()
+        .activatesOnEnter(action)
+        .accessibility(ModelsOutline.localModel(local))
+    }
+
+    private var tone: ColorRole {
+        switch local.tone {
+        case .muted: .textMuted
+        case .warning: .warning
+        case .error: .error
+        }
+    }
+}
+
+/// A download under way: the model's name and "62 % · 4 min" in `small` `text_muted`, and
+/// a thin progress bar, indented to the model row's text.
+struct FootDownloadRow: View {
+    let download: JobsModel.Download
+    let action: () -> Void
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Button(action: action) {
+            Interactive { state in
+                VStack(alignment: .leading, spacing: Tokens.Space.sp4) {
+                    HStack(spacing: Tokens.Space.sp8) {
+                        Text(download.name)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Text(download.footLine)
+                            .lineLimit(1)
+                            .layoutPriority(1)
+                    }
+                    .lowFont(.small, tabular: true)
+                    .foregroundStyle(look.color(.textMuted))
+                    if let fraction = download.fraction {
+                        ProgressBar(
+                            ModelsOutline.progressName(download), value: fraction, thin: true)
                     }
                 }
+                .padding(.top, Tokens.Space.sp4)
+                .padding(.bottom, Tokens.Space.sp8)
+                .padding(.trailing, Tokens.Space.sp8)
+                .padding(.leading, FootDownloadRow.indent(look))
+                .help("\(download.file)\n\(download.facts)")
+                .rowChrome(state)
             }
-            .padding(10)
         }
+        .buttonStyle(PressReporting())
+        .focusEffectDisabled()
+        .activatesOnEnter(action)
+        .accessibility(ModelsOutline.footDownload(download))
+    }
+
+    /// Under the model row's name: its padding, the icon and the gap after it.
+    static func indent(_ look: Look) -> CGFloat {
+        Tokens.Space.sp8 + look.fixed.icon + Tokens.Space.sp8
+    }
+}
+
+/// "1 more download", in `small` `text_muted`, indented like a download row.
+struct FootTextRow: View {
+    let text: String
+    let action: () -> Void
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Button(action: action) {
+            Interactive { state in
+                Text(text)
+                    .lowFont(.small)
+                    .foregroundStyle(look.color(state.isHovered ? .text : .textMuted))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, FootDownloadRow.indent(look))
+                    .padding(.trailing, Tokens.Space.sp8)
+                    .frame(height: look.size.row)
+                    .rowChrome(state)
+            }
+        }
+        .buttonStyle(PressReporting())
+        .focusEffectDisabled()
+        .activatesOnEnter(action)
+        .accessibility(A11yDescriptor(.button, text))
     }
 }
