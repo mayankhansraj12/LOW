@@ -62,13 +62,14 @@ public struct KeyChord: Hashable, Sendable, CustomStringConvertible {
 
     public var description: String { display }
 
-    /// The chord as `KeyBinding.chord` writes it: "cmd+shift+p", "esc", "f2".
+    /// The chord as `KeyBinding.chord` and `[keys]` write it, in their one spelling (the
+    /// modifiers cmd, ctrl, alt, shift in that order): "cmd+shift+p", "esc", "f2".
     public var wire: String {
         var parts: [String] = []
+        if modifiers.contains(.command) { parts.append("cmd") }
         if modifiers.contains(.control) { parts.append("ctrl") }
         if modifiers.contains(.option) { parts.append("alt") }
         if modifiers.contains(.shift) { parts.append("shift") }
-        if modifiers.contains(.command) { parts.append("cmd") }
         parts.append(key.wire)
         return parts.joined(separator: "+")
     }
@@ -222,8 +223,8 @@ extension KeyChord.Key {
         case .right: "right"
         case .home: "home"
         case .end: "end"
-        case .pageUp: "pageup"
-        case .pageDown: "pagedown"
+        case .pageUp: "page_up"
+        case .pageDown: "page_down"
         case .function(let n): "f\(n)"
         }
     }
@@ -253,7 +254,7 @@ extension KeyChord.Key {
         default:
             if wire.count == 1, let c = wire.first {
                 self = .character(c)
-            } else if wire.hasPrefix("f"), let n = Int(wire.dropFirst()), (1...20).contains(n) {
+            } else if wire.hasPrefix("f"), let n = Int(wire.dropFirst()), (1...35).contains(n) {
                 self = .function(n)
             } else {
                 return nil
