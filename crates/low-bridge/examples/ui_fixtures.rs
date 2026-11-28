@@ -6,15 +6,36 @@
 //!     cargo run -p low-bridge --features fixtures --example ui_fixtures -- --check
 //!
 //! `--check` writes nothing and fails when a file differs from what it would write, so a
-//! test can keep the files equal to the generator. `--out DIR` writes elsewhere.
+//! test (`tests/ui_fixtures.rs`) keeps the files equal to the generator. `--out DIR` writes
+//! elsewhere.
 //!
-//! Each screen starts with `hello` (the answer of `tests/fixtures/bridge/hello.jsonl`, or
-//! one without config for onboarding), then the projects and their saved sessions. What
-//! else a screen holds follows as the fixtures grow (seam S4: plan 2.8, FIX).
+//! Each screen starts with `hello` (the answer of `tests/fixtures/bridge/hello.jsonl`, with
+//! the fixtures' default model, or one without config for onboarding). Then, except on
+//! onboarding: the projects and their saved sessions with their states; the local models
+//! (`models.overview`, `models.list`, the server's and the queue's `app.event`s, and
+//! `jobs.list` with the paused download). Then what the screen adds:
+//!
+//! - workspace, terminal, palette: the session on screen, opened and attached: its
+//!   `session.attach` answer is `low_view::fixtures::session()` in wire form, as the host's
+//!   session view writes it (assistant markdown as blocks, code as one plain span, no
+//!   syntax classes: the outlines do not read them). Terminal adds `term.open` (a frame
+//!   with the session's header row only).
+//! - settings-providers: `settings.get` and `keys.status`.
+//!
+//! What the user does on a screen is not a message, and each app does it itself after the
+//! replay: open the inspector on Changes (all three session screens), switch to the
+//! terminal view (terminal), open the palette (palette), go to the model manager's
+//! Installed view (models), open Settings on Providers (settings-providers). The window
+//! size is `Screen::size`.
 
-use low_bridge::wire::{ProjectList, SessionList, SessionRow};
-use low_types::SessionStatus;
+use low_bridge::wire::{
+    self, Block, BlockKind, Cell, CellKind, ChangedFile, DiffKind, DiffLine, PendingView,
+    ProjectList, SessionList, SessionRow, SessionState, Span, Status,
+};
+use low_types::{AppEvent, Pending, SessionId, SessionStatus};
 use low_view::fixtures::{self, Screen};
+use low_view::markdown::{self as md, MdBlock};
+use low_view::state::{self as vs, AppState};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -34,10 +55,259 @@ fn hello(has_config: bool) -> Value {
         .map(|l| l["msg"]["result"].clone())
         .expect("hello's answer");
     result["has_config"] = json!(has_config);
-    if !has_config && let Some(o) = result.as_object_mut() {
-        o.remove("default_model");
+    if let Some(o) = result.as_object_mut() {
+        if has_config {
+            o.insert("default_model".into(), json!(fixtures::DEFAULT_MODEL));
+        } else {
+            o.remove("default_model");
+        }
     }
     result
+}
+
+/// The session's start, as the host's `phase_since_ms` gives it.
+const PHASE_SINCE_MS: i64 = (fixtures::NOW - 42) * 1000;
+
+fn span(s: &md::Span) -> Span {
+    let st = s.style;
+    let mut bits = 0;
+    for (on, bit) in [
+        (st.bold, wire::style::BOLD),
+        (st.italic, wire::style::ITALIC),
+        (st.code, wire::style::CODE),
+        (st.link, wire::style::LINK),
+        (st.strike, wire::style::STRIKE),
+    ] {
+        if on {
+            bits |= bit;
+        }
+    }
+    Span {
+        t: s.text.clone(),
+        s: bits,
+        c: None,
+        href: s.href.clone(),
+    }
+}
+
+/// `low_view` markdown as wire blocks (as the host's `md` module writes them, without
+/// syntax classes).
+fn block(b: &MdBlock) -> Block {
+    let inline = |kind| Block {
+        kind,
+        spans: b.spans.iter().map(span).collect(),
+    };
+    match &b.kind {
+        md::BlockKind::Paragraph => inline(BlockKind::Paragraph),
+        md::BlockKind::Heading(level) => inline(BlockKind::Heading { level: *level }),
+        md::BlockKind::Quote => inline(BlockKind::Quote),
+        md::BlockKind::Item { depth, marker } => inline(BlockKind::Item {
+            depth: *depth,
+            marker: marker.clone(),
+        }),
+        md::BlockKind::Code { lang } => {
+            let code: Vec<&str> = b.spans.iter().map(|s| s.text.as_str()).collect();
+            Block {
+                kind: BlockKind::Code { lang: lang.clone() },
+                spans: vec![Span {
+                    t: code.join("\n"),
+                    ..Default::default()
+                }],
+            }
+        }
+        md::BlockKind::Rule => Block {
+            kind: BlockKind::Rule,
+            spans: Vec::new(),
+        },
+        md::BlockKind::TableRow { header, .. } => Block {
+            kind: BlockKind::Row {
+                header: *header,
+                cells: b
+                    .cells
+                    .iter()
+                    .map(|c| c.iter().map(span).collect())
+                    .collect(),
+            },
+            spans: Vec::new(),
+        },
+    }
+}
+
+fn cell(index: usize, c: &vs::Cell) -> Cell {
+    let (kind, level) = match c.kind {
+        vs::CellKind::User => (CellKind::User, None),
+        vs::CellKind::Assistant => (CellKind::Assistant, None),
+        vs::CellKind::Thinking => (CellKind::Thinking, None),
+        vs::CellKind::Tool => (CellKind::Tool, None),
+        vs::CellKind::Notice(l) => (CellKind::Notice, Some(l)),
+        vs::CellKind::Report => (CellKind::Report, None),
+        vs::CellKind::Divider => (CellKind::Divider, None),
+    };
+    let assistant = kind == CellKind::Assistant;
+    Cell {
+        index: index as u32,
+        version: index as u64 + 1,
+        kind,
+        level,
+        title: c.title.clone(),
+        text: if assistant {
+            String::new()
+        } else {
+            c.text.clone()
+        },
+        text_len: c.text.len() as u32,
+        blocks: if assistant {
+            c.md.iter().map(block).collect()
+        } else {
+            Vec::new()
+        },
+        streaming: c.streaming,
+        item: c.item,
+        summary: c.summary.clone(),
+        elapsed_ms: c.elapsed_ms,
+        attachments: c.attachments.clone(),
+        lines: None,
+    }
+}
+
+/// A unified diff's hunks as wire lines, numbered from their headers.
+fn diff_lines(unified: &str) -> Vec<DiffLine> {
+    let (mut o, mut n) = (0u32, 0u32);
+    let mut out = Vec::new();
+    let line = |k, t: &str, o, n| DiffLine {
+        k,
+        t: t.to_string(),
+        o,
+        n,
+    };
+    for l in unified.lines() {
+        if let Some(rest) = l.strip_prefix("@@ ") {
+            let start = |p: &str| {
+                p[1..]
+                    .split(',')
+                    .next()
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(0)
+            };
+            let mut parts = rest.split_whitespace();
+            o = parts.next().map_or(0, start);
+            n = parts.next().map_or(0, start);
+            out.push(line(DiffKind::Hunk, l, None, None));
+        } else if l.starts_with("--- ") || l.starts_with("+++ ") {
+            out.push(line(DiffKind::Meta, l, None, None));
+        } else if let Some(t) = l.strip_prefix('-') {
+            out.push(line(DiffKind::Del, t, Some(o), None));
+            o += 1;
+        } else if let Some(t) = l.strip_prefix('+') {
+            out.push(line(DiffKind::Add, t, None, Some(n)));
+            n += 1;
+        } else {
+            out.push(line(
+                DiffKind::Ctx,
+                l.get(1..).unwrap_or(""),
+                Some(o),
+                Some(n),
+            ));
+            o += 1;
+            n += 1;
+        }
+    }
+    out
+}
+
+fn pending(p: &Pending) -> PendingView {
+    match p {
+        Pending::Approval(r) => PendingView::Approval {
+            id: r.id,
+            title: r.title.clone(),
+            kind: r.kind,
+            preview_kind: r.preview_kind,
+            preview: r.preview.as_deref().map(diff_lines).unwrap_or_default(),
+            risk: r.risk.clone(),
+            suggested_rule: r.suggested_rule.clone(),
+        },
+        Pending::Ask(a) => PendingView::Ask {
+            id: a.id,
+            question: a.question.clone(),
+            options: a.options.clone(),
+        },
+    }
+}
+
+/// The session's state in wire form: the answer to `session.attach`.
+fn attached(s: &AppState) -> SessionState {
+    let (phase, phase_label) = match &s.phase {
+        vs::Phase::Idle => (wire::Phase::Idle, None),
+        vs::Phase::Reading => (wire::Phase::Reading, None),
+        vs::Phase::Thinking => (wire::Phase::Thinking, None),
+        vs::Phase::Writing => (wire::Phase::Writing, None),
+        vs::Phase::Tool(t) => (wire::Phase::Tool, Some(t.clone())),
+        vs::Phase::Waiting => (wire::Phase::Waiting, None),
+    };
+    SessionState {
+        id: s.session.id.clone(),
+        seq: 0,
+        title: s.session.title.clone(),
+        cwd: s.session.cwd.clone(),
+        total_cells: s.cells.len() as u32,
+        cells: s
+            .cells
+            .iter()
+            .enumerate()
+            .map(|(i, c)| cell(i, c))
+            .collect(),
+        status: Status {
+            busy: s.busy,
+            phase,
+            phase_label,
+            phase_since_ms: PHASE_SINCE_MS,
+            reading: s.reading.clone(),
+            mode: s.mode,
+            model: s.model.clone(),
+            reasoning: s.reasoning,
+            reasoning_control: s.reasoning_control.clone(),
+            meter: s.meter.clone(),
+            stats: s.stats.clone(),
+            last_turn: s.last_turn.clone(),
+            server: None,
+            loading: None,
+            compacting: false,
+            problem: s.problem.clone(),
+        },
+        pending: s.pending.iter().map(pending).collect(),
+        todos: s.todos.clone(),
+        changes: s
+            .changes
+            .iter()
+            .map(|c| ChangedFile {
+                path: c.path.clone(),
+                created: c.created,
+                added: c.added,
+                removed: c.removed,
+                edits: c.edits,
+            })
+            .collect(),
+        pins: s.pins.clone(),
+        queued: s.queued.clone(),
+        commands: Vec::new(),
+    }
+}
+
+/// The terminal view's first frame: the session's header row.
+fn term_frame(id: &str) -> Value {
+    json!({
+        "id": id, "seq": 1, "cols": 80, "rows": 24, "cursor": [2, 21], "full": true,
+        "lines": [{"y": 0, "runs": [
+            {"x": 0, "t": " LOW ", "fg": "#5fbfa6", "a": 17},
+            {"x": 6, "t": fixtures::DEFAULT_MODEL},
+            {"x": 27, "t": "\u{b7} ~/code/api-server \u{b7} effort medium", "fg": "#99a0ac"},
+            {"x": 75, "t": " ask ", "fg": "#99a0ac", "a": 16}
+        ]}]
+    })
+}
+
+fn value<T: serde::Serialize>(t: &T) -> Value {
+    serde_json::to_value(t).expect("serialisable")
 }
 
 /// What `screen` holds, in bridge form.
@@ -51,42 +321,131 @@ fn lines(screen: Screen) -> Vec<Value> {
         out.push(json!({"dir": "c2h", "msg": {"id": id, "method": method, "params": params}}));
         out.push(json!({"dir": "h2c", "msg": {"id": id, "result": result}}));
     };
+    let event = |out: &mut Vec<Value>, e: AppEvent| {
+        out.push(json!({"dir": "h2c", "msg": {"method": "app.event", "params": value(&e)}}));
+    };
     let has_config = m.has_model;
     let hello_params = json!({"protocol": 1, "client": {"name": "LOW.app", "version": "0.1.0"}});
     ask(&mut out, "hello", hello_params, hello(has_config));
-    let projects = ProjectList {
-        projects: m.projects.clone(),
-    };
-    ask(
-        &mut out,
-        "projects.list",
-        json!({}),
-        serde_json::to_value(&projects).unwrap(),
-    );
-    for p in &m.projects {
-        let list = SessionList {
-            sessions: m
-                .sessions
-                .get(&p.id)
-                .into_iter()
-                .flatten()
-                .map(|meta| SessionRow {
-                    meta: meta.clone(),
-                    status: m
-                        .statuses
-                        .get(&meta.id)
-                        .copied()
-                        .unwrap_or(SessionStatus::Idle),
-                    detail: m.details.get(&meta.id).cloned(),
-                })
-                .collect(),
+    if screen != Screen::Onboarding {
+        let projects = ProjectList {
+            projects: m.projects.clone(),
         };
+        ask(&mut out, "projects.list", json!({}), value(&projects));
+        for p in &m.projects {
+            let list = SessionList {
+                sessions: m
+                    .sessions
+                    .get(&p.id)
+                    .into_iter()
+                    .flatten()
+                    .map(|meta| SessionRow {
+                        meta: meta.clone(),
+                        status: m
+                            .statuses
+                            .get(&meta.id)
+                            .copied()
+                            .unwrap_or(SessionStatus::Idle),
+                        detail: m.details.get(&meta.id).cloned(),
+                    })
+                    .collect(),
+            };
+            ask(
+                &mut out,
+                "sessions.list",
+                json!({"project": p.id}),
+                value(&list),
+            );
+        }
         ask(
             &mut out,
-            "sessions.list",
-            json!({"project": p.id}),
-            serde_json::to_value(&list).unwrap(),
+            "models.overview",
+            json!({}),
+            value(&fixtures::overview()),
         );
+        ask(
+            &mut out,
+            "models.list",
+            json!({}),
+            json!({"models": fixtures::model_rows()}),
+        );
+        let (model, state) = fixtures::server_state();
+        event(&mut out, AppEvent::Server { model, state });
+        let (model, holder, waiting) = fixtures::queue();
+        event(
+            &mut out,
+            AppEvent::Queue {
+                model,
+                holder,
+                waiting,
+            },
+        );
+        let d = fixtures::paused_download();
+        let job = json!({
+            "id": d.id, "spec": d.spec, "title": d.title, "state": "cancelled",
+            "done": d.done, "total": d.total,
+            "message": "Stopped. Starting it again resumes the download.",
+            "started": d.updated - 300, "updated": d.updated
+        });
+        ask(&mut out, "jobs.list", json!({}), json!({"jobs": [job]}));
+    }
+    if let Some(session) = &state.session {
+        let (project, sid) = (fixtures::API_SERVER, fixtures::ACTIVE);
+        let opened = AppEvent::SessionOpened {
+            id: SessionId(sid.into()),
+            project: low_types::ProjectId(project.into()),
+            model: fixtures::DEFAULT_MODEL.into(),
+        };
+        // `session_opened` comes before the answer, as the host sends it.
+        let at = out.len() + 1;
+        ask(
+            &mut out,
+            "session.open",
+            json!({"resume": {"project": project, "id": sid}}),
+            json!({"id": sid, "project": project, "model": fixtures::DEFAULT_MODEL}),
+        );
+        out.insert(
+            at,
+            json!({"dir": "h2c", "msg": {"method": "app.event", "params": value(&opened)}}),
+        );
+        ask(
+            &mut out,
+            "session.attach",
+            json!({"id": sid, "window": 200}),
+            value(&attached(session)),
+        );
+        if screen == Screen::Terminal {
+            ask(
+                &mut out,
+                "term.open",
+                json!({"id": sid, "cols": 80, "rows": 24}),
+                term_frame(sid),
+            );
+        }
+    }
+    if screen == Screen::SettingsProviders {
+        let file = format!("{}/.config/low/config.toml", fixtures::HOME);
+        ask(
+            &mut out,
+            "settings.get",
+            json!({}),
+            json!({"file": file, "exists": true, "config": fixtures::config()}),
+        );
+        let keys: Vec<Value> = fixtures::keys()
+            .iter()
+            .map(|k| {
+                use low_view::app::settings::KeyFrom;
+                match &k.from {
+                    KeyFrom::Keychain => json!({"provider": k.provider, "source": "keychain"}),
+                    KeyFrom::File => json!({"provider": k.provider, "source": "file"}),
+                    KeyFrom::Missing => json!({"provider": k.provider, "source": "missing"}),
+                    KeyFrom::Env(var) => {
+                        json!({"provider": k.provider, "source": "env", "env": var})
+                    }
+                }
+            })
+            .collect();
+        ask(&mut out, "keys.status", json!({}), json!({"keys": keys}));
     }
     if let Some(first) = out.first_mut() {
         first["note"] = json!(format!(
@@ -113,9 +472,26 @@ fn text(screen: Screen) -> String {
     s
 }
 
+/// The files in `dir` that are not what the generator writes.
+pub fn differences(dir: &Path) -> Vec<String> {
+    Screen::ALL
+        .into_iter()
+        .map(|screen| dir.join(format!("{}.jsonl", screen.name())))
+        .zip(Screen::ALL.map(text))
+        .filter(|(file, want)| std::fs::read_to_string(file).ok().as_deref() != Some(want))
+        .map(|(file, _)| file.display().to_string())
+        .collect()
+}
+
+/// Where the files are kept.
+pub fn screens_dir() -> PathBuf {
+    root().join("tests/fixtures/ui/screens")
+}
+
+#[allow(dead_code)]
 fn main() -> ExitCode {
     let mut check = false;
-    let mut out = root().join("tests/fixtures/ui/screens");
+    let mut out = screens_dir();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -133,21 +509,19 @@ fn main() -> ExitCode {
             }
         }
     }
-    let mut differ = Vec::new();
-    for screen in Screen::ALL {
-        let file = out.join(format!("{}.jsonl", screen.name()));
-        let want = text(screen);
-        if check {
-            if std::fs::read_to_string(&file).ok().as_deref() != Some(want.as_str()) {
-                differ.push(file.display().to_string());
+    if !check {
+        for screen in Screen::ALL {
+            let file = out.join(format!("{}.jsonl", screen.name()));
+            let written =
+                std::fs::create_dir_all(&out).and_then(|()| std::fs::write(&file, text(screen)));
+            if let Err(e) = written {
+                eprintln!("ui_fixtures: {}: {e}", file.display());
+                return ExitCode::FAILURE;
             }
-            continue;
         }
-        if let Err(e) = std::fs::create_dir_all(&out).and_then(|()| std::fs::write(&file, want)) {
-            eprintln!("ui_fixtures: {}: {e}", file.display());
-            return ExitCode::FAILURE;
-        }
+        return ExitCode::SUCCESS;
     }
+    let differ = differences(&out);
     if !differ.is_empty() {
         eprintln!(
             "ui_fixtures: not what low_view::fixtures gives (run without --check to write):\n  {}",

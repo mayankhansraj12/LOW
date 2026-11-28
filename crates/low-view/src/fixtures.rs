@@ -3,12 +3,35 @@
 //! in bridge form (`tests/fixtures/ui/screens/<screen>.jsonl`) for the macOS app to replay.
 //! Behind the `fixtures` feature.
 //!
-//! Seam S4: each screen has its route and its projects so far; the parity work (plan 2.8,
-//! FIX) fills in the rest of each mockup, and the outlines in `tests/fixtures/ui/` with it.
+//! Each screen is what the host told the app, applied to an [`AppModel`] the way the apps
+//! apply it: the projects and their sessions, each session's state, the local models
+//! ([`overview`], [`model_rows`], the server and its queue, a paused download), and for
+//! the session on screen ([`ACTIVE`]) its engine events ([`session_events`]) applied to an
+//! [`AppState`]. The `ui_fixtures` example writes the same values as the host's answers
+//! and notifications, so both apps start from one state. `tests/fixtures/ui/outline-*.txt`
+//! is what each screen holds for assistive technology, and `tests/fixtures/ui/palette.json`
+//! the palette's results on the palette screen.
+//!
+//! The mockups (docs/design/mockups) differ in what the apps do not have: the third project
+//! (dotfiles), the llama.cpp version on the machine line, and on onboarding the frames of
+//! step 2 (the fixture is step 1, Welcome, which needs no machine facts; the apps read
+//! those differently). The inspector shows the Changes list without a file chosen.
 
-use crate::app::{AppModel, ModelsView, Route, SettingsSection, Step};
+use crate::app::{
+    AppAction, AppModel, InspectorTab, ModelsView, Outcome, PaletteAction, Route, SavedState,
+    SettingsSection, Step, UiAction, ViewMode,
+    settings::{KeyFrom, KeyRow, Loaded, SettingsOutcome},
+};
 use crate::state::AppState;
-use low_types::{Project, ProjectId, SessionId, SessionMeta};
+use low_types::overview::ModelsOverview;
+use low_types::{
+    AppEvent, ApprovalRequest, BlockKind, ContentBlock, Event, FileChangeSummary, ItemId, JobId,
+    JobSpec, LocalState, Message, ModelRef, ModelRow, OpenSession, Origin, PermissionMode,
+    PreviewKind, Project, ProjectId, ReasoningLevel, RequestId, Role, SessionId, SessionInfo,
+    SessionMeta, SessionStats, SessionStatus, Snapshot, Todo, TodoStatus, ToolCall, ToolKind,
+    ToolSummary, TranscriptItem, UnfinishedJob,
+};
+use serde_json::{Value, json};
 use std::path::PathBuf;
 
 /// A mockup screen, by the name of its outline file ([`crate::outline::SCREENS`]).
@@ -42,6 +65,21 @@ impl Screen {
             Screen::Palette => "palette",
         }
     }
+
+    /// The window's content size the mockup draws, in points: what the outline is of
+    /// (the panes docked at this width, 4.5).
+    pub fn size(self) -> (f32, f32) {
+        match self {
+            Screen::Workspace | Screen::Terminal | Screen::Palette => (1440.0, 932.0),
+            Screen::Models => (1440.0, 960.0),
+            Screen::Onboarding | Screen::SettingsProviders => (1200.0, 772.0),
+        }
+    }
+
+    /// The session on screen, when there is one.
+    pub fn has_session(self) -> bool {
+        matches!(self, Screen::Workspace | Screen::Terminal | Screen::Palette)
+    }
 }
 
 /// What a screen shows: the app's model, and the session on screen when there is one.
@@ -53,6 +91,27 @@ pub struct ScreenState {
 
 /// The demo home every screen's paths are under.
 pub const HOME: &str = "/Users/demo";
+
+/// The wall clock of every screen, Unix seconds (UTC).
+pub const NOW: i64 = 1_795_773_600;
+
+/// The projects' ids.
+pub const API_SERVER: &str = "7d40b2e91c35";
+pub const NOTES_SITE: &str = "e04b7c2a91d3";
+
+/// The session on screen: "Fix flaky parser test", waiting for an approval.
+pub const ACTIVE: &str = "20261127-0915-k3f9aq";
+/// Queued behind [`ACTIVE`] for the local model.
+pub const QUEUED: &str = "20261127-0913-p2m7cx";
+/// Runs on a cloud model.
+pub const CLOUD: &str = "20261127-0908-w6n3re";
+
+/// The local model the sessions share, and the paused download.
+pub const LOCAL: &str = "bonsai-2.5-27b";
+pub const DOWNLOAD: &str = "granite-4.2-8b";
+
+/// The paused download's job.
+pub const DOWNLOAD_JOB: u64 = 4;
 
 /// The mockups' projects: api-server (pinned) and notes-site.
 pub fn projects() -> Vec<Project> {
@@ -67,74 +126,756 @@ pub fn projects() -> Vec<Project> {
         missing: false,
     };
     vec![
-        project("7d40b2e91c35", "api-server", true),
-        project("e04b7c2a91d3", "notes-site", false),
+        project(API_SERVER, "api-server", true),
+        project(NOTES_SITE, "notes-site", false),
     ]
 }
 
-/// The mockups' saved sessions of a project, newest first.
-pub fn sessions(project: &ProjectId) -> Vec<SessionMeta> {
-    let meta = |id: &str, title: &str, updated: i64| SessionMeta {
-        id: SessionId(id.into()),
-        title: title.into(),
-        model: "local/granite-4.2-3b".into(),
-        turns: 3,
-        updated,
-        cost_usd: 0.0,
+/// One saved session, with the state the host last said it is in.
+pub struct Saved {
+    pub meta: SessionMeta,
+    pub status: SessionStatus,
+    pub detail: Option<&'static str>,
+}
+
+/// The saved sessions of a project, newest first, as `sessions.list` lists them. `updated`
+/// is the time of each one's last state.
+pub fn saved(project: &ProjectId) -> Vec<Saved> {
+    const MIN: i64 = 60;
+    const DAY: i64 = 24 * 60 * MIN;
+    let row = |id: &str,
+               title: &str,
+               model: &str,
+               turns: u32,
+               ago: i64,
+               status: SessionStatus,
+               detail: Option<&'static str>| Saved {
+        meta: SessionMeta {
+            id: SessionId(id.into()),
+            title: title.into(),
+            model: model.into(),
+            turns,
+            updated: NOW - ago,
+            cost_usd: 0.0,
+        },
+        status,
+        detail,
     };
+    let local = "local/bonsai-2.5-27b";
     match project.0.as_str() {
-        "7d40b2e91c35" => vec![meta(
-            "20261127-0915-k3f9aq",
-            "Fix flaky parser test",
-            1_795_773_540,
-        )],
-        "e04b7c2a91d3" => vec![meta(
-            "20261124-1010-d8w3nc",
-            "Check for dead links",
-            1_795_512_600,
-        )],
+        API_SERVER => vec![
+            row(
+                ACTIVE,
+                "Fix flaky parser test",
+                local,
+                1,
+                0,
+                SessionStatus::NeedsApproval,
+                Some("edit tests/parser.rs"),
+            ),
+            row(
+                QUEUED,
+                "Add retry to the fetch client",
+                local,
+                1,
+                2 * MIN,
+                SessionStatus::Queued,
+                None,
+            ),
+            row(
+                CLOUD,
+                "Document the config options",
+                "anthropic/claude-opus-5-5",
+                2,
+                5 * MIN,
+                SessionStatus::Running,
+                Some("Writing"),
+            ),
+            row(
+                "20261127-0850-u8r4hz",
+                "Upgrade dependencies",
+                local,
+                3,
+                18 * MIN,
+                SessionStatus::Finished,
+                Some("6 files changed"),
+            ),
+        ],
+        NOTES_SITE => vec![
+            row(
+                "20261126-0920-f5t1wd",
+                "Draft the 0.4 changelog",
+                "local/granite-4.2-8b",
+                2,
+                DAY,
+                SessionStatus::Failed,
+                Some("model ran out of memory"),
+            ),
+            row(
+                "20261124-1010-d8w3nc",
+                "Check for dead links",
+                "local/granite-4.2-8b",
+                4,
+                3 * DAY,
+                SessionStatus::Idle,
+                None,
+            ),
+        ],
         _ => Vec::new(),
     }
 }
 
+/// The mockups' saved sessions of a project, newest first.
+pub fn sessions(project: &ProjectId) -> Vec<SessionMeta> {
+    saved(project).into_iter().map(|s| s.meta).collect()
+}
+
+fn from<T: serde::de::DeserializeOwned>(v: Value) -> T {
+    serde_json::from_value(v).expect("a fixture value of the right shape")
+}
+
+/// `models.overview`: a 16 GB Apple M5 with 10.6 GB for models; bonsai-2.5-27b runs for
+/// two sessions (one has it, one waits) and is the default; granite-4.2-3b is installed
+/// and stopped.
+pub fn overview() -> ModelsOverview {
+    let plan = |w: u64, kv: u64, c: u64, ctx: u32, kv_type: &str| {
+        json!({"weights_mib": w, "kv_mib": kv, "compute_mib": c, "budget_mib": 10854,
+               "ctx": ctx, "kv": kv_type})
+    };
+    let models = format!("{HOME}/.local/share/low/models");
+    let entry = |id: &str, name: &str, about: &str, repo: &str, gb: f64, fit: &str, inst: bool| {
+        json!({"id": id, "name": name, "about": about, "license": "Apache-2.0", "repo": repo,
+               "smallest_gb": gb, "fit": fit, "installed": inst})
+    };
+    from(json!({
+        "machine": {
+            "os": "macos", "os_version": "macOS 27.0.1", "arch": "aarch64", "cpu": "Apple M5",
+            "cpu_threads": 10, "ram_total_mb": 16384, "ram_available_mb": 4210,
+            "apple_silicon": true,
+            "gpus": [{"name": "Apple M5", "backend": "metal", "total_mb": 12124,
+                      "free_mb": 2770, "unified": true}],
+            "budget_mb": 10854, "server_binary": "/opt/homebrew/bin/llama-server"
+        },
+        "installed": [
+            {"id": LOCAL, "model": "local/bonsai-2.5-27b",
+             "path": format!("{models}/prism-ml/Ternary-Bonsai-2.5-27B-GGUF/Ternary-Bonsai-2.5-27B-Q2_0.gguf"),
+             "bytes": 8_267_812_864u64,
+             "source": "https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF/blob/9c41a7e/Ternary-Bonsai-2.5-27B-Q2_0.gguf",
+             "fit": "fits", "ctx": 65536, "plan": plan(5530, 2150, 410, 65536, "q8_0")},
+            {"id": "granite-4.2-3b", "model": "local/granite-4.2-3b",
+             "path": format!("{models}/ibm-granite/granite-4.2-3b-GGUF/granite-4.2-3b-Q4_K_M.gguf"),
+             "bytes": 2_034_219_520u64,
+             "source": "https://huggingface.co/ibm-granite/granite-4.2-3b-GGUF/blob/5f0e2d1/granite-4.2-3b-Q4_K_M.gguf",
+             "fit": "fits", "ctx": 65536, "plan": plan(1940, 1150, 433, 65536, "f16")}
+        ],
+        "running": [
+            {"model": LOCAL, "pid": 48211, "port": 51234, "ctx": 65536, "started": NOW - 1800,
+             "owned": true, "memory": plan(5530, 2150, 410, 65536, "q8_0"),
+             "sessions": [ACTIVE, QUEUED], "holder": ACTIVE, "queued": [QUEUED]}
+        ],
+        "catalog": [
+            entry("granite-4.2-3b", "IBM Granite 4.2 3B", "dense 3B, thinking on request",
+                  "ibm-granite/granite-4.2-3b-GGUF", 1.5, "fits", true),
+            entry("qwen3.5-4b", "Qwen3.5 4B", "4B, hybrid attention",
+                  "ggml-org/Qwen3.5-4B-GGUF", 3.0, "fits", false),
+            entry(DOWNLOAD, "IBM Granite 4.2 8B", "dense 8B, thinking on request",
+                  "ibm-granite/granite-4.2-8b-GGUF", 3.4, "fits", false),
+            entry(LOCAL, "PrismML Ternary Bonsai 2.5 27B",
+                  "27B with ternary weights, hybrid attention, reasoning levels",
+                  "prism-ml/Ternary-Bonsai-2.5-27B-GGUF", 6.0, "tight", true),
+            entry("gemma-4-12b", "Gemma 4 12B", "12B, sliding-window attention",
+                  "ggml-org/gemma-4-12B-it-GGUF", 7.2, "fits", false),
+            entry("gemma-4-26b-a4b", "Gemma 4 26B A4B", "26B mixture of experts (4B active)",
+                  "ggml-org/gemma-4-26B-A4B-it-GGUF", 14.6, "no_fit", false)
+        ]
+    }))
+}
+
+/// The default model (config.toml's `default_model`, and `hello`'s).
+pub const DEFAULT_MODEL: &str = "local/bonsai-2.5-27b";
+
+/// `models.list`: the two local models and the cloud model a key gives.
+pub fn model_rows() -> Vec<ModelRow> {
+    from(json!([
+        {"id": "local/bonsai-2.5-27b", "name": LOCAL, "provider": "local",
+         "group": "Local models", "source": "local",
+         "state": {"type": "ready", "data": {"port": 51234, "ctx": 65536, "owned": true}},
+         "fit": "fits", "read_tps": 118.0},
+        {"id": "local/granite-4.2-3b", "name": "granite-4.2-3b", "provider": "local",
+         "group": "Local models", "source": "local", "state": {"type": "stopped"},
+         "fit": "fits", "read_tps": 412.5},
+        {"id": "anthropic/claude-opus-5-5", "name": "claude-opus-5-5", "provider": "anthropic",
+         "group": "Anthropic", "source": "api_key"}
+    ]))
+}
+
+/// The local model's server is ready (`app.event` `server`).
+pub fn server_state() -> (String, LocalState) {
+    (
+        LOCAL.to_string(),
+        LocalState::Ready {
+            port: 51234,
+            ctx: 65536,
+            owned: true,
+        },
+    )
+}
+
+/// Who has the local model and who waits (`app.event` `queue`).
+pub fn queue() -> (String, Option<SessionId>, Vec<SessionId>) {
+    (
+        LOCAL.to_string(),
+        Some(SessionId(ACTIVE.into())),
+        vec![SessionId(QUEUED.into())],
+    )
+}
+
+/// The download of granite-4.2-8b, paused at 2.1 of 3.4 GB (`jobs.list` lists it as
+/// `cancelled`).
+pub fn paused_download() -> UnfinishedJob {
+    UnfinishedJob {
+        id: JobId(DOWNLOAD_JOB),
+        spec: JobSpec::Pull {
+            spec: DOWNLOAD.into(),
+            file: None,
+        },
+        title: format!("Download {DOWNLOAD}"),
+        done: 2_254_857_830,
+        total: 3_650_722_201,
+        error: None,
+        updated: NOW - 600,
+    }
+}
+
+/// config.toml as `settings.get` gives it, defaults filled in.
+pub fn config() -> Value {
+    json!({
+        "default_model": DEFAULT_MODEL, "default_effort": null,
+        "ui": {"frontend": "app", "theme": "low-dark", "show_thinking": false,
+               "follow_system": false, "theme_light": "low-light", "theme_dark": "low-dark"},
+        "app": {"default_view": "rich", "on_start": "reopen", "send_key": "enter",
+                "density": "comfortable", "text_scale": 100, "wide_transcript": false,
+                "tool_steps": "grouped", "wrap_code": false, "reduce_motion": false,
+                "low_memory": "auto",
+                "notify": {"finished": true, "needs_user": true, "failed": true,
+                           "downloads": true, "background_only": true, "sound": false}},
+        "providers": {"openrouter": {"type": "openrouter",
+                                     "base_url": "https://openrouter.ai/api/v1",
+                                     "api_key_env": "OPENROUTER_API_KEY", "headers": {},
+                                     "models": []}},
+        "local": {"server_binary": null, "keep_alive": "session", "models": [],
+                  "port": null, "gpu_headroom_mib": 1024, "idle_minutes": 15},
+        "context": {"cloud_max_tokens": 200000, "max_read_secs_per_result": 15.0,
+                    "cloud_result_cap": 10000, "warn_pct": 70, "compact_pct_local": 90,
+                    "compact_pct_cloud": 80, "auto_compact": true},
+        "permissions": {"default_mode": "ask", "allow": ["read", "bash(cargo test*)"],
+                        "ask": [], "deny": ["bash(rm -rf*)"], "add_dirs": []},
+        "memory": {"files": ["LOW.md", "AGENTS.md"], "budget_local": 2000,
+                   "budget_cloud": 8000},
+        "anthropic": {"fallbacks": "default"},
+        "keys": {}
+    })
+}
+
+/// Where each provider's key comes from (`keys.status`): Anthropic's is in the keychain,
+/// OpenAI has none, OpenRouter's is in the environment.
+pub fn keys() -> Vec<KeyRow> {
+    vec![
+        KeyRow {
+            provider: "anthropic".into(),
+            from: KeyFrom::Keychain,
+        },
+        KeyRow {
+            provider: "openai".into(),
+            from: KeyFrom::Missing,
+        },
+        KeyRow {
+            provider: "openrouter".into(),
+            from: KeyFrom::Env("OPENROUTER_API_KEY".into()),
+        },
+    ]
+}
+
+/// The session on screen when it was attached, before [`session_events`]: in api-server,
+/// on the local model, asking before edits, medium effort.
+pub fn session_snapshot() -> Snapshot {
+    Snapshot {
+        session: SessionInfo {
+            id: SessionId(ACTIVE.into()),
+            cwd: format!("{HOME}/code/api-server"),
+            title: Some("Fix flaky parser test".into()),
+            created: "2026-11-27T09:15:02Z".into(),
+        },
+        items: Vec::new(),
+        live: None,
+        pending: Vec::new(),
+        meter: from(json!({
+            "window": 65536, "used": 18200, "reserved_output": 6553, "free": 40783,
+            "by": {"system": 414, "tools": 1376, "memory": 310, "pins": 0, "user": 96,
+                   "assistant": 1730, "thinking": 0, "tool_results": 14274, "images": 0},
+            "cached_prefix": 17900, "read_tps": 118.0, "full_reread_secs": 154.2,
+            "warn_at": 45875, "compact_at": 58982, "epoch": 0
+        })),
+        todos: Vec::new(),
+        changes: Vec::new(),
+        pins: Vec::new(),
+        queued: Vec::new(),
+        mode: PermissionMode::Ask,
+        model: ModelRef::new("local", LOCAL),
+        reasoning: Some(ReasoningLevel::Medium),
+        reasoning_control: None,
+        stats: SessionStats::default(),
+        server: None,
+        busy: false,
+        problem: None,
+        place: None,
+    }
+}
+
+/// What the engine said of the session's one turn so far: it explored, thought, edited the
+/// lexer, ran the tests, and waits for an approval to edit the test.
+pub fn session_events() -> Vec<Event> {
+    let item = |id: u64, origin: Origin, message: Message| TranscriptItem {
+        id: ItemId(id),
+        epoch: 0,
+        turn: 1,
+        origin,
+        message,
+        tokens: Default::default(),
+        shown: Default::default(),
+    };
+    let answer = |id: u64, text: &str| {
+        item(
+            id,
+            Origin::Assistant,
+            Message::new(
+                Role::Assistant,
+                vec![ContentBlock::Text { text: text.into() }],
+            ),
+        )
+    };
+    let tool = |call: &str, name: &str, title: &str, ok: bool, detail: &str, tokens: u32| {
+        vec![
+            Event::ToolStarted {
+                call: call.into(),
+                name: name.into(),
+                title: title.into(),
+            },
+            Event::ToolFinished {
+                call: call.into(),
+                summary: ToolSummary {
+                    ok,
+                    title: title.into(),
+                    detail: Some(detail.into()),
+                    tokens,
+                    elapsed_ms: 1200,
+                    spilled: None,
+                },
+            },
+        ]
+    };
+    let change = |path: &str, created: bool, added: u32, removed: u32| FileChangeSummary {
+        path: path.into(),
+        created,
+        added,
+        removed,
+        edits: 1,
+    };
+    let todo = |text: &str, status: TodoStatus| Todo {
+        text: text.into(),
+        status,
+    };
+    let first = "The lexer's peek() calls next() to fill its buffer, and next() skips a comment \
+                 that ends a chunk a second time. I'll make peek() scan one token without \
+                 advancing, then run the parser tests.";
+    let second = "The fix works: the newline now comes before the next identifier. The test \
+                  still expects the old order, so I'll update its expectation.";
+    let mut ev = vec![
+        Event::ItemCommitted(item(
+            1,
+            Origin::User,
+            Message::user_text(
+                "The parser test tokens_after_comment fails about one run in five. Find out \
+                 why and fix it.",
+            ),
+        )),
+        Event::TurnStarted { turn: 1 },
+        Event::Todos {
+            todos: vec![
+                todo("Reproduce the failure", TodoStatus::Done),
+                todo("Find the cause", TodoStatus::Done),
+                todo("Make peek() scan without advancing", TodoStatus::Done),
+                todo(
+                    "Update the parser test's expectation",
+                    TodoStatus::InProgress,
+                ),
+                todo("Run the whole suite", TodoStatus::Pending),
+            ],
+        },
+    ];
+    ev.extend(tool(
+        "c1",
+        "read",
+        "read tests/parser.rs:1-150",
+        true,
+        "150 of 212 lines",
+        1432,
+    ));
+    ev.extend(tool(
+        "c2",
+        "grep",
+        "grep peek",
+        true,
+        "9 matches in 3 files",
+        310,
+    ));
+    ev.extend(tool(
+        "c3",
+        "read",
+        "read src/lexer.rs:1-120",
+        true,
+        "120 of 240 lines",
+        1180,
+    ));
+    ev.extend(tool(
+        "c4",
+        "read",
+        "read src/lexer.rs:120-240",
+        true,
+        "121 of 240 lines",
+        1203,
+    ));
+    ev.extend([
+        Event::BlockStart {
+            index: 0,
+            kind: BlockKind::Thinking,
+        },
+        Event::ThinkingDelta {
+            index: 0,
+            text: "peek() fills the buffer with next(), and next() skips trivia twice when a \
+                   comment ends the chunk."
+                .into(),
+        },
+        Event::BlockStart {
+            index: 1,
+            kind: BlockKind::Text,
+        },
+        Event::TextDelta {
+            index: 1,
+            text: first.into(),
+        },
+        Event::ItemCommitted(answer(2, first)),
+    ]);
+    ev.extend(tool(
+        "c5",
+        "edit",
+        "edit src/lexer.rs",
+        true,
+        "22 lines changed",
+        96,
+    ));
+    ev.push(Event::Changes {
+        files: vec![
+            change("src/lexer.rs", false, 18, 4),
+            change("tests/lexer_peek.rs", true, 24, 0),
+        ],
+    });
+    ev.extend(tool(
+        "c6",
+        "bash",
+        "bash cargo test parser",
+        false,
+        "exit 101",
+        412,
+    ));
+    ev.extend([
+        Event::BlockStart {
+            index: 0,
+            kind: BlockKind::Text,
+        },
+        Event::TextDelta {
+            index: 0,
+            text: second.into(),
+        },
+        Event::ItemCommitted(answer(3, second)),
+        Event::ToolStarted {
+            call: "c7".into(),
+            name: "edit".into(),
+            title: "edit tests/parser.rs".into(),
+        },
+        Event::ApprovalRequested(ApprovalRequest {
+            id: RequestId(1),
+            call: ToolCall {
+                id: "c7".into(),
+                name: "edit".into(),
+                input: json!({"path": "tests/parser.rs",
+                              "old": "kinds(&toks), vec![Ident, Comment, Ident, Newline]",
+                              "new": "kinds(&toks), vec![Ident, Comment, Newline, Ident]"}),
+            },
+            kind: ToolKind::Edit,
+            title: "edit tests/parser.rs".into(),
+            preview: Some(
+                "--- a/tests/parser.rs\n+++ b/tests/parser.rs\n\
+                 @@ -118,7 +118,7 @@ fn tokens_after_comment() {\n \
+                 \x20   let toks = lex(\"a // note\\nb\");\n \
+                 \x20   assert_eq!(\n\
+                 -        kinds(&toks), vec![Ident, Comment, Ident, Newline]\n\
+                 +        kinds(&toks), vec![Ident, Comment, Newline, Ident]\n \
+                 \x20   );\n"
+                    .into(),
+            ),
+            preview_kind: PreviewKind::Diff,
+            risk: Vec::new(),
+            suggested_rule: Some("edit(tests/*)".into()),
+        }),
+    ]);
+    ev
+}
+
+/// The session on screen: [`session_snapshot`] with [`session_events`] applied.
+pub fn session() -> AppState {
+    let mut s = AppState::new(&session_snapshot(), false);
+    for e in session_events() {
+        s.apply(&e);
+    }
+    s
+}
+
+/// Set the clock to `unix`.
+fn clock(m: &mut AppModel, unix: i64) {
+    m.apply(AppAction::Clock {
+        unix,
+        utc_offset: 0,
+    });
+}
+
 /// The state of `screen`.
 pub fn screen(screen: Screen) -> ScreenState {
-    let mut model = AppModel::new(screen != Screen::Onboarding);
-    model.projects = projects();
-    model.projects_loaded = true;
+    let onboarding = screen == Screen::Onboarding;
+    let mut m = AppModel::new(!onboarding);
+    m.start(&SavedState::default());
+    let (width, height) = screen.size();
+    m.apply(AppAction::Ui(UiAction::WindowSize { width, height }));
+    clock(&mut m, NOW);
+    if onboarding {
+        m.route = Route::Onboarding(Step::Welcome);
+        return ScreenState {
+            model: m,
+            session: None,
+        };
+    }
+    m.apply(AppAction::Done(Outcome::Projects(projects())));
     for p in projects() {
-        model.sessions.insert(p.id.clone(), sessions(&p.id));
+        m.apply(AppAction::Done(Outcome::Sessions {
+            project: p.id.clone(),
+            list: sessions(&p.id),
+        }));
     }
-    model.route = match screen {
-        Screen::Workspace | Screen::Terminal | Screen::Palette => Route::Workspace,
-        Screen::Onboarding => Route::Onboarding(Step::Welcome),
-        Screen::SettingsProviders => Route::Settings(SettingsSection::Providers),
-        Screen::Models => Route::Models(ModelsView::Installed),
-    };
-    if screen == Screen::Palette {
-        model.palette.open = true;
+    // Each state as it arrived, at the time it did (the row's time).
+    let mut states: Vec<Saved> = projects().iter().flat_map(|p| saved(&p.id)).collect();
+    states.sort_by_key(|s| s.meta.updated);
+    for s in states {
+        clock(&mut m, s.meta.updated);
+        m.apply(AppAction::Host(AppEvent::Status {
+            id: s.meta.id,
+            status: s.status,
+            detail: s.detail.map(str::to_string),
+        }));
     }
-    ScreenState {
+    clock(&mut m, NOW);
+    // The local models.
+    m.apply(AppAction::Done(Outcome::Models {
+        overview: Ok(Box::new(overview())),
+        default_model: Some(DEFAULT_MODEL.into()),
+        models_dir: format!("{HOME}/.local/share/low/models"),
+    }));
+    m.apply(AppAction::Done(Outcome::ModelRows(model_rows())));
+    let (model, state) = server_state();
+    m.apply(AppAction::Host(AppEvent::Server { model, state }));
+    let (model, holder, waiting) = queue();
+    m.apply(AppAction::Host(AppEvent::Queue {
         model,
-        session: None,
+        holder,
+        waiting,
+    }));
+    m.apply(AppAction::Done(Outcome::Unfinished(
+        vec![paused_download()],
+    )));
+    // The session on screen, its engine running, the inspector open on Changes.
+    let session = screen.has_session().then(|| {
+        let (project, id) = (ProjectId(API_SERVER.into()), SessionId(ACTIVE.into()));
+        m.apply(AppAction::Ui(UiAction::SelectSession {
+            project: project.clone(),
+            id: id.clone(),
+        }));
+        m.apply(AppAction::Done(Outcome::Opened {
+            request: OpenSession::Resume {
+                project: project.clone(),
+                id: id.clone(),
+            },
+            id: id.clone(),
+            project,
+            model: DEFAULT_MODEL.into(),
+        }));
+        let state = session();
+        m.apply(AppAction::SessionFacts {
+            id: id.clone(),
+            facts: crate::app::SessionFacts::of(&state),
+        });
+        m.apply(AppAction::Ui(UiAction::ShowInspector(
+            InspectorTab::Changes,
+        )));
+        if screen == Screen::Terminal {
+            m.apply(AppAction::Ui(UiAction::SetView {
+                id,
+                view: ViewMode::Terminal,
+            }));
+        }
+        state
+    });
+    match screen {
+        Screen::SettingsProviders => {
+            m.apply(AppAction::Ui(UiAction::OpenSettings(
+                SettingsSection::Providers,
+            )));
+            m.apply(AppAction::Done(Outcome::Settings(SettingsOutcome::Loaded(
+                Box::new(Loaded {
+                    config: config(),
+                    error: None,
+                    keys: keys(),
+                    accounts: Vec::new(),
+                    themes: Vec::new(),
+                    theme: "low-dark".into(),
+                    show_thinking: false,
+                    facts: Default::default(),
+                }),
+            ))));
+            m.route = Route::Settings(SettingsSection::Providers);
+        }
+        Screen::Models => {
+            m.apply(AppAction::Ui(UiAction::OpenModels(ModelsView::Installed)));
+            m.route = Route::Models(ModelsView::Installed);
+        }
+        Screen::Palette => {
+            m.apply(AppAction::Ui(UiAction::Palette(PaletteAction::Open(None))));
+        }
+        _ => m.route = Route::Workspace,
     }
+    // What the actions above raised as toasts is not part of the mockups.
+    m.toasts.clear();
+    ScreenState { model: m, session }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::CellKind;
+    use std::path::Path;
 
     #[test]
     fn every_screen_has_its_route_and_its_outline_name() {
         for s in Screen::ALL {
             let st = screen(s);
             assert!(crate::outline::SCREENS.contains(&s.name()));
-            assert_eq!(st.model.projects.len(), 2);
             assert_eq!(
                 matches!(st.model.route, Route::Onboarding(_)),
                 s == Screen::Onboarding
             );
+            assert_eq!(st.session.is_some(), s.has_session());
+            assert_eq!(st.model.active.is_some(), s.has_session(), "{s:?}");
+            if s != Screen::Onboarding {
+                assert_eq!(st.model.projects.len(), 2);
+            }
         }
         assert!(screen(Screen::Palette).model.palette.open);
+        assert!(matches!(
+            screen(Screen::Models).model.route,
+            Route::Models(ModelsView::Installed)
+        ));
+        assert!(matches!(
+            screen(Screen::SettingsProviders).model.route,
+            Route::Settings(SettingsSection::Providers)
+        ));
+    }
+
+    #[test]
+    fn the_session_waits_for_its_approval_after_ten_cells() {
+        let s = session();
+        let kinds: Vec<CellKind> = s.cells.iter().map(|c| c.kind).collect();
+        use CellKind::*;
+        assert_eq!(
+            kinds,
+            [
+                User, Tool, Tool, Tool, Tool, Thinking, Assistant, Tool, Tool, Assistant, Tool
+            ]
+        );
+        assert_eq!(s.pending.len(), 1);
+        assert_eq!(s.changes.len(), 2);
+        assert_eq!(s.todos.len(), 5);
+        assert!(s.busy);
+    }
+
+    #[test]
+    fn the_sidebar_has_every_state_of_the_mockup() {
+        let m = screen(Screen::Workspace).model;
+        let state = |id: &str| m.statuses.get(&SessionId(id.into())).copied();
+        assert_eq!(state(ACTIVE), Some(SessionStatus::NeedsApproval));
+        assert_eq!(state(QUEUED), Some(SessionStatus::Queued));
+        assert_eq!(state(CLOUD), Some(SessionStatus::Running));
+        assert_eq!(m.models.downloads.len(), 1);
+        assert!(m.toasts.is_empty());
+    }
+
+    /// `tests/fixtures/ui/palette.json`: the palette screen's results for the four queries
+    /// of 12.4 (E9, M9), as `low_view::palette` gives them. `LOW_BLESS=1` writes the file.
+    #[test]
+    fn palette_json_is_the_palette_screen_s_results() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/ui/palette.json");
+        let want = palette_json();
+        if std::env::var_os("LOW_BLESS").is_some() {
+            std::fs::write(&path, &want).unwrap();
+        }
+        let have = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(
+            have == want,
+            "palette.json is not what low_view::palette gives on the palette screen; run \
+             LOW_BLESS=1 cargo test -p low-view --features fixtures palette_json"
+        );
+    }
+
+    fn palette_json() -> String {
+        let mut st = screen(Screen::Palette);
+        let mut queries = Vec::new();
+        for q in ["", "com", ">th", "/co"] {
+            st.model
+                .apply(AppAction::Ui(UiAction::Palette(PaletteAction::Query(
+                    q.into(),
+                ))));
+            let r = st.model.palette_results();
+            let groups: Vec<Value> = r
+                .parts
+                .iter()
+                .map(|p| {
+                    let rows: Vec<Value> = p
+                        .rows
+                        .iter()
+                        .map(|row| match &row.subtitle {
+                            Some(s) => json!({"title": row.title, "subtitle": s}),
+                            None => json!({"title": row.title}),
+                        })
+                        .collect();
+                    json!({"group": p.group.head(), "rows": rows})
+                })
+                .collect();
+            queries.push(json!({"query": q, "groups": groups, "nothing": r.nothing}));
+        }
+        let doc = json!({
+            "about": "The palette's groups and rows, in order, on the palette mockup screen (low_view::fixtures, Screen::Palette; its bridge form is tests/fixtures/ui/screens/palette.jsonl) for each query of ui-spec.md 12.4 (E9, M9). Written by low_view's palette_json test (LOW_BLESS=1).",
+            "queries": queries,
+        });
+        let mut s = serde_json::to_string_pretty(&doc).unwrap();
+        s.push('\n');
+        s
     }
 }

@@ -1,0 +1,162 @@
+{
+  "about": "The palette's groups and rows, in order, on the palette mockup screen (low_view::fixtures, Screen::Palette; its bridge form is tests/fixtures/ui/screens/palette.jsonl) for each query of ui-spec.md 12.4 (E9, M9). Written by low_view's palette_json test (LOW_BLESS=1).",
+  "queries": [
+    {
+      "groups": [
+        {
+          "group": "Recent",
+          "rows": [
+            {
+              "subtitle": "api-server · queued",
+              "title": "Add retry to the fetch client"
+            },
+            {
+              "subtitle": "api-server · working",
+              "title": "Document the config options"
+            },
+            {
+              "subtitle": "api-server · finished",
+              "title": "Upgrade dependencies"
+            },
+            {
+              "subtitle": "notes-site · failed",
+              "title": "Draft the 0.4 changelog"
+            },
+            {
+              "subtitle": "notes-site · idle",
+              "title": "Check for dead links"
+            }
+          ]
+        },
+        {
+          "group": "Suggested",
+          "rows": [
+            {
+              "title": "New session"
+            },
+            {
+              "title": "Rich or terminal view"
+            },
+            {
+              "title": "Open the Changes tab"
+            },
+            {
+              "title": "Model manager"
+            },
+            {
+              "title": "Settings"
+            }
+          ]
+        }
+      ],
+      "nothing": null,
+      "query": ""
+    },
+    {
+      "groups": [
+        {
+          "group": "Actions",
+          "rows": [
+            {
+              "title": "Compact the conversation"
+            },
+            {
+              "title": "Go to the composer"
+            },
+            {
+              "title": "Toggle compact density"
+            },
+            {
+              "title": "Copy the resume command"
+            },
+            {
+              "title": "Rich or terminal view"
+            }
+          ]
+        },
+        {
+          "group": "Commands",
+          "rows": [
+            {
+              "subtitle": "summarise the conversation to free context",
+              "title": "/compact"
+            }
+          ]
+        },
+        {
+          "group": "Settings",
+          "rows": [
+            {
+              "subtitle": "Settings · Context",
+              "title": "Compact automatically"
+            },
+            {
+              "subtitle": "Settings · Context",
+              "title": "Compact at, local models"
+            },
+            {
+              "subtitle": "Settings · Context",
+              "title": "Compact at, cloud models"
+            }
+          ]
+        }
+      ],
+      "nothing": null,
+      "query": "com"
+    },
+    {
+      "groups": [
+        {
+          "group": "Actions",
+          "rows": [
+            {
+              "title": "Switch theme"
+            },
+            {
+              "title": "Stop the turn"
+            },
+            {
+              "title": "Go to the composer"
+            },
+            {
+              "title": "Rename the session"
+            },
+            {
+              "title": "Restart the engine"
+            },
+            {
+              "title": "Copy the last reply"
+            },
+            {
+              "title": "Archive the session"
+            },
+            {
+              "title": "Open the Changes tab"
+            }
+          ]
+        }
+      ],
+      "nothing": null,
+      "query": ">th"
+    },
+    {
+      "groups": [
+        {
+          "group": "Commands",
+          "rows": [
+            {
+              "subtitle": "what is in the context window and what it costs",
+              "title": "/context"
+            },
+            {
+              "subtitle": "summarise the conversation to free context",
+              "title": "/compact"
+            }
+          ]
+        }
+      ],
+      "nothing": null,
+      "query": "/co"
+    }
+  ]
+}
