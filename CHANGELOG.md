@@ -17,6 +17,54 @@ All notable changes to LOW are documented here. The format follows
   model list is your account's own. Usage is reviewed at
   https://chatgpt.com/settings/usage. Host protocol: the `sign_in` and `sign_out` job
   kinds, `Job.open_url` and `KeyStatus.account`.
+- **Local models load when needed.** Opening, resuming or listing a session never starts
+  llama-server: the model loads on the session's first message (or a compaction, or Run),
+  the status line says "Loading" with what it needs of the memory, and a start that is
+  cancelled kills a server still loading. Stop in the inspector's Model tab, the sidebar
+  foot and the model manager stops a model (it asks first when sessions use it), and a
+  model LOW started stops by itself after `[local] idle_minutes` without a turn.
+- **Switch the model inside a session.** `/model provider/model` (terminal and apps) and
+  the composer's model picker switch the session's model in place, keeping the
+  conversation. The picker lists every model to choose from one list, grouped: this
+  computer's, each ChatGPT plan, the API-key providers and your servers. Settings ›
+  Default model sets the model for new sessions and offers "Use in this session".
+- **Sessions share a local model fairly.** Sessions that use the same local model take
+  turns (first come, first served; a turn waiting on you hands the model on after 20 s):
+  the others say "Queued for <model>" and who is ahead. Idle sessions you are not looking
+  at hibernate, the session you focus is pre-warmed, and the status line shows the price
+  of switching a model's cache. `low local bench` and Benchmark in the model manager
+  measure a model's reading and writing speeds and save them to config.toml.
+- **`low app`** (alias `low gui`) opens the app, or the running one: `low app PATH`
+  opens a folder, `--resume ID` a saved session, `-m MODEL` the model a newly started app
+  uses, `--dry-run` says what it would do. `/app` in the terminal interface hands the
+  session, and a local model's running server, over to the app. `low-app` runs one
+  instance and forwards to the running one.
+- **Key bindings and your own commands** (`docs/keys.md`): one `[keys]` table that the
+  terminal interface and both apps read, and Settings › Keybindings writes in place; slash
+  commands as Markdown files in `<config>/commands` and a trusted project's
+  `.low/commands`, in `/help`, `/` completion and the command palette.
+- **Project settings and workspace trust** (`docs/trust.md`): `.low/settings.toml` and
+  `.low/settings.local.toml` layer over config.toml (a project may also name its own
+  `default_model`), only in folders you trust. LOW asks "Trust this folder?" before the
+  first session of an undecided folder that has something to trust (a dialog in both
+  apps, a prompt in the terminal); answers live in `<state>/trust.toml`. A memory file's
+  `@` imports are read only in trusted folders.
+- **Banners for what goes wrong.** A session says, with the buttons that fix it, when its
+  local model could not be loaded, does not fit (with "Use 32K", "Use q8_0" and other
+  remedies that edit the model's entry in place), stopped, when there is no connection, a
+  key was rejected, llama.cpp is missing, the context is full, or its folder is gone
+  ("Locate…" moves the project and its sessions to the new folder). A config.toml that
+  does not read shows an error banner with Open config.toml and Reload, and LOW runs on
+  its defaults meanwhile.
+- **Syntax highlighting** in code blocks, in both apps: a table-driven lexer for Rust, C
+  and C++, the Java family, JavaScript and TypeScript, Python, Go, SQL, shell, JSON, TOML,
+  YAML, HTML and XML, CSS and diffs. A block is coloured once it is complete, if it has at
+  most 400 lines, and not in low-memory mode.
+- **Low-memory mode** on machines with 8 GB or less, or by the setting: smaller transcript
+  windows, no syntax colours, slower redraws, said once in a toast.
+- Tool cards say how many lines a command's whole output had ("212 lines · last 60
+  shown"); the inspector's Model tab shows the local model's server log; the session's row
+  and status line say when the conversation is being compacted.
 - **The LOW app**, built to one UI design (`docs/design/ui-spec.md`) in two builds: a
   native SwiftUI app for macOS 14+ (`LOW.app`, with `low host --stdio` as its helper)
   and `low-app` (egui) for Windows, Linux and macOS 11–13.
@@ -67,8 +115,6 @@ All notable changes to LOW are documented here. The format follows
 - Claude through the Anthropic API (version 2026-10-21): adaptive thinking with effort,
   prompt caching, eager tool-input streaming, server-side refusal fallbacks, cost tracking;
   keys from env or `low auth set` (private `credentials.toml`).
-- A first single-window GUI (egui, the `gui` feature of `low`) sharing the engine,
-  view-model and themes with the TUI, switching live between the two.
 - Terminal UI with four built-in themes, markdown rendering, approval dialogs, live reading
   progress, context meter and slash commands; UI preferences persist in `<state>/ui.toml`.
 - `low local pull`: Hugging Face downloads that read the remote GGUF header first, show how
@@ -89,6 +135,10 @@ All notable changes to LOW are documented here. The format follows
 - Background jobs in the session host for the app: model downloads with progress that
   pause (cancel) and resume, and survive a restart (`<state>/jobs.json`); API key checks
   and provider model lists. Setup and pull logic now live in `low-core`, shared by the CLI.
+
+### Removed
+- The single-window GUI that was the `gui` feature of `low`: the app is `low-app` or
+  `LOW.app`, and `low` is built without egui. `low gui` is now an alias of `low app`.
 
 ### Fixed
 - Saved keys (`low auth set openai|openrouter`) are used for the built-in OpenAI and
