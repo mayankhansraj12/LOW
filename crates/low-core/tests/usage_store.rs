@@ -1182,7 +1182,7 @@ mod usage_store {
             .rate;
         let mut r = rec("2026-11-29", id, 1);
         r.project = "/work/api-server".into();
-        let mut one = |r: &mut UsageRecord, log: &mut SessionLog, sink: &LedgerSink| {
+        let one = |r: &mut UsageRecord, log: &mut SessionLog, sink: &LedgerSink| {
             r.seq += 1;
             r.at_ms += 1;
             sink.price(&r.provider, &r.model, &rate, None);
