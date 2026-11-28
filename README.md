@@ -95,7 +95,8 @@ around that:
 
 There is no release yet. When there is, each one will have a disk image for macOS 14+,
 archives with `low-app` and `low` for Windows, Linux and older macOS, and terminal-only
-`low-lite` archives, all listed in `SHA256SUMS`.
+`low-lite` archives, all listed in `SHA256SUMS`. [The LOW app](docs/app.md) says how to
+install and start the desktop app on each system.
 
 Until then, build from source with Rust from [rustup.rs](https://rustup.rs) (the
 repository pins its toolchain):
@@ -143,7 +144,8 @@ repository.
 - [Key bindings and your own commands](docs/keys.md)
 - [Project settings and workspace trust](docs/trust.md)
 - [Themes](docs/themes.md): built-in themes and writing your own
-- [The Mac app](docs/mac-app.md) and [app performance](docs/app-perf.md)
+- [The desktop app](docs/app.md), [the Mac app](docs/mac-app.md) and
+  [app performance](docs/app-perf.md)
 - [Architecture](docs/architecture.md), the [host protocol](docs/bridge-protocol.md) and
   the [UI design](docs/design/ui-spec.md): for contributors
 

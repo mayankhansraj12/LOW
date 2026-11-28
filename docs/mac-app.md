@@ -86,8 +86,11 @@ CI prints the real size.
 
 Put a 1024 x 1024 PNG at `apps/macos/Support/AppIcon.png`. `bundle-mac` turns it into
 `Contents/Resources/AppIcon.icns` with the ten sizes `iconutil` writes (16 to 512
-points, at 1x and 2x), averaged down from the one image; `cargo xtask icon --out x.icns`
-makes just the icon. Until the file exists the app has the generic icon.
+points, at 1x and 2x), averaged down from the one image. `cargo xtask icon` makes every
+icon from it without bundling: the `.icns` (`--out`, default `dist/AppIcon.icns`) and
+`dist/icons/` (`--icons DIR`), which holds `low.ico` for Windows (16 to 256 px) and the
+Linux sizes as `hicolor/<n>x<n>/apps/low.png` (16 to 512 px). Until the file exists the app
+has the generic icon, and `xtask icon` draws a placeholder.
 
 ## Running it
 
