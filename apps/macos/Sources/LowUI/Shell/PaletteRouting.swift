@@ -20,6 +20,8 @@ public enum PaletteRoute: Hashable, Sendable {
     case textSize(Double)
     /// The settings window on a section, with a row highlighted when there is one.
     case settings(SettingsSection, row: String?)
+    /// A session action of the keyboard map (Ctrl+T, the approval keys, ...).
+    case session(SessionRequest)
     case focusComposer
     case copyResumeCommand
     case restartEngine
@@ -65,6 +67,7 @@ public enum PaletteRoute: Hashable, Sendable {
             return .settings(section, row: nil)
         }
         if let command = commands[id] { return .command(command) }
+        if let request = sessionActions[id] { return .session(request) }
         switch id {
         case "composer.focus": return .focusComposer
         case "session.compact": return .slash("/compact")
@@ -90,6 +93,16 @@ public enum PaletteRoute: Hashable, Sendable {
         "session.archive": .archive,
     ]
 
+    /// The session actions of the keyboard map, which the session on screen carries out.
+    /// `transcript.prev_user` and `transcript.next_user` have nothing to go to yet: the
+    /// transcript cannot scroll to a message.
+    static let sessionActions: [String: SessionRequest] = [
+        "reasoning.toggle": .toggleReasoning, "tool.toggle_last": .toggleLastTool,
+        "transcript.latest": .latest, "reply.copy": .copyReply,
+        "approval.allow_once": .allowOnce, "approval.allow_always": .allowAlways,
+        "approval.deny": .deny,
+    ]
+
     /// Carry out a choice the app model left to the window.
     @MainActor public static func perform(
         _ target: PaletteItem.Target, on model: AppModel, openSettings: @escaping () -> Void,
@@ -113,6 +126,8 @@ public enum PaletteRoute: Hashable, Sendable {
                 model.settings.open(section)
             }
             openSettings()
+        case .session(let request):
+            Task { await model.request(request) }
         case .focusComposer:
             model.window.requestFocus(.composer)
         case .copyResumeCommand:

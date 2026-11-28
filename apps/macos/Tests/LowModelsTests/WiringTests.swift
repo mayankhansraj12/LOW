@@ -15,12 +15,19 @@ struct WiringTests {
 
     // MARK: Helpers
 
-    /// A session with a question and its answer, a second message, and a changed file.
-    private func state(status: Status = Status(model: "local/m"), queued: [QueuedMessage]? = nil)
-        -> SessionState
-    {
+    static let edit = PendingView.approval(
+        PendingView.Approval(
+            id: 7, title: "edit src/lexer.rs", kind: .edit, previewKind: .diff,
+            preview: [DiffLine(.add, "x", n: 1)]))
+
+    /// A session with two messages and their answers, a tool after the second, and a
+    /// changed file.
+    private func state(
+        status: Status = Status(model: "local/m"), pending: [PendingView] = [],
+        queued: [QueuedMessage]? = nil
+    ) -> SessionState {
         SessionState(
-            id: id, cwd: "/home/demo/code/api-server", totalCells: 4,
+            id: id, cwd: "/home/demo/code/api-server", totalCells: 5,
             cells: [
                 Cell(
                     index: 0, version: 1, kind: .user, text: "Fix the lexer\nIt drops tabs.",
@@ -28,8 +35,9 @@ struct WiringTests {
                 Cell(index: 1, version: 1, kind: .assistant, text: "Done."),
                 Cell(index: 2, version: 1, kind: .user, text: "Now add a test", item: 3),
                 Cell(index: 3, version: 1, kind: .assistant, text: "Added."),
+                Cell(index: 4, version: 1, kind: .tool, title: "bash cargo test", text: "ok"),
             ],
-            status: status, changes: [lexer], queued: queued)
+            status: status, pending: pending, changes: [lexer], queued: queued)
     }
 
     /// Answers ops with `{}`, diffs with one hunk, and sends as sent.
@@ -37,6 +45,8 @@ struct WiringTests {
         fake.reply(RPC.SessionAttach.self, with: state)
         fake.reply(RPC.SessionOp.self, with: Empty())
         fake.reply(RPC.SessionSend.self, with: SendResult(action: .sent))
+        fake.reply(RPC.PrefsSet.self, with: Empty())
+        fake.on(RPC.SessionCellText.self) { q in CellText(text: "**Added.**") }
         fake.on(RPC.SessionDiff.self) { q in
             Diff(
                 path: q.path,
@@ -180,5 +190,86 @@ struct WiringTests {
         await app.perform(try #require(toast.action), from: toast.id)
         #expect(model.composer.draft == "half typed Now add a test")
         #expect(app.toasts.isEmpty)
+    }
+
+    // MARK: 3. The Session menu and the palette's session actions
+
+    @Test("Model… and Effort… open the composer's pickers, in the rich view")
+    func pickersFromTheMenu() async throws {
+        let (_, app, model) = try await app()
+        app.setView(.terminal, for: id)
+        await app.request(.chooseModel)
+        #expect(model.viewMode == .rich)
+        #expect(app.window.view(for: id) == .rich)
+        #expect(model.composer.modelPickerRequest == 1)
+        await app.request(.chooseEffort)
+        #expect(model.composer.effortPickerRequest == 1)
+    }
+
+    @Test("Compact… asks in the Context tab; Rewind Last Turn… opens the dialog")
+    func compactAndRewindFromTheMenu() async throws {
+        let (host, app, model) = try await app()
+        await app.request(.compact)
+        #expect(model.inspector.contextPrompt == .compact)
+        #expect(model.inspector.tab == .context)
+        #expect(app.window.inspectorOpen && app.window.tab(for: id) == .context)
+        await app.request(.rewindLastTurn)
+        await model.settle()
+        #expect(model.inspector.rewind?.to == 3)
+        #expect(model.inspector.rewind?.message == "Now add a test")
+        // `/rewind 2` goes two messages back.
+        model.inspector.cancelRewind()
+        host.fake.reply(RPC.SessionSend.self, with: SendResult(action: .rewind, arg: "2"))
+        try await model.composer.send("/rewind 2")
+        await model.settle()
+        #expect(model.inspector.rewind?.to == 1)
+    }
+
+    @Test("the plan strip opens the inspector on Plan")
+    func planStrip() async throws {
+        let (_, app, model) = try await app()
+        model.composer.openPlan()
+        #expect(app.window.inspectorOpen && app.window.tab(for: id) == .plan)
+        #expect(model.inspector.tab == .plan)
+    }
+
+    @Test("reasoning, the last tool, the latest and the last reply, from the palette")
+    func transcriptActions() async throws {
+        let (host, app, model) = try await app()
+        let transcript = model.transcript
+        let shown = app.env.info.showThinking
+        await app.request(.toggleReasoning)
+        #expect(app.env.info.showThinking == !shown)
+        #expect(host.fake.params(of: "prefs.set").last?["show_thinking"] == .bool(!shown))
+        let tool = try #require(transcript.cell(at: 4))
+        let open = transcript.isOpen(tool)
+        await app.request(.toggleLastTool)
+        #expect(transcript.isOpen(tool) == !open)
+        transcript.userScrolled(.up, distanceFromEnd: 400)
+        await app.request(.latest)
+        #expect(transcript.follow.following)
+        await app.request(.copyReply)
+        #expect((app.env.clipboard as? MemoryClipboard)?.contents == "**Added.**")
+        #expect(app.toasts.last?.title == "Copied")
+    }
+
+    @Test("Allow once, Always allow and Deny answer the card waiting")
+    func approvalActions() async throws {
+        let (host, app, model) = try await app(state(pending: [WiringTests.edit]))
+        await app.request(.allowOnce)
+        await model.approvals.settle()
+        #expect(try ops(host.fake).last == .approval(request: 7, decision: .allowOnce))
+        // The card waits for the engine until it leaves; then another one arrives.
+        let again = {
+            model.approvals.reset(state())
+            model.approvals.reset(state(pending: [WiringTests.edit]))
+        }
+        again()
+        await app.request(.allowAlways)
+        await model.approvals.settle()
+        #expect(try ops(host.fake).last == .approval(request: 7, decision: .allowSession))
+        again()
+        await app.request(.deny)
+        #expect(model.approvals.denyFormOpen)
     }
 }

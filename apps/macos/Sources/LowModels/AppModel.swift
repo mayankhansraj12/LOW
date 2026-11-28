@@ -316,6 +316,14 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             model.onOpenInspector = { [weak self, id = model.id] tab in
                 self?.openInspector(on: tab, for: id)
             }
+            // `/rewind n` and the plan strip.
+            model.composer.onIntent = { [weak self, weak model, id = model.id] intent in
+                switch intent {
+                case .rewind(let turns): model?.rewindLast(turns: turns)
+                case .openPlan: self?.openInspector(on: .plan, for: id)
+                default: break
+                }
+            }
             model.onOldMessage = { [weak self, id = model.id] text in
                 self?.toast(
                     Toast(
@@ -642,6 +650,40 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             try await client.op(model.id, .setMode(next))
         } catch {
             toast(error)
+        }
+    }
+
+    /// Session › Model…, Effort…, Compact… and Rewind Last Turn…, and the palette's session
+    /// actions, for the session on screen.
+    public func request(_ request: SessionRequest) async {
+        guard let id = selection, let model = sessions.model(for: id) else { return }
+        switch request {
+        case .chooseModel, .chooseEffort:
+            // The pickers are the composer's, in the rich view.
+            if model.viewMode != .rich { setView(.rich, for: id) }
+            model.composer.openPicker(request == .chooseModel ? .model : .effort)
+        case .compact:
+            model.askCompact()
+        case .rewindLastTurn:
+            model.rewindLast()
+        case .toggleReasoning:
+            model.transcript.toggleThinking()
+            try? await client.setPrefs(showThinking: env.info.showThinking)
+        case .toggleLastTool:
+            model.transcript.toggleLastTool()
+        case .latest:
+            model.transcript.jumpToLatest()
+        case .copyReply:
+            let transcript = model.transcript
+            guard let end = transcript.latestReplyEnd ?? transcript.replyEnds.max() else { return }
+            await transcript.copyReply(endingAt: end)
+            toast(Toast(id: 0, kind: .success, title: "Copied"))
+        case .allowOnce:
+            _ = model.approvals.key(.allowOnce, ApprovalKeyContext())
+        case .allowAlways:
+            _ = model.approvals.key(.allowAlways, ApprovalKeyContext())
+        case .deny:
+            _ = model.approvals.key(.deny, ApprovalKeyContext())
         }
     }
 

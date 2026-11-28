@@ -187,6 +187,21 @@ public enum AttachState: Equatable, Sendable {
         }
     }
 
+    /// Session › Rewind Last Turn… and `/rewind n`: the rewind dialog for the user's
+    /// message `turns` back from the end, among the cells held.
+    public func rewindLast(turns: Int = 1) {
+        let messages = transcript.cells.filter { $0.kind == .user && $0.item != nil }
+        guard turns >= 1, turns <= messages.count else { return }
+        transcript.rewind(to: messages[messages.count - turns])
+    }
+
+    /// Session › Compact…: the Context tab's popover, which asks first.
+    public func askCompact() {
+        inspector.show(.context)
+        inspector.ask(.compact)
+        onOpenInspector?(.context)
+    }
+
     /// Wait for the work the parts started for each other, and for theirs. For tests.
     public func settle() async {
         while let (id, task) = work.first {

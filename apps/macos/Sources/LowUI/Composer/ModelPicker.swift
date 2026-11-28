@@ -50,7 +50,7 @@ struct ModelPicker: View {
     var body: some View {
         LowPicker(
             ModelPlace.name(model.model), name: A11y.model, icon: ModelPicker.icon(model.place),
-            kind: .inline, opensAbove: true,
+            kind: .inline, opensAbove: true, openRequest: model.modelPickerRequest,
             menu: ModelPicker.menu(
                 current: model.model, place: model.place, local: model.localModels,
                 hasTurns: model.hasTurns, choose: { [model] in model.chooseModel($0) },

@@ -26,6 +26,9 @@ import Observation
     public private(set) var revision = 0
     /// Bumped to ask the text view to take focus (Mod+L, the add menu).
     public private(set) var focusRequest = 0
+    /// Bumped to open the model or the effort picker (Session › Model…, Effort…).
+    public private(set) var modelPickerRequest = 0
+    public private(set) var effortPickerRequest = 0
 
     // MARK: Sending
 
@@ -637,6 +640,14 @@ import Observation
                 requestedMode = nil
                 lastError = "\(error)"
             }
+        }
+    }
+
+    /// Open the model or the effort picker's menu.
+    public func openPicker(_ picker: ComposerPicker) {
+        switch picker {
+        case .model: modelPickerRequest += 1
+        case .effort: effortPickerRequest += 1
         }
     }
 

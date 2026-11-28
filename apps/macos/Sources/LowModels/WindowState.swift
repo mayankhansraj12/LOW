@@ -17,8 +17,8 @@ public struct OpenRef: Codable, Hashable, Sendable {
     }
 }
 
-/// What the Session menu asks the session on screen to show (9.2); the composer and the
-/// inspector show it.
+/// What the Session menu (9.2) and the palette's session actions (6.6, 7.1) ask of the
+/// session on screen; `AppModel.request(_:)` hands each to the part that does it.
 public enum SessionRequest: String, Hashable, Sendable {
     /// The composer's model picker.
     case chooseModel
@@ -28,6 +28,19 @@ public enum SessionRequest: String, Hashable, Sendable {
     case compact
     /// The rewind dialog for the last user message (6.10).
     case rewindLastTurn
+    /// `reasoning.toggle`: show or hide reasoning.
+    case toggleReasoning
+    /// `tool.toggle_last`: open or close the last tool.
+    case toggleLastTool
+    /// `transcript.latest`: jump to the latest.
+    case latest
+    /// `reply.copy`: copy the last reply.
+    case copyReply
+    /// `approval.allow_once`, `approval.allow_always`, `approval.deny`: the approval card's
+    /// keys.
+    case allowOnce
+    case allowAlways
+    case deny
 }
 
 /// The regions F6 moves through, in their order (7.2).
@@ -267,11 +280,6 @@ public struct WindowState: Codable, Hashable, Sendable {
     public private(set) var focusRequest: (pane: Pane, serial: Int)?
     /// The width the window should grow to (the inspector opened in a narrow window).
     public private(set) var growRequest: (width: Double, serial: Int)?
-    /// Something the menus ask of the session on screen that another package shows: a
-    /// picker of the composer, a popover or dialog of the inspector. The serial changes
-    /// with every request; the package that shows it reads this from the environment.
-    public private(set) var sessionRequest:
-        (request: SessionRequest, session: SessionID, serial: Int)?
 
     /// What the shell measured; read once, for the panes' first width.
     @ObservationIgnored public private(set) var sidebarWidth: Double
@@ -434,12 +442,6 @@ public struct WindowState: Codable, Hashable, Sendable {
     public func requestFocus(_ pane: Pane) {
         serial += 1
         focusRequest = (pane, serial)
-    }
-
-    /// Session › Model…, Effort…, Compact…, Rewind Last Turn… (9.2).
-    public func request(_ request: SessionRequest, for session: SessionID) {
-        serial += 1
-        sessionRequest = (request, session, serial)
     }
 
     // MARK: Sessions

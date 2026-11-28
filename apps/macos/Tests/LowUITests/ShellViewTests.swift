@@ -277,6 +277,28 @@ struct ShellViewTests {
         #expect(app.route == .models && app.models.tab == .running)
     }
 
+    @Test("Session › Model…, Effort…, Compact… and Rewind Last Turn… reach the session")
+    func sessionMenu() async throws {
+        let fake = FakeHost()
+        FixturePlayer.install(try Fixture.named("chat_basic"), on: fake)
+        let app = await app(fake, now: Date(timeIntervalSince1970: 1_795_852_800))
+        await app.select("20261127-0915-k3f9aq")
+        let session = try #require(app.sessions.model(for: "20261127-0915-k3f9aq"))
+        for command in [AppCommand.chooseModel, .chooseEffort, .compact, .rewindLastTurn] {
+            #expect(AppMenu.isEnabled(command, app))
+            AppMenu.perform(command, on: app)
+        }
+        // Each runs in a task of its own; the rewind asks for its preview in another.
+        for _ in 0..<50 where session.inspector.rewind == nil {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        await session.settle()
+        #expect(session.composer.modelPickerRequest == 1)
+        #expect(session.composer.effortPickerRequest == 1)
+        #expect(session.inspector.contextPrompt == .compact)
+        #expect(session.inspector.rewind?.message == "What does this project do?")
+    }
+
     @Test("the palette's choices go to the shell's actions; the rest are listed")
     func paletteRoutes() {
         #expect(PaletteRoute.of(.action("view.sidebar")) == .command(.sidebar))
@@ -284,6 +306,13 @@ struct ShellViewTests {
         #expect(PaletteRoute.of(.action("app.models")) == .command(.models))
         #expect(PaletteRoute.of(.action("app.quit")) == .command(.quit))
         #expect(PaletteRoute.of(.action("session.compact")) == .slash("/compact"))
+        #expect(PaletteRoute.of(.action("reasoning.toggle")) == .session(.toggleReasoning))
+        #expect(PaletteRoute.of(.action("tool.toggle_last")) == .session(.toggleLastTool))
+        #expect(PaletteRoute.of(.action("transcript.latest")) == .session(.latest))
+        #expect(PaletteRoute.of(.action("reply.copy")) == .session(.copyReply))
+        #expect(PaletteRoute.of(.action("approval.allow_once")) == .session(.allowOnce))
+        #expect(PaletteRoute.of(.action("approval.allow_always")) == .session(.allowAlways))
+        #expect(PaletteRoute.of(.action("approval.deny")) == .session(.deny))
         #expect(PaletteRoute.of(.project("api")) == .newSession("api"))
         #expect(PaletteRoute.of(.option(.project, "api")) == .newSession("api"))
         #expect(PaletteRoute.of(.option(.textSize, "110")) == .textSize(1.1))
@@ -300,13 +329,8 @@ struct ShellViewTests {
         let unserved = PaletteAction.all.filter { $0.step == nil }.map(\.id).filter {
             PaletteRoute.of(.action($0)) == .none
         }
-        #expect(
-            unserved == [
-                "reasoning.toggle", "tool.toggle_last", "transcript.latest",
-                "transcript.prev_user", "transcript.next_user", "reply.copy",
-                "approval.allow_once", "approval.allow_always", "approval.deny",
-                "app.check_updates",
-            ])
+        // The transcript cannot scroll to a message yet; updates are not checked yet.
+        #expect(unserved == ["transcript.prev_user", "transcript.next_user", "app.check_updates"])
         // Every single setting opens Settings on its section.
         for setting in PaletteSetting.all {
             guard case .settings = PaletteRoute.of(.setting(setting)) else {

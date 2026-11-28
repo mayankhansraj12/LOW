@@ -227,6 +227,12 @@ public enum ComposerIntent: Hashable, Sendable {
     case openPlan
 }
 
+/// The composer's pickers that the menus open.
+public enum ComposerPicker: Hashable, Sendable {
+    case model
+    case effort
+}
+
 /// How a message is sent from the keyboard (Settings › General › "Send with",
 /// `[app] send_key`).
 public enum ComposerSendKey: String, Hashable, Sendable, CaseIterable {

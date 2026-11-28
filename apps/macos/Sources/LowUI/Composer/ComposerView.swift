@@ -10,8 +10,6 @@ import SwiftUI
 public struct ComposerView: View {
     let model: ComposerModel
     @Environment(\.look) private var look
-    /// The inspector, shown by the session screen; the plan strip opens it.
-    @AppStorage("low.inspector.visible") private var showInspector = false
 
     public init(model: ComposerModel) {
         self.model = model
@@ -26,11 +24,8 @@ public struct ComposerView: View {
                         .padding(.bottom, Tokens.Space.sp6)
                 }
                 if let strip = model.planStrip {
-                    PlanStrip(strip: strip) {
-                        showInspector = true
-                        model.openPlan()
-                    }
-                    .padding(.horizontal, Tokens.Space.sp12)
+                    PlanStrip(strip: strip) { model.openPlan() }
+                        .padding(.horizontal, Tokens.Space.sp12)
                 }
                 box(controls)
             }

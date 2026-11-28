@@ -114,6 +114,7 @@ public struct LowPicker: View {
     let kind: PickerKind
     let opensAbove: Bool
     let entries: [MenuEntry]
+    let openRequest: Int
     @State private var isOpen = false
     @Environment(\.look) private var look
     @Environment(\.isEnabled) private var isEnabled
@@ -122,9 +123,11 @@ public struct LowPicker: View {
     ///   - label: the current choice.
     ///   - name: the accessible name (`A11y.permissionMode`).
     ///   - opensAbove: pickers in the composer open their menu above.
+    ///   - openRequest: the menu opens each time it changes (a menu bar item).
     public init(
         _ label: String, name: String, icon: Icon? = nil, tone: LabelTone = .normal,
-        kind: PickerKind = .inline, opensAbove: Bool = false, menu: [MenuEntry]
+        kind: PickerKind = .inline, opensAbove: Bool = false, openRequest: Int = 0,
+        menu: [MenuEntry]
     ) {
         self.label = label
         self.name = name
@@ -132,6 +135,7 @@ public struct LowPicker: View {
         self.tone = tone
         self.kind = kind
         self.opensAbove = opensAbove
+        self.openRequest = openRequest
         self.entries = menu
     }
 
@@ -176,6 +180,9 @@ public struct LowPicker: View {
         .onKeyPress(keys: [.return, .downArrow]) { _ in
             isOpen = true
             return .handled
+        }
+        .onChange(of: openRequest) {
+            if isEnabled { isOpen = true }
         }
         .background {
             if isOpen {

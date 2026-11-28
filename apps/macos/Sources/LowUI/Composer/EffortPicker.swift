@@ -23,7 +23,7 @@ struct EffortPicker: View {
     var body: some View {
         LowPicker(
             ComposerEfforts.label(model.reasoning), name: A11y.reasoningEffort, kind: .inline,
-            opensAbove: true,
+            opensAbove: true, openRequest: model.effortPickerRequest,
             menu: EffortPicker.menu(current: model.reasoning, price: model.effortPrice) {
                 [model] in model.setReasoning($0)
             })

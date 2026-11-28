@@ -279,13 +279,13 @@ public enum AppMenu {
         case .nextMode:
             Task { await model.nextMode() }
         case .chooseModel:
-            if let selected { model.window.request(.chooseModel, for: selected) }
+            Task { await model.request(.chooseModel) }
         case .chooseEffort:
-            if let selected { model.window.request(.chooseEffort, for: selected) }
+            Task { await model.request(.chooseEffort) }
         case .compact:
-            if let selected { model.window.request(.compact, for: selected) }
+            Task { await model.request(.compact) }
         case .rewindLastTurn:
-            if let selected { model.window.request(.rewindLastTurn, for: selected) }
+            Task { await model.request(.rewindLastTurn) }
         case .rename:
             if let selected { Task { await model.startRename(selected) } }
         case .archive:
