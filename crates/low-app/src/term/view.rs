@@ -6,16 +6,18 @@ use crate::session_ui::OpSink;
 use egui::{FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use low_tui::{KeyCode, KeyEvent, KeyModifiers, TuiExit, TuiOptions, TuiSession};
 use low_types::{Event, Snapshot};
-use low_view::Phase;
+use low_view::termgrid::{self, GridSize};
+use low_view::{AppState, Phase, Theme};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::{Buffer, CellWidth};
 use std::collections::HashMap;
 use std::time::Duration;
 
-/// Room for a 4K screen at a small font size.
-const MAX_COLS: f32 = 1000.0;
-const MAX_ROWS: f32 = 500.0;
+/// The grid is drawn at most 25 times a second (ui-spec.md 6.2).
+const DRAW_EVERY: f64 = 1.0 / 25.0;
+/// A new size re-flows the terminal program at most 10 times a second while a drag lasts.
+const RESIZE_EVERY: f64 = 1.0 / 10.0;
 
 /// Keys a focused terminal keeps, instead of letting egui move or drop the focus.
 const KEEP_KEYS: egui::EventFilter = egui::EventFilter {
@@ -28,38 +30,40 @@ const KEEP_KEYS: egui::EventFilter = egui::EventFilter {
 /// One session shown through LOW's terminal interface, drawn by our own cell painter.
 ///
 /// It owns a [`TuiSession`] and a ratatui [`Terminal`] on a [`TestBackend`] sized to the
-/// panel in cells. The TUI draws into that buffer only when something changed (an event, a
-/// key, the spinner while busy, a new size); every frame paints the last buffer. Keys go to
-/// the TUI while the view has the keyboard focus; a mouse drag selects cells and Cmd+C
-/// (Ctrl+C elsewhere) copies them. For screen readers the grid is one node whose value is
-/// the visible text; the rich view is the accessible one.
+/// panel in cells: what fits 8 in from each side ([`termgrid::grid_size`]). The TUI draws
+/// into that buffer only when something changed (an event, a key, the spinner while busy, a
+/// new size), at most 25 times a second, and a new size is taken at most 10 times a second;
+/// every frame paints the last buffer. Keys go to the TUI while the view has the keyboard
+/// focus; a mouse drag selects cells and Cmd+C (Ctrl+C elsewhere) copies them. For screen
+/// readers the grid is one node whose value is the visible text; the rich view is the
+/// accessible one.
+///
+/// In the app, `ui::session::terminal` places it in the chat area and takes the app's
+/// global keys first; the shell builds it from the rich view's state
+/// ([`from_state`](Self::from_state)) and feeds both views the same events.
 ///
 /// # Switching a session between the rich view and the terminal view (F2)
 ///
 /// The two views take the same engine session, so a switch works mid-turn and loses nothing
-/// the engine knows. Keep one view per session on screen:
+/// the engine knows. The app keeps the rich view's `SessionUi` alive the whole time (the
+/// inspector and the sidebar read its state) and adds this view beside it:
 ///
-/// 1. Consume the switch before drawing the session, so the TUI never sees it:
-///    `ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F2))` (also the
-///    "Rich | Terminal" switch and the palette command). Consume every other shell shortcut
-///    (Ctrl/Cmd+K, Ctrl+Tab, ...) before [`show`](Self::show) as well: a focused terminal
-///    forwards every key it receives (Cmd chords on macOS excepted).
-/// 2. Re-attach to the engine (`handle.attach().await`, or through the Host) for a fresh
-///    `(snapshot, events)`, and replace the session's event receiver with the new one.
-/// 3. Build the other view from the snapshot and drop the old one:
-///    `TerminalView::new(&snapshot, tui_options, Box::new(handle.clone()))`, then
-///    [`request_focus`](Self::request_focus); or `SessionUi::new(&snapshot,
-///    Box::new(handle.clone()), gui_options)` to go back. [`TuiOptions`] takes the same
-///    theme, themes folder, prefs and prefs file as `GuiOptions`, with `gui_available: true`
-///    so `/gui` works.
-/// 4. Each frame, [`apply`](Self::apply) the session's new events, call
-///    [`show`](Self::show) in the central panel, then look at [`exit`](Self::exit):
-///    [`TuiExit::SwitchToGui`] (the user typed `/gui` or `/tui`) switches back as in steps
-///    2 and 3; [`TuiExit::Quit`] (Ctrl+D, `/quit`, Ctrl+C on an empty prompt) leaves the
-///    terminal view too, since the session belongs to the app, not to the TUI.
+/// 1. Consume the switch and every other global key before drawing the session, so the TUI
+///    never sees them: a focused terminal forwards every key it receives (Cmd chords on
+///    macOS excepted).
+/// 2. Build this view from a copy of the rich view's state,
+///    `TerminalView::from_state(rich.state.clone(), tui_options, Box::new(handle.clone()))`,
+///    carry the composer's draft over with [`set_draft`](Self::set_draft), and from then on
+///    [`apply`](Self::apply) every event to both views. [`TuiOptions`] takes the same theme,
+///    themes folder, prefs and prefs file as `GuiOptions`, with `gui_available: true` so
+///    `/gui` works.
+/// 3. Each frame, call [`show`](Self::show) in the chat area, then look at
+///    [`exit`](Self::exit): [`TuiExit::SwitchToGui`] (the user typed `/gui` or `/tui`) and
+///    [`TuiExit::Quit`] (Ctrl+D, `/quit`, Ctrl+C on an empty prompt) both return to the rich
+///    view, since the session belongs to the app, not to the TUI.
+/// 4. Going back, hand the [`draft`](Self::draft) to the composer and drop this view.
 ///
-/// Keeping both views alive and feeding both the same events also works, at the cost of a
-/// second copy of the transcript.
+/// A window of its own ([`new`](Self::new)) takes a snapshot from an attach instead.
 pub struct TerminalView {
     session: TuiSession,
     terminal: Terminal<TestBackend>,
@@ -86,12 +90,33 @@ pub struct TerminalView {
     /// When the spinner moves next (egui input time, in seconds).
     next_tick: f64,
     focus_pending: bool,
+    /// When the TUI last drew, and when it last took a new size (egui input time).
+    drawn_at: Option<f64>,
+    resized_at: Option<f64>,
+    /// Keys are left alone this frame (a menu over the grid has them).
+    hold_keys: bool,
+    /// Where the grid's top-left cell was painted last.
+    origin: Pos2,
+    /// Keyboard input the terminal program received: how much, and the last key.
+    inputs: u64,
+    last_key: Option<KeyEvent>,
 }
 
 impl TerminalView {
     /// `sender` receives the engine operations the TUI sends (an `EngineHandle` in the app).
     pub fn new(snapshot: &Snapshot, options: TuiOptions, sender: Box<dyn OpSink>) -> Self {
-        let mut session = TuiSession::new(snapshot, options);
+        let id = snapshot.session.id.0.as_str();
+        Self::with_session(TuiSession::new(snapshot, options), id, sender)
+    }
+
+    /// The view of a session whose state another view holds: it takes over mid-turn, with
+    /// no second attach. Apply the events that follow that state.
+    pub fn from_state(state: AppState, options: TuiOptions, sender: Box<dyn OpSink>) -> Self {
+        let id = state.session.id.0.clone();
+        Self::with_session(TuiSession::from_state(state, options), &id, sender)
+    }
+
+    fn with_session(mut session: TuiSession, id: &str, sender: Box<dyn OpSink>) -> Self {
         // We draw the cells ourselves, so the theme's colours can be exact.
         session.set_truecolor(true);
         let Ok(terminal) = Terminal::new(TestBackend::new(80, 24));
@@ -99,7 +124,7 @@ impl TerminalView {
             session,
             terminal,
             sink: sender,
-            id: egui::Id::unique(("low-terminal-view", snapshot.session.id.0.as_str())),
+            id: egui::Id::unique(("low-terminal-view", id)),
             font_size: 13.0,
             cell: CellSize {
                 width: 8.0,
@@ -116,6 +141,12 @@ impl TerminalView {
             wheel: 0.0,
             next_tick: 0.0,
             focus_pending: true,
+            drawn_at: None,
+            resized_at: None,
+            hold_keys: false,
+            origin: Pos2::ZERO,
+            inputs: 0,
+            last_key: None,
         }
     }
 
@@ -133,6 +164,109 @@ impl TerminalView {
     /// Take the keyboard focus on the next frame (after switching to this view).
     pub fn request_focus(&mut self) {
         self.focus_pending = true;
+    }
+
+    /// The grid's widget id (its focus, its context menu).
+    pub fn id(&self) -> egui::Id {
+        self.id
+    }
+
+    /// Whether the grid has the keyboard focus.
+    pub fn has_focus(&self, ctx: &egui::Context) -> bool {
+        ctx.memory(|m| m.has_focus(self.id))
+    }
+
+    /// Leave the next frame's keys alone even with the focus (a menu over the grid has
+    /// them).
+    pub fn hold_keys(&mut self) {
+        self.hold_keys = true;
+    }
+
+    /// The cell size for the current font, measured again when the font or the screen's
+    /// scale changed.
+    pub fn measure(&mut self, ctx: &egui::Context) -> CellSize {
+        let measured = (self.font_size, ctx.pixels_per_point());
+        if self.measured != Some(measured) {
+            let font = FontId::monospace(self.font_size);
+            self.cell = ctx.fonts_mut(|f| CellSize::measure(f, &font));
+            self.fits.clear();
+            self.plan = None;
+            self.measured = Some(measured);
+        }
+        self.cell
+    }
+
+    /// The cells that fit in an area at the last measured cell size.
+    pub fn grid_for(&self, area: Rect) -> GridSize {
+        termgrid::grid_size(
+            area.width(),
+            area.height(),
+            self.cell.width,
+            self.cell.height,
+        )
+    }
+
+    /// Where the grid's top-left cell was painted on the last frame.
+    pub fn origin(&self) -> Pos2 {
+        self.origin
+    }
+
+    /// The text typed in the terminal program's message box and not sent.
+    pub fn draft(&self) -> String {
+        self.session.draft()
+    }
+
+    /// Put a draft carried over from the rich view in the message box.
+    pub fn set_draft(&mut self, text: &str) {
+        self.session.set_draft(text);
+        self.dirty = true;
+    }
+
+    /// The theme the terminal program draws with (`/theme` changes it).
+    pub fn theme(&self) -> &Theme {
+        self.session.theme()
+    }
+
+    /// Whether cells are selected.
+    pub fn has_selection(&self) -> bool {
+        self.selection.is_some()
+    }
+
+    /// Select every cell of the grid.
+    pub fn select_all(&mut self) {
+        let (cols, rows) = self.size();
+        self.selection = Some(Selection {
+            anchor: (0, 0),
+            head: (cols.saturating_sub(1), rows.saturating_sub(1)),
+        });
+        self.plan = None;
+    }
+
+    /// Put the selected cells' text on the clipboard; `false` with nothing selected.
+    pub fn copy_selection(&self, ctx: &egui::Context) -> bool {
+        let Some(selection) = self.selection else {
+            return false;
+        };
+        let text = grid::selected_text(self.buffer(), &selection);
+        if !text.is_empty() {
+            ctx.copy_text(text);
+        }
+        true
+    }
+
+    /// Text for the message box as one paste (a drop, the context menu's Paste).
+    pub fn paste(&mut self, text: &str) {
+        self.handle(TermInput::Paste(text.to_string()), None);
+    }
+
+    /// How much keyboard input reached the terminal program (keys, pastes, compositions).
+    pub fn inputs(&self) -> u64 {
+        self.inputs
+    }
+
+    /// The last key the terminal program received from the keyboard.
+    pub fn last_key(&self) -> Option<KeyEvent> {
+        self.last_key
     }
 
     /// Text size in points (13 by default).
@@ -170,30 +304,35 @@ impl TerminalView {
         &self.session
     }
 
-    /// Draw the view into all the space `ui` has left, and handle its input.
+    /// Draw the view into all the space `ui` has left, the grid 8 in from each side, and
+    /// handle its input.
     pub fn show(&mut self, ui: &mut egui::Ui) -> egui::Response {
         let ctx = ui.ctx().clone();
         let font = FontId::monospace(self.font_size);
-        let measured = (self.font_size, ctx.pixels_per_point());
-        if self.measured != Some(measured) {
-            self.cell = ctx.fonts_mut(|f| CellSize::measure(f, &font));
-            self.fits.clear();
-            self.plan = None;
-            self.measured = Some(measured);
-        }
-        let cell = self.cell;
-        let rect = ui.available_rect_before_wrap();
-        ui.advance_cursor_after_rect(rect);
-        let response = ui.interact(rect, self.id, Sense::click_and_drag());
+        let cell = self.measure(&ctx);
+        let area = ui.available_rect_before_wrap();
+        ui.advance_cursor_after_rect(area);
+        let response = ui.interact(area, self.id, Sense::click_and_drag());
+        let rect = area.shrink(termgrid::pad());
         let origin = rect.min;
+        self.origin = origin;
+        let now = ctx.input(|i| i.time);
 
-        // Bounded, in case the panel is not (inside a scroll area, say).
-        let cols = ((rect.width() / cell.width).floor().clamp(1.0, MAX_COLS) as u16).max(1);
-        let rows = ((rect.height() / cell.height).floor().clamp(1.0, MAX_ROWS) as u16).max(1);
+        let grid = self.grid_for(area);
+        let (cols, rows) = (grid.cols.max(1), grid.rows.max(1));
         if (cols, rows) != self.size() {
-            self.terminal.backend_mut().resize(cols, rows);
-            self.selection = None;
-            self.dirty = true;
+            match self.resized_at.map(|t| RESIZE_EVERY - (now - t)) {
+                // A drag goes on: the next size is taken when the time is up.
+                Some(wait) if wait > 0.0 => {
+                    ctx.request_repaint_after(Duration::from_secs_f64(wait));
+                }
+                _ => {
+                    self.terminal.backend_mut().resize(cols, rows);
+                    self.resized_at = Some(now);
+                    self.selection = None;
+                    self.dirty = true;
+                }
+            }
         }
 
         if std::mem::take(&mut self.focus_pending) || response.clicked() || response.drag_started()
@@ -201,12 +340,16 @@ impl TerminalView {
             response.request_focus();
         }
         let focused = response.has_focus();
+        let hold = std::mem::take(&mut self.hold_keys);
         if focused {
             ui.memory_mut(|m| m.set_focus_lock_filter(self.id, KEEP_KEYS));
-            let mac = ctx.os() == egui::os::OperatingSystem::Mac;
-            for event in ui.input(|i| i.events.clone()) {
-                if let Some(input) = map_event(&event, mac) {
-                    self.handle(input, &ctx);
+            if !hold {
+                let mac = ctx.os() == egui::os::OperatingSystem::Mac;
+                for event in ui.input(|i| i.events.clone()) {
+                    if let Some(input) = map_event(&event, mac) {
+                        self.inputs += 1;
+                        self.handle(input, Some(&ctx));
+                    }
                 }
             }
         } else {
@@ -215,7 +358,15 @@ impl TerminalView {
         self.mouse(ui, &response, origin);
         self.tick(&ctx);
         if self.dirty {
-            self.render();
+            match self.drawn_at.map(|t| DRAW_EVERY - (now - t)) {
+                Some(wait) if wait > 0.0 => {
+                    ctx.request_repaint_after(Duration::from_secs_f64(wait));
+                }
+                _ => {
+                    self.render();
+                    self.drawn_at = Some(now);
+                }
+            }
         }
 
         let colors = GridColors::from_theme(self.session.theme());
@@ -235,8 +386,8 @@ impl TerminalView {
             });
             self.plan = Some((colors, plan));
         }
+        ui.painter_at(area).rect_filled(area, 0.0, colors.bg);
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, colors.bg);
         if let Some((_, plan)) = &self.plan {
             grid::paint(&painter, origin, cell, &font, plan);
         }
@@ -285,28 +436,25 @@ impl TerminalView {
         self.dirty = false;
     }
 
-    fn handle(&mut self, input: TermInput, ctx: &egui::Context) {
+    fn handle(&mut self, input: TermInput, ctx: Option<&egui::Context>) {
         match input {
-            TermInput::Key(key) => self.key(key),
+            TermInput::Key(key) => {
+                self.last_key = Some(key);
+                self.key(key);
+            }
             TermInput::Paste(text) => {
                 self.compose.clear();
                 self.clear_selection();
                 self.session.on_paste(&text);
                 self.dirty = true;
             }
-            TermInput::Copy { otherwise } => match self.selection {
-                Some(selection) => {
-                    let text = grid::selected_text(self.buffer(), &selection);
-                    if !text.is_empty() {
-                        ctx.copy_text(text);
-                    }
+            TermInput::Copy { otherwise } => {
+                let copied = ctx.is_some_and(|ctx| self.copy_selection(ctx));
+                if !copied && let Some(key) = otherwise {
+                    self.last_key = Some(key);
+                    self.key(key);
                 }
-                None => {
-                    if let Some(key) = otherwise {
-                        self.key(key);
-                    }
-                }
-            },
+            }
             TermInput::Compose(text) => self.compose = text,
         }
     }

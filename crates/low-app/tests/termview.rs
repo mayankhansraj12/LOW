@@ -274,7 +274,12 @@ fn dragging_selects_cells_and_copy_puts_them_on_the_clipboard() {
         .find(|(_, l)| l.contains("Welcome to LOW."))
         .expect("the welcome line");
     let col = line.find("Welcome").unwrap();
-    let origin = h.get_by_role(Role::Terminal).rect().min;
+    let origin = h.state().origin();
+    assert_eq!(
+        origin - h.get_by_role(Role::Terminal).rect().min,
+        egui::vec2(8.0, 8.0),
+        "the grid sits 8 in from the area's edges"
+    );
     let cell = h.state().cell_size();
     let at = |col: usize| {
         Pos2::new(
@@ -297,4 +302,52 @@ fn dragging_selects_cells_and_copy_puts_them_on_the_clipboard() {
         "{copied:?}"
     );
     assert!(rec.ops().is_empty(), "copying sends nothing to the engine");
+}
+
+/// Draw frames past the grid's limits (25 drawings and 10 new sizes a second, in egui's
+/// time, which a harness moves 1/60 s a frame).
+fn settle<S>(h: &mut Harness<'_, S>) {
+    h.run();
+    for _ in 0..8 {
+        h.step();
+    }
+    h.run();
+}
+
+// ---------------------------------------------------------------------------------------
+// The grid's size (ui-spec.md 6.2; the function itself is table-tested in low-view)
+
+#[test]
+fn the_grid_is_what_fits_8_in_from_each_side_of_the_area() {
+    for (w, h_) in [
+        (900.0, 560.0),
+        (640.0, 300.0),
+        (1280.0, 900.0),
+        (333.0, 211.0),
+    ] {
+        let rec = Recorder::default();
+        let view = TerminalView::new(&snapshot(), options(), Box::new(rec.clone()));
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(w, h_))
+            .build_ui_state(
+                |ui, view: &mut TerminalView| {
+                    view.show(ui);
+                },
+                view,
+            );
+        settle(&mut h);
+        let area = h.get_by_role(Role::Terminal).rect();
+        let cell = h.state().cell_size();
+        let want =
+            low_view::termgrid::grid_size(area.width(), area.height(), cell.width, cell.height);
+        assert_eq!(
+            h.state().size(),
+            (want.cols, want.rows),
+            "{w} x {h_}: {area:?} with cells of {cell:?}"
+        );
+        let cols = ((area.width() - 16.0) / cell.width).floor() as u16;
+        let rows = ((area.height() - 16.0) / cell.height).floor() as u16;
+        assert_eq!(h.state().size(), (cols, rows), "floor((w - 16) / cell)");
+        assert_eq!(h.state().origin(), area.min + egui::vec2(8.0, 8.0));
+    }
 }
