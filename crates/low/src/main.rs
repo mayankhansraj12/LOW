@@ -8,6 +8,7 @@ mod doctor;
 mod host_cmd;
 mod interactive;
 mod local_cmd;
+mod mcp_cmd;
 mod print;
 mod sessions_cmd;
 mod setup;
@@ -19,6 +20,10 @@ use low_core::config::{self, Paths};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    // Started as the sandbox's probe: run it, and nothing else.
+    if let Some(code) = low_core::sandbox::probe_child() {
+        return code;
+    }
     let cli = Cli::parse();
     let paths = Paths::resolve();
     if matches!(cli.command, Some(Cmd::Host { .. })) {
@@ -121,6 +126,7 @@ async fn run(mut cli: Cli, paths: Paths) -> anyhow::Result<ExitCode> {
         Some(Cmd::Sessions) => sessions_cmd::list(&paths),
         Some(Cmd::Export { id, format }) => sessions_cmd::export(&paths, &id, format),
         Some(Cmd::Local { cmd }) => local_cmd::run(cmd, &paths, &cfg).await,
+        Some(Cmd::Mcp { cmd }) => mcp_cmd::run(cmd, &paths, &cfg).await,
     }
 }
 

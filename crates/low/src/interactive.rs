@@ -83,6 +83,7 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
     let mut owned = target.owned_server.clone();
     let plans = plan_accounts(&cfg, &paths, &target);
     let ec = engine_config(&cli, &cfg, &paths, &target, false, resume)?;
+    let shared = low_core::wiring::Shared::new(&paths, low_core::secrets::Keys::new(&paths));
     // `/model` moves the session to another model; those load through a hub of its own.
     let (handle, hub) = {
         let _rt = rt.enter();
@@ -91,7 +92,7 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
         let extras = engine::Extras {
             models: Some(models),
             local_events: Some(hub.subscribe()),
-            ..Default::default()
+            ..low_core::wiring::extras(&ec, &shared)
         };
         (engine::spawn_with(ec, extras), hub)
     };
@@ -139,8 +140,9 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
     if let Some(id) = owned {
         let _ = rt.block_on(low_core::local::manager(&paths).stop(&id));
     }
-    // The servers of the models `/model` moved to.
+    // The servers of the models `/model` moved to, and the MCP servers.
     rt.block_on(hub.shutdown());
+    rt.block_on(shared.mcp.shutdown());
     outcome.map(|_| ExitCode::SUCCESS)
 }
 

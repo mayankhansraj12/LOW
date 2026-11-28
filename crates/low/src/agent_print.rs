@@ -105,7 +105,9 @@ pub async fn run(
     resume: Option<low_core::session::LoadedSession>,
 ) -> anyhow::Result<ExitCode> {
     let ec = engine_config(cli, cfg, paths, &target, true, resume)?;
-    let handle = engine::spawn(ec);
+    let shared = low_core::wiring::Shared::new(paths, low_core::secrets::Keys::new(paths));
+    let extras = low_core::wiring::extras(&ec, &shared);
+    let handle = engine::spawn_with(ec, extras);
     let Some((snapshot, mut rx)) = handle.attach().await else {
         bail!("the engine stopped unexpectedly")
     };
@@ -217,6 +219,7 @@ pub async fn run(
     }
     clear_progress(progress_shown);
     handle.send(Op::Shutdown);
+    shared.mcp.shutdown().await;
     let Some((reason, stats)) = finished else {
         bail!("the engine stopped before finishing the turn")
     };

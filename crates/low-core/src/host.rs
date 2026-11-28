@@ -51,7 +51,7 @@ pub type TargetFactory = Arc<dyn Fn(&ModelRequest) -> anyhow::Result<Target> + S
 
 pub struct HostConfig {
     pub paths: Paths,
-    /// `auto` permission mode may be chosen (there is no OS sandbox yet).
+    /// `--dangerously-auto`: `auto` permission mode may be chosen without the OS sandbox.
     pub auto_allowed: bool,
     pub targets: Option<TargetFactory>,
     /// Hugging Face endpoint for downloads; `None` reads `HF_ENDPOINT` and `HF_TOKEN`.
@@ -75,6 +75,9 @@ pub struct HostConfig {
     /// engine is shut down; `None`: 10 minutes, 3 in low-memory mode (seam S2, read by
     /// GATE).
     pub hibernate_after: Option<Duration>,
+    /// The releases API "Check for updates" asks (tests); `None` uses
+    /// [`crate::update::RELEASES_API`].
+    pub update_api: Option<String>,
 }
 
 impl HostConfig {
@@ -91,6 +94,7 @@ impl HostConfig {
             hub_times: None,
             low_memory: false,
             hibernate_after: None,
+            update_api: None,
         }
     }
 }
@@ -279,6 +283,10 @@ struct Inner {
     /// Why config.toml did not read when it was last read, so LOW runs on defaults (at
     /// start) or on what it read before (after a reload).
     config_problem: Mutex<Option<low_types::ConfigProblem>>,
+    /// What every session shares: the MCP servers.
+    shared: wiring::Shared,
+    /// The releases API "Check for updates" asks.
+    update_api: Option<String>,
 }
 
 /// What a banner says of a config.toml that does not read: the file as the user writes
@@ -716,6 +724,7 @@ impl Host {
         } else {
             HIBERNATE_AFTER
         });
+        let shared = wiring::Shared::new(&cfg.paths, keys.clone());
         let mut env = JobEnv {
             hub: cfg.hub,
             endpoints: cfg.endpoints,
@@ -774,11 +783,132 @@ impl Host {
                 hibernating: Mutex::new(BTreeSet::new()),
                 gating: AtomicBool::new(false),
                 config_problem: Mutex::new(config_problem),
+                shared,
+                update_api: cfg.update_api,
             }),
         };
         host.forward_servers();
         host.forward_gates();
+        host.forward_mcp();
         (host, rx)
+    }
+
+    /// Forward the MCP servers' changes as [`AppEvent::McpChanged`], from inside a tokio
+    /// runtime.
+    fn forward_mcp(&self) {
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let mut events = self.inner.shared.mcp.subscribe();
+        let tx = self.inner.tx.clone();
+        rt.spawn(async move {
+            use tokio::sync::broadcast::error::RecvError;
+            loop {
+                match events.recv().await {
+                    Ok(crate::mcp::McpEvent::Changed) | Err(RecvError::Lagged(_)) => {
+                        if tx.send(AppEvent::McpChanged).is_err() {
+                            return;
+                        }
+                    }
+                    Err(RecvError::Closed) => return,
+                }
+            }
+        });
+    }
+
+    /// A project's folder and whether it is trusted, for the MCP servers it adds.
+    fn mcp_project(
+        &self,
+        project: Option<&ProjectId>,
+    ) -> Result<Option<(PathBuf, bool)>, HostError> {
+        match project {
+            None => Ok(None),
+            Some(id) => {
+                let p = self.project(id).ok_or(HostError::UnknownProject)?;
+                Ok(Some((p.path, p.trusted)))
+            }
+        }
+    }
+
+    /// The MCP servers config.toml names, and `project`'s when given, as Settings › MCP
+    /// servers lists them. Starts nothing.
+    pub fn mcp_servers(
+        &self,
+        project: Option<&ProjectId>,
+    ) -> Result<Vec<low_types::McpServerInfo>, HostError> {
+        let project = self.mcp_project(project)?;
+        let project = project.as_ref().map(|(p, t)| (p.as_path(), *t));
+        Ok(self.inner.shared.mcp.servers(&self.config(), project))
+    }
+
+    /// Start an MCP server if needed and list its tools again.
+    pub async fn mcp_refresh(
+        &self,
+        name: &str,
+        project: Option<&ProjectId>,
+    ) -> Result<low_types::McpServerInfo, HostError> {
+        let project = self.mcp_project(project)?;
+        let project = project.as_ref().map(|(p, t)| (p.as_path(), *t));
+        self.inner
+            .shared
+            .mcp
+            .refresh(&self.config(), project, name)
+            .await
+            .map_err(HostError::Invalid)
+    }
+
+    /// Save an MCP server's key (`Some`) or remove it (`None`).
+    pub fn mcp_set_key(
+        &self,
+        name: &str,
+        project: Option<&ProjectId>,
+        key: Option<&str>,
+    ) -> Result<(), HostError> {
+        let project = self.mcp_project(project)?;
+        let project = project.as_ref().map(|(p, t)| (p.as_path(), *t));
+        self.inner
+            .shared
+            .mcp
+            .set_key(&self.config(), project, name, key)?;
+        Ok(())
+    }
+
+    /// The OS sandbox's status as last checked. Runs nothing.
+    pub fn sandbox_status(&self) -> low_types::SandboxStatus {
+        crate::sandbox::status(&self.config(), &self.inner.paths)
+    }
+
+    /// Check the OS sandbox again; [`AppEvent::Sandbox`] tells every window.
+    pub async fn sandbox_check(&self) -> low_types::SandboxStatus {
+        let status = crate::sandbox::check(&self.config(), &self.inner.paths).await;
+        self.emit(AppEvent::Sandbox(status.clone()));
+        status
+    }
+
+    /// Ask LOW's releases page for the latest version: one request, only when called.
+    /// Without a releases address, only the current version.
+    pub async fn check_updates(&self) -> Result<low_types::UpdateInfo, HostError> {
+        let api = self
+            .inner
+            .update_api
+            .as_deref()
+            .or(crate::update::RELEASES_API);
+        low_providers::http::install_crypto();
+        // No version and no OS in what it sends.
+        let client = reqwest::Client::builder()
+            .user_agent("low")
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(10))
+            .build()
+            .map_err(|e| HostError::Io(std::io::Error::other(e.to_string())))?;
+        match crate::update::check(&client, api).await {
+            Ok(info) => Ok(info),
+            Err(crate::update::UpdateError::NoAddress) => Ok(low_types::UpdateInfo {
+                current: crate::update::current().to_string(),
+                ..Default::default()
+            }),
+            Err(e) => Err(HostError::Io(std::io::Error::other(e.to_string()))),
+        }
     }
 
     /// Forward the gates' changes, once, from inside a tokio runtime: each change of who
@@ -1538,7 +1668,7 @@ impl Host {
             models: Some(models.clone()),
             local_events: Some(hub.subscribe()),
             resume_kind,
-            ..Default::default()
+            ..wiring::extras(&ec, &self.inner.shared)
         };
         Ok((engine::spawn_with(ec, extras), label, models))
     }
@@ -1972,13 +2102,14 @@ impl Host {
         models::plan(&self.config(), &hub, spec, None, env.machine.clone()).await
     }
 
-    /// Close every session, stop running jobs (downloads stay resumable) and the local
-    /// servers this process started.
+    /// Close every session, stop running jobs (downloads stay resumable), the MCP servers
+    /// and the local servers this process started.
     pub async fn shutdown(&self) {
         self.inner.jobs.stop_all(Duration::from_secs(3)).await;
         for id in self.open_sessions() {
             self.close(&id);
         }
+        self.inner.shared.mcp.shutdown().await;
         self.inner.hub.shutdown().await;
     }
 }
@@ -2021,6 +2152,30 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap();
         let (host, rx) = start(&home);
         (home, host, rx)
+    }
+
+    #[tokio::test]
+    async fn the_wave_five_seams_answer_as_v0_1_did() {
+        let (home, host, mut rx) = host("seams");
+        assert!(host.mcp_servers(None).unwrap().is_empty());
+        assert!(matches!(
+            host.mcp_servers(Some(&ProjectId("nope".into()))),
+            Err(HostError::UnknownProject)
+        ));
+        assert!(host.mcp_refresh("files", None).await.is_err());
+        assert!(host.mcp_set_key("files", None, Some("k")).is_err());
+        let status = host.sandbox_status();
+        assert_eq!(status.state, low_types::SandboxState::Off);
+        assert_eq!(host.sandbox_check().await, status);
+        assert_eq!(
+            wait_for(&mut rx, |e| matches!(e, AppEvent::Sandbox(_))).await,
+            AppEvent::Sandbox(status)
+        );
+        let info = host.check_updates().await.unwrap();
+        assert_eq!(info.current, env!("CARGO_PKG_VERSION"));
+        assert_eq!((info.latest, info.url), (None, None), "no address yet");
+        host.shutdown().await;
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     async fn wait_for(

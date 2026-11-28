@@ -2711,9 +2711,10 @@ impl Engine {
 
         if let Some(hooks) = self.extras.hooks.clone() {
             let last = self.last_answer_text();
+            let session = self.info.id.clone();
             let stop = CancellationToken::new();
             let warnings = self
-                .pump(hooks.on_stop(&reason, turn, &last, &stop), &stop)
+                .pump(hooks.on_stop(&session, &reason, turn, &last, &stop), &stop)
                 .await;
             for w in warnings {
                 self.notice(Level::Warn, w);
@@ -3018,8 +3019,10 @@ impl Engine {
         // Hooks run before the permission check, so nobody is asked about a call one blocks.
         let hooks = self.extras.hooks.clone();
         let agent = self.extras.child.as_ref().map(|c| c.label.clone());
+        let session = self.info.id.clone();
         if let Some(hooks) = &hooks {
             let hc = HookCall {
+                session: &session,
                 tool: &call.name,
                 call: &call.id,
                 title: &title,
@@ -3108,6 +3111,7 @@ impl Engine {
             && !matches!(result, Err(ToolError::Cancelled))
         {
             let hc = HookCall {
+                session: &session,
                 tool: &call.name,
                 call: &call.id,
                 title: &title,
@@ -7024,6 +7028,7 @@ mod tests {
         }
         async fn on_stop(
             &self,
+            _: &SessionId,
             reason: &StopReason,
             turn: u32,
             last: &str,

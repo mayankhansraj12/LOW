@@ -413,6 +413,30 @@ pub fn place(cfg: &Config, model: &ModelRef, kind: ProviderKind) -> Option<low_t
     })
 }
 
+/// What the sessions of a host, or of a terminal `low`, share: the MCP servers.
+#[derive(Clone)]
+pub struct Shared {
+    pub mcp: Arc<crate::mcp::Manager>,
+}
+
+impl Shared {
+    pub fn new(paths: &Paths, keys: Keys) -> Self {
+        Self {
+            mcp: crate::mcp::Manager::new(paths.clone(), keys),
+        }
+    }
+}
+
+/// What a session's engine gets besides its config: its MCP servers' tools and its hooks
+/// (each `None` when the session has none). The caller adds the model source.
+pub fn extras(ec: &EngineConfig, shared: &Shared) -> crate::engine::Extras {
+    crate::engine::Extras {
+        tools: shared.mcp.source(&ec.config, &ec.cwd, ec.trusted),
+        hooks: crate::hooks::from_config(&ec.config, &ec.cwd),
+        ..Default::default()
+    }
+}
+
 /// What a new session needs besides the model.
 #[derive(Clone, Debug)]
 pub struct SessionOptions {
@@ -422,7 +446,7 @@ pub struct SessionOptions {
     pub allow: Vec<String>,
     /// Permission mode; `None` uses `permissions.default_mode`.
     pub mode: Option<PermissionMode>,
-    /// `auto` mode may be chosen (there is no OS sandbox yet).
+    /// `--dangerously-auto`: `auto` mode may be chosen without the OS sandbox.
     pub auto_allowed: bool,
     pub max_output: u32,
     /// Reasoning effort; `None` uses `default_effort`, else the model's own default.
@@ -492,8 +516,9 @@ pub fn engine_config(
         }
     }
     let mode = opts.mode.unwrap_or(config.permissions.default_mode);
-    if mode == PermissionMode::Auto && !opts.auto_allowed {
-        bail!("auto mode needs --dangerously-auto (LOW has no OS sandbox yet)");
+    let auto_basis = crate::sandbox::auto_basis(&config, paths, opts.auto_allowed);
+    if mode == PermissionMode::Auto && !auto_basis.allowed() {
+        bail!("{}", crate::permissions::AUTO_NEEDS);
     }
     let model_ref: ModelRef = target
         .label
@@ -510,12 +535,8 @@ pub fn engine_config(
         sampling: target.sampling.clone(),
         reasoning: opts.reasoning.or(config.default_effort),
         mode,
-        auto_allowed: opts.auto_allowed,
-        auto_basis: if opts.auto_allowed {
-            crate::permissions::AutoBasis::Flag
-        } else {
-            crate::permissions::AutoBasis::None
-        },
+        auto_allowed: auto_basis.allowed(),
+        auto_basis,
         trusted,
         cwd: opts.cwd.clone(),
         config,

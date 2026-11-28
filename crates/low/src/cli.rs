@@ -55,7 +55,7 @@ pub struct Cli {
     #[arg(long = "allow", value_name = "RULE", global = true)]
     pub allow: Vec<String>,
 
-    /// Permit `auto` mode (no OS sandbox exists yet; use with care).
+    /// Permit `auto` mode without the OS sandbox's check (use with care).
     #[arg(long, global = true)]
     pub dangerously_auto: bool,
 
@@ -166,6 +166,11 @@ pub enum Cmd {
     Local {
         #[command(subcommand)]
         cmd: LocalCmd,
+    },
+    /// List MCP servers, list their tools again, or save their keys.
+    Mcp {
+        #[command(subcommand)]
+        cmd: crate::mcp_cmd::McpCmd,
     },
     /// Serve the app protocol (JSON lines) for the macOS app.
     #[command(hide = true)]

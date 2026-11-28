@@ -16,6 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 /// A tool call, as hooks see it.
 pub struct HookCall<'a> {
+    pub session: &'a SessionId,
     /// The name the model called (`bash`, `mcp__tracker__create_issue`).
     pub tool: &'a str,
     /// The call's id.
@@ -62,6 +63,7 @@ pub trait Hooks: Send + Sync {
     /// When a turn ends; warnings for hooks that failed.
     async fn on_stop(
         &self,
+        session: &SessionId,
         reason: &StopReason,
         turn: u32,
         last: &str,
@@ -70,12 +72,8 @@ pub trait Hooks: Send + Sync {
 }
 
 /// The hooks of a session in `cwd` (its config holds the project's when they are
-/// approved), or `None` when there are none.
-pub fn from_config(
-    _cfg: &Config,
-    _cwd: &Path,
-    _session: &SessionId,
-    _mode: PermissionMode,
-) -> Option<Arc<dyn Hooks>> {
+/// approved), or `None` when there are none. The session and its mode come with each call,
+/// since a new session's id is chosen by its engine and the mode changes.
+pub fn from_config(_cfg: &Config, _cwd: &Path) -> Option<Arc<dyn Hooks>> {
     None
 }

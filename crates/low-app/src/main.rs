@@ -4,6 +4,10 @@
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    // Started as the sandbox's probe: run it, and nothing else.
+    if let Some(code) = low_core::sandbox::probe_child() {
+        return code;
+    }
     let started = std::time::Instant::now();
     let args = std::env::args().skip(1).collect();
     match low_app::native::main(args, started) {
