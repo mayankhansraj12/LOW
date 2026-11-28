@@ -1538,6 +1538,7 @@ impl Host {
             models: Some(models.clone()),
             local_events: Some(hub.subscribe()),
             resume_kind,
+            ..Default::default()
         };
         Ok((engine::spawn_with(ec, extras), label, models))
     }

@@ -5,8 +5,10 @@
 
 use crate::config::{Config, Paths, SamplingProfiles, ThinkingProfile};
 use crate::context::{ContextEngine, ContextPolicy, Preflight};
-use crate::permissions::{Permissions, Rule, Verdict};
-use crate::tools::{self, Profile, Tool, ToolCx, ToolError, ToolState};
+use crate::hooks::{HookCall, Hooks, Pre};
+use crate::permissions::{AutoBasis, Permissions, Rule, Verdict};
+use crate::subagent::ChildOf;
+use crate::tools::{self, Profile, Tool, ToolCx, ToolError, ToolSource, ToolState};
 use futures_util::StreamExt;
 use low_providers::{CancellationToken, ChatRequest, Provider, ProviderError};
 use low_types::{
@@ -37,7 +39,10 @@ pub struct EngineConfig {
     pub sampling: SamplingProfiles,
     pub reasoning: Option<ReasoningLevel>,
     pub mode: PermissionMode,
+    /// Auto mode may be chosen: `auto_basis.allowed()`.
     pub auto_allowed: bool,
+    /// What auto mode rests on: the verified OS sandbox, or `--dangerously-auto`.
+    pub auto_basis: AutoBasis,
     /// The project is trusted: its `.low/settings.toml` rules are in `config`.
     pub trusted: bool,
     pub cwd: PathBuf,
@@ -141,6 +146,12 @@ pub struct Extras {
     /// Why a saved session is resumed (seam S2, read by GATE): after a restart the model
     /// is reminded that files may have changed; after hibernation it is not.
     pub resume_kind: ResumeKind,
+    /// Tools from outside LOW (MCP servers), read again at each epoch's start.
+    pub tools: Option<Arc<dyn ToolSource>>,
+    /// The session's hooks: run before and after tool calls and when a turn ends.
+    pub hooks: Option<Arc<dyn Hooks>>,
+    /// This engine is a sub-agent of another session's (`task`).
+    pub child: Option<ChildOf>,
 }
 
 /// Why the engine of a saved session starts ([`Extras::resume_kind`]).
@@ -388,7 +399,11 @@ struct Engine {
     cfg: EngineConfig,
     ctx: ContextEngine,
     tools: Vec<Arc<dyn Tool>>,
+    /// The [`ToolSource::stamp`] `tools` were read at.
+    tools_stamp: u64,
     perms: Permissions,
+    /// How shell commands run: as v0.1, in the OS sandbox, or not at all.
+    sandbox: crate::sandbox::Session,
     tool_state: Arc<Mutex<ToolState>>,
     subscribers: Vec<mpsc::UnboundedSender<Event>>,
     ops: mpsc::UnboundedReceiver<Op>,
@@ -462,7 +477,11 @@ impl Engine {
         let local = cfg.kind.is_local();
         let profile = if local { Profile::Lean } else { Profile::Full };
         let policy = policy_for(&cfg, None);
-        let project_dir = cfg.paths.sessions_dir().join(project_key(&cfg.cwd));
+        // A sub-agent's log goes in its parent session's folder, out of the sidebar's way.
+        let project_dir = match &extras.child {
+            Some(child) => child.root.clone(),
+            None => cfg.paths.sessions_dir().join(project_key(&cfg.cwd)),
+        };
         let id = match cfg.resume.as_ref().and_then(|r| r.info.as_ref()) {
             Some(info) => info.id.clone(),
             None => new_session_id(),
@@ -487,22 +506,27 @@ impl Engine {
             &crate::memory::render(&memory, &cfg.cwd),
             cfg.system_extra.as_deref(),
         );
-        let tools = tools::registry();
+        let (tools, tools_stamp) = Self::load_tools(&cfg, &extras, profile);
         let specs = tools::specs(&tools, profile);
         let reasoning = cfg.reasoning;
         let extra = Self::extra_for(&cfg, reasoning);
         let ctx = ContextEngine::new(policy, system, specs, extra, session_dir.join("spill"));
-        let mut perms = Permissions::new(
-            &cfg.config.permissions,
-            cfg.mode,
-            &cfg.cwd,
-            if cfg.auto_allowed {
-                crate::permissions::AutoBasis::Flag
-            } else {
-                crate::permissions::AutoBasis::None
-            },
-        );
+        let mut perms =
+            Permissions::new(&cfg.config.permissions, cfg.mode, &cfg.cwd, cfg.auto_basis);
         perms.add_readable(&session_dir);
+        if let Some(child) = &extras.child {
+            for rule in &child.granted {
+                perms.grant_session(rule.clone());
+            }
+        }
+        let sandbox = crate::sandbox::for_session(
+            &cfg.config,
+            &cfg.paths,
+            &cfg.cwd,
+            &session_dir,
+            &cfg.config.permissions.add_dirs,
+        );
+        perms.sandboxed = matches!(sandbox, crate::sandbox::Session::Wrapped(_));
         let now = jiff::ZonedDateTime::now()
             .strftime("%Y-%m-%d %H:%M")
             .to_string();
@@ -571,7 +595,9 @@ impl Engine {
             cfg,
             ctx,
             tools,
+            tools_stamp,
             perms,
+            sandbox,
             tool_state: Arc::new(Mutex::new(ToolState::default())),
             subscribers: Vec::new(),
             ops,
@@ -608,6 +634,78 @@ impl Engine {
             .folder_problem()
             .or_else(|| engine.context_full().then_some(SessionProblem::ContextFull));
         engine
+    }
+
+    /// The tools of an engine for `profile`: the built-ins (a sub-agent's only those it is
+    /// given), `task` when sub-agents are offered, sorted by name; then the source's, in its
+    /// order. With the stamp the source's were read at.
+    fn load_tools(
+        cfg: &EngineConfig,
+        extras: &Extras,
+        profile: Profile,
+    ) -> (Vec<Arc<dyn Tool>>, u64) {
+        let mut tools = tools::registry();
+        if let Some(child) = &extras.child {
+            tools.retain(|t| child.tools.iter().any(|n| n == t.name()));
+        }
+        if crate::subagent::offered(&cfg.config, cfg.kind, extras.child.is_some()) {
+            tools.push(Arc::new(tools::Task));
+        }
+        tools.sort_by(|a, b| a.name().cmp(b.name()));
+        let mut stamp = 0;
+        if let Some(source) = &extras.tools {
+            let set = source.tools(profile);
+            stamp = set.stamp;
+            tools.extend(set.tools);
+        }
+        (tools, stamp)
+    }
+
+    /// The tool profile of the session's model.
+    fn profile(&self) -> Profile {
+        if self.cfg.kind.is_local() {
+            Profile::Lean
+        } else {
+            Profile::Full
+        }
+    }
+
+    /// Read the tools again (an epoch starts, the profile changed, or a listing ended), and
+    /// give the epoch their specs when they changed.
+    fn reload_tools(&mut self) {
+        let profile = self.profile();
+        let (tools, stamp) = Self::load_tools(&self.cfg, &self.extras, profile);
+        let specs = tools::specs(&tools, profile);
+        self.tools = tools;
+        self.tools_stamp = stamp;
+        if *self.ctx.epoch().tools != *specs {
+            let system = self.ctx.epoch().system.to_string();
+            let extra = self.ctx.epoch().extra.clone();
+            self.ctx.replace_system(system, specs, extra);
+        }
+    }
+
+    /// Wait for `fut` while answering what arrives meanwhile, as a running tool call does:
+    /// an interrupt or a shutdown cancels `cancel`, attaches are answered, other ops wait
+    /// ([`Self::defer`]).
+    async fn pump<T>(
+        &mut self,
+        fut: impl std::future::Future<Output = T>,
+        cancel: &CancellationToken,
+    ) -> T {
+        tokio::pin!(fut);
+        loop {
+            tokio::select! {
+                r = &mut fut => return r,
+                op = self.ops.recv(), if !self.shutdown => match op {
+                    Some(Op::Interrupt) => cancel.cancel(),
+                    Some(Op::Shutdown) | None => { cancel.cancel(); self.shutdown = true; }
+                    Some(other) => self.defer(other),
+                },
+                Some(tx) = self.attach_rx.recv() => self.handle_attach(tx),
+                ev = next_local(&mut self.extras.local_events) => self.local_event(ev),
+            }
+        }
     }
 
     fn restore_saved(&mut self) {
@@ -924,7 +1022,7 @@ impl Engine {
             busy: self.busy,
             problem: self.problem.clone(),
             place: self.place(),
-            auto_allowed: None,
+            auto_allowed: Some(self.cfg.auto_allowed),
         }
     }
 
@@ -1049,10 +1147,7 @@ impl Engine {
 
     fn apply_mode(&mut self, mode: PermissionMode) {
         if mode == PermissionMode::Auto && !self.cfg.auto_allowed {
-            self.notice(
-                Level::Warn,
-                "auto mode needs --dangerously-auto (there is no OS sandbox yet)",
-            );
+            self.notice(Level::Warn, crate::permissions::AUTO_NEEDS);
             return;
         }
         if self.perms.mode == mode {
@@ -1094,6 +1189,7 @@ impl Engine {
                         let e = self
                             .ctx
                             .start_epoch(EpochReason::ReasoningChange, Some(summary));
+                        self.reload_tools();
                         self.emit(Event::EpochStarted {
                             epoch: e,
                             reason: EpochReason::ReasoningChange,
@@ -1298,6 +1394,7 @@ impl Engine {
                 let e = self
                     .ctx
                     .start_epoch(EpochReason::Clear, (!pins.is_empty()).then_some(pins));
+                self.reload_tools();
                 self.tool_state.lock().unwrap().reads.clear();
                 self.emit(Event::EpochStarted {
                     epoch: e,
@@ -1389,6 +1486,7 @@ impl Engine {
                 self.ctx.replace_system(system, tools, extra);
                 if carry.is_some() {
                     let e = self.ctx.start_epoch(EpochReason::MemoryReload, carry);
+                    self.reload_tools();
                     self.emit(Event::EpochStarted {
                         epoch: e,
                         reason: EpochReason::MemoryReload,
@@ -1749,6 +1847,7 @@ impl Engine {
             }
         );
         let e = self.ctx.start_epoch(EpochReason::Compaction, Some(text));
+        self.reload_tools();
         self.tool_state.lock().unwrap().reads.clear();
         self.emit(Event::EpochStarted {
             epoch: e,
@@ -1944,6 +2043,15 @@ impl Engine {
     /// which stop it.
     async fn prewarm(&mut self) {
         if !self.cfg.kind.is_local() {
+            return;
+        }
+        // The first turn lists tools that were never listed, which changes the prefix.
+        if self
+            .extras
+            .tools
+            .as_ref()
+            .is_some_and(|t| t.wants_listing())
+        {
             return;
         }
         let epoch = self.ctx.epoch().id;
@@ -2191,19 +2299,19 @@ impl Engine {
         self.reasoning = level;
 
         // A local model gets the lean prompt and tools, a cloud one the full ones.
-        let (system, tools) = if local == was_local {
-            (
-                self.ctx.epoch().system.to_string(),
-                self.ctx.epoch().tools.to_vec(),
-            )
+        let system = if local == was_local {
+            self.ctx.epoch().system.to_string()
         } else {
-            let profile = if local { Profile::Lean } else { Profile::Full };
-            (self.rebuild_system(), tools::specs(&self.tools, profile))
+            self.rebuild_system()
         };
+        let tools = self.ctx.epoch().tools.to_vec();
         let extra = Self::extra_for(&self.cfg, self.reasoning);
         self.ctx.set_policy(policy_for(&self.cfg, None));
         self.ctx.forget_usage();
         self.ctx.replace_system(system, tools, extra);
+        if local != was_local {
+            self.reload_tools();
+        }
 
         let keep = self.ctx.epoch_items().is_empty()
             || (from_kind == self.cfg.kind
@@ -2218,6 +2326,7 @@ impl Engine {
             let epoch = self
                 .ctx
                 .start_epoch(EpochReason::ModelChange, Some(carry.text));
+            self.reload_tools();
             self.tool_state.lock().unwrap().reads.clear();
             Some((epoch, carry.messages))
         };
@@ -2389,6 +2498,22 @@ impl Engine {
                 // The message is still taken; its first step ends the turn with this.
                 Err(end) => not_ready = Some(end),
             }
+        }
+
+        // Tools never listed are listed before the epoch's first request, so its prefix
+        // holds them for the rest of the epoch.
+        if self.ctx.epoch_items().is_empty()
+            && let Some(source) = self.extras.tools.clone()
+            && source.wants_listing()
+        {
+            let notices = self.pump(source.list(&cancel), &cancel).await;
+            if self.shutdown {
+                return;
+            }
+            for (level, text) in notices {
+                self.notice(level, text);
+            }
+            self.reload_tools();
         }
 
         let mentioned = self.expand_mentions(&text).await;
@@ -2578,6 +2703,20 @@ impl Engine {
             if interrupted {
                 reason = StopReason::Interrupted;
                 break;
+            }
+            if self.shutdown {
+                return;
+            }
+        }
+
+        if let Some(hooks) = self.extras.hooks.clone() {
+            let last = self.last_answer_text();
+            let stop = CancellationToken::new();
+            let warnings = self
+                .pump(hooks.on_stop(&reason, turn, &last, &stop), &stop)
+                .await;
+            for w in warnings {
+                self.notice(Level::Warn, w);
             }
             if self.shutdown {
                 return;
@@ -2859,7 +2998,58 @@ impl Engine {
                     }
                 };
             }
+            "task" => {
+                let out = self.run_task(&call, cancel, stats).await;
+                let admitted = self.ctx.admit(&call.name, &call.id, &out);
+                let spilled = admitted.spilled.as_ref().map(|p| p.display().to_string());
+                finish(
+                    self,
+                    !out.is_error,
+                    String::new(),
+                    out.detail.clone(),
+                    admitted.tokens,
+                    spilled,
+                );
+                return admitted.block;
+            }
             _ => {}
+        }
+
+        // Hooks run before the permission check, so nobody is asked about a call one blocks.
+        let hooks = self.extras.hooks.clone();
+        let agent = self.extras.child.as_ref().map(|c| c.label.clone());
+        if let Some(hooks) = &hooks {
+            let hc = HookCall {
+                tool: &call.name,
+                call: &call.id,
+                title: &title,
+                input: &call.input,
+                subject: tool.as_ref(),
+                agent: agent.as_deref(),
+                mode: self.perms.mode,
+            };
+            match self.pump(hooks.pre_tool(&hc, cancel), cancel).await {
+                Pre::Continue { warnings } => {
+                    for w in warnings {
+                        self.notice(Level::Warn, w);
+                    }
+                }
+                Pre::Block { reason } => {
+                    finish(self, false, String::new(), Some("blocked".into()), 0, None);
+                    return error_result(&call.id, &reason);
+                }
+            }
+            if cancel.is_cancelled() {
+                finish(
+                    self,
+                    false,
+                    String::new(),
+                    Some("interrupted".into()),
+                    0,
+                    None,
+                );
+                return error_result(&call.id, "Interrupted by the user.");
+            }
         }
 
         let cx = self.tool_cx(&call.id, cancel.child_token());
@@ -2909,8 +3099,45 @@ impl Engine {
             }
         }
 
-        let result = self.execute(&tool, &call, cx, cancel).await;
+        let mut result = match self.refused_command(tool.as_ref()) {
+            Some(reason) => Err(ToolError::Failed(reason)),
+            None => self.execute(&tool, &call, cx, cancel).await,
+        };
         stats.tool_ms += started.elapsed().as_millis() as u64;
+        if let Some(hooks) = &hooks
+            && !matches!(result, Err(ToolError::Cancelled))
+        {
+            let hc = HookCall {
+                tool: &call.name,
+                call: &call.id,
+                title: &title,
+                input: &call.input,
+                subject: tool.as_ref(),
+                agent: agent.as_deref(),
+                mode: self.perms.mode,
+            };
+            let (ok, output) = match &result {
+                Ok(out) => (!out.is_error, out.text.clone()),
+                Err(e) => (false, e.to_string()),
+            };
+            let elapsed = started.elapsed().as_millis() as u64;
+            let post = self
+                .pump(hooks.post_tool(&hc, ok, &output, elapsed, cancel), cancel)
+                .await;
+            for w in post.warnings {
+                self.notice(Level::Warn, w);
+            }
+            if let Some(feedback) = post.feedback {
+                let more = format!("\n[hook] {feedback}");
+                result = match result {
+                    Ok(mut out) => {
+                        out.text.push_str(&more);
+                        Ok(out)
+                    }
+                    Err(e) => Err(ToolError::Failed(format!("{e}{more}"))),
+                };
+            }
+        }
         match result {
             Ok(out) => {
                 if let Some(t) = &out.todos {
@@ -2960,8 +3187,49 @@ impl Engine {
             list_limit: self.ctx.policy.list_limit(),
             call_id: call_id.to_string(),
             live: None,
-            sandbox: None,
+            sandbox: match &self.sandbox {
+                crate::sandbox::Session::Wrapped(s) => Some(s.clone()),
+                _ => None,
+            },
         }
+    }
+
+    /// Why a shell command may not run now: the sandbox check failed or has not ended.
+    fn refused_command(&self, tool: &dyn Tool) -> Option<String> {
+        match &self.sandbox {
+            crate::sandbox::Session::Refuse(reason)
+                if tool.kind() == low_types::ToolKind::Execute =>
+            {
+                Some(reason.clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// The `task` tool: run a sub-agent and give its report.
+    async fn run_task(
+        &mut self,
+        _call: &ToolCall,
+        _cancel: &CancellationToken,
+        _stats: &mut TurnStats,
+    ) -> tools::ToolOutput {
+        tools::ToolOutput {
+            text: "sub-agents are not available".into(),
+            is_error: true,
+            detail: Some("not available".into()),
+            ..Default::default()
+        }
+    }
+
+    /// The text of the turn's last answer, for the stop hooks.
+    fn last_answer_text(&self) -> String {
+        self.ctx
+            .items()
+            .iter()
+            .rev()
+            .find(|i| i.message.role == Role::Assistant)
+            .map(|i| i.message.text())
+            .unwrap_or_default()
     }
 
     /// Check a call against the rules and the mode, and ask the user when they say so ("for
@@ -3134,7 +3402,10 @@ impl Engine {
             .permit(tool.as_ref(), &call, &title, &cx, &cancel)
             .await
         {
-            Permit::Allow => match self.execute(&tool, &call, cx, &cancel).await {
+            Permit::Allow => match match self.refused_command(tool.as_ref()) {
+                Some(reason) => Err(ToolError::Failed(reason)),
+                None => self.execute(&tool, &call, cx, &cancel).await,
+            } {
                 Ok(out) => {
                     let (tokens, spilled) = if add_to_context {
                         self.share_output(&call.id, &command, &out)
@@ -3334,6 +3605,7 @@ mod tests {
             reasoning: None,
             mode,
             auto_allowed: false,
+            auto_basis: AutoBasis::None,
             trusted: false,
             cwd,
             config: Config::default(),
@@ -6713,5 +6985,326 @@ mod tests {
                 .any(|e| matches!(e, Event::ToolFinished { summary, .. } if summary.ok))
         );
         handle.send(Op::Shutdown);
+    }
+
+    /// Hooks that block `bash`, give feedback after every other call, and note each stop.
+    #[derive(Default)]
+    struct FakeHooks {
+        block_bash: bool,
+        feedback: Option<String>,
+        pre: Mutex<Vec<String>>,
+        stops: Mutex<Vec<(StopReason, u32, String)>>,
+    }
+
+    #[async_trait::async_trait]
+    impl Hooks for FakeHooks {
+        async fn pre_tool(&self, c: &HookCall<'_>, _: &CancellationToken) -> Pre {
+            self.pre.lock().unwrap().push(c.title.to_string());
+            if self.block_bash && c.tool == "bash" {
+                return Pre::Block {
+                    reason: "Blocked by a hook (`check.sh`): no builds today".into(),
+                };
+            }
+            Pre::Continue {
+                warnings: Vec::new(),
+            }
+        }
+        async fn post_tool(
+            &self,
+            _: &HookCall<'_>,
+            _: bool,
+            _: &str,
+            _: u64,
+            _: &CancellationToken,
+        ) -> crate::hooks::Post {
+            crate::hooks::Post {
+                feedback: self.feedback.clone(),
+                warnings: Vec::new(),
+            }
+        }
+        async fn on_stop(
+            &self,
+            reason: &StopReason,
+            turn: u32,
+            last: &str,
+            _: &CancellationToken,
+        ) -> Vec<String> {
+            self.stops
+                .lock()
+                .unwrap()
+                .push((reason.clone(), turn, last.to_string()));
+            vec!["the stop hook `notify` failed".into()]
+        }
+    }
+
+    fn with_extras(cfg: EngineConfig, extras: Extras) -> EngineHandle {
+        spawn_with(cfg, extras)
+    }
+
+    #[tokio::test]
+    async fn a_pre_hook_blocks_before_anyone_is_asked_and_stop_hooks_run_once() {
+        let dir = tmp("hook-block");
+        let mock = Arc::new(MockProvider::new([
+            MockReply::tool("c1", "bash", json!({"command": "cargo build"})),
+            MockReply::text("I will not build."),
+        ]));
+        let hooks = Arc::new(FakeHooks {
+            block_bash: true,
+            ..Default::default()
+        });
+        let handle = with_extras(
+            config(mock.clone(), dir.clone(), false, PermissionMode::Ask),
+            Extras {
+                hooks: Some(hooks.clone()),
+                ..Default::default()
+            },
+        );
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage {
+            text: "build it".into(),
+        });
+        let events = run_until_finished(&mut rx, &handle, |_| None).await;
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, Event::ApprovalRequested(_))),
+            "a blocked call is never asked about"
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Event::ToolFinished { summary, .. }
+            if !summary.ok && summary.detail.as_deref() == Some("blocked")))
+        );
+        let second = serde_json::to_string(&*mock.requests.lock().unwrap()[1].messages).unwrap();
+        assert!(second.contains("no builds today"), "{second}");
+        assert_eq!(*hooks.pre.lock().unwrap(), ["bash cargo build"]);
+        let stops = hooks.stops.lock().unwrap().clone();
+        assert_eq!(stops.len(), 1, "once per turn");
+        assert_eq!(stops[0].0, StopReason::EndTurn);
+        assert_eq!(stops[0].2, "I will not build.");
+        assert!(events.iter().any(|e| matches!(e, Event::Notice { text, .. }
+            if text.contains("stop hook `notify` failed"))));
+        // The stop hooks run before the turn is said to have finished.
+        let notice = events
+            .iter()
+            .position(|e| matches!(e, Event::Notice { text, .. } if text.contains("stop hook")))
+            .unwrap();
+        assert!(notice < events.len() - 1);
+    }
+
+    #[tokio::test]
+    async fn a_post_hooks_feedback_reaches_the_model() {
+        let dir = tmp("hook-feedback");
+        std::fs::write(dir.join("a.txt"), "alpha\n").unwrap();
+        let mock = Arc::new(MockProvider::new([
+            MockReply::tool("c1", "read", json!({"path": "a.txt"})),
+            MockReply::text("Read it."),
+        ]));
+        let hooks = Arc::new(FakeHooks {
+            feedback: Some("lint: 2 warnings".into()),
+            ..Default::default()
+        });
+        let handle = with_extras(
+            config(mock.clone(), dir.clone(), true, PermissionMode::Ask),
+            Extras {
+                hooks: Some(hooks.clone()),
+                ..Default::default()
+            },
+        );
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage {
+            text: "read a.txt".into(),
+        });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        let second = serde_json::to_string(&*mock.requests.lock().unwrap()[1].messages).unwrap();
+        assert!(second.contains("alpha"), "{second}");
+        assert!(second.contains("[hook] lint: 2 warnings"), "{second}");
+    }
+
+    /// A read-only tool from outside LOW.
+    struct OutsideTool(String);
+
+    #[async_trait::async_trait]
+    impl Tool for OutsideTool {
+        fn name(&self) -> &str {
+            &self.0
+        }
+        fn kind(&self) -> low_types::ToolKind {
+            low_types::ToolKind::ReadOnly
+        }
+        fn spec(&self, _: Profile) -> low_types::ToolSpec {
+            low_types::ToolSpec {
+                name: self.0.clone(),
+                description: "An outside tool.".into(),
+                input_schema: json!({"type": "object"}),
+            }
+        }
+        async fn run(&self, _: Value, _: &ToolCx) -> Result<tools::ToolOutput, ToolError> {
+            Ok(tools::ToolOutput::ok(format!("{} ran", self.0)))
+        }
+    }
+
+    /// A tool source whose tools are known once listed, and that can be told its list
+    /// changed.
+    #[derive(Default)]
+    struct FakeTools {
+        names: Mutex<Vec<String>>,
+        listed: std::sync::atomic::AtomicBool,
+        lists: std::sync::atomic::AtomicU32,
+        stamp: std::sync::atomic::AtomicU64,
+    }
+
+    impl FakeTools {
+        fn change(&self, names: &[&str]) {
+            *self.names.lock().unwrap() = names.iter().map(|s| s.to_string()).collect();
+            self.stamp.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ToolSource for FakeTools {
+        fn tools(&self, _: Profile) -> tools::ToolSet {
+            use std::sync::atomic::Ordering::SeqCst;
+            let tools = if self.listed.load(SeqCst) {
+                self.names
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .map(|n| Arc::new(OutsideTool(n.clone())) as Arc<dyn Tool>)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            tools::ToolSet {
+                tools,
+                stamp: self.stamp(),
+            }
+        }
+        fn stamp(&self) -> u64 {
+            self.stamp.load(std::sync::atomic::Ordering::SeqCst)
+        }
+        fn wants_listing(&self) -> bool {
+            !self.listed.load(std::sync::atomic::Ordering::SeqCst)
+        }
+        async fn list(&self, _: &CancellationToken) -> Vec<(Level, String)> {
+            use std::sync::atomic::Ordering::SeqCst;
+            self.lists.fetch_add(1, SeqCst);
+            self.listed.store(true, SeqCst);
+            self.stamp.fetch_add(1, SeqCst);
+            vec![(Level::Info, "listed the outside tools".into())]
+        }
+    }
+
+    fn tool_names(req: &ChatRequest) -> Vec<String> {
+        req.tools.iter().map(|t| t.name.clone()).collect()
+    }
+
+    #[tokio::test]
+    async fn outside_tools_are_listed_by_the_first_turn_and_change_only_with_the_epoch() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let dir = tmp("tool-source");
+        let mock = Arc::new(MockProvider::new([
+            MockReply::tool("c1", "mcp__fake__one", json!({})),
+            MockReply::text("Done."),
+            MockReply::text("Still one."),
+            MockReply::text("Now two."),
+        ]));
+        let source = Arc::new(FakeTools::default());
+        source.change(&["mcp__fake__one"]);
+        let handle = with_extras(
+            config(mock.clone(), dir.clone(), true, PermissionMode::Ask),
+            Extras {
+                tools: Some(source.clone()),
+                ..Default::default()
+            },
+        );
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        assert_eq!(source.lists.load(SeqCst), 0, "opening lists nothing");
+
+        handle.send(Op::UserMessage { text: "go".into() });
+        let events = run_until_finished(&mut rx, &handle, |_| None).await;
+        assert_eq!(source.lists.load(SeqCst), 1);
+        assert!(events.iter().any(|e| matches!(e, Event::Notice { text, .. }
+            if text == "listed the outside tools")));
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Event::ToolFinished { summary, .. }
+            if summary.ok && summary.title == "mcp fake:one"))
+        );
+        let first = tool_names(&mock.requests.lock().unwrap()[0]);
+        assert!(first.contains(&"mcp__fake__one".to_string()), "{first:?}");
+        assert!(first.contains(&"read".to_string()));
+        assert_eq!(first.last().map(String::as_str), Some("mcp__fake__one"));
+
+        // A changed list waits for the next epoch.
+        source.change(&["mcp__fake__one", "mcp__fake__two"]);
+        handle.send(Op::UserMessage {
+            text: "again".into(),
+        });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        let third = tool_names(&mock.requests.lock().unwrap()[2]);
+        assert!(!third.contains(&"mcp__fake__two".to_string()), "{third:?}");
+
+        handle.send(Op::Command {
+            command: Command::Clear,
+        });
+        handle.send(Op::UserMessage { text: "now".into() });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        let fourth = tool_names(&mock.requests.lock().unwrap()[3]);
+        assert!(fourth.contains(&"mcp__fake__two".to_string()), "{fourth:?}");
+        assert_eq!(source.lists.load(SeqCst), 1, "listed once");
+    }
+
+    #[tokio::test]
+    async fn a_sub_agent_logs_under_its_parents_agents_folder_with_only_its_tools() {
+        let dir = tmp("child");
+        let mock = Arc::new(MockProvider::new([
+            MockReply::tool("c1", "bash", json!({"command": "make check"})),
+            MockReply::text("Report: all good."),
+        ]));
+        let cfg = config(mock.clone(), dir.clone(), false, PermissionMode::Ask);
+        let paths = cfg.paths.clone();
+        let parent_dir = cfg
+            .paths
+            .sessions_dir()
+            .join(project_key(&cfg.cwd))
+            .join("20261128-2210-parent");
+        let root = parent_dir.join("agents");
+        let handle = with_extras(
+            cfg,
+            Extras {
+                child: Some(ChildOf {
+                    root: root.clone(),
+                    tools: vec!["bash".into(), "read".into()],
+                    granted: vec![Rule::parse("bash(make*)").unwrap()],
+                    label: "Check the build".into(),
+                }),
+                ..Default::default()
+            },
+        );
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage {
+            text: "check it".into(),
+        });
+        let events = run_until_finished(&mut rx, &handle, |_| None).await;
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, Event::ApprovalRequested(_))),
+            "the parent's session rule is the child's"
+        );
+        assert_eq!(
+            tool_names(&mock.requests.lock().unwrap()[0]),
+            ["bash", "read"]
+        );
+        handle.send(Op::Shutdown);
+        handle.closed().await;
+        let log = root.join(format!("{}.jsonl", snap.session.id.0));
+        assert!(log.is_file(), "{}", log.display());
+        let listed =
+            crate::session::index::SessionIndex::open(&paths).project(parent_dir.parent().unwrap());
+        assert!(listed.iter().all(|m| m.id != snap.session.id));
     }
 }

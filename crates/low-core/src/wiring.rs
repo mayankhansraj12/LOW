@@ -511,6 +511,11 @@ pub fn engine_config(
         reasoning: opts.reasoning.or(config.default_effort),
         mode,
         auto_allowed: opts.auto_allowed,
+        auto_basis: if opts.auto_allowed {
+            crate::permissions::AutoBasis::Flag
+        } else {
+            crate::permissions::AutoBasis::None
+        },
         trusted,
         cwd: opts.cwd.clone(),
         config,
