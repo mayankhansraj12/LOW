@@ -11,6 +11,7 @@ pub mod palette;
 pub mod prefs;
 pub mod slash;
 pub mod state;
+pub mod termgrid;
 pub mod theme;
 pub mod tokens;
 
