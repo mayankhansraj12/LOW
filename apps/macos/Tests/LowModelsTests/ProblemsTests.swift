@@ -64,7 +64,8 @@ struct ProblemsTests {
         #expect(blocks[2]?.buttons.map(\.label) == ["Restart the model", "Open the model manager"])
 
         // The banners only.
-        let rest = banners[3...7].map { banner in banner.map { [$0.text] + $0.buttons.map(\.label) } }
+        let rest = banners[3...7].map { banner in banner.map { [$0.text] + $0.buttons.map(\.label) }
+        }
         #expect(
             rest == [
                 ["No connection to api.anthropic.com.", "Try again", "Use a local model"],
@@ -96,11 +97,13 @@ struct ProblemsTests {
         #expect(ProblemWords.keyRejected("openai", status: nil) == "OpenAI rejected the key.")
         #expect(
             ProblemWords.config(
-                ConfigProblem(file: "~/.config/low/config.toml", line: 14, message: "expected a string"))
+                ConfigProblem(
+                    file: "~/.config/low/config.toml", line: 14, message: "expected a string"))
                 == "config.toml has an error on line 14: expected a string.")
         #expect(
             ProblemWords.config(
-                ConfigProblem(file: "~/.config/low/config.toml", message: "expected `=` after a key"))
+                ConfigProblem(
+                    file: "~/.config/low/config.toml", message: "expected `=` after a key"))
                 == "config.toml has an error: expected `=` after a key.")
     }
 
@@ -149,7 +152,8 @@ struct ProblemsTests {
         status(app, .folderMissing(path: "/home/demo/code/api-server"), seq: 2)
         #expect(model.problemBlock == nil)
         #expect(
-            model.composer.situation.disabled == "The folder /home/demo/code/api-server was not found.")
+            model.composer.situation.disabled
+                == "The folder /home/demo/code/api-server was not found.")
 
         status(app, nil, seq: 3)
         #expect(app.sessionBanner(for: "s1") == nil)
@@ -239,7 +243,8 @@ struct ProblemsTests {
         await host.settle()
         #expect(
             app.configProblem
-                == ConfigProblem(file: "~/.config/low/config.toml", message: "expected `=` after a key"))
+                == ConfigProblem(
+                    file: "~/.config/low/config.toml", message: "expected `=` after a key"))
         #expect(app.sidebar.missing == ["7d40b2e91c35"])
     }
 }

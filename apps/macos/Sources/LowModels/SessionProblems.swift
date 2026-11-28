@@ -259,7 +259,8 @@ extension SessionProblem {
             let rows = remedies.compactMap { remedy -> ProblemBlock.Row? in
                 guard let text = ProblemWords.remedy(remedy) else { return nil }
                 switch remedy {
-                case .smallerFile: return ProblemBlock.Row(text, button: ProblemButton(.openCatalog))
+                case .smallerFile:
+                    return ProblemBlock.Row(text, button: ProblemButton(.openCatalog))
                 case .closeApps:
                     return ProblemBlock.Row(text, button: ProblemButton(.runModel(model)))
                 case .context, .kvCache, .unknown: return ProblemBlock.Row(text)

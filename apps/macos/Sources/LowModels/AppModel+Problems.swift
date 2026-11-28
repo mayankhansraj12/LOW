@@ -52,7 +52,10 @@ extension AppModel {
             }
         case .howToInstall:
             env.clipboard.copy(OnboardingModel.LocalPath.installCommand)
-            toast(Toast(id: 0, kind: .success, title: "Copied", message: OnboardingModel.LocalPath.installCommand))
+            toast(
+                Toast(
+                    id: 0, kind: .success, title: "Copied",
+                    message: OnboardingModel.LocalPath.installCommand))
         case .compact:
             guard let id else { return }
             sessions.model(for: id)?.askCompact()
@@ -76,7 +79,9 @@ extension AppModel {
     public func openConfigFile() {
         let file =
             configProblem.map { ($0.file as NSString).expandingTildeInPath }
-            ?? env.info.hello.map { ($0.paths.config as NSString).appendingPathComponent("config.toml") }
+            ?? env.info.hello.map {
+                ($0.paths.config as NSString).appendingPathComponent("config.toml")
+            }
         guard let file else { return }
         env.urls.open(URL(fileURLWithPath: file))
     }

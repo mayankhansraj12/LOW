@@ -87,7 +87,9 @@ struct AppBannerView: View {
     }
 
     /// "Open config.toml" and "Reload" (6.11).
-    nonisolated static let configButtons = [ProblemButton(.openConfig), ProblemButton(.reloadConfig)]
+    nonisolated static let configButtons = [
+        ProblemButton(.openConfig), ProblemButton(.reloadConfig),
+    ]
 }
 
 /// The banner of the session on screen, when there is one.
@@ -120,8 +122,10 @@ struct SessionBannerView: View {
         case .downloading:
             return []
         case .problem(let banner):
-            let run = ProblemButtonRunner(model: model, session: session, openSettings: openSettings)
-            return banner.buttons.map { button in BannerAction(button.label) { run(button.action) } }
+            let run = ProblemButtonRunner(
+                model: model, session: session, openSettings: openSettings)
+            return banner.buttons.map { button in BannerAction(button.label) { run(button.action) }
+            }
         }
     }
 }
