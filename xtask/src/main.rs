@@ -1,6 +1,6 @@
 //! `cargo xtask`: build tasks that are more than one cargo command, written in Rust so
 //! they need nothing installed: the macOS app and its disk image, the icons, and the
-//! Linux and Windows packages. `cargo xtask help` lists them.
+//! Linux and Windows packages, and the price table's age. `cargo xtask help` lists them.
 
 mod args;
 mod cmd;
@@ -12,6 +12,7 @@ mod mac;
 mod macho;
 mod placeholder;
 mod plist;
+mod prices;
 mod stage;
 mod windows;
 
@@ -50,6 +51,7 @@ fn main() -> ExitCode {
         ),
         Command::Linux(o) => linux::run(&repo, &o),
         Command::Windows(o) => windows::run(&repo, &o),
+        Command::PricesCheck => prices::run(&repo.root),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

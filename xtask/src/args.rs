@@ -48,6 +48,9 @@ usage: cargo xtask <command> [options]
       --stage-only          lay out its files in target/xtask/windows and stop
       --png PATH            the icon source, as for `icon`
 
+  prices-check list the rows of crates/low-core/src/prices.toml read more than 90 days
+               ago (fails when there are any); reads the file only, fetches nothing
+
   help         this text
 
 Environment (flags win; empty means unset): LOW_SIGN_IDENTITY, LOW_BUNDLE_ID,
@@ -70,6 +73,7 @@ pub enum Command {
     Icon(IconOptions),
     Linux(LinuxOptions),
     Windows(WindowsOptions),
+    PricesCheck,
 }
 
 /// Who signs.
@@ -211,6 +215,12 @@ pub fn parse(args: &[String], env: impl Fn(&str) -> Option<String>) -> Result<Co
     let mut flags = Flags::new(rest);
     let command = match name.as_str() {
         "help" | "-h" | "--help" => return Ok(Command::Help),
+        "prices-check" => {
+            if let Some(flag) = flags.next_flag()? {
+                return Err(unknown(name, &flag));
+            }
+            Command::PricesCheck
+        }
         "bundle-mac" => {
             let mut o = BundleOptions {
                 release: false,
