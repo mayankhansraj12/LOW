@@ -321,6 +321,8 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
     /// The session whose title is edited in the header.
     public var renaming: SessionID?
     public private(set) var display: DisplayPrefs
+    /// Settings › Appearance › "Tool steps" (`app.tool_steps`), for every transcript.
+    public private(set) var toolSteps: ToolStepsMode = .grouped
     /// Changes when the window gains focus, so relative times are drawn again (5.13).
     public private(set) var clockTick = 0
     /// Ask the sidebar to focus its search field (⇧⌘F) or open the projects menu (⇧⌘N).
@@ -380,6 +382,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         let window = window
         sessions.didMake = { [weak self] model in
             model.viewMode = window.view(for: model.id)
+            model.transcript.toolSteps = self?.toolSteps ?? .grouped
             let draft = window.draft(for: model.id)
             if !draft.isEmpty { model.composer.draft = draft }
             // The Model tab's "Open the model manager", on Running, and "Stop model".
@@ -462,6 +465,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         if key == DisplayPrefs.densityKey, let density = settings.string(key) {
             display.compact = density == "compact"
         }
+        if key == Self.toolStepsKey { setToolSteps(Self.toolSteps(settings.string(key))) }
     }
 
     /// Every app-level part, in the order events reach them.
@@ -1039,6 +1043,26 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         display = DisplayPrefs(
             percent: SettingsJSON.number(config.value(DisplayPrefs.textScaleKey)),
             density: config.value(DisplayPrefs.densityKey)?.stringValue)
+        setToolSteps(Self.toolSteps(config.value(Self.toolStepsKey)?.stringValue))
+    }
+
+    /// The key of config.toml for "Tool steps".
+    public static let toolStepsKey = "app.tool_steps"
+
+    /// "Tool steps" from its value in config.toml: `grouped` (the default), `each` or
+    /// `open`.
+    public nonisolated static func toolSteps(_ value: String?) -> ToolStepsMode {
+        switch value {
+        case "each", "separate": .separate
+        case "open": .open
+        default: .grouped
+        }
+    }
+
+    private func setToolSteps(_ mode: ToolStepsMode) {
+        guard mode != toolSteps else { return }
+        toolSteps = mode
+        for model in sessions.models.values { model.transcript.toolSteps = mode }
     }
 
     // MARK: The window and the app

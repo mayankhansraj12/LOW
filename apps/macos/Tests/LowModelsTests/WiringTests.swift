@@ -394,6 +394,19 @@ struct WiringTests {
         #expect(app.display == DisplayPrefs(textScale: 0.92, compact: true))
     }
 
+    @Test("Tool steps comes from config.toml at start and from Settings after")
+    func toolSteps() async throws {
+        let config: JSONValue = ["app": ["tool_steps": "each"]]
+        let (_, app, model) = try await app(config: config)
+        #expect(app.toolSteps == .separate)
+        #expect(model.transcript.toolSteps == .separate)
+        await app.settings.load()
+        await app.settings.change("app.tool_steps", to: "open")
+        #expect(model.transcript.toolSteps == .open)
+        #expect(AppModel.toolSteps(nil) == .grouped)
+        #expect(AppModel.toolSteps("grouped") == .grouped)
+    }
+
     // MARK: 7. The terminal view's end
 
     @Test("when the terminal view ends, the window remembers the rich view")
