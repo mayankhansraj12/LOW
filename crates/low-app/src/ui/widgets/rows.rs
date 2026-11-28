@@ -94,6 +94,8 @@ pub struct SessionRow<'a> {
     reach: Reach,
     menu: Option<(&'a [MenuEntry<'a>], &'a mut Option<usize>)>,
     preview: Option<Preview>,
+    /// The title's letters a search matched (char positions), drawn in `text_strong`.
+    matched: &'a [usize],
 }
 
 impl<'a> SessionRow<'a> {
@@ -116,7 +118,15 @@ impl<'a> SessionRow<'a> {
             reach: Reach::Tab,
             menu: None,
             preview: None,
+            matched: &[],
         }
+    }
+
+    /// The title's letters the sidebar search matched (char positions): drawn in
+    /// `text_strong` (ui-spec.md 6.1.1, Search).
+    pub fn matched(mut self, at: &'a [usize]) -> Self {
+        self.matched = at;
+        self
     }
 
     /// The project, read by assistive technology after the state.
@@ -162,6 +172,45 @@ impl<'a> SessionRow<'a> {
             _ => c.text_muted,
         }
     }
+}
+
+/// A title with the letters at `matched` in `text_strong`, on one line cut to `width`.
+fn matched_job(
+    look: &crate::ui::theme::Look,
+    title: &str,
+    matched: &[usize],
+    ty: Type,
+    ink: egui::Color32,
+    width: f32,
+) -> egui::text::LayoutJob {
+    let plain = look.format(ty, ink);
+    let strong = look.format(ty, look.colors().text_strong);
+    let mut job = egui::text::LayoutJob::default();
+    let mut run = String::new();
+    let mut run_on = false;
+    for (i, ch) in title.chars().enumerate() {
+        let on = matched.contains(&i);
+        if on != run_on && !run.is_empty() {
+            let f = if run_on {
+                strong.clone()
+            } else {
+                plain.clone()
+            };
+            job.append(&std::mem::take(&mut run), 0.0, f);
+        }
+        run_on = on;
+        run.push(ch);
+    }
+    if !run.is_empty() {
+        job.append(&run, 0.0, if run_on { strong } else { plain });
+    }
+    job.wrap = egui::text::TextWrapping {
+        max_width: width.max(0.0),
+        max_rows: 1,
+        break_anywhere: true,
+        ..Default::default()
+    };
+    job
 }
 
 impl Widget for SessionRow<'_> {
@@ -221,13 +270,18 @@ impl Widget for SessionRow<'_> {
             } else {
                 (Type::Ui, c.text)
             };
-            let g = look.layout(
-                ui.ctx(),
-                self.title.as_ref(),
-                ty,
-                ink,
-                Fit::Truncate(title_room),
-            );
+            let g = if self.matched.is_empty() {
+                look.layout(
+                    ui.ctx(),
+                    self.title.as_ref(),
+                    ty,
+                    ink,
+                    Fit::Truncate(title_room),
+                )
+            } else {
+                let job = matched_job(&look, &self.title, self.matched, ty, ink, title_room);
+                ui.ctx().fonts_mut(|f| f.layout_job(job))
+            };
             title_cut = g.elided;
             p.galley(text_pos(text_x, line1_y, g.size().y), g, ink);
             if !show_more {

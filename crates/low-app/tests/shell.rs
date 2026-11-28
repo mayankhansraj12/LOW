@@ -1550,6 +1550,27 @@ fn search_filters_rows() {
         ["notes-site, project", "Check for dead links"],
         "only the project with a match, shown open"
     );
+    // The matched letters are drawn in `text_strong`: the title is laid out in runs.
+    let strong = low_app::ui::theme::look_of(&h.ctx).colors().text_strong;
+    let colours: Vec<egui::Color32> = h
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Check for dead links" => Some(
+                t.galley
+                    .job
+                    .sections
+                    .iter()
+                    .map(|sec| sec.format.color)
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert!(colours.len() > 2, "{colours:?}");
+    assert_eq!(colours[0], strong, "C of Check matched");
     h.get_by_role_and_label(Role::TextInput, "Search sessions")
         .type_text("zz");
     h.run();

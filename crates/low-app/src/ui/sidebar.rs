@@ -519,6 +519,7 @@ fn list_part(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<U
                             let time = s.time(model.clock);
                             let resp = row.add(
                                 SessionRow::new(s.title.as_str(), state(s.state), line2, time)
+                                    .matched(&s.matched)
                                     .project(p.project.name.as_str())
                                     .detail(s.detail.as_deref())
                                     .selected(s.active)
