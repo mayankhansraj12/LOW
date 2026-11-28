@@ -514,6 +514,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             // Onboarding opens once, after the first hello; a restarted engine says hello
             // again without it.
             if !everConnected && OnboardingModel.isNeeded(hello) { route = .onboarding }
+            if !everConnected { tellLowMemoryOnce(hello) }
             everConnected = true
             await refreshProjects()
             await loadDisplay()
@@ -526,6 +527,20 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             return false
         }
     }
+
+    /// Low-memory mode is on: a neutral toast says so, once (10.3).
+    private func tellLowMemoryOnce(_ hello: Hello) {
+        guard hello.lowMemory, env.defaults.data(forKey: Self.lowMemoryToldKey) == nil else {
+            return
+        }
+        env.defaults.set(Data([1]), forKey: Self.lowMemoryToldKey)
+        toast(Self.lowMemoryNote)
+    }
+
+    /// What the toast says (10.3).
+    public static let lowMemoryNote =
+        "Low-memory mode is on to leave room for the model. Change it in Settings."
+    static let lowMemoryToldKey = "app.lowMemoryTold"
 
     /// The selection and the route the window had when the app last quit.
     private func restore() async {

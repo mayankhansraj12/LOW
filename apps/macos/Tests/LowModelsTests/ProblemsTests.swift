@@ -247,4 +247,20 @@ struct ProblemsTests {
                     file: "~/.config/low/config.toml", message: "expected `=` after a key"))
         #expect(app.sidebar.missing == ["7d40b2e91c35"])
     }
+
+    @Test("low-memory mode is told once, by a neutral toast")
+    func lowMemoryToast() async throws {
+        var hello = Hello.shellTest()
+        hello.lowMemory = true
+        let defaults = MemoryDefaults()
+        for run in 0..<2 {
+            var env = AppEnvironment.testing()
+            env.defaults = defaults
+            let app = AppModel(client: oneSession(hello: hello).fake, env: env)
+            await app.start()
+            let told = app.toasts.filter { $0.title == AppModel.lowMemoryNote }
+            #expect(told.count == (run == 0 ? 1 : 0))
+            #expect(told.first.map { $0.kind == .info } ?? true)
+        }
+    }
 }
