@@ -1,6 +1,7 @@
 //! Settings › Projects (ui-spec.md 6.4): a row per project with its folder, "Trusted" and
 //! "Pinned", and a `more` menu; a missing folder shows `alert` and "Locate…". Trusting a
-//! project and removing one ask first (4.3).
+//! project and removing one ask first (4.3). A folder that waits for its trust answer says
+//! "Not decided yet" beside "Trusted", until it is answered there or in the dialog.
 
 use super::{Page, lit, row_button};
 use crate::ui::icons::{self, Icon};
@@ -12,6 +13,8 @@ use low_view::app::settings::{Draft, SettingsAction};
 
 /// Why "Locate…" cannot run.
 pub const LOCATE_REASON: &str = "LOW cannot point a project at another folder yet.";
+/// Beside "Trusted" for a folder nobody has answered "Trust this folder?" for yet.
+pub const NOT_DECIDED: &str = "Not decided yet";
 /// A project row's height.
 const ROW_H: f32 = 56.0;
 
@@ -131,6 +134,21 @@ fn project_row(ui: &mut Ui, p: &mut Page, project: &Project) {
             let mut trusted = project.trusted;
             if ui.add(Toggle::new(&mut trusted, "Trusted")).changed() {
                 p.send(SettingsAction::Trusted(project.id.clone(), trusted));
+            }
+            if project.trust_pending {
+                // Undecided: LOW asks before its first session.
+                let g = look.layout(
+                    ui.ctx(),
+                    NOT_DECIDED,
+                    Type::Small,
+                    c.text_muted,
+                    Fit::Truncate(ui.available_width()),
+                );
+                let (rect, resp) = ui.allocate_exact_size(g.size(), Sense::hover());
+                ui.painter().galley(rect.min, g, c.text_muted);
+                resp.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Label, true, NOT_DECIDED)
+                });
             }
             if missing {
                 row_button(ui, "Locate…", Some(LOCATE_REASON));
