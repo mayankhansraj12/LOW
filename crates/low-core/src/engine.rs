@@ -487,8 +487,8 @@ struct Engine {
 }
 
 /// `/stats`: the session's totals, and who pays for them in the words of ui-spec 7.9.
-/// Cache writes and reasoning show only when there were some; a local model's line says
-/// no money.
+/// Cache writes and reasoning show only when there were some; a local model's last line
+/// is "Local": it costs no money.
 fn stats_report(s: &SessionStats, billing: low_types::Billing) -> String {
     use low_types::Billing;
     let u = &s.usage;
@@ -520,7 +520,7 @@ fn stats_report(s: &SessionStats, billing: low_types::Billing) -> String {
         n => format!("{n} requests have no price"),
     };
     let pays = match billing {
-        Billing::Local => None,
+        Billing::Local => Some("Local".to_string()),
         Billing::Plan => Some("Included in your ChatGPT plan".to_string()),
         Billing::Metered if s.requests == 0 => None,
         Billing::Metered if s.unpriced == 0 => Some(format!("cost {}", money(s.cost_usd))),
@@ -4377,6 +4377,28 @@ fn error_result(id: &str, text: &str) -> ContentBlock {
 mod tests {
     use super::*;
     use low_providers::mock::{MockProvider, MockReply};
+
+    #[test]
+    fn stats_end_with_who_pays() {
+        use low_types::Billing;
+        let mut s = SessionStats {
+            turns: 1,
+            requests: 2,
+            cost_usd: 0.0421,
+            ..Default::default()
+        };
+        let last = |s: &SessionStats, b| stats_report(s, b).lines().last().unwrap().to_string();
+        assert_eq!(last(&s, Billing::Local), "Local");
+        assert_eq!(last(&s, Billing::Plan), "Included in your ChatGPT plan");
+        assert_eq!(last(&s, Billing::Metered), "cost $0.042");
+        s.unpriced = 1;
+        assert_eq!(
+            last(&s, Billing::Metered),
+            "cost $0.042 · 1 request has no price"
+        );
+        s.unpriced = 2;
+        assert_eq!(last(&s, Billing::Metered), "no price");
+    }
 
     fn config(
         provider: Arc<dyn Provider>,
