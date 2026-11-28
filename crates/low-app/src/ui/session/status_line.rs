@@ -165,6 +165,7 @@ pub fn status_line(
             LineGlyph::Question => {
                 icons::paint(ui.painter(), Glyph::DiamondDot, at, glyph_w, c.warning)
             }
+            LineGlyph::Clock => icons::paint(ui.painter(), Glyph::Clock, at, glyph_w, c.text_muted),
         }
         x += lead;
     }

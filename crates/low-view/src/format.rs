@@ -299,6 +299,17 @@ pub enum Activity<'a> {
     Approval,
     /// The model asked the user something.
     Question,
+    /// The turn waits for a local model another session's turn has (`AppEvent::Queue`):
+    /// behind that session's title, and what reading this session's prompt again costs
+    /// (tokens, seconds) when the server's cache holds another session's.
+    Queued {
+        model: &'a str,
+        behind: Option<&'a str>,
+        reread: Option<(u32, f64)>,
+    },
+    /// A tool waits for the user's decision, and meanwhile the model serves the session
+    /// it was lent to (ui-spec.md 6.8).
+    ApprovalLent,
 }
 
 impl<'a> Activity<'a> {
@@ -336,6 +347,8 @@ pub enum LineGlyph {
     Approval,
     /// `diamond_dot` in `warning`.
     Question,
+    /// `clock` in `text_muted`: queued for a local model.
+    Clock,
 }
 
 /// The left side of the chat status line.
@@ -443,6 +456,34 @@ pub fn status_line(activity: Activity<'_>, elapsed_secs: f64) -> StatusLine {
             Some(LineGlyph::Question),
             "Waiting for your answer".into(),
             String::new(),
+            false,
+        ),
+        Activity::Queued {
+            model,
+            behind,
+            reread,
+        } => {
+            let mut detail = String::new();
+            if let Some(t) = behind {
+                detail += &format!(" · behind \"{t}\"");
+            }
+            if let Some((n, secs)) = reread {
+                detail += &format!(" · will re-read {} tok", tokens(n));
+                if secs > 0.0 {
+                    detail += &format!(", about {}", estimate(secs));
+                }
+            }
+            line(
+                Some(LineGlyph::Clock),
+                format!("Queued for {model}"),
+                detail,
+                true,
+            )
+        }
+        Activity::ApprovalLent => line(
+            Some(LineGlyph::Approval),
+            "Waiting for your approval".into(),
+            " · the model is serving another session".into(),
             false,
         ),
     }
@@ -936,7 +977,7 @@ mod tests {
         use LineGlyph::*;
         // Activity, seconds in it, glyph, text, the muted part, stops.
         type Row<'a> = (Activity<'a>, f64, Option<LineGlyph>, &'a str, &'a str, bool);
-        let rows: [Row; 11] = [
+        let rows: [Row; 14] = [
             (
                 Activity::Fresh,
                 0.0,
@@ -1026,6 +1067,38 @@ mod tests {
                 Some(Question),
                 "Waiting for your answer",
                 "",
+                false,
+            ),
+            (
+                Activity::Queued {
+                    model: "bonsai-2.5-27b",
+                    behind: Some("Fix flaky parser test"),
+                    reread: Some((18_000, 150.0)),
+                },
+                5.0,
+                Some(Clock),
+                "Queued for bonsai-2.5-27b",
+                " · behind \"Fix flaky parser test\" · will re-read 18K tok, about 2.5 min",
+                true,
+            ),
+            (
+                Activity::Queued {
+                    model: "bonsai-2.5-27b",
+                    behind: None,
+                    reread: None,
+                },
+                5.0,
+                Some(Clock),
+                "Queued for bonsai-2.5-27b",
+                "",
+                true,
+            ),
+            (
+                Activity::ApprovalLent,
+                42.0,
+                Some(Approval),
+                "Waiting for your approval",
+                " · the model is serving another session",
                 false,
             ),
         ];
