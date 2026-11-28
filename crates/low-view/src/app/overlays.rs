@@ -297,10 +297,12 @@ pub(crate) fn run(m: &mut AppModel, target: Target) -> Vec<Effect> {
         Target::Project(p) | Target::Choice(Choice::Project(p)) => {
             reduce::new_session_with(m, p, None)
         }
-        // Until a session can change its model (11.4, D12), a new session starts with it.
-        Target::Choice(Choice::Model(model)) => match m.current_project().cloned() {
-            Some(p) => reduce::new_session_with(m, p, Some(model)),
-            None => Vec::new(),
+        // The session on screen moves to the model in place (D12); without one, a new
+        // session starts with it.
+        Target::Choice(Choice::Model(model)) => match (&session, m.current_project().cloned()) {
+            (Some(_), _) => slash(m, format!("/model {model}")),
+            (None, Some(p)) => reduce::new_session_with(m, p, Some(model)),
+            (None, None) => Vec::new(),
         },
         Target::Choice(Choice::Effort(level)) => slash(
             m,
@@ -697,10 +699,11 @@ mod tests {
                 &mut m,
                 Target::Choice(Choice::Model("local/granite".into()))
             ),
-            [Effect::Open(OpenSession::New {
-                project: pid("b"),
-                model: Some("local/granite".into())
-            })]
+            [Effect::Request(Request::Slash {
+                session: sid("b1"),
+                line: "/model local/granite".into()
+            })],
+            "the session on screen switches in place"
         );
         assert_eq!(
             run(&mut m, Target::Action(Action::CopyReply)),

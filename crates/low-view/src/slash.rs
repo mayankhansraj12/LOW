@@ -1,6 +1,6 @@
 //! Slash commands, `# note` and `!command` typed in the composer.
 
-use low_types::{Command, Op, PermissionMode, ReasoningLevel};
+use low_types::{Command, ModelRef, Op, PermissionMode, ReasoningLevel};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum UiCommand {
@@ -141,6 +141,12 @@ pub fn parse(input: &str) -> Option<UiCommand> {
                 "usage: /mode plan|ask|accept-edits|auto".into(),
             )),
         },
+        // Move this session to another model in place (`Op::SetModel`): what the model
+        // pickers and the toast's "Use in this session" send.
+        "/model" => match arg.parse::<ModelRef>() {
+            Ok(model) => op(Op::SetModel { model }),
+            Err(_) => Some(UiCommand::Note("usage: /model <provider/model>".into())),
+        },
         "/effort" | "/reasoning" => {
             if arg.is_empty() || arg == "default" {
                 op(Op::SetReasoning { level: None })
@@ -240,6 +246,25 @@ mod tests {
             }))
         );
         assert_eq!(parse("#notaheading"), None);
+    }
+
+    #[test]
+    fn model_switches_the_session_in_place() {
+        assert_eq!(
+            parse("/model local/granite-4.2-3b"),
+            Some(UiCommand::Op(Op::SetModel {
+                model: ModelRef::new("local", "granite-4.2-3b")
+            }))
+        );
+        assert_eq!(
+            parse("  /model   chatgpt/gpt-6.2-sol "),
+            Some(UiCommand::Op(Op::SetModel {
+                model: ModelRef::new("chatgpt", "gpt-6.2-sol")
+            }))
+        );
+        let usage = Some(UiCommand::Note("usage: /model <provider/model>".into()));
+        assert_eq!(parse("/model"), usage);
+        assert_eq!(parse("/model granite"), usage);
     }
 
     #[test]

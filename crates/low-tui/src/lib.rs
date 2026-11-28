@@ -434,6 +434,29 @@ mod tests {
     }
 
     #[test]
+    fn slash_model_switches_the_session_in_place() {
+        let mut tui = TuiSession::new(&snapshot(), options());
+        let sent = Sent::default();
+        tui.on_paste("/model anthropic/claude-opus-5-5");
+        tui.on_key(key(KeyCode::Enter), &sent);
+        assert_eq!(
+            sent.0.borrow()[..],
+            [Op::SetModel {
+                model: low_types::ModelRef::new("anthropic", "claude-opus-5-5")
+            }]
+        );
+        // The header follows the engine's switch.
+        tui.apply(&Event::ModelChanged {
+            model: low_types::ModelRef::new("anthropic", "claude-opus-5-5"),
+            reasoning_control: None,
+        });
+        let mut term = Terminal::new(TestBackend::new(80, 12)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        let s = screen(&term);
+        assert!(s.contains("anthropic/claude-opus-5-5"), "{s}");
+    }
+
+    #[test]
     fn a_closure_is_a_sender_and_pastes_are_typed() {
         let mut tui = TuiSession::new(&snapshot(), options());
         let sent = RefCell::new(Vec::new());
