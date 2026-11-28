@@ -10,8 +10,8 @@ use crate::tools::{self, Profile, Tool, ToolCx, ToolError, ToolState};
 use futures_util::StreamExt;
 use low_providers::{CancellationToken, ChatRequest, Provider, ProviderError};
 use low_types::{
-    ApprovalRequest, AskRequest, Attachment, Command, Compaction, ContentBlock, Decision,
-    EpochReason, Event, Level, LiveTurn, Message, ModelRef, Op, Pending, PermissionMode,
+    ApprovalRequest, AskRequest, Attachment, BlockKind, Command, Compaction, ContentBlock,
+    Decision, EpochReason, Event, Level, LiveTurn, Message, ModelRef, Op, Pending, PermissionMode,
     PreviewKind, ProviderKind, QueueId, QueuedMessage, ReadProgressInfo, ReasoningConfig,
     ReasoningControl, ReasoningKind, ReasoningLevel, RequestId, ResultPart, Role, Sampling,
     ServerEvent, ServerStatus, SessionId, SessionInfo, SessionStats, Shown, Snapshot, StopReason,
@@ -226,6 +226,89 @@ pub fn reasoning_control(cfg: &EngineConfig) -> Option<ReasoningControl> {
     }
 }
 
+/// The context policy for `cfg`'s model, reading at `read_tps` when that is known (else
+/// the configured speed, else a guess by kind).
+fn policy_for(cfg: &EngineConfig, read_tps: Option<f32>) -> ContextPolicy {
+    let local = cfg.kind.is_local();
+    let read_tps = read_tps
+        .or(cfg.read_tps)
+        .unwrap_or(if local { 100.0 } else { 20_000.0 });
+    ContextPolicy::new(
+        local,
+        cfg.window,
+        cfg.max_output,
+        read_tps,
+        &cfg.config.context,
+        cfg.strict_history,
+    )
+}
+
+/// The reasoning level a model with `control` takes for the level `level` the session had:
+/// the same when it accepts it, else the highest it accepts below it (or its lowest), and
+/// the model's own default when it cannot be set or turned off. Unknown control: kept.
+fn clamp_reasoning(
+    level: Option<ReasoningLevel>,
+    control: Option<&ReasoningControl>,
+) -> Option<ReasoningLevel> {
+    use ReasoningLevel::Off;
+    let (Some(level), Some(control)) = (level, control) else {
+        return level;
+    };
+    if !control.adjustable {
+        return None;
+    }
+    if control.levels.contains(&level) {
+        return Some(level);
+    }
+    if level == Off {
+        return None;
+    }
+    let on = || control.levels.iter().copied().filter(|l| *l != Off);
+    on().filter(|l| *l <= level).max().or_else(|| on().min())
+}
+
+/// "18K tokens", "850 tokens".
+fn tokens_words(n: u32) -> String {
+    if n >= 1000 {
+        format!("{}K tokens", (n + 500) / 1000)
+    } else {
+        format!("{n} tokens")
+    }
+}
+
+/// "2.5 min", "40 s".
+fn duration_words(secs: f32) -> String {
+    if secs >= 59.5 {
+        let min = secs / 60.0;
+        if min >= 9.95 {
+            format!("{min:.0} min")
+        } else {
+            format!("{min:.1} min").replace(".0 ", " ")
+        }
+    } else {
+        format!("{:.0} s", secs.max(1.0))
+    }
+}
+
+/// The next event of the local models hub, when the engine has its events; never, when it
+/// has not (or the hub is gone). Cancel-safe, so it can sit in every `select!`.
+async fn next_local(
+    rx: &mut Option<tokio::sync::broadcast::Receiver<crate::local_hub::LocalEvent>>,
+) -> crate::local_hub::LocalEvent {
+    use tokio::sync::broadcast::error::RecvError;
+    loop {
+        let Some(r) = rx.as_mut() else {
+            return std::future::pending().await;
+        };
+        match r.recv().await {
+            Ok(e) => return e,
+            // Missed events: the next ones still say where the server is.
+            Err(RecvError::Lagged(_)) => {}
+            Err(RecvError::Closed) => *rx = None,
+        }
+    }
+}
+
 const COMPACT_INSTRUCTION: &str = "The conversation history is about to be cleared to free context. \
 Write a summary that lets you continue the work without it. Use exactly these sections:\n\
 ## Goal\n## User instructions (verbatim)\n## State: done / in progress / next\n## Decisions and reasons\n\
@@ -244,6 +327,8 @@ struct Streamed {
     stop: StopReason,
     usage: Usage,
     timings: Option<Timings>,
+    /// How long each reasoning block took, in order ([`Shown::reasoning_ms`]).
+    reasoning_ms: Vec<u64>,
 }
 
 struct Engine {
@@ -288,8 +373,8 @@ struct Engine {
     title_logged: bool,
     /// `!` commands run so far, for their call ids.
     shell_runs: u32,
-    /// What the host gave beyond the config. Stored, not used yet (seam S0).
-    #[allow(dead_code)]
+    /// What the host gave beyond the config: where the model is readied and switched, and
+    /// the local models hub's events.
     extras: Extras,
 }
 
@@ -318,15 +403,7 @@ impl Engine {
     ) -> Self {
         let local = cfg.kind.is_local();
         let profile = if local { Profile::Lean } else { Profile::Full };
-        let read_tps = cfg.read_tps.unwrap_or(if local { 100.0 } else { 20_000.0 });
-        let policy = ContextPolicy::new(
-            local,
-            cfg.window,
-            cfg.max_output,
-            read_tps,
-            &cfg.config.context,
-            cfg.strict_history,
-        );
+        let policy = policy_for(&cfg, None);
         let project_dir = cfg.paths.sessions_dir().join(project_key(&cfg.cwd));
         let id = match cfg.resume.as_ref().and_then(|r| r.info.as_ref()) {
             Some(info) => info.id.clone(),
@@ -678,6 +755,10 @@ impl Engine {
                         self.handle_attach(tx);
                         continue;
                     }
+                    ev = next_local(&mut self.extras.local_events) => {
+                        self.local_event(ev);
+                        continue;
+                    }
                 },
             };
             if self.held && matches!(op, Op::UserMessage { .. }) {
@@ -808,9 +889,7 @@ impl Engine {
                 }
                 self.emit(Event::ReasoningChanged { level });
             }
-            Op::SetModel { model } => {
-                self.notice(Level::Warn, format!("switching to {model} inside a session is not supported yet; start a new session with --model"));
-            }
+            Op::SetModel { model } => self.set_model(model).await,
             Op::SetTitle { title } => self.set_title(title),
             Op::Command { command } => self.command(command).await,
             Op::Rewind {
@@ -1406,6 +1485,12 @@ impl Engine {
                 (2_500.0 / before.read_tps.max(1.0))
             ),
         );
+        match self.ensure_model(cancel).await {
+            Ok(()) => {}
+            Err(TurnEnd::Interrupted { .. }) => return Err("interrupted".into()),
+            Err(TurnEnd::Overflow(m)) | Err(TurnEnd::Error(m)) => return Err(m),
+            Err(TurnEnd::Shutdown) => return Err("shutting down".into()),
+        }
         let mut req = self.ctx.build_request(
             &self.cfg.model,
             4096,
@@ -1463,18 +1548,26 @@ impl Engine {
     ) -> Result<Streamed, TurnEnd> {
         let mut attempt = 0u32;
         let mut stream = loop {
-            let started = tokio::select! {
-                r = self.cfg.provider.stream(req.clone(), cancel.clone()) => r,
-                op = self.ops.recv() => {
-                    match op {
-                        Some(Op::Interrupt) => cancel.cancel(),
-                        Some(Op::Shutdown) | None => { cancel.cancel(); self.shutdown = true; return Err(TurnEnd::Shutdown); }
-                        Some(other) => self.defer(other),
+            // Kept across the ops that come meanwhile: a request that is starting (a local
+            // server loading, say) is never started again because one came.
+            let provider = self.cfg.provider.clone();
+            let starting = provider.stream(req.clone(), cancel.clone());
+            tokio::pin!(starting);
+            let started = loop {
+                tokio::select! {
+                    r = &mut starting => break r,
+                    op = self.ops.recv() => {
+                        match op {
+                            Some(Op::Interrupt) => cancel.cancel(),
+                            Some(Op::Shutdown) | None => { cancel.cancel(); self.shutdown = true; return Err(TurnEnd::Shutdown); }
+                            Some(other) => self.defer(other),
+                        }
+                        if cancel.is_cancelled() {
+                            return Err(TurnEnd::Interrupted { partial: String::new() });
+                        }
                     }
-                    if cancel.is_cancelled() {
-                        return Err(TurnEnd::Interrupted { partial: String::new() });
-                    }
-                    continue;
+                    Some(tx) = self.attach_rx.recv() => self.handle_attach(tx),
+                    ev = next_local(&mut self.extras.local_events) => self.local_event(ev),
                 }
             };
             match started {
@@ -1510,6 +1603,15 @@ impl Engine {
             compaction,
             ..Default::default()
         };
+        // Each reasoning block is timed from its start to the start of the next block (or
+        // the end of the answer).
+        let mut thinking_since: Option<Instant> = None;
+        let mut reasoning_ms = Vec::new();
+        let thought = |since: &mut Option<Instant>, ms: &mut Vec<u64>| {
+            if let Some(t) = since.take() {
+                ms.push(t.elapsed().as_millis() as u64);
+            }
+        };
         loop {
             tokio::select! {
                 ev = stream.next() => match ev {
@@ -1524,6 +1626,10 @@ impl Engine {
                         }
                         StreamEvent::BlockStart { index, kind } => {
                             live.reading = None;
+                            thought(&mut thinking_since, &mut reasoning_ms);
+                            if kind == BlockKind::Thinking {
+                                thinking_since = Some(Instant::now());
+                            }
                             self.emit(Event::BlockStart { index, kind });
                         }
                         StreamEvent::TextDelta { .. }
@@ -1546,12 +1652,13 @@ impl Engine {
                             blocks.insert(index, block);
                         }
                         StreamEvent::Finished { stop, usage, timings, notes } => {
+                            thought(&mut thinking_since, &mut reasoning_ms);
                             for n in notes {
                                 self.notice(Level::Info, n.text);
                             }
                             self.live = None;
                             let message = Message::new(Role::Assistant, blocks.into_values().collect());
-                            return Ok(Streamed { message, stop, usage, timings });
+                            return Ok(Streamed { message, stop, usage, timings, reasoning_ms });
                         }
                     },
                     Some(Err(ProviderError::Cancelled)) => {
@@ -1577,8 +1684,371 @@ impl Engine {
                     Some(other) => self.defer(other),
                 },
                 Some(tx) = self.attach_rx.recv() => self.handle_attach(tx),
+                ev = next_local(&mut self.extras.local_events) => self.local_event(ev),
             }
         }
+    }
+
+    /// One model step: ready the model, then send it the conversation. Returns the answer
+    /// and how many items the request held.
+    async fn model_step(
+        &mut self,
+        cancel: &CancellationToken,
+    ) -> Result<(Streamed, usize), TurnEnd> {
+        self.ensure_model(cancel).await?;
+        let req = self.ctx.build_request(
+            &self.cfg.model,
+            self.cfg.max_output,
+            self.sampling(),
+            ReasoningConfig {
+                level: self.reasoning,
+            },
+        );
+        let included = self.ctx.epoch_items().len();
+        self.stream_once(req, cancel).await.map(|s| (s, included))
+    }
+
+    /// Make the session's model ready to answer before a request is built ([`ModelSource`]):
+    /// a local model's server loads now, its progress going out as [`Event::Server`], and
+    /// what it reports (its real window) is applied. Without a source there is nothing to
+    /// do. An interrupt stops waiting, not the load, which other sessions may share.
+    async fn ensure_model(&mut self, cancel: &CancellationToken) -> Result<(), TurnEnd> {
+        let Some(source) = self.extras.models.clone() else {
+            return Ok(());
+        };
+        let model = self.cfg.model_ref.clone();
+        let (tx, mut progress_rx) = mpsc::unbounded_channel::<ServerEvent>();
+        let progress = move |e: ServerEvent| {
+            let _ = tx.send(e);
+        };
+        let ready = source.ready(&model, &progress, cancel);
+        tokio::pin!(ready);
+        let result = loop {
+            tokio::select! {
+                // Progress first: what was reported comes out before the outcome.
+                biased;
+                Some(e) = progress_rx.recv() => self.server_event(e),
+                r = &mut ready => break r,
+                op = self.ops.recv() => {
+                    match op {
+                        Some(Op::Interrupt) => cancel.cancel(),
+                        Some(Op::Shutdown) | None => { cancel.cancel(); self.shutdown = true; return Err(TurnEnd::Shutdown); }
+                        Some(other) => self.defer(other),
+                    }
+                    if cancel.is_cancelled() {
+                        return Err(TurnEnd::Interrupted { partial: String::new() });
+                    }
+                }
+                Some(tx) = self.attach_rx.recv() => self.handle_attach(tx),
+                // The hub tells this load through `progress` as well: its own copies wait.
+                _ = next_local(&mut self.extras.local_events) => {}
+            }
+        };
+        while let Ok(e) = progress_rx.try_recv() {
+            self.server_event(e);
+        }
+        // What the hub said of this load before it ended is said already.
+        if let Some(rx) = self.extras.local_events.as_mut() {
+            while rx.try_recv().is_ok() {}
+        }
+        match result {
+            Ok(Some(facts)) => {
+                self.apply_facts(facts);
+                Ok(())
+            }
+            Ok(None) => Ok(()),
+            Err(_) if cancel.is_cancelled() => Err(TurnEnd::Interrupted {
+                partial: String::new(),
+            }),
+            Err(e) => {
+                if self.cfg.server.is_some() || self.cfg.kind.is_local() {
+                    self.server_event(ServerEvent::Exited { code: None });
+                }
+                Err(TurnEnd::Error(e))
+            }
+        }
+    }
+
+    /// Apply what a ready model reported: its server, its real window and reading speed
+    /// (the context budgets follow), and its thinking profile.
+    fn apply_facts(&mut self, facts: ModelFacts) {
+        if self.cfg.server.as_ref() != Some(&facts.server) {
+            let ServerStatus { port, ctx, .. } = facts.server;
+            self.cfg.server = Some(facts.server);
+            self.emit(Event::Server(ServerEvent::Ready { ctx, port }));
+        }
+        if let Some(thinking) = facts.thinking
+            && self.cfg.thinking.as_ref() != Some(&thinking)
+        {
+            self.cfg.thinking = Some(thinking);
+            let level = clamp_reasoning(self.reasoning, reasoning_control(&self.cfg).as_ref());
+            if level != self.reasoning {
+                self.reasoning = level;
+                self.emit(Event::ReasoningChanged { level });
+            }
+            let extra = Self::extra_for(&self.cfg, self.reasoning);
+            if extra != self.ctx.epoch().extra {
+                // Only when the server has just loaded (its cache is empty), so nothing that
+                // was read before is read again for it.
+                let system = self.ctx.epoch().system.to_string();
+                let tools = self.ctx.epoch().tools.to_vec();
+                self.ctx.replace_system(system, tools, extra);
+            }
+        }
+        let read_tps = facts.read_tps.or(self.cfg.read_tps);
+        if facts.window != self.cfg.window || read_tps != self.cfg.read_tps {
+            self.cfg.window = facts.window;
+            self.cfg.read_tps = read_tps;
+            // Unless the model reports its speed, the one this session uses (perhaps
+            // measured) stays.
+            let tps = facts.read_tps.unwrap_or(self.ctx.policy.read_tps);
+            self.ctx.set_policy(policy_for(&self.cfg, Some(tps)));
+            let meter = self.ctx.meter();
+            self.emit(Event::Context(meter));
+        }
+    }
+
+    /// The session's local model, when it has one: its id, as the hub names it.
+    fn local_model(&self) -> Option<&str> {
+        (self.cfg.model_ref.provider == "local").then_some(self.cfg.model_ref.model.as_str())
+    }
+
+    /// An event of the local models hub: those of this session's model change its server
+    /// and go out (a server another session loaded, or one that was stopped).
+    fn local_event(&mut self, ev: crate::local_hub::LocalEvent) {
+        if self.local_model() == Some(ev.model.as_str()) {
+            self.server_event(ev.event);
+        }
+    }
+
+    /// Keep the session's server as `e` says, and tell frontends.
+    fn server_event(&mut self, e: ServerEvent) {
+        let model = self.cfg.model_ref.model.clone();
+        match &e {
+            ServerEvent::Loading { .. } => {
+                let s = self.cfg.server.get_or_insert(ServerStatus {
+                    model,
+                    port: 0,
+                    ctx: 0,
+                    ready: false,
+                });
+                s.ready = false;
+            }
+            ServerEvent::Ready { ctx, port } => {
+                self.cfg.server = Some(ServerStatus {
+                    model,
+                    port: *port,
+                    ctx: *ctx,
+                    ready: true,
+                });
+            }
+            ServerEvent::Exited { .. } => self.cfg.server = None,
+            ServerEvent::Projection { .. } | ServerEvent::Log { .. } => {}
+        }
+        self.emit(Event::Server(e));
+    }
+
+    /// `Op::SetModel`: move the session to `to` in place. The conversation is kept when the
+    /// new model can read it as it is, else a new epoch starts from what can be carried
+    /// over; either way the notice says what it costs. A local model loads on the next turn.
+    async fn set_model(&mut self, to: ModelRef) {
+        if to == self.cfg.model_ref {
+            return;
+        }
+        let Some(source) = self.extras.models.clone() else {
+            self.notice(
+                Level::Warn,
+                format!(
+                    "switching to {to} inside a session is not supported yet; start a new session with --model"
+                ),
+            );
+            return;
+        };
+        let from = self.cfg.model_ref.clone();
+        let swap = match source.switch(&from, &to).await {
+            Ok(s) => s,
+            Err(e) => {
+                self.notice(Level::Error, format!("cannot switch to {to}: {e}"));
+                return;
+            }
+        };
+        let (from_kind, from_strict) = (self.cfg.kind, self.cfg.strict_history);
+        let was_local = from_kind.is_local();
+        let cfg = &mut self.cfg;
+        cfg.provider = swap.provider;
+        cfg.model = swap.model;
+        cfg.model_ref = swap.model_ref;
+        cfg.kind = swap.kind;
+        cfg.window = swap.window;
+        cfg.thinking = swap.thinking;
+        cfg.sampling = swap.sampling;
+        cfg.read_tps = swap.read_tps;
+        cfg.strict_history = swap.strict_history;
+        cfg.server = swap.server;
+        cfg.pricing = swap.pricing;
+        let local = self.cfg.kind.is_local();
+
+        let level = clamp_reasoning(self.reasoning, reasoning_control(&self.cfg).as_ref());
+        let reasoning_changed = level != self.reasoning;
+        self.reasoning = level;
+
+        // A local model gets the lean prompt and tools, a cloud one the full ones.
+        let (system, tools) = if local == was_local {
+            (
+                self.ctx.epoch().system.to_string(),
+                self.ctx.epoch().tools.to_vec(),
+            )
+        } else {
+            let profile = if local { Profile::Lean } else { Profile::Full };
+            (self.rebuild_system(), tools::specs(&self.tools, profile))
+        };
+        let extra = Self::extra_for(&self.cfg, self.reasoning);
+        self.ctx.set_policy(policy_for(&self.cfg, None));
+        self.ctx.forget_usage();
+        self.ctx.replace_system(system, tools, extra);
+
+        let keep = self.ctx.epoch_items().is_empty()
+            || (from_kind == self.cfg.kind
+                && !from_strict
+                && !self.cfg.strict_history
+                && self.ctx.meter().used < self.ctx.policy.compact_at);
+        let carried = if keep {
+            None
+        } else {
+            let budget = (self.ctx.policy.window / 4).min(8192);
+            let carry = self.model_carry_over(&from, budget);
+            let epoch = self
+                .ctx
+                .start_epoch(EpochReason::ModelChange, Some(carry.text));
+            self.tool_state.lock().unwrap().reads.clear();
+            Some((epoch, carry.messages))
+        };
+
+        let model = self.cfg.model_ref.clone();
+        self.emit(Event::ModelChanged {
+            model: model.clone(),
+        });
+        if reasoning_changed {
+            self.emit(Event::ReasoningChanged { level });
+        }
+        if let Some((epoch, _)) = carried {
+            self.emit(Event::EpochStarted {
+                epoch,
+                reason: EpochReason::ModelChange,
+            });
+        }
+        let meter = self.ctx.meter();
+        self.emit(Event::Context(meter.clone()));
+        let at = jiff::ZonedDateTime::now()
+            .strftime("%Y-%m-%d %H:%M")
+            .to_string();
+        self.log(crate::session::Record::Resume {
+            at,
+            model: model.to_string(),
+        });
+        let text = self.switch_notice(carried.map(|c| c.1), &meter);
+        self.notice(Level::Info, text);
+    }
+
+    /// What a switch costs, in the words of its notice: re-reading the conversation for a
+    /// local model (and loading it), sending it again for a cloud one, and what was carried
+    /// over when it could not be kept.
+    fn switch_notice(&self, carried: Option<usize>, meter: &low_types::ContextMeter) -> String {
+        let name = &self.cfg.model_ref.model;
+        let tokens = tokens_words(meter.used);
+        let about = duration_words(meter.full_reread_secs);
+        let ready = self.cfg.server.as_ref().is_some_and(|s| s.ready);
+        let mut s = format!("Switched to {name}.");
+        if let Some(n) = carried {
+            let mut what = Vec::new();
+            if !self.pins.is_empty() {
+                what.push("your pins".to_string());
+            }
+            if !self.todos.is_empty() {
+                what.push("the to-dos".to_string());
+            }
+            match n {
+                0 => {}
+                1 => what.push("the last message".to_string()),
+                n => what.push(format!("the last {n} messages")),
+            }
+            let what = match what.len() {
+                0 => "a note of the switch".to_string(),
+                1 => what.remove(0),
+                _ => {
+                    let last = what.pop().unwrap_or_default();
+                    format!("{} and {last}", what.join(", "))
+                }
+            };
+            s.push_str(&format!(
+                " It cannot read this conversation as it was, so it starts over with {what} ({tokens})."
+            ));
+            if self.cfg.kind.is_local() && !ready {
+                s.push_str(&format!(
+                    " It loads on your next message, about {about} to read them."
+                ));
+            }
+        } else if self.ctx.epoch_items().is_empty() {
+            if self.cfg.kind.is_local() && !ready {
+                s.push_str(" It loads on your next message.");
+            }
+        } else if self.cfg.kind.is_local() {
+            let first = if ready {
+                "It re-reads"
+            } else {
+                "It loads on your next message and re-reads"
+            };
+            s.push_str(&format!(" {first} {tokens}, about {about}."));
+        } else {
+            s = format!("Switched to {name}; the conversation is sent again in full ({tokens}).");
+        }
+        s
+    }
+
+    /// The first message of the epoch a model switch starts when the new model cannot read
+    /// the conversation as it is: the pins, the most recent messages verbatim (newest kept
+    /// first, up to `budget` tokens in all) and the to-do list.
+    fn model_carry_over(&self, from: &ModelRef, budget: u32) -> CarryOver {
+        let mut head = self.pins_block();
+        head.push_str(&format!(
+            "(The session moved to this model from {from}. The most recent conversation, verbatim:)\n"
+        ));
+        let todos = crate::tools::todo_render(&self.todos);
+        let tail = if todos.is_empty() {
+            String::new()
+        } else {
+            format!("\nCurrent todo list:\n{todos}\n")
+        };
+        let mut left = budget.saturating_sub(self.ctx.tokens_of(&head) + self.ctx.tokens_of(&tail));
+        let mut lines = Vec::new();
+        for it in self.ctx.epoch_items().iter().rev() {
+            let Some(line) = carry_line(it) else {
+                continue;
+            };
+            let n = self.ctx.tokens_of(&line);
+            if n <= left {
+                left -= n;
+                lines.push(line);
+                continue;
+            }
+            // The newest one that does not fit whole keeps its end, and nothing older goes.
+            let bytes = (left as f32 * self.ctx.bytes_per_token()) as usize;
+            if bytes >= 200 {
+                let keep: Vec<char> = line.chars().rev().take(bytes).collect();
+                let end: String = keep.into_iter().rev().collect();
+                lines.push(format!("[…] {end}"));
+            }
+            break;
+        }
+        let messages = lines.len();
+        lines.reverse();
+        let mut text = head;
+        for l in lines {
+            text.push_str(&l);
+            text.push('\n');
+        }
+        text.push_str(&tail);
+        CarryOver { text, messages }
     }
 
     async fn run_turn(&mut self, text: String) {
@@ -1590,12 +2060,25 @@ impl Engine {
         let cancel = CancellationToken::new();
         let mut stats = TurnStats::default();
 
-        // Compact between turns when the context is nearly full.
+        // Compact between turns when the context is nearly full. The window may still be a
+        // guess (a local model that has not loaded): a compaction needs the model anyway, so
+        // it is readied first, and its real window decides.
+        let mut not_ready = None;
         if self.cfg.config.context.auto_compact
             && matches!(self.ctx.preflight(), Preflight::MustCompact { .. })
-            && let Err(e) = self.compact(&cancel).await
         {
-            self.notice(Level::Warn, format!("automatic compaction failed: {e}"));
+            match self.ensure_model(&cancel).await {
+                Ok(()) => {
+                    if matches!(self.ctx.preflight(), Preflight::MustCompact { .. })
+                        && let Err(e) = self.compact(&cancel).await
+                    {
+                        self.notice(Level::Warn, format!("automatic compaction failed: {e}"));
+                    }
+                }
+                Err(TurnEnd::Shutdown) => return,
+                // The message is still taken; its first step ends the turn with this.
+                Err(end) => not_ready = Some(end),
+            }
         }
 
         let mentioned = self.expand_mentions(&text).await;
@@ -1636,16 +2119,11 @@ impl Engine {
                 break;
             }
             step += 1;
-            let req = self.ctx.build_request(
-                &self.cfg.model,
-                self.cfg.max_output,
-                self.sampling(),
-                ReasoningConfig {
-                    level: self.reasoning,
-                },
-            );
-            let included = self.ctx.epoch_items().len();
-            let streamed = match self.stream_once(req, &cancel).await {
+            let stepped = match not_ready.take() {
+                Some(end) => Err(end),
+                None => self.model_step(&cancel).await,
+            };
+            let (streamed, included) = match stepped {
                 Ok(s) => s,
                 Err(TurnEnd::Interrupted { partial }) => {
                     let text = if partial.trim().is_empty() {
@@ -1726,7 +2204,11 @@ impl Engine {
             } else {
                 streamed.message
             };
-            let item = self.ctx.push_assistant(message);
+            let shown = Shown {
+                reasoning_ms: streamed.reasoning_ms,
+                ..Default::default()
+            };
+            let item = self.ctx.push_assistant_shown(message, shown);
             // The answer whose calls run next: their summaries are kept with it.
             let answer = item.id;
             self.emit(Event::ItemCommitted(item));
@@ -1817,6 +2299,7 @@ impl Engine {
                     Some(other) => self.defer(other),
                 },
                 Some(tx) = self.attach_rx.recv() => self.handle_attach(tx),
+                ev = next_local(&mut self.extras.local_events) => self.local_event(ev),
             }
         }
     }
@@ -1842,6 +2325,7 @@ impl Engine {
                     Some(other) => self.defer(other),
                 },
                 Some(tx) = self.attach_rx.recv() => self.handle_attach(tx),
+                ev = next_local(&mut self.extras.local_events) => self.local_event(ev),
             }
         }
     }
@@ -2286,6 +2770,7 @@ impl Engine {
                     Some(other) => self.defer(other),
                 },
                 Some(tx) = self.attach_rx.recv() => self.handle_attach(tx),
+                ev = next_local(&mut self.extras.local_events) => self.local_event(ev),
             }
         };
         // Output written just before the tool returned.
@@ -2389,6 +2874,52 @@ impl Engine {
         let spilled = admitted.spilled.map(|p| p.display().to_string());
         (admitted.tokens, spilled)
     }
+}
+
+/// What [`Engine::model_carry_over`] carried to a new model.
+struct CarryOver {
+    text: String,
+    /// The messages it holds, whole or cut.
+    messages: usize,
+}
+
+/// One item of the conversation as a carry-over shows it, or nothing for what the model
+/// does not need again (reminders, pins: those go on their own).
+fn carry_line(it: &low_types::TranscriptItem) -> Option<String> {
+    use low_types::Origin;
+    let mut parts: Vec<String> = Vec::new();
+    let mut part = |who: &str, text: &str| {
+        let text = text.trim();
+        if !text.is_empty() {
+            parts.push(format!("[{who}] {text}"));
+        }
+    };
+    match it.origin {
+        Origin::User | Origin::Mention => {
+            // The message itself; the reminders that rode on it are not carried.
+            if let Some(ContentBlock::Text { text }) = it.message.content.first() {
+                part("user", text);
+            }
+        }
+        Origin::Assistant => {
+            part("assistant", &it.message.text());
+            for (_, name, input) in it.message.tool_uses() {
+                let input: String = input.to_string().chars().take(300).collect();
+                part(&format!("assistant called {name}"), &input);
+            }
+        }
+        Origin::ToolResults => {
+            for b in &it.message.content {
+                if let ContentBlock::ToolResult { content, .. } = b {
+                    let out: String = low_types::result_text(content).chars().take(1000).collect();
+                    part("tool result", &out);
+                }
+            }
+        }
+        Origin::Summary => part("earlier summary", &it.message.text()),
+        Origin::Reminder | Origin::Pin => {}
+    }
+    (!parts.is_empty()).then(|| parts.join("\n"))
 }
 
 /// What `@` mentions in a message attach.
@@ -4741,5 +5272,731 @@ mod tests {
         h2.send(Op::RewindPreview { to: third });
         let events = until(&mut rx2, |e| matches!(e, Event::RewindPreview { .. })).await;
         assert_eq!(events.last(), Some(&expected));
+    }
+
+    /// A [`ModelSource`] for tests: its first `ready` reports `progress`, then each answers
+    /// `outcome` (or waits for its cancel, when `hold`); `switch` hands out the swaps it holds.
+    struct FakeSource {
+        progress: Mutex<Vec<ServerEvent>>,
+        outcome: Mutex<Result<Option<ModelFacts>, String>>,
+        hold: bool,
+        readies: Mutex<Vec<(ModelRef, CancellationToken)>>,
+        swaps: Vec<ModelSwap>,
+        switch_error: Option<String>,
+    }
+
+    impl FakeSource {
+        fn new(outcome: Result<Option<ModelFacts>, String>) -> Self {
+            Self {
+                progress: Mutex::new(Vec::new()),
+                outcome: Mutex::new(outcome),
+                hold: false,
+                readies: Mutex::new(Vec::new()),
+                swaps: Vec::new(),
+                switch_error: None,
+            }
+        }
+
+        fn cloud() -> Self {
+            Self::new(Ok(None))
+        }
+
+        fn with_swap(mut self, swap: ModelSwap) -> Self {
+            self.swaps.push(swap);
+            self
+        }
+
+        fn readied(&self) -> Vec<ModelRef> {
+            self.readies
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|r| r.0.clone())
+                .collect()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ModelSource for FakeSource {
+        async fn ready(
+            &self,
+            model: &ModelRef,
+            progress: &(dyn Fn(ServerEvent) + Send + Sync),
+            cancel: &CancellationToken,
+        ) -> Result<Option<ModelFacts>, String> {
+            self.readies
+                .lock()
+                .unwrap()
+                .push((model.clone(), cancel.clone()));
+            let events = std::mem::take(&mut *self.progress.lock().unwrap());
+            for e in events {
+                progress(e);
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            if self.hold {
+                cancel.cancelled().await;
+                return Err("gave up waiting".into());
+            }
+            self.outcome.lock().unwrap().clone()
+        }
+
+        async fn switch(&self, _from: &ModelRef, to: &ModelRef) -> Result<ModelSwap, String> {
+            if let Some(e) = &self.switch_error {
+                return Err(e.clone());
+            }
+            self.swaps
+                .iter()
+                .find(|s| s.model_ref == *to)
+                .cloned()
+                .ok_or_else(|| format!("{to} is not known"))
+        }
+    }
+
+    fn swap_to(provider: Arc<dyn Provider>, to: ModelRef, kind: ProviderKind) -> ModelSwap {
+        ModelSwap {
+            provider,
+            model: to.model.clone(),
+            model_ref: to,
+            kind,
+            window: 32_768,
+            thinking: None,
+            sampling: SamplingProfiles::default(),
+            read_tps: Some(1000.0),
+            strict_history: false,
+            server: None,
+            pricing: None,
+        }
+    }
+
+    fn with_source(cfg: EngineConfig, source: &Arc<FakeSource>) -> EngineHandle {
+        let models: Arc<dyn ModelSource> = source.clone();
+        spawn_with(
+            cfg,
+            Extras {
+                models: Some(models),
+                local_events: None,
+            },
+        )
+    }
+
+    /// A [`MockProvider`] that takes `pause` over each block of its replies.
+    struct Paced {
+        inner: MockProvider,
+        pause: Duration,
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for Paced {
+        fn id(&self) -> &str {
+            self.inner.id()
+        }
+
+        fn kind(&self) -> ProviderKind {
+            ProviderKind::Mock
+        }
+
+        async fn list_models(&self) -> Result<Vec<low_types::ModelInfo>, ProviderError> {
+            self.inner.list_models().await
+        }
+
+        async fn stream(
+            &self,
+            req: ChatRequest,
+            cancel: CancellationToken,
+        ) -> Result<low_providers::EventStream, ProviderError> {
+            let pause = self.pause;
+            let events = self.inner.stream(req, cancel).await?;
+            Ok(Box::pin(events.then(move |ev| async move {
+                if matches!(ev, Ok(StreamEvent::BlockStop { .. })) {
+                    tokio::time::sleep(pause).await;
+                }
+                ev
+            })))
+        }
+
+        fn cache_profile(&self) -> low_providers::CacheProfile {
+            self.inner.cache_profile()
+        }
+    }
+
+    fn sent(mock: &MockProvider, i: usize) -> String {
+        serde_json::to_string(&*mock.requests.lock().unwrap()[i].messages).unwrap()
+    }
+
+    fn switched(e: &Event) -> bool {
+        matches!(e, Event::Notice { level: Level::Info, text } if text.starts_with("Switched to"))
+    }
+
+    fn session_log(paths: &Paths, cwd: &std::path::Path, snap: &Snapshot) -> PathBuf {
+        paths
+            .sessions_dir()
+            .join(project_key(cwd))
+            .join(format!("{}.jsonl", snap.session.id.0))
+    }
+
+    #[tokio::test]
+    async fn a_switch_to_a_model_of_the_same_kind_keeps_the_conversation_and_is_resumed_on() {
+        let dir = tmp("switch-keep");
+        let a = Arc::new(MockProvider::new([MockReply::text("first answer")]));
+        let b = Arc::new(MockProvider::new([MockReply::text("second answer")]));
+        let other = ModelRef::new("mock", "other-model");
+        let source = Arc::new(FakeSource::cloud().with_swap(swap_to(
+            b.clone(),
+            other.clone(),
+            ProviderKind::Mock,
+        )));
+        let cfg = config(a.clone(), dir.clone(), true, PermissionMode::Ask);
+        let paths = cfg.paths.clone();
+        let handle = with_source(cfg, &source);
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage {
+            text: "hello".into(),
+        });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+
+        handle.send(Op::SetModel {
+            model: other.clone(),
+        });
+        let events = until(&mut rx, switched).await;
+        assert!(events.contains(&Event::ModelChanged {
+            model: other.clone()
+        }));
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, Event::EpochStarted { .. }))
+        );
+        assert!(events.iter().any(|e| matches!(e, Event::Context(_))));
+        assert_eq!(handle.attach().await.unwrap().0.model, other);
+
+        handle.send(Op::UserMessage {
+            text: "and now?".into(),
+        });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        assert_eq!(a.request_count(), 1);
+        assert_eq!(b.request_count(), 1);
+        assert_eq!(b.requests.lock().unwrap()[0].model, "other-model");
+        let next = sent(&b, 0);
+        // The whole conversation, as the first model had it, then the new message.
+        assert!(
+            next.starts_with(sent(&a, 0).trim_end_matches(']')),
+            "{next}"
+        );
+        assert!(next.contains("first answer") && next.contains("and now?"));
+
+        handle.send(Op::Shutdown);
+        let loaded = crate::session::load(&session_log(&paths, &dir, &snap)).unwrap();
+        assert_eq!(loaded.model, "mock/other-model");
+    }
+
+    #[tokio::test]
+    async fn a_switch_to_another_kind_starts_an_epoch_with_what_it_carries_over() {
+        let dir = tmp("switch-carry");
+        let a = Arc::new(MockProvider::new([MockReply::text("The parser is small.")]));
+        let b = Arc::new(MockProvider::new([MockReply::text("Il est petit.")]));
+        let plan = ModelRef::new("chatgpt", "gpt-5.1");
+        let source = Arc::new(FakeSource::cloud().with_swap(swap_to(
+            b.clone(),
+            plan.clone(),
+            ProviderKind::OpenAiResponses,
+        )));
+        let handle = with_source(config(a.clone(), dir, true, PermissionMode::Ask), &source);
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::Command {
+            command: Command::Pin {
+                text: "answer in French".into(),
+            },
+        });
+        handle.send(Op::UserMessage {
+            text: "explain the parser".into(),
+        });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+
+        handle.send(Op::SetModel {
+            model: plan.clone(),
+        });
+        let events = until(&mut rx, switched).await;
+        let changed = events
+            .iter()
+            .position(|e| {
+                *e == Event::ModelChanged {
+                    model: plan.clone(),
+                }
+            })
+            .unwrap();
+        let epoch = events
+            .iter()
+            .position(|e| {
+                matches!(
+                    e,
+                    Event::EpochStarted {
+                        reason: EpochReason::ModelChange,
+                        ..
+                    }
+                )
+            })
+            .unwrap();
+        assert!(changed < epoch);
+        let Some(Event::Notice { text, .. }) = events.last() else {
+            unreachable!()
+        };
+        assert!(
+            text.contains("starts over with your pins and the last 2 messages"),
+            "{text}"
+        );
+
+        handle.send(Op::UserMessage {
+            text: "and in French?".into(),
+        });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        let reqs = b.requests.lock().unwrap();
+        let carried = reqs[0].messages[0].text();
+        assert!(carried.contains("answer in French"), "{carried}");
+        assert!(carried.contains("[user] explain the parser"), "{carried}");
+        assert!(
+            carried.contains("[assistant] The parser is small."),
+            "{carried}"
+        );
+        assert!(carried.contains("from mock/mock-model"), "{carried}");
+        assert_eq!(reqs[0].messages.len(), 2);
+        assert_eq!(reqs[0].messages[1].text(), "and in French?");
+    }
+
+    #[tokio::test]
+    async fn a_failed_switch_says_why_and_changes_nothing() {
+        let dir = tmp("switch-fail");
+        let a = Arc::new(MockProvider::new([MockReply::text("still here")]));
+        let mut source = FakeSource::cloud();
+        source.switch_error = Some("no key for openai".into());
+        let source = Arc::new(source);
+        let handle = with_source(config(a.clone(), dir, true, PermissionMode::Ask), &source);
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::SetModel {
+            model: ModelRef::new("openai", "gpt-5"),
+        });
+        let events = until(&mut rx, |e| matches!(e, Event::Notice { .. })).await;
+        assert_eq!(
+            events,
+            [Event::Notice {
+                level: Level::Error,
+                text: "cannot switch to openai/gpt-5: no key for openai".into()
+            }]
+        );
+        let snap = handle.attach().await.unwrap().0;
+        assert_eq!(snap.model, ModelRef::new("mock", "mock-model"));
+        handle.send(Op::UserMessage { text: "hi".into() });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        assert_eq!(a.request_count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_switch_sent_during_a_turn_applies_after_it() {
+        let dir = tmp("switch-later");
+        let a = Arc::new(Paced {
+            inner: MockProvider::new([MockReply::text("slow answer")]),
+            pause: Duration::from_millis(150),
+        });
+        let b = Arc::new(MockProvider::new([MockReply::text("from b")]));
+        let other = ModelRef::new("mock", "other-model");
+        let source = Arc::new(FakeSource::cloud().with_swap(swap_to(
+            b.clone(),
+            other.clone(),
+            ProviderKind::Mock,
+        )));
+        let handle = with_source(config(a.clone(), dir, true, PermissionMode::Ask), &source);
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage { text: "go".into() });
+        until(&mut rx, |e| matches!(e, Event::BlockStart { .. })).await;
+        handle.send(Op::SetModel {
+            model: other.clone(),
+        });
+        let events = until(&mut rx, switched).await;
+        let finished = events
+            .iter()
+            .position(|e| matches!(e, Event::TurnFinished { .. }))
+            .unwrap();
+        let changed = events
+            .iter()
+            .position(|e| {
+                *e == Event::ModelChanged {
+                    model: other.clone(),
+                }
+            })
+            .unwrap();
+        assert!(finished < changed, "{events:?}");
+        assert_eq!(a.inner.request_count(), 1);
+        handle.send(Op::UserMessage {
+            text: "again".into(),
+        });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        assert_eq!(b.request_count(), 1);
+        assert_eq!(a.inner.request_count(), 1);
+    }
+
+    fn local_config(provider: Arc<dyn Provider>, cwd: PathBuf, model: &str) -> EngineConfig {
+        let mut cfg = config(provider, cwd, true, PermissionMode::Ask);
+        cfg.model = model.into();
+        cfg.model_ref = ModelRef::new("local", model);
+        cfg.kind = ProviderKind::LlamaServer;
+        cfg.read_tps = Some(100.0);
+        cfg
+    }
+
+    fn facts(window: u32, port: u16, model: &str) -> ModelFacts {
+        ModelFacts {
+            window,
+            read_tps: None,
+            server: ServerStatus {
+                model: model.into(),
+                port,
+                ctx: window,
+                ready: true,
+            },
+            thinking: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn switching_between_local_models_is_priced_and_the_new_one_loads_on_the_next_turn() {
+        let dir = tmp("switch-local");
+        let a = Arc::new(MockProvider::new([MockReply::text("qwen answers")]));
+        let b = Arc::new(MockProvider::new([MockReply::text("granite answers")]));
+        let granite = ModelRef::new("local", "granite-4.2-3b");
+        let mut swap = swap_to(b.clone(), granite.clone(), ProviderKind::LlamaServer);
+        swap.read_tps = Some(100.0);
+        let source = Arc::new(
+            FakeSource::new(Ok(Some(facts(32_768, 8081, "granite-4.2-3b")))).with_swap(swap),
+        );
+        let mut cfg = local_config(a.clone(), dir, "qwen3-4b");
+        cfg.server = Some(ServerStatus {
+            model: "qwen3-4b".into(),
+            port: 8080,
+            ctx: 32_768,
+            ready: true,
+        });
+        let handle = with_source(cfg, &source);
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage {
+            text: "hello".into(),
+        });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+
+        handle.send(Op::SetModel {
+            model: granite.clone(),
+        });
+        let events = until(&mut rx, switched).await;
+        let Some(Event::Notice { text, .. }) = events.last() else {
+            unreachable!()
+        };
+        assert!(
+            text.starts_with(
+                "Switched to granite-4.2-3b. It loads on your next message and re-reads "
+            ) && text.contains(" tokens, about ")
+                && text.ends_with(" s."),
+            "{text}"
+        );
+        // The old model's server is not this session's any more.
+        assert_eq!(handle.attach().await.unwrap().0.server, None);
+
+        handle.send(Op::UserMessage {
+            text: "and you?".into(),
+        });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        assert_eq!(
+            source.readied().last(),
+            Some(&granite),
+            "the new model is readied before its first request"
+        );
+        assert!(sent(&b, 0).contains("qwen answers"));
+        let snap = handle.attach().await.unwrap().0;
+        assert_eq!(snap.server.map(|s| s.port), Some(8081));
+    }
+
+    #[tokio::test]
+    async fn a_turn_readies_the_model_first_and_shows_its_progress_in_order() {
+        let dir = tmp("ready-order");
+        let mock = Arc::new(MockProvider::new([
+            MockReply::text("loaded and answering"),
+            MockReply::text("again"),
+        ]));
+        let source = FakeSource::new(Ok(Some(facts(32_768, 8080, "granite-4.2-3b"))));
+        *source.progress.lock().unwrap() = vec![
+            ServerEvent::Loading {
+                model: "granite-4.2-3b".into(),
+            },
+            ServerEvent::Projection {
+                needed_mib: 3000,
+                free_mib: 9000,
+            },
+            ServerEvent::Ready {
+                ctx: 32_768,
+                port: 8080,
+            },
+        ];
+        let source = Arc::new(source);
+        let mut cfg = local_config(mock.clone(), dir, "granite-4.2-3b");
+        cfg.window = 8192;
+        let handle = with_source(cfg, &source);
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        assert_eq!(snap.meter.window, 8192);
+        handle.send(Op::UserMessage {
+            text: "hello".into(),
+        });
+        let events = run_until_finished(&mut rx, &handle, |_| None).await;
+        let server: Vec<&ServerEvent> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Server(s) => Some(s),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            matches!(
+                server[..],
+                [
+                    ServerEvent::Loading { .. },
+                    ServerEvent::Projection { .. },
+                    ServerEvent::Ready { port: 8080, .. }
+                ]
+            ),
+            "{server:?}"
+        );
+        // The real window is known before anything is asked of the model.
+        let ready = events
+            .iter()
+            .position(|e| matches!(e, Event::Server(ServerEvent::Ready { .. })))
+            .unwrap();
+        let window = events
+            .iter()
+            .position(|e| matches!(e, Event::Context(m) if m.window == 32_768))
+            .unwrap();
+        let answer = events
+            .iter()
+            .position(|e| matches!(e, Event::BlockStart { .. }))
+            .unwrap();
+        assert!(ready < window && window < answer, "{events:?}");
+        let snap = handle.attach().await.unwrap().0;
+        assert_eq!(
+            snap.server.as_ref().map(|s| (s.port, s.ready)),
+            Some((8080, true))
+        );
+        assert_eq!(snap.meter.window, 32_768);
+
+        // Ready already: the next turn says nothing of the server.
+        handle.send(Op::UserMessage {
+            text: "again".into(),
+        });
+        let events = run_until_finished(&mut rx, &handle, |_| None).await;
+        assert!(!events.iter().any(|e| matches!(e, Event::Server(_))));
+        assert_eq!(source.readied().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn an_interrupt_while_the_model_loads_ends_the_turn_and_only_stops_waiting() {
+        let dir = tmp("ready-cancel");
+        let mock = Arc::new(MockProvider::new([]));
+        let mut source = FakeSource::new(Ok(None));
+        source.hold = true;
+        *source.progress.lock().unwrap() = vec![ServerEvent::Loading {
+            model: "granite-4.2-3b".into(),
+        }];
+        let source = Arc::new(source);
+        let handle = with_source(local_config(mock.clone(), dir, "granite-4.2-3b"), &source);
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage {
+            text: "hello".into(),
+        });
+        until(&mut rx, |e| {
+            matches!(e, Event::Server(ServerEvent::Loading { .. }))
+        })
+        .await;
+        // A frontend can still attach while it loads.
+        let (snap, _) = handle.attach().await.unwrap();
+        assert!(snap.busy);
+        handle.send(Op::Interrupt);
+        let events = run_until_finished(&mut rx, &handle, |_| None).await;
+        assert!(matches!(
+            events.last(),
+            Some(Event::TurnFinished {
+                reason: StopReason::Interrupted,
+                ..
+            })
+        ));
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, Event::Server(ServerEvent::Exited { .. })))
+        );
+        assert!(source.readies.lock().unwrap()[0].1.is_cancelled());
+        assert_eq!(mock.request_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_model_that_cannot_load_ends_the_turn_with_its_error() {
+        let dir = tmp("ready-error");
+        let mock = Arc::new(MockProvider::new([]));
+        let why = "granite-4.2-3b needs 6.1 GB and 3.2 GB is free";
+        let source = Arc::new(FakeSource::new(Err(why.into())));
+        let handle = with_source(local_config(mock.clone(), dir, "granite-4.2-3b"), &source);
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage {
+            text: "hello".into(),
+        });
+        let events = run_until_finished(&mut rx, &handle, |_| None).await;
+        let exited = events
+            .iter()
+            .position(|e| matches!(e, Event::Server(ServerEvent::Exited { code: None })))
+            .unwrap();
+        let notice = events
+            .iter()
+            .position(|e| matches!(e, Event::Notice { level: Level::Error, text } if text == why))
+            .unwrap();
+        assert!(exited < notice);
+        assert!(matches!(
+            events.last(),
+            Some(Event::TurnFinished { reason: StopReason::Other { detail }, .. }) if detail == why
+        ));
+        assert_eq!(mock.request_count(), 0);
+        assert_eq!(handle.attach().await.unwrap().0.server, None);
+    }
+
+    #[tokio::test]
+    async fn the_real_window_decides_whether_a_turn_compacts_first() {
+        let dir = tmp("ready-window");
+        let big = "the build log says the linker failed ".repeat(400);
+        let first = Arc::new(MockProvider::new([MockReply::text("noted")]));
+        let cfg = config(first.clone(), dir.clone(), true, PermissionMode::Ask);
+        let paths = cfg.paths.clone();
+        let handle = spawn(cfg);
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage { text: big.clone() });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        handle.send(Op::Shutdown);
+        drop(rx);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        // Resumed with a provisional window it would not fit in: the real one is asked
+        // for first, and it fits.
+        let loaded = crate::session::load(&session_log(&paths, &dir, &snap)).unwrap();
+        let second = Arc::new(MockProvider::new([MockReply::text("fits")]));
+        let mut cfg = config(second.clone(), dir, true, PermissionMode::Ask);
+        cfg.window = 2048;
+        cfg.resume = Some(loaded);
+        let source = Arc::new(FakeSource::new(Ok(Some(facts(65_536, 8080, "mock-model")))));
+        let handle = with_source(cfg, &source);
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        assert!(snap.meter.used > snap.meter.compact_at, "{:?}", snap.meter);
+        handle.send(Op::UserMessage {
+            text: "what failed?".into(),
+        });
+        let events = run_until_finished(&mut rx, &handle, |_| None).await;
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, Event::CompactionStarted(_)))
+        );
+        assert_eq!(second.request_count(), 1);
+        let req = sent(&second, 0);
+        assert!(req.contains("the linker failed") && req.contains("what failed?"));
+        assert_eq!(handle.attach().await.unwrap().0.meter.window, 65_536);
+    }
+
+    #[tokio::test]
+    async fn hub_events_of_the_sessions_model_reach_it_while_it_is_idle() {
+        use crate::local_hub::LocalEvent;
+        let dir = tmp("hub-events");
+        let (tx, rx_hub) = tokio::sync::broadcast::channel(16);
+        let mut cfg = local_config(Arc::new(MockProvider::new([])), dir, "granite-4.2-3b");
+        cfg.server = Some(ServerStatus {
+            model: "granite-4.2-3b".into(),
+            port: 8080,
+            ctx: 32_768,
+            ready: true,
+        });
+        let handle = spawn_with(
+            cfg,
+            Extras {
+                models: None,
+                local_events: Some(rx_hub),
+            },
+        );
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        let stop = ServerEvent::Exited { code: None };
+        tx.send(LocalEvent {
+            model: "qwen3-4b".into(),
+            event: stop.clone(),
+        })
+        .unwrap();
+        tx.send(LocalEvent {
+            model: "granite-4.2-3b".into(),
+            event: stop.clone(),
+        })
+        .unwrap();
+        let events = until(&mut rx, |e| matches!(e, Event::Server(_))).await;
+        assert_eq!(events, [Event::Server(stop)]);
+        assert_eq!(handle.attach().await.unwrap().0.server, None);
+
+        // Another session loads it again: this one sees it ready.
+        for event in [
+            ServerEvent::Loading {
+                model: "granite-4.2-3b".into(),
+            },
+            ServerEvent::Ready {
+                ctx: 16_384,
+                port: 8090,
+            },
+        ] {
+            tx.send(LocalEvent {
+                model: "granite-4.2-3b".into(),
+                event,
+            })
+            .unwrap();
+        }
+        until(&mut rx, |e| {
+            matches!(e, Event::Server(ServerEvent::Ready { .. }))
+        })
+        .await;
+        let server = handle.attach().await.unwrap().0.server.unwrap();
+        assert_eq!(
+            (server.port, server.ctx, server.ready),
+            (8090, 16_384, true)
+        );
+    }
+
+    #[tokio::test]
+    async fn reasoning_time_is_kept_with_the_answer_and_replayed_from_the_log() {
+        let dir = tmp("reasoning-ms");
+        let paced = Arc::new(Paced {
+            inner: MockProvider::new([
+                MockReply::text("It is 42.").with_thinking("Let me add them up.")
+            ]),
+            pause: Duration::from_millis(80),
+        });
+        let cfg = config(paced, dir.clone(), true, PermissionMode::Ask);
+        let paths = cfg.paths.clone();
+        let handle = spawn(cfg);
+        let (snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage {
+            text: "what is it?".into(),
+        });
+        let events = run_until_finished(&mut rx, &handle, |_| None).await;
+        let answer = events
+            .iter()
+            .find_map(|e| match e {
+                Event::ItemCommitted(i) if i.origin == low_types::Origin::Assistant => {
+                    Some(i.clone())
+                }
+                _ => None,
+            })
+            .unwrap();
+        let ms = answer.shown.reasoning_ms.clone();
+        // One block, timed to the start of the text after it (not the text's own pause).
+        assert_eq!(ms.len(), 1, "{ms:?}");
+        assert!((70..160).contains(&ms[0]), "{ms:?}");
+        handle.send(Op::Shutdown);
+
+        let loaded = crate::session::load(&session_log(&paths, &dir, &snap)).unwrap();
+        let replayed = loaded.items.iter().find(|i| i.id == answer.id).unwrap();
+        assert_eq!(replayed.shown.reasoning_ms, ms);
     }
 }
