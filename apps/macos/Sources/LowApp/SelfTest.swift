@@ -31,8 +31,13 @@ import LowProtocol
 ///   the window wakes it legitimately; the egui self-test reports the same).
 /// - `idle_cpu_ms_2s`, `host_idle_cpu_ms_2s`: CPU time each process used while idle.
 /// - `cells`: cells in the session at the end. At least 2: the question and the answer.
+/// - `term_idle_updates_2s`: host event batches applied in two idle seconds with the
+///   session in the terminal view (10.5). Must be 0.
+/// - `jump_distance`, `jump_pill`: "Jump to latest" from the top of 400 rows of mixed
+///   height (1.4): how far from the end the view landed (at most 1) and whether the pill
+///   stayed (it must not).
 @MainActor final class SelfTest {
-    private let model: AppModel
+    let model: AppModel
     private let options: LaunchOptions
     private var firstFrameMs: Double?
     private var frameWaiters: [CheckedContinuation<Void, Never>] = []
@@ -96,6 +101,8 @@ import LowProtocol
         let host1 = host.flatMap(Self.usage(of:))
         let idleUpdates = model.batchesApplied - batches
         let cells = session.transcript.cells.count
+        let termIdle = await terminalIdle(session)
+        let jump = await jumpFromTop()
 
         report(
             [
@@ -108,7 +115,10 @@ import LowProtocol
                 ("idle_cpu_ms_2s", number(Self.cpuDelta(app0, app1), digits: 1)),
                 ("host_idle_cpu_ms_2s", number(Self.cpuDelta(host0, host1), digits: 1)),
                 ("cells", "\(cells)"),
-            ], ok: idleUpdates == 0 && cells >= 2)
+                ("term_idle_updates_2s", "\(termIdle)"),
+                ("jump_distance", number(jump.distance, digits: 1)),
+                ("jump_pill", jump.pill ? "true" : "false"),
+            ], ok: idleUpdates == 0 && cells >= 2 && termIdle == 0 && jump.ok)
     }
 
     /// The session the test talks to, selected and shown in the window. `nil` once the
