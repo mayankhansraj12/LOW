@@ -97,6 +97,7 @@ struct OnboardingRouteTests {
         let m = app.onboarding
         m.getStarted()
         m.choose(.cloud)
+        m.cloud.choose(.anthropic)
         m.cloud.setKey("test-key-not-real")
         await m.cloud.test()
         await host.settle()

@@ -214,7 +214,8 @@ struct OnboardingPathsTests {
         h.model.choose(.cloud)
         await h.drain()
         let cloud = h.model.cloud
-        #expect(cloud.provider == .anthropic)
+        #expect(cloud.provider == .chatgpt, "the first provider")
+        cloud.choose(.anthropic)
         #expect(!cloud.canTest, "no key yet")
         cloud.setKey("test-key-not-real")
         #expect(cloud.canTest)

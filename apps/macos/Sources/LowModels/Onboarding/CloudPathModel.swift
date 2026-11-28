@@ -4,10 +4,14 @@ import LowProtocol
 import Observation
 
 extension OnboardingModel {
-    /// Step 2, "Cloud API key" (ui-spec 6.3): a provider, its key, a test of the key
-    /// (`validate_key`), and the model to use from the list the test returns.
+    /// Step 2, "Cloud" (ui-spec 6.3): a provider, its key, a test of the key
+    /// (`validate_key`), and the model to use from the list the test returns. ChatGPT
+    /// signs in instead: "Continue with ChatGPT" starts a `sign_in` job, the browser opens
+    /// its page, and the model list (`list_models`) follows once the account allows plan
+    /// use.
     @MainActor @Observable public final class CloudPath {
         public enum Provider: String, Hashable, Sendable, CaseIterable, Identifiable {
+            case chatgpt
             case anthropic
             case openai
             case openrouter
@@ -17,6 +21,7 @@ extension OnboardingModel {
 
             public var title: String {
                 switch self {
+                case .chatgpt: "ChatGPT"
                 case .anthropic: "Anthropic"
                 case .openai: "OpenAI"
                 case .openrouter: "OpenRouter"
@@ -26,15 +31,21 @@ extension OnboardingModel {
             /// The line beside it, as the onboarding mockup words it.
             public var detail: String {
                 switch self {
+                case .chatgpt: "Use your ChatGPT plan"
                 case .anthropic: "Claude models"
                 case .openai: "GPT models"
                 case .openrouter: "Models from many vendors with one key"
                 }
             }
 
-            /// Where to create a key (`CloudProvider::key_url` of `low_view::app`).
-            public var keyPage: URL {
+            /// It signs in instead of taking a key.
+            public var signsIn: Bool { self == .chatgpt }
+
+            /// Where to create a key (`CloudProvider::key_url` of `low_view::app`); none for
+            /// a provider that signs in.
+            public var keyPage: URL? {
                 switch self {
+                case .chatgpt: nil
                 case .anthropic: URL(string: "https://console.anthropic.com/settings/keys")!
                 case .openai: URL(string: "https://platform.openai.com/api-keys")!
                 case .openrouter: URL(string: "https://openrouter.ai/settings/keys")!
@@ -53,7 +64,17 @@ extension OnboardingModel {
             case failed(String)
         }
 
-        public private(set) var provider: Provider = .anthropic
+        /// A sign-in (`sign_in` job), as the ChatGPT card shows it.
+        public enum SignInStep: Hashable, Sendable {
+            case idle
+            /// Waiting for the browser: the job once `jobs.start` answered, and the page the
+            /// browser was sent to once the host gave it.
+            case waiting(JobID?, page: URL?)
+            /// Why it failed, in the host's words (the plan's strings).
+            case failed(String)
+        }
+
+        public private(set) var provider: Provider = .chatgpt
         public private(set) var key = Secret()
         public private(set) var check: Check = .idle
         /// The model list is read after a test that listed none (OpenRouter).
@@ -67,7 +88,16 @@ extension OnboardingModel {
         /// "Use a different key" was pressed for a key found already.
         public private(set) var usesDifferentKey = false
 
+        /// The ChatGPT sign-in under way, or how the last one ended.
+        public private(set) var signIn: SignInStep = .idle
+        /// Who is signed in to ChatGPT: from `keys.status`, or the sign-in that just ended.
+        public private(set) var account: Account?
+        /// The sign-in that just ended was the first to allow plan use: say so once.
+        public private(set) var firstTime = false
+
         @ObservationIgnored private let ctx: OnboardingContext
+        /// Sign-in jobs whose page was opened already: once per job.
+        @ObservationIgnored private var opened: Set<JobID> = []
         @ObservationIgnored private var generation = 0
         @ObservationIgnored private var keysRead = false
 
@@ -79,7 +109,9 @@ extension OnboardingModel {
 
         /// A key the host has already for this provider, unless the user wants another.
         public var savedKey: KeyStatus? {
-            guard !usesDifferentKey, let status = saved[provider.id] else { return nil }
+            guard !provider.signsIn, !usesDifferentKey, let status = saved[provider.id] else {
+                return nil
+            }
             switch status.source {
             case .env, .keychain, .file: return status
             case .missing, .unknown: return nil
@@ -112,12 +144,36 @@ extension OnboardingModel {
             }
         }
 
-        /// A test that passed.
-        public var passed: Bool { check == .works }
+        /// A test that passed, or (ChatGPT) an account that allows plan use.
+        public var passed: Bool {
+            provider.signsIn ? SignIn.isReady(account) : check == .works
+        }
 
         /// "Test" applies: a key is typed or found, and no test is running.
         public var canTest: Bool {
-            check != .testing && (savedKey != nil || !key.isBlank)
+            !provider.signsIn && check != .testing && (savedKey != nil || !key.isBlank)
+        }
+
+        /// The browser is open for a sign-in.
+        public var isSigningIn: Bool {
+            if case .waiting = signIn { return true }
+            return false
+        }
+
+        /// "Continue with ChatGPT" applies: ChatGPT is chosen and no sign-in is under way.
+        public var canSignIn: Bool { provider.signsIn && !isSigningIn }
+
+        /// The line under the card: who is signed in, whether plan use is allowed, or that
+        /// the sign-in expired.
+        public var accountText: String? {
+            guard provider.signsIn, let account, account.state != .none else { return nil }
+            return SignIn.status(account)
+        }
+
+        /// The error of the last sign-in, in the host's words.
+        public var signInError: String? {
+            if case .failed(let message) = signIn { return message }
+            return nil
         }
 
         /// The model picker is enabled after a test that passed.
@@ -143,10 +199,12 @@ extension OnboardingModel {
 
         public func choose(_ provider: Provider) {
             guard provider != self.provider else { return }
+            cancelSignIn()
             self.provider = provider
             key = Secret()
             usesDifferentKey = false
             reset()
+            listIfSignedIn()
         }
 
         public func setKey(_ text: String) {
@@ -168,7 +226,51 @@ extension OnboardingModel {
 
         /// "Where do I get a key?": the provider's page.
         public func openKeyPage() {
-            ctx.env.urls.open(provider.keyPage)
+            if let page = provider.keyPage { ctx.env.urls.open(page) }
+        }
+
+        // MARK: ChatGPT
+
+        /// "Continue with ChatGPT": start a `sign_in` job. Its page opens in the browser
+        /// once the host gives it; nothing secret travels either way. `consent` asks for
+        /// plan use again; `fresh` registers LOW again ("Register again").
+        public func startSignIn(consent: Bool = false, fresh: Bool = false) async {
+            guard canSignIn else { return }
+            reset()
+            firstTime = false
+            signIn = .waiting(nil, page: nil)
+            let current = generation
+            do {
+                let id = try await ctx.jobs.start(
+                    .signIn(provider: provider.id, consent: consent, fresh: fresh)
+                ) { [weak self] job in
+                    self?.signedIn(job, generation: current)
+                }
+                // Cancelled (or another provider chosen) before the host answered.
+                if current != generation {
+                    ctx.jobs.forget(id)
+                    try? await ctx.jobs.cancel(id)
+                }
+            } catch {
+                if current == generation { signIn = .failed(OnboardingContext.describe(error)) }
+            }
+        }
+
+        /// "Cancel" while the browser is open: the host closes its listener.
+        public func cancelSignIn() {
+            guard case .waiting(let id, _) = signIn else { return }
+            signIn = .idle
+            generation += 1
+            // Not answered yet: `startSignIn` cancels it when it is.
+            guard let id else { return }
+            ctx.jobs.forget(id)
+            let jobs = ctx.jobs
+            ctx.spawn { try? await jobs.cancel(id) }
+        }
+
+        /// "Open the page again", in case the browser window was closed.
+        public func reopenSignInPage() {
+            if case .waiting(_, let page?) = signIn { ctx.env.urls.open(page) }
         }
 
         /// "Test": ask the provider whether the key works (`validate_key`). The typed key
@@ -195,7 +297,7 @@ extension OnboardingModel {
         func commit() async throws -> String? {
             guard canContinue, let defaultModel else { return nil }
             let provider = provider.id
-            if savedKey == nil, !key.isBlank {
+            if !self.provider.signsIn, savedKey == nil, !key.isBlank {
                 try await ctx.client.setKey(provider: provider, key: key.trimmed)
                 // Stored: the key is not kept here any longer.
                 key = Secret()
@@ -227,6 +329,47 @@ extension OnboardingModel {
         private func readKeys() async {
             guard let keys = try? await ctx.client.keyStatus() else { return }
             for status in keys { saved[status.provider] = status }
+            if let found = saved[SignIn.provider]?.account { account = found }
+            listIfSignedIn()
+        }
+
+        /// ChatGPT is chosen and its account allows plan use: read its models, once.
+        private func listIfSignedIn() {
+            guard provider.signsIn, SignIn.isReady(account), models.isEmpty, !listing,
+                !isSigningIn
+            else { return }
+            list(generation: generation)
+        }
+
+        private func signedIn(_ job: Job, generation current: Int) {
+            guard current == generation else { return }
+            switch job.state {
+            case .queued, .running, .unknown:
+                let page = SignIn.page(job.openUrl)
+                if let page, !opened.contains(job.id) {
+                    opened.insert(job.id)
+                    ctx.env.urls.open(page)
+                }
+                if case .waiting(_, let known) = signIn {
+                    signIn = .waiting(job.id, page: page ?? known)
+                }
+            case .done:
+                signIn = .idle
+                guard case .signIn(let result) = job.result else {
+                    signIn = .failed(job.message ?? job.title)
+                    return
+                }
+                account = result.account
+                firstTime = result.firstTime
+                if !SignIn.isReady(result.account) {
+                    signIn = .failed(SignIn.planUseOff(result.account))
+                }
+                ctx.spawn { [weak self] in await self?.readKeys() }
+            case .failed:
+                signIn = .failed(job.message ?? job.title)
+            case .cancelled:
+                signIn = .idle
+            }
         }
 
         private func checked(_ job: Job, generation current: Int) {

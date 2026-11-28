@@ -57,6 +57,9 @@ struct OnboardingViewTests {
             d.model.choose(.cloud)
             await d.drain()
         },
+        Screen(name: "chatgpt-waiting") { d in await d.chatgpt(.running) },
+        Screen(name: "chatgpt-signed-in") { d in await d.chatgpt(.done) },
+        Screen(name: "chatgpt-failed") { d in await d.chatgpt(.failed) },
         Screen(name: "cloud-works") { d in
             await d.cloud(check: .works, models: ["claude-opus-5-5", "claude-sonnet-5"])
         },
@@ -64,6 +67,7 @@ struct OnboardingViewTests {
         Screen(name: "cloud-testing") { d in
             await d.local()
             d.model.choose(.cloud)
+            d.model.cloud.choose(.anthropic)
             d.model.cloud.setKey("sk-ant-1234")
             await d.model.cloud.test()
         },
@@ -75,6 +79,7 @@ struct OnboardingViewTests {
                     KeyStatus(provider: "anthropic", source: .env, env: "ANTHROPIC_API_KEY")
                 ]))
             d.model.choose(.cloud)
+            d.model.cloud.choose(.anthropic)
             await d.drain()
         },
         Screen(name: "server-found") { d in await d.server(models: ["qwen3:8b", "granite4:8b"]) },
@@ -256,10 +261,62 @@ final class Driver {
         await drain()
     }
 
+    /// Step 2 with ChatGPT chosen and a sign-in waiting for the browser, finished with the
+    /// plan's models, or failed.
+    func chatgpt(_ state: JobState) async {
+        await local()
+        model.choose(.cloud)
+        await drain()
+        await model.cloud.startSignIn()
+        let spec = JobSpec.signIn(provider: "chatgpt")
+        var waiting = Driver.job(
+            jobs.current, spec, .running,
+            note: "Waiting for you to finish signing in in your browser")
+        waiting.openUrl = "http://127.0.0.1:49152/auth/start?a=Zk3vQ0pXr1cT9w"
+        host.emit(.job(waiting))
+        await drain()
+        switch state {
+        case .done:
+            let account = Account(
+                state: .signedIn, label: "ada@example.com", email: "ada@example.com",
+                planUsage: true)
+            host.emit(
+                .job(
+                    Driver.job(
+                        jobs.current, spec, .done, message: "Signed in as ada@example.com",
+                        result: .signIn(
+                            SignInResult(provider: "chatgpt", account: account, firstTime: true)
+                        ))))
+            await drain()
+            let list = ModelList(
+                provider: "chatgpt",
+                models: [
+                    ListedModel(id: "gpt-6.2-sol", name: "GPT-6.2 Sol"),
+                    ListedModel(id: "gpt-6.1-sol", name: "GPT-6.1 Sol"),
+                ], default: 0)
+            host.emit(
+                .job(
+                    Driver.job(
+                        jobs.current, .listModels(provider: "chatgpt"), .done,
+                        result: .listModels(list))))
+        case .failed:
+            host.emit(
+                .job(
+                    Driver.job(
+                        jobs.current, spec, .failed,
+                        message: "Sign-in timed out. Try again. If the browser showed an error "
+                            + "from OpenAI, choose Register again.")))
+        default:
+            break
+        }
+        await drain()
+    }
+
     /// Step 2 with a cloud key tested.
     func cloud(check: KeyCheck, models: [String] = []) async {
         await local()
         model.choose(.cloud)
+        model.cloud.choose(.anthropic)
         model.cloud.setKey("sk-ant-1234")
         await model.cloud.test()
         let message = check == .works ? "The key works." : "401: the key was rejected"

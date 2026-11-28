@@ -2,9 +2,11 @@ import LowModels
 import LowProtocol
 import SwiftUI
 
-/// "Cloud API key" (ui-spec 6.3): the providers as radio rows; the key (or the key found
-/// already) with "Test" and its result beside it; the model picker, enabled after a test
-/// that passed; and where to get a key.
+/// "Cloud" (ui-spec 6.3): the providers as radio rows; the key (or the key found already)
+/// with "Test" and its result beside it; the model picker, enabled after a test that
+/// passed; and where to get a key. ChatGPT has the "Use your ChatGPT plan" card in place of
+/// the key: "Continue with ChatGPT", the wait for the browser with Cancel, then who is
+/// signed in.
 struct CloudPathView: View {
     let model: OnboardingModel.CloudPath
     let submit: () -> Void
@@ -15,9 +17,15 @@ struct CloudPathView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.sp16) {
             providers
-            key
+            if model.provider.signsIn {
+                ChatGPTCard(model: model)
+            } else {
+                key
+            }
             picker
-            ExternalLink(title: "Where do I get a key?") { model.openKeyPage() }
+            if model.provider.keyPage != nil {
+                ExternalLink(title: "Where do I get a key?") { model.openKeyPage() }
+            }
         }
     }
 
@@ -120,5 +128,81 @@ struct CloudPathView: View {
                 ErrorLine(text: error)
             }
         }
+    }
+}
+
+/// "Use your ChatGPT plan" (OpenAI's UI guidelines, plan 3.7): the card's title and body,
+/// then "Continue with ChatGPT" (text only until the approved mark exists); while the
+/// browser is open, the host's note with Cancel and "Open the page again"; then who is
+/// signed in, or why the sign-in failed with "Register again".
+struct ChatGPTCard: View {
+    let model: OnboardingModel.CloudPath
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Card(padded: true) {
+            VStack(alignment: .leading, spacing: Tokens.Space.sp12) {
+                VStack(alignment: .leading, spacing: Tokens.Space.sp4) {
+                    Text(SignIn.cardTitle)
+                        .lowFont(.uiMedium)
+                        .foregroundStyle(look.color(.text))
+                    Text(SignIn.cardBody)
+                        .lowFont(.ui)
+                        .foregroundStyle(look.color(.textMuted))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                state
+            }
+        }
+    }
+
+    @ViewBuilder private var state: some View {
+        if model.isSigningIn {
+            HStack(spacing: Tokens.Space.sp8) {
+                ResultLine(text: SignIn.waiting, tone: .working)
+                Spacer(minLength: 0)
+                LowButton(SignIn.openAgain, variant: .ghost) { model.reopenSignInPage() }
+                LowButton("Cancel") { model.cancelSignIn() }
+            }
+        } else {
+            if let text = model.accountText {
+                ResultLine(text: text, tone: model.passed ? .good : .bad)
+            }
+            if model.firstTime, model.passed {
+                VStack(alignment: .leading, spacing: Tokens.Space.sp2) {
+                    Text(SignIn.firstTimeTitle).lowFont(.uiMedium)
+                    Text(SignIn.firstTimeBody).lowFont(.small)
+                        .foregroundStyle(look.color(.textMuted))
+                }
+                .accessibilityElement(children: .combine)
+            }
+            if let error = model.signInError {
+                ErrorLine(text: error)
+            }
+            buttons
+        }
+    }
+
+    /// "Continue with ChatGPT" until an account allows plan use; after a failure, "Register
+    /// again"; for an account without plan use, "Enable ChatGPT plan usage".
+    @ViewBuilder private var buttons: some View {
+        let planOff = model.account?.state == .signedIn && !model.passed
+        HStack(spacing: Tokens.Space.sp8) {
+            if planOff {
+                LowButton(SignIn.enablePlanUse, variant: .primary, size: .large) {
+                    Task { await model.startSignIn(consent: true) }
+                }
+            } else if !model.passed {
+                LowButton(SignIn.button, variant: .primary, size: .large) {
+                    Task { await model.startSignIn() }
+                }
+            }
+            if model.signInError != nil {
+                LowButton(SignIn.registerAgain, variant: .ghost) {
+                    Task { await model.startSignIn(fresh: true) }
+                }
+            }
+        }
+        .disabled(!model.canSignIn)
     }
 }

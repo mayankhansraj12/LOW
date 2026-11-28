@@ -99,6 +99,7 @@ struct OnboardingRulesTests {
         h.model.getStarted()
         h.model.choose(.cloud)
         let cloud = h.model.cloud
+        cloud.choose(.anthropic)
         let spec = JobSpec.validateKey(provider: "anthropic")
         func finish(_ id: Int, _ check: KeyCheck, models: [String] = ["claude-opus-5-5"]) async {
             h.host.emit(
