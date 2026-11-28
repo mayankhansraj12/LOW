@@ -88,6 +88,7 @@ tool_steps = "grouped"    # "grouped": runs of read-only steps fold into one row
 wrap_code = false         # wrap long lines in code blocks instead of scrolling sideways
 reduce_motion = false     # no animations (on macOS the system's setting decides)
 low_memory = "auto"       # "auto": on with 8 GB of memory or less; "on"; "off"
+renderer = "auto"         # what the egui app draws with: "auto", "opengl" or "wgpu"
 
 [app.notify]
 finished = true           # a session finished its turn
@@ -102,6 +103,11 @@ sound = false             # play a sound with each notification
 Low-memory mode leaves room for a local model: the app keeps fewer messages of each
 session and fewer sessions ready, draws less often, and turns off code colours, shadows
 and animations. The app never notifies you about the session you are looking at.
+
+`renderer` applies when the egui app starts (Settings › Advanced › Renderer). "auto" is
+`wgpu` (Metal) on macOS and OpenGL elsewhere, since OpenGL 2.0 runs on the oldest GPUs.
+The Linux build has no `wgpu`, so there "wgpu" means "auto". The `LOW_RENDERER` environment variable (`glow` or `wgpu`) wins over
+it. The macOS app ignores the key.
 
 ## `[local]` and `[[local.models]]`
 

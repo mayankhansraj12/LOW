@@ -103,6 +103,8 @@ pub struct AppConfig {
     pub reduce_motion: bool,
     /// Low-memory mode: fewer cells kept, no code highlighting, no animations.
     pub low_memory: LowMemory,
+    /// What the egui app draws with; applies when it starts. `LOW_RENDERER` wins over it.
+    pub renderer: Renderer,
     pub notify: NotifyConfig,
     /// When LOW asks its releases page for a newer version. Only `never`: LOW asks only
     /// when you click "Check for updates".
@@ -175,6 +177,19 @@ pub enum LowMemory {
     Auto,
     On,
     Off,
+}
+
+/// `[app] renderer`: what the egui app draws with (ui-spec.md 6.4, Advanced).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Renderer {
+    /// The platform's choice.
+    #[default]
+    Auto,
+    /// OpenGL (`glow`).
+    Opengl,
+    /// `wgpu`. The Linux build has none, so there it means [`Renderer::Auto`].
+    Wgpu,
 }
 
 /// A text size in percent: one of [`TextScale::STEPS`].
@@ -873,6 +888,7 @@ top_k = 20
         assert!(!a.wrap_code);
         assert!(!a.reduce_motion);
         assert_eq!(a.low_memory, LowMemory::Auto);
+        assert_eq!(a.renderer, Renderer::Auto);
         let n = &a.notify;
         assert!(n.finished && n.needs_user && n.failed && n.downloads);
         assert!(n.background_only);
@@ -905,6 +921,7 @@ tool_steps = "open"
 wrap_code = true
 reduce_motion = true
 low_memory = "on"
+renderer = "opengl"
 
 [app.notify]
 finished = false
@@ -932,6 +949,14 @@ sound = true
         assert!(a.wide_transcript && a.wrap_code && a.reduce_motion);
         assert_eq!(a.tool_steps, ToolSteps::Open);
         assert_eq!(a.low_memory, LowMemory::On);
+        assert_eq!(a.renderer, Renderer::Opengl);
+        assert_eq!(
+            toml::from_str::<Config>("[app]\nrenderer = \"wgpu\"")
+                .unwrap()
+                .app
+                .renderer,
+            Renderer::Wgpu
+        );
         assert_eq!(
             a.notify,
             NotifyConfig {
@@ -947,6 +972,7 @@ sound = true
         let json = serde_json::to_value(Config::default()).unwrap();
         assert_eq!(json["app"]["text_scale"], 100);
         assert_eq!(json["app"]["send_key"], "enter");
+        assert_eq!(json["app"]["renderer"], "auto");
         assert_eq!(json["app"]["notify"]["background_only"], true);
         assert_eq!(json["ui"]["theme_dark"], "low-dark");
     }
@@ -1026,6 +1052,7 @@ max_steps = 5
             "[app]\ntool_steps = \"hidden\"",
             "[app]\ndefault_view = \"web\"",
             "[app]\non_start = \"last\"",
+            "[app]\nrenderer = \"glow\"",
             "[app.notify]\nsound = \"loud\"",
             "default_effort = \"extreme\"",
         ] {
