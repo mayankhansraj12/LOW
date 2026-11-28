@@ -1232,7 +1232,10 @@ fn button_enabled<S>(h: &Harness<'_, S>, label: &str) -> bool {
 fn a_chatgpt_account_signs_in_and_out_from_providers() {
     let mut h = harness();
     go(&mut h, Section::Providers);
-    assert!(h.query_by_label("Use your ChatGPT plan").is_some());
+    assert!(
+        h.query_by_role_and_label(Role::Group, "Use your ChatGPT plan")
+            .is_some()
+    );
     assert!(
         h.query_by_label(
             "Complete eligible AI requests in LOW with usage included in your ChatGPT plan \
@@ -1286,7 +1289,10 @@ fn a_chatgpt_account_signs_in_and_out_from_providers() {
         .job(41, finished(true, "Signed in as ada@example.com", result));
     h.run();
     assert!(h.state().model.plan_welcome, "the first time");
-    assert!(h.query_by_label("Use your ChatGPT plan").is_none());
+    assert!(
+        h.query_by_role_and_label(Role::Group, "Use your ChatGPT plan")
+            .is_none()
+    );
     assert!(h.query_by_label("Signed in as ada@example.com").is_some());
     assert!(h.query_by_label("ChatGPT plan").is_some(), "its chip");
     h.get_by_role_and_label(Role::Button, "Manage usage")
@@ -1413,8 +1419,14 @@ fn chatgpt_rows_offer_what_their_state_needs() {
         h.query_by_label("Your ChatGPT sign-in has expired or was disconnected. Sign in again.")
             .is_some()
     );
-    assert!(h.query_by_label("chatgpt-work").is_some());
-    assert!(h.query_by_label("Use your ChatGPT plan").is_none());
+    assert!(
+        h.query_by_role_and_label(Role::Group, "chatgpt-work")
+            .is_some()
+    );
+    assert!(
+        h.query_by_role_and_label(Role::Group, "Use your ChatGPT plan")
+            .is_none()
+    );
     h.get_by_role_and_label(Role::Button, "Enable ChatGPT plan usage")
         .click();
     h.run();
@@ -1549,7 +1561,11 @@ fn another_chatgpt_account_is_added_from_providers() {
         h.query_by_role_and_label(Role::TextInput, "Account name")
             .is_none()
     );
-    assert!(h.query_by_label("chatgpt-work").is_some(), "its row");
+    assert!(
+        h.query_by_role_and_label(Role::Group, "chatgpt-work")
+            .is_some(),
+        "its row"
+    );
     assert!(
         h.query_by_label("Finish signing in in your browser.")
             .is_some()

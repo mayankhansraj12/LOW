@@ -327,13 +327,14 @@ fn content(ui: &mut Ui, p: &mut Page) {
             ui.set_width(w);
             ui.spacing_mut().item_spacing.y = 0.0;
             let section = p.s.section;
-            text(
+            let title = text(
                 ui,
                 section.title(),
                 Type::Title,
                 look.colors().text_strong,
                 w,
             );
+            as_heading(&title, section.title());
             if let Some(intro) = section.intro() {
                 ui.add_space(t.space.sp4);
                 text(
@@ -395,8 +396,15 @@ pub fn text(ui: &mut Ui, s: &str, ty: Type, color: Color32, w: f32) -> Response 
 pub fn subheading(ui: &mut Ui, title: &str) {
     let look = look(ui);
     let w = ui.available_width();
-    text(ui, title, Type::Subheading, look.colors().text_strong, w);
+    let r = text(ui, title, Type::Subheading, look.colors().text_strong, w);
+    as_heading(&r, title);
     ui.add_space(look.tokens().space.sp8);
+}
+
+/// A title read as a heading (8.3).
+fn as_heading(r: &Response, title: &str) {
+    let title = title.to_string();
+    r.widget_info(|| WidgetInfo::labeled(Role::Heading, true, &title));
 }
 
 /// A line in `small` `text_muted`.

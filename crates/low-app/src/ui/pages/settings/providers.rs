@@ -10,7 +10,7 @@
 use super::{Page, gap, lit, rows_of, small, subheading, table_card};
 use crate::ui::icons::{self, Glyph, Icon};
 use crate::ui::theme::{Fit, Type, look};
-use crate::ui::widgets::{Button, Card, Chip, Spinner, TextField};
+use crate::ui::widgets::{self, Button, Card, Chip, Spinner, TextField};
 use egui::{Align, Color32, Layout, Sense, Ui, pos2, vec2};
 use low_types::KeyCheck;
 use low_types::{AccountInfo, SignInState};
@@ -37,7 +37,10 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
                 Card::separator(ui);
             }
             let id = format!("provider.{}", row.id());
-            lit(ui, p.lit(&id), |ui| provider_row(ui, p, row));
+            let name = row.name();
+            lit(ui, p.lit(&id), |ui| {
+                widgets::group(ui, &name, |ui| provider_row(ui, p, row))
+            });
         }
     });
     gap(ui);
@@ -117,8 +120,8 @@ fn provider_row(ui: &mut Ui, p: &mut Page, row: &ProviderRow) {
             });
             status_line(ui, p, row);
         });
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.add_space(t.space.sp12);
+        // The actions at the right, in reading order.
+        widgets::trailing(ui, ("provider", row.id()), |ui| {
             if editing.is_some() {
                 return;
             }
@@ -127,16 +130,16 @@ fn provider_row(ui: &mut Ui, p: &mut Page, row: &ProviderRow) {
                 ProviderRow::Account { account, .. } => account_actions(ui, p, &id, account),
                 ProviderRow::Keyed { from, .. } => match from {
                     KeyFrom::Keychain | KeyFrom::File => {
+                        test_button(ui, p, &id);
+                        if ui.add(Button::new("Replace").small()).clicked() {
+                            p.send(SettingsAction::EditKey(id.clone()));
+                        }
                         if ui
                             .add(Button::new("Remove").ghost().danger().small())
                             .clicked()
                         {
                             p.send(SettingsAction::RemoveKey(id.clone()));
                         }
-                        if ui.add(Button::new("Replace").small()).clicked() {
-                            p.send(SettingsAction::EditKey(id.clone()));
-                        }
-                        test_button(ui, p, &id);
                     }
                     KeyFrom::Env(_) => test_button(ui, p, &id),
                     KeyFrom::Missing => {
@@ -151,20 +154,21 @@ fn provider_row(ui: &mut Ui, p: &mut Page, row: &ProviderRow) {
                     }
                 }
                 ProviderRow::Custom { .. } => {
-                    if ui
-                        .add(Button::new("Remove").ghost().danger().small())
-                        .clicked()
-                    {
-                        p.send(SettingsAction::RemoveServer(id.clone()));
+                    if ui.add(Button::new("Edit").small()).clicked() {
+                        p.send(SettingsAction::EditServer(id.clone()));
                     }
                     if ui.add(Button::new("Retry").small()).clicked() {
                         p.send(SettingsAction::ListModels(id.clone()));
                     }
-                    if ui.add(Button::new("Edit").small()).clicked() {
-                        p.send(SettingsAction::EditServer(id));
+                    if ui
+                        .add(Button::new("Remove").ghost().danger().small())
+                        .clicked()
+                    {
+                        p.send(SettingsAction::RemoveServer(id));
                     }
                 }
             }
+            ui.add_space(t.space.sp12);
         });
     });
     if let Some(e) = editing {
@@ -181,6 +185,10 @@ fn provider_row(ui: &mut Ui, p: &mut Page, row: &ProviderRow) {
 
 /// "Use your ChatGPT plan" (OpenAI's guidelines): what it is, and "Continue with ChatGPT".
 fn plan_card(ui: &mut Ui, p: &mut Page) {
+    widgets::group(ui, chatgpt::CARD_TITLE, |ui| plan_card_body(ui, p));
+}
+
+fn plan_card_body(ui: &mut Ui, p: &mut Page) {
     let look = look(ui);
     let t = look.tokens();
     let c = look.colors();
@@ -198,7 +206,7 @@ fn plan_card(ui: &mut Ui, p: &mut Page) {
         }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = t.space.sp8;
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            widgets::trailing(ui, "plan", |ui| {
                 account_actions(ui, p, id, &AccountInfo::default());
             });
         });
@@ -206,7 +214,7 @@ fn plan_card(ui: &mut Ui, p: &mut Page) {
     });
 }
 
-/// The buttons of an account, from the right: what it can do in its state.
+/// The buttons of an account, in reading order: what it can do in its state.
 fn account_actions(ui: &mut Ui, p: &mut Page, id: &str, account: &AccountInfo) {
     let sign_in = |consent, fresh| SettingsAction::SignIn {
         provider: id.to_string(),
@@ -216,12 +224,6 @@ fn account_actions(ui: &mut Ui, p: &mut Page, id: &str, account: &AccountInfo) {
     if let Some(w) = p.s.sign_ins.get(id) {
         let cancelling = w.cancelling;
         let ready = w.url.is_some() && !cancelling;
-        if ui
-            .add(Button::new("Cancel").ghost().small().loading(cancelling))
-            .clicked()
-        {
-            p.send(SettingsAction::CancelSignIn(id.to_string()));
-        }
         let again = Button::new(chatgpt::OPEN_AGAIN).small();
         let again = if ready {
             again
@@ -230,6 +232,12 @@ fn account_actions(ui: &mut Ui, p: &mut Page, id: &str, account: &AccountInfo) {
         };
         if ui.add(again).clicked() {
             p.send(SettingsAction::OpenSignInAgain(id.to_string()));
+        }
+        if ui
+            .add(Button::new("Cancel").ghost().small().loading(cancelling))
+            .clicked()
+        {
+            p.send(SettingsAction::CancelSignIn(id.to_string()));
         }
         return;
     }
@@ -244,12 +252,6 @@ fn account_actions(ui: &mut Ui, p: &mut Page, id: &str, account: &AccountInfo) {
         return;
     }
     if account.state == SignInState::SignedIn {
-        if ui
-            .add(Button::new(chatgpt::SIGN_OUT).ghost().danger().small())
-            .clicked()
-        {
-            p.send(SettingsAction::SignOut(id.to_string()));
-        }
         if account.plan_usage {
             if ui
                 .add(Button::new(chatgpt::MANAGE_USAGE).ghost().small())
@@ -263,14 +265,13 @@ fn account_actions(ui: &mut Ui, p: &mut Page, id: &str, account: &AccountInfo) {
         {
             p.send(sign_in(true, false));
         }
+        if ui
+            .add(Button::new(chatgpt::SIGN_OUT).ghost().danger().small())
+            .clicked()
+        {
+            p.send(SettingsAction::SignOut(id.to_string()));
+        }
         return;
-    }
-    // Text only until OpenAI's approved ChatGPT mark is in the icon set.
-    if ui
-        .add(Button::new(chatgpt::CONTINUE).primary().small())
-        .clicked()
-    {
-        p.send(sign_in(false, false));
     }
     if p.s.can_register_again(id)
         && ui
@@ -278,6 +279,13 @@ fn account_actions(ui: &mut Ui, p: &mut Page, id: &str, account: &AccountInfo) {
             .clicked()
     {
         p.send(sign_in(false, true));
+    }
+    // Text only until OpenAI's approved ChatGPT mark is in the icon set.
+    if ui
+        .add(Button::new(chatgpt::CONTINUE).primary().small())
+        .clicked()
+    {
+        p.send(sign_in(false, false));
     }
 }
 

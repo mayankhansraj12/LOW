@@ -180,3 +180,42 @@ pub(crate) fn text_pos(x: f32, y: f32, height: f32) -> Pos2 {
 pub(crate) fn whole(v: f32) -> f32 {
     v.round()
 }
+
+/// Controls at the right of a row, added in reading order (left to right), so Tab and
+/// screen readers meet them as they are seen (7.2): what they took last frame decides where
+/// they start. A change of width draws once more.
+pub fn trailing<R>(
+    ui: &mut Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let id = ui.scope_id().with(("low-trailing", salt));
+    let w: f32 = ui.ctx().data(|d| d.get_temp(id)).unwrap_or(0.0);
+    let avail = ui.available_rect_before_wrap();
+    let left = (avail.right() - w).max(avail.left());
+    let rect = Rect::from_min_max(egui::pos2(left, avail.top()), avail.max);
+    let inner = ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        add,
+    );
+    let used = inner.response.rect.width();
+    if (used - w).abs() > 0.5 {
+        ui.ctx().data_mut(|d| d.insert_temp(id, used));
+        ui.ctx().request_repaint();
+    }
+    inner.inner
+}
+
+/// A group for assistive technology (8.3: a card, a provider): what `add` draws is read
+/// inside it, under `name`.
+pub fn group<R>(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .accessibility_role(egui::accesskit::Role::Group)
+            .accessibility_label(name),
+        add,
+    )
+    .inner
+}
