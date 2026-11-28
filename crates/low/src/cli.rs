@@ -90,6 +90,29 @@ pub enum AuthCmd {
     Status,
     /// Remove a saved key.
     Rm { provider: String },
+    /// Sign in with ChatGPT, so requests in LOW use your ChatGPT plan (opens the browser).
+    Login {
+        /// The sign-in provider: `chatgpt`, or another ChatGPT account added with `--as`.
+        #[arg(default_value = "chatgpt")]
+        provider: String,
+        /// Add another ChatGPT account or workspace, as the provider `chatgpt-<NAME>`.
+        #[arg(long = "as", value_name = "NAME")]
+        as_name: Option<String>,
+        /// Ask OpenAI's consent page again, to enable ChatGPT plan usage.
+        #[arg(long)]
+        consent: bool,
+        /// Register LOW with OpenAI again instead of reusing the saved registration.
+        #[arg(long, visible_alias = "new")]
+        fresh: bool,
+        /// Only print the sign-in page's address; do not open a browser.
+        #[arg(long)]
+        no_browser: bool,
+    },
+    /// Sign out of ChatGPT: revoke LOW's tokens and forget them on this computer.
+    Logout {
+        #[arg(default_value = "chatgpt")]
+        provider: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -118,7 +141,7 @@ pub enum Cmd {
     Tui,
     /// Open the graphical interface.
     Gui,
-    /// Store or check API keys (kept out of config.toml).
+    /// Store or check API keys, or sign in with ChatGPT (kept out of config.toml).
     Auth {
         #[command(subcommand)]
         cmd: AuthCmd,

@@ -3,14 +3,16 @@
 //! interface) to config.toml. The questions live here; the checks and lists behind them
 //! are in `low_core::setup`, shared with the app.
 
-use crate::auth_cmd::read_hidden;
+use crate::auth_cmd::{self, CHATGPT, Io, LoginArgs, read_hidden};
 use crate::local_cmd::{self, PullArgs};
 use anyhow::bail;
+use low_core::auth::record::AccountStore;
 use low_core::config::{self, Config, Frontend, Paths, ProviderType, edit};
 use low_core::local;
 use low_core::secrets::{self, KeySource, Keys};
 use low_core::setup::{self as logic, Endpoints, FetchError};
 use low_local::human_mem;
+use low_types::SignInState;
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -287,6 +289,87 @@ async fn setup_local(paths: &Paths, cfg: &Config, free_mib: u64) -> anyhow::Resu
     Ok(Some(format!("local/{id}")))
 }
 
+/// Sign in with ChatGPT (or keep the account already signed in), then pick one of the
+/// models its plan offers.
+async fn setup_chatgpt(
+    paths: &Paths,
+    cfg: &Config,
+    ep: &Endpoints,
+) -> anyhow::Result<Option<String>> {
+    let keys = Keys::new(paths);
+    let current = AccountStore::new(keys.clone(), paths)
+        .status(CHATGPT)
+        .map(|(a, _)| a)
+        .filter(|a| a.state == SignInState::SignedIn && a.plan_usage);
+    if let Some(a) = &current {
+        let who = a
+            .label
+            .clone()
+            .unwrap_or_else(|| "your ChatGPT account".into());
+        println!("\nSigned in to ChatGPT as {who}.");
+        println!("(To add another account: low auth login chatgpt --as <name>)");
+    } else {
+        println!("\nUse your ChatGPT plan");
+        println!(
+            "Complete eligible AI requests in LOW with usage included in your ChatGPT plan or \
+             credits balance. LOW is free and adds no charge."
+        );
+        let args = LoginArgs {
+            provider: CHATGPT.into(),
+            port: auth_cmd::auth_port()?,
+            ..LoginArgs::default()
+        };
+        let io = Io {
+            say: &auth_cmd::print_line,
+            open: &auth_cmd::open_browser,
+        };
+        match auth_cmd::sign_in(
+            paths,
+            cfg,
+            &keys,
+            &ep.chatgpt,
+            &args,
+            io,
+            auth_cmd::ctrl_c(),
+        )
+        .await
+        {
+            Ok(r) if r.account.plan_usage => {}
+            Ok(_) => return Ok(None),
+            Err(e) => {
+                println!("{e}");
+                return Ok(None);
+            }
+        }
+    }
+    let cfg = config::load_user(paths)?;
+    let list = match logic::list_models(ep, &cfg, &keys, CHATGPT).await {
+        Ok(l) if !l.models.is_empty() => l,
+        Ok(_) => {
+            println!("Your ChatGPT plan lists no models for LOW right now.");
+            return Ok(None);
+        }
+        Err(e) => {
+            println!("Could not list your plan's models: {e}");
+            return Ok(None);
+        }
+    };
+    let options: Vec<String> = list
+        .models
+        .iter()
+        .map(|m| match &m.name {
+            Some(name) if name != &m.id => format!("{name} ({})", m.id),
+            _ => m.id.clone(),
+        })
+        .collect();
+    let i = choose(
+        "Which model? (your plan's models, as ChatGPT lists them)",
+        &options,
+        list.default.unwrap_or(0),
+    )?;
+    Ok(Some(format!("{CHATGPT}/{}", list.models[i].id)))
+}
+
 async fn setup_anthropic(paths: &Paths, ep: &Endpoints) -> anyhow::Result<Option<String>> {
     let Some(key) = ensure_key(
         paths,
@@ -412,7 +495,7 @@ pub async fn run(paths: &Paths) -> anyhow::Result<ExitCode> {
     let cfg = config::load_user(paths)?;
     println!("LOW setup");
     println!(
-        "Settings go to {}; API keys to a separate file only you can read.",
+        "Settings go to {}; API keys and sign-ins to the keychain or a file only you can read.",
         Paths::pretty(&paths.config_file())
     );
     if let Some(m) = &cfg.default_model {
@@ -424,6 +507,7 @@ pub async fn run(paths: &Paths) -> anyhow::Result<ExitCode> {
 
     let options = [
         "On this computer: private and free (GGUF models on llama.cpp)",
+        "ChatGPT plan (sign in with ChatGPT; Plus or Pro)",
         "Anthropic Claude (API key)",
         "OpenAI (API key)",
         "OpenRouter (API key; many models)",
@@ -434,10 +518,11 @@ pub async fn run(paths: &Paths) -> anyhow::Result<ExitCode> {
     let ep = Endpoints::default();
     let model = match choose("Where should LOW run models?", &options, 0)? {
         0 => setup_local(paths, &cfg, free_mib).await?,
-        1 => setup_anthropic(paths, &ep).await?,
-        2 => setup_openai(paths, &ep).await?,
-        3 => setup_openrouter(paths, &ep).await?,
-        4 => setup_ollama(&ep).await?,
+        1 => setup_chatgpt(paths, &cfg, &ep).await?,
+        2 => setup_anthropic(paths, &ep).await?,
+        3 => setup_openai(paths, &ep).await?,
+        4 => setup_openrouter(paths, &ep).await?,
+        5 => setup_ollama(&ep).await?,
         _ => setup_custom(paths).await?,
     };
     let Some(model) = model else {

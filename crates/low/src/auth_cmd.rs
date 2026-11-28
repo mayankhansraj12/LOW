@@ -1,11 +1,24 @@
-//! `low auth set|status|rm`.
+//! `low auth set|status|rm|login|logout`.
+//!
+//! API keys are saved with `set` and removed with `rm`. Sign-in providers (Sign in with
+//! ChatGPT, so requests use the user's ChatGPT plan) take no key: `login` signs in in the
+//! browser and `logout` revokes the tokens and forgets them.
 
 use crate::cli::AuthCmd;
 use anyhow::bail;
-use low_core::config::{Config, Paths, ProviderType};
-use low_core::secrets::{self, KeySource, Saved};
+use low_core::auth::chatgpt::{self, LoginOptions, LoginProgress};
+use low_core::auth::oauth::AuthEndpoints;
+use low_core::auth::record::AccountStore;
+use low_core::config::{Config, Paths, ProviderType, edit};
+use low_core::secrets::{self, KeySource, Keys, Saved};
+use low_core::settings;
+use low_providers::CancellationToken;
+use low_types::{AccountInfo, CHATGPT_USAGE_URL, SignInResult, SignInState, SignOutResult};
 use std::io::{BufRead, IsTerminal, Write};
 use std::process::ExitCode;
+
+/// The built-in sign-in provider.
+pub const CHATGPT: &str = "chatgpt";
 
 /// Read a line from the terminal without echoing it.
 pub fn read_hidden(prompt: &str) -> anyhow::Result<String> {
@@ -37,8 +50,287 @@ pub fn read_hidden(prompt: &str) -> anyhow::Result<String> {
     Ok(line.trim().to_string())
 }
 
-pub fn run(cmd: AuthCmd, paths: &Paths, cfg: &Config) -> anyhow::Result<ExitCode> {
+/// Whether `provider` signs in instead of taking an API key.
+pub fn signs_in(cfg: &Config, provider: &str) -> bool {
+    settings::provider_kind(cfg, provider) == ProviderType::Chatgpt
+}
+
+/// Where a sign-in's tokens are, for messages.
+fn store_name(source: &KeySource) -> String {
+    match source {
+        KeySource::Keychain(name) => name.clone(),
+        KeySource::File => "credentials.toml".into(),
+        KeySource::Env(v) => format!("${v}"),
+    }
+}
+
+/// The `low auth login` that fixes `slot`.
+fn login_command(slot: &str) -> String {
+    format!("low auth login {slot}")
+}
+
+/// One `low auth status` row for a sign-in slot.
+pub fn account_line(slot: &str, info: &AccountInfo, source: Option<&KeySource>) -> String {
+    let who = info
+        .label
+        .clone()
+        .or_else(|| info.email.clone())
+        .unwrap_or_else(|| "this account".into());
+    match info.state {
+        SignInState::SignedIn if info.plan_usage => {
+            let mut line = format!("signed in as {who} · ChatGPT plan");
+            if let Some(s) = source {
+                line.push_str(&format!(" · tokens in {}", store_name(s)));
+            }
+            line
+        }
+        SignInState::SignedIn => format!(
+            "signed in as {who}, but plan use isn't enabled (run {} --consent)",
+            login_command(slot)
+        ),
+        SignInState::Expired => {
+            format!("sign-in expired for {who} (run {})", login_command(slot))
+        }
+        SignInState::SignedOut | SignInState::None => {
+            format!("not signed in (run {})", login_command(slot))
+        }
+    }
+}
+
+/// The sign-in rows of `low auth status`: the built-in `chatgpt` always, then every
+/// `[providers]` slot of that type.
+pub fn account_rows(cfg: &Config, keys: &Keys) -> Vec<(String, String)> {
+    let mut rows: Vec<(String, String)> = settings::account_status(cfg, keys)
+        .into_iter()
+        .map(|(id, info, source)| {
+            let line = account_line(&id, &info, source.as_ref());
+            (id, line)
+        })
+        .collect();
+    if !rows.iter().any(|(id, _)| id == CHATGPT) {
+        rows.insert(
+            0,
+            (
+                CHATGPT.into(),
+                account_line(CHATGPT, &AccountInfo::default(), None),
+            ),
+        );
+    }
+    rows
+}
+
+/// What `low auth login` was asked to do.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LoginArgs {
+    pub provider: String,
+    /// Add another account as `chatgpt-<name>`.
+    pub as_name: Option<String>,
+    pub consent: bool,
+    pub fresh: bool,
+    /// The port to listen on for the browser (`LOW_AUTH_PORT`); `None`: the OS chooses.
+    pub port: Option<u16>,
+}
+
+/// How a command talks to the user: `say` prints a line, `open` opens a page in a browser.
+#[derive(Clone, Copy)]
+pub struct Io<'a> {
+    pub say: &'a (dyn Fn(&str) + Send + Sync),
+    pub open: &'a (dyn Fn(&str) -> Result<(), String> + Send + Sync),
+}
+
+/// The slot `args` signs in to, and whether it must be added to config.toml.
+fn login_slot(cfg: &Config, args: &LoginArgs) -> anyhow::Result<(String, bool)> {
+    if let Some(name) = &args.as_name {
+        let slot = if name == CHATGPT || name.starts_with("chatgpt-") {
+            name.clone()
+        } else {
+            format!("chatgpt-{name}")
+        };
+        if slot == CHATGPT {
+            return Ok((slot, false));
+        }
+        if let Some(pc) = cfg.providers.get(&slot) {
+            if pc.kind != ProviderType::Chatgpt {
+                bail!("`{slot}` is already a provider of another kind in config.toml");
+            }
+            return Ok((slot, false));
+        }
+        if let Err(e) = low_core::setup::check_provider_id(&slot) {
+            bail!("{e}");
+        }
+        return Ok((slot, true));
+    }
+    let slot = if args.provider.is_empty() {
+        CHATGPT.to_string()
+    } else {
+        args.provider.clone()
+    };
+    if !signs_in(cfg, &slot) {
+        bail!(
+            "`{slot}` does not sign in; save its API key with `low auth set {slot}` \
+             (or add another ChatGPT account with `low auth login chatgpt --as <name>`)"
+        );
+    }
+    Ok((slot, false))
+}
+
+/// `LOW_AUTH_PORT`, when set to a port number.
+pub fn auth_port() -> anyhow::Result<Option<u16>> {
+    match std::env::var("LOW_AUTH_PORT") {
+        Ok(v) if !v.trim().is_empty() => match v.trim().parse::<u16>() {
+            Ok(p) => Ok(Some(p)),
+            Err(_) => bail!("LOW_AUTH_PORT must be a port number, not `{v}`"),
+        },
+        _ => Ok(None),
+    }
+}
+
+/// Sign in to a ChatGPT slot. The page `io.open` gets is an address on this computer,
+/// which holds no token.
+pub async fn sign_in(
+    paths: &Paths,
+    cfg: &Config,
+    keys: &Keys,
+    ep: &AuthEndpoints,
+    args: &LoginArgs,
+    io: Io<'_>,
+    cancel: CancellationToken,
+) -> anyhow::Result<SignInResult> {
+    let Io { say, open } = io;
+    let (slot, add) = login_slot(cfg, args)?;
+    let opts = LoginOptions {
+        slot: slot.clone(),
+        consent: args.consent,
+        fresh: args.fresh,
+        port: args.port,
+        ..LoginOptions::default()
+    };
+    let on = |p: LoginProgress| match p {
+        LoginProgress::OpenUrl(url) => {
+            say("Open this page to sign in with ChatGPT:");
+            say(&format!("  {url}"));
+            if let Err(e) = open(&url) {
+                say(&format!(
+                    "(could not open a browser: {e}; open the page yourself)"
+                ));
+            }
+            say("Finish signing in in your browser. (Ctrl+C cancels)");
+        }
+        LoginProgress::Exchanging | LoginProgress::Checking => {}
+    };
+    let result = chatgpt::login(keys, paths, ep, opts, &on, cancel)
+        .await
+        .map_err(|e| anyhow::anyhow!("{}", e.user_message()))?;
+    if add {
+        edit::set_string(paths, Some(&format!("providers.{slot}")), "type", "chatgpt")?;
+        say(&format!(
+            "Added the provider `{slot}` to {}.",
+            Paths::pretty(&paths.config_file())
+        ));
+    }
+    let who = result
+        .account
+        .label
+        .clone()
+        .or_else(|| result.account.email.clone())
+        .unwrap_or_else(|| "your ChatGPT account".into());
+    if result.account.plan_usage {
+        say(&format!("Signed in as {who}."));
+    } else {
+        say(&format!(
+            "Signed in as {who}, but ChatGPT plan use isn't enabled for LOW. Enable it with \
+             `{} --consent`, or use an API key.",
+            login_command(&slot)
+        ));
+    }
+    if let Some((_, Some(source))) = AccountStore::new(keys.clone(), paths).status(&slot) {
+        say(&format!("Tokens saved in {}.", store_name(&source)));
+    }
+    if result.first_time {
+        say(&format!(
+            "You're using your ChatGPT plan. Eligible requests in LOW use it; manage usage at \
+             {CHATGPT_USAGE_URL}"
+        ));
+    }
+    if result.account.plan_usage {
+        say(&format!(
+            "Try it: low -m {slot}   (or pick a model with `low setup`)"
+        ));
+    }
+    Ok(result)
+}
+
+/// Sign out of a ChatGPT slot: revoke the tokens at OpenAI, then forget them here.
+pub async fn sign_out(
+    paths: &Paths,
+    cfg: &Config,
+    keys: &Keys,
+    ep: &AuthEndpoints,
+    provider: &str,
+    say: &(dyn Fn(&str) + Send + Sync),
+) -> anyhow::Result<SignOutResult> {
+    if !signs_in(cfg, provider) {
+        bail!("`{provider}` does not sign in; remove its saved key with `low auth rm {provider}`");
+    }
+    let result = chatgpt::sign_out(keys, paths, ep, provider).await?;
+    if result.revoked {
+        say("Signed out of ChatGPT.");
+    } else {
+        say(
+            "Signed out on this computer. OpenAI did not confirm it; you can disconnect LOW in \
+             ChatGPT settings.",
+        );
+    }
+    Ok(result)
+}
+
+/// Open `url` in the system browser.
+pub fn open_browser(url: &str) -> Result<(), String> {
+    let mut cmd = if cfg!(target_os = "macos") {
+        let mut c = std::process::Command::new("open");
+        c.arg(url);
+        c
+    } else if cfg!(windows) {
+        let mut c = std::process::Command::new("rundll32");
+        c.args(["url.dll,FileProtocolHandler", url]);
+        c
+    } else {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(url);
+        c
+    };
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+pub fn print_line(s: &str) {
+    println!("{s}");
+}
+
+/// Cancelled on Ctrl+C.
+pub fn ctrl_c() -> CancellationToken {
+    let cancel = CancellationToken::new();
+    let c = cancel.clone();
+    tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            c.cancel();
+        }
+    });
+    cancel
+}
+
+pub async fn run(cmd: AuthCmd, paths: &Paths, cfg: &Config) -> anyhow::Result<ExitCode> {
     match cmd {
+        AuthCmd::Set { provider } if signs_in(cfg, &provider) => bail!(
+            "{provider} signs in; it takes no API key. Run `low auth login {provider}` instead"
+        ),
+        AuthCmd::Rm { provider } if signs_in(cfg, &provider) => bail!(
+            "{provider} signs in; it has no saved key. Run `low auth logout {provider}` to sign out"
+        ),
         AuthCmd::Set { provider } => {
             let key = if std::io::stdin().is_terminal() {
                 read_hidden(&format!("API key for {provider} (input hidden): "))?
@@ -69,6 +361,50 @@ pub fn run(cmd: AuthCmd, paths: &Paths, cfg: &Config) -> anyhow::Result<ExitCode
             }
             Ok(ExitCode::SUCCESS)
         }
+        AuthCmd::Login {
+            provider,
+            as_name,
+            consent,
+            fresh,
+            no_browser,
+        } => {
+            let args = LoginArgs {
+                provider,
+                as_name,
+                consent,
+                fresh,
+                port: auth_port()?,
+            };
+            let no_open = |_: &str| Ok(());
+            let open: &(dyn Fn(&str) -> Result<(), String> + Send + Sync) =
+                if no_browser { &no_open } else { &open_browser };
+            sign_in(
+                paths,
+                cfg,
+                &Keys::new(paths),
+                &AuthEndpoints::default(),
+                &args,
+                Io {
+                    say: &print_line,
+                    open,
+                },
+                ctrl_c(),
+            )
+            .await?;
+            Ok(ExitCode::SUCCESS)
+        }
+        AuthCmd::Logout { provider } => {
+            sign_out(
+                paths,
+                cfg,
+                &Keys::new(paths),
+                &AuthEndpoints::default(),
+                &provider,
+                &print_line,
+            )
+            .await?;
+            Ok(ExitCode::SUCCESS)
+        }
         AuthCmd::Status => {
             let mut rows: Vec<(String, ProviderType, Option<String>)> =
                 ["anthropic", "openai", "openrouter"]
@@ -76,7 +412,10 @@ pub fn run(cmd: AuthCmd, paths: &Paths, cfg: &Config) -> anyhow::Result<ExitCode
                     .filter_map(|id| secrets::builtin_kind(id).map(|k| (id.to_string(), k, None)))
                     .collect();
             for (id, pc) in &cfg.providers {
-                if matches!(pc.kind, ProviderType::LlamaServer | ProviderType::Ollama) {
+                if matches!(
+                    pc.kind,
+                    ProviderType::LlamaServer | ProviderType::Ollama | ProviderType::Chatgpt
+                ) {
                     continue;
                 }
                 rows.retain(|r| &r.0 != id);
@@ -95,13 +434,16 @@ pub fn run(cmd: AuthCmd, paths: &Paths, cfg: &Config) -> anyhow::Result<ExitCode
                 };
                 println!("  {id:<14} {state}");
             }
+            for (id, line) in account_rows(cfg, &Keys::new(paths)) {
+                println!("  {id:<14} {line}");
+            }
             let file = Paths::pretty(&paths.config.join("credentials.toml"));
             match secrets::default_store().filter(|s| s.available()) {
                 Some(store) => println!(
-                    "\nSaved keys go to {} (LOW_KEYCHAIN=off keeps them in {file} instead).",
+                    "\nSaved keys and sign-ins go to {} (LOW_KEYCHAIN=off keeps them in {file} instead).",
                     store.name()
                 ),
-                None => println!("\nSaved keys go to {file} (readable only by you)."),
+                None => println!("\nSaved keys and sign-ins go to {file} (readable only by you)."),
             }
             println!(
                 "Claude needs an API key: Anthropic does not allow third-party apps to use claude.ai sign-in."

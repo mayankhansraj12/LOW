@@ -146,6 +146,9 @@ pub async fn run(paths: &Paths, cfg: &Config) -> anyhow::Result<ExitCode> {
         .unwrap_or_else(|| "(not set)".into());
     line("default", default);
     for (id, pc) in &cfg.providers {
+        if pc.kind == low_core::config::ProviderType::Chatgpt {
+            continue; // a sign-in: listed below
+        }
         let key_state = match low_core::secrets::api_key(id, pc) {
             Some(_) => "key set",
             None if low_core::secrets::default_env_var(pc.kind, id).is_some()
@@ -184,6 +187,11 @@ pub async fn run(paths: &Paths, cfg: &Config) -> anyhow::Result<ExitCode> {
             };
             line(name, format!("built-in · {state} ({var})"));
         }
+    }
+    // Sign in with ChatGPT: who is signed in, read from the saved record (no request).
+    let keys = low_core::secrets::Keys::new(paths);
+    for (id, line_text) in crate::auth_cmd::account_rows(cfg, &keys) {
+        line(&id, format!("ChatGPT sign-in · {line_text}"));
     }
     println!(
         "\nLOW never sends telemetry. Claude works with an API key; claude.ai subscription \

@@ -107,7 +107,7 @@ async fn run(mut cli: Cli, paths: Paths) -> anyhow::Result<ExitCode> {
         Some(Cmd::Tui) | Some(Cmd::Gui) | Some(Cmd::Host { .. }) | None => {
             unreachable!("handled in main")
         }
-        Some(Cmd::Auth { cmd }) => auth_cmd::run(cmd, &paths, &cfg),
+        Some(Cmd::Auth { cmd }) => auth_cmd::run(cmd, &paths, &cfg).await,
         Some(Cmd::Sessions) => sessions_cmd::list(&paths),
         Some(Cmd::Export { id, format }) => sessions_cmd::export(&paths, &id, format),
         Some(Cmd::Local { cmd }) => local_cmd::run(cmd, &paths, &cfg).await,

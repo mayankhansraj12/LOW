@@ -11,7 +11,7 @@ use crate::cli::{Cli, Cmd};
 use anyhow::Context;
 use low_core::config::{self, Frontend, Paths};
 use low_core::engine;
-use low_tui::{TuiExit, TuiOptions};
+use low_tui::{PlanAccount, TuiExit, TuiOptions};
 use low_types::Op;
 use low_view::UiPrefs;
 use std::io::IsTerminal;
@@ -78,6 +78,7 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
         &crate::local_cmd::progress,
     ))?;
     let owned = target.owned_server.clone();
+    let plans = plan_accounts(&cfg, &paths, &target);
     let ec = engine_config(&cli, &cfg, &paths, &target, false, resume)?;
     let handle = {
         let _rt = rt.enter();
@@ -105,7 +106,7 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
                     auto_allowed: cli.dangerously_auto,
                     gui_available: cfg!(feature = "gui"),
                 };
-                match rt.block_on(low_tui::run(handle.clone(), opts)) {
+                match rt.block_on(low_tui::run_with_plans(handle.clone(), opts, plans.clone())) {
                     Ok(TuiExit::Quit) => break Ok(()),
                     Ok(TuiExit::SwitchToGui) => which = Which::Gui,
                     Err(e) => break Err(e),
@@ -161,6 +162,34 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
         let _ = rt.block_on(low_core::local::manager(&paths).stop(&id));
     }
     outcome.map(|_| ExitCode::SUCCESS)
+}
+
+/// The providers whose requests use the user's ChatGPT plan: every signed-in ChatGPT slot
+/// with plan use, and the session's own provider when it is on the Responses route.
+pub fn plan_accounts(
+    cfg: &config::Config,
+    paths: &Paths,
+    target: &low_core::wiring::Target,
+) -> Vec<PlanAccount> {
+    let keys = low_core::secrets::Keys::new(paths);
+    let mut plans: Vec<PlanAccount> = low_core::settings::account_status(cfg, &keys)
+        .into_iter()
+        .filter(|(_, a, _)| a.plan_usage)
+        .map(|(provider, a, _)| PlanAccount {
+            provider,
+            account: a.label.or(a.email),
+        })
+        .collect();
+    let provider = target.label.split('/').next().unwrap_or("").to_string();
+    if target.kind == low_types::ProviderKind::OpenAiResponses
+        && !plans.iter().any(|p| p.provider == provider)
+    {
+        plans.push(PlanAccount {
+            provider,
+            account: None,
+        });
+    }
+    plans
 }
 
 /// Hand the session to a fresh process for a second GUI window.
