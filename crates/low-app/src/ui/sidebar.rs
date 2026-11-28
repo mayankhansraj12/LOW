@@ -14,8 +14,8 @@ use super::frame::{self, Ask};
 use super::icons::Icon;
 use super::theme::{self, Fit, Type, look};
 use super::widgets::{
-    self, Button, MenuEntry, MenuItem, NavRow, ProjectRow, SessionRow, SessionState, ShowMoreRow,
-    Skeleton, TextField,
+    self, Button, MenuEntry, MenuItem, ProjectRow, SessionRow, SessionState, ShowMoreRow, Skeleton,
+    TextField,
 };
 use egui::os::OperatingSystem;
 use egui::{
@@ -23,9 +23,7 @@ use egui::{
     WidgetInfo, pos2, vec2,
 };
 use low_types::{ProjectId, SessionId};
-use low_view::app::{
-    AppModel, ModelsView, ProjectEntry, Route, RowState, SessionEntry, SettingsSection, UiAction,
-};
+use low_view::app::{AppModel, ProjectEntry, RowState, SessionEntry, UiAction};
 use low_view::tokens::Tokens;
 use std::collections::HashMap;
 
@@ -93,7 +91,7 @@ pub fn show(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<Ui
     let s = &look.size;
     let pad = t.space.sp8;
     let full = ui.max_rect();
-    let foot_h = 2.0 * pad + 2.0 * s.row + t.space.sp2;
+    let foot_h = super::sidebar_foot::height(ui, model);
     let top_h = pad + s.control + t.space.sp8 + s.control;
     let top = Rect::from_min_max(
         pos2(full.left() + pad, full.top() + pad),
@@ -605,31 +603,5 @@ fn list_part(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<U
 }
 
 fn foot_part(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {
-    let look = look(ui);
-    let t = look.tokens();
-    let rect = ui.max_rect();
-    ui.painter().hline(
-        rect.x_range(),
-        rect.top() + 0.5,
-        egui::Stroke::new(t.stroke.hairline, look.colors().border_subtle),
-    );
-    let inner = rect.shrink(t.space.sp8);
-    ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| {
-        ui.spacing_mut().item_spacing.y = t.space.sp2;
-        let models = ui.add(
-            NavRow::new(Icon::Chip, names::LOCAL_MODELS)
-                .selected(matches!(model.route, Route::Models(_))),
-        );
-        if models.clicked() {
-            out.push(UiAction::OpenModels(ModelsView::Installed));
-        }
-        let settings = ui.add(
-            NavRow::new(Icon::Settings, names::SETTINGS)
-                .keycap(mod_keys(ui, Key::Comma))
-                .selected(matches!(model.route, Route::Settings(_))),
-        );
-        if settings.clicked() {
-            out.push(UiAction::OpenSettings(SettingsSection::General));
-        }
-    });
+    super::sidebar_foot::sidebar_foot(ui, model, out);
 }

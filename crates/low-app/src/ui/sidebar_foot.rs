@@ -3,14 +3,17 @@
 //!
 //! [`sidebar_foot`] draws from [`low_view::app::ModelsState`] and reports clicks as
 //! [`UiAction`]s. The model row opens the model manager on Running and a download row on
-//! Downloads ([`ModelsAction::Open`]); the shell, which owns the routes, shows the page.
+//! Downloads ([`ModelsAction::Open`]); "Settings" opens settings. The row of the open
+//! route is selected. The sidebar gives it [`height`].
 
 use crate::ui::a11y::names;
 use crate::ui::icons::{self, Glyph, Icon};
 use crate::ui::theme::{self, Fit, Type, look};
 use crate::ui::widgets::{Keys, NavRow};
 use egui::{Rect, Response, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2};
-use low_view::app::{AppModel, FootLine, ModelDownload, ModelsAction, ModelsTab, UiAction};
+use low_view::app::{
+    AppModel, FootLine, ModelDownload, ModelsAction, ModelsTab, Route, SettingsSection, UiAction,
+};
 
 /// Padding of the foot and the gap between its rows.
 const PAD: f32 = 8.0;
@@ -18,9 +21,26 @@ const ROW_GAP: f32 = 2.0;
 /// The thin bar of a download row.
 const BAR: f32 = 2.0;
 
-/// The foot. Returns the Settings row's response: the shell opens settings when it is
-/// clicked.
-pub fn sidebar_foot(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) -> Response {
+/// How tall the foot is for this model: its rows, the gaps and the padding.
+pub fn height(ui: &Ui, model: &AppModel) -> f32 {
+    let look = look(ui);
+    let t = look.tokens();
+    let small = look.line(Type::Small);
+    let s = &model.models;
+    let mut rows = vec![look.size.row, look.size.row];
+    if s.foot().is_some() {
+        rows.push(2.0 * t.space.sp6 + look.line(Type::UiMedium) + ROW_GAP + small);
+    }
+    let (downloads, more) = s.foot_downloads();
+    rows.extend(downloads.iter().map(|_| 3.0 * t.space.sp4 + small + BAR));
+    if more > 0 {
+        rows.push(2.0 * t.space.sp4 + small);
+    }
+    2.0 * PAD + rows.iter().sum::<f32>() + ROW_GAP * (rows.len() - 1) as f32
+}
+
+/// The foot.
+pub fn sidebar_foot(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {
     let s = &model.models;
     // The foot shows the local model from the start, so it asks for the overview once.
     if s.overview.is_none() && !s.loading && s.error.is_none() {
@@ -60,19 +80,22 @@ pub fn sidebar_foot(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) -> R
                     out.push(UiAction::Models(ModelsAction::Open(ModelsTab::Downloads)));
                 }
             }
-            if ui
-                .add(NavRow::new(Icon::Chip, names::LOCAL_MODELS))
-                .clicked()
-            {
+            let models = NavRow::new(Icon::Chip, names::LOCAL_MODELS)
+                .selected(matches!(model.route, Route::Models(_)));
+            if ui.add(models).clicked() {
                 out.push(UiAction::Models(ModelsAction::Open(s.tab)));
             }
-            ui.add(
-                NavRow::new(Icon::Settings, names::SETTINGS).keycap(Keys::of(
-                    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Comma),
-                )),
-            )
-        })
-        .inner
+            let keys = Keys::of_os(
+                egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Comma),
+                ui.ctx().os(),
+            );
+            let settings = NavRow::new(Icon::Settings, names::SETTINGS)
+                .keycap(keys)
+                .selected(matches!(model.route, Route::Settings(_)));
+            if ui.add(settings).clicked() {
+                out.push(UiAction::OpenSettings(SettingsSection::General));
+            }
+        });
 }
 
 /// The row's background when hovered or pressed.

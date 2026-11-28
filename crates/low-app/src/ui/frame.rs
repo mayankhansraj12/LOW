@@ -25,15 +25,14 @@
 use super::a11y::names;
 use super::icons::Icon;
 use super::inspector::{self, InspectorAction, InspectorInput, InspectorUi};
-use super::theme::{self, look};
+use super::theme::look;
 use super::widgets::{
-    Badge, Dialog, DialogAction, DialogOutcome, EmptyState, IconButton, Keys, Menu, NavRow,
-    Skeleton, Tab, Tabs,
+    Badge, Dialog, DialogAction, DialogOutcome, EmptyState, Menu, NavRow, Skeleton, Tab, Tabs,
 };
 use super::{UiCache, banners, failure, header, pages, palette, panes, sidebar, switcher, toasts};
 use crate::session_ui::SessionUi;
 use egui::os::OperatingSystem;
-use egui::{CentralPanel, Context, Frame, Key, KeyboardShortcut, Modifiers, Popup, Ui, UiBuilder};
+use egui::{CentralPanel, Context, Frame, Key, Modifiers, Popup, Ui, UiBuilder};
 use low_types::{ProjectId, SessionId};
 use low_view::app::{
     AppModel, InspectorTab, ModelsView, Route, SettingsSection, Starting, UiAction,
@@ -511,8 +510,8 @@ fn chat_area(
     }
 }
 
-/// The model manager's page: its head beside the sidebar; the page itself is the model
-/// manager package's.
+/// The model manager's page (the model manager package's), beside the sidebar; the
+/// failure state takes the page's place while the engine keeps stopping.
 fn models_page(
     ui: &mut Ui,
     model: &AppModel,
@@ -520,57 +519,13 @@ fn models_page(
     _view: ModelsView,
     out: &mut Vec<UiAction>,
 ) {
-    let look = look(ui);
-    let c = look.colors();
-    let t = look.tokens();
-    egui::Panel::top("low-models-head")
-        .resizable(false)
-        .show_separator_line(false)
-        .exact_size(look.size.header)
-        .frame(Frame::new().fill(c.background))
-        .show(ui, |ui| {
-            let r = ui.max_rect();
-            ui.painter().hline(
-                r.x_range(),
-                r.bottom() - 0.5,
-                egui::Stroke::new(t.stroke.hairline, c.border_subtle),
-            );
-            let inner = r.shrink2(egui::vec2(t.space.sp8, 0.0));
-            let mut row = ui.new_child(
-                UiBuilder::new()
-                    .max_rect(inner)
-                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
-            );
-            row.spacing_mut().item_spacing.x = t.space.sp8;
-            let toggle = row.add(
-                IconButton::new(Icon::Sidebar, names::SIDEBAR)
-                    .toggled(model.layout.shown(Pane::Sidebar))
-                    .shortcut(Keys::of_os(
-                        KeyboardShortcut::new(Modifiers::COMMAND, Key::B),
-                        row.ctx().os(),
-                    )),
-            );
-            if toggle.clicked() {
-                out.push(UiAction::ToggleSidebar);
-            }
-            let g = look.layout(
-                row.ctx(),
-                names::LOCAL_MODELS,
-                theme::Type::Subheading,
-                c.text_strong,
-                theme::Fit::Extend,
-            );
-            let (rect, resp) = row.allocate_exact_size(g.size(), egui::Sense::hover());
-            row.painter().galley(rect.min, g, c.text_strong);
-            resp.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Heading, true, names::LOCAL_MODELS)
-            });
-        });
-    let panel = CentralPanel::default().frame(Frame::new().fill(c.background));
     if failure::shown(model) {
-        panel.show(ui, |ui| failure::show(ui, model, cache, out));
+        let c = look(ui).colors();
+        CentralPanel::default()
+            .frame(Frame::new().fill(c.background))
+            .show(ui, |ui| failure::show(ui, model, cache, out));
     } else {
-        panel.show(ui, |_| {});
+        pages::models::models_page(ui, model, cache, out);
     }
 }
 

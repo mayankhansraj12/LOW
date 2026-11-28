@@ -1032,8 +1032,15 @@ mod tests {
             [Effect::LoadModels, Effect::LoadDownloads]
         );
         assert_eq!(m.models.tab, ModelsTab::Running);
+        assert_eq!(m.route, crate::app::Route::Models(ModelsTab::Running));
         assert!(ui(&mut m, ModelsAction::Open(ModelsTab::Downloads)).is_empty());
         assert_eq!(m.models.tab, ModelsTab::Downloads);
+        // The view switch moves the route along; the shell's own way in is the same.
+        ui(&mut m, ModelsAction::Tab(ModelsTab::Catalog));
+        assert_eq!(m.route, crate::app::Route::Models(ModelsTab::Catalog));
+        m.apply(AppAction::Ui(UiAction::OpenModels(ModelsTab::Installed)));
+        assert_eq!(m.models.tab, ModelsTab::Installed);
+        assert_eq!(m.route, crate::app::Route::Models(ModelsTab::Installed));
 
         // A pull onboarding starts has a row too.
         m.apply(AppAction::Done(Outcome::JobStarted {

@@ -6,9 +6,7 @@ use crate::ui::icons::{Glyph, Icon};
 use crate::ui::theme::{Type, look};
 use crate::ui::widgets::{Button, Card, EmptyState, ProgressBar, Spinner};
 use egui::{Align, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
-use low_view::app::{
-    DownloadButton, DownloadState, ModelDownload, ModelsAction, ModelsState, UiAction,
-};
+use low_view::app::{ModelDownload, ModelsAction, ModelsState, PullButton, PullState, UiAction};
 use low_view::format;
 
 /// Rows are 74 high with a bar and 60 without; the buttons sit in a column 128 wide, so
@@ -96,17 +94,17 @@ fn row(ui: &mut Ui, d: &ModelDownload, out: &mut Vec<UiAction>) {
     if let Some(f) = d.fraction().filter(|_| has_bar(d)) {
         l.add(
             ProgressBar::new(format!("Downloading {}", d.name), f)
-                .paused(d.state == DownloadState::Paused)
-                .failed(matches!(d.state, DownloadState::Failed(_))),
+                .paused(d.state == PullState::Paused)
+                .failed(matches!(d.state, PullState::Failed(_))),
         );
     }
     l.horizontal(|ui| {
         match &d.state {
-            DownloadState::Verifying => {
+            PullState::Verifying => {
                 ui.add(Spinner::row());
             }
-            DownloadState::Failed(_) => icon(ui, Icon::Error, c.error),
-            DownloadState::Finished { .. } => icon(ui, Glyph::Check, c.success),
+            PullState::Failed(_) => icon(ui, Icon::Error, c.error),
+            PullState::Finished { .. } => icon(ui, Glyph::Check, c.success),
             _ => {}
         }
         let mut facts = d.facts();
@@ -125,7 +123,7 @@ fn row(ui: &mut Ui, d: &ModelDownload, out: &mut Vec<UiAction>) {
         .buttons()
         .iter()
         .map(|b| match b {
-            DownloadButton::StartSession => Button::new(b.label()).ghost().small(),
+            PullButton::StartSession => Button::new(b.label()).ghost().small(),
             _ => Button::new(b.label()).small(),
         })
         .collect();
@@ -136,13 +134,13 @@ fn row(ui: &mut Ui, d: &ModelDownload, out: &mut Vec<UiAction>) {
         }
         let spec = d.spec.clone();
         let a = match b {
-            DownloadButton::Pause => ModelsAction::Pause(spec),
-            DownloadButton::Resume => ModelsAction::Resume(spec),
-            DownloadButton::Cancel => ModelsAction::Cancel(spec),
-            DownloadButton::Retry => ModelsAction::Retry(spec),
-            DownloadButton::Remove => ModelsAction::Remove(spec),
-            DownloadButton::StartSession => match &d.state {
-                DownloadState::Finished { model: Some(m) } => ModelsAction::StartSession(m.clone()),
+            PullButton::Pause => ModelsAction::Pause(spec),
+            PullButton::Resume => ModelsAction::Resume(spec),
+            PullButton::Cancel => ModelsAction::Cancel(spec),
+            PullButton::Retry => ModelsAction::Retry(spec),
+            PullButton::Remove => ModelsAction::Remove(spec),
+            PullButton::StartSession => match &d.state {
+                PullState::Finished { model: Some(m) } => ModelsAction::StartSession(m.clone()),
                 _ => continue,
             },
         };
