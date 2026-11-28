@@ -935,6 +935,12 @@ impl Host {
         status
     }
 
+    /// Whether there is a releases address to check ([`HostConfig::update_api`] or
+    /// [`crate::update::RELEASES_API`]). Without one, "Check for updates" stays disabled.
+    pub fn has_releases(&self) -> bool {
+        self.inner.update_api.is_some() || crate::update::RELEASES_API.is_some()
+    }
+
     /// Ask LOW's releases page for the latest version: one request, only when called.
     /// Without a releases address, only the current version.
     pub async fn check_updates(&self) -> Result<low_types::UpdateInfo, HostError> {

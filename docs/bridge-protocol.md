@@ -253,6 +253,7 @@ Examples are lines from the fixtures, shortened with `…`.
 | `commands` | `[{name, args, about}]` | Slash commands for help and `/` completion, e.g. `{"name":"/mode","args":"plan\|ask\|accept-edits\|auto","about":"…"}`. `args` is `""` when there are none. |
 | `config_problem` | `ConfigProblem`? | config.toml does not read, so the host runs on defaults: the error app banner, "config.toml has an error on line 14: expected a string." with Open config.toml and Reload. `app.event` `config_problem` says when it changes. Left out when it reads (W3 DATA). |
 | `sandbox` | `SandboxStatus`? | The OS sandbox's status as last checked (section 12); `app.event` `sandbox` says when it changes. Left out by older hosts (W5). |
+| `has_releases` | bool? | LOW has a releases address, so `app.check_updates` can ask for the latest version; without it "Check for updates" stays disabled with its reason. Left out when false, and read as false when missing (W5). |
 | `keymap` | `[{action, chord, chords?}]` | The keyboard map in effect: every action of ui-spec.md 7.1 by its name (`app.palette`, `turn.stop`, `view.terminal`), with its macOS chords and the user's `[keys]` over them. `chord` is the one keycaps show, `""` when the action has none; `chords` lists all of them, `chord` first, when there are more than one. A chord is modifiers and a key joined by `+`: modifiers `cmd`, `ctrl`, `alt`, `shift`; keys are one lowercase character or a name (`enter`, `esc`, `tab`, `space`, `backspace`, `delete`, `up`, `down`, `left`, `right`, `home`, `end`, `page_up`, `page_down`, `f1` to `f35`). |
 
 **`shutdown`** `{}` → `{}`. See section 5; the host exits after the reply.
@@ -633,8 +634,9 @@ to 60 s); `app.event` `sandbox` carries the new status to every window first.
 
 **`app.check_updates`** `{}` → `{"current":"0.1.0","latest"?:"0.2.1","url"?:"https://…"}`:
 one request to LOW's releases page, only when asked (About's "Check for updates"); nothing
-asks on its own. `latest` and `url` are left out while LOW has no releases address; `io`
-when the request fails (`updates.jsonl`).
+asks on its own. `latest` and `url` are left out while LOW has no releases address
+(`Hello.has_releases` says whether it has one); `io` when the request fails
+(`updates.jsonl`).
 
 ## 8. Notifications
 

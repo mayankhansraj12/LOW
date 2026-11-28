@@ -752,7 +752,7 @@ pub fn settings_load(host: &Host, setup: &Setup) -> Loaded {
             .map(|p| p.id)
             .collect(),
         sandbox: Some(host.sandbox_status()),
-        releases: low_core::update::RELEASES_API.is_some(),
+        releases: host.has_releases(),
     };
     Loaded {
         config: serde_json::to_value(&cfg).unwrap_or_default(),

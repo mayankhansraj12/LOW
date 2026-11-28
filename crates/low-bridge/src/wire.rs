@@ -490,6 +490,10 @@ pub struct Hello {
     /// changes). Left out by older hosts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox: Option<SandboxStatus>,
+    /// LOW has a releases address, so "Check for updates" (`host.check_updates`) can run.
+    /// Left out when it has none, which is how older hosts read too.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub has_releases: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

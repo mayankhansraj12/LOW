@@ -115,6 +115,7 @@ async fn one_request_per_check_with_a_generic_user_agent_and_none_while_idle() {
     let page = releases(release("v99.0.0")).await;
     let home = home("one");
     let host = start_host(&home, Some(page.base.clone()));
+    assert!(host.has_releases());
 
     // Open a session and idle: nothing asks the releases page.
     let dir = home.join("proj");
@@ -236,6 +237,7 @@ async fn without_an_address_a_check_asks_nobody() {
     assert_eq!(low_core::update::RELEASES_API, None);
     let home = home("none");
     let host = start_host(&home, None);
+    assert!(!host.has_releases());
     let info = host.check_updates().await.unwrap();
     assert_eq!(info.current, env!("CARGO_PKG_VERSION"));
     assert_eq!((info.latest, info.url), (None, None));

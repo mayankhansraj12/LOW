@@ -467,6 +467,7 @@ impl Ctx {
             keymap: keymap(&cfg.keys),
             config_problem: self.host.config_problem(),
             sandbox: Some(self.host.sandbox_status()),
+            has_releases: self.host.has_releases(),
         })
     }
 

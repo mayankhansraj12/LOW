@@ -790,3 +790,30 @@ async fn slash_commands_come_back_as_actions_and_files_complete() {
     assert_eq!(kind, "unknown_session");
     c.shutdown().await;
 }
+
+#[tokio::test]
+async fn hello_says_whether_there_is_a_releases_address() {
+    let hello = json!({"protocol": 1, "client": {"name": "test", "version": "0"}});
+    // None (LOW has no public address yet): the field is left out.
+    let home = Home::new("hello-no-releases");
+    let mut c = Client::start(&home, MockScript::default());
+    let h = c.ok("hello", hello.clone()).await;
+    assert_eq!(h.get("has_releases"), None, "{h}");
+    let parsed: low_bridge::wire::Hello = serde_json::from_value(h).unwrap();
+    assert!(!parsed.has_releases);
+    c.shutdown().await;
+
+    let home = Home::new("hello-releases");
+    let mut host = low_core::host::HostConfig::new(home.paths.clone());
+    host.update_api = Some("http://127.0.0.1:9/releases".into());
+    let mut c = Client::start_cfg(
+        low_bridge::BridgeConfig {
+            host,
+            mock: Some(MockScript::default()),
+        },
+        1 << 20,
+    );
+    let h = c.ok("hello", hello).await;
+    assert_eq!(h["has_releases"], json!(true), "{h}");
+    c.shutdown().await;
+}
