@@ -134,6 +134,9 @@ if let problem = options.problem {
     exit(2)
 }
 Launch.options = options
+// The values of our flags (`--case all`) are not documents: AppKit would otherwise ask to
+// open a file named `all` and the window would never come up.
+UserDefaults.standard.register(defaults: ["NSTreatUnknownArgumentsAsOpen": "NO"])
 // A plain executable (not yet in LOW.app) needs this to get a Dock icon and key windows.
 NSApplication.shared.setActivationPolicy(.regular)
 LowApp.main()
