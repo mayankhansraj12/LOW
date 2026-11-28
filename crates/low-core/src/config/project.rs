@@ -289,8 +289,10 @@ mod tests {
     #[test]
     fn a_project_may_name_its_own_default_model() {
         let d = dir("model");
-        let mut cfg = Config::default();
-        cfg.default_model = Some("anthropic/claude-opus-5-5".into());
+        let cfg = Config {
+            default_model: Some("anthropic/claude-opus-5-5".into()),
+            ..Default::default()
+        };
         std::fs::write(
             settings_file(&d),
             "default_model = \"local/granite-4.2-3b\"\n",

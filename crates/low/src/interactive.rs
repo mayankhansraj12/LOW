@@ -319,8 +319,10 @@ mod tests {
         .unwrap();
         let h = home.clone();
         let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
-        let mut cfg = config::Config::default();
-        cfg.default_model = Some("mock/a".into());
+        let mut cfg = config::Config {
+            default_model: Some("mock/a".into()),
+            ..Default::default()
+        };
         assert_eq!(
             project_default_model(&cfg, &paths, &dir),
             None,
