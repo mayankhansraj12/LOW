@@ -421,8 +421,8 @@ enabled = false    # run `bash` and `!` commands in the OS sandbox
 network = false    # let sandboxed commands use the network
 ```
 
-`sandbox.md` will describe each platform once the sandbox work lands; until
-then commands run as before, and auto mode needs `--dangerously-auto`.
+[sandbox.md](sandbox.md) describes what the sandbox allows on each platform,
+the check LOW runs before it trusts it, and its known limits.
 
 ## `[agents]` (v0.2)
 

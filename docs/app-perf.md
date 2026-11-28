@@ -171,3 +171,11 @@ Linux, Windows and an 8 GB machine are still to come.
 The tests check the frame rules headlessly (`cargo test -p low-app --no-default-features`):
 an idle shell schedules no frame, a background session asks for none, a session waiting
 for approval asks for none, and streamed text asks for one 33 ms ahead.
+
+## OS sandbox
+
+Measured on an Apple silicon Mac running macOS 27.2.1, with Seatbelt:
+
+- **Per command:** about 4.5 ms more than unsandboxed. `bash -c true` takes 1.7 ms plain and 6.2 ms sandboxed.
+- **The check (probe battery):** about 1 s. It runs when the sandbox is on and nothing is cached, or when the cached answer is older than 7 days. The apps run it in the background at start, and the terminal interface runs it before its first session.
+- **A cached answer starts no process.** A counted test checks this.
