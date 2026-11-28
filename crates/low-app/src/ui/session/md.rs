@@ -806,6 +806,10 @@ mod tests {
     }
 
     fn laid(md: &str) -> MdLayout {
+        laid_streaming(md, false)
+    }
+
+    fn laid_streaming(md: &str, streaming: bool) -> MdLayout {
         let ctx = Context::default();
         let mut out = None;
         let mut frame = ctx.run_ui(Default::default(), |ui| {
@@ -815,7 +819,7 @@ mod tests {
                 &parse(md),
                 MdParams {
                     width: 600.0,
-                    streaming: false,
+                    streaming,
                     wrap_code: false,
                 },
                 &|_| false,
@@ -854,5 +858,21 @@ mod tests {
         assert_eq!(ys[3] - (ys[2] + hs[2]), ITEM_GAP);
         assert_eq!(ys[4] - (ys[3] + hs[3]), RULE_GAP);
         assert_eq!(ys[5] - (ys[4] + hs[4]), RULE_GAP);
+    }
+
+    #[test]
+    fn finished_code_blocks_are_highlighted_and_the_open_one_waits() {
+        let text = "```rust\nfn a() {}\n```\n\nThen:\n\n```py\ndef b(): pass";
+        let colored = |md: &MdLayout| -> Vec<bool> {
+            md.pieces
+                .iter()
+                .filter_map(|p| match &p.kind {
+                    PieceKind::Code(c) => Some(c.colored),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(colored(&laid_streaming(text, true)), [true, false]);
+        assert_eq!(colored(&laid(text)), [true, true]);
     }
 }
