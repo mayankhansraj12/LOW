@@ -270,6 +270,11 @@ impl Ctx {
     }
 
     /// The project of a session this host opened.
+    /// The folder a session works in: its project's.
+    fn session_cwd(&self, id: &SessionId) -> Option<std::path::PathBuf> {
+        self.project_of(id).map(|p| p.path)
+    }
+
     pub fn project_of(&self, id: &SessionId) -> Option<Project> {
         let project = self.opened.lock().unwrap().get(id)?.0.clone();
         self.host.project(&project)
@@ -448,8 +453,16 @@ impl Ctx {
                     about: about.to_string(),
                 })
                 .collect(),
-            keymap: keymap(),
+            keymap: keymap(&cfg.keys),
         })
+    }
+
+    /// The user's own commands for a session in `cwd` (`<config>/commands`, and the
+    /// folder's `.low/commands` when it is trusted), without those a built-in name hides.
+    fn user_commands(&self, cwd: &Path) -> Vec<low_core::commands::UserCommand> {
+        let mut cmds = low_core::commands::for_folder(self.host.paths(), cwd);
+        cmds.retain(|c| !slash::is_builtin(&c.name));
+        cmds
     }
 
     fn add_project(&self, path: &str) -> Reply {
@@ -615,7 +628,17 @@ impl Ctx {
             .attach(&engine, p.window, self.out.clone(), visible)
             .await
         {
-            Some((state, start)) => {
+            Some((mut state, start)) => {
+                // The user's own commands, for help and `/` completion.
+                state.commands = self
+                    .user_commands(Path::new(&state.cwd))
+                    .into_iter()
+                    .map(|c| CommandInfo {
+                        name: c.name,
+                        args: c.argument_hint.unwrap_or_default(),
+                        about: c.description.unwrap_or_default(),
+                    })
+                    .collect();
                 // The terminal view shows the session: hold back cell patches (package R3).
                 if term::is_open(self, &p.id) {
                     self.views.set_paused(&p.id, true);
@@ -658,6 +681,18 @@ impl Ctx {
         };
         if p.text.trim().is_empty() {
             return Reply::err(RpcError::bad_params("session.send: nothing to send"));
+        }
+        // A user command sends its text; a built-in of the same name wins.
+        if slash::command_name(&p.text).is_some() && !slash::is_builtin(&p.text) {
+            let cwd = self.session_cwd(&p.id);
+            let cmds = cwd.map(|cwd| self.user_commands(&cwd)).unwrap_or_default();
+            if let Some(text) = low_core::commands::expand(&cmds, &p.text) {
+                engine.send(Op::UserMessage { text });
+                return Reply::ok(&SendResult {
+                    action: SendAction::Sent,
+                    arg: None,
+                });
+            }
         }
         let (action, arg) = match slash::parse(&p.text) {
             None => {
@@ -742,11 +777,11 @@ const EOF_GRACE: Duration = Duration::from_secs(2);
 const LOW_MEMORY_MB: u64 = 8 * 1024;
 
 /// The keyboard map in effect (`Hello.keymap`): every action of ui-spec.md 7.1 with its
-/// macOS chords, the protocol's one client being the Mac app. Seam S2: KEYS lays the
-/// user's `[keys]` over them.
-fn keymap() -> Vec<KeyBinding> {
+/// macOS chords, the protocol's one client being the Mac app, and the user's `[keys]` of
+/// config.toml over them (entries that do not read are left out, the defaults kept).
+fn keymap(keys: &std::collections::BTreeMap<String, low_types::KeyChords>) -> Vec<KeyBinding> {
     use low_view::keymap::{Keymap, Platform};
-    let map = Keymap::new(Platform::Mac);
+    let (map, _) = Keymap::from_config(Platform::Mac, keys);
     low_view::keymap::Action::ALL
         .iter()
         .map(|&a| {

@@ -16,8 +16,8 @@ mod overview;
 
 use crate::dispatch::{Ctx, Reply, wire_theme};
 use crate::wire::{
-    self, ErrorKind, KeyList, KeySet, KeySource, KeyStatus, PrefsParams, Request, RpcError,
-    RuleCheck, SettingSet, Settings, ThemeList,
+    self, ErrorKind, KeyList, KeySet, KeySource, KeyStatus, KeymapSetParams, PrefsParams, Request,
+    RpcError, RuleCheck, SettingSet, Settings, ThemeList,
 };
 use low_core::config::{ConfigError, Paths, ProviderType};
 use low_core::secrets;
@@ -62,8 +62,14 @@ pub(crate) async fn handle(ctx: &Arc<Ctx>, req: &Request) -> Option<Reply> {
             blocking(move || one_at_a_time(&c, || keys_remove(&c, &provider))).await
         }
         R::RulesCheck(p) => Reply::ok(&rule_check(&p.rule)),
-        // Seam S2: KEYS answers these; until then they are `unsupported`.
-        R::SettingsUnset(_) | R::KeymapSet(_) => return None,
+        R::SettingsUnset(p) => {
+            let key = p.key.clone();
+            blocking(move || one_at_a_time(&c, || settings_unset(&c, &key))).await
+        }
+        R::KeymapSet(p) => {
+            let p = p.clone();
+            blocking(move || one_at_a_time(&c, || keymap_set(&c, &p))).await
+        }
         _ => return None,
     })
 }
@@ -131,6 +137,62 @@ fn settings_set(ctx: &Ctx, p: &SettingSet) -> Reply {
     if let Err(e) = settings::write(ctx.host.paths(), &at, value) {
         return config_error(e);
     }
+    match ctx.host.reload_config() {
+        Ok(()) => Reply::empty(),
+        Err(e) => config_error(e),
+    }
+}
+
+/// `settings.unset`: the key, or a whole table, leaves config.toml (comments and layout
+/// kept), and the host reads it again. One that is not there is no error.
+fn settings_unset(ctx: &Ctx, key: &str) -> Reply {
+    if let Err(e) = settings::unset(ctx.host.paths(), key) {
+        return set_error(e);
+    }
+    reload(ctx)
+}
+
+/// `keymap.set`: an action's chords go to `[keys]` in config.toml, or the entry goes
+/// (no `chords`: the default again). The next `hello` lists them in `keymap`.
+fn keymap_set(ctx: &Ctx, p: &KeymapSetParams) -> Reply {
+    use low_view::keymap::{Action, Chord};
+    if Action::from_name(&p.action).is_none() {
+        return bad(format!("keymap.set: no action is named {}", p.action));
+    }
+    // Written in the one spelling: `cmd+shift+p`, modifiers in the order cmd, ctrl, alt, shift.
+    let chords = match &p.chords {
+        None => None,
+        Some(list) => {
+            let mut out: Vec<String> = Vec::with_capacity(list.len());
+            for c in list {
+                match Chord::parse(c) {
+                    Ok(chord) => {
+                        let c = chord.to_string();
+                        if !out.contains(&c) {
+                            out.push(c);
+                        }
+                    }
+                    Err(e) => return bad(format!("keymap.set: {c}: {e}")),
+                }
+            }
+            Some(out)
+        }
+    };
+    if let Err(e) = settings::set_keys(ctx.host.paths(), &p.action, chords.as_deref()) {
+        return set_error(e);
+    }
+    reload(ctx)
+}
+
+fn set_error(e: settings::SetError) -> Reply {
+    match e {
+        settings::SetError::Key(message) => bad(message),
+        settings::SetError::Config(e) => config_error(e),
+    }
+}
+
+/// The host reads config.toml again after a write.
+fn reload(ctx: &Ctx) -> Reply {
     match ctx.host.reload_config() {
         Ok(()) => Reply::empty(),
         Err(e) => config_error(e),

@@ -493,3 +493,183 @@ async fn models_overview_describes_the_machine_the_models_and_the_servers() {
     let _ = child.wait();
     c.shutdown().await;
 }
+
+/// The requests of `keys.jsonl`, with the answers it records.
+fn keys_fixture() -> Vec<(Value, Value)> {
+    let text = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/bridge/keys.jsonl"),
+    )
+    .unwrap();
+    let lines: Vec<Value> = text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    lines
+        .chunks(2)
+        .filter(|pair| pair[0]["msg"]["method"] != "session.attach")
+        .map(|pair| (pair[0]["msg"].clone(), pair[1]["msg"].clone()))
+        .collect()
+}
+
+const WITH_KEYS: &str = "# My LOW settings.\n\
+default_effort = \"high\" # think hard\n\
+\n\
+# The office proxy.\n\
+[providers.work-proxy]\n\
+type = \"openai-compatible\"\n\
+base_url = \"http://proxy:8080/v1\"\n\
+\n\
+# Kept.\n\
+[context]\n\
+warn_pct = 60\n";
+
+#[tokio::test]
+async fn keymap_set_and_settings_unset_answer_as_keys_jsonl_and_keep_comments() {
+    let home = Home::new("keymap-set");
+    home.write("home/config/config.toml", WITH_KEYS);
+    let mut c = host(&home);
+    c.hello().await;
+    let keymap = |hello: &Value, action: &str| {
+        hello["keymap"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["action"] == action)
+            .cloned()
+            .unwrap()
+    };
+    // Every request of the fixture, answered as it records.
+    for (request, answer) in keys_fixture() {
+        let method = request["method"].as_str().unwrap();
+        let got = c.call(method, request["params"].clone()).await;
+        match answer.get("error") {
+            None => assert_eq!(got, Ok(answer["result"].clone()), "{request}"),
+            Some(e) => {
+                let got = got.expect_err(&request.to_string());
+                assert_eq!(got["kind"], e["kind"], "{request}");
+                assert_eq!(got["message"], e["message"], "{request}");
+            }
+        }
+        // After the first: the palette on ⇧⌘P alone, in config.toml and in `hello`.
+        if request["id"] == 1 {
+            let text = config_text(&home);
+            assert!(
+                text.ends_with("[keys]\n\"app.palette\" = \"cmd+shift+p\"\n"),
+                "{text}"
+            );
+            let hello = c.hello().await;
+            assert_eq!(
+                keymap(&hello, "app.palette"),
+                json!({"action": "app.palette", "chord": "cmd+shift+p"})
+            );
+        }
+    }
+    let text = config_text(&home);
+    assert_eq!(
+        text,
+        "# My LOW settings.\n\n# The office proxy.\n\n# Kept.\n[context]\nwarn_pct = 60\n\n\
+         [keys]\n\"tool.toggle_last\" = []\n"
+    );
+    let hello = c.hello().await;
+    assert_eq!(keymap(&hello, "tool.toggle_last")["chord"], "");
+    assert_eq!(
+        keymap(&hello, "app.palette"),
+        json!({"action": "app.palette", "chord": "cmd+k", "chords": ["cmd+k", "cmd+shift+p"]})
+    );
+    let s = c.ok("settings.get", json!({})).await;
+    assert_eq!(s["config"]["default_effort"], Value::Null);
+    assert_eq!(s["config"]["keys"], json!({"tool.toggle_last": []}));
+    // Chords are written in the one spelling.
+    c.ok(
+        "keymap.set",
+        json!({"action": "app.models", "chords": ["Shift+Cmd+M", "alt+cmd+m"]}),
+    )
+    .await;
+    assert!(config_text(&home).contains("\"app.models\" = [\"cmd+shift+m\", \"cmd+alt+m\"]\n"));
+    c.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_trusted_folders_commands_are_listed_and_sent_expanded() {
+    use low_bridge::mock::{MockReply, MockScript};
+    let home = Home::new("user-commands");
+    home.write(
+        "home/config/commands/review.md",
+        "---\ndescription: review a file for bugs\nargument-hint: <file>\n---\nReview $ARGUMENTS for bugs.\n",
+    );
+    // A built-in name: never the user's.
+    home.write("home/config/commands/plan.md", "not the built-in");
+    home.write("parsekit/.low/commands/release-notes.md", "---\ndescription: draft the release notes since the last tag\n---\nDraft the release notes.");
+    let folder = home.folder("parsekit");
+    let echo = MockReply {
+        echo: true,
+        repeat: true,
+        ..Default::default()
+    };
+    let mut c = common::Client::start(&home, MockScript::replies([echo]));
+    c.hello().await;
+    let (project, id) = c.new_session(&folder).await;
+    let commands = |m: &common::Mirror| {
+        m.state
+            .commands
+            .iter()
+            .map(|c| (c.name.clone(), c.args.clone(), c.about.clone()))
+            .collect::<Vec<_>>()
+    };
+    // Not trusted: only the user's own.
+    let m = c.attach(&id, 50).await;
+    assert_eq!(
+        commands(&m),
+        [(
+            "/review".to_string(),
+            "<file>".to_string(),
+            "review a file for bugs".to_string()
+        )]
+    );
+    let sent = c
+        .ok("session.send", json!({"id": id, "text": "/release-notes"}))
+        .await;
+    assert_eq!(
+        sent["action"], "note",
+        "an untrusted folder's command is unknown"
+    );
+
+    // Trusted: the folder's too.
+    c.ok("projects.update", json!({"id": project, "trusted": true}))
+        .await;
+    let mut m = c.attach(&id, 50).await;
+    assert_eq!(
+        commands(&m)
+            .iter()
+            .map(|c| c.0.as_str())
+            .collect::<Vec<_>>(),
+        ["/release-notes", "/review"]
+    );
+    let sent = c
+        .ok(
+            "session.send",
+            json!({"id": id, "text": "/review src/lib.rs"}),
+        )
+        .await;
+    assert_eq!(sent, json!({"action": "sent"}));
+    c.follow(&mut m, |m| {
+        !m.state.cells.is_empty() && !m.state.status.busy
+    })
+    .await;
+    let texts: Vec<String> = (0..m.state.cells.len() as u32)
+        .map(|i| m.plain(i))
+        .collect();
+    assert!(
+        texts.iter().any(|t| t == "Review src/lib.rs for bugs."),
+        "{:?} {texts:?}",
+        m.kinds()
+    );
+    // The built-in wins.
+    let sent = c
+        .ok("session.send", json!({"id": id, "text": "/plan"}))
+        .await;
+    assert_eq!(sent, json!({"action": "sent"}));
+    c.shutdown().await;
+}
