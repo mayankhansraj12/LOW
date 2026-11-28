@@ -635,14 +635,17 @@ pub fn class_lines(s: &UsageSummary) -> Vec<ClassLine> {
     out
 }
 
-/// The first model without a price, `provider/model`, when the rows name one.
+/// The model "Add a price…" names (6.13), `provider/model`, when the rows name one: the
+/// first none of whose requests has a price, else the first with an unpriced request.
 pub fn first_unpriced_model(s: &UsageSummary) -> Option<&str> {
     if s.group != low_types::UsageGroup::Model {
         return None;
     }
-    s.rows
-        .iter()
-        .find(|r| r.totals.unpriced.unwrap_or(0) > 0)
+    let mut unpriced = s.rows.iter().filter(|r| r.totals.unpriced.unwrap_or(0) > 0);
+    let first = unpriced.clone().next();
+    unpriced
+        .find(|r| r.totals.cost_usd.is_none())
+        .or(first)
         .map(|r| r.key.as_str())
 }
 
@@ -1044,6 +1047,29 @@ mod tests {
             doc["estimate_foot"].as_str().unwrap()
         );
         assert_eq!(NOT_CONFIGURED, doc["not_configured"].as_str().unwrap());
+    }
+
+    /// "Add a price…" names a model with no price at all before one that is partly priced
+    /// (6.13); when every unpriced model is partly priced, the first of them.
+    #[test]
+    fn the_model_with_no_price_wins_over_a_partly_priced_one() {
+        let mut s = summary("by_model");
+        // Claude, first in the rows, has a price for most of its requests, not all.
+        s.rows[0].totals.unpriced = Some(4);
+        assert!(s.rows[0].totals.cost_usd.is_some());
+        assert_eq!(s.rows[3].totals.cost_usd, None);
+        assert_eq!(first_unpriced_model(&s), Some("openai/gpt-x"));
+        // Every unpriced model is partly priced: the first of them.
+        s.rows[3].totals.cost_usd = Some(0.01);
+        assert_eq!(first_unpriced_model(&s), Some("anthropic/claude-opus-5-5"));
+        // None is unpriced: none named.
+        s.rows[0].totals.unpriced = None;
+        s.rows[3].totals.unpriced = None;
+        assert_eq!(first_unpriced_model(&s), None);
+        // Only rows by model name one.
+        let mut s = summary("by_model");
+        s.group = UsageGroup::Day;
+        assert_eq!(first_unpriced_model(&s), None);
     }
 
     #[test]
