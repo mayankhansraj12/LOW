@@ -151,7 +151,13 @@ fn host(m: &mut AppModel, e: AppEvent) -> Vec<Effect> {
             }
             Vec::new()
         }
-        AppEvent::SessionsChanged { project } => vec![Effect::LoadSessions(project)],
+        AppEvent::SessionsChanged { project } => {
+            let mut fx = vec![Effect::LoadSessions(project.clone())];
+            if m.sidebar_filter.show_archived {
+                fx.push(Effect::LoadArchived(project));
+            }
+            fx
+        }
         AppEvent::ProjectsChanged => vec![Effect::LoadProjects],
         AppEvent::Notice { level, text } => {
             // A ChatGPT plan's usage limit points at its settings: "Manage usage" opens them.
@@ -332,6 +338,27 @@ fn close(m: &mut AppModel, id: SessionId) -> Vec<Effect> {
     }
     fx.push(Effect::SaveState);
     fx
+}
+
+/// A session did not open: it leaves the opening list and the sidebar's open rows, and a
+/// toast says why.
+fn open_failed(m: &mut AppModel, request: OpenSession, error: &str) -> Vec<Effect> {
+    m.opening.retain(|r| *r != request);
+    match &request {
+        OpenSession::New { project, .. } => {
+            if m.starting == Some(Starting::Project(project.clone())) {
+                m.starting = None;
+            }
+        }
+        OpenSession::Resume { id, .. } => {
+            m.open.retain(|o| o.id != *id || o.live);
+            if m.active.as_ref() == Some(id) && !m.is_live(id) {
+                m.active = None;
+            }
+        }
+    }
+    m.toast(Level::Error, format!("Could not open the session: {error}"));
+    vec![Effect::SaveState]
 }
 
 /// Archive a session: it stops if it runs, leaves the sidebar, and a toast offers Undo.
@@ -624,6 +651,24 @@ pub(super) fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
             Vec::new()
         }
         UiAction::ReloadConfig => vec![Effect::ReloadConfig],
+        UiAction::SetSidebarFilter(filter) => {
+            let before = m.sidebar_filter;
+            m.sidebar_filter = filter;
+            if !filter.show_archived {
+                m.archived.clear();
+                Vec::new()
+            } else if !before.show_archived {
+                m.projects
+                    .iter()
+                    .map(|p| Effect::LoadArchived(p.id.clone()))
+                    .collect()
+            } else {
+                Vec::new()
+            }
+        }
+        UiAction::RelocateProject { project, path } => {
+            vec![Effect::RelocateProject { project, path }]
+        }
         UiAction::Copy { text, said } => {
             m.toast(Level::Info, said);
             vec![Effect::Copy(text)]
@@ -798,6 +843,7 @@ fn change_failed(what: HostChange, error: &str) -> String {
         HostChange::Unarchive => "bring the session back",
         HostChange::Pin => "change the project",
         HostChange::Remove => "remove the project",
+        HostChange::Relocate => "move the project",
     };
     format!("Could not {what}: {error}")
 }
@@ -812,6 +858,12 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
                 .filter(|p| !m.sessions.contains_key(&p.id))
                 .map(|p| Effect::LoadSessions(p.id.clone()))
                 .collect()
+        }
+        Outcome::Archived { project, list } => {
+            if m.sidebar_filter.show_archived {
+                m.archived.insert(project, list);
+            }
+            Vec::new()
         }
         Outcome::Sessions { project, list } => {
             m.sessions.insert(project, list);
@@ -828,6 +880,7 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
                 return vec![Effect::Close(id)];
             };
             m.opening.remove(pos);
+            m.elsewhere.remove(&id);
             match m.open.iter_mut().find(|o| o.id == id) {
                 Some(row) => {
                     row.live = true;
@@ -851,23 +904,15 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
             }
             vec![Effect::SaveState]
         }
-        Outcome::OpenFailed { request, error } => {
-            m.opening.retain(|r| *r != request);
-            match &request {
-                OpenSession::New { project, .. } => {
-                    if m.starting == Some(Starting::Project(project.clone())) {
-                        m.starting = None;
-                    }
-                }
-                OpenSession::Resume { id, .. } => {
-                    m.open.retain(|o| o.id != *id || o.live);
-                    if m.active.as_ref() == Some(id) && !m.is_live(id) {
-                        m.active = None;
-                    }
-                }
+        Outcome::OpenFailed { request, error } => open_failed(m, request, &error),
+        Outcome::OpenElsewhere { request, holder } => {
+            let error = format!(
+                "this session is open in another LOW process ({holder}); close it there first"
+            );
+            if let OpenSession::Resume { id, .. } = &request {
+                m.elsewhere.insert(id.clone(), holder);
             }
-            m.toast(Level::Error, format!("Could not open the session: {error}"));
-            vec![Effect::SaveState]
+            open_failed(m, request, &error)
         }
         Outcome::ProjectAdded(Ok(p)) => {
             let id = p.id.clone();
@@ -1047,8 +1092,8 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
 mod tests {
     use super::*;
     use crate::app::{
-        ModelsView, OpenRef, RowState, SavedState, SessionFacts, SettingsSection, SidebarState,
-        ViewMode,
+        ModelsView, OpenRef, RowState, SavedState, SessionFacts, SettingsSection, SidebarFilter,
+        SidebarState, ViewMode,
     };
     use low_types::{Project, SessionMeta};
     use std::path::PathBuf;
@@ -1322,6 +1367,125 @@ mod tests {
             },
         );
         assert_eq!(m.starting, None);
+    }
+
+    #[test]
+    fn a_session_open_elsewhere_is_remembered_until_it_opens() {
+        let mut m = workspace();
+        ui(
+            &mut m,
+            UiAction::SelectSession {
+                project: pid("a"),
+                id: sid("a1"),
+            },
+        );
+        let holder = low_types::Holder {
+            pid: 4242,
+            app: Some("terminal".into()),
+        };
+        let fx = done(
+            &mut m,
+            Outcome::OpenElsewhere {
+                request: resume_req("a", "a1"),
+                holder: holder.clone(),
+            },
+        );
+        assert_eq!(fx, [Effect::SaveState]);
+        assert_eq!(m.elsewhere.get(&sid("a1")), Some(&holder));
+        assert!(m.open.is_empty());
+        assert!(
+            m.toasts[0].text.contains("(terminal, pid 4242)"),
+            "{}",
+            m.toasts[0].text
+        );
+        // Try again, once the other process let it go.
+        open(&mut m, "a", "a1");
+        assert!(m.elsewhere.is_empty());
+    }
+
+    #[test]
+    fn show_archived_reads_each_project_s_archived_sessions() {
+        let mut m = workspace();
+        let shown = SidebarFilter {
+            show_archived: true,
+            ..Default::default()
+        };
+        let fx = ui(&mut m, UiAction::SetSidebarFilter(shown));
+        assert_eq!(
+            fx,
+            [
+                Effect::LoadArchived(pid("a")),
+                Effect::LoadArchived(pid("b"))
+            ]
+        );
+        done(
+            &mut m,
+            Outcome::Archived {
+                project: pid("a"),
+                list: vec![meta("a0", "old work")],
+            },
+        );
+        assert_eq!(m.archived[&pid("a")][0].id, sid("a0"));
+        // The lists follow the host's changes.
+        let fx = host(&mut m, AppEvent::SessionsChanged { project: pid("a") });
+        assert_eq!(
+            fx,
+            [
+                Effect::LoadSessions(pid("a")),
+                Effect::LoadArchived(pid("a"))
+            ]
+        );
+        // Grouping changes nothing to read.
+        let recent = SidebarFilter {
+            recent_first: true,
+            ..shown
+        };
+        assert!(ui(&mut m, UiAction::SetSidebarFilter(recent)).is_empty());
+        assert_eq!(m.sidebar_filter, recent);
+        // Hidden again: forgotten, and a late answer is not kept.
+        assert!(ui(&mut m, UiAction::SetSidebarFilter(SidebarFilter::default())).is_empty());
+        assert!(m.archived.is_empty());
+        done(
+            &mut m,
+            Outcome::Archived {
+                project: pid("b"),
+                list: vec![meta("b0", "older")],
+            },
+        );
+        assert!(m.archived.is_empty());
+        let fx = host(&mut m, AppEvent::SessionsChanged { project: pid("a") });
+        assert_eq!(fx, [Effect::LoadSessions(pid("a"))]);
+    }
+
+    #[test]
+    fn locating_a_moved_project_goes_to_the_host() {
+        let mut m = workspace();
+        let fx = ui(
+            &mut m,
+            UiAction::RelocateProject {
+                project: pid("a"),
+                path: PathBuf::from("/work/alpha"),
+            },
+        );
+        assert_eq!(
+            fx,
+            [Effect::RelocateProject {
+                project: pid("a"),
+                path: PathBuf::from("/work/alpha"),
+            }]
+        );
+        done(
+            &mut m,
+            Outcome::Changed {
+                what: HostChange::Relocate,
+                project: pid("a"),
+                result: Err("close the project's open sessions before moving it".into()),
+            },
+        );
+        assert_eq!(
+            m.toasts[0].text,
+            "Could not move the project: close the project's open sessions before moving it"
+        );
     }
 
     #[test]

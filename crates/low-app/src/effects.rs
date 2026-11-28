@@ -153,6 +153,14 @@ impl Executor {
                 let list = h.sessions(&project);
                 Outcome::Sessions { project, list }
             }),
+            Effect::LoadArchived(project) => self.blocking(move |h, _| {
+                let list = h.sessions_archived(&project);
+                Outcome::Archived { project, list }
+            }),
+            Effect::RelocateProject { project, path } => self.blocking(move |h, _| {
+                let result = h.relocate_project(&project, &path).map(|_| ());
+                changed(HostChange::Relocate, project, result)
+            }),
             Effect::PickFolder => return Some(Outcome::FolderPicked(self.picker.pick_folder())),
             Effect::PickModelFile => {
                 return Some(Outcome::ModelFilePicked(self.picker.pick_model_file()));
@@ -490,6 +498,12 @@ impl Executor {
             };
             let handle = match host.open(request.clone()).await {
                 Ok(h) => h,
+                Err(low_core::host::HostError::OpenElsewhere(holder)) => {
+                    return bus.action(AppAction::Done(Outcome::OpenElsewhere {
+                        request: request.clone(),
+                        holder,
+                    }));
+                }
                 Err(e) => return bus.action(failed(e.to_string())),
             };
             // The view attaches on its own, so it gets a snapshot and every event after it.

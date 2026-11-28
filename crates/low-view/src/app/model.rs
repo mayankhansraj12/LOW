@@ -106,6 +106,16 @@ pub(crate) enum AfterAdd {
     Toast,
 }
 
+/// The sidebar's filter menu (ui-spec.md 5.13, "Search"): "Group by project" or "Most
+/// recent first", and "Show archived".
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SidebarFilter {
+    /// "Most recent first": one flat list, not grouped by project.
+    pub recent_first: bool,
+    /// "Show archived": the archived sessions are listed too ([`AppModel::archived`]).
+    pub show_archived: bool,
+}
+
 /// The wall clock, for "2m" and "12 Nov" in the sidebar (ui-spec.md 5.13). The frontend
 /// sets it before it draws; nothing ticks for it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -234,6 +244,13 @@ pub struct AppModel {
     pub projects_loaded: bool,
     /// Saved sessions per project, newest first.
     pub sessions: BTreeMap<ProjectId, Vec<SessionMeta>>,
+    /// Archived sessions per project, newest first: read while the filter shows them.
+    pub archived: BTreeMap<ProjectId, Vec<SessionMeta>>,
+    /// The sidebar's filter menu.
+    pub sidebar_filter: SidebarFilter,
+    /// Saved sessions another LOW process has open, and which: the chat area says so when
+    /// one is selected, with Try again (ui-spec.md 6.12).
+    pub elsewhere: HashMap<SessionId, low_types::Holder>,
     pub statuses: HashMap<SessionId, SessionStatus>,
     /// The host's words for each status ([`low_types::AppEvent::Status`]'s `detail`).
     pub details: HashMap<SessionId, String>,
@@ -315,6 +332,9 @@ impl AppModel {
             projects: Vec::new(),
             projects_loaded: false,
             sessions: BTreeMap::new(),
+            archived: BTreeMap::new(),
+            sidebar_filter: SidebarFilter::default(),
+            elsewhere: HashMap::new(),
             statuses: HashMap::new(),
             details: HashMap::new(),
             activity: HashMap::new(),

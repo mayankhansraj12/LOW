@@ -29,7 +29,7 @@ pub use layout::{
 };
 pub use model::{
     AppModel, Clock, EngineState, ModelsView, OpenRow, ProjectEntry, Route, SessionEntry,
-    SessionFacts, SettingsSection, Starting, Toast, ToastAction,
+    SessionFacts, SettingsSection, SidebarFilter, Starting, Toast, ToastAction,
 };
 pub use models::{
     BenchState, FINDING, FileList, FootLine, FootModel, LOOKUP, ModelDownload, ModelQueue,

@@ -189,6 +189,15 @@ pub enum UiAction {
     FirstMessage(String),
     /// "Reload" on the banner of a config.toml that does not read: read it again.
     ReloadConfig,
+    /// The sidebar's filter menu changed: with "Show archived", the archived sessions are
+    /// read.
+    SetSidebarFilter(super::model::SidebarFilter),
+    /// "Locate…" for a project whose folder is gone: it now lives at `path` (from the
+    /// folder dialog). Its sessions and settings go with it.
+    RelocateProject {
+        project: ProjectId,
+        path: PathBuf,
+    },
     /// Put `text` on the clipboard and say so in a toast (`said`): "How to install".
     Copy {
         text: String,
@@ -235,6 +244,8 @@ pub enum HostChange {
     Unarchive,
     Pin,
     Remove,
+    /// "Locate…": the project's folder moved.
+    Relocate,
 }
 
 /// Results of effects, fed back into the reducer.
@@ -242,6 +253,11 @@ pub enum HostChange {
 pub enum Outcome {
     Projects(Vec<Project>),
     Sessions {
+        project: ProjectId,
+        list: Vec<SessionMeta>,
+    },
+    /// A project's archived sessions, newest first.
+    Archived {
         project: ProjectId,
         list: Vec<SessionMeta>,
     },
@@ -254,6 +270,12 @@ pub enum Outcome {
     OpenFailed {
         request: OpenSession,
         error: String,
+    },
+    /// The session is open in another LOW process (`HostError::OpenElsewhere`): the chat
+    /// area says where, with Try again (ui-spec.md 6.12).
+    OpenElsewhere {
+        request: OpenSession,
+        holder: low_types::Holder,
     },
     ProjectAdded(Result<Project, String>),
     /// `None`: the dialog was cancelled.
@@ -354,6 +376,15 @@ pub enum Effect {
     AddProject(PathBuf),
     LoadProjects,
     LoadSessions(ProjectId),
+    /// Read a project's archived sessions (`Host::sessions_archived`), answered with
+    /// `Outcome::Archived`.
+    LoadArchived(ProjectId),
+    /// `Host::relocate_project`: the project's folder moved to `path`. Answered with
+    /// `Outcome::Changed` when it fails; the host's events say the rest.
+    RelocateProject {
+        project: ProjectId,
+        path: PathBuf,
+    },
     PickFolder,
     PickModelFile,
     /// The local models in config.toml, whether llama-server is installed, and catalog
