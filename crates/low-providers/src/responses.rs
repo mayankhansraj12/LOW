@@ -432,17 +432,21 @@ impl ResponsesStream {
         }
     }
 
+    /// `input_tokens` is the whole prompt: it holds the cached reads and the cache writes
+    /// (`cache_write_tokens`, split by lifetime into 30 minutes and 12 hours).
     fn read_usage(&mut self, u: &Value) {
         let n = |p: &str| u.pointer(p).and_then(Value::as_u64);
         let input = n("/input_tokens").unwrap_or(0);
         let cached = n("/input_tokens_details/cached_tokens").unwrap_or(0);
+        let writes = n("/input_tokens_details/cache_write_tokens").unwrap_or(0);
+        let long = n("/input_tokens_details/cache_write_tokens_details/ttl_12h_tokens");
         self.usage = Usage {
-            input: input.saturating_sub(cached),
+            input: input.saturating_sub(cached).saturating_sub(writes),
             cache_read: cached,
-            cache_write: 0,
+            cache_write: writes,
             output: n("/output_tokens").unwrap_or(0),
             reasoning: n("/output_tokens_details/reasoning_tokens"),
-            cache_write_long: None,
+            cache_write_long: long.filter(|&v| v > 0),
         };
     }
 

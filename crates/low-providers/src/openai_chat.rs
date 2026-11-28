@@ -759,13 +759,15 @@ fn parse_usage(u: &Value) -> Usage {
     let n = |p: &str| u.pointer(p).and_then(Value::as_u64).unwrap_or(0);
     let prompt = n("/prompt_tokens");
     let cached = n("/prompt_tokens_details/cached_tokens");
+    // Chat Completions has no lifetime split: its writes have the default 30 minutes.
+    let writes = n("/prompt_tokens_details/cache_write_tokens");
     let reasoning = u
         .pointer("/completion_tokens_details/reasoning_tokens")
         .and_then(Value::as_u64);
     Usage {
-        input: prompt.saturating_sub(cached),
+        input: prompt.saturating_sub(cached).saturating_sub(writes),
         cache_read: cached,
-        cache_write: 0,
+        cache_write: writes,
         output: n("/completion_tokens"),
         reasoning,
         cache_write_long: None,
