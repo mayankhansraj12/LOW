@@ -47,13 +47,17 @@ public struct Hello: Codable, Hashable, Sendable {
     public var configProblem: ConfigProblem?
     /// The OS sandbox's status as last checked; `nil` from an older host.
     public var sandbox: SandboxStatus?
+    /// LOW has a releases address, so "Check for updates" can run; `false` when the host
+    /// leaves it out.
+    public var hasReleases: Bool
 
     public init(
         protocol: Int = protocolVersion, version: String, hasConfig: Bool,
         defaultModel: String? = nil, autoAllowed: Bool = false, lowMemory: Bool = false,
         totalRamMb: Int, paths: HostPaths, theme: Theme, showThinking: Bool = false,
         commands: [CommandInfo] = [], keymap: [KeyBinding] = [],
-        configProblem: ConfigProblem? = nil, sandbox: SandboxStatus? = nil
+        configProblem: ConfigProblem? = nil, sandbox: SandboxStatus? = nil,
+        hasReleases: Bool = false
     ) {
         self.protocol = `protocol`
         self.version = version
@@ -69,6 +73,7 @@ public struct Hello: Codable, Hashable, Sendable {
         self.keymap = keymap
         self.configProblem = configProblem
         self.sandbox = sandbox
+        self.hasReleases = hasReleases
     }
 
     enum CodingKeys: String, CodingKey {
@@ -86,6 +91,45 @@ public struct Hello: Codable, Hashable, Sendable {
         case keymap
         case configProblem = "config_problem"
         case sandbox
+        case hasReleases = "has_releases"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        `protocol` = try c.decode(Int.self, forKey: .protocol)
+        version = try c.decode(String.self, forKey: .version)
+        hasConfig = try c.decode(Bool.self, forKey: .hasConfig)
+        defaultModel = try c.decodeIfPresent(String.self, forKey: .defaultModel)
+        autoAllowed = try c.decode(Bool.self, forKey: .autoAllowed)
+        lowMemory = try c.decode(Bool.self, forKey: .lowMemory)
+        totalRamMb = try c.decode(Int.self, forKey: .totalRamMb)
+        paths = try c.decode(HostPaths.self, forKey: .paths)
+        theme = try c.decode(Theme.self, forKey: .theme)
+        showThinking = try c.decode(Bool.self, forKey: .showThinking)
+        commands = try c.decode([CommandInfo].self, forKey: .commands)
+        keymap = try c.decode([KeyBinding].self, forKey: .keymap)
+        configProblem = try c.decodeIfPresent(ConfigProblem.self, forKey: .configProblem)
+        sandbox = try c.decodeIfPresent(SandboxStatus.self, forKey: .sandbox)
+        hasReleases = try c.decodeIfPresent(Bool.self, forKey: .hasReleases) ?? false
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`protocol`, forKey: .protocol)
+        try c.encode(version, forKey: .version)
+        try c.encode(hasConfig, forKey: .hasConfig)
+        try c.encodeIfPresent(defaultModel, forKey: .defaultModel)
+        try c.encode(autoAllowed, forKey: .autoAllowed)
+        try c.encode(lowMemory, forKey: .lowMemory)
+        try c.encode(totalRamMb, forKey: .totalRamMb)
+        try c.encode(paths, forKey: .paths)
+        try c.encode(theme, forKey: .theme)
+        try c.encode(showThinking, forKey: .showThinking)
+        try c.encode(commands, forKey: .commands)
+        try c.encode(keymap, forKey: .keymap)
+        try c.encodeIfPresent(configProblem, forKey: .configProblem)
+        try c.encodeIfPresent(sandbox, forKey: .sandbox)
+        if hasReleases { try c.encode(true, forKey: .hasReleases) }
     }
 }
 

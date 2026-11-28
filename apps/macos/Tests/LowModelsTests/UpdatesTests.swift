@@ -11,13 +11,14 @@ import Testing
 @Suite("Settings: check for updates")
 struct UpdatesTests {
     private func model(
-        _ answer: UpdateInfo? = nil
+        _ answer: UpdateInfo? = nil, hello: Hello? = nil
     ) -> (FakeHost, SettingsModel, RecordingURLOpener) {
         let host = FakeHost()
         if let answer { host.reply(RPC.AppCheckUpdates.self, with: answer) }
         let urls = RecordingURLOpener()
         var env = AppEnvironment.testing()
         env.urls = urls
+        if let hello { env.info.update(hello) }
         return (host, SettingsModel(client: host, env: env), urls)
     }
 
@@ -26,14 +27,31 @@ struct UpdatesTests {
     }
 
     @Test("without a releases address the buttons say why and ask nobody")
-    func noAddress() async {
-        let (host, model, _) = model(UpdateInfo(current: "0.2.0"))
-        #expect(!SettingsModel.releasesKnown)
+    func noAddress() async throws {
+        // hello.jsonl's host has no releases address and leaves `has_releases` out.
+        let hello = try SettingsFixture.hello()
+        #expect(!hello.hasReleases)
+        let (host, model, _) = model(UpdateInfo(current: "0.2.0"), hello: hello)
+        #expect(!model.hasReleases)
         #expect(model.updatesDisabledReason == "LOW has no public address yet.")
         await model.checkUpdates()
         #expect(checks(host) == 0)
         #expect(model.updatesLine == nil)
         #expect(SettingsModel.updatesHelp == "LOW asks its releases page only when you click.")
+    }
+
+    @Test("a host with a releases address says so in hello and enables the buttons")
+    func helloSaysSo() async throws {
+        var hello = try SettingsFixture.hello()
+        hello.hasReleases = true
+        let data = try JSONEncoder().encode(hello)
+        let decoded = try JSONDecoder().decode(Hello.self, from: data)
+        #expect(decoded.hasReleases)
+        let (host, model, _) = model(UpdateInfo(current: "0.2.0", latest: "0.2.0"), hello: hello)
+        #expect(model.hasReleases)
+        #expect(model.updatesDisabledReason == nil)
+        await model.checkUpdates()
+        #expect(checks(host) == 1)
     }
 
     @Test("a click asks once and the line says a newer version is available")

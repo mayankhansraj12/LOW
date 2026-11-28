@@ -51,6 +51,12 @@ import Observation
 
     // MARK: Pages
 
+    /// The MCP servers page's model, once the page has made one: `mcp_changed` reaches it.
+    @ObservationIgnored public internal(set) var mcp: McpModel?
+    /// The project of the session on screen (the app sets it): the MCP page lists its
+    /// servers too, as the egui page does.
+    @ObservationIgnored public var activeProject: @MainActor () -> ProjectID? = { nil }
+
     /// The text of each rule card's field, by its list's key.
     public var ruleDrafts: [String: String] = [:]
     /// The parser's message for a rule that does not parse, by its list's key.
@@ -259,6 +265,9 @@ import Observation
         case .app(.projectsChanged):
             // Only once the window has shown them; opening it reads them anyway.
             if isLoaded { Task { await refreshProjects() } }
+        case .app(.mcpChanged):
+            // The MCP page lists again, when it has listed before.
+            if let mcp { Task { await mcp.apply(event) } }
         case .disconnected:
             engineRunning = false
         case .reconnected:
@@ -522,12 +531,13 @@ import Observation
     public static let updatesReason = "LOW has no public address yet."
     /// The button of a check that found a newer version.
     public static let openRelease = "Open the release page"
-    /// LOW has a releases page: true once low-core's `update::RELEASES_API` is set (the
-    /// host's `app.check_updates` asks nobody until then).
-    public static let releasesKnown = false
-
-    /// "Check for updates" can ask the releases page (tests set it).
-    public var hasReleases = SettingsModel.releasesKnown
+    /// "Check for updates" can ask the releases page: the host's `Hello.has_releases`
+    /// (`false` from a host that leaves it out). Tests may set it.
+    public var hasReleases: Bool {
+        get { releasesSet ?? info.hello?.hasReleases ?? false }
+        set { releasesSet = newValue }
+    }
+    private var releasesSet: Bool?
     /// A check runs.
     public private(set) var checkingUpdates = false
     /// What the last check found.
