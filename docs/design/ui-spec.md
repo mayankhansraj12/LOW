@@ -823,8 +823,10 @@ Floating surfaces, from the top of the stack down:
 5. **Drawer** (egui, narrow windows only): a side pane shown over the chat area (4.5).
 6. **"Jump to latest"**: inside the chat area, above the composer.
 
-Esc always closes the topmost of 1 to 5 and nothing else. Only when none is open does Esc
-reach the session (stop the turn).
+Esc always closes the topmost of 1 to 5 and nothing else: a tooltip, then a menu, then the
+modal, then the newest toast (one per press), then the drawer. Only when none is open does
+Esc reach the session (stop the turn). A drawer covers the window's full height below the
+app banner, the header included.
 
 Dialogs exist for exactly these: confirming a revert of one file or all files, rewinding
 (6.10), removing a project, removing a model file, deleting or archiving a running
@@ -1115,7 +1117,7 @@ The word is what a row's second line starts with and what a screen reader says.
 | asked | `diamond_dot` | `warning` | Asked a question | The model asked the user something. | `Asked` |
 | failed | `cross` | `error` | Failed | The last turn ended with an error. | `Failed` |
 | finished | `dot` | `accent` | Finished | A turn ended while the session was not on screen. Cleared when it is viewed. | `Finished` |
-| queued | `clock` | `text_muted` | Queued | Waiting for a local model another session is using. | proposed `Queued` (11.4) |
+| queued | `clock` | `text_muted` | Queued | Waiting for a local model another session is using. | `SessionStatus::Queued` (D2) |
 | disconnected | `dash` | `text_disabled` | Disconnected | The engine process is down. | host state |
 
 The glyph is 12 x 12, centred in a column 16 wide. Glyphs in the sidebar are still
@@ -1219,7 +1221,7 @@ ring inside the row.
 |---|---|---|
 | idle | model name · n turns | `text_muted` |
 | starting | Starting model name | `text_muted` |
-| running | Working · model name; with the proposed detail (11.4): the phase, e.g. "Reading 4.1K of 8.1K" | `text_muted` |
+| running | Working · model name; with the host's detail (D1): the phase, e.g. "Reading 4.1K of 8.1K" | `text_muted` |
 | needs approval | Needs approval; with detail: "Needs approval · edit tests/parser.rs" | `warning` |
 | asked | Asked a question | `warning` |
 | failed | Failed; with detail: "Failed · model ran out of memory" | `error` |
@@ -1719,10 +1721,11 @@ Keys:
 | Esc | when the card has focus, or the composer is empty | Stop the turn |
 | Tab | in the card | Move through its buttons |
 
-When an approval arrives in the session on screen: if the composer is empty, focus moves
-to the card (a focus ring around the whole card) and the transcript scrolls so the whole
-card shows. If the user is typing, focus stays put and the "Jump to latest" pill reads
-"Approval needed" (5.25).
+When an approval arrives in the session on screen and the transcript follows (7.6): the
+whole card comes into view, and if the composer is empty focus moves to the card (a focus
+ring around the whole card). If the user is typing, or has scrolled up, nothing moves and
+focus stays put; the "Jump to latest" pill reads "Approval needed" (5.25), and using it
+brings the card into view and focuses it.
 
 **Plan card.** When the model leaves plan mode it asks to have its plan approved (a
 request of kind `Meta`). Same shell as the approval card, with the `plan` icon in
@@ -3059,7 +3062,8 @@ The numbers are in `[limits]` of the token file.
   tooltip states the same price. Cloud models are not queued.
 - A session that has not been looked at for a while may be put to sleep by the engine.
   The user sees no difference except three skeleton blocks for a moment on return.
-- Each session keeps its own draft, view, scroll position and inspector tab.
+- Each session keeps its own draft, view and scroll position. The inspector's tab belongs
+  to the window (4.6), so it stays when another session is chosen.
 - Quitting with sessions at work asks first: "2 sessions are still working. They stop now
   and can be resumed later." with "Cancel" and "Quit". Archiving or deleting a working
   session asks in the same way.
@@ -3126,6 +3130,13 @@ Braces mark the parts that vary.
 | Local model row | button | Local model {name} | "Ready, 7.9 of 10.6 gigabytes, 1 waiting" |
 | Its Stop button, and the inspector's Model tab's | button | Stop model | |
 | Navigation rows | button | Local models; Settings | selected |
+| Settings navigation (6.4) | button | Back to sessions (egui only); General, Appearance, Providers, Local models, Permissions, Keybindings, Context, Projects, Advanced, About | selected |
+| Settings search | text field | Search settings | |
+| Onboarding stepper | group | Step {n} of 3 | the steps, "Welcome done, Model current, Project next" |
+| Model manager view switch | radio group; radios | Local models view; Installed, Catalog, Downloads, Running | checked; the count, "2 models" |
+| Machine card (6.5) | group | This computer | its line, "16 GB memory · Apple M5 · 10.6 GB usable for models" |
+| Model card (6.5) | group | {model id} | its chips and meta line, "Running, Default, port 51234, 64K context" |
+| Provider row (6.4) | group | {provider}: ChatGPT plan, Anthropic, OpenAI, OpenRouter, {server name}; the offer card: Use your ChatGPT plan | its status line, "Key in the keychain" |
 | Sidebar toggle, inspector toggle | toggle button | Sidebar; Inspector | pressed |
 | Pane grips | splitter | Resize sidebar; Resize inspector | the pane's width, "260 points" |
 | Session title | heading | {title} | |
@@ -3139,15 +3150,16 @@ Braces mark the parts that vary.
 | Tool row | button, expandable | {verb} {argument} | "{state}, {details}" |
 | Group row | button, expandable | Explored | "4 files, 2 searches" |
 | Approval card | group | Approval needed: {title} | |
-| Its buttons | button | Allow once; Always allow; Deny; Stop turn | |
+| Its preview | text area, read-only | Diff of {path} (a diff preview); the command or text otherwise is the card's value | |
+| Its buttons | button; "Always allow" a button with menu | Allow once; Always allow; Deny; Stop turn | the rule, for Always allow |
 | Question card | group | LOW asks: {question} | |
 | Its options | button | {n}: {option} | |
 | Composer text | multi-line text field | Message | |
 | Composer controls | button with menu | Add; Permission mode; Model; Reasoning effort | the current choice |
-| Send, Stop | button | Send; Stop | disabled when so |
+| Send, Stop | button | Send (Remember when the text is a `# ` note); Stop | disabled when so |
 | A queued message's remove button | button | Take back | |
 | Plan strip | button | Plan | "3 of 5 done. Now: {step}" |
-| Chat status line | status | {its text} | |
+| Chat status line | status | its words (5.18, the "Text" column: "Waiting for your approval", "Writing"; for an idle session, the first part: "Last turn 0:42") | the rest of the line: "0:42 this turn", "12.4 tok/s" |
 | Context meter | button | Context | "28 percent used, 18.2K of 64K tokens, re-reading takes about 2.5 minutes" |
 | "Jump to latest" | button | Jump to latest; Approval needed; Question waiting | |
 | Inspector tabs | tab list; tabs | Inspector; Changes, Plan, Context, Model | selected; the badge as "2 files", "3 of 5" |
@@ -3164,7 +3176,10 @@ Braces mark the parts that vary.
 | Toast, banner | alert (errors, warnings) or status | {its text} | |
 | Terminal grid | text area | Terminal view | the visible text |
 
-Icons that only repeat a label are hidden from assistive technology. Keycaps inside
+Every other control is named by its visible label as shown, an ellipsis included and a
+keycap left out ("Check again", "Remove…", "Continue with ChatGPT"); the names in the table
+are as written there, without the label's ellipsis ("Revert all", "Deny"). Icons that only repeat a label are hidden
+from assistive technology. Keycaps inside
 buttons are not read as part of the name; the shortcut is exposed as the element's
 keyboard shortcut where the platform has that notion.
 
@@ -3232,7 +3247,8 @@ Mac and a Windows machine finds every control in the same place doing the same t
 | Keys storage | The keychain. | The platform's credential store, else `credentials.toml`. |
 | Reduce motion, contrast | Read from the system (`accessibilityReduceMotion`; "Increase contrast" suggests the `high-contrast` theme once, as a toast with "Switch"). | Settings only. |
 | Light and dark | "Follow the system" uses the system's appearance. | "Follow the system" uses what the window toolkit reports; where it reports nothing, the dark theme. |
-| Terminal grid | An `NSView` drawing runs with Core Text. | The existing cell painter (`term/grid.rs`). |
+| Terminal grid | A SwiftUI `Canvas`, one text run at a time, row by row, under an `NSView` that takes keys, input methods, drops and accessibility (one text area). | The existing cell painter (`term/grid.rs`). |
+| Accessibility tree | SwiftUI's; pane dividers are the system split view's, unnamed (12.4). | AccessKit through egui; pane grips are named splitters. |
 | Full screen, window tabs | Full screen is supported; window tabbing is turned off. | Whatever the window manager does. |
 
 Custom-drawn in SwiftUI so that both apps match: buttons, icon buttons, the segmented
@@ -3436,25 +3452,27 @@ code for markdown, tool cells and diff lines is the starting point for `session/
 | Palette and switcher (6.6) | `ui/palette.rs`, `ui/switcher.rs` | `PaletteState` |
 | Notifications (6.7) | `effects.rs` (existing plan) | `Effect::Notify` |
 
-### 11.4 Data the design needs that does not exist yet
+### 11.4 Data the design needed that did not exist
 
 Each is additive. Until it lands, the fallback applies; nothing in the design is blocked.
+All thirteen have landed, D3 and D8 in part (status column); the fallbacks stay as what
+an app does with an older host.
 
-| # | Addition | Used by | Fallback |
-|---|---|---|---|
-| D1 | `detail: Option<String>` on the session status event (`AppEvent::Status`), a few words from the host: the phase, the request's title, the error's first line, "6 files changed" | Second line of session rows (5.13); notifications (6.7) | The state's word alone |
-| D2 | `SessionStatus::Queued`, set by the local-model gate, with the session it waits behind | Session rows, status line, model manager (7.8) | Shown as "Working" |
-| D3 | The resolved palette in `Hello.theme` (base, derived, layers), and a notification when the theme changes | macOS colours (3.1) | The built-in palettes from the generated file |
-| D4 | In terminal view the host keeps sending `status`, `pending`, `todos` and `changes` for the session, without cell patches | The inspector and sidebar staying live (6.2) | The app re-attaches the rich view in the background |
-| D5 | `elapsed_ms` on finished reasoning cells | "Thought for 14 s" (5.19) | "Thought · 96 words" |
-| D6 | The reasoning levels the model accepts, and whether it has a control at all, in the session's status | The effort picker (5.17) | All six levels are offered; the nearest lower one is used |
-| D7 | The list of pins (number and text) in the session state | Context tab (6.1.5) | "Pinned notes are listed in the full report." |
-| D8 | In the model overview, per running server: the plan's memory parts (weights, KV, compute, budget), the sessions using it, and who is queued | Memory-fit bar, Running view, sidebar foot (5.10, 6.5) | Total only; no session list |
-| D9 | An operation to take back a queued message | A remove button on queued rows (5.17) | Queued rows cannot be removed |
-| D10 | Table cells kept apart, and link targets, in parsed markdown (already listed in the macOS plan) | Tables and links (5.19) | Table rows as mono text; links not clickable |
-| D11 | `Decision::AllowProject` writing the rule to the project's settings (planned) | "For this project" in the approval menu (5.21) | The item is not shown |
-| D12 | Changing the model inside a session (`Op::SetModel`, planned) | Model picker (5.17) | "Starts a new session" |
-| D13 | Keys in `[app]` and `[ui]` named in 6.4 that do not exist yet (`default_view`, `on_start`, `send_key`, `density`, `text_scale`, `wide_transcript`, `tool_steps`, `wrap_code`, `reduce_motion`, `low_memory`, `notify.*`, `follow_system`, `theme_light`, `theme_dark`), and a default effort | Settings (6.4) | Kept in the app's own state file until the keys exist |
+| # | Addition | Used by | Fallback | Status (Wave 4) |
+|---|---|---|---|---|
+| D1 | `detail: Option<String>` on the session status event (`AppEvent::Status`), a few words from the host: the phase, the request's title, the error's first line, "6 files changed" | Second line of session rows (5.13); notifications (6.7) | The state's word alone | Landed: `AppEvent::Status.detail`, both apps. |
+| D2 | `SessionStatus::Queued`, set by the local-model gate, with the session it waits behind | Session rows, status line, model manager (7.8) | Shown as "Working" | Landed: the local-model gate queues sessions (`AppEvent::Queue`), both apps. |
+| D3 | The resolved palette in `Hello.theme` (base, derived, layers), and a notification when the theme changes | macOS colours (3.1) | The built-in palettes from the generated file | Landed in part: the host sends `Theme.palette` (protocol 16); the bridge fixtures leave it out. No event says that the theme changed. |
+| D4 | In terminal view the host keeps sending `status`, `pending`, `todos` and `changes` for the session, without cell patches | The inspector and sidebar staying live (6.2) | The app re-attaches the rich view in the background | Landed: the host pauses cell patches in the terminal view and keeps the rest live. |
+| D5 | `elapsed_ms` on finished reasoning cells | "Thought for 14 s" (5.19) | "Thought · 96 words" | Landed: `elapsed_ms`, from the engine's `reasoning_ms` on replay. |
+| D6 | The reasoning levels the model accepts, and whether it has a control at all, in the session's status | The effort picker (5.17) | All six levels are offered; the nearest lower one is used | Landed: `Status.reasoning_control`; both effort pickers read it. |
+| D7 | The list of pins (number and text) in the session state | Context tab (6.1.5) | "Pinned notes are listed in the full report." | Landed: `pins` in the snapshot and on the wire. The macOS Context tab still shows the fallback line: list the pins there. |
+| D8 | In the model overview, per running server: the plan's memory parts (weights, KV, compute, budget), the sessions using it, and who is queued | Memory-fit bar, Running view, sidebar foot (5.10, 6.5) | Total only; no session list | Landed: `memory`, `sessions`, `holder` and `queued` of `models.overview`'s running servers. Not built: `ServerStatus.memory_mb`, and the "less than 1 GB left" warning that would use it. |
+| D9 | An operation to take back a queued message | A remove button on queued rows (5.17) | Queued rows cannot be removed | Landed: `Op::Unqueue`, both apps. |
+| D10 | Table cells kept apart, and link targets, in parsed markdown (already listed in the macOS plan) | Tables and links (5.19) | Table rows as mono text; links not clickable | Landed: table cells and `href` on the wire and in `low_view::markdown`. |
+| D11 | `Decision::AllowProject` writing the rule to the project's settings | "For this project" in the approval menu (5.21) | The item is not shown | Landed: the engine writes the rule to `.low/settings.toml`; both approval menus offer it. |
+| D12 | Changing the model inside a session (`Op::SetModel`) | Model picker (5.17) | "Starts a new session" | Landed: `Op::SetModel`, `/model`, both model pickers, and "Use in this session" (12.5). |
+| D13 | Keys in `[app]` and `[ui]` named in 6.4 that do not exist yet (`default_view`, `on_start`, `send_key`, `density`, `text_scale`, `wide_transcript`, `tool_steps`, `wrap_code`, `reduce_motion`, `low_memory`, `notify.*`, `follow_system`, `theme_light`, `theme_dark`), and a default effort | Settings (6.4) | Kept in the app's own state file until the keys exist | Landed: the keys are in config.toml (`settings.get` lists them), and `default_effort`. |
 
 ## 12. Work packages
 
@@ -3615,11 +3633,112 @@ each app.
 | E8, M8 | The overview fixture yields the expected outline of Installed, Catalog, Downloads and Running. Fit-bar segment widths equal `round(part / budget * width)`. Verdicts map to the three chips. Each download state of 6.5 follows from its job events. Buttons start, pause, cancel and remove through the right calls. The sidebar foot follows jobs and servers. |
 | E9, M9 | The shared fuzzy vectors pass. The palette's groups, order and limits for the queries "", "com", ">th" and "/co" equal the expected lists. The switcher orders by recent use. A notification is produced once per change of state and never for the session on screen. |
 | E10, M10 | F2 and the header control switch the view and back, mid-turn, keeping the draft. Every G key of 7.1 is taken by the app and every other key reaches the terminal program (one table-driven test). The grid size for an area and a cell size follows 6.2. While the terminal view is on, the inspector's Changes, Plan and Context still follow the session. |
-| X1 | Both apps produce the expected outline for each of the six mockup screens from the shared fixture, so their structure is the same. `--self-test` reports zero frames (egui) or updates (macOS) in two idle seconds for each case of 10.5, stays within the redraw limits, draws no shadow in low-memory mode, and prints memory and first-frame time, which are recorded in `docs/app-perf.md`. |
+| X1 | Both apps produce the expected outline for each of the six mockup screens from the shared fixture, so their structure is the same (the rules below). The palette's results on the palette screen equal `tests/fixtures/ui/palette.json`. `--self-test` reports zero frames (egui) or updates (macOS) in two idle seconds for each case of 10.5, stays within the redraw limits, draws no shadow in low-memory mode, and prints memory and first-frame time, which are recorded in `docs/app-perf.md`. |
+
+**Parity outlines (X1).** The six screens are `workspace`, `terminal`, `onboarding`,
+`settings-providers`, `models` and `palette`. Their state is built once, in
+`low_view::fixtures` (the egui tests draw it), and written in bridge form by `low-bridge`'s
+`ui_fixtures` example to `tests/fixtures/ui/screens/<screen>.jsonl` (the macOS tests replay
+it; a golden test keeps the files equal to the generator). What the user does on a screen
+(opening the inspector on Changes, the terminal view, the palette, a route) is not a
+message: each app's test does it after the replay. `tests/fixtures/ui/outline-<screen>.txt`
+is the expected outline, in the format of `low_view::outline`:
+
+- One element a line: two spaces a level, a canonical role (`low_view::outline::ROLES`),
+  one space, the accessible name. No values and no states.
+- What is listed: every control, the elements of the table of 8.3, headings, and cards as
+  groups. Plain text (role `text`) only for the fit chips. Containers nest their content:
+  lists, radio groups, tab lists, tab panels, groups and dialogs. Layout containers without
+  a name are left out and their content takes their place.
+- Order is reading order (7.2): the sidebar (top, list, foot), the header, the chat area
+  (the session banner, the transcript with a waiting card inside it, then the dock top
+  down: queued messages, plan strip, composer, its controls, the status line, the context
+  meter), the inspector.
+- While a modal dialog or the palette is open, the outline is the dialog alone.
+- A line only one app has starts with `[egui] ` or `[mac] `. Allowed: the pane grips (egui
+  names them; macOS uses the system split view's dividers), "Back to sessions" (egui shows
+  Settings in the window; macOS has a Settings window), and the drawers of narrow windows.
 
 What these checks cannot see, and a person must review against the mockups once per
 platform: exact spacing and alignment, text rendering, the feel of scrolling and resizing,
 input methods, and the screen reader's speech.
+
+### 12.5 Settled in Wave 4
+
+Questions the packages raised, answered. Where the apps disagreed, the choice is marked
+with the app that changes. Everything else here is what both apps do already.
+
+**Words.**
+
+| Where | Words |
+|---|---|
+| Trust dialog (4.3), before the first session of an undecided folder with its own settings or commands | Title "Trust {folder}?"; text "This folder has its own settings or commands for LOW, in .low/ or imported by LOW.md. They are used only in folders you trust, since anyone could have written them. You can change this in Settings › Projects."; buttons "Don't trust" (the default, also Esc) and "Trust". |
+| Settings › Projects | Beside the "Trusted" toggle of a folder nobody has answered for: "Not decided yet". Turning it on asks: "Trust {project}?", "The project's own rules and commands will apply.", "Cancel", "Trust" (egui to change from "Its own rules and commands will apply."). Removing: "Remove {project} from LOW?", "The folder and its files are not touched." (6.4; macOS to change from "The folder and its sessions stay on disk."). |
+| Stop on a model sessions use (5.17, 6.5), in a popover | One session: "1 session uses this model." over "If it is answering, it stops; otherwise it loads the model again on its next message." Several: "{n} sessions use this model." over "One that is answering stops; the others load it again on their next message." Buttons "Cancel" and "Stop". No question when no session uses it. |
+| Making a model the default (6.4, 6.5) | Toast "{model} is the default for new sessions." ({model} without its provider), with the button "Use in this session" when a session is on screen and runs another model; it sends `Op::SetModel` (D12). |
+| Model picker, a stopped local model that fits | "Stopped" (5.17); "Tight" and "Too big" for the others. |
+| Revert (6.9) | One file: "Reverted {path}". "Revert all": one toast, "Reverted {n} files" (egui to change from one toast per file). |
+| Rewind (6.10) | "Rewound · {n} files restored", "Rewound · 1 file restored", or "Rewound" when no file changed. "Files only" keeps the conversation, so its note is only "This cannot be undone." |
+| Copying | "Copied the diagnostics" (Settings › Advanced); "Copied the install command" (How to install); "Copied" elsewhere. Each is the toast's title, with no text under it (macOS to change: its install toast is "Copied" with the command as text). |
+| Dropping files (7.4) | Ten at most, in the composer and in the terminal view; the rest are left out with the toast "{n} files were left out" ("1 file was left out"). |
+| Rewinding with a draft in the composer (6.10) | The rewound message goes back into the composer only when it is empty; otherwise the draft stays and a toast titled "Your draft was kept", with the message's first line, offers "Insert the old message". |
+| Queued message (5.17) | Its remove button is named "Take back" (8.3, D9). |
+| Machine line (6.5) | "16 GB memory · Apple M5 · 10.6 GB usable for models": installed memory in whole GB; "· llama.cpp b6123" only once the host reports a version (it does not yet). Nothing about llama.cpp when it is found; the warning row when it is not (macOS to change from "16.0 GB memory … · llama.cpp found"). |
+| Model inspector tab, "Tokens read" (6.1.5) | Everything the model read: input, cache reads and cache writes (`Usage::prompt_total`), then "· {n} from cache" (macOS to change from input + cache reads). |
+| Context categories (6.1.5, 5.18) | System prompt, Tool definitions, Memory and summary, Pinned notes, Your messages, Replies, Reasoning, Tool results, Images. |
+| Status line (5.18) | Its accessible name is the "Text" column ("Waiting for your approval"); the rest is its value (8.3). Both apps to change: today the name is the whole line, clock included. |
+
+**Remedies** on session banners (6.11), the same in both apps: "Try again" (a load that
+failed, a model that did not fit, or after "No connection", where it sends `continue` so
+the turn goes on), "Open the model manager", "Open the catalog", "Use another model",
+"Open Providers", "How to install" (copies `brew install llama.cpp` or the platform's
+command), "Locate…" (llama-server, or a project folder that moved: `projects.update`
+with `path`), "Compact…", "Remove the project", "Open config.toml", "Reload"
+(`config.reload`), and for a model that does not fit, "Use {ctx}" ("Use 32K") and
+"Use {kv}" ("Use q8_0"), which write the local model's own `ctx` or `kv` and start it
+again. While a session's folder is missing, its composer is disabled and its placeholder
+is the banner's sentence.
+
+**Behaviour.**
+
+- Esc and toasts: 4.3 (the newest toast closes before a drawer). Drawers are full height
+  below the app banner.
+- An approval that arrives while the user reads further up does not scroll (5.21 follows
+  7.6).
+- The inspector's tab belongs to the window (4.6); 7.8 no longer lists it per session.
+- The approved plan stays in the transcript, as the finished plan card; the Plan tab shows
+  the to-do list only.
+- The meter's warn and compact points are the host's `warn_at` and `compact_at`, in
+  tokens; their percentages in Settings › Context are of the whole window (`window`), not
+  of the window less the reserved output.
+- "Comment to the agent" refers to the new file's lines: `@src/lexer.rs:40-47`.
+- `/quit` in the rich view closes the session view: nothing is selected, as after closing
+  a session.
+- Typing while the first model downloads (6.12): the composer takes the message and sends
+  it once the session opens (egui does; macOS to change).
+- Plan cards draw their plan with the transcript's markdown renderer.
+- The palette (6.6): `tests/fixtures/ui/palette.json`, made from `low_view::palette`, is the
+  reference for groups, titles, order and limits, not the mockup's list. A `>` or `/` query
+  keeps the limits of the table (8 actions, 5 commands).
+- Number formats (7.9): tokens below 1,000 as they are ("900", never "0.9K"); sizes below
+  1 GB in whole MB ("312 MB", never "0.3 GB" or "312.4 MB").
+- Disabled radio cards: title and line in `text_disabled`, the outline `border_subtle`.
+  Disabled controls are exempt from the contrast targets (3.4), so a disabled card's line
+  says why it cannot be chosen.
+- Terminal view (6.2): drops as in the composer (ten at most, `@path`); `dim` text is
+  mixed 0.45 of the way to the background; an input method's text is drawn at the cursor
+  cell and its candidate window is placed under it. The macOS grid is drawn with `Canvas`
+  (9.2).
+- Highlighting (5.22): diff code blocks class added lines as strings, removed lines as
+  numbers (the warning colour), hunk ranges as types and headers as keywords; the diff
+  view itself (5.23) colours by line kind, not by class.
+- The self-test's report and its fields are described in `docs/app-perf.md` (10.5).
+
+**Status of 12.4.** The checks of W0 and of the E and M packages run in both apps' test
+suites. For X1, the shared parts are in place: the six screens' state and their bridge
+form (with the golden test), the six outlines and `palette.json`. Each app's outline tests
+against them, and the figures of 10.5 in `docs/app-perf.md`, come next (plan Wave 4,
+X-EGUI2 and X-MAC2; the figures are measured by the lead on a quiet machine).
 
 ## 13. Open questions
 
