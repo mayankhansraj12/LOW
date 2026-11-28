@@ -47,8 +47,31 @@ struct OnboardingRulesTests {
         #expect(h.model.canContinue)
         h.model.local.setOther("   ")
         #expect(!h.model.canContinue)
-        h.model.local.select("gemma-4-e4b")
-        #expect(h.model.canContinue, "a fit not known yet can still be chosen")
+        h.model.local.select("qwen3.5-4b")
+        #expect(h.model.canContinue, "a tight fit can be chosen")
+    }
+
+    @Test("Continue, this computer: a fit not known yet can still be chosen")
+    func continueUnknownFit() async throws {
+        let h = try OnboardingHarness(fixture: nil)
+        h.host.reply(
+            RPC.ModelsOverview.self,
+            with: ModelsOverview(
+                machine: Machine(
+                    os: "macos", osVersion: "", arch: "aarch64", cpu: "Apple M2", cpuThreads: 8,
+                    ramTotalMb: 8192, ramAvailableMb: 4000, appleSilicon: true, budgetMb: 4437),
+                catalog: [
+                    CatalogEntry(
+                        id: "gemma-4-e4b", name: "Gemma 4 E4B", about: "4B-class",
+                        license: "Apache-2.0", repo: "ggml-org/gemma-4-E4B-it-GGUF",
+                        smallestGb: 2.6, fit: .unknown)
+                ]))
+        h.model.getStarted()
+        await h.drain()
+        let row = try #require(h.model.local.rows.first)
+        #expect(row.isSelectable)
+        #expect(h.model.local.selection == "gemma-4-e4b", "suggested by the quick guess")
+        #expect(h.model.canContinue)
     }
 
     @Test("Continue, this computer: one download at a time")

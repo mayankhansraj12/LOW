@@ -24,15 +24,23 @@ struct OnboardingPathsTests {
             local.machineSummary
                 == "This computer: 8 GB memory, Apple M2, about 4.3 GB usable for models")
         #expect(local.server == .found(path: "/opt/homebrew/bin/llama-server"))
-        // Smallest first; the model that does not fit is last and cannot be chosen.
+        // The whole catalog, smallest first; the models that do not fit come last and
+        // cannot be chosen.
+        #expect(local.rows.count == 13)
         #expect(
-            local.rows.map(\.id) == [
-                "granite-4.2-3b", "bonsai-2-9b", "qwen3.5-4b", "gemma-4-e4b", "granite-4.2-8b",
+            local.rows.filter(\.isSelectable).map(\.id) == [
+                "granite-4.2-3b", "bonsai-2-9b", "qwen3.5-4b",
             ])
-        let tooBig = try #require(local.rows.last)
-        #expect(!tooBig.isSelectable)
-        #expect(tooBig.fit == .noFit)
+        #expect(
+            local.rows.dropFirst(3).map(\.id) == [
+                "granite-4.2-8b", "gemma-4-e4b", "ministral-3-8b", "bonsai-2.5-27b", "gemma-4-12b",
+                "gpt-oss-20b", "gemma-4-26b-a4b", "qwen3.8-27b", "qwen3.6-35b-a3b", "gpt-oss-120b",
+            ])
+        #expect(local.rows.dropFirst(3).allSatisfy { !$0.isSelectable && $0.fit == .noFit })
+        let tooBig = try #require(local.rows.first { $0.id == "granite-4.2-8b" })
         #expect(tooBig.detail == "Needs 4.7 GB; this computer has 4.3 GB for models.")
+        #expect(
+            local.rows.last?.detail == "Needs 60.5 GB; this computer has 4.3 GB for models.")
         let first = try #require(local.rows.first)
         #expect(first.name == "IBM Granite 4.2 3B")
         #expect(first.detail == "dense 3B, thinking on request · Apache-2.0")
