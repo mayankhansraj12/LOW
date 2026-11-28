@@ -879,10 +879,7 @@ fn draw_help(f: &mut Frame, app: &App, body: Rect) {
         ),
         (key(Action::ToggleReasoning), "show/hide reasoning"),
         (key(Action::ToggleLastTool), "expand the last tool output"),
-        (
-            format!("PgUp / PgDn, Ctrl+↑/↓ · {}", key(Action::JumpToLatest)),
-            "scroll · follow again",
-        ),
+        ("PgUp / PgDn, Ctrl+↑/↓".into(), "scroll · End follows"),
         ("↑ / ↓".into(), "message history"),
         ("Ctrl+D".into(), "quit"),
     ] {
