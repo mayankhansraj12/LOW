@@ -17,6 +17,9 @@ public struct SettingsHooks {
     public var changed: (@MainActor (String) -> Void)?
     /// Whether the system refused LOW's notifications (6.7 rule 6).
     public var notificationsTurnedOff: (@MainActor () -> Bool)?
+    /// A toast in the main window: "Copied the diagnostics", or why the report could not
+    /// be had.
+    public var toast: (@MainActor (Toast) -> Void)?
 
     public init(
         runSetup: (@MainActor () -> Void)? = nil,

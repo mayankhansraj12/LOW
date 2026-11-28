@@ -9,9 +9,14 @@ struct AdvancedPage: View {
 
     /// Why "Restart the engine" cannot run: the app gave Settings no way to restart it.
     static let restartReason = "The engine restarts by itself when it stops."
-    /// Why "Copy diagnostics" cannot run: the host has no method that gives `low doctor`'s
-    /// report.
+    /// Why "Copy diagnostics" cannot run: an older host has no method that gives
+    /// `low doctor`'s report.
     static let diagnosticsReason = "Run low doctor in a terminal for the report."
+    /// Why "Copy diagnostics" is disabled, when it is: only after an older host answered
+    /// that it has no such method.
+    static func diagnosticsDisabled(_ model: SettingsModel) -> String? {
+        model.diagnosticsUnsupported ? diagnosticsReason : nil
+    }
     /// Why "Run setup again" cannot run: the app gave Settings no way to reach onboarding.
     static let setupReason = "Setup runs in the main window."
 
@@ -37,8 +42,12 @@ struct AdvancedPage: View {
             CatalogRow(model, "anthropic.fallbacks")
             CardDivider()
             row("advanced.diagnostics", "Diagnostics", detail: nil) {
-                LowButton("Copy diagnostics") {}
-                    .disabled(true, reason: AdvancedPage.diagnosticsReason)
+                LowButton("Copy diagnostics", isLoading: model.copyingDiagnostics) {
+                    Task { await model.copyDiagnostics() }
+                }
+                .disabled(
+                    AdvancedPage.diagnosticsDisabled(model) != nil,
+                    reason: AdvancedPage.diagnosticsDisabled(model))
             }
             CardDivider()
             row("advanced.setup", "Setup", detail: nil) {

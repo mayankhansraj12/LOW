@@ -52,6 +52,28 @@ public final class FakeHost: LowClient, @unchecked Sendable {
         on(M.name) { _ in try JSONValue(encoding: result) }
     }
 
+    /// A report as `app.diagnostics` sends it from a host run with `--mock`: `low doctor`'s
+    /// headings, no llama-server, no key.
+    public static let diagnosticsReport = """
+        low 0.1.0
+
+        System
+          OS            macOS 27.0.1 (aarch64)
+          CPU           Apple M5 · 10 threads
+
+        Paths
+          config        ~/.config/low/config.toml
+
+        Local models (llama.cpp)
+          llama-server  not found
+
+        """
+
+    /// Answer `app.diagnostics` ("Copy diagnostics") with `text`.
+    public func replyDiagnostics(_ text: String = FakeHost.diagnosticsReport) {
+        reply(RPC.AppDiagnostics.self, with: Diagnostics(text: text))
+    }
+
     /// Always answer `method` with an error.
     public func fail(
         _ method: String, _ kind: ErrorKind, _ message: String, data: ErrorData? = nil

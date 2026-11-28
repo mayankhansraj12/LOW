@@ -476,6 +476,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         settings.hooks.notificationsTurnedOff = { [weak self] in
             self?.notifications.turnedOff ?? false
         }
+        settings.hooks.toast = { [weak self] in self?.toast($0) }
     }
 
     /// A row of config.toml changed in Settings: what the app keeps of it follows.

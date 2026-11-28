@@ -590,6 +590,36 @@ import Observation
         if let page = updatesLine?.page { env.urls.open(page) }
     }
 
+    // MARK: - Diagnostics
+
+    /// "Copy diagnostics" waits for the host's report (up to 90 s).
+    public private(set) var copyingDiagnostics = false
+    /// The host has no `app.diagnostics` (an older host answers `unknown_method`, or
+    /// `unsupported`): the button is disabled with its reason.
+    public private(set) var diagnosticsUnsupported = false
+    /// The toast after "Copy diagnostics" (12.5): a title alone.
+    public static let copiedDiagnostics = "Copied the diagnostics"
+
+    /// Advanced › Diagnostics, "Copy diagnostics": the host's `low doctor` report
+    /// (`app.diagnostics`) on the clipboard, then the toast. A host without the method
+    /// leaves the button disabled; any other failure is a toast with the host's words.
+    public func copyDiagnostics() async {
+        guard !copyingDiagnostics, !diagnosticsUnsupported else { return }
+        copyingDiagnostics = true
+        defer { copyingDiagnostics = false }
+        do {
+            let text = try await client.diagnostics()
+            env.clipboard.copy(text)
+            hooks.toast?(Toast(id: 0, kind: .success, title: Self.copiedDiagnostics))
+        } catch let error as LowError
+            where error.kind == .unsupported || error.kind == .unknownMethod
+        {
+            diagnosticsUnsupported = true
+        } catch {
+            hooks.toast?(Toast(id: 0, kind: .error, title: Self.message(error)))
+        }
+    }
+
     // MARK: - Facts
 
     /// `NO_COLOR` is set: the mono theme is used.

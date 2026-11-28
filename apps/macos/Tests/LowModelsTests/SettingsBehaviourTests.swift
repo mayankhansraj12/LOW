@@ -524,6 +524,44 @@ struct SettingsBehaviourTests {
         }
     }
 
+    // MARK: Diagnostics
+
+    @Test("Copy diagnostics copies the host's report and toasts; an older host disables it")
+    func copyDiagnostics() async throws {
+        let report = FakeHost.diagnosticsReport
+        let (host, model) = try await SettingsFixture.playing { $0.replyDiagnostics() }
+        var toasts: [Toast] = []
+        model.hooks.toast = { toasts.append($0) }
+        await model.copyDiagnostics()
+        #expect(host.params(of: "app.diagnostics") == [[:]])
+        #expect((model.env.clipboard as? MemoryClipboard)?.contents == report)
+        #expect(toasts.map(\.title) == ["Copied the diagnostics"])
+        #expect(toasts.first?.kind == .success && toasts.first?.message == nil)
+        #expect(!model.copyingDiagnostics && !model.diagnosticsUnsupported)
+
+        // A failure says why, and the button stays.
+        host.fail("app.diagnostics", .io, "the report could not be made")
+        await model.copyDiagnostics()
+        #expect(toasts.last?.kind == .error)
+        #expect(toasts.last?.title.contains("the report could not be made") == true)
+        #expect(!model.diagnosticsUnsupported)
+
+        // An older host: no toast, and the button is disabled with its reason.
+        host.fail("app.diagnostics", .unsupported, "unknown method `app.diagnostics`")
+        await model.copyDiagnostics()
+        #expect(toasts.count == 2)
+        #expect(model.diagnosticsUnsupported)
+        await model.copyDiagnostics()
+        #expect(host.params(of: "app.diagnostics").count == 3)
+        // A host from before the method answers `unknown_method`: the same.
+        let (old, older) = try await SettingsFixture.playing { host in
+            host.fail("app.diagnostics", .unknownMethod, "unknown method `app.diagnostics`")
+        }
+        await older.copyDiagnostics()
+        #expect(old.params(of: "app.diagnostics").count == 1)
+        #expect(older.diagnosticsUnsupported)
+    }
+
     private func dumped(_ value: some Any) -> String {
         var out = ""
         dump(value, to: &out)

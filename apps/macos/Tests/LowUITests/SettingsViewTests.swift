@@ -175,6 +175,22 @@ struct SettingsViewTests {
         #expect(banner.kind == .error && banner.closes)
     }
 
+    @Test("Copy diagnostics is enabled; an older host without the method disables it")
+    func copyDiagnosticsButton() async throws {
+        let (host, model) = try await settingsModel { $0.replyDiagnostics() }
+        #expect(AdvancedPage.diagnosticsDisabled(model) == nil)
+        model.open(.advanced)
+        #expect(image(SettingsView(model: model)) != nil)
+        await model.copyDiagnostics()
+        #expect(AdvancedPage.diagnosticsDisabled(model) == nil)
+        host.fail("app.diagnostics", .unsupported, "no such method")
+        await model.copyDiagnostics()
+        #expect(
+            AdvancedPage.diagnosticsDisabled(model)
+                == "Run low doctor in a terminal for the report.")
+        #expect(image(SettingsView(model: model)) != nil)
+    }
+
     @Test("a resolved palette converts to the generated Palette unchanged")
     func paletteFromWire() throws {
         for name in Palette.builtinNames {
