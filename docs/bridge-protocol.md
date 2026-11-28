@@ -198,7 +198,7 @@ Timeouts are 10 s unless noted. "Host" says which package implements the method 
 | `models.files` | `{spec}` | `RepoFiles` | W4 |
 | `server.log` | `{model, lines}` | `{lines}` | W3 DATA |
 | `settings.get` | `{}` | `Settings` | R2 |
-| `settings.set` | `{key, value, model?}` | `{}` | R2 (`model`: S4) |
+| `settings.set` | `{key, value, model?, project?}` | `{}` | R2 (`model`: S4; `project`: W5) |
 | `settings.unset` | `{key, model?}` | `{}` | W2 KEYS (`model`: S4) |
 | `config.reload` | `{}` | `{config_problem?}` | S4 |
 | `prefs.set` | `{theme?, show_thinking?}` | `{}` | R2 |
@@ -605,7 +605,12 @@ rule as the engine reads it, without saving it. A rule that names no tool (`(src
 `cargo test*`) fails too: it would never match.
 
 `settings.set` also takes `mcp.servers.<name>.enabled` (a boolean), the Enabled toggle of
-Settings › MCP servers (W5).
+Settings › MCP servers (W5), with `project` (a `ProjectId`) when the page lists that
+project's servers. A server config.toml names is turned on or off in config.toml. A server
+of the project is turned on or off in the project's own `.low/settings.local.toml`, never in
+config.toml, where an entry of that name would be a user server that hides the project's.
+`enabled` is not one of the commands trust approves, so the toggle asks for no new trust.
+Turning a server off stops it. `bad_params` for a name neither has.
 
 ### 7.6 MCP servers, the sandbox, updates (W5)
 
@@ -1346,7 +1351,7 @@ may come out of order (`errors.jsonl` shows it).
 | `problems.jsonl` | `hello` with a `config_problem`, `config_problem` events, a project whose folder is `missing`, every `SessionProblem` in a status and one without, `compacting`, a tool cell's `lines` in `put` and `meta`, `server.log`, `models.delete` refused and done, `jobs.discard`; then the repairs: `config.reload` still broken and fixed, `projects.update` with a `path` and refused, a local model's `ctx` and `kv` by `settings.set` with `model`, and `settings.unset` with `model` |
 | `auth_chatgpt.jsonl` | Sign in with ChatGPT: `keys.status` before anyone signed in, a sign-in with its `open_url` cancelled while the browser is open, a sign-in that finishes (`first_time`), `keys.status` with the account, its model list, a consent request the user declines, sign-out, and `keys.status` after it |
 | `errors.jsonl` | Every error kind (`locked` with its `data`), an unknown method, bad params, a protocol mismatch, `cancelled` at shutdown, out-of-order replies |
-| `mcp.jsonl` | `mcp.list` with a listed HTTP server, a project server never listed and one waiting for trust; `mcp.refresh` with `mcp_changed`; `mcp.set_key`, `mcp.remove_key`; the Enabled toggle by `settings.set`; an unknown server. Not replayed against the host until the MCP lane lands. |
+| `mcp.jsonl` | `mcp.list` with a listed HTTP server (one tool rejected), a project server never listed, one turned off and one hidden by the user's; `mcp.refresh` of a legacy stdio server with `mcp_changed`; `mcp.set_key`, `mcp.remove_key`; the Enabled toggle by `settings.set` for a user server and, with `project`, a project's; `mcp.list` after; an unknown server. Replayed against the host by `crates/low-bridge/tests/mcp.rs`. |
 | `sandbox.jsonl` | `sandbox.status` and `sandbox.check` with the sandbox off, and the `sandbox` event |
 | `updates.jsonl` | `app.check_updates` without a releases address |
 

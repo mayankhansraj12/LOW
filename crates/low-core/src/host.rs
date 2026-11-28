@@ -873,6 +873,34 @@ impl Host {
         Ok(())
     }
 
+    /// Settings › MCP servers' Enabled toggle: config.toml for a server it names (read
+    /// again here), the project's `.low/settings.local.toml` for one of `project`'s, so no
+    /// config.toml entry shadows it ([`crate::mcp::Manager::set_enabled`]).
+    pub fn mcp_set_enabled(
+        &self,
+        name: &str,
+        project: Option<&ProjectId>,
+        on: bool,
+    ) -> Result<(), HostError> {
+        let project = self.mcp_project(project)?;
+        let wrote_config = self
+            .inner
+            .shared
+            .mcp
+            .set_enabled(
+                &self.config(),
+                project.as_ref().map(|(p, _)| p.as_path()),
+                name,
+                on,
+            )
+            .map_err(HostError::Invalid)?;
+        if wrote_config {
+            self.reload_config()
+                .map_err(|e| HostError::Invalid(e.to_string()))?;
+        }
+        Ok(())
+    }
+
     /// The OS sandbox's status as last checked. Runs nothing.
     pub fn sandbox_status(&self) -> low_types::SandboxStatus {
         crate::sandbox::status(&self.config(), &self.inner.paths)

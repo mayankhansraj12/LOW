@@ -7,6 +7,10 @@
 //! - `mcp.set_key` and `mcp.remove_key` save or remove a server's key; the key is never
 //!   logged or echoed. `io` when it cannot be saved.
 //!
+//! - `settings.set` of `mcp.servers.<name>.enabled` (the Enabled toggle) comes here too:
+//!   with `project`, a server of that project is turned on or off in its
+//!   `.low/settings.local.toml` instead of config.toml ([`enabled`]).
+//!
 //! A `project` that is not listed is `unknown_project`. `app.event` `mcp_changed` says
 //! when to ask `mcp.list` again.
 
@@ -40,4 +44,25 @@ pub(crate) async fn handle(ctx: &Arc<Ctx>, req: &Request) -> Option<Reply> {
         },
         _ => return None,
     })
+}
+
+/// `settings.set` of `mcp.servers.<name>.enabled` (Settings › MCP servers' toggle):
+/// `Host::mcp_set_enabled`, with the request's `project`. `None` for any other key.
+pub(crate) fn enabled(ctx: &Ctx, p: &crate::wire::SettingSet) -> Option<Reply> {
+    let parts: Vec<&str> = p.key.split('.').collect();
+    let ["mcp", "servers", name, "enabled"] = parts.as_slice() else {
+        return None;
+    };
+    let Some(on) = p.value.as_bool() else {
+        return Some(Reply::err(crate::wire::RpcError::bad_params(format!(
+            "settings.set {}: the value is true or false",
+            p.key
+        ))));
+    };
+    Some(
+        match ctx.host.mcp_set_enabled(name, p.project.as_ref(), on) {
+            Ok(()) => Reply::empty(),
+            Err(e) => host_error(e),
+        },
+    )
 }

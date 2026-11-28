@@ -1605,6 +1605,11 @@ pub struct SettingSet {
     /// `[[local.models]]` entry to change (the not-enough-memory remedies).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// With `key` `mcp.servers.<name>.enabled`: the project whose servers Settings shows.
+    /// A server of that project (not config.toml's) is turned on or off in the project's
+    /// `.low/settings.local.toml`, so no config.toml entry shadows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<low_types::ProjectId>,
 }
 
 /// The answer to `config.reload`.

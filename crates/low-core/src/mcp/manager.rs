@@ -914,7 +914,15 @@ pub(crate) fn infos(ctx: &Arc<Ctx>, cfg: &Config, entries: Vec<(Def, Gate)>) -> 
     for (def, gate) in entries {
         let inst = ctx.instance(&def);
         let cache = inst.cache();
-        let key = inst.key(&def);
+        let mut key = inst.key(&def);
+        if gate != Gate::Usable {
+            // Never used: whatever is saved under the name is another server's.
+            key = KeyInfo {
+                source: McpKeySource::None,
+                key: None,
+                elsewhere: None,
+            };
+        }
         let at = usable_defs
             .iter()
             .position(|d| d.name == def.name && gate == Gate::Usable);

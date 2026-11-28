@@ -230,6 +230,7 @@ impl Manager {
                 toml::Value::Boolean(on),
             )
             .map_err(|e| e.to_string())?;
+            self.stop_named(name, on);
             self.ctx.changed();
             return Ok(true);
         }
@@ -243,8 +244,32 @@ impl Manager {
             _ => return Err(format!("there is no MCP server named `{name}`")),
         }
         config::set_project_enabled(dir, name, on)?;
+        self.stop_named(name, on);
         self.ctx.changed();
         Ok(false)
+    }
+
+    /// A server turned off stops now (every instance of that name).
+    fn stop_named(&self, name: &str, on: bool) {
+        if on {
+            return;
+        }
+        let all: Vec<Arc<Instance>> = self
+            .ctx
+            .instances
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|i| i.name == name)
+            .cloned()
+            .collect();
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            rt.spawn(async move {
+                for i in all {
+                    i.stop(None).await;
+                }
+            });
+        }
     }
 
     pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<McpEvent> {

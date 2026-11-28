@@ -129,6 +129,9 @@ fn settings_set(ctx: &Ctx, p: &SettingSet) -> Reply {
     if let Some(r) = local_model_setting(ctx, &p.key, p.model.as_deref(), Some(&p.value)) {
         return r;
     }
+    if let Some(r) = crate::mcp::enabled(ctx, p) {
+        return r;
+    }
     let at = match settings::locate(&p.key) {
         Ok(at) => at,
         Err(e) => return bad(e),
