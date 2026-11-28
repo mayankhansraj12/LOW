@@ -826,3 +826,31 @@ impl LocalHub {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn low_memory_mode_stops_idle_servers_sooner() {
+        let home = std::env::temp_dir().join(format!("low-hub-idle-{}", std::process::id()));
+        let h = home.clone();
+        let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+        let config = Arc::new(Mutex::new(Config::default()));
+        let c = config.clone();
+        let hub = LocalHub::new(
+            paths.clone(),
+            Arc::new(move || c.lock().unwrap().clone()),
+            Arc::new(ManagerStarter::new(paths)),
+        );
+        let minutes = |m: u64| Some(Duration::from_secs(m * 60));
+        assert_eq!(hub.idle_after(), minutes(15));
+        hub.set_low_memory(true);
+        assert_eq!(hub.idle_after(), minutes(5));
+        // A time of the user's own is kept.
+        config.lock().unwrap().local.idle_minutes = 20;
+        assert_eq!(hub.idle_after(), minutes(20));
+        config.lock().unwrap().local.idle_minutes = 0;
+        assert_eq!(hub.idle_after(), None);
+    }
+}

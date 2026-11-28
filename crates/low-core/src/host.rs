@@ -1059,6 +1059,11 @@ impl Host {
         }
     }
 
+    /// How long a session nobody views stays ready while idle ([`HostConfig::hibernate_after`]).
+    pub fn hibernate_after(&self) -> Duration {
+        self.inner.hibernate_after
+    }
+
     /// Whether a session's engine is shut down while nobody views it.
     pub fn is_hibernating(&self, id: &SessionId) -> bool {
         self.inner.hibernating.lock().unwrap().contains(id)
@@ -1836,6 +1841,26 @@ mod tests {
 
     fn said(status: SessionStatus, words: &str) -> (SessionStatus, Option<String>) {
         (status, Some(words.to_string()))
+    }
+
+    #[tokio::test]
+    async fn low_memory_mode_hibernates_sooner() {
+        let home = std::env::temp_dir().join(format!("low-host-lowmem-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let h = home.clone();
+        let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+        let (host, _rx) = Host::start(HostConfig::new(paths.clone()));
+        assert_eq!(host.hibernate_after(), HIBERNATE_AFTER);
+        let mut cfg = HostConfig::new(paths.clone());
+        cfg.low_memory = true;
+        let (host, _rx) = Host::start(cfg);
+        assert_eq!(host.hibernate_after(), HIBERNATE_AFTER_LOW_MEMORY);
+        let mut cfg = HostConfig::new(paths);
+        cfg.low_memory = true;
+        cfg.hibernate_after = Some(Duration::from_secs(7));
+        let (host, _rx) = Host::start(cfg);
+        assert_eq!(host.hibernate_after(), Duration::from_secs(7));
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
