@@ -169,6 +169,12 @@ impl Executor {
                 });
             }
             Effect::PickFolder => return Some(Outcome::FolderPicked(self.picker.pick_folder())),
+            Effect::PickProjectFolder(project) => {
+                return Some(Outcome::ProjectFolderPicked {
+                    project,
+                    path: self.picker.pick_folder(),
+                });
+            }
             Effect::PickModelFile => {
                 return Some(Outcome::ModelFilePicked(self.picker.pick_model_file()));
             }
@@ -274,7 +280,8 @@ impl Executor {
             | Effect::SetDefaultModel(_)
             | Effect::SetServerBinary(_)
             | Effect::SetDefaultMode(_)
-            | Effect::SetModelWindow { .. }) => {
+            | Effect::SetModelWindow { .. }
+            | Effect::ChangeLocalModel { .. }) => {
                 let _ = self.writes.send(e);
             }
             Effect::Notify(n) => notify(ctx, &n, &NoOsNotifications),
@@ -582,6 +589,19 @@ fn write(setup: &Setup, host: &Host, e: Effect) -> Option<Outcome> {
             model,
             tokens,
         } => Outcome::ProviderAdded(reload(setup.set_model_window(&provider, &model, tokens))),
+        Effect::ChangeLocalModel { model, change } => {
+            use low_view::app::LocalModelChange;
+            let (key, value) = match change {
+                LocalModelChange::Context(ctx) => ("ctx", toml::Value::Integer(ctx.into())),
+                LocalModelChange::KvCache(kv) => ("kv", toml::Value::String(kv)),
+            };
+            let written = settings::set_local_model(host.paths(), &model, key, Some(value))
+                .map_err(|e| e.to_string());
+            Outcome::LocalModelChanged {
+                result: reload(written),
+                model,
+            }
+        }
         Effect::Settings(e) => Outcome::Settings(settings_write(setup, host, e)?),
         Effect::ReloadConfig => {
             let _ = host.reload_config();

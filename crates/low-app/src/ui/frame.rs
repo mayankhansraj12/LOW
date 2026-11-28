@@ -543,6 +543,14 @@ pub fn problem_action(
                 ask(cache, Ask::RemoveProject(row.project.clone()));
             }
         }
+        ProblemAction::LocateProject => {
+            if let Some(row) = model.active_row() {
+                out.push(UiAction::LocateProject(row.project.clone()));
+            }
+        }
+        ProblemAction::ChangeModel { model, change } => {
+            out.push(UiAction::ChangeLocalModel { model, change })
+        }
         ProblemAction::OpenConfig => {
             if let Some(p) = &model.config_problem {
                 let path = super::problems::config_path(p);

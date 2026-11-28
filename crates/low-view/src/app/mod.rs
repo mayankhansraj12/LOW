@@ -22,7 +22,10 @@ mod rows;
 pub mod settings;
 pub mod trust;
 
-pub use action::{ApiKey, AppAction, Effect, HostChange, Notification, Outcome, Request, UiAction};
+pub use action::{
+    ApiKey, AppAction, Effect, HostChange, LocalModelChange, Notification, Outcome, Request,
+    UiAction,
+};
 pub use layout::{
     InspectorState, InspectorTab, Layout, OpenRef, SavedState, SidebarState, ViewMode, WindowSize,
     clamp_width,

@@ -192,11 +192,18 @@ pub enum UiAction {
     /// The sidebar's filter menu changed: with "Show archived", the archived sessions are
     /// read.
     SetSidebarFilter(super::model::SidebarFilter),
-    /// "Locate…" for a project whose folder is gone: it now lives at `path` (from the
-    /// folder dialog). Its sessions and settings go with it.
+    /// "Locate…" for a project whose folder is gone: the folder dialog asks where it is.
+    LocateProject(ProjectId),
+    /// The project now lives at `path`. Its sessions and settings go with it.
     RelocateProject {
         project: ProjectId,
         path: PathBuf,
+    },
+    /// A not-enough-memory remedy ("Use 32K", "Use q8_0"): change the local model's own
+    /// setting in config.toml (its id there), then start it again.
+    ChangeLocalModel {
+        model: String,
+        change: LocalModelChange,
     },
     /// Put `text` on the clipboard and say so in a toast (`said`): "How to install".
     Copy {
@@ -234,6 +241,16 @@ pub enum Request {
     Rename(SessionId),
     Archive(SessionId),
     CheckForUpdates,
+}
+
+/// A change to one `[[local.models]]` entry's own settings
+/// (`low_core::settings::set_local_model`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LocalModelChange {
+    /// `ctx`, in tokens.
+    Context(u32),
+    /// `kv`: a llama.cpp cache type, e.g. `q8_0`.
+    KvCache(String),
 }
 
 /// A change made through the host, named for the message when it fails.
@@ -280,6 +297,16 @@ pub enum Outcome {
     ProjectAdded(Result<Project, String>),
     /// `None`: the dialog was cancelled.
     FolderPicked(Option<PathBuf>),
+    /// Where the project is now ("Locate…"); `None`: the dialog was cancelled.
+    ProjectFolderPicked {
+        project: ProjectId,
+        path: Option<PathBuf>,
+    },
+    /// A local model's own setting was written to config.toml, or why not.
+    LocalModelChanged {
+        model: String,
+        result: Result<(), String>,
+    },
     ModelFilePicked(Option<PathBuf>),
     Local(LocalInfo),
     /// Where an existing key for the provider comes from (`None` = there is none), and the
@@ -386,6 +413,15 @@ pub enum Effect {
         path: PathBuf,
     },
     PickFolder,
+    /// The folder dialog for where a project is now ("Locate…"), answered with
+    /// `Outcome::ProjectFolderPicked`.
+    PickProjectFolder(ProjectId),
+    /// Change one local model's own setting in config.toml and read it again, answered with
+    /// `Outcome::LocalModelChanged`.
+    ChangeLocalModel {
+        model: String,
+        change: LocalModelChange,
+    },
     PickModelFile,
     /// The local models in config.toml, whether llama-server is installed, and catalog
     /// models that suit this computer.

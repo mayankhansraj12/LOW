@@ -666,8 +666,12 @@ pub(super) fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
                 Vec::new()
             }
         }
+        UiAction::LocateProject(project) => vec![Effect::PickProjectFolder(project)],
         UiAction::RelocateProject { project, path } => {
             vec![Effect::RelocateProject { project, path }]
+        }
+        UiAction::ChangeLocalModel { model, change } => {
+            vec![Effect::ChangeLocalModel { model, change }]
         }
         UiAction::Copy { text, said } => {
             m.toast(Level::Info, said);
@@ -859,6 +863,18 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
                 .map(|p| Effect::LoadSessions(p.id.clone()))
                 .collect()
         }
+        Outcome::ProjectFolderPicked { project, path } => match path {
+            Some(path) => vec![Effect::RelocateProject { project, path }],
+            None => Vec::new(),
+        },
+        // Changed: the model starts again with it, as "Try again" would.
+        Outcome::LocalModelChanged { model, result } => match result {
+            Ok(()) => models(m, ModelsAction::Run(model)),
+            Err(e) => {
+                m.toast(Level::Error, format!("Could not change {model}: {e}"));
+                Vec::new()
+            }
+        },
         Outcome::Archived { project, list } => {
             if m.sidebar_filter.show_archived {
                 m.archived.insert(project, list);
@@ -1404,6 +1420,46 @@ mod tests {
     }
 
     #[test]
+    fn a_memory_remedy_changes_the_local_model_and_starts_it_again() {
+        let mut m = workspace();
+        let change = crate::app::LocalModelChange::Context(32_768);
+        let fx = ui(
+            &mut m,
+            UiAction::ChangeLocalModel {
+                model: "bonsai".into(),
+                change: change.clone(),
+            },
+        );
+        assert_eq!(
+            fx,
+            [Effect::ChangeLocalModel {
+                model: "bonsai".into(),
+                change
+            }]
+        );
+        let fx = done(
+            &mut m,
+            Outcome::LocalModelChanged {
+                model: "bonsai".into(),
+                result: Ok(()),
+            },
+        );
+        assert_eq!(fx, [Effect::RunModel("bonsai".into())]);
+        let fx = done(
+            &mut m,
+            Outcome::LocalModelChanged {
+                model: "bonsai".into(),
+                result: Err("there is no local model bonsai".into()),
+            },
+        );
+        assert!(fx.is_empty());
+        assert_eq!(
+            m.toasts[0].text,
+            "Could not change bonsai: there is no local model bonsai"
+        );
+    }
+
+    #[test]
     fn show_archived_reads_each_project_s_archived_sessions() {
         let mut m = workspace();
         let shown = SidebarFilter {
@@ -1460,6 +1516,25 @@ mod tests {
     #[test]
     fn locating_a_moved_project_goes_to_the_host() {
         let mut m = workspace();
+        // "Locate…" asks where it is; a cancelled dialog does nothing.
+        let fx = ui(&mut m, UiAction::LocateProject(pid("a")));
+        assert_eq!(fx, [Effect::PickProjectFolder(pid("a"))]);
+        let none = Outcome::ProjectFolderPicked {
+            project: pid("a"),
+            path: None,
+        };
+        assert!(done(&mut m, none).is_empty());
+        let picked = Outcome::ProjectFolderPicked {
+            project: pid("a"),
+            path: Some(PathBuf::from("/work/alpha")),
+        };
+        assert_eq!(
+            done(&mut m, picked),
+            [Effect::RelocateProject {
+                project: pid("a"),
+                path: PathBuf::from("/work/alpha"),
+            }]
+        );
         let fx = ui(
             &mut m,
             UiAction::RelocateProject {

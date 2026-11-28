@@ -10,7 +10,9 @@ use super::theme::{Fit, Type, look};
 use super::widgets::{BannerKind, Button, Disclosure, FitBar, MemoryParts};
 use egui::Ui;
 use low_types::{ConfigProblem, MemoryRemedy, SessionProblem};
+use low_view::app::LocalModelChange;
 use low_view::format;
+use std::borrow::Cow;
 
 /// A button of a problem's banner or block.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,6 +38,14 @@ pub enum ProblemAction {
     Compact,
     /// "Remove the project" (asked first).
     RemoveProject,
+    /// "Locate…" of a missing folder: choose where the project is now.
+    LocateProject,
+    /// "Use 32K", "Use q8_0": change the local model's context or KV cache (its id in
+    /// config.toml), then start it again.
+    ChangeModel {
+        model: String,
+        change: LocalModelChange,
+    },
     /// "Open config.toml".
     OpenConfig,
     /// "Reload": read config.toml again.
@@ -44,8 +54,8 @@ pub enum ProblemAction {
 
 impl ProblemAction {
     /// Its usual label; [`ProblemButton::with`] gives another in a few places.
-    pub fn label(&self) -> &'static str {
-        match self {
+    pub fn label(&self) -> Cow<'static, str> {
+        Cow::Borrowed(match self {
             ProblemAction::RunModel(_) | ProblemAction::ContinueTurn => "Try again",
             ProblemAction::OpenModels => "Open the model manager",
             ProblemAction::OpenCatalog => "Open the catalog",
@@ -55,16 +65,25 @@ impl ProblemAction {
             ProblemAction::LocateServer => "Locate\u{2026}",
             ProblemAction::Compact => "Compact\u{2026}",
             ProblemAction::RemoveProject => "Remove the project",
+            ProblemAction::LocateProject => "Locate\u{2026}",
             ProblemAction::OpenConfig => "Open config.toml",
             ProblemAction::ReloadConfig => "Reload",
-        }
+            ProblemAction::ChangeModel { change, .. } => {
+                return Cow::Owned(match change {
+                    LocalModelChange::Context(ctx) => {
+                        format!("Use {}", low_view::app::ctx_k(*ctx))
+                    }
+                    LocalModelChange::KvCache(kv) => format!("Use {kv}"),
+                });
+            }
+        })
     }
 }
 
 /// A labelled button.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProblemButton {
-    pub label: &'static str,
+    pub label: Cow<'static, str>,
     pub action: ProblemAction,
 }
 
@@ -77,7 +96,10 @@ impl ProblemButton {
     }
 
     pub fn with(action: ProblemAction, label: &'static str) -> Self {
-        Self { label, action }
+        Self {
+            label: label.into(),
+            action,
+        }
     }
 }
 
@@ -278,12 +300,13 @@ pub fn banner(p: &SessionProblem) -> Option<ProblemBanner> {
             CONTEXT_FULL,
             vec![ProblemButton::new(A::Compact)],
         ),
-        // "Locate…" needs a way to move a project to another folder, which the host does
-        // not offer yet.
         SessionProblem::FolderMissing { path } => ProblemBanner::new(
             BannerKind::Warning,
             folder_missing(path),
-            vec![ProblemButton::new(A::RemoveProject)],
+            vec![
+                ProblemButton::new(A::LocateProject),
+                ProblemButton::new(A::RemoveProject),
+            ],
         ),
         SessionProblem::NoMemory { .. } | SessionProblem::ModelStopped { .. } => return None,
     })
@@ -312,8 +335,6 @@ pub fn block(p: &SessionProblem) -> Option<ProblemBlock> {
         } => ProblemBlock {
             text: no_memory(model, *needed_mb, *available_mb),
             memory: Some((*needed_mb, *available_mb)),
-            // Another context or KV cache needs a way to change one local model's
-            // settings, which config::edit does not offer yet: those rows have no button.
             rows: remedies
                 .iter()
                 .map(|r| BlockRow {
@@ -323,7 +344,18 @@ pub fn block(p: &SessionProblem) -> Option<ProblemBlock> {
                         MemoryRemedy::CloseApps => {
                             Some(ProblemButton::new(A::RunModel(local(model))))
                         }
-                        MemoryRemedy::Context { .. } | MemoryRemedy::KvCache { .. } => None,
+                        MemoryRemedy::Context { ctx, .. } => {
+                            Some(ProblemButton::new(A::ChangeModel {
+                                model: local(model),
+                                change: LocalModelChange::Context(*ctx),
+                            }))
+                        }
+                        MemoryRemedy::KvCache { kv, .. } => {
+                            Some(ProblemButton::new(A::ChangeModel {
+                                model: local(model),
+                                change: LocalModelChange::KvCache(kv.clone()),
+                            }))
+                        }
                     },
                 })
                 .collect(),
@@ -434,7 +466,7 @@ pub fn draw_block(ui: &mut Ui, b: &ProblemBlock, log_open: &mut bool) -> Option<
                     ui.add(egui::Label::new(g));
                     if let Some(button) = &row.button {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.add(Button::new(button.label).small()).clicked() {
+                            if ui.add(Button::new(button.label.as_ref()).small()).clicked() {
                                 chosen = Some(button.action.clone());
                             }
                         });
@@ -459,7 +491,7 @@ pub fn draw_block(ui: &mut Ui, b: &ProblemBlock, log_open: &mut bool) -> Option<
                 ui.add_space(t.space.sp8);
                 ui.horizontal(|ui| {
                     for button in &b.buttons {
-                        if ui.add(Button::new(button.label).small()).clicked() {
+                        if ui.add(Button::new(button.label.as_ref()).small()).clicked() {
                             chosen = Some(button.action.clone());
                         }
                     }
@@ -546,7 +578,7 @@ mod tests {
             Some(ProblemAction::OpenCatalog)
         );
         assert_eq!(
-            k.rows[1].button.as_ref().map(|b| b.label),
+            k.rows[1].button.as_ref().map(|b| b.label.as_ref()),
             Some("Try again")
         );
         let offline = banner(&SessionProblem::Offline {
@@ -560,6 +592,57 @@ mod tests {
             path: "/gone".into(),
         };
         assert!(disables_composer(&folder).is_some());
+        let actions: Vec<ProblemAction> = banner(&folder)
+            .unwrap()
+            .buttons
+            .into_iter()
+            .map(|b| b.action)
+            .collect();
+        assert_eq!(
+            actions,
+            [ProblemAction::LocateProject, ProblemAction::RemoveProject]
+        );
+        // The remedies that change the model's settings have their buttons.
+        let fixable = SessionProblem::NoMemory {
+            model: "local/bonsai".into(),
+            needed_mb: 11_469,
+            available_mb: 10_854,
+            remedies: vec![
+                MemoryRemedy::Context {
+                    ctx: 32_768,
+                    needed_mb: 9_114,
+                },
+                MemoryRemedy::KvCache {
+                    kv: "q8_0".into(),
+                    needed_mb: 9_830,
+                },
+            ],
+        };
+        let rows = block(&fixable).unwrap().rows;
+        let buttons: Vec<(String, ProblemAction)> = rows
+            .into_iter()
+            .filter_map(|r| r.button)
+            .map(|b| (b.label.into_owned(), b.action))
+            .collect();
+        assert_eq!(
+            buttons,
+            [
+                (
+                    "Use 32K".to_string(),
+                    ProblemAction::ChangeModel {
+                        model: "bonsai".into(),
+                        change: LocalModelChange::Context(32_768),
+                    }
+                ),
+                (
+                    "Use q8_0".to_string(),
+                    ProblemAction::ChangeModel {
+                        model: "bonsai".into(),
+                        change: LocalModelChange::KvCache("q8_0".into()),
+                    }
+                ),
+            ]
+        );
         assert!(disables_composer(&SessionProblem::ContextFull).is_none());
         assert_eq!(
             banner(&SessionProblem::ContextFull).unwrap().buttons[0].action,

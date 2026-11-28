@@ -838,7 +838,10 @@ fn the_shell_shows_the_no_model_banner_or_the_download_it_waits_for() {
     assert_eq!(b.text, NO_MODEL);
     assert_eq!(
         b.buttons,
-        [(SET_UP_MODEL, banners::BannerAct::Ui(UiAction::SetUpModel))]
+        [(
+            SET_UP_MODEL.into(),
+            banners::BannerAct::Ui(UiAction::SetUpModel)
+        )]
     );
     assert!(banners::session_banner(&m, None).is_none());
     // "Start" while the chosen model downloads: the session banner says so instead.

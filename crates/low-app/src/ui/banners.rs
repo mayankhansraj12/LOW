@@ -22,7 +22,7 @@ pub enum BannerAct {
 pub struct BannerSpec {
     pub kind: BannerKind,
     pub text: String,
-    pub buttons: Vec<(&'static str, BannerAct)>,
+    pub buttons: Vec<(std::borrow::Cow<'static, str>, BannerAct)>,
 }
 
 impl From<ProblemBanner> for BannerSpec {
@@ -80,7 +80,7 @@ pub fn app_banner(model: &AppModel) -> Option<BannerSpec> {
         c.push(BannerSpec {
             kind: BannerKind::Neutral,
             text: NO_MODEL.into(),
-            buttons: vec![(SET_UP_MODEL, BannerAct::Ui(UiAction::SetUpModel))],
+            buttons: vec![(SET_UP_MODEL.into(), BannerAct::Ui(UiAction::SetUpModel))],
         });
     }
     top(c)
@@ -112,7 +112,7 @@ fn draw(ui: &mut egui::Ui, spec: BannerSpec, out: &mut Vec<BannerAct>) {
     let mut clicked = vec![false; spec.buttons.len()];
     let mut banner = Banner::new(spec.kind, spec.text.as_str());
     for ((label, _), c) in spec.buttons.iter().zip(clicked.iter_mut()) {
-        banner = banner.button(*label, c);
+        banner = banner.button(label.as_ref(), c);
     }
     ui.add(banner);
     for ((_, action), c) in spec.buttons.into_iter().zip(clicked) {

@@ -9,10 +9,9 @@ use crate::ui::theme::{Fit, Type, look};
 use crate::ui::widgets::{Button, Card, IconButton, Menu, MenuEntry, MenuItem, TextField, Toggle};
 use egui::{Align, Key, Layout, Sense, Ui, pos2, vec2};
 use low_types::Project;
+use low_view::app::UiAction;
 use low_view::app::settings::{Draft, SettingsAction};
 
-/// Why "Locate…" cannot run.
-pub const LOCATE_REASON: &str = "LOW cannot point a project at another folder yet.";
 /// Beside "Trusted" for a folder nobody has answered "Trust this folder?" for yet.
 pub const NOT_DECIDED: &str = "Not decided yet";
 /// A project row's height.
@@ -150,8 +149,8 @@ fn project_row(ui: &mut Ui, p: &mut Page, project: &Project) {
                     egui::WidgetInfo::labeled(egui::Role::Label, true, NOT_DECIDED)
                 });
             }
-            if missing {
-                row_button(ui, "Locate…", Some(LOCATE_REASON));
+            if missing && row_button(ui, "Locate…", None) {
+                p.out.push(UiAction::LocateProject(project.id.clone()));
             }
         });
     });
