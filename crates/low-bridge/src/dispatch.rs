@@ -626,6 +626,9 @@ impl Ctx {
                 if term::is_open(self, &p.id) {
                     self.views.set_paused(&p.id, true);
                 }
+                // Someone looks at it now: no hibernation, and its model may pre-warm.
+                self.host.set_viewed(&p.id, true);
+                self.host.focus(&p.id);
                 Reply::ok(&state).then(start)
             }
             None => unknown_session(&p.id),
@@ -850,6 +853,7 @@ pub(crate) async fn dispatch(ctx: &Arc<Ctx>, req: Request) -> Reply {
         R::SessionAttach(p) => ctx.attach(p).await,
         R::SessionDetach(p) => {
             ctx.views.detach(&p.id);
+            ctx.host.set_viewed(&p.id, false);
             Reply::empty()
         }
         R::SessionCells(q) => ctx.cells(q).await,

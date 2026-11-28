@@ -493,10 +493,16 @@ impl Shell {
         let shown = (self.model.route == Route::Workspace)
             .then(|| self.model.active.clone())
             .flatten();
+        let host = self.exec.host();
         for (id, v) in &self.views {
             let on = shown.as_ref() == Some(id);
             if v.feed.is_visible() != on {
                 v.feed.set_visible(on);
+                // The host hibernates sessions nobody views, and pre-warms the one shown.
+                host.set_viewed(id, on);
+                if on {
+                    host.focus(id);
+                }
             }
         }
     }

@@ -53,6 +53,13 @@ pub struct HostConfig {
     pub starter: Option<Arc<dyn Starter>>,
     /// How long the local models hub waits before it stops a server by itself (tests).
     pub hub_times: Option<HubTimes>,
+    /// Low-memory mode (seam S2, read by GATE): sessions hibernate sooner and servers stop
+    /// after 5 idle minutes.
+    pub low_memory: bool,
+    /// How long a session nobody views ([`Host::set_viewed`]) may stay idle before its
+    /// engine is shut down; `None`: 10 minutes, 3 in low-memory mode (seam S2, read by
+    /// GATE).
+    pub hibernate_after: Option<Duration>,
 }
 
 impl HostConfig {
@@ -67,6 +74,8 @@ impl HostConfig {
             machine: None,
             starter: None,
             hub_times: None,
+            low_memory: false,
+            hibernate_after: None,
         }
     }
 }
@@ -729,6 +738,18 @@ impl Host {
         }
     }
 
+    /// Whether anyone looks at a session now: the app shows it, or a client is attached.
+    /// A session nobody views that stays idle for [`HostConfig::hibernate_after`] has its
+    /// engine shut down, and resumes when it is viewed again. Seam S2: GATE builds it;
+    /// until then nothing hibernates.
+    pub fn set_viewed(&self, _id: &SessionId, _viewed: bool) {}
+
+    /// A session came on screen: when its local model is ready and no other session holds
+    /// it, read the session's system prompt and tools into the server's cache
+    /// ([`low_types::Op::Prewarm`]). Never starts a server. Seam S2: GATE builds it; until
+    /// then it does nothing.
+    pub fn focus(&self, _id: &SessionId) {}
+
     pub fn engine(&self, id: &SessionId) -> Option<EngineHandle> {
         self.inner
             .slots
@@ -824,6 +845,7 @@ impl Host {
         let extras = Extras {
             models: Some(models.clone()),
             local_events: Some(hub.subscribe()),
+            ..Extras::default()
         };
         let engine = engine::spawn_with(ec, extras);
         let (snapshot, rx) = engine

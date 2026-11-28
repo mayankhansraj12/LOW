@@ -112,6 +112,19 @@ pub struct Extras {
     pub models: Option<Arc<dyn ModelSource>>,
     /// The local models hub's events, so an open session sees its server load and stop.
     pub local_events: Option<tokio::sync::broadcast::Receiver<crate::local_hub::LocalEvent>>,
+    /// Why a saved session is resumed (seam S2, read by GATE): after a restart the model
+    /// is reminded that files may have changed; after hibernation it is not.
+    pub resume_kind: ResumeKind,
+}
+
+/// Why the engine of a saved session starts ([`Extras::resume_kind`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ResumeKind {
+    /// Opened again by the user, or after LOW restarted.
+    #[default]
+    Restart,
+    /// Its engine was shut down while nobody looked at it, and it is looked at again.
+    Hibernation,
 }
 
 type AttachReply = oneshot::Sender<(Snapshot, mpsc::UnboundedReceiver<Event>)>;
@@ -5380,6 +5393,7 @@ mod tests {
             Extras {
                 models: Some(models),
                 local_events: None,
+                ..Extras::default()
             },
         )
     }
@@ -5931,6 +5945,7 @@ mod tests {
             Extras {
                 models: None,
                 local_events: Some(rx_hub),
+                ..Extras::default()
             },
         );
         let (_snap, mut rx) = handle.attach().await.unwrap();
