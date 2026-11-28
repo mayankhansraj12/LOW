@@ -19,8 +19,11 @@ chat view.
   state at a glance: working, needs your approval, asked a question, finished, failed.
   LOW tells you when a session in the background needs you.
 - **A chat view made for agents.** Messages, reasoning, tool steps grouped and folded,
-  code and diffs with line numbers, file chips, and approvals as cards in the
-  conversation, answered with a click or a key.
+  code with syntax colours and diffs with line numbers, file chips, and approvals as cards
+  in the conversation, answered with a click or a key.
+- **Any model, switched mid-session.** One model picker lists this computer's models,
+  your ChatGPT plan's, your API providers' and your servers', and switches the session's
+  model in place (`/model` does the same).
 - **An optional terminal view.** Switch a session to Terminal (F2) and its chat area
   becomes LOW's own terminal interface, live, mid-turn. The sidebar, header and inspector
   stay where they are.
@@ -29,9 +32,17 @@ chat view.
   and its server. Rewind a conversation to any of your messages, files included.
 - **A local model manager.** LOW reads your machine, shows how each model would fit in
   its memory (weights, KV cache, compute), downloads the file that suits it from Hugging
-  Face with resume and checksums, and starts and stops llama-server for you.
+  Face with resume and checksums, and starts and stops llama-server for you. A model loads
+  on a session's first message, not when the session opens; sessions that share it take
+  turns ("Queued for …"); Stop frees its memory at once.
+- **Clear about what went wrong.** A model that does not fit, a server that stopped, no
+  connection, a rejected key, a folder that moved, a config.toml with an error: each gets
+  a banner that says so and the buttons that fix it ("Use 32K", "Locate…", Reload).
 - **Command palette and keys.** Cmd+K (Ctrl+K on Windows and Linux) for everything;
-  every shortcut can be changed.
+  every shortcut can be changed, in one `[keys]` table the terminal interface reads too,
+  and your own slash commands are Markdown files ([docs/keys.md](docs/keys.md)).
+- **Safe in a folder you just cloned.** A project's own settings and commands apply only
+  once you have said you trust the folder ([docs/trust.md](docs/trust.md)).
 - **Onboarding that ends in a working session.** Pick a local model, an API key or a
   server you already run; LOW tests it before you start.
 - **Themes.** Dark, light, high-contrast and mono built in, and your own as a small TOML
@@ -109,10 +120,15 @@ Everything the app does is also available in a terminal:
 ```sh
 low setup                # first run: choose a local model or a cloud provider
 low                      # the terminal interface in the current project
+low app .                # open this folder in the app (the running one, or start it)
 low -p "fix the failing test" --mode accept-edits       # one-shot, with tools
 low local catalog        # suggested models that fit this machine
 low local pull granite-4.2-8b                            # download the right file
+low local bench <id>     # measure a model's speeds (its id as `low local ls` shows it)
 ```
+
+In the terminal interface, `/model provider/model` switches the session's model, and
+`/app` hands the session over to the app.
 
 Permission modes: `plan` (read-only), `ask` (the default: edits and commands ask first),
 `accept-edits`, and `auto`. Allow commands with `--allow 'bash(cargo test*)'` or in
@@ -124,6 +140,8 @@ repository.
 - [Local models](docs/local-models.md): downloading, sizing, running
 - [The context system](docs/context.md): why LOW stays fast on slow hardware
 - [Configuration](docs/config.md): every setting
+- [Key bindings and your own commands](docs/keys.md)
+- [Project settings and workspace trust](docs/trust.md)
 - [Themes](docs/themes.md): built-in themes and writing your own
 - [The Mac app](docs/mac-app.md) and [app performance](docs/app-perf.md)
 - [Architecture](docs/architecture.md), the [host protocol](docs/bridge-protocol.md) and
