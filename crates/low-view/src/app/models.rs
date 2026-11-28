@@ -6,13 +6,19 @@
 //! the host's job events: every pull this app starts, here or in onboarding, gets a row.
 //! The page and the sidebar foot draw from here; what the user does arrives as
 //! [`ModelsAction`]s through the reducer.
+//!
+//! It also keeps who has each local model and who waits for it ([`ModelQueue`], from
+//! `AppEvent::Queue`), for the rows, the status line ([`queue_note`]) and the composer's
+//! price of reading the conversation again ([`cache_note`]), and each Bench run
+//! ([`BenchState`]; Bench starts a `JobSpec::Bench`, see [`ModelsAction::bench`]).
 
 use super::action::Effect;
 use super::model::{AppModel, ModelsView, OpenRow, Route};
 use crate::format;
 use low_types::overview::{CatalogEntry, Fit, InstalledModel, ModelsOverview, RepoFiles};
 use low_types::{
-    JobEvent, JobId, JobSpec, LocalState, ModelRow, ModelRowSource, PulledModel, UnfinishedJob,
+    BenchResult, ContextMeter, JobEvent, JobId, JobSpec, LocalState, ModelRow, ModelRowSource,
+    PulledModel, SessionId, SessionStatus, UnfinishedJob,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -442,6 +448,145 @@ pub struct ModelsState {
     pub rows: Vec<ModelRow>,
     /// `rows` was read at least once.
     pub rows_read: bool,
+    /// Who has each local model and who waits for it, by model id.
+    pub queues: BTreeMap<String, ModelQueue>,
+    /// Bench runs of this app run, by model id.
+    pub benches: BTreeMap<String, BenchState>,
+}
+
+impl ModelsAction {
+    /// Bench in a model manager: measure the local model `id` (`granite` or
+    /// `local/granite`) and write its speeds to config.toml. It runs as a host job; the
+    /// reducer starts it as it starts a download again.
+    pub fn bench(id: &str) -> ModelsAction {
+        ModelsAction::Retry(JobSpec::Bench {
+            model: ModelsState::local_id(id).to_string(),
+        })
+    }
+}
+
+/// Who has a local model and who waits for it, as the host last said.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ModelQueue {
+    /// The session whose turn has the model.
+    pub holder: Option<SessionId>,
+    /// Sessions whose turns wait for it, first in line first.
+    pub waiting: Vec<SessionId>,
+    /// The session that had it last, now or before: its prompt is the one in the server's
+    /// cache.
+    pub cached: Option<SessionId>,
+}
+
+/// A Bench of a local model (`JobSpec::Bench`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum BenchState {
+    /// Waiting for the model or measuring it.
+    Running {
+        job: Option<JobId>,
+    },
+    /// Measured, and written to config.toml.
+    Done {
+        read_tps: f32,
+        gen_tps: f32,
+    },
+    Failed(String),
+}
+
+impl BenchState {
+    pub fn is_running(&self) -> bool {
+        matches!(self, Self::Running { .. })
+    }
+}
+
+/// What the status line says of a session's place at a local model ([`queue_note`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct QueueNote {
+    /// The local model id.
+    pub model: String,
+    /// The session waits in line for it (else its turn waits on its user while the model
+    /// serves another session).
+    pub queued: bool,
+    /// The title of the session that has the model now.
+    pub behind: Option<String>,
+    /// The server's cache holds another session's prompt, so this one is read again.
+    pub rereads: bool,
+}
+
+impl QueueNote {
+    /// The status line's activity for it, with the session's meter for the time a re-read
+    /// takes.
+    pub fn activity<'a>(&'a self, meter: &ContextMeter) -> format::Activity<'a> {
+        if !self.queued {
+            return format::Activity::ApprovalLent;
+        }
+        let secs = if meter.read_tps > 0.0 {
+            f64::from(meter.full_reread_secs)
+        } else {
+            0.0
+        };
+        format::Activity::Queued {
+            model: &self.model,
+            behind: self.behind.as_deref(),
+            reread: (self.rereads && meter.used > 0).then_some((meter.used, secs)),
+        }
+    }
+}
+
+/// The local model id of an open session, when it has one: `local/granite` is `granite`.
+fn local_model_of(m: &AppModel, id: &SessionId) -> Option<String> {
+    let row = m.open_row(id)?;
+    row.model
+        .strip_prefix("local/")
+        .map(str::to_string)
+        .filter(|s| !s.is_empty())
+}
+
+/// What the status line says of an open session at its local model: queued behind another
+/// session, or (its turn waiting for its user) the model lent to another session. `None`
+/// when neither, or the session has no local model.
+pub fn queue_note(m: &AppModel, id: &SessionId) -> Option<QueueNote> {
+    let model = local_model_of(m, id)?;
+    let q = m.models.queues.get(&model)?;
+    let behind = q.holder.as_ref().filter(|h| *h != id).map(|h| m.title(h));
+    let status = m.statuses.get(id).copied().unwrap_or_default();
+    let holds = q.holder.as_ref() == Some(id);
+    if q.waiting.contains(id) || (status == SessionStatus::Queued && !holds) {
+        return Some(QueueNote {
+            model,
+            queued: true,
+            behind,
+            rereads: q.cached.as_ref() != Some(id),
+        });
+    }
+    let lent = status == SessionStatus::NeedsApproval && q.holder.as_ref().is_some_and(|h| h != id);
+    lent.then_some(QueueNote {
+        model,
+        queued: false,
+        behind,
+        rereads: false,
+    })
+}
+
+/// Before sending, what the composer says when the local model's cache holds another
+/// session's prompt: "This session is not in the model's cache: about 2.5 min to re-read
+/// 18K tokens." (ui-spec.md 5.18, plan 2.6). `None` when the cache holds this session, or
+/// nothing is known of it, or the conversation is empty.
+pub fn cache_note(m: &AppModel, id: &SessionId, meter: &ContextMeter) -> Option<String> {
+    let model = local_model_of(m, id)?;
+    let q = m.models.queues.get(&model)?;
+    let other = q.holder.as_ref().or(q.cached.as_ref())?;
+    if other == id || meter.used == 0 {
+        return None;
+    }
+    let tokens = format::tokens(meter.used);
+    Some(if meter.read_tps > 0.0 && meter.full_reread_secs > 0.0 {
+        format!(
+            "This session is not in the model's cache: about {} to re-read {tokens} tokens.",
+            format::estimate(f64::from(meter.full_reread_secs))
+        )
+    } else {
+        format!("This session is not in the model's cache: it will re-read {tokens} tokens.")
+    })
 }
 
 impl ModelsState {
@@ -689,8 +834,14 @@ impl ModelsState {
 
     // --- Changes, made by the reducer ---------------------------------------------------
 
-    /// A pull is about to start (or start again): its row, in the downloading state.
+    /// A pull is about to start (or start again): its row, in the downloading state. A
+    /// bench is about to start: it runs.
     pub(crate) fn starting(&mut self, spec: JobSpec) {
+        if let JobSpec::Bench { model } = &spec {
+            self.benches
+                .insert(model.clone(), BenchState::Running { job: None });
+            return;
+        }
         match self.download_mut(&spec) {
             Some(d) => {
                 // A paused or failed download resumes from its part; a finished one starts
@@ -710,8 +861,13 @@ impl ModelsState {
         }
     }
 
-    /// The host started the job for a pull.
+    /// The host started the job for a pull or a bench.
     pub(crate) fn started(&mut self, spec: &JobSpec, id: JobId) {
+        if let JobSpec::Bench { model } = spec {
+            self.benches
+                .insert(model.clone(), BenchState::Running { job: Some(id) });
+            return;
+        }
         if let Some(d) = self.download_mut(spec) {
             d.job = Some(id);
         } else {
@@ -721,15 +877,50 @@ impl ModelsState {
         }
     }
 
-    /// A pull could not be started.
+    /// A pull or a bench could not be started.
     pub(crate) fn start_failed(&mut self, spec: &JobSpec, error: String) {
+        if let JobSpec::Bench { model } = spec {
+            self.benches
+                .insert(model.clone(), BenchState::Failed(error));
+            return;
+        }
         if let Some(d) = self.download_mut(spec) {
             d.state = PullState::Failed(error);
         }
     }
 
-    /// A job event, and how it ended a pull, if it did.
+    /// A job event, and how it ended a pull or a bench, if it did.
     pub(crate) fn job(&mut self, id: JobId, event: &JobEvent, now: f64) -> Option<PullEnd> {
+        if let Some(b) = self
+            .benches
+            .values_mut()
+            .find(|b| matches!(b, BenchState::Running { job: Some(j) } if *j == id))
+        {
+            let JobEvent::Finished { ok, message, data } = event else {
+                return None;
+            };
+            let result = data
+                .clone()
+                .and_then(|d| serde_json::from_value::<BenchResult>(d).ok());
+            return Some(match (ok, result) {
+                (true, Some(r)) => {
+                    *b = BenchState::Done {
+                        read_tps: r.read_tps,
+                        gen_tps: r.gen_tps,
+                    };
+                    PullEnd::Added
+                }
+                _ => {
+                    let why = if message.is_empty() {
+                        "The model could not be measured.".to_string()
+                    } else {
+                        message.clone()
+                    };
+                    *b = BenchState::Failed(why.clone());
+                    PullEnd::Failed(why)
+                }
+            });
+        }
         let d = self.by_job(id)?;
         d.apply(event, now);
         let cancelled = d.stopping == Some(Stopping::Cancel);
@@ -779,6 +970,35 @@ impl ModelsState {
             Stopping::Pause
         });
         d.job
+    }
+
+    /// What a local model's Bench says beside its button: its speeds as measured now
+    /// ("read 412 tok/s · wrote 38.2 tok/s"), "Measuring…" while it runs, why it failed,
+    /// else the reading speed config.toml has from an earlier bench.
+    pub fn bench_note(&self, id: &str) -> Option<String> {
+        let id = Self::local_id(id);
+        match self.benches.get(id) {
+            Some(BenchState::Running { .. }) => Some("Measuring…".into()),
+            Some(BenchState::Done { read_tps, gen_tps }) => Some(format!(
+                "read {} · wrote {}",
+                format::speed(*read_tps),
+                format::speed(*gen_tps)
+            )),
+            Some(BenchState::Failed(why)) => Some(why.clone()),
+            None => {
+                let row = self.row(&format!("local/{id}"))?;
+                row.read_tps
+                    .filter(|t| *t > 0.0)
+                    .map(|t| format!("read {}", format::speed(t)))
+            }
+        }
+    }
+
+    /// Whether a local model's Bench runs now (the button is disabled meanwhile).
+    pub fn benching(&self, id: &str) -> bool {
+        self.benches
+            .get(Self::local_id(id))
+            .is_some_and(BenchState::is_running)
     }
 
     /// Forget a row; the job it last ran, so its partial file can be discarded.
@@ -982,15 +1202,26 @@ pub(crate) fn server_event(m: &mut AppModel, model: String, state: LocalState) -
 }
 
 /// Who holds a local model and who waits for it (`AppEvent::Queue`), for the rows, the
-/// status line and the Running view. Seam S2: GATE keeps it; until then it changes
-/// nothing (the host sends no such event yet).
+/// status line and the Running view. The model manager's overview, which lists who uses
+/// each running model, is read again when it shows.
 pub(crate) fn queue_event(
-    _m: &mut AppModel,
-    _model: String,
-    _holder: Option<low_types::SessionId>,
-    _waiting: Vec<low_types::SessionId>,
+    m: &mut AppModel,
+    model: String,
+    holder: Option<SessionId>,
+    waiting: Vec<SessionId>,
 ) -> Vec<Effect> {
-    Vec::new()
+    let s = &mut m.models;
+    let q = s.queues.entry(model).or_default();
+    if holder.is_some() {
+        q.cached = holder.clone();
+    }
+    q.holder = holder;
+    q.waiting = waiting;
+    if matches!(m.route, Route::Models(ModelsView::Running)) && s.overview.is_some() && !s.loading {
+        vec![Effect::LoadModels]
+    } else {
+        Vec::new()
+    }
 }
 
 /// A stopped model's meta line: "would use 3.1 of 10.6 GB at 64K context".
@@ -1495,5 +1726,212 @@ mod tests {
         );
         let m = AppModel::new(true);
         assert!(ModelsState::sessions_using(&m, "granite-4.2-3b").is_empty());
+    }
+
+    fn queue_rig() -> (AppModel, SessionId, SessionId) {
+        let mut m = AppModel::new(true);
+        let a = SessionId("20261128-1010-m4d2qa".into());
+        let b = SessionId("20261128-1012-x7p3vd".into());
+        for (id, title) in [(&a, "Fix flaky parser test"), (&b, "Add a CSV export")] {
+            m.open.push(OpenRow {
+                id: id.clone(),
+                project: low_types::ProjectId("p".into()),
+                model: "local/granite-4.2-3b".into(),
+                live: true,
+                title: Some(title.into()),
+            });
+        }
+        (m, a, b)
+    }
+
+    fn meter(used: u32, secs: f32) -> ContextMeter {
+        ContextMeter {
+            window: 65_536,
+            used,
+            read_tps: if secs > 0.0 { used as f32 / secs } else { 0.0 },
+            full_reread_secs: secs,
+            ..Default::default()
+        }
+    }
+
+    /// `tests/fixtures/bridge/queue.jsonl`, as the app hears it: the second session waits
+    /// behind the first, then has the model, then nobody has; Bench measures and writes.
+    #[test]
+    fn the_queue_fixture_replays() {
+        use crate::app::{AppAction, JobPurpose, Outcome, UiAction};
+        use low_types::AppEvent;
+        let (mut m, a, b) = queue_rig();
+        let text = include_str!("../../../../tests/fixtures/bridge/queue.jsonl");
+        let mut said = Vec::new();
+        for line in text.lines().filter(|l| !l.trim().is_empty()) {
+            let v: serde_json::Value = serde_json::from_str(line).unwrap();
+            let msg = &v["msg"];
+            match (v["dir"].as_str(), msg["method"].as_str()) {
+                (Some("h2c"), Some("app.event")) => {
+                    let e: AppEvent = serde_json::from_value(msg["params"].clone()).unwrap();
+                    m.apply(AppAction::Host(e));
+                    let note = queue_note(&m, &b).map(|n| {
+                        format::status_line(n.activity(&meter(18_000, 150.0)), 0.0).spoken()
+                    });
+                    said.push(note);
+                }
+                (Some("c2h"), Some("jobs.start")) => {
+                    let fx = m.apply(AppAction::Ui(UiAction::Models(ModelsAction::bench(
+                        "local/granite-4.2-3b",
+                    ))));
+                    let spec = JobSpec::Bench {
+                        model: "granite-4.2-3b".into(),
+                    };
+                    assert_eq!(
+                        fx,
+                        [Effect::StartJob {
+                            spec: spec.clone(),
+                            purpose: JobPurpose::Pull(spec.clone()),
+                        }]
+                    );
+                    assert!(m.models.benching("granite-4.2-3b"));
+                    assert_eq!(
+                        m.models.bench_note("granite-4.2-3b").as_deref(),
+                        Some("Measuring…")
+                    );
+                }
+                (Some("h2c"), None) => {
+                    let id = JobId(msg["result"]["job"]["id"].as_u64().unwrap());
+                    let spec: JobSpec =
+                        serde_json::from_value(msg["result"]["job"]["spec"].clone()).unwrap();
+                    m.apply(AppAction::Done(Outcome::JobStarted {
+                        id,
+                        purpose: JobPurpose::Pull(spec),
+                    }));
+                }
+                (Some("h2c"), Some("job.event")) => {
+                    let p = &msg["params"];
+                    let event = JobEvent::Finished {
+                        ok: p["state"] == "done",
+                        message: p["message"].as_str().unwrap_or("").into(),
+                        data: Some(p["result"].clone()),
+                    };
+                    m.apply(AppAction::Host(AppEvent::Job {
+                        id: JobId(p["id"].as_u64().unwrap()),
+                        event,
+                    }));
+                }
+                other => panic!("unexpected line {other:?}"),
+            }
+        }
+        let behind = "Queued for granite-4.2-3b · behind \"Fix flaky parser test\" · will re-read 18K tok, about 2.5 min";
+        assert_eq!(
+            said,
+            [
+                Some(behind.to_string()),
+                Some(behind.to_string()),
+                // The first turn finished; the queue has not said so yet.
+                Some(behind.to_string()),
+                None,
+                None,
+                None,
+            ]
+        );
+        let q = &m.models.queues["granite-4.2-3b"];
+        assert_eq!(
+            q,
+            &ModelQueue {
+                holder: None,
+                waiting: vec![],
+                cached: Some(b.clone()),
+            }
+        );
+        assert_eq!(
+            m.models.benches["granite-4.2-3b"],
+            BenchState::Done {
+                read_tps: 412.5,
+                gen_tps: 38.2
+            }
+        );
+        assert_eq!(
+            m.models.bench_note("local/granite-4.2-3b").as_deref(),
+            Some("read 413 tok/s · wrote 38 tok/s")
+        );
+        assert!(!m.models.benching("granite-4.2-3b"));
+        let _ = a;
+    }
+
+    #[test]
+    fn the_cache_note_prices_reading_the_conversation_again() {
+        use crate::app::AppAction;
+        use low_types::AppEvent;
+        let (mut m, a, b) = queue_rig();
+        let model = "granite-4.2-3b".to_string();
+        // Nothing known of the model yet.
+        assert_eq!(cache_note(&m, &a, &meter(18_000, 150.0)), None);
+        m.apply(AppAction::Host(AppEvent::Queue {
+            model: model.clone(),
+            holder: Some(a.clone()),
+            waiting: vec![],
+        }));
+        m.apply(AppAction::Host(AppEvent::Queue {
+            model,
+            holder: None,
+            waiting: vec![],
+        }));
+        // a's prompt is in the cache; b would read its own again.
+        assert_eq!(cache_note(&m, &a, &meter(18_000, 150.0)), None);
+        assert_eq!(
+            cache_note(&m, &b, &meter(18_000, 150.0)).as_deref(),
+            Some("This session is not in the model's cache: about 2.5 min to re-read 18K tokens.")
+        );
+        assert_eq!(
+            cache_note(&m, &b, &meter(18_000, 0.0)).as_deref(),
+            Some("This session is not in the model's cache: it will re-read 18K tokens.")
+        );
+        assert_eq!(cache_note(&m, &b, &meter(0, 0.0)), None, "nothing to read");
+    }
+
+    #[test]
+    fn a_lent_model_says_so_while_its_session_waits_for_approval() {
+        use crate::app::AppAction;
+        use low_types::AppEvent;
+        let (mut m, a, b) = queue_rig();
+        m.apply(AppAction::Host(AppEvent::Status {
+            id: a.clone(),
+            status: SessionStatus::NeedsApproval,
+            detail: None,
+        }));
+        m.apply(AppAction::Host(AppEvent::Queue {
+            model: "granite-4.2-3b".into(),
+            holder: Some(b.clone()),
+            waiting: vec![],
+        }));
+        let n = queue_note(&m, &a).unwrap();
+        assert!(!n.queued);
+        assert_eq!(
+            format::status_line(n.activity(&meter(1_000, 5.0)), 3.0).spoken(),
+            "Waiting for your approval · the model is serving another session"
+        );
+        assert_eq!(queue_note(&m, &b), None, "the holder is not queued");
+    }
+
+    #[test]
+    fn a_bench_that_fails_says_why() {
+        let mut s = ModelsState::default();
+        let spec = JobSpec::Bench {
+            model: "granite".into(),
+        };
+        running(&mut s, &spec, 4);
+        assert!(s.download(&spec).is_none(), "a bench is not a download");
+        assert_eq!(
+            s.job(
+                JobId(4),
+                &finished(false, "the server answered 500", None),
+                1.0
+            ),
+            Some(PullEnd::Failed("the server answered 500".into()))
+        );
+        assert_eq!(
+            s.bench_note("granite").as_deref(),
+            Some("the server answered 500")
+        );
+        s.start_failed(&spec, "no host".into());
+        assert_eq!(s.benches["granite"], BenchState::Failed("no host".into()));
     }
 }

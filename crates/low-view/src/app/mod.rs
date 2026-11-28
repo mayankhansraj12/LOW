@@ -32,9 +32,9 @@ pub use model::{
     SessionFacts, SettingsSection, Starting, Toast, ToastAction,
 };
 pub use models::{
-    FINDING, FileList, FootLine, FootModel, LOOKUP, ModelDownload, ModelState, ModelsAction,
-    ModelsState, ModelsTab, PullButton, PullState, ServerOp, ctx_k, file_fit, machine_line,
-    recommended_because, would_use,
+    BenchState, FINDING, FileList, FootLine, FootModel, LOOKUP, ModelDownload, ModelQueue,
+    ModelState, ModelsAction, ModelsState, ModelsTab, PullButton, PullState, QueueNote, ServerOp,
+    cache_note, ctx_k, file_fit, machine_line, queue_note, recommended_because, would_use,
 };
 pub use notify::{NotifyKind, NotifySettings, NotifyState, Standing, duration};
 pub use onboarding::{
