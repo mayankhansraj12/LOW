@@ -1895,9 +1895,10 @@ impl Engine {
 
     async fn stream_once(
         &mut self,
-        req: ChatRequest,
+        mut req: ChatRequest,
         cancel: &CancellationToken,
     ) -> Result<Streamed, TurnEnd> {
+        req.cache_key = Some(low_providers::cache_key(&self.info.id.0));
         let mut attempt = 0u32;
         let mut stream = loop {
             // Kept across the ops that come meanwhile: a request that is starting (a local
@@ -3628,6 +3629,13 @@ impl Engine {
         let id = self.request_id();
         let (preview_kind, preview) = match tool.preview(&call.input, cx) {
             Some((k, p)) => (k, Some(p)),
+            // An MCP tool's arguments are what the user is asked about.
+            None if tool.kind() == low_types::ToolKind::Mcp => (
+                PreviewKind::Text,
+                serde_json::to_string_pretty(&call.input)
+                    .ok()
+                    .filter(|a| a != "{}"),
+            ),
             None => (PreviewKind::Text, None),
         };
         let req = ApprovalRequest {
@@ -8210,6 +8218,105 @@ mod tests {
                     tools: ["edit", "write", "ask", "todo", "task", "exit_plan", "read"]
                         .map(String::from)
                         .to_vec(),
+                    granted: Vec::new(),
+                    label: "x".into(),
+                }),
+                ..Default::default()
+            },
+        );
+        let (_s, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage { text: "hi".into() });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        assert_eq!(tool_names(&mock.requests.lock().unwrap()[0]), ["read"]);
+        handle.send(Op::Shutdown);
+    }
+
+    /// An MCP server's tool, always listed.
+    struct McpTool;
+
+    #[async_trait::async_trait]
+    impl Tool for McpTool {
+        fn name(&self) -> &str {
+            "mcp__github__create_issue"
+        }
+        fn kind(&self) -> low_types::ToolKind {
+            low_types::ToolKind::Mcp
+        }
+        fn spec(&self, _: Profile) -> low_types::ToolSpec {
+            low_types::ToolSpec {
+                name: self.name().into(),
+                description: "Create an issue.".into(),
+                input_schema: json!({"type": "object"}),
+            }
+        }
+        async fn run(&self, _: Value, _: &ToolCx) -> Result<tools::ToolOutput, ToolError> {
+            Ok(tools::ToolOutput::ok("created #12"))
+        }
+    }
+
+    struct McpSource;
+
+    #[async_trait::async_trait]
+    impl ToolSource for McpSource {
+        fn tools(&self, _: Profile) -> tools::ToolSet {
+            tools::ToolSet {
+                tools: vec![Arc::new(McpTool)],
+                stamp: 1,
+            }
+        }
+        fn stamp(&self) -> u64 {
+            1
+        }
+        fn wants_listing(&self) -> bool {
+            false
+        }
+        async fn list(&self, _: &CancellationToken) -> Vec<(Level, String)> {
+            Vec::new()
+        }
+    }
+
+    #[tokio::test]
+    async fn an_mcp_call_is_asked_about_with_its_arguments_and_sub_agents_get_no_mcp_tools() {
+        let dir = tmp("mcp-ask");
+        let mock = Arc::new(MockProvider::new([
+            MockReply::tool(
+                "m1",
+                "mcp__github__create_issue",
+                json!({"title": "Parser rejects 007"}),
+            ),
+            MockReply::text("Filed."),
+        ]));
+        let handle = with_extras(
+            config(mock.clone(), dir.clone(), false, PermissionMode::Ask),
+            Extras {
+                tools: Some(Arc::new(McpSource)),
+                ..Default::default()
+            },
+        );
+        let (_s, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage { text: "file it".into() });
+        let mut asked = Vec::new();
+        run_until_finished(&mut rx, &handle, |r| {
+            asked.push(r.clone());
+            Some(Decision::AllowOnce)
+        })
+        .await;
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].kind, low_types::ToolKind::Mcp);
+        assert_eq!(asked[0].title, "mcp github:create_issue");
+        let preview = asked[0].preview.clone().unwrap_or_default();
+        assert!(preview.contains("\"title\": \"Parser rejects 007\""), "{preview}");
+        handle.send(Op::Shutdown);
+
+        // A sub-agent never gets them, though its engine is handed the source.
+        let mock = Arc::new(MockProvider::new([MockReply::text("ok")]));
+        let handle = with_extras(
+            config(mock.clone(), dir.clone(), true, PermissionMode::Ask),
+            Extras {
+                tools: Some(Arc::new(McpSource)),
+                child: Some(ChildOf {
+                    root: tmp("mcp-ask-parent").join("agents"),
+                    tools: vec!["read".into()],
                     granted: Vec::new(),
                     label: "x".into(),
                 }),
