@@ -13,18 +13,12 @@ categories.workspace = true
 name = "low"
 path = "src/main.rs"
 
-[features]
-default = []
-# The graphical interface (egui). Terminal-only builds stay small without it.
-gui = ["dep:low-app", "low-app/native"]
-
 [dependencies]
 low-types.workspace = true
 low-providers.workspace = true
 low-local.workspace = true
 low-core.workspace = true
 low-tui.workspace = true
-low-app = { workspace = true, optional = true }
 low-view.workspace = true
 low-bridge.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time", "io-util", "io-std"] }

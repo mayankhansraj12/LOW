@@ -1,6 +1,7 @@
 //! `low`: a lean AI agent harness for low-end machines.
 
 mod agent_print;
+mod app_cmd;
 mod auth_cmd;
 mod cli;
 mod doctor;
@@ -54,8 +55,16 @@ fn main() -> ExitCode {
             }
         };
     }
-    let interactive_cmd =
-        cli.print.is_none() && matches!(cli.command, None | Some(Cmd::Tui) | Some(Cmd::App { .. }));
+    if let Some(Cmd::App { path, dry_run }) = &cli.command {
+        return match app_cmd::run(&rt, &cli, &paths, path.as_deref(), *dry_run) {
+            Ok(code) => code,
+            Err(e) => {
+                eprintln!("low: {e:#}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    let interactive_cmd = cli.print.is_none() && matches!(cli.command, None | Some(Cmd::Tui));
     if interactive_cmd {
         return match interactive::run(&rt, cli, paths) {
             Ok(code) => code,

@@ -532,10 +532,10 @@ pub async fn run(paths: &Paths) -> anyhow::Result<ExitCode> {
     logic::set_default_model(paths, &model)?;
     println!("\nDefault model: {model}");
 
-    if cfg!(feature = "gui") {
+    if crate::app_cmd::app_installed() {
         let options = [
-            "terminal (switch to the window any time with /gui)",
-            "window (switch back with /tui)",
+            "terminal (hand a session to the app any time with /app)",
+            "the LOW app",
         ]
         .map(String::from);
         let current = usize::from(cfg.ui.frontend == Frontend::Gui);
@@ -544,7 +544,7 @@ pub async fn run(paths: &Paths) -> anyhow::Result<ExitCode> {
             paths,
             Some("ui"),
             "frontend",
-            if ui == 1 { "gui" } else { "tui" },
+            if ui == 1 { "app" } else { "tui" },
         )?;
     }
     println!("\nSaved {}", Paths::pretty(&paths.config_file()));

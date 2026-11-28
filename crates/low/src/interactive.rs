@@ -1,27 +1,27 @@
-//! Interactive sessions: one engine, and a switch between the TUI and the GUI.
+//! Interactive sessions: the terminal interface on one engine, and `/app`, which hands
+//! the session to the LOW app.
 //!
-//! The engine runs on the tokio runtime's worker threads; the frontends run on the main
-//! thread (the GUI must). Switching frontends keeps the same engine, so nothing is lost or
-//! re-read. A second switch to the GUI in one process re-executes `low gui --resume`,
-//! because the window system allows only one event loop per process.
+//! The hand-off: the engine shuts down and flushes its log, its lock is released, the app
+//! is asked to open the session (the running app, or one started for it), and the
+//! terminal interface ends. A local server this process started is left running and
+//! passed along (`owned_server`), so the app adopts it and the model is not loaded again.
+//! `low` itself never draws a window.
 
 use crate::agent_print::engine_config;
+use crate::app_cmd::{self, Request};
 use crate::cli::{Cli, Cmd};
-#[cfg(feature = "gui")]
-use anyhow::Context;
 use low_core::config::{self, Frontend, Paths};
-use low_core::engine;
+use low_core::engine::{self, EngineHandle};
 use low_tui::{PlanAccount, TuiExit, TuiOptions};
 use low_types::Op;
 use low_view::UiPrefs;
 use std::io::IsTerminal;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Which {
-    Tui,
-    Gui,
-}
+/// How long the engine may take to save and let go of the session.
+const FLUSH_WAIT: Duration = Duration::from_secs(10);
 
 pub fn prefs_file(paths: &Paths) -> std::path::PathBuf {
     paths.state.join("ui.toml")
@@ -29,6 +29,11 @@ pub fn prefs_file(paths: &Paths) -> std::path::PathBuf {
 
 pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::Result<ExitCode> {
     let mut cfg = config::load_user(&paths)?;
+    // `[ui] frontend = "app"` (or `"gui"`): `low` acts as `low app`.
+    if cli.command.is_none() && cfg.ui.frontend == Frontend::Gui {
+        return app_cmd::run(rt, &cli, &paths, None, false);
+    }
+    debug_assert!(matches!(cli.command, None | Some(Cmd::Tui)));
     let first_run = !paths.config_file().exists()
         && cli.model.is_none()
         && cli.base_url.is_none()
@@ -53,28 +58,14 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
     {
         cli.model = Some(r.model.clone());
     }
-    let mut which = match cli.command {
-        // Seam S2: LAUNCH makes `low app` reach the app; until then it is `low gui`.
-        Some(Cmd::App { .. }) => Which::Gui,
-        Some(Cmd::Tui) => Which::Tui,
-        _ if cfg.ui.frontend == Frontend::Gui => Which::Gui,
-        _ => Which::Tui,
-    };
     let terminal = std::io::stdout().is_terminal() && std::io::stdin().is_terminal();
-    if which == Which::Tui && !terminal {
+    if !terminal {
         anyhow::bail!(
-            "the terminal interface needs an interactive terminal; use `low gui`, or `low -p \"...\"` in scripts"
+            "the terminal interface needs an interactive terminal; use `low app`, or `low -p \"...\"` in scripts"
         );
     }
-    if which == Which::Gui && !cfg!(feature = "gui") {
-        anyhow::bail!(
-            "this build of low has no graphical interface (rebuild with `--features gui`)"
-        );
-    }
-    if terminal {
-        // Before the interface starts: a folder with its own settings or commands asks first.
-        crate::trust_prompt::ask(&paths, &std::env::current_dir()?)?;
-    }
+    // Before the interface starts: a folder with its own settings or commands asks first.
+    crate::trust_prompt::ask(&paths, &std::env::current_dir()?)?;
 
     let target = rt.block_on(low_core::wiring::resolve(
         &cli.model_request(),
@@ -82,7 +73,7 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
         &paths,
         &crate::local_cmd::progress,
     ))?;
-    let owned = target.owned_server.clone();
+    let mut owned = target.owned_server.clone();
     let plans = plan_accounts(&cfg, &paths, &target);
     let ec = engine_config(&cli, &cfg, &paths, &target, false, resume)?;
     let handle = {
@@ -96,69 +87,36 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
         low_view::theme::load(&paths.themes_dir(), &name)
             .unwrap_or_else(|_| low_view::theme::low_dark())
     };
-    #[cfg(feature = "gui")]
-    let mut gui_used = false;
 
     let outcome: anyhow::Result<()> = loop {
         let prefs = UiPrefs::load(&prefs_path);
-        match which {
-            Which::Tui => {
-                let opts = TuiOptions {
-                    theme: load_theme(&prefs),
-                    themes_dir: paths.themes_dir(),
-                    prefs,
-                    prefs_file: prefs_path.clone(),
-                    auto_allowed: cli.dangerously_auto,
-                    gui_available: cfg!(feature = "gui"),
-                };
-                match rt.block_on(low_tui::run_with_plans(handle.clone(), opts, plans.clone())) {
-                    Ok(TuiExit::Quit) => break Ok(()),
-                    Ok(TuiExit::SwitchToGui | TuiExit::HandOffToApp) => which = Which::Gui,
-                    Err(e) => break Err(e),
+        let app = rt.block_on(app_cmd::plan(&paths));
+        let opts = TuiOptions {
+            theme: load_theme(&prefs),
+            themes_dir: paths.themes_dir(),
+            prefs,
+            prefs_file: prefs_path.clone(),
+            auto_allowed: cli.dangerously_auto,
+            gui_available: !app.is_nothing(),
+        };
+        match rt.block_on(low_tui::run_with_plans(handle.clone(), opts, plans.clone())) {
+            Ok(TuiExit::Quit) => break Ok(()),
+            Ok(TuiExit::SwitchToGui | TuiExit::HandOffToApp) => {
+                if app.is_nothing() {
+                    // Nothing to hand over to: back to the terminal interface.
+                    eprintln!("low: found no LOW app; install low-app next to low, or on PATH");
+                    continue;
                 }
-            }
-            Which::Gui => {
-                #[cfg(feature = "gui")]
-                {
-                    let (snapshot, rx) =
-                        rt.block_on(handle.attach()).context("the engine stopped")?;
-                    if gui_used {
-                        reexec_gui(&snapshot.session.id.0, owned.as_deref());
-                    }
-                    gui_used = true;
-                    let opts = low_app::GuiOptions {
-                        theme: load_theme(&prefs),
-                        themes_dir: paths.themes_dir(),
-                        prefs,
-                        prefs_file: prefs_path.clone(),
-                        auto_allowed: cli.dangerously_auto,
-                        can_switch_to_tui: terminal,
-                    };
-                    match low_app::run_single(
-                        handle.clone(),
-                        rt.handle().clone(),
-                        snapshot,
-                        rx,
-                        opts,
-                    ) {
-                        Ok(low_app::GuiExit::Closed) => break Ok(()),
-                        Ok(low_app::GuiExit::SwitchToTui) => {
-                            if !terminal {
-                                eprintln!(
-                                    "low: started without a terminal, so the session ends here; resume it with `low -c`"
-                                );
-                                break Ok(());
-                            }
-                            which = Which::Tui;
+                break hand_off(rt, &handle, &paths, owned.clone(), app, &app_cmd::Detached).map(
+                    |handed| {
+                        if handed {
+                            // The app adopted it: it stops it.
+                            owned = None;
                         }
-                        Err(e) => break Err(e),
-                    }
-                }
-                #[cfg(not(feature = "gui"))]
-                {
-                    which = Which::Tui;
-                }
+                    },
+                );
             }
+            Err(e) => break Err(e),
         }
     };
 
@@ -167,6 +125,68 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
         let _ = rt.block_on(low_core::local::manager(&paths).stop(&id));
     }
     outcome.map(|_| ExitCode::SUCCESS)
+}
+
+/// `/app`: shut the engine down, wait until the session is saved and free, and hand it to
+/// the app `found` names (asking a running one again first). `Ok(false)`: it could not be
+/// handed over, which is said, with how to resume it.
+fn hand_off(
+    rt: &tokio::runtime::Runtime,
+    handle: &EngineHandle,
+    paths: &Paths,
+    owned_server: Option<String>,
+    found: app_cmd::Plan,
+    starter: &dyn app_cmd::Starter,
+) -> anyhow::Result<bool> {
+    let Some((snapshot, _)) = rt.block_on(handle.attach()) else {
+        anyhow::bail!("the engine stopped");
+    };
+    let id = snapshot.session.id.clone();
+    let cwd = PathBuf::from(&snapshot.session.cwd);
+    handle.send(Op::Shutdown);
+    let log = paths
+        .sessions_dir()
+        .join(engine::project_key(&cwd))
+        .join(format!("{}.jsonl", id.0));
+    if !rt.block_on(wait_released(handle, &log, FLUSH_WAIT)) {
+        eprintln!("low: the session took long to save; opening it in the app anyway");
+    }
+    let req = Request {
+        folder: std::fs::canonicalize(&cwd).ok(),
+        session: Some(id.clone()),
+        owned_server,
+    };
+    let reached = rt.block_on(async {
+        // An app that runs takes it; else the one found before.
+        match app_cmd::reach_running(paths, &req).await {
+            Some(r) => r,
+            None => app_cmd::start(paths, &req, found, starter).await,
+        }
+    });
+    match reached {
+        Ok(_) => {
+            eprintln!("low: session {} continues in the LOW app", id.0);
+            Ok(true)
+        }
+        Err(e) => {
+            eprintln!("low: cannot open the app: {e:#}");
+            eprintln!("low: resume the session with `low --resume {}`", id.0);
+            Ok(false)
+        }
+    }
+}
+
+/// Wait until the engine has stopped and its session lock is gone; `false` after `limit`.
+async fn wait_released(handle: &EngineHandle, log: &Path, limit: Duration) -> bool {
+    let lock = low_core::session::lock::lock_path(log);
+    let since = Instant::now();
+    while since.elapsed() < limit {
+        if handle.attach().await.is_none() && !lock.exists() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    false
 }
 
 /// The providers whose requests use the user's ChatGPT plan: every signed-in ChatGPT slot
@@ -197,26 +217,134 @@ pub fn plan_accounts(
     plans
 }
 
-/// Hand the session to a fresh process for a second GUI window.
-#[cfg(feature = "gui")]
-fn reexec_gui(session_id: &str, owned: Option<&str>) -> ! {
-    let exe = std::env::current_exe().unwrap_or_else(|_| "low".into());
-    let mut cmd = std::process::Command::new(exe);
-    cmd.args(["gui", "--resume", session_id]);
-    if let Some(id) = owned {
-        // The new process adopts the running model and stops it when it is done.
-        cmd.env("LOW_OWNED_SERVER", id);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use app_cmd::Plan;
+    use clap::Parser;
+    use low_core::ipc::{self, IpcMsg, IpcReply};
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct Fake {
+        spawned: Mutex<Vec<Vec<String>>>,
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        let err = cmd.exec();
-        eprintln!("low: cannot reopen the window: {err}");
-        std::process::exit(1);
+
+    impl app_cmd::Starter for Fake {
+        fn spawn(&self, _: &Path, args: &[String], _: Option<&Path>) -> std::io::Result<()> {
+            self.spawned.lock().unwrap().push(args.to_vec());
+            Ok(())
+        }
+        fn open_bundle(&self, _: &Path) -> std::io::Result<()> {
+            Ok(())
+        }
     }
-    #[cfg(not(unix))]
-    {
-        let code = cmd.status().ok().and_then(|s| s.code()).unwrap_or(1);
-        std::process::exit(code);
+
+    fn target() -> low_core::wiring::Target {
+        let mock = low_providers::mock::MockProvider::new([]);
+        low_core::wiring::Target {
+            provider: Arc::new(mock),
+            model: "demo".into(),
+            kind: low_types::ProviderKind::Mock,
+            label: "mock/demo".into(),
+            thinking: None,
+            sampling: Default::default(),
+            window: 32_768,
+            read_tps: None,
+            server: None,
+            owned_server: Some("tiny".into()),
+            pricing: None,
+        }
+    }
+
+    fn engine(
+        rt: &tokio::runtime::Runtime,
+        paths: &Paths,
+    ) -> (EngineHandle, low_types::SessionId, PathBuf) {
+        let cli = Cli::parse_from(["low"]);
+        let cfg = config::Config::default();
+        let ec = engine_config(&cli, &cfg, paths, &target(), false, None).unwrap();
+        let handle = {
+            let _rt = rt.enter();
+            engine::spawn(ec)
+        };
+        let (snap, _) = rt.block_on(handle.attach()).unwrap();
+        let cwd = PathBuf::from(&snap.session.cwd);
+        let log = paths
+            .sessions_dir()
+            .join(engine::project_key(&cwd))
+            .join(format!("{}.jsonl", snap.session.id.0));
+        (handle, snap.session.id, log)
+    }
+
+    /// `/app`: the engine lets go of the session, and the app that runs is asked to open
+    /// it and to adopt the server this process started; with none running, `low-app` is
+    /// started with the same request.
+    #[test]
+    fn the_hand_off_frees_the_session_and_passes_the_server_along() {
+        let home = std::env::temp_dir().join(format!("low-ho-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let h = home.clone();
+        let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let cwd = std::fs::canonicalize(std::env::current_dir().unwrap()).unwrap();
+
+        let (handle, id, log) = engine(&rt, &paths);
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let hd = heard.clone();
+        let listener = rt
+            .block_on(ipc::listen(&paths, move |m| {
+                hd.lock().unwrap().push(m);
+                IpcReply::ok("low-app")
+            }))
+            .unwrap();
+        let fake = Fake::default();
+        let running = Plan::Running {
+            app: "low-app".into(),
+            pid: 1,
+        };
+        let handed = hand_off(&rt, &handle, &paths, Some("tiny".into()), running, &fake);
+        assert!(handed.unwrap());
+        assert!(rt.block_on(handle.attach()).is_none(), "the engine stopped");
+        assert!(
+            !low_core::session::lock::lock_path(&log).exists(),
+            "the lock is gone"
+        );
+        assert_eq!(
+            *heard.lock().unwrap(),
+            [IpcMsg::Open {
+                project: Some(cwd.clone()),
+                session: Some(id.clone()),
+                owned_server: Some("tiny".into()),
+            }]
+        );
+        assert!(fake.spawned.lock().unwrap().is_empty());
+        drop(listener);
+
+        // No app runs: the one found is started with the request.
+        let (handle, id, _) = engine(&rt, &paths);
+        let program = Plan::Program(home.join("low-app"));
+        assert!(hand_off(&rt, &handle, &paths, Some("tiny".into()), program, &fake).unwrap());
+        assert_eq!(
+            *fake.spawned.lock().unwrap(),
+            [vec![
+                cwd.display().to_string(),
+                "--resume".into(),
+                id.0.clone(),
+                "--owned-server".into(),
+                "tiny".into(),
+            ]]
+        );
+
+        // Nothing to start: said, and the caller keeps (and stops) its server.
+        let (handle, _, _) = engine(&rt, &paths);
+        assert!(!hand_off(&rt, &handle, &paths, None, Plan::Nothing, &fake).unwrap());
+        rt.shutdown_background();
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

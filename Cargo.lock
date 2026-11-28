@@ -2584,7 +2584,6 @@ dependencies = [
  "clap",
  "futures-util",
  "libc",
- "low-app",
  "low-bridge",
  "low-core",
  "low-local",
