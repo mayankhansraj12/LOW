@@ -56,6 +56,9 @@ pub struct OnScreen<'a> {
     pub term: Option<&'a mut TerminalView>,
     pub inspector: &'a mut InspectorUi,
     pub actions: &'a mut Vec<InspectorAction>,
+    /// The last lines of its local model's server log, for the Model tab (`None`: not
+    /// read).
+    pub server_log: Option<&'a [String]>,
 }
 
 /// The model's inspector tab as the inspector names it.
@@ -634,6 +637,7 @@ fn inspector_body(
         if input.local {
             input.server = server_info(model, &s.view.state);
             input.sessions = ModelsState::sessions_using(model, &s.view.state.model).len();
+            input.server_log = s.server_log;
         }
         inspector::inspector(ui, &input, s.inspector, s.actions);
         return;

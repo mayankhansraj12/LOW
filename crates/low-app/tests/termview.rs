@@ -521,6 +521,7 @@ fn screen(platform: Platform, rec: &Recorder) -> Harness<'static, Screen> {
                     term: Some(&mut s.term),
                     inspector: &mut s.inspector,
                     actions: &mut inspected,
+                    server_log: None,
                 };
                 let out = low_app::ui::frame(ui, &s.model, &mut s.cache, Some(on));
                 s.out.extend(out);

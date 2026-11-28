@@ -34,6 +34,9 @@ use std::sync::{Arc, mpsc};
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
 
+/// The lines of a local model's server log the Model tab shows (ui-spec.md 6.1.5).
+const LOG_LINES: usize = 50;
+
 /// The toast over a kept draft after a rewind (ui-spec.md 6.10), as the Mac app says it.
 const DRAFT_KEPT: &str = "Your draft was kept";
 const INSERT_OLD_MESSAGE: &str = "Insert the old message";
@@ -73,6 +76,9 @@ struct View {
     titled: bool,
     /// The model the ChatGPT plan badge was decided for; a switch decides again.
     plan_for: String,
+    /// Its local model's server log as last read, and when (the egui clock), for the
+    /// inspector's Model tab.
+    log: Option<(f64, Vec<String>)>,
 }
 
 /// The computer's memory in MiB, which decides `low_memory = "auto"` (ui-spec.md 10.3).
@@ -244,6 +250,7 @@ impl Shell {
         );
 
         self.sync_terminals(&ctx);
+        self.read_server_log(now);
         let active = self.model.active.clone();
         let mut inspected = Vec::new();
         let view = active
@@ -254,6 +261,7 @@ impl Shell {
                 term: v.term.view_mut(),
                 inspector: &mut v.inspector,
                 actions: &mut inspected,
+                server_log: v.log.as_ref().map(|(_, l)| l.as_slice()),
             });
         let actions = crate::ui::frame(ui, &self.model, &mut self.cache, view);
         if !inspected.is_empty() {
@@ -301,6 +309,29 @@ impl Shell {
         crate::ui::end_frame(&ctx);
     }
 
+    /// The server log of the session on screen's local model, read again every 2 s while
+    /// the inspector shows its Model tab (ui-spec.md 6.1.5).
+    fn read_server_log(&mut self, now: f64) {
+        const EVERY_S: f64 = 2.0;
+        let wanted = self.model.route == Route::Workspace
+            && self.model.inspector_shown() == Some(low_view::app::InspectorTab::Model);
+        let Some(id) = self.model.active.clone() else {
+            return;
+        };
+        let host = self.exec.host().clone();
+        let Some(v) = self.views.get_mut(&id) else {
+            return;
+        };
+        let Some(local) = v.ui.state.model.strip_prefix("local/").map(str::to_string) else {
+            v.log = None;
+            return;
+        };
+        if !wanted || v.log.as_ref().is_some_and(|(at, _)| now - at < EVERY_S) {
+            return;
+        }
+        v.log = Some((now, host.server_log(&local, LOG_LINES)));
+    }
+
     /// Carry out what the user did in the inspector of the session on screen.
     fn inspected(&mut self, id: &SessionId, actions: Vec<InspectorAction>, ctx: &egui::Context) {
         for a in actions {
@@ -346,10 +377,22 @@ impl Shell {
                     let id = low_view::app::ModelsState::local_id(&m).to_string();
                     self.apply(AppAction::Ui(UiAction::Models(ModelsAction::Stop(id))), ctx);
                 }
-                InspectorAction::OpenServerLog => self.apply(
-                    AppAction::Ui(UiAction::OpenModels(low_view::app::ModelsView::Running)),
-                    ctx,
-                ),
+                // The log file in the system's own viewer; without one, the model manager.
+                InspectorAction::OpenServerLog => {
+                    let file = self.views.get(id).and_then(|v| {
+                        let local = v.ui.state.model.strip_prefix("local/")?;
+                        low_core::models::server_log_file(self.exec.host().paths(), local, None)
+                    });
+                    match file {
+                        Some(f) => {
+                            ctx.open_url(egui::OpenUrl::new_tab(format!("file://{}", f.display())))
+                        }
+                        None => self.apply(
+                            AppAction::Ui(UiAction::OpenModels(low_view::app::ModelsView::Running)),
+                            ctx,
+                        ),
+                    }
+                }
                 // Until the shell can open a file, this does nothing.
                 InspectorAction::OpenFile(_) => {}
             }
@@ -543,6 +586,7 @@ impl Shell {
                 feed,
                 titled: false,
                 plan_for,
+                log: None,
             },
         );
     }
