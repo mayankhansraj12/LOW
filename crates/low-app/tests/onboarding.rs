@@ -808,3 +808,44 @@ fn the_cards_stack_below_720_and_the_page_goes_idle() {
         assert_eq!(delay, Duration::MAX);
     }
 }
+
+#[test]
+fn the_shell_shows_the_no_model_banner_or_the_download_it_waits_for() {
+    use low_app::ui::banners;
+    use low_view::app::{NO_MODEL, SET_UP_MODEL};
+    // Skipped: the app banner, with "Set up a model".
+    let mut m = AppModel::new(false);
+    ob(&mut m, OnboardingAction::Skip);
+    let b = banners::app_banner(&m).expect("the no-model banner");
+    assert_eq!(b.text, NO_MODEL);
+    assert_eq!(b.buttons, [(SET_UP_MODEL, UiAction::SetUpModel)]);
+    assert!(banners::session_banner(&m).is_none());
+    // "Start" while the chosen model downloads: the session banner says so instead.
+    let mut m = local_page(Some(local_info(true, true)));
+    ob(&mut m, OnboardingAction::Continue);
+    m.apply(AppAction::Done(Outcome::JobStarted {
+        id: JobId(1),
+        purpose: JobPurpose::Download {
+            model: "granite-4.2-8b".into(),
+        },
+    }));
+    job(
+        &mut m,
+        JobEvent::Progress {
+            done: 62,
+            total: 100,
+            note: String::new(),
+        },
+    );
+    ob(
+        &mut m,
+        OnboardingAction::DropFolder(PathBuf::from("/work/api")),
+    );
+    ob(&mut m, OnboardingAction::Finish);
+    assert_eq!(m.route, Route::Workspace);
+    assert!(banners::app_banner(&m).is_none());
+    assert_eq!(
+        banners::session_banner(&m).map(|b| b.text).as_deref(),
+        Some("granite-4.2-8b is downloading (62 %). Your first message is sent when it is ready.")
+    );
+}

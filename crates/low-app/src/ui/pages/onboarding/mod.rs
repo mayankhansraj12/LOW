@@ -19,7 +19,6 @@ use egui::{
     Align, Color32, CornerRadius, Frame, Key, Layout, Modifiers, Rect, Response, Role, Sense,
     Stroke, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
 };
-use low_view::Theme;
 use low_view::app::{AppModel, OnboardingAction as A, Step, UiAction};
 
 /// The bottom band's height (ui-spec.md 4.4; no token).
@@ -30,11 +29,6 @@ const STEP_LINE: f32 = 24.0;
 
 fn send(out: &mut Vec<UiAction>, a: A) {
     out.push(UiAction::Onboarding(a));
-}
-
-/// The onboarding route, as the A1 frame calls it.
-pub fn show(root: &mut Ui, model: &AppModel, step: Step, _theme: &Theme, out: &mut Vec<UiAction>) {
-    page(root, model, step, out);
 }
 
 /// The onboarding route in the form of ui-spec.md 12.3, for the shell's frame.

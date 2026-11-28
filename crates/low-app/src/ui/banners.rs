@@ -5,7 +5,7 @@
 
 use super::UiCache;
 use super::widgets::{Banner, BannerKind};
-use low_view::app::{AppModel, EngineState, Route, UiAction};
+use low_view::app::{AppModel, EngineState, NO_MODEL, Route, SET_UP_MODEL, UiAction};
 
 /// A banner and what its buttons do.
 #[derive(Clone, Debug, PartialEq)]
@@ -48,23 +48,32 @@ pub fn app_banner(model: &AppModel) -> Option<BannerSpec> {
             buttons: Vec::new(),
         });
     }
-    if !model.has_model {
+    // While the first model downloads, the session banner says so instead.
+    if !model.has_model && model.onboarding.download_banner().is_none() {
         c.push(BannerSpec {
             kind: BannerKind::Neutral,
-            text: "No model is set up.".into(),
-            buttons: vec![("Set up a model", UiAction::SetUpModel)],
+            text: NO_MODEL.into(),
+            buttons: vec![(SET_UP_MODEL, UiAction::SetUpModel)],
         });
     }
     top(c)
 }
 
-/// The banner of the session on screen, if any. The conditions of 6.11 that name a
-/// session (a model that could not load, no connection, a rejected key, llama.cpp
-/// missing, a full context, a missing folder) need words from the session that the app
-/// does not receive yet, so none is shown until they arrive.
+/// The banner of the session on screen, if any: the model the first session waits for
+/// still downloading (6.3). The conditions of 6.11 that name a session (a model that could
+/// not load, no connection, a rejected key, llama.cpp missing, a full context, a missing
+/// folder) need words from the session that the app does not receive yet, so none is
+/// shown until they arrive.
 pub fn session_banner(model: &AppModel) -> Option<BannerSpec> {
-    let _ = model.active_row()?;
-    top(Vec::new())
+    let mut c = Vec::new();
+    if let Some(text) = model.onboarding.download_banner() {
+        c.push(BannerSpec {
+            kind: BannerKind::Neutral,
+            text,
+            buttons: Vec::new(),
+        });
+    }
+    top(c)
 }
 
 fn draw(ui: &mut egui::Ui, spec: BannerSpec, out: &mut Vec<UiAction>) {

@@ -25,7 +25,7 @@
 use super::a11y::names;
 use super::icons::Icon;
 use super::inspector::{self, InspectorAction, InspectorInput, InspectorUi};
-use super::theme::{self, Look, look};
+use super::theme::{self, look};
 use super::widgets::{
     Badge, Dialog, DialogAction, DialogOutcome, EmptyState, IconButton, Keys, Menu, NavRow,
     Skeleton, Tab, Tabs,
@@ -39,7 +39,7 @@ use low_view::app::{
     AppModel, InspectorTab, ModelsView, Route, SettingsSection, Starting, UiAction,
 };
 use low_view::group::{Pane, PaneShown};
-use low_view::{Theme, tokens::Tokens};
+use low_view::tokens::Tokens;
 
 /// The session on screen: its view, what its inspector keeps, and what the user did in the
 /// inspector, for the shell to carry out (operations go to the session's engine).
@@ -220,19 +220,6 @@ fn escape(ctx: &Context, model: &AppModel, search_had_focus: bool, out: &mut Vec
     out.push(action);
 }
 
-/// The base roles of the look as a theme, for the A1 onboarding page until the
-/// onboarding package draws it from the look.
-fn theme_of(look: &Look) -> Theme {
-    Theme {
-        name: String::new(),
-        dark: look.palette.dark,
-        high_contrast: look.palette.high_contrast,
-        terminal_default: false,
-        colors: look.palette.base.clone(),
-        app: Default::default(),
-    }
-}
-
 /// One frame of the window. `session` is the session on screen, if its view is open.
 pub fn frame(
     ui: &mut Ui,
@@ -254,10 +241,7 @@ pub fn frame(
     }
     toasts::show(ui, model, cache, &mut out);
     match model.route {
-        Route::Onboarding(step) => {
-            let theme = theme_of(&look(ui));
-            pages::onboarding::show(ui, model, step, &theme, &mut out);
-        }
+        Route::Onboarding(_) => pages::onboarding::screen(ui, model, cache, &mut out),
         Route::Settings(section) => {
             banners::app(ui, model, cache, &mut out);
             settings_page(ui, model, cache, section, &mut out);
