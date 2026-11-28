@@ -51,6 +51,8 @@ eframe = { version = "0.37", optional = true, default-features = false, features
 
 [dev-dependencies]
 egui_kittest = "0.37"
+# `low_core::auth::fake`: a fake OpenAI on 127.0.0.1 for the ChatGPT sign-in tests.
+low-core = { workspace = true, features = ["testkit"] }
 serde_json.workspace = true
 # A small HTTP server stands in for the providers in the shell tests.
 tokio = { workspace = true, features = ["macros", "net", "io-util"] }
