@@ -1,0 +1,17 @@
+{
+  "ui": "egui",
+  "ok": true,
+  "first_frame_ms": 412.0,
+  "memory_mb": 61.4,
+  "stream_redraws_per_s": 28.5,
+  "read_redraws_per_s": 2.0,
+  "low_memory_shadows": 0,
+  "frame_ms_p95": 3.21,
+  "cases": [
+    {"case": "workspace", "idle_2s": 0, "input_2s": 0},
+    {"case": "terminal", "idle_2s": 0, "input_2s": 0},
+    {"case": "models", "idle_2s": 0, "input_2s": 2},
+    {"case": "settings", "idle_2s": 0, "input_2s": 0},
+    {"case": "background", "idle_2s": 0, "input_2s": 0}
+  ]
+}

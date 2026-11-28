@@ -1,0 +1,4 @@
+# The settings-providers mockup screen as both apps' accessibility trees read it (ui-spec.md 12.4), from
+# the state low_view::fixtures builds. Format: low_view::outline (a canonical role and a
+# name a line, two spaces a level, [egui] or [mac] before lines only one app has).
+# Seam S4: empty until the parity work (plan 2.8, FIX) fills it in.

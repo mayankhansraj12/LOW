@@ -13,3 +13,8 @@ pulldown-cmark = { version = "0.13.6", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
+
+[features]
+# `low_view::fixtures`: the state of the six mockup screens, for the parity outlines and
+# `low-bridge`'s `ui_fixtures` example.
+fixtures = []

@@ -2,14 +2,18 @@
 //! state and slash commands. Frontends (TUI, GUI) only translate input and draw.
 
 pub mod app;
+#[cfg(feature = "fixtures")]
+pub mod fixtures;
 pub mod format;
 pub mod fuzzy;
 pub mod group;
 pub mod highlight;
 pub mod keymap;
 pub mod markdown;
+pub mod outline;
 pub mod palette;
 pub mod prefs;
+pub mod selftest;
 pub mod slash;
 pub mod state;
 pub mod termgrid;
