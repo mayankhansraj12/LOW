@@ -26,3 +26,5 @@
 {"dir":"h2c","msg":{"id":13,"result":{"ok":true}}}
 {"dir":"c2h","msg":{"id":14,"method":"rules.check","params":{"rule":"bash(cargo test"}}}
 {"dir":"h2c","msg":{"id":14,"result":{"ok":false,"error":"missing `)` at the end of `bash(cargo test`"}}}
+{"dir":"c2h","note":"A custom server's model window, for when the server does not report it: the provider's other models keep theirs.","msg":{"id":15,"method":"settings.set","params":{"key":"providers.openrouter.models.context_window","value":32768,"model":"qwen/qwen3.5-27b"}}}
+{"dir":"h2c","msg":{"id":15,"result":{}}}

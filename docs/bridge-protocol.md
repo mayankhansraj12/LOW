@@ -201,7 +201,7 @@ Timeouts are 10 s unless noted. "Host" says which package implements the method 
 | `models.files` | `{spec}` | `RepoFiles` | W4 |
 | `server.log` | `{model, lines}` | `{lines}` | W3 DATA |
 | `settings.get` | `{}` | `Settings` | R2 |
-| `settings.set` | `{key, value, model?, project?}` | `{}` | R2 (`model`: S4; `project`: W5) |
+| `settings.set` | `{key, value, model?, project?}` | `{}` | R2 (`model`: S4, and for a server's model W5.5; `project`: W5) |
 | `settings.unset` | `{key, model?}` | `{}` | W2 KEYS (`model`: S4) |
 | `config.reload` | `{}` | `{config_problem?}` | S4 |
 | `prefs.set` | `{theme?, show_thinking?}` | `{}` | R2 |
@@ -546,6 +546,13 @@ them: `{"key":"local.models.ctx","value":32768,"model":"bonsai-2.5-27b"}`. Only 
 the entry changes, or is added at its end. A running server keeps its settings until it
 starts again. `bad_params` for those keys without `model`, a `model` with any other key, a
 model config.toml does not have, or a value out of range (`problems.jsonl`).
+
+A custom server's model takes its id as `model` too (W5.5), for the context window the
+server does not report: `{"key":"providers.lab.models.context_window","value":32768,"model":"qwen"}`
+→ `{}`. The model's entry in `[providers.lab]`'s `models` gets that `context_window`, or is
+added; the provider's other models keep theirs. `bad_params` without `model`, for a
+provider config.toml has no `[providers.<id>]` for, or for a window that is not a whole
+number from 1024 to 1048576 (`settings.jsonl`).
 
 **`config.reload`** `{}` → `{}` or `{"config_problem":ConfigProblem}`: reads config.toml
 again, what the config banner's Reload does (S4). When it reads, the host uses it from now

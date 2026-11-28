@@ -136,6 +136,78 @@ async fn settings_set_edits_config_toml_in_place_and_reloads_it() {
     c.shutdown().await;
 }
 
+/// The onboarding's server path: a custom server's model window goes into its
+/// `[providers.<id>]` table as `models = [{id, context_window}]`, the other models kept.
+#[tokio::test]
+async fn a_server_models_window_is_set_with_model() {
+    let home = Home::new("settings-model-window");
+    home.write(
+        "home/config/config.toml",
+        "# Mine.\n[providers.lab]\ntype = \"openai-compatible\" # my box\nbase_url = \"http://127.0.0.1:1234/v1\"\n",
+    );
+    let mut c = host(&home);
+    let set = |model: &str, tokens: u64| json!({"key": "providers.lab.models.context_window", "value": tokens, "model": model});
+    assert_eq!(
+        c.call("settings.set", set("qwen", 32768)).await,
+        Ok(json!({}))
+    );
+    assert_eq!(
+        c.call("settings.set", set("gemma", 8192)).await,
+        Ok(json!({}))
+    );
+    assert_eq!(
+        c.call("settings.set", set("qwen", 16384)).await,
+        Ok(json!({}))
+    );
+    let text = config_text(&home);
+    assert!(text.starts_with("# Mine.\n"), "{text}");
+    assert!(text.contains("# my box"), "{text}");
+    let s = c.ok("settings.get", json!({})).await;
+    assert_eq!(
+        s["config"]["providers"]["lab"]["models"],
+        json!([
+            {"id": "gemma", "context_window": 8192},
+            {"id": "qwen", "context_window": 16384},
+        ])
+    );
+
+    // Refused, and the file stays as it was.
+    let before = config_text(&home);
+    for (params, says) in [
+        (
+            json!({"key": "providers.lab.models.context_window", "value": 32768}),
+            "`model`",
+        ),
+        (set("", 32768), "`model`"),
+        (
+            json!({"key": "providers.ghost.models.context_window", "value": 32768, "model": "qwen"}),
+            "[providers.ghost]",
+        ),
+        (set("qwen", 1023), "from 1024 to 1048576"),
+        (set("qwen", 1_048_577), "from 1024 to 1048576"),
+        (
+            json!({"key": "providers.lab.models.context_window", "value": "32K", "model": "qwen"}),
+            "number of tokens",
+        ),
+        // Only that key takes a provider's model.
+        (
+            json!({"key": "providers.lab.base_url", "value": "http://x", "model": "qwen"}),
+            "providers.<id>.models.context_window",
+        ),
+        // The table itself is still not a setting.
+        (
+            json!({"key": "providers.lab.models", "value": [1]}),
+            "is not a setting",
+        ),
+    ] {
+        let (kind, message) = c.fails("settings.set", params.clone()).await;
+        assert_eq!(kind, "bad_params", "{params}");
+        assert!(message.contains(says), "{params}: {message}");
+    }
+    assert_eq!(config_text(&home), before);
+    c.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn edits_sent_together_are_all_kept() {
     let home = Home::new("settings-burst");

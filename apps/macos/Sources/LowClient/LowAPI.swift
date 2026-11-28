@@ -219,6 +219,15 @@ extension LowClient {
         }
     }
 
+    /// The context window of `model` on the custom server `[providers.<provider>]`, for when
+    /// the server does not report it; the provider's other models keep theirs.
+    public func setModelWindow(provider: String, model: String, tokens: Int) async throws {
+        let key = "providers.\(provider).models.context_window"
+        _ = try await call(
+            RPC.SettingsSet.self,
+            SettingSet(key: key, value: .number(Double(tokens)), model: model))
+    }
+
     /// Read config.toml again; the problem when it still does not read, `nil` when it does.
     @discardableResult
     public func reloadConfig() async throws -> ConfigProblem? {

@@ -126,6 +126,9 @@ fn settings_get(ctx: &Ctx) -> Reply {
 }
 
 fn settings_set(ctx: &Ctx, p: &SettingSet) -> Reply {
+    if let Some(r) = provider_model_setting(ctx, p) {
+        return r;
+    }
     if let Some(r) = local_model_setting(ctx, &p.key, p.model.as_deref(), Some(&p.value)) {
         return r;
     }
@@ -151,6 +154,53 @@ fn settings_set(ctx: &Ctx, p: &SettingSet) -> Reply {
     }
 }
 
+/// The key that sets a custom server's model window, as the error messages spell it.
+const PROVIDER_WINDOW_HINT: &str = "providers.<id>.models.context_window";
+
+/// The context windows `providers.<id>.models.context_window` takes, in tokens.
+const WINDOW_RANGE: std::ops::RangeInclusive<u64> = 1024..=1_048_576;
+
+/// `settings.set` of `providers.<id>.models.context_window` with `model`: the window of
+/// that model on the server `[providers.<id>]`, for when the server does not report it
+/// (the onboarding's server path). Written as `low_core::setup::set_model_window` does,
+/// so the provider's other models keep theirs. `None` for any other key.
+fn provider_model_setting(ctx: &Ctx, p: &SettingSet) -> Option<Reply> {
+    let provider = match p.key.split('.').collect::<Vec<_>>().as_slice() {
+        ["providers", id, "models", "context_window"] => (*id).to_string(),
+        _ => return None,
+    };
+    let key = &p.key;
+    let Some(model) = p.model.as_deref().filter(|m| !m.trim().is_empty()) else {
+        return Some(bad(format!(
+            "settings.set {key}: name the server's model it is for in `model`"
+        )));
+    };
+    let tokens = match p.value.as_u64() {
+        Some(n) if WINDOW_RANGE.contains(&n) => u32::try_from(n).expect("in range"),
+        _ => {
+            return Some(bad(format!(
+                "settings.set {key}: a context window is a number of tokens from {} to {}",
+                WINDOW_RANGE.start(),
+                WINDOW_RANGE.end()
+            )));
+        }
+    };
+    let paths = ctx.host.paths();
+    let cfg = match low_core::config::load_user(paths) {
+        Ok(cfg) => cfg,
+        Err(e) => return Some(config_error(e)),
+    };
+    if !cfg.providers.contains_key(&provider) {
+        return Some(bad(format!(
+            "settings.set {key}: config.toml has no [providers.{provider}]"
+        )));
+    }
+    if let Err(e) = low_core::setup::set_model_window(paths, &provider, model, tokens) {
+        return Some(config_error(e));
+    }
+    Some(reload(ctx))
+}
+
 /// `settings.set` and `settings.unset` of a `[[local.models]]` entry's own setting
 /// (`local.models.ctx` with `model`): `None` for any other key. `value` `None` unsets it.
 fn local_model_setting(
@@ -174,11 +224,10 @@ fn local_model_setting(
             )));
         }
         (None, Some(_)) => {
+            let local = settings::LOCAL_MODEL_KEYS.map(|k| format!("local.models.{k}"));
             return Some(bad(format!(
-                "{method} {key}: `model` goes only with {}",
-                settings::LOCAL_MODEL_KEYS
-                    .map(|k| format!("local.models.{k}"))
-                    .join(" and ")
+                "{method} {key}: `model` goes only with {}, or with {PROVIDER_WINDOW_HINT} in settings.set",
+                local.join(" and ")
             )));
         }
     };

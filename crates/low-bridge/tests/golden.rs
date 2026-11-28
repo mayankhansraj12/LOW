@@ -1508,6 +1508,10 @@ async fn settings() {
     let text = std::fs::read_to_string(home.paths.config_file()).unwrap();
     assert!(text.starts_with("# LOW configuration.\n"), "{text}");
     assert!(text.contains("# What runs without asking.\n"), "{text}");
+    assert!(
+        text.contains("models = [{ context_window = 32768, id = \"qwen/qwen3.5-27b\" }]"),
+        "{text}"
+    );
     assert_eq!(
         store.saved("openrouter").as_deref(),
         Some("test-key-not-real")

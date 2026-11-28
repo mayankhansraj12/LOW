@@ -30,6 +30,7 @@ public struct SettingSet: Codable, Hashable, Sendable {
     /// A string, number, boolean, or an array of them.
     public var value: JSONValue
     /// With `local.models.ctx` or `local.models.kv`: the `[[local.models]]` entry's id.
+    /// With `providers.<id>.models.context_window`: the server's model id.
     public var model: String?
     /// With `mcp.servers.<name>.enabled`: the project whose servers the page lists. A
     /// server of that project is turned on or off in its `.low/settings.local.toml`.

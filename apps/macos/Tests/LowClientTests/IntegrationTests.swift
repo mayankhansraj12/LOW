@@ -73,7 +73,7 @@ struct IntegrationTests {
         #expect(!recorder.events.contains { $0.isDisconnection })
     }
 
-    @Test("config.reload, a local model's context, and a project located in its new folder")
+    @Test("config.reload, a local model's context, a server model's window, a moved project")
     func repairs() async throws {
         let binary = try #require(Integration.binary)
         let home = try temporaryDirectory("home")
@@ -111,6 +111,14 @@ struct IntegrationTests {
         try await host.setLocalModel("tiny", .ctx, nil)
         text = try String(contentsOf: config, encoding: .utf8)
         #expect(!text.contains("ctx ="))
+
+        let lab =
+            "[providers.lab]\ntype = \"openai-compatible\"\nbase_url = \"http://127.0.0.1:9/v1\"\n"
+        try Data((entry + lab).utf8).write(to: config)
+        #expect(try await host.reloadConfig() == nil)
+        try await host.setModelWindow(provider: "lab", model: "qwen", tokens: 32768)
+        text = try String(contentsOf: config, encoding: .utf8)
+        #expect(text.contains("models = [{ context_window = 32768, id = \"qwen\" }]"))
 
         let project = try await host.addProject(path: folder.path)
         try FileManager.default.moveItem(at: folder, to: moved)
