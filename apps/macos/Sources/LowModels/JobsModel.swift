@@ -6,7 +6,8 @@ import Observation
 /// Background jobs (downloads, key checks, model lists), kept up to date by `job.event`, and
 /// the local-model state the sidebar foot shows: the models to choose (`models.list`, with
 /// each local server's state) and the default model. The model overview
-/// (`models.overview`) is the model manager's; it is asked for only there. (Package S7.)
+/// (`models.overview`) is asked for by the model manager, and by the inspector's Model tab
+/// when it shows a local model; server events keep it fresh. (Package S7.)
 ///
 /// Downloads follow ui-spec 6.5: `Download` turns each job into its state, bar, facts and
 /// buttons. Pausing is `jobs.cancel`, since the host keeps the part downloaded and starting
