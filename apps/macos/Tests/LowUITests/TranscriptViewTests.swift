@@ -1,0 +1,233 @@
+import AppKit
+import LowClient
+import LowModels
+import LowProtocol
+import SwiftUI
+import Testing
+
+@testable import LowUI
+
+/// The transcript in a window and in images: every block draws in each palette and
+/// density; only rows near the view are laid out; the view follows the end as 7.6 says;
+/// streamed text is drawn at most 30 times a second.
+@MainActor
+@Suite("The transcript drawn")
+struct TranscriptViewTests {
+    /// A session with a block of every kind, a group, a failed card and a long message.
+    func everyKind() -> SessionModel {
+        let session = SessionModel(id: "s", client: FakeHost(), env: .testing())
+        func tool(_ i: Int, _ title: String, ok: Bool = true, text: String = "out") -> Cell {
+            Cell(
+                index: i, version: 1, kind: .tool, title: title, text: text,
+                summary: ToolSummary(
+                    ok: ok, title: title, detail: ok ? nil : "exit 101", tokens: 300))
+        }
+        let long = (1...14).map { "line \($0)" }.joined(separator: "\n")
+        session.reset(
+            SessionState(
+                id: "s", cwd: "/p", totalCells: 12,
+                cells: [
+                    Cell(index: 0, version: 1, kind: .user, text: long, item: 1),
+                    Cell(
+                        index: 1, version: 1, kind: .thinking, text: "Look first.", elapsedMs: 1400),
+                    tool(2, "read a.rs"), tool(3, "grep peek"),
+                    tool(4, "bash cargo test", ok: false, text: "test result: FAILED\n"),
+                    Cell(
+                        index: 5, version: 1, kind: .assistant,
+                        blocks: [
+                            Block(.heading(level: 2), [Span("Done")]),
+                            Block(
+                                .paragraph,
+                                [Span("See "), Span("docs", .link, href: "https://x.org")]),
+                            Block(
+                                .code(lang: "rust"), [Span("let", c: .keyword), Span(" x = 1;")]),
+                        ]),
+                    Cell(index: 6, version: 1, kind: .notice, level: .info, text: "attached @a.rs"),
+                    Cell(index: 7, version: 1, kind: .notice, level: .warn, text: "careful"),
+                    Cell(index: 8, version: 1, kind: .notice, level: .error, text: "it failed"),
+                    Cell(
+                        index: 9, version: 1, kind: .report, title: "Context", text: "1879 of 32768"
+                    ),
+                    Cell(index: 10, version: 1, kind: .divider, text: "rewound"),
+                    Cell(
+                        index: 11, version: 1, kind: .tool, title: "bash sleep 9", text: "zz",
+                        streaming: true),
+                ],
+                status: Status(busy: true, model: "local/m")))
+        session.transcript.toggle(group: 2)
+        return session
+    }
+
+    @Test("every block draws in the four palettes and both densities")
+    func palettes() throws {
+        let models = [
+            everyKind().transcript,
+            try TranscriptReplay("chat_tools_approval", id: TranscriptReplay.tools).transcript,
+            try TranscriptReplay("chat_basic", id: TranscriptReplay.basic).transcript,
+        ]
+        for name in Palette.builtinNames {
+            for density in [Density.comfortable, .compact] {
+                let look = try #require(Look(theme: name, density: density))
+                for model in models {
+                    #expect(
+                        rendersContent(TranscriptColumn(model: model).look(look)),
+                        "\(name) \(density)")
+                }
+            }
+        }
+        let fresh = try TranscriptReplay(
+            "chat_tools_approval", id: TranscriptReplay.tools, through: 0)
+        #expect(rendersContent(TranscriptView(model: fresh.transcript).frame(height: 500)))
+        #expect(rendersContent(JumpPillButton(pill: .approval) {}.padding(20), width: 240))
+        // A code block of more than 40 lines shows its first 24 and "Show all".
+        #expect(CodeBlockView.isLong(41) && !CodeBlockView.isLong(40))
+        #expect(CodeBlockView.showAll(132) == "Show all 132 lines")
+    }
+
+    @Test("with 10,000 cells, only the rows near the view are laid out")
+    func windowed() {
+        let session = SessionModel(id: "s", client: FakeHost(), env: .testing())
+        let cells = (0..<10_000).map { i in
+            Cell(index: i, version: 1, kind: .notice, level: .info, text: "notice \(i)")
+        }
+        session.reset(
+            SessionState(
+                id: "s", cwd: "/p", totalCells: cells.count, cells: cells,
+                status: Status(model: "m")))
+        let probe = TranscriptProbe()
+        let height: CGFloat = 600
+        let hosted = HostedView(
+            TranscriptView(model: session.transcript).environment(\.transcriptProbe, probe),
+            height: height)
+        defer { hosted.close() }
+        hosted.pump(20)
+        let look = Look()
+        // A notice is a line of `small` with `block_gap` above it.
+        let row = look.lineHeight(.small) + look.size.blockGap
+        let inView = Int((height / row).rounded(.up))
+        // In view, and one screen above and below (10.2).
+        let bound = 3 * inView
+        #expect(probe.live.contains(9_999))
+        #expect(probe.live.count <= bound, "\(probe.live.count) laid out, \(inView) in view")
+        print(
+            "[transcript] 10,000 cells: \(probe.live.count) rows laid out at the end, \(inView) in view"
+        )
+
+        // Scroll a long way up: still only what is near.
+        probe.resetPeak()
+        hosted.wheel(Int32(height), times: 30)
+        hosted.pump(20)
+        #expect(!probe.live.contains(9_999))
+        #expect(!probe.live.contains(0))
+        #expect(probe.live.count <= bound, "\(probe.live.count) laid out")
+        #expect(probe.peak <= bound + inView, "peak \(probe.peak)")
+        print("[transcript] after scrolling: \(probe.live.count) laid out, peak \(probe.peak)")
+        #expect(!session.transcript.follow.following)
+    }
+
+    @Test("the view follows the end, stops on an upward scroll, keeps its place, jumps back")
+    func following() throws {
+        let replay = try TranscriptReplay(
+            "chat_tools_approval", id: TranscriptReplay.tools, through: 2)
+        let t = replay.transcript
+        let hosted = HostedView(TranscriptView(model: t), width: 700, height: 200)
+        defer { hosted.close() }
+        hosted.pump()
+        // Through the answered question: nothing waits.
+        replay.play(through: 8)
+        #expect(hosted.wait { hosted.distanceFromEnd <= 1 }, "\(hosted.distanceFromEnd)")
+        #expect(t.follow.following)
+
+        hosted.wheel(50, times: 2)
+        #expect(!t.follow.following)
+        #expect(t.pill == .scrolledUp)
+        #expect(hosted.distanceFromEnd > 50, "\(hosted.distanceFromEnd)")
+
+        // New content and an approval arrive below: what the user reads stays put.
+        let offset = hosted.offset
+        replay.play(through: 14)
+        hosted.pump()
+        #expect(abs(hosted.offset - offset) <= 1, "\(offset) → \(hosted.offset)")
+        #expect(t.pill == .approval)
+
+        // Scrolling back down to the end follows again.
+        hosted.wheel(-400, times: 4)
+        #expect(t.follow.following)
+        #expect(t.pill == nil)
+
+        // Away again; then a message is sent: back to the end, following.
+        hosted.wheel(50, times: 2)
+        #expect(!t.follow.following)
+        replay.play()
+        t.didSend()
+        #expect(hosted.wait { hosted.distanceFromEnd <= 1 }, "\(hosted.distanceFromEnd)")
+        #expect(t.follow.following)
+
+        // While following, text that streams keeps the end in view.
+        var seq = replay.session.seq
+        for _ in 0..<20 {
+            seq += 1
+            replay.session.apply(
+                SessionUpdate(
+                    id: TranscriptReplay.tools, seq: seq,
+                    cells: [
+                        .blocks(
+                            index: 9, version: 100 + seq, from: 7,
+                            blocks: [Block(.paragraph, [Span("more\nand more")])], textLen: 900,
+                            streaming: true)
+                    ]))
+            hosted.pump(1)
+        }
+        #expect(hosted.wait { hosted.distanceFromEnd <= 1 }, "\(hosted.distanceFromEnd)")
+    }
+
+    @Test("streamed text is drawn at most 30 times a second")
+    func streamRate() throws {
+        var env = AppEnvironment.testing()
+        env.clock = SystemClock()
+        let session = SessionModel(id: "s", client: FakeHost(), env: env)
+        session.reset(
+            SessionState(
+                id: "s", cwd: "/p", totalCells: 2,
+                cells: [
+                    Cell(index: 0, version: 1, kind: .user, text: "Go"),
+                    Cell(
+                        index: 1, version: 1, kind: .assistant,
+                        blocks: [Block(.paragraph, [Span("Start")])], streaming: true),
+                ],
+                status: Status(busy: true, model: "m")))
+        let probe = TranscriptProbe()
+        let hosted = HostedView(
+            TranscriptView(model: session.transcript).environment(\.transcriptProbe, probe))
+        defer { hosted.close() }
+        hosted.pump()
+        let before = probe.draws[1, default: 0]
+        let start = Date()
+        var seq = 0
+        var text = "Start"
+        // A host that sends a delta every 4 ms, far faster than 30 a second.
+        while Date().timeIntervalSince(start) < 1 {
+            seq += 1
+            text += " word"
+            session.apply(
+                SessionUpdate(
+                    id: "s", seq: seq,
+                    cells: [
+                        .blocks(
+                            index: 1, version: seq + 1, from: 0,
+                            blocks: [Block(.paragraph, [Span(text)])], textLen: text.utf8.count,
+                            streaming: true)
+                    ]))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.004))
+        }
+        let elapsed = Date().timeIntervalSince(start)
+        hosted.pump(10)
+        let draws = probe.draws[1, default: 0] - before
+        print(
+            "[transcript] \(seq) deltas in \(String(format: "%.2f", elapsed)) s: the reply was "
+                + "drawn \(draws) times")
+        #expect(seq > 40, "the host side sent \(seq) deltas")
+        #expect(Double(draws) <= elapsed * 30 + 3, "\(draws) draws in \(elapsed) s")
+        #expect(draws >= 2 && draws < seq)
+    }
+}
