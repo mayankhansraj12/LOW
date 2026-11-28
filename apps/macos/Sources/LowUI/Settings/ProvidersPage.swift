@@ -11,14 +11,47 @@ struct ProvidersPage: View {
 
     /// The line under the defaults, and its button.
     static let savedNote = "Saved to config.toml in place; your comments are kept."
+    static let addServer = "Add an OpenAI-compatible server"
+    static let defaults = "Defaults"
+    static let openConfig = "Open config.toml"
+
+    /// The buttons of a provider's row, as `ProviderRow` shows them when it is not being
+    /// edited.
+    static func buttons(_ provider: SettingsProvider) -> [String] {
+        switch provider.kind {
+        case .keyed(.missing, _): ["Add key"]
+        case .keyed(.env, _): ["Test"]
+        case .keyed: ["Test", "Replace", "Remove"]
+        case .localServer: ["Refresh"]
+        case .customServer: ["Edit", "Retry", "Remove"]
+        case .account: []
+        }
+    }
+
+    /// The buttons of a ChatGPT account's row, as `AccountRow` shows them.
+    @MainActor static func accountButtons(_ model: SettingsModel, _ provider: SettingsProvider)
+        -> [String]
+    {
+        let id = provider.id
+        if case .waiting = model.signIns[id] { return [SignIn.openAgain, "Cancel"] }
+        var account: Account?
+        if case .account(let a, _) = provider.kind { account = a }
+        var out: [String] = []
+        switch account?.state {
+        case .signedIn?:
+            if !SignIn.isReady(account) { out.append(SignIn.enablePlanUse) }
+            out.append(SignIn.signOut)
+        default:
+            out.append(SignIn.button)
+        }
+        if account?.state != SignInState.none || model.signInError(id) != nil {
+            out.append(SignIn.registerAgain)
+        }
+        return out
+    }
 
     var body: some View {
         AccountsCard(model: model)
-        if model.accountDraft != nil {
-            AccountForm(model: model)
-        } else {
-            LowButton(SignIn.addAccount, icon: .plus) { model.addAccount() }
-        }
         Card {
             let providers = model.providers
             ForEach(Array(providers.enumerated()), id: \.element.id) { i, provider in
@@ -26,12 +59,17 @@ struct ProvidersPage: View {
                 ProviderRow(model: model, provider: provider)
             }
         }
+        if model.accountDraft != nil {
+            AccountForm(model: model)
+        } else {
+            LowButton(SignIn.addAccount, icon: .plus) { model.addAccount() }
+        }
         if model.serverDraft != nil {
             ServerForm(model: model)
         } else {
-            LowButton("Add an OpenAI-compatible server", icon: .plus) { model.addServer() }
+            LowButton(ProvidersPage.addServer, icon: .plus) { model.addServer() }
         }
-        SettingsGroupTitle("Defaults")
+        SettingsGroupTitle(ProvidersPage.defaults)
         Card {
             DefaultModelRow(model: model)
             CardDivider()
@@ -43,7 +81,7 @@ struct ProvidersPage: View {
                 .foregroundStyle(look.color(.textMuted))
             Spacer(minLength: 0)
             if let config = model.files.first {
-                LowButton("Open config.toml", variant: .ghost, icon: .external) {
+                LowButton(ProvidersPage.openConfig, variant: .ghost, icon: .external) {
                     model.open(config)
                 }
             }
@@ -188,6 +226,8 @@ private struct AccountsCard: View {
                 AccountRow(model: model, provider: provider)
             }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(SignIn.cardTitle))
         .chatGPTWelcome(isShown: model.welcome != nil) { model.dismissWelcome() }
     }
 }

@@ -18,6 +18,30 @@ public struct PaletteView: View {
     /// Role and name (8.3): a dialog, "Command palette".
     public nonisolated static let descriptor = A11yDescriptor(.dialog, A11y.commandPalette)
 
+    /// The palette as assistive technology reads it, with the depth of each element: the
+    /// dialog, its search field and its results, a heading per group and its rows.
+    @MainActor static func outline(_ model: PaletteModel, keymap: Keymap = Keymap())
+        -> [(depth: Int, descriptor: A11yDescriptor)]
+    {
+        var out: [(Int, A11yDescriptor)] = [
+            (0, descriptor), (1, A11yDescriptor(.textField, A11y.search, value: model.query)),
+            (1, A11yDescriptor(.list, A11y.results)),
+        ]
+        for group in model.groups {
+            out.append((2, A11yDescriptor(.heading, group.title)))
+            for item in group.items {
+                out.append(
+                    (
+                        2,
+                        PaletteRow.descriptor(
+                            item, isCurrent: item.id == model.currentID, keymap: keymap)
+                    ))
+            }
+        }
+        if let empty = model.nothingMatches { out.append((2, A11yDescriptor(.text, empty))) }
+        return out
+    }
+
     /// What the input shows while it is empty.
     public static let placeholder = "Search actions, sessions and commands"
 

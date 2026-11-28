@@ -8,6 +8,9 @@ import SwiftUI
 /// descriptors the views give their elements. The tests compare it with the outline they
 /// expect for a fixture (12.4).
 enum WorkspaceOutline {
+    /// The line that stands for the session screen, whose parts have outlines of their own.
+    static let sessionScreen = "session screen"
+
     @MainActor static func lines(_ model: AppModel, keymap: Keymap) -> [String] {
         var out: [A11yDescriptor] = []
         if let banner = model.appBanner { out += BannerWords.app(banner).descriptors }
@@ -28,7 +31,7 @@ enum WorkspaceOutline {
             break
         }
         if case .session = model.chatArea {
-            return out.map(\.description) + ["session screen"]
+            return out.map(\.description) + [sessionScreen]
         }
         out += ChatAreaWords.descriptors(model)
         return out.map(\.description)
@@ -44,6 +47,14 @@ enum WorkspaceOutline {
             SidebarTop.filterDescriptor(model.sidebar),
             SidebarList.descriptor,
         ]
+        out += sidebarItems(model, connected: connected)
+        out += ModelsOutline.foot(model.models.jobs.foot, route: model.route)
+        return out
+    }
+
+    /// The rows of the sidebar's list, or what it shows in their place.
+    @MainActor static func sidebarItems(_ model: AppModel, connected: Bool) -> [A11yDescriptor] {
+        var out: [A11yDescriptor] = []
         let content = model.sidebar.content(
             now: model.unixNow, utcOffset: model.utcOffset, connected: connected,
             selection: model.selection)
@@ -71,7 +82,6 @@ enum WorkspaceOutline {
                 }
             }
         }
-        out += ModelsOutline.foot(model.models.jobs.foot, route: model.route)
         return out
     }
 }

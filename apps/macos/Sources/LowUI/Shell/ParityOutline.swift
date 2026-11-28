@@ -1,0 +1,437 @@
+import Foundation
+import LowModels
+import LowProtocol
+
+/// The parity outlines (ui-spec 12.4): each mockup screen as assistive technology reads it,
+/// one element a line, in the canonical form both apps print (`low_view::outline`): two
+/// spaces a level of nesting, a canonical role, one space and the name; no values and no
+/// states. `tests/fixtures/ui/outline-<screen>.txt` holds what both apps must produce; a
+/// line only one app has starts with `[egui] ` or `[mac] `.
+///
+/// The Mac app's lines come from the models and the descriptors its views draw their
+/// accessibility from (`A11yDescriptor`), in the views' reading order.
+public enum ParityOutline {
+    /// The six mockup screens, by the names of their outline files.
+    public static let screens = [
+        "workspace", "terminal", "onboarding", "settings-providers", "models", "palette",
+    ]
+
+    /// The canonical roles (`low_view::outline::ROLES`).
+    public static let roles: Set<String> = [
+        "button", "menu-button", "toggle", "checkbox", "radio-group", "radio", "text-field",
+        "text-area", "list", "row", "item", "heading", "text", "tab-list", "tab", "tab-panel",
+        "progress", "splitter", "group", "dialog", "status", "alert", "image",
+    ]
+
+    /// An 8.3 role's canonical word.
+    public static func canonical(_ role: A11yRole) -> String {
+        switch role {
+        case .button: "button"
+        case .toggleButton, .toggle: "toggle"
+        case .menuButton: "menu-button"
+        case .radioGroup: "radio-group"
+        case .radio: "radio"
+        case .checkbox: "checkbox"
+        case .tabList: "tab-list"
+        case .tab: "tab"
+        case .tabPanel: "tab-panel"
+        case .list: "list"
+        case .row: "row"
+        case .item: "item"
+        case .heading: "heading"
+        case .textField, .multilineTextField: "text-field"
+        case .textArea: "text-area"
+        case .progressIndicator: "progress"
+        case .image: "image"
+        case .text: "text"
+        case .status: "status"
+        case .alert: "alert"
+        case .group: "group"
+        case .dialog: "dialog"
+        case .splitter: "splitter"
+        }
+    }
+
+    /// One element of an outline.
+    public struct Line: Hashable, Sendable, CustomStringConvertible {
+        public var depth: Int
+        public var role: String
+        public var name: String
+        /// `egui` or `mac` when only that app has it.
+        public var only: String?
+
+        public init(depth: Int, role: String, name: String, only: String? = nil) {
+            self.depth = depth
+            self.role = role
+            self.name = name
+            self.only = only
+        }
+
+        /// The line without its platform prefix.
+        public var description: String {
+            String(repeating: "  ", count: depth) + role + " " + name
+        }
+    }
+
+    /// An outline file's lines (`low_view::outline::parse`); an error names the line.
+    public static func parse(_ text: String) throws -> [Line] {
+        struct Bad: Error, CustomStringConvertible { var description: String }
+        var out: [Line] = []
+        for (i, raw) in text.split(separator: "\n", omittingEmptySubsequences: false)
+            .enumerated()
+        {
+            let trimmed = raw.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
+            var rest = Substring(raw)
+            var only: String?
+            for platform in ["egui", "mac"] where rest.hasPrefix("[\(platform)] ") {
+                only = platform
+                rest = rest.dropFirst(platform.count + 3)
+            }
+            let body = rest.drop { $0 == " " }
+            let indent = rest.count - body.count
+            guard indent % 2 == 0 else { throw Bad(description: "line \(i + 1): odd indent") }
+            let parts = body.split(separator: " ", maxSplits: 1).map(String.init)
+            guard parts.count == 2, roles.contains(parts[0]) else {
+                throw Bad(description: "line \(i + 1): not a role and a name")
+            }
+            out.append(Line(depth: indent / 2, role: parts[0], name: parts[1], only: only))
+        }
+        return out
+    }
+
+    /// The lines the Mac app must produce, as text (`low_view::outline::for_platform`).
+    public static func forMac(_ lines: [Line]) -> [String] {
+        lines.filter { $0.only == nil || $0.only == "mac" }.map(\.description)
+    }
+
+    /// Descriptors in canonical form, all at `depth`.
+    public static func canonical(_ descriptors: [A11yDescriptor], depth: Int = 0) -> [Line] {
+        descriptors.map { Line(depth: depth, role: canonical($0.role), name: $0.name) }
+    }
+
+    // MARK: The screens
+
+    /// The screen the app shows now, as the outline of `screen` has it. What the outlines
+    /// list (the fixtures' header): the controls and the elements of 8.3, headings, cards
+    /// as groups with their content nested, and plain text only for the fit chips; while a
+    /// modal dialog is open, the dialog alone. The pane grips are AppKit's and not listed.
+    @MainActor public static func lines(
+        _ screen: String, model: AppModel, keymap: Keymap = Keymap(), now: Date = Date()
+    ) -> [Line] {
+        if let palette = model.palette {
+            // A modal dialog: the outline is the dialog alone; its rows are its list's items.
+            return PaletteView.outline(palette, keymap: keymap).map {
+                let role =
+                    $0.depth == 2 && $0.descriptor.role == .button
+                    ? "item" : canonical($0.descriptor.role)
+                return Line(depth: $0.depth, role: role, name: $0.descriptor.name)
+            }
+        }
+        switch screen {
+        case "onboarding": return onboarding(model.onboarding)
+        case "settings-providers": return settings(model.settings)
+        default: return workspace(model, keymap: keymap, now: now)
+        }
+    }
+
+    /// The window's main route: the sidebar, the header (or the model manager's head), and
+    /// the session on screen with its dock and the inspector, or the chat area's state.
+    @MainActor static func workspace(_ model: AppModel, keymap: Keymap, now: Date) -> [Line] {
+        var out: [Line] = []
+        if let banner = model.appBanner { out += kept(BannerWords.app(banner).descriptors) }
+        if model.window.sidebarOpen { out += sidebar(model, keymap: keymap) }
+        if model.route == .models {
+            out += models(model.models, sidebar: model.window.sidebarOpen)
+            return out
+        }
+        out += header(model, keymap: keymap)
+        guard case .session(let id) = model.chatArea, let session = model.sessions.model(for: id)
+        else {
+            if case .problem(let id, _) = model.chatArea, let banner = model.sessionBanner(for: id)
+            {
+                out += kept(BannerWords.session(banner).descriptors)
+            }
+            return out + kept(ChatAreaWords.descriptors(model))
+        }
+        if let banner = model.sessionBanner(for: id) {
+            out += kept(BannerWords.session(banner).descriptors)
+        }
+        switch session.viewMode {
+        case .rich:
+            out += transcript(session, now: now)
+            out += dock(session)
+        case .terminal:
+            out.append(Line(depth: 0, role: "text-area", name: A11y.terminalView))
+        }
+        if model.window.inspectorOpen { out += inspector(session.inspector) }
+        return out
+    }
+
+    /// The elements the outlines list: no plain text, no skeletons.
+    static func kept(_ descriptors: [A11yDescriptor], depth: Int = 0) -> [Line] {
+        canonical(
+            descriptors.filter { $0.role != .text && $0.name != Skeleton.descriptor.name },
+            depth: depth)
+    }
+
+    /// The sidebar: its top, the list with its rows, and the foot.
+    @MainActor static func sidebar(_ model: AppModel, keymap: Keymap) -> [Line] {
+        let connected = model.host == .connected
+        var out = canonical([
+            SidebarTop.newSessionDescriptor(keymap, enabled: connected),
+            SearchField.descriptor(A11y.searchSessions, value: model.sidebar.search),
+            SidebarTop.filterDescriptor(model.sidebar),
+            SidebarList.descriptor,
+        ])
+        out += kept(WorkspaceOutline.sidebarItems(model, connected: connected), depth: 1)
+        out += canonical(ModelsOutline.foot(model.models.jobs.foot, route: model.route))
+        return out
+    }
+
+    /// The header: the sidebar toggle, the project, the title, the view switch with its
+    /// radios, Changes, the inspector toggle and More actions.
+    @MainActor static func header(_ model: AppModel, keymap: Keymap) -> [Line] {
+        nested(HeaderContent.descriptors(model, keymap: keymap).filter { $0.role != .text })
+    }
+
+    /// Radios nest in their radio group, tabs in their tab list.
+    static func nested(_ descriptors: [A11yDescriptor]) -> [Line] {
+        var out: [Line] = []
+        for d in descriptors {
+            let inGroup = (d.role == .radio || d.role == .tab)
+            out.append(Line(depth: inGroup ? 1 : 0, role: canonical(d.role), name: d.name))
+        }
+        return out
+    }
+
+    /// The transcript: the list and its blocks, the card that waits last, nested.
+    @MainActor static func transcript(_ session: SessionModel, now: Date) -> [Line] {
+        let model = session.transcript
+        var out = [Line(depth: 0, role: "list", name: TranscriptA11y.conversation.name)]
+        if model.hasEarlier {
+            out.append(
+                Line(
+                    depth: 1, role: "button",
+                    name: TranscriptA11y.earlier(
+                        count: EarlierButton.count(model), total: model.totalCells
+                    ).name))
+        }
+        for row in model.rows {
+            switch row {
+            case .cell(let index):
+                guard let cell = model.cell(at: index),
+                    let d = TranscriptA11y.descriptor(model, cell, now), d.role != .text
+                else { continue }
+                out.append(Line(depth: 1, role: canonical(d.role), name: d.name))
+            case .group(let group):
+                let first = group.cells.lowerBound
+                let d = TranscriptA11y.group(group, isOpen: model.isOpen(group: first))
+                out.append(Line(depth: 1, role: canonical(d.role), name: d.name))
+                guard model.isOpen(group: first) else { continue }
+                for index in group.cells {
+                    guard let cell = model.cell(at: index),
+                        let d = TranscriptA11y.descriptor(model, cell, now)
+                    else { continue }
+                    out.append(Line(depth: 2, role: canonical(d.role), name: d.name))
+                }
+            }
+        }
+        if let pending = session.approvals.current { out += card(pending, session.approvals) }
+        if model.pill != nil, let pill = model.pill {
+            out.append(Line(depth: 1, role: "button", name: TranscriptA11y.pill(pill).name))
+        }
+        return out
+    }
+
+    /// The card that waits, in the transcript (5.21): the group, then its preview and
+    /// buttons.
+    @MainActor static func card(_ pending: PendingView, _ approvals: ApprovalsModel) -> [Line] {
+        switch pending {
+        case .approval(let approval) where approval.kind != .meta:
+            var out = [Line(depth: 1, role: "group", name: A11y.approvalCard(approval.title))]
+            if approval.previewKind == .diff {
+                let path = ApprovalPrompt.of(title: approval.title).mono
+                out.append(Line(depth: 2, role: "text-area", name: A11y.diff(path)))
+            }
+            out.append(Line(depth: 2, role: "button", name: A11y.allowOnce))
+            out.append(
+                Line(
+                    depth: 2, role: approval.suggestedRule == nil ? "button" : "menu-button",
+                    name: A11y.alwaysAllow))
+            out.append(Line(depth: 2, role: "button", name: A11y.deny))
+            out.append(Line(depth: 2, role: "button", name: A11y.stopTurn))
+            return out
+        case .approval(let plan):
+            return [Line(depth: 1, role: "group", name: A11y.approvalCard(plan.title))]
+        case .ask(let ask):
+            var out = [Line(depth: 1, role: "group", name: A11y.questionCard(ask.question))]
+            for (i, option) in ask.options.enumerated() {
+                out.append(Line(depth: 2, role: "button", name: A11y.option(i + 1, option)))
+            }
+            return out
+        case .unknown:
+            return []
+        }
+    }
+
+    /// The dock: the plan strip, the composer's text and controls, Stop and Send, the chat
+    /// status line and the context meter.
+    @MainActor static func dock(_ session: SessionModel) -> [Line] {
+        let composer = session.composer
+        let controls = composer.controls
+        var out: [Line] = []
+        for _ in composer.queued { out.append(Line(depth: 0, role: "button", name: A11y.takeBack)) }
+        if composer.planStrip != nil { out.append(Line(depth: 0, role: "button", name: A11y.plan)) }
+        out.append(Line(depth: 0, role: "text-field", name: A11y.message))
+        for name in [A11y.add, A11y.permissionMode, A11y.model] {
+            out.append(Line(depth: 0, role: "menu-button", name: name))
+        }
+        if composer.effortChoices != nil {
+            out.append(Line(depth: 0, role: "menu-button", name: A11y.reasoningEffort))
+        }
+        if controls.stop { out.append(Line(depth: 0, role: "button", name: A11y.stop)) }
+        if controls.send != nil { out.append(Line(depth: 0, role: "button", name: A11y.send)) }
+        let status = session.status
+        if status.status != nil {
+            if let hint = status.hint {
+                out.append(Line(depth: 0, role: "status", name: A11y.text(hint)))
+            } else if let line = status.line(at: Date()) {
+                // Its words without the time, which counts on (a value, not a name).
+                out.append(Line(depth: 0, role: "status", name: A11y.text(line.text)))
+            }
+            if status.meter != nil {
+                out.append(Line(depth: 0, role: "button", name: A11y.context))
+            }
+        }
+        return out
+    }
+
+    /// The inspector: its tab list and tabs, then the panel of the tab on show.
+    @MainActor static func inspector(_ model: InspectorModel) -> [Line] {
+        let tabs = InspectorView.tabs(model)
+        let described = TabBar<InspectorTab>.descriptor(
+            name: A11y.inspector, tabs: tabs.map { ($0.label, $0.badgeValue) },
+            selected: tabs.firstIndex { $0.value == model.tab })
+        var out = nested([described.list] + described.tabs)
+        out.append(Line(depth: 0, role: "tab-panel", name: InspectorView.label(model.tab)))
+        guard model.tab == .changes, !model.changes.isEmpty else { return out }
+        out.append(Line(depth: 1, role: "button", name: A11y.revertAll))
+        out.append(Line(depth: 1, role: "list", name: A11y.changes))
+        for file in model.changes {
+            out.append(Line(depth: 2, role: "row", name: file.path))
+        }
+        if let file = model.selectedFile {
+            if model.onComment != nil {
+                out.append(Line(depth: 1, role: "button", name: ChangesPanel.commentName))
+            }
+            out.append(Line(depth: 1, role: "button", name: ChangesPanel.copyPathName))
+            out.append(Line(depth: 1, role: "button", name: ChangesPanel.openName))
+            out.append(Line(depth: 1, role: "button", name: A11y.revertThisFile))
+            if case .loaded = model.diff {
+                out.append(Line(depth: 1, role: "text-area", name: A11y.diff(file.path)))
+            }
+            out.append(Line(depth: 1, role: "checkbox", name: A11y.markAsReviewed))
+        }
+        return out
+    }
+
+    /// The model manager: the sidebar toggle, the title and the view switch, then the
+    /// view: the machine card, the model cards with their fit chips, bars and buttons.
+    @MainActor static func models(_ model: ModelsModel, sidebar: Bool) -> [Line] {
+        var out = nested(ModelsOutline.head(model, sidebar: sidebar))
+        if let summary = model.machine, !model.isLooking, !summary.serverMissing {
+            out.append(Line(depth: 0, role: "group", name: ModelsWords.thisComputer))
+            out.append(Line(depth: 0, role: "button", name: ModelsWords.checkAgain))
+        } else {
+            out += kept(ModelsOutline.machine(model.machine, looking: model.isLooking))
+        }
+        guard model.overview != nil else { return out }
+        func cards(_ cards: [ModelsModel.Card]) {
+            for card in cards {
+                out.append(Line(depth: 0, role: "group", name: card.id))
+                if card.state == .stopped {
+                    out.append(Line(depth: 1, role: "text", name: FitVerdict(card.fit).word))
+                }
+                if let memory = card.memory {
+                    out.append(
+                        Line(
+                            depth: 1, role: "image",
+                            name: FitBar.descriptor(MemoryPlan(memory)).name))
+                }
+                for action in card.actions {
+                    out.append(Line(depth: 1, role: "button", name: action.label))
+                }
+            }
+        }
+        switch model.tab {
+        case .installed:
+            for d in model.activeDownloads { out += kept(ModelsOutline.download(d)) }
+            let installed = model.installedCards
+            if installed.isEmpty {
+                out += kept(ModelsOutline.empty(.installed))
+            } else {
+                cards(installed)
+                out.append(Line(depth: 0, role: "button", name: ModelsWords.addFromHuggingFace))
+                out.append(Line(depth: 0, role: "button", name: ModelsWords.addFile))
+            }
+        case .running:
+            cards(model.runningCards)
+        case .catalog, .downloads:
+            let skip =
+                ModelsOutline.head(model).count
+                + ModelsOutline.machine(model.machine, looking: model.isLooking).count
+            out += kept(Array(ModelsOutline.page(model).dropFirst(skip)))
+        }
+        return out
+    }
+
+    /// First run (6.3): the stepper and "Skip for now", then the step.
+    @MainActor static func onboarding(_ model: OnboardingModel) -> [Line] {
+        var out = [
+            Line(depth: 0, role: "group", name: OnboardingNames.stepper(model.step)),
+            Line(depth: 0, role: "button", name: OnboardingTopBand.skip),
+        ]
+        if model.step == .welcome {
+            out.append(Line(depth: 0, role: "heading", name: WelcomeStep.title))
+            out.append(Line(depth: 0, role: "button", name: model.primaryTitle))
+        }
+        return out
+    }
+
+    /// Settings on Providers (6.4), in its own window: the search field and the sections,
+    /// then the page: the ChatGPT plan card, a group per provider with its buttons, the
+    /// two Add buttons, the defaults and "Open config.toml".
+    @MainActor static func settings(_ model: SettingsModel) -> [Line] {
+        var out = [Line(depth: 0, role: "text-field", name: SettingsNav.searchName)]
+        for section in SettingsSection.allCases {
+            out.append(Line(depth: 0, role: "button", name: section.title))
+        }
+        out.append(Line(depth: 0, role: "heading", name: model.section.title))
+        guard model.section == .providers else { return out }
+        out.append(Line(depth: 0, role: "group", name: SignIn.cardTitle))
+        for account in model.accounts {
+            for label in ProvidersPage.accountButtons(model, account) {
+                out.append(Line(depth: 1, role: "button", name: label))
+            }
+        }
+        for provider in model.providers {
+            out.append(Line(depth: 0, role: "group", name: provider.name))
+            for label in ProvidersPage.buttons(provider) {
+                out.append(Line(depth: 1, role: "button", name: label))
+            }
+        }
+        out.append(Line(depth: 0, role: "button", name: SignIn.addAccount))
+        out.append(Line(depth: 0, role: "button", name: ProvidersPage.addServer))
+        out.append(Line(depth: 0, role: "heading", name: ProvidersPage.defaults))
+        for key in ["default_model", "default_effort"] {
+            if let row = SettingsCatalog.row(key) {
+                out.append(Line(depth: 0, role: "menu-button", name: row.label))
+            }
+        }
+        if !model.files.isEmpty {
+            out.append(Line(depth: 0, role: "button", name: ProvidersPage.openConfig))
+        }
+        return out
+    }
+}

@@ -26,6 +26,8 @@ public enum A11yRole: String, CaseIterable, Hashable, Sendable {
     case alert
     case group
     case dialog
+    /// A pane's grip (AppKit's splitter).
+    case splitter
 }
 
 /// The states of ui-spec 8.3 that assistive technology reports beside the value.
@@ -109,7 +111,7 @@ public struct A11yDescriptor: Hashable, Sendable, CustomStringConvertible {
             case .progressIndicator: .updatesFrequently
             case .dialog: .isModal
             case .textArea, .textField, .multilineTextField, .radioGroup, .list, .row, .item,
-                .tabPanel, .group:
+                .tabPanel, .group, .splitter:
                 []
             }
         if !state.isDisjoint(with: [.selected, .pressed, .checked]) {

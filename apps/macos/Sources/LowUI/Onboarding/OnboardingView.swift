@@ -56,6 +56,8 @@ struct OnboardingTopBand: View {
     let model: OnboardingModel
     @Environment(\.look) private var look
 
+    static let skip = "Skip for now"
+
     var body: some View {
         HStack(spacing: 0) {
             HStack(spacing: Tokens.Space.sp8) {
@@ -65,7 +67,7 @@ struct OnboardingTopBand: View {
             .accessibilityElement(children: .combine)
             .frame(maxWidth: .infinity, alignment: .leading)
             StepperView(model: model)
-            LowButton("Skip for now", variant: .ghost) {
+            LowButton(OnboardingTopBand.skip, variant: .ghost) {
                 Task { await model.skip() }
             }
             .disabled(model.isSaving)

@@ -93,6 +93,9 @@ struct ChangesPanel: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .frame(height: rowHeight * CGFloat(min(model.changes.count, ChangesPanel.visibleRows)))
+        // The file rows are one list (8.3), named as the tab is.
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(A11y.changes))
     }
 
     @ViewBuilder private func row(_ file: ChangedFile) -> some View {
