@@ -127,7 +127,6 @@ struct ApprovalTitle: View {
             .lineLimit(1)
             .truncationMode(.middle)
             .help(prompt.text)
-            .accessibilityAddTraits(.isHeader)
     }
 }
 

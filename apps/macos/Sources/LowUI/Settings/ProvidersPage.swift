@@ -291,8 +291,6 @@ private struct AccountRow: View {
         .frame(minHeight: look.scaled(SettingsMetrics.providerRow))
         .settingsHighlight(model.isHighlighted("provider.\(provider.id)"))
         .id("provider.\(provider.id)")
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(A11y.provider(provider.name)))
     }
 
     private var account: Account? {

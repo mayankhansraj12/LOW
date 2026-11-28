@@ -56,8 +56,6 @@ struct WelcomeStep: View {
                     }
                 }
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(OnboardingNames.points)
             .padding(.vertical, Tokens.Space.sp24)
             LowButton(model.primaryTitle, variant: .primary, size: .large) {
                 model.getStarted()

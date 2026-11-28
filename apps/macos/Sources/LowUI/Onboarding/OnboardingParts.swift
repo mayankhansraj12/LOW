@@ -38,7 +38,6 @@ enum OnboardingNames {
     static let provider = "Provider"
     static let server = "Server"
     static let foundFolders = "Found from the terminal"
-    static let points = "What LOW does"
     static let otherField = "Hugging Face repository"
     static let addressField = "Server address"
     static let keyField = "API key"
