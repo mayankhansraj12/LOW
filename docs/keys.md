@@ -56,5 +56,6 @@ without `$ARGUMENTS` gets what you typed after the name added at the end. A proj
 command wins over yours of the same name, and LOW's own commands (`/plan`, `/model`, …) win
 over both.
 
-Your commands appear in `/help` and in `/` completion, and in the macOS app's command
-palette.
+Your commands appear in `/help`, in `/` completion and in the command palette, in the
+terminal interface and in both apps. Which folders are trusted, and how to change it, is in
+[trust.md](trust.md); every other setting is in [config.md](config.md).
