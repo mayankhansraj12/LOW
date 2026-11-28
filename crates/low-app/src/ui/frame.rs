@@ -438,8 +438,15 @@ fn workspace(
         .is_some_and(|t| t.has_focus(&ctx));
     let search_had_focus = ctx.memory(|m| m.has_focus(sidebar::search_id())) || term_focus;
     let mut inner = Vec::new();
-    if shown.sidebar == PaneShown::Docked {
-        panes::docked(ui, Pane::Sidebar, sidebar_w, out, |ui| {
+    // The docked panes slide open and closed (3.8).
+    let (sidebar_open, sidebar_full) = panes::slide(
+        &ctx,
+        Pane::Sidebar,
+        shown.sidebar == PaneShown::Docked,
+        sidebar_w,
+    );
+    if sidebar_open > 0.0 {
+        panes::docked(ui, Pane::Sidebar, sidebar_full, sidebar_open, out, |ui| {
             sidebar::show(ui, model, cache, &mut inner)
         });
     }
@@ -452,8 +459,22 @@ fn workspace(
         return;
     }
     // The inspector's room now; its contents after the chat area.
-    let inspector = (shown.inspector == PaneShown::Docked)
-        .then(|| panes::docked(ui, Pane::Inspector, inspector_w, out, |_| {}));
+    let (inspector_open, inspector_full) = panes::slide(
+        &ctx,
+        Pane::Inspector,
+        shown.inspector == PaneShown::Docked,
+        inspector_w,
+    );
+    let inspector = (inspector_open > 0.0).then(|| {
+        panes::docked(
+            ui,
+            Pane::Inspector,
+            inspector_full,
+            inspector_open,
+            out,
+            |_| {},
+        )
+    });
     egui::Panel::top("low-header")
         .resizable(false)
         .show_separator_line(false)
@@ -476,12 +497,15 @@ fn workspace(
     banners::session(ui, model, cache, state, &mut acts);
     banner_acts(model, cache, session.as_mut(), acts, out);
     chat_area(ui, model, cache, session.as_mut(), out);
-    if let Some(rect) = inspector {
+    if let Some(pane) = inspector {
         ui.scope_builder(
             UiBuilder::new()
                 .id_salt(panes::region_id(Pane::Inspector))
-                .max_rect(rect),
-            |ui| inspector_body(ui, model, session.as_mut(), out),
+                .max_rect(pane.content),
+            |ui| {
+                ui.set_clip_rect(pane.shown.intersect(ui.clip_rect()));
+                inspector_body(ui, model, session.as_mut(), out)
+            },
         );
     }
     let pane_shown = shown.inspector != PaneShown::Closed;

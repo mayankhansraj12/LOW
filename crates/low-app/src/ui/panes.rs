@@ -41,32 +41,73 @@ fn edge(ui: &Ui, x: f32, y: Rangef) {
     );
 }
 
-/// A pane docked at the side of `ui`, `width` wide, drawn by `add`; its grip reports drags
-/// as width changes. Returns the pane's rect.
+/// How far a docked pane is open, from 0 to 1, and the width it opens to. Opening slides
+/// over `slow_ms` (easing out), closing over `fast_ms` (ui-spec.md 3.8); with reduced motion
+/// or in low-memory mode it is at once. `width` is the docked width while it is docked (0
+/// otherwise): the pane closes from the width it had.
+pub fn slide(ctx: &Context, pane: Pane, docked: bool, width: f32) -> (f32, f32) {
+    let look = theme::look_of(ctx);
+    let m = &look.tokens().motion;
+    let id = region_id(pane).with("slide");
+    if docked && width > 0.0 {
+        ctx.data_mut(|d| d.insert_temp(id.with("width"), width));
+    }
+    let full = ctx
+        .data(|d| d.get_temp::<f32>(id.with("width")))
+        .unwrap_or(width);
+    let (time, easing): (f32, fn(f32) -> f32) = if docked {
+        (look.duration(m.slow_ms), egui::emath::easing::cubic_out)
+    } else {
+        (look.duration(m.fast_ms), egui::emath::easing::cubic_in)
+    };
+    let t = ctx.animate_bool_with_time_and_easing(id, docked, time, easing);
+    (t, full)
+}
+
+/// The rects of a docked pane: what shows of it, and where its contents are laid out (its
+/// full width, sliding in from its side while it opens).
+#[derive(Clone, Copy, Debug)]
+pub struct Docked {
+    pub shown: Rect,
+    pub content: Rect,
+}
+
+/// A pane docked at the side of `ui`, `width` wide and `open` of it showing ([`slide`]),
+/// drawn by `add`; its grip reports drags as width changes once it is open.
 pub fn docked(
     ui: &mut Ui,
     pane: Pane,
     width: f32,
+    open: f32,
     out: &mut Vec<UiAction>,
     add: impl FnOnce(&mut Ui),
-) -> Rect {
+) -> Docked {
     let look = look(ui);
     let c = look.colors();
     let panel = match pane {
         Pane::Sidebar => egui::Panel::left("low-sidebar"),
         Pane::Inspector => egui::Panel::right("low-inspector"),
     };
+    let open = open.clamp(0.0, 1.0);
+    let content_of = |r: Rect| match pane {
+        Pane::Sidebar => Rect::from_min_max(pos2(r.right() - width, r.top()), r.max),
+        Pane::Inspector => Rect::from_min_max(r.min, pos2(r.left() + width, r.bottom())),
+    };
     let shown = panel
         .resizable(false)
         .show_separator_line(false)
-        .exact_size(width)
+        .exact_size((width * open).round())
         .frame(Frame::new().fill(fill(pane, &c)))
         .show(ui, |ui| {
+            let r = ui.max_rect();
             ui.scope_builder(
                 UiBuilder::new()
                     .id_salt(region_id(pane))
-                    .max_rect(ui.max_rect()),
-                add,
+                    .max_rect(content_of(r)),
+                |ui| {
+                    ui.set_clip_rect(r.intersect(ui.clip_rect()));
+                    add(ui)
+                },
             );
         });
     let rect = shown.response.rect;
@@ -75,8 +116,13 @@ pub fn docked(
         Pane::Inspector => rect.left() + 0.5,
     };
     edge(ui, line, rect.y_range());
-    grip(ui, pane, rect, line, width, out);
-    rect
+    if open >= 1.0 {
+        grip(ui, pane, rect, line, width, out);
+    }
+    Docked {
+        shown: rect,
+        content: content_of(rect),
+    }
 }
 
 /// A focused grip moves its line by this much per arrow key.

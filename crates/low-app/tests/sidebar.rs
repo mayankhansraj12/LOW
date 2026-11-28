@@ -50,6 +50,11 @@ fn meta(id: &str, title: &str, updated: i64) -> SessionMeta {
 }
 
 fn harness() -> Harness<'static, App> {
+    harness_stepping(0.25)
+}
+
+/// [`harness`], each frame `dt` seconds after the last.
+fn harness_stepping(dt: f32) -> Harness<'static, App> {
     let mut app = App {
         model: AppModel::new(true),
         cache: UiCache::default(),
@@ -78,7 +83,8 @@ fn harness() -> Harness<'static, App> {
     app.effects.clear();
     Harness::builder()
         .with_size(vec2(1100.0, 760.0))
-        .with_max_steps(20)
+        .with_step_dt(dt)
+        .with_max_steps(60)
         .build_ui_state(
             |ui, app: &mut App| {
                 let actions = low_app::ui::frame(ui, &app.model, &mut app.cache, None);
@@ -235,4 +241,41 @@ fn a_session_open_elsewhere_says_who_has_it_and_tries_again() {
         "{:?}",
         h.state().effects
     );
+}
+
+/// The sidebar slides closed and open again (ui-spec.md 3.8: `fast_ms` closing, `slow_ms`
+/// opening); with reduced motion it goes at once.
+#[test]
+fn the_sidebar_slides_and_reduced_motion_makes_it_instant() {
+    use low_view::app::UiAction;
+    let sidebar_buttons = |h: &Harness<'_, App>| {
+        h.query_all_by_role_and_label(Role::Button, "New session")
+            .count()
+    };
+    let mut h = harness_stepping(1.0 / 60.0);
+    h.run_ok();
+    let grip = |h: &Harness<'_, App>| h.query_by_label("Resize sidebar").is_some();
+    assert!(grip(&h));
+    let both = sidebar_buttons(&h);
+    h.state_mut().apply(AppAction::Ui(UiAction::ToggleSidebar));
+    h.step();
+    assert!(!grip(&h), "no grip while it moves");
+    assert_eq!(sidebar_buttons(&h), both, "still drawn while it closes");
+    h.run_ok();
+    assert_eq!(sidebar_buttons(&h), both - 1, "closed");
+    h.state_mut().apply(AppAction::Ui(UiAction::ToggleSidebar));
+    h.step();
+    assert!(!grip(&h) && sidebar_buttons(&h) == both, "opening");
+    h.run_ok();
+    assert!(grip(&h), "open");
+
+    // Reduced motion: at once.
+    let look = low_app::ui::theme::Look::new(&low_view::theme::low_dark()).with_reduce_motion(true);
+    low_app::ui::theme::apply(&h.ctx, look);
+    h.state_mut().apply(AppAction::Ui(UiAction::ToggleSidebar));
+    h.step();
+    assert_eq!(sidebar_buttons(&h), both - 1);
+    h.state_mut().apply(AppAction::Ui(UiAction::ToggleSidebar));
+    h.step();
+    assert!(grip(&h));
 }
