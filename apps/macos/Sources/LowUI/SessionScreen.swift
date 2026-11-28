@@ -30,7 +30,10 @@ public struct SessionScreen: View {
                     StatusBarView(model: model.status)
                 }
             case .terminal:
-                TerminalView(model: model.terminal)
+                TerminalView(model: model.terminal) {
+                    model.viewMode = .rich
+                    window?.setView(.rich, for: model.id)
+                }
             }
         }
         .inspector(isPresented: inspectorShown) {
