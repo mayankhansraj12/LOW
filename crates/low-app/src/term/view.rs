@@ -426,7 +426,11 @@ impl TerminalView {
         }
         let text = &self.text;
         response.widget_info(|| {
-            let mut info = egui::WidgetInfo::labeled(egui::Role::Terminal, true, "Terminal");
+            let mut info = egui::WidgetInfo::labeled(
+                egui::Role::Terminal,
+                true,
+                crate::ui::a11y::names::TERMINAL_VIEW,
+            );
             info.current_text_value = Some(text.clone());
             info
         });

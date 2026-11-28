@@ -304,8 +304,11 @@ fn nav_row(
             );
         }
     }
+    // A navigation row (8.3): a button, selected while its section shows.
     let label = label.to_string();
-    resp.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, &label));
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
+    ui.ctx()
+        .accesskit_node_builder(resp.id, |n| n.set_selected(selected));
     resp
 }
 
