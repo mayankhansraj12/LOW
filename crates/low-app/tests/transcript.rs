@@ -1127,6 +1127,46 @@ fn notices_and_errors_are_drawn_as_5_19_says() {
     );
 }
 
+/// A ChatGPT plan's usage limit offers "Manage usage" first, which opens ChatGPT's usage
+/// settings; other errors do not.
+#[test]
+fn a_usage_limit_error_offers_manage_usage() {
+    let rec = Recorder::default();
+    let mut h = recorded(false, &rec);
+    h.state_mut().apply(&user(1, "hi"));
+    h.run_ok();
+    assert!(
+        h.query_by_role_and_label(Role::Button, "Manage usage")
+            .is_none()
+    );
+    h.state_mut().apply(&Event::Notice {
+        level: Level::Error,
+        text: format!(
+            "Usage limit reached. Review your plan or app limit in ChatGPT settings: {}",
+            low_types::CHATGPT_USAGE_URL
+        ),
+    });
+    h.run_ok();
+    h.get_by_role_and_label(Role::Button, "Manage usage")
+        .click();
+    h.step();
+    let opened: Vec<String> = h
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            egui::OutputCommand::OpenUrl(u) => Some(u.url.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened, [low_types::CHATGPT_USAGE_URL]);
+    assert!(
+        h.query_by_role_and_label(Role::Button, "Copy details")
+            .is_some()
+    );
+}
+
 /// A user message shows Copy and "Rewind to here" under the pointer; rewinding asks first,
 /// in the rewind dialog, which asks the engine what would change.
 #[test]

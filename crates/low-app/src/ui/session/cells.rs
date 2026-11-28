@@ -573,14 +573,25 @@ pub fn notice_paint(ui: &mut Ui, rect: Rect, l: &NoticeLayout, id: Id) -> bool {
                 icon,
                 c.error,
             );
-            let x = rect.left() + ERROR_PAD_X + icon + t.space.sp8;
+            let mut x = rect.left() + ERROR_PAD_X + icon + t.space.sp8;
             place_text(ui, pos2(x, top));
+            let y = top + l.galley.size().y + t.space.sp8;
+            // A ChatGPT plan's usage limit: "Manage usage" first (OpenAI's guidelines).
+            if text.contains(low_types::CHATGPT_USAGE_URL) {
+                let m = Button::new(low_view::app::chatgpt::MANAGE_USAGE)
+                    .primary()
+                    .small();
+                let w = m.width(ui);
+                let r = Rect::from_min_size(pos2(x, y), vec2(w, SMALL_BUTTON));
+                if ui.place(r, m).clicked() {
+                    ui.ctx()
+                        .open_url(egui::OpenUrl::new_tab(low_types::CHATGPT_USAGE_URL));
+                }
+                x += w + t.space.sp8;
+            }
             let b = Button::new("Copy details").small();
             let w = b.width(ui);
-            let r = Rect::from_min_size(
-                pos2(x, top + l.galley.size().y + t.space.sp8),
-                vec2(w, SMALL_BUTTON),
-            );
+            let r = Rect::from_min_size(pos2(x, y), vec2(w, SMALL_BUTTON));
             let used = ui.place(r, b).clicked();
             let _ = &text;
             used
