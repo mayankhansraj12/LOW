@@ -30,7 +30,7 @@ use crate::wire::{
 };
 use low_core::engine::EngineHandle;
 use low_tui::{KeyCode, KeyEvent, KeyModifiers, TuiExit, TuiOptions, TuiSession, UiPrefs};
-use low_types::{Event, Op, SessionId, Snapshot};
+use low_types::{Decision, Event, Op, SessionId, Snapshot};
 use low_view::{Phase, Theme};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -509,9 +509,15 @@ impl TermView {
     fn key(&mut self, key: KeyEvent) {
         let (engine, views, id) = (&self.engine, &self.views, &self.id);
         let send = |op: Op| {
-            // An answer leaves the rich view's `pending` at once, as with `session.op`.
-            if let Op::Approval { request, .. } | Op::AskAnswer { request, .. } = &op {
-                views.answered(id, *request);
+            // An answer leaves the rich view's `pending` at once, and an allowed call shows
+            // as running, as with `session.op`.
+            match &op {
+                Op::Approval { request, decision } => {
+                    let allowed = !matches!(decision, Decision::Deny { .. });
+                    views.decided(id, *request, allowed);
+                }
+                Op::AskAnswer { request, .. } => views.answered(id, *request),
+                _ => {}
             }
             engine.send(op);
         };
