@@ -88,9 +88,16 @@ import LowProtocol
             try? await Task.sleep(for: .milliseconds(20))
         }
 
+        await settleSeen(session.id)
         // Let the last update settle, then do nothing for two seconds.
         try? await Task.sleep(for: .milliseconds(500))
         let host = options.demo ? nil : Self.hostPID()
+        var idleKinds: [String] = []
+        let idleStart = Date()
+        model.eventTap = { events in
+            let at = Int(Date().timeIntervalSince(idleStart) * 1000)
+            idleKinds += events.map { "\(Self.kind($0))@\(at)ms" }
+        }
         let batches = model.batchesApplied
         let app0 = Self.usage(of: getpid())
         let host0 = host.flatMap(Self.usage(of:))
@@ -100,6 +107,7 @@ import LowProtocol
         let app1 = Self.usage(of: getpid())
         let host1 = host.flatMap(Self.usage(of:))
         let idleUpdates = model.batchesApplied - batches
+        model.eventTap = nil
         let cells = session.transcript.cells.count
         let termIdle = await terminalIdle(session)
         let jump = await jumpFromTop()
@@ -110,15 +118,17 @@ import LowProtocol
                 ("footprint_mb", number(app1?.footprintMB, digits: 1)),
                 ("host_footprint_mb", number(host1?.footprintMB, digits: 1)),
                 ("idle_updates_2s", "\(idleUpdates)"),
+                ("idle_events", "[" + idleKinds.map(quoted).joined(separator: ",") + "]"),
                 ("idle_wakeups_2s", "\(wakeups)"),
                 ("idle_input_events_2s", "\(inputEvents)"),
                 ("idle_cpu_ms_2s", number(Self.cpuDelta(app0, app1), digits: 1)),
                 ("host_idle_cpu_ms_2s", number(Self.cpuDelta(host0, host1), digits: 1)),
                 ("cells", "\(cells)"),
-                ("term_idle_updates_2s", "\(termIdle)"),
+                ("term_idle_updates_2s", "\(termIdle.count)"),
+                ("term_idle_events", "[" + termIdle.kinds.map(quoted).joined(separator: ",") + "]"),
                 ("jump_distance", number(jump.distance, digits: 1)),
                 ("jump_pill", jump.pill ? "true" : "false"),
-            ], ok: idleUpdates == 0 && cells >= 2 && termIdle == 0 && jump.ok)
+            ], ok: idleUpdates == 0 && cells >= 2 && termIdle.count == 0 && jump.ok)
     }
 
     /// The session the test talks to, selected and shown in the window. `nil` once the
@@ -183,6 +193,29 @@ import LowProtocol
         guard cells.count >= before + 2, !session.status.busy, cells.last?.streaming == false
         else { return false }
         return cells.suffix(cells.count - before).contains { $0.kind == .assistant }
+    }
+
+    /// The answer has been seen, and the host has said so. The app marks a finished turn
+    /// seen once its window is key (`AppModel.isOnScreen`), and the host answers with an
+    /// `idle` status. A window started from a terminal may become key only seconds later,
+    /// so that status would land in an idle window: it is a change of state the turn
+    /// caused, not an idle update. Mark it seen now and wait for the host's answer.
+    private func settleSeen(_ id: SessionID) async {
+        guard !options.demo else { return }
+        var settled = false
+        model.eventTap = { events in
+            for case .app(.status(id, let status, _)) in events where status != .finished {
+                settled = true
+            }
+        }
+        defer { model.eventTap = nil }
+        if model.sidebar.row(id)?.status == .finished || model.sidebar.row(id) == nil {
+            try? await model.client.seen(id)
+        } else {
+            settled = true
+        }
+        let end = Date().addingTimeInterval(3)
+        while !settled && Date() < end { try? await Task.sleep(for: .milliseconds(20)) }
     }
 
     /// The last cells, for a report that the answer never came.

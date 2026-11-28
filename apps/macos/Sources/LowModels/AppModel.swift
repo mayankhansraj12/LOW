@@ -344,6 +344,8 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
     /// Event batches applied so far (one per main-actor hop); the self-test counts them.
     @ObservationIgnored public private(set) var batchesApplied = 0
     @ObservationIgnored public private(set) var eventsApplied = 0
+    /// Sees every batch before it is applied; the self-test names what came while idle.
+    @ObservationIgnored public var eventTap: (@MainActor ([HostEvent]) -> Void)?
     @ObservationIgnored private var started = false
     @ObservationIgnored private var everConnected = false
     @ObservationIgnored private var restored = false
@@ -1346,6 +1348,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
     /// Apply one batch of host events (what `LowClient.start` delivers).
     public func apply(_ events: [HostEvent]) {
         batchesApplied += 1
+        eventTap?(events)
         for event in events {
             eventsApplied += 1
             let before: SessionRow? =

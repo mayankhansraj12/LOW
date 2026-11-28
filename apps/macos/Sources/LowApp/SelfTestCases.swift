@@ -12,15 +12,37 @@ import SwiftUI
 extension SelfTest {
     /// The terminal view of the session on screen: open it, let it settle, count the host's
     /// event batches in two idle seconds, then go back to the rich view.
-    func terminalIdle(_ session: SessionModel) async -> Int {
+    func terminalIdle(_ session: SessionModel) async -> (count: Int, kinds: [String]) {
         model.setView(.terminal, for: session.id)
         try? await Task.sleep(for: .milliseconds(500))
         await session.terminal.idle()
+        var kinds: [String] = []
+        let start = Date()
+        model.eventTap = { events in
+            let at = Int(Date().timeIntervalSince(start) * 1000)
+            kinds += events.map { "\(Self.kind($0))@\(at)ms" }
+        }
         let batches = model.batchesApplied
         try? await Task.sleep(for: .seconds(2))
         let idle = model.batchesApplied - batches
+        model.eventTap = nil
         model.setView(.rich, for: session.id)
-        return idle
+        return (idle, kinds)
+    }
+
+    /// An event's kind, for the report: `term`, `session`, `app.status`, ...
+    static func kind(_ event: HostEvent) -> String {
+        switch event {
+        case .app(.status(_, let status, _)): "app.status(\(status.rawValue))"
+        case .app(let e): "app." + "\(e)".prefix { $0 != "(" }
+        case .session: "session"
+        case .term(let f): f.full ? "term.full" : "term(\(f.lines.count) rows)"
+        case .job: "job"
+        case .termExit: "term.exit"
+        case .external: "external"
+        case .disconnected: "disconnected"
+        case .reconnected: "reconnected"
+        }
     }
 
     /// What the jump case found: how far from the end the view is, and whether the pill
