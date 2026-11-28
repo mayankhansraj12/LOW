@@ -9,7 +9,7 @@ use low_core::host::Host;
 use low_core::settings::{self, KeyOrigin};
 use low_types::{JobSpec, OpenSession, ProjectId, SessionId};
 use low_view::app::settings::{
-    Facts, KeyFrom, KeyRow, Loaded, SettingsEffect, SettingsJob, SettingsOutcome,
+    AccountRow, Facts, KeyFrom, KeyRow, Loaded, SettingsEffect, SettingsJob, SettingsOutcome,
 };
 use low_view::app::{AppAction, Effect, HostChange, JobPurpose, Notification, Outcome};
 use std::path::PathBuf;
@@ -372,6 +372,45 @@ impl Executor {
                     job: SettingsJob::ServerList(provider),
                 });
             }
+            E::LoadAccounts => self.blocking(|h, s| {
+                Outcome::Settings(SettingsOutcome::Accounts(account_rows(
+                    &h.config(),
+                    s.keys(),
+                )))
+            }),
+            E::SignIn {
+                provider,
+                consent,
+                fresh,
+            } => {
+                let id = self.host.start_job(JobSpec::SignIn {
+                    provider: provider.clone(),
+                    consent,
+                    fresh,
+                });
+                return now(SettingsOutcome::JobStarted {
+                    id,
+                    job: SettingsJob::SignIn(provider),
+                });
+            }
+            E::SignOut(provider) => {
+                let id = self.host.start_job(JobSpec::SignOut {
+                    provider: provider.clone(),
+                });
+                return now(SettingsOutcome::JobStarted {
+                    id,
+                    job: SettingsJob::SignOut(provider),
+                });
+            }
+            E::PlanModels(provider) => {
+                let id = self.host.start_job(JobSpec::ListModels {
+                    provider: provider.clone(),
+                });
+                return now(SettingsOutcome::JobStarted {
+                    id,
+                    job: SettingsJob::PlanModels(provider),
+                });
+            }
             E::CheckRule { list, rule } => return now(check_rule(list, rule)),
             E::PickFolder => {
                 return now(SettingsOutcome::FolderPicked(self.picker.pick_folder()));
@@ -533,6 +572,24 @@ fn key_rows(cfg: &low_core::config::Config, keys: &low_core::secrets::Keys) -> V
         .collect()
 }
 
+/// Who is signed in to the providers that sign in, and where their tokens are; never a
+/// token.
+fn account_rows(cfg: &low_core::config::Config, keys: &low_core::secrets::Keys) -> Vec<AccountRow> {
+    use low_core::secrets::KeySource;
+    settings::account_status(cfg, keys)
+        .into_iter()
+        .map(|(provider, account, source)| AccountRow {
+            provider,
+            account,
+            stored: source.map(|s| match s {
+                KeySource::Env(var) => KeyFrom::Env(var),
+                KeySource::Keychain(_) => KeyFrom::Keychain,
+                KeySource::File => KeyFrom::File,
+            }),
+        })
+        .collect()
+}
+
 fn env_set(name: &str) -> bool {
     std::env::var_os(name).is_some_and(|v| !v.is_empty())
 }
@@ -602,6 +659,7 @@ pub fn settings_load(host: &Host, setup: &Setup) -> Loaded {
         config: serde_json::to_value(&cfg).unwrap_or_default(),
         error,
         keys: key_rows(&cfg, setup.keys()),
+        accounts: account_rows(&cfg, setup.keys()),
         themes,
         theme,
         show_thinking,

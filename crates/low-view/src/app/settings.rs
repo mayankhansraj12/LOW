@@ -13,11 +13,15 @@
 //! keymap module exists, after which its names, defaults and conflicts come from there.
 
 use super::action::{ApiKey, AppAction, Effect, UiAction};
+use super::chatgpt::{self, CHATGPT, SignInWait};
 use super::model::{AppModel, Route};
 use super::onboarding::{OnboardingAction, Step};
 use crate::Theme;
 use crate::keymap::{Action, Chord, Group, Keymap};
-use low_types::{JobEvent, JobId, KeyCheck, KeyCheckResult, ModelList, ProjectFlags, ProjectId};
+use low_types::{
+    AccountInfo, JobEvent, JobId, KeyCheck, KeyCheckResult, ModelList, ProjectFlags, ProjectId,
+    SignInResult, SignInState, SignOutResult,
+};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
@@ -1076,6 +1080,23 @@ pub struct KeyRow {
     pub from: KeyFrom,
 }
 
+/// An account of a provider that signs in (the ChatGPT plan), and where its tokens are
+/// kept (`None`: there are none now). Never a token.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccountRow {
+    pub provider: String,
+    pub account: AccountInfo,
+    pub stored: Option<KeyFrom>,
+}
+
+/// What an account's row says under its status, until the next sign-in or sign-out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccountNote {
+    /// In `error` (a sign-in that failed); otherwise in `warning`.
+    pub error: bool,
+    pub text: String,
+}
+
 /// The last check of a key this run.
 #[derive(Clone, Debug, PartialEq)]
 pub enum KeyTest {
@@ -1098,6 +1119,12 @@ pub enum Server {
 /// A provider's row on the Providers page.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ProviderRow {
+    /// An account of a provider that signs in: ChatGPT, or another slot of its type.
+    Account {
+        id: String,
+        account: AccountInfo,
+        stored: Option<KeyFrom>,
+    },
     Keyed {
         id: String,
         from: KeyFrom,
@@ -1118,7 +1145,9 @@ pub enum ProviderRow {
 impl ProviderRow {
     pub fn id(&self) -> &str {
         match self {
-            ProviderRow::Keyed { id, .. } | ProviderRow::Custom { id, .. } => id,
+            ProviderRow::Account { id, .. }
+            | ProviderRow::Keyed { id, .. }
+            | ProviderRow::Custom { id, .. } => id,
             ProviderRow::LocalServer { .. } => "ollama",
         }
     }
@@ -1132,6 +1161,7 @@ impl ProviderRow {
 /// A provider as people know it.
 pub fn provider_name(id: &str) -> String {
     match id {
+        CHATGPT => "ChatGPT".into(),
         "anthropic" => "Anthropic".into(),
         "openai" => "OpenAI".into(),
         "openrouter" => "OpenRouter".into(),
@@ -1192,6 +1222,8 @@ pub struct Loaded {
     /// Why config.toml does not parse.
     pub error: Option<String>,
     pub keys: Vec<KeyRow>,
+    /// The accounts of providers that sign in.
+    pub accounts: Vec<AccountRow>,
     /// The built-in themes, then the custom ones.
     pub themes: Vec<Theme>,
     /// The theme in effect.
@@ -1225,6 +1257,10 @@ pub enum Draft {
 pub enum SettingsJob {
     KeyTest(String),
     ServerList(String),
+    SignIn(String),
+    SignOut(String),
+    /// The models of a signed-in plan, for "Default model".
+    PlanModels(String),
 }
 
 /// The state of the Settings route.
@@ -1243,6 +1279,12 @@ pub struct Settings {
     /// The last write that failed, for the banner at the top of the content.
     pub error: Option<String>,
     pub keys: Vec<KeyRow>,
+    pub accounts: Vec<AccountRow>,
+    /// Sign-ins waiting for the browser, by provider.
+    pub sign_ins: BTreeMap<String, SignInWait>,
+    pub signing_out: BTreeSet<String>,
+    /// What the last sign-in or sign-out of an account said, by provider.
+    pub account_notes: BTreeMap<String, AccountNote>,
     pub themes: Vec<Theme>,
     /// The theme in effect.
     pub theme: String,
@@ -1408,14 +1450,23 @@ impl Settings {
     pub fn providers(&self) -> Vec<ProviderRow> {
         let custom = self.custom_servers();
         let mut rows: Vec<ProviderRow> = self
-            .keys
+            .accounts
             .iter()
-            .filter(|k| !custom.contains(&k.provider))
-            .map(|k| ProviderRow::Keyed {
-                id: k.provider.clone(),
-                from: k.from.clone(),
+            .map(|a| ProviderRow::Account {
+                id: a.provider.clone(),
+                account: a.account.clone(),
+                stored: a.stored.clone(),
             })
             .collect();
+        rows.extend(
+            self.keys
+                .iter()
+                .filter(|k| !custom.contains(&k.provider))
+                .map(|k| ProviderRow::Keyed {
+                    id: k.provider.clone(),
+                    from: k.from.clone(),
+                }),
+        );
         if let Some(Server::Reachable { models, address }) = self.servers.get("ollama") {
             let url = address
                 .clone()
@@ -1454,6 +1505,15 @@ impl Settings {
             _ => "",
         };
         match row {
+            ProviderRow::Account { id, account, .. } => {
+                if self.sign_ins.contains_key(id) {
+                    chatgpt::WAITING.into()
+                } else if self.signing_out.contains(id) {
+                    chatgpt::SIGNING_OUT.into()
+                } else {
+                    chatgpt::status(account)
+                }
+            }
             ProviderRow::Keyed { from, .. } => match from {
                 KeyFrom::Keychain => format!("Key in the keychain{tested}"),
                 KeyFrom::File => format!("Key in credentials.toml{tested}"),
@@ -1471,6 +1531,27 @@ impl Settings {
                 _ => address.clone(),
             },
         }
+    }
+
+    /// The "Use your ChatGPT plan" card above the providers: shown while the built-in
+    /// ChatGPT slot has never been signed in to (after that it is a row of its own).
+    pub fn plan_card(&self) -> bool {
+        !self.accounts.iter().any(|a| a.provider == CHATGPT)
+    }
+
+    /// The account of a provider that signs in, as the page knows it.
+    pub fn account(&self, provider: &str) -> Option<&AccountInfo> {
+        self.accounts
+            .iter()
+            .find(|a| a.provider == provider)
+            .map(|a| &a.account)
+    }
+
+    /// "Register again" is offered: the sign-in expired, was signed out, or failed.
+    pub fn can_register_again(&self, provider: &str) -> bool {
+        let state = self.account(provider).map(|a| a.state);
+        matches!(state, Some(SignInState::Expired | SignInState::SignedOut))
+            || self.account_notes.get(provider).is_some_and(|n| n.error)
     }
 
     /// The "Default model" picker's choices: the local models in config.toml, the models
@@ -1637,6 +1718,19 @@ pub enum SettingsAction {
     ServerKey(ApiKey),
     SaveServer,
     CancelServer,
+    /// "Continue with ChatGPT", "Enable ChatGPT plan usage" (`consent`), "Register again"
+    /// (`fresh`).
+    SignIn {
+        provider: String,
+        consent: bool,
+        fresh: bool,
+    },
+    CancelSignIn(String),
+    /// "Open the page again".
+    OpenSignInAgain(String),
+    SignOut(String),
+    /// "Manage usage": ChatGPT's usage settings.
+    ManageUsage,
     // Lists
     AddRule(String),
     RemoveRule {
@@ -1707,6 +1801,18 @@ pub enum SettingsEffect {
     TestKey(String),
     /// Ask a provider for its models (a host job).
     ListModels(String),
+    /// Read who is signed in to the providers that sign in; answered with `Accounts`.
+    LoadAccounts,
+    /// Sign in to a provider in the browser (a host job).
+    SignIn {
+        provider: String,
+        consent: bool,
+        fresh: bool,
+    },
+    /// Sign out of a provider (a host job).
+    SignOut(String),
+    /// The models of a signed-in plan (a host job), for "Default model".
+    PlanModels(String),
     /// `[providers.<name>]` with `type` (when new) and `base_url`, and its key if typed.
     SaveServer {
         name: String,
@@ -1755,6 +1861,8 @@ pub enum SettingsOutcome {
     },
     /// The keys as they are now.
     Keys(Vec<KeyRow>),
+    /// The accounts as they are now.
+    Accounts(Vec<AccountRow>),
     JobStarted {
         id: JobId,
         job: SettingsJob,
@@ -1918,6 +2026,46 @@ pub(crate) fn reduce(m: &mut AppModel, a: SettingsAction) -> Vec<Effect> {
             fx(SettingsEffect::RemoveKey(provider))
         }
         A::Probe => probe(s),
+        A::SignIn {
+            provider,
+            consent,
+            fresh,
+        } => {
+            if s.sign_ins.contains_key(&provider) || s.signing_out.contains(&provider) {
+                return Vec::new();
+            }
+            s.sign_ins.insert(provider.clone(), SignInWait::default());
+            s.account_notes.remove(&provider);
+            fx(SettingsEffect::SignIn {
+                provider,
+                consent,
+                fresh,
+            })
+        }
+        A::CancelSignIn(provider) => {
+            let Some(w) = s.sign_ins.get_mut(&provider).filter(|w| !w.cancelling) else {
+                return Vec::new();
+            };
+            w.cancelling = true;
+            w.job.map(Effect::CancelJob).into_iter().collect()
+        }
+        A::OpenSignInAgain(provider) => s
+            .sign_ins
+            .get(&provider)
+            .filter(|w| !w.cancelling)
+            .and_then(|w| w.url.clone())
+            .map(Effect::OpenUrl)
+            .into_iter()
+            .collect(),
+        A::SignOut(provider) => {
+            if s.signing_out.contains(&provider) || s.sign_ins.contains_key(&provider) {
+                return Vec::new();
+            }
+            s.signing_out.insert(provider.clone());
+            s.account_notes.remove(&provider);
+            fx(SettingsEffect::SignOut(provider))
+        }
+        A::ManageUsage => vec![Effect::OpenUrl(low_types::CHATGPT_USAGE_URL.into())],
         A::ListModels(provider) => {
             s.servers.insert(provider.clone(), Server::Probing);
             fx(SettingsEffect::ListModels(provider))
@@ -2174,7 +2322,29 @@ fn probe(s: &mut Settings) -> Vec<Effect> {
         s.servers.insert(id.clone(), Server::Probing);
         out.push(Effect::Settings(SettingsEffect::ListModels(id)));
     }
+    out.extend(plan_models(s));
     out
+}
+
+/// List the models of the signed-in plans whose models are not known yet.
+fn plan_models(s: &Settings) -> Vec<Effect> {
+    s.accounts
+        .iter()
+        .filter(|a| chatgpt::plan_ready(&a.account) && !s.cloud_models.contains_key(&a.provider))
+        .map(|a| Effect::Settings(SettingsEffect::PlanModels(a.provider.clone())))
+        .collect()
+}
+
+/// Put an account the host reported into its row (a new row for a new slot).
+fn put_account(s: &mut Settings, provider: &str, account: AccountInfo) {
+    match s.accounts.iter_mut().find(|a| a.provider == provider) {
+        Some(row) => row.account = account,
+        None => s.accounts.push(AccountRow {
+            provider: provider.to_string(),
+            account,
+            stored: None,
+        }),
+    }
 }
 
 fn set(m: &mut AppModel, key: String, value: Value) -> Vec<Effect> {
@@ -2213,6 +2383,7 @@ pub(crate) fn done(m: &mut AppModel, o: SettingsOutcome) -> Vec<Effect> {
                 config,
                 error,
                 keys,
+                accounts,
                 themes,
                 theme,
                 show_thinking,
@@ -2221,6 +2392,7 @@ pub(crate) fn done(m: &mut AppModel, o: SettingsOutcome) -> Vec<Effect> {
             s.config = config;
             s.parse_error = error;
             s.keys = keys;
+            s.accounts = accounts;
             s.themes = themes;
             s.theme = theme;
             s.show_thinking = show_thinking;
@@ -2300,12 +2472,43 @@ pub(crate) fn done(m: &mut AppModel, o: SettingsOutcome) -> Vec<Effect> {
             s.keys = keys;
             Vec::new()
         }
-        O::JobStarted { id, job } => {
-            s.jobs.insert(id, job);
-            match m.early.remove(&id) {
-                Some(event) => job_event(m, id, event).unwrap_or_default(),
-                None => Vec::new(),
+        O::Accounts(accounts) => {
+            s.accounts = accounts;
+            // A plan signed out of offers its models no more.
+            let ready: BTreeSet<&str> = s
+                .accounts
+                .iter()
+                .filter(|a| chatgpt::plan_ready(&a.account))
+                .map(|a| a.provider.as_str())
+                .collect();
+            let gone: Vec<String> = s
+                .cloud_models
+                .keys()
+                .filter(|p| s.accounts.iter().any(|a| a.provider == **p))
+                .filter(|p| !ready.contains(p.as_str()))
+                .cloned()
+                .collect();
+            for p in gone {
+                s.cloud_models.remove(&p);
             }
+            if s.loaded { plan_models(s) } else { Vec::new() }
+        }
+        O::JobStarted { id, job } => {
+            let mut out = Vec::new();
+            if let SettingsJob::SignIn(p) = &job
+                && let Some(w) = s.sign_ins.get_mut(p)
+                && w.job.is_none()
+            {
+                w.job = Some(id);
+                if w.cancelling {
+                    out.push(Effect::CancelJob(id));
+                }
+            }
+            s.jobs.insert(id, job);
+            if let Some(event) = m.early.remove(&id) {
+                out.extend(job_event(m, id, event).unwrap_or_default());
+            }
+            out
         }
         O::JobFailed { job, error } => {
             match job {
@@ -2315,6 +2518,27 @@ pub(crate) fn done(m: &mut AppModel, o: SettingsOutcome) -> Vec<Effect> {
                 SettingsJob::ServerList(p) => {
                     s.servers.insert(p, Server::Unreachable(error));
                 }
+                SettingsJob::SignIn(p) => {
+                    s.sign_ins.remove(&p);
+                    s.account_notes.insert(
+                        p,
+                        AccountNote {
+                            error: true,
+                            text: error,
+                        },
+                    );
+                }
+                SettingsJob::SignOut(p) => {
+                    s.signing_out.remove(&p);
+                    s.account_notes.insert(
+                        p,
+                        AccountNote {
+                            error: true,
+                            text: error,
+                        },
+                    );
+                }
+                SettingsJob::PlanModels(_) => {}
             }
             Vec::new()
         }
@@ -2393,10 +2617,81 @@ pub(crate) fn job_event(
         return Err(event);
     };
     let JobEvent::Finished { ok, message, data } = event else {
+        // A sign-in's page opens once, in the system browser.
+        if let (SettingsJob::SignIn(p), JobEvent::OpenUrl { url }) = (&job, &event)
+            && let Some(w) = s.sign_ins.get_mut(p).filter(|w| w.job == Some(id))
+        {
+            return Ok(w.open(url).map(Effect::OpenUrl).into_iter().collect());
+        }
         return Ok(Vec::new());
     };
     s.jobs.remove(&id);
     match job {
+        SettingsJob::SignIn(provider) => {
+            let wait = s.sign_ins.remove(&provider).unwrap_or_default();
+            let result = data
+                .filter(|_| ok)
+                .and_then(|d| serde_json::from_value::<SignInResult>(d).ok());
+            let Some(r) = result else {
+                if !wait.cancelling && !chatgpt::is_cancelled(&message) {
+                    s.account_notes.insert(
+                        provider,
+                        AccountNote {
+                            error: true,
+                            text: message,
+                        },
+                    );
+                }
+                return Ok(Vec::new());
+            };
+            let welcome = r.first_time && chatgpt::plan_ready(&r.account);
+            put_account(s, &provider, r.account);
+            s.cloud_models.remove(&provider);
+            if welcome {
+                m.plan_welcome = true;
+            }
+            return Ok(fx(SettingsEffect::LoadAccounts));
+        }
+        SettingsJob::SignOut(provider) => {
+            s.signing_out.remove(&provider);
+            let result = data
+                .filter(|_| ok)
+                .and_then(|d| serde_json::from_value::<SignOutResult>(d).ok());
+            match result {
+                Some(r) => {
+                    if !r.revoked {
+                        s.account_notes.insert(
+                            provider.clone(),
+                            AccountNote {
+                                error: false,
+                                text: chatgpt::NOT_CONFIRMED.into(),
+                            },
+                        );
+                    }
+                    put_account(s, &provider, r.account);
+                    s.cloud_models.remove(&provider);
+                }
+                None => {
+                    s.account_notes.insert(
+                        provider,
+                        AccountNote {
+                            error: true,
+                            text: message,
+                        },
+                    );
+                }
+            }
+            return Ok(fx(SettingsEffect::LoadAccounts));
+        }
+        SettingsJob::PlanModels(provider) => {
+            if let Some(l) = data
+                .filter(|_| ok)
+                .and_then(|d| serde_json::from_value::<ModelList>(d).ok())
+            {
+                s.cloud_models
+                    .insert(provider, l.models.into_iter().map(|m| m.id).collect());
+            }
+        }
         SettingsJob::KeyTest(provider) => {
             let result = data.and_then(|d| serde_json::from_value::<KeyCheckResult>(d).ok());
             let test = match result {
@@ -2820,5 +3115,383 @@ mod tests {
         assert_eq!(m.route, Route::Workspace);
         act(&mut m, SettingsAction::RunSetupAgain);
         assert_eq!(m.route, Route::Onboarding(Step::Welcome));
+    }
+
+    // -----------------------------------------------------------------------------------
+    // ChatGPT accounts
+
+    const START: &str = "http://127.0.0.1:49153/auth/start?a=Qm8sLx2nVd0aYe";
+
+    fn ada(state: SignInState, plan: bool) -> AccountInfo {
+        AccountInfo {
+            state,
+            label: Some("ada@example.com".into()),
+            email: Some("ada@example.com".into()),
+            plan_usage: plan,
+        }
+    }
+    fn job_event_of(m: &mut AppModel, id: u64, event: JobEvent) -> Vec<Effect> {
+        m.apply(AppAction::Host(low_types::AppEvent::Job {
+            id: JobId(id),
+            event,
+        }))
+    }
+    fn ended(ok: bool, message: &str, data: Option<Value>) -> JobEvent {
+        JobEvent::Finished {
+            ok,
+            message: message.into(),
+            data,
+        }
+    }
+    fn signed_in(plan: bool, first_time: bool) -> Value {
+        serde_json::to_value(SignInResult {
+            provider: CHATGPT.into(),
+            account: ada(SignInState::SignedIn, plan),
+            first_time,
+        })
+        .unwrap()
+    }
+    fn chatgpt_row(state: SignInState, plan: bool) -> AccountRow {
+        AccountRow {
+            provider: CHATGPT.into(),
+            account: ada(state, plan),
+            stored: (state == SignInState::SignedIn).then_some(KeyFrom::Keychain),
+        }
+    }
+    /// Settings with the built-in slot in this state.
+    fn with_account(row: AccountRow) -> AppModel {
+        let mut m = loaded();
+        out(&mut m, SettingsOutcome::Accounts(vec![row]));
+        m
+    }
+    fn start_sign_in(m: &mut AppModel, id: u64, consent: bool, fresh: bool) {
+        let fx = act(
+            m,
+            SettingsAction::SignIn {
+                provider: CHATGPT.into(),
+                consent,
+                fresh,
+            },
+        );
+        assert_eq!(
+            fx,
+            [Effect::Settings(SettingsEffect::SignIn {
+                provider: CHATGPT.into(),
+                consent,
+                fresh,
+            })]
+        );
+        out(
+            m,
+            SettingsOutcome::JobStarted {
+                id: JobId(id),
+                job: SettingsJob::SignIn(CHATGPT.into()),
+            },
+        );
+    }
+    fn row_of(m: &AppModel, id: &str) -> ProviderRow {
+        m.settings
+            .providers()
+            .into_iter()
+            .find(|r| r.id() == id)
+            .unwrap()
+    }
+
+    #[test]
+    fn the_plan_card_shows_until_chatgpt_has_an_account_row() {
+        let m = loaded();
+        assert!(m.settings.plan_card());
+        assert!(
+            !m.settings
+                .providers()
+                .iter()
+                .any(|r| matches!(r, ProviderRow::Account { .. }))
+        );
+        let m = with_account(chatgpt_row(SignInState::SignedIn, true));
+        assert!(!m.settings.plan_card());
+        let rows = m.settings.providers();
+        assert!(matches!(&rows[0], ProviderRow::Account { id, .. } if id == CHATGPT));
+        assert_eq!(rows[0].name(), "ChatGPT");
+        assert_eq!(
+            m.settings.status_line(&rows[0]),
+            "Signed in as ada@example.com"
+        );
+        assert!(!m.settings.can_register_again(CHATGPT));
+    }
+
+    /// Each state of an account row says what the plan says.
+    #[test]
+    fn every_account_state_has_its_line() {
+        let line = |row: AccountRow| {
+            let m = with_account(row);
+            m.settings.status_line(&row_of(&m, CHATGPT))
+        };
+        assert_eq!(
+            line(chatgpt_row(SignInState::SignedIn, false)),
+            "Signed in as ada@example.com, but ChatGPT plan use isn't enabled for LOW. Enable \
+             it, or use an API key."
+        );
+        assert_eq!(
+            line(chatgpt_row(SignInState::Expired, false)),
+            "Your ChatGPT sign-in has expired or was disconnected. Sign in again."
+        );
+        assert_eq!(
+            line(chatgpt_row(SignInState::SignedOut, false)),
+            "Not signed in"
+        );
+        assert_eq!(line(chatgpt_row(SignInState::None, false)), "Not signed in");
+        for state in [SignInState::Expired, SignInState::SignedOut] {
+            let m = with_account(chatgpt_row(state, false));
+            assert!(m.settings.can_register_again(CHATGPT), "{state:?}");
+        }
+        // Another slot is labelled with its id.
+        let mut m = loaded();
+        out(
+            &mut m,
+            SettingsOutcome::Accounts(vec![AccountRow {
+                provider: "chatgpt-work".into(),
+                account: AccountInfo {
+                    label: Some("ada@work.example (chatgpt-work)".into()),
+                    ..ada(SignInState::SignedIn, true)
+                },
+                stored: Some(KeyFrom::File),
+            }]),
+        );
+        let row = row_of(&m, "chatgpt-work");
+        assert_eq!(row.name(), "chatgpt-work");
+        assert_eq!(
+            m.settings.status_line(&row),
+            "Signed in as ada@work.example (chatgpt-work)"
+        );
+        assert!(m.settings.plan_card(), "the built-in slot is still offered");
+    }
+
+    #[test]
+    fn signing_in_opens_the_page_once_and_shows_the_account() {
+        let mut m = loaded();
+        start_sign_in(&mut m, 7, false, false);
+        assert_eq!(m.settings.sign_ins[CHATGPT].job, Some(JobId(7)));
+        // A second click starts nothing.
+        assert!(
+            act(
+                &mut m,
+                SettingsAction::SignIn {
+                    provider: CHATGPT.into(),
+                    consent: false,
+                    fresh: false
+                }
+            )
+            .is_empty()
+        );
+        let open = JobEvent::OpenUrl { url: START.into() };
+        assert_eq!(
+            job_event_of(&mut m, 7, open.clone()),
+            [Effect::OpenUrl(START.into())]
+        );
+        assert!(job_event_of(&mut m, 7, open).is_empty(), "once per job");
+        assert_eq!(
+            act(&mut m, SettingsAction::OpenSignInAgain(CHATGPT.into())),
+            [Effect::OpenUrl(START.into())]
+        );
+        let fx = job_event_of(
+            &mut m,
+            7,
+            ended(
+                true,
+                "Signed in as ada@example.com",
+                Some(signed_in(true, true)),
+            ),
+        );
+        assert_eq!(fx, [Effect::Settings(SettingsEffect::LoadAccounts)]);
+        assert!(m.plan_welcome, "the first time with plan use");
+        assert!(m.settings.sign_ins.is_empty());
+        assert_eq!(
+            m.settings.status_line(&row_of(&m, CHATGPT)),
+            "Signed in as ada@example.com"
+        );
+        // The reloaded rows list the plan's models for "Default model".
+        let fx = out(
+            &mut m,
+            SettingsOutcome::Accounts(vec![chatgpt_row(SignInState::SignedIn, true)]),
+        );
+        assert_eq!(
+            fx,
+            [Effect::Settings(SettingsEffect::PlanModels(CHATGPT.into()))]
+        );
+        out(
+            &mut m,
+            SettingsOutcome::JobStarted {
+                id: JobId(8),
+                job: SettingsJob::PlanModels(CHATGPT.into()),
+            },
+        );
+        job_event_of(
+            &mut m,
+            8,
+            ended(
+                true,
+                "2 models",
+                Some(
+                    json!({"provider": "chatgpt", "models": [{"id": "gpt-6.2-sol"}], "default": 0}),
+                ),
+            ),
+        );
+        assert!(
+            m.settings
+                .model_choices()
+                .contains(&"chatgpt/gpt-6.2-sol".to_string())
+        );
+        // "Manage usage" opens ChatGPT's usage settings.
+        assert_eq!(
+            act(&mut m, SettingsAction::ManageUsage),
+            [Effect::OpenUrl(low_types::CHATGPT_USAGE_URL.into())]
+        );
+    }
+
+    #[test]
+    fn cancel_and_errors_on_the_account_row() {
+        let mut m = loaded();
+        start_sign_in(&mut m, 1, false, false);
+        assert_eq!(
+            act(&mut m, SettingsAction::CancelSignIn(CHATGPT.into())),
+            [Effect::CancelJob(JobId(1))]
+        );
+        assert!(act(&mut m, SettingsAction::CancelSignIn(CHATGPT.into())).is_empty());
+        assert!(job_event_of(&mut m, 1, JobEvent::OpenUrl { url: START.into() }).is_empty());
+        job_event_of(&mut m, 1, ended(false, "Cancelled.", None));
+        assert!(m.settings.sign_ins.is_empty());
+        assert!(m.settings.account_notes.is_empty(), "nothing to say");
+        // A timeout is said in the plan's words, and "Register again" is offered.
+        let timeout = "Sign-in timed out. Try again. If the browser showed an error from \
+                       OpenAI, choose Register again.";
+        start_sign_in(&mut m, 2, false, false);
+        job_event_of(&mut m, 2, ended(false, timeout, None));
+        assert_eq!(
+            m.settings.account_notes[CHATGPT],
+            AccountNote {
+                error: true,
+                text: timeout.into()
+            }
+        );
+        assert!(m.settings.can_register_again(CHATGPT));
+        assert!(!m.plan_welcome);
+        // "Register again" is a fresh registration, and clears the note.
+        start_sign_in(&mut m, 3, false, true);
+        assert!(m.settings.account_notes.is_empty());
+        // A different account keeps the old one.
+        let other = "You signed in as bo@example.com, but this account is ada@example.com. \
+                     Nothing was changed. To add another account: `low auth login chatgpt \
+                     --as <name>`.";
+        job_event_of(&mut m, 3, ended(false, other, None));
+        assert_eq!(m.settings.account_notes[CHATGPT].text, other);
+        // A sign-in that could not start.
+        start_sign_in(&mut m, 4, false, false);
+        m.settings.sign_ins.clear();
+        act(
+            &mut m,
+            SettingsAction::SignIn {
+                provider: CHATGPT.into(),
+                consent: false,
+                fresh: false,
+            },
+        );
+        out(
+            &mut m,
+            SettingsOutcome::JobFailed {
+                job: SettingsJob::SignIn(CHATGPT.into()),
+                error: "no browser".into(),
+            },
+        );
+        assert!(m.settings.sign_ins.is_empty());
+        assert_eq!(m.settings.account_notes[CHATGPT].text, "no browser");
+    }
+
+    #[test]
+    fn plan_use_off_asks_for_consent_and_shows_no_welcome() {
+        let mut m = with_account(chatgpt_row(SignInState::SignedIn, false));
+        assert!(
+            plan_models(&m.settings).is_empty(),
+            "no models without plan use"
+        );
+        start_sign_in(&mut m, 1, true, false);
+        job_event_of(&mut m, 1, ended(true, "ok", Some(signed_in(false, true))));
+        assert!(!m.plan_welcome);
+    }
+
+    #[test]
+    fn signing_out_keeps_the_row_and_says_when_openai_did_not_confirm() {
+        let mut m = with_account(chatgpt_row(SignInState::SignedIn, true));
+        m.settings
+            .cloud_models
+            .insert(CHATGPT.into(), vec!["gpt-6.2-sol".into()]);
+        let fx = act(&mut m, SettingsAction::SignOut(CHATGPT.into()));
+        assert_eq!(
+            fx,
+            [Effect::Settings(SettingsEffect::SignOut(CHATGPT.into()))]
+        );
+        assert!(act(&mut m, SettingsAction::SignOut(CHATGPT.into())).is_empty());
+        assert_eq!(m.settings.status_line(&row_of(&m, CHATGPT)), "Signing out");
+        out(
+            &mut m,
+            SettingsOutcome::JobStarted {
+                id: JobId(5),
+                job: SettingsJob::SignOut(CHATGPT.into()),
+            },
+        );
+        let result = SignOutResult {
+            provider: CHATGPT.into(),
+            revoked: false,
+            account: ada(SignInState::SignedOut, false),
+        };
+        let fx = job_event_of(
+            &mut m,
+            5,
+            ended(
+                true,
+                "Signed out of ChatGPT",
+                Some(serde_json::to_value(&result).unwrap()),
+            ),
+        );
+        assert_eq!(fx, [Effect::Settings(SettingsEffect::LoadAccounts)]);
+        assert!(m.settings.signing_out.is_empty());
+        assert_eq!(
+            m.settings.status_line(&row_of(&m, CHATGPT)),
+            "Not signed in"
+        );
+        assert_eq!(
+            m.settings.account_notes[CHATGPT],
+            AccountNote {
+                error: false,
+                text: "Signed out on this computer. OpenAI did not confirm it; you can \
+                       disconnect LOW in ChatGPT settings."
+                    .into()
+            }
+        );
+        assert!(!m.settings.cloud_models.contains_key(CHATGPT));
+        assert!(m.settings.can_register_again(CHATGPT));
+        // Confirmed: nothing more to say.
+        let mut m = with_account(chatgpt_row(SignInState::SignedIn, true));
+        act(&mut m, SettingsAction::SignOut(CHATGPT.into()));
+        out(
+            &mut m,
+            SettingsOutcome::JobStarted {
+                id: JobId(6),
+                job: SettingsJob::SignOut(CHATGPT.into()),
+            },
+        );
+        let result = SignOutResult {
+            revoked: true,
+            ..result
+        };
+        job_event_of(
+            &mut m,
+            6,
+            ended(
+                true,
+                "Signed out",
+                Some(serde_json::to_value(&result).unwrap()),
+            ),
+        );
+        assert!(m.settings.account_notes.is_empty());
     }
 }

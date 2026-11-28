@@ -134,6 +134,7 @@ fn model() -> AppModel {
                 from: KeyFrom::Env("OPENROUTER_API_KEY".into()),
             },
         ],
+        accounts: Vec::new(),
         themes: builtin_themes(),
         theme: "low-dark".into(),
         show_thinking: false,
