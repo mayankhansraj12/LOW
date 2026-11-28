@@ -45,13 +45,15 @@ public struct Hello: Codable, Hashable, Sendable {
     public var keymap: [KeyBinding]
     /// config.toml does not read, so the host runs on defaults: the error app banner.
     public var configProblem: ConfigProblem?
+    /// The OS sandbox's status as last checked; `nil` from an older host.
+    public var sandbox: SandboxStatus?
 
     public init(
         protocol: Int = protocolVersion, version: String, hasConfig: Bool,
         defaultModel: String? = nil, autoAllowed: Bool = false, lowMemory: Bool = false,
         totalRamMb: Int, paths: HostPaths, theme: Theme, showThinking: Bool = false,
         commands: [CommandInfo] = [], keymap: [KeyBinding] = [],
-        configProblem: ConfigProblem? = nil
+        configProblem: ConfigProblem? = nil, sandbox: SandboxStatus? = nil
     ) {
         self.protocol = `protocol`
         self.version = version
@@ -66,6 +68,7 @@ public struct Hello: Codable, Hashable, Sendable {
         self.commands = commands
         self.keymap = keymap
         self.configProblem = configProblem
+        self.sandbox = sandbox
     }
 
     enum CodingKeys: String, CodingKey {
@@ -82,6 +85,7 @@ public struct Hello: Codable, Hashable, Sendable {
         case commands
         case keymap
         case configProblem = "config_problem"
+        case sandbox
     }
 }
 

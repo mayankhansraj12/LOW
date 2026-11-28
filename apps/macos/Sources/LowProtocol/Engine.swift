@@ -56,6 +56,8 @@ public enum ToolKind: String, WireEnum {
     case execute
     case network
     case meta
+    /// A tool from an MCP server (`mcp <server>:<tool>`).
+    case mcp
     case unknown
 }
 
@@ -820,6 +822,10 @@ public enum AppEvent: Codable, Hashable, Sendable {
     case queue(model: String, holder: SessionID? = nil, waiting: [SessionID] = [])
     /// config.toml does not read (LOW runs on defaults), or, with `nil`, reads again.
     case configProblem(ConfigProblem?)
+    /// An MCP server's state or tool list changed: ask `mcp.list` again.
+    case mcpChanged
+    /// The OS sandbox's status changed.
+    case sandbox(SandboxStatus)
     /// An event this client does not know (from a newer host). Ignore it.
     case unknown(type: String)
 
@@ -880,6 +886,10 @@ public enum AppEvent: Codable, Hashable, Sendable {
         case "config_problem":
             self = .configProblem(
                 try data().decodeIfPresent(ConfigProblem.self, forKey: AnyKey("problem")))
+        case "mcp_changed":
+            self = .mcpChanged
+        case "sandbox":
+            self = .sandbox(try c.decode(SandboxStatus.self, forKey: .data))
         default:
             self = .unknown(type: type)
         }
@@ -945,6 +955,11 @@ public enum AppEvent: Codable, Hashable, Sendable {
             try c.encode("config_problem", forKey: .type)
             var d = data()
             try d.encodeIfPresent(problem, forKey: AnyKey("problem"))
+        case .mcpChanged:
+            try c.encode("mcp_changed", forKey: .type)
+        case .sandbox(let status):
+            try c.encode("sandbox", forKey: .type)
+            try c.encode(status, forKey: .data)
         case .unknown(let type):
             try c.encode(type, forKey: .type)
         }

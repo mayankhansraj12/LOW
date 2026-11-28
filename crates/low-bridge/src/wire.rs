@@ -15,11 +15,11 @@
 //!   few places (`OpenSession::New::model`, `Op::SetReasoning::level`).
 
 use low_types::{
-    AppEvent, Attachment, ConfigProblem, ContextMeter, ExternalRequest, ItemId, Level, Op,
-    OpenSession, PermissionMode, Pin, PreviewKind, Project, ProjectId, QueuedMessage,
-    ReadProgressInfo, ReasoningControl, ReasoningLevel, RequestId, ServerStatus, SessionId,
-    SessionMeta, SessionProblem, SessionStats, SessionStatus, Todo, ToolKind, ToolSummary,
-    TurnStats,
+    AppEvent, Attachment, ConfigProblem, ContextMeter, ExternalRequest, ItemId, Level,
+    McpServerInfo, Op, OpenSession, PermissionMode, Pin, PreviewKind, Project, ProjectId,
+    QueuedMessage, ReadProgressInfo, ReasoningControl, ReasoningLevel, RequestId, SandboxStatus,
+    ServerStatus, SessionId, SessionMeta, SessionProblem, SessionStats, SessionStatus, Todo,
+    ToolKind, ToolSummary, TurnStats, UpdateInfo,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -376,6 +376,25 @@ methods! {
 
     /// Check a permission rule such as `bash(cargo test*)` without saving it.
     "rules.check" => RulesCheck(RuleParams) -> RuleCheck;
+
+    /// The MCP servers config.toml names, and the project's when one is given. Cheap: no
+    /// server starts.
+    "mcp.list" => McpList(McpListParams) -> McpServerList;
+    /// Start a server if needed and list its tools again (up to 60 s).
+    "mcp.refresh" => McpRefresh(McpServerRef) -> McpServerInfo;
+    /// Save a server's key in the keychain (or `credentials.toml`), bound to the server's
+    /// address or command as it is now. Never logged or echoed.
+    "mcp.set_key" => McpSetKey(McpKeySet) -> Empty;
+    "mcp.remove_key" => McpRemoveKey(McpServerRef) -> Empty;
+
+    /// The OS sandbox's status as last checked. Runs nothing.
+    "sandbox.status" => SandboxStatus(Empty) -> SandboxStatus;
+    /// Run the sandbox's probes again (up to 60 s); `app.event` `sandbox` follows.
+    "sandbox.check" => SandboxCheck(Empty) -> SandboxStatus;
+
+    /// Ask LOW's releases page for the latest version: one request, only when asked.
+    /// `latest` and `url` are left out while LOW has no releases address.
+    "app.check_updates" => AppCheckUpdates(Empty) -> UpdateInfo;
 }
 
 /// `{}`: a method without params, or with nothing to return.
@@ -467,6 +486,10 @@ pub struct Hello {
     /// (`app.event` `config_problem` says when it changes). Left out when it reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config_problem: Option<ConfigProblem>,
+    /// The OS sandbox's status as last checked (`app.event` `sandbox` says when it
+    /// changes). Left out by older hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<SandboxStatus>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1009,6 +1032,10 @@ pub struct Status {
     /// out when there is nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<SessionProblem>,
+    /// Whether this session offers `auto` mode (the OS sandbox is verified, or the host
+    /// runs with `--dangerously-auto`). Left out when not known: `Hello.auto_allowed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_allowed: Option<bool>,
 }
 
 /// A local model loading for a session ("Loading granite-4.2-3b · needs 2.9 of 4.4 GB").
@@ -1055,6 +1082,10 @@ pub enum PendingView {
         /// The rule "always allow" would add, e.g. `bash(cargo test*)`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         suggested_rule: Option<String>,
+        /// The sub-agent that asks, by its task's description. Left out for the session's
+        /// own calls.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
     },
     Ask {
         /// Answer with `{"type":"ask_answer","data":{"request":id,"answer":...}}`.
@@ -1640,6 +1671,45 @@ pub struct KeySet {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ProviderRef {
     pub provider: String,
+}
+
+/// `mcp.list`: with `project`, its servers too.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct McpListParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct McpServerList {
+    pub servers: Vec<McpServerInfo>,
+}
+
+/// One MCP server: its name in `[mcp.servers.<name>]`, and the project when it is one of
+/// the project's.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct McpServerRef {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectId>,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct McpKeySet {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectId>,
+    pub key: String,
+}
+
+impl std::fmt::Debug for McpKeySet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("McpKeySet")
+            .field("name", &self.name)
+            .field("project", &self.project)
+            .field("key", &"***")
+            .finish()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

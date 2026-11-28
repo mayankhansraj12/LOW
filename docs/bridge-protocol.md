@@ -209,6 +209,13 @@ Timeouts are 10 s unless noted. "Host" says which package implements the method 
 | `keys.remove` | `{provider}` | `{}` | R2 |
 | `keymap.set` | `{action, chords?}` | `{}` | W2 KEYS |
 | `rules.check` | `{rule}` | `{ok, error?}` | R2 |
+| `mcp.list` | `{project?}` | `{servers}` | W5 (seam; MCP) |
+| `mcp.refresh` (60 s) | `{name, project?}` | `McpServer` | W5 (seam; MCP) |
+| `mcp.set_key` | `{name, project?, key}` | `{}` | W5 (seam; MCP) |
+| `mcp.remove_key` | `{name, project?}` | `{}` | W5 (seam; MCP) |
+| `sandbox.status` | `{}` | `SandboxStatus` | W5 (seam; SANDBOX) |
+| `sandbox.check` (60 s) | `{}` | `SandboxStatus` | W5 (seam; SANDBOX) |
+| `app.check_updates` | `{}` | `{current, latest?, url?}` | W5 (seam; HOOKS) |
 
 | Notification | Params | Sent |
 |---|---|---|
@@ -245,6 +252,7 @@ Examples are lines from the fixtures, shortened with `…`.
 | `show_thinking` | bool | Whether reasoning is shown, as the user last chose. |
 | `commands` | `[{name, args, about}]` | Slash commands for help and `/` completion, e.g. `{"name":"/mode","args":"plan\|ask\|accept-edits\|auto","about":"…"}`. `args` is `""` when there are none. |
 | `config_problem` | `ConfigProblem`? | config.toml does not read, so the host runs on defaults: the error app banner, "config.toml has an error on line 14: expected a string." with Open config.toml and Reload. `app.event` `config_problem` says when it changes. Left out when it reads (W3 DATA). |
+| `sandbox` | `SandboxStatus`? | The OS sandbox's status as last checked (section 12); `app.event` `sandbox` says when it changes. Left out by older hosts (W5). |
 | `keymap` | `[{action, chord, chords?}]` | The keyboard map in effect: every action of ui-spec.md 7.1 by its name (`app.palette`, `turn.stop`, `view.terminal`), with its macOS chords and the user's `[keys]` over them. `chord` is the one keycaps show, `""` when the action has none; `chords` lists all of them, `chord` first, when there are more than one. A chord is modifiers and a key joined by `+`: modifiers `cmd`, `ctrl`, `alt`, `shift`; keys are one lowercase character or a name (`enter`, `esc`, `tab`, `space`, `backspace`, `delete`, `up`, `down`, `left`, `right`, `home`, `end`, `page_up`, `page_down`, `f1` to `f35`). |
 
 **`shutdown`** `{}` → `{}`. See section 5; the host exits after the reply.
@@ -596,6 +604,33 @@ written. It takes turns with the other edits.
 rule as the engine reads it, without saving it. A rule that names no tool (`(src/**)`,
 `cargo test*`) fails too: it would never match.
 
+`settings.set` also takes `mcp.servers.<name>.enabled` (a boolean), the Enabled toggle of
+Settings › MCP servers (W5).
+
+### 7.6 MCP servers, the sandbox, updates (W5)
+
+**`mcp.list`** `{"project"?: ProjectId}` → `{"servers":[McpServer]}`: the servers
+config.toml names and, with `project`, the project's (section 12). Cheap: no server starts.
+`unknown_project` for a project that is not listed.
+
+**`mcp.refresh`** `{"name":"files","project"?}` → `McpServer`: starts the server when
+needed and lists its tools again (up to 60 s). `bad_params` for a server that is not
+configured; `app.event` `mcp_changed` follows a change.
+
+**`mcp.set_key`** `{"name":"tracker","project"?,"key":"…"}` → `{}`: the key goes to the
+keychain (or `credentials.toml`), bound to the server's address or command as it is now;
+never logged, echoed or written to config.toml. **`mcp.remove_key`** `{"name","project"?}` →
+`{}`. Both drop the server's cached tool list. `io` when the key cannot be stored.
+
+**`sandbox.status`** `{}` → `SandboxStatus` (section 12), from the last check; runs
+nothing. **`sandbox.check`** `{}` → `SandboxStatus`, after running the probes again (up
+to 60 s); `app.event` `sandbox` carries the new status to every window first.
+
+**`app.check_updates`** `{}` → `{"current":"0.1.0","latest"?:"0.2.1","url"?:"https://…"}`:
+one request to LOW's releases page, only when asked (About's "Check for updates"); nothing
+asks on its own. `latest` and `url` are left out while LOW has no releases address; `io`
+when the request fails (`updates.jsonl`).
+
 ## 8. Notifications
 
 **`app.event`** carries the engine's `AppEvent` (section 13):
@@ -634,6 +669,10 @@ request caused it: `{"type":"server","data":{"model":"granite-4.2-3b","state":Lo
 (section 13). `loading` events are sent at most twice a second. A `models_changed` event
 (no `data`) says the models to choose changed beyond config.toml (a ChatGPT plan's list
 arrived, or went with its sign-in): ask `models.list` again.
+
+An `mcp_changed` event (no `data`) says an MCP server's state or tool list changed: ask
+`mcp.list` again. A `sandbox` event carries the OS sandbox's new status
+(`{"type":"sandbox","data":SandboxStatus}`) when a check starts or ends (W5).
 
 A `config_problem` event says whether config.toml reads, after the host starts and after
 each reload: `{"type":"config_problem","data":{"problem":ConfigProblem}}` while it does not
@@ -821,6 +860,7 @@ Sent whole whenever any part changes.
 | `loading` | `{model, needed_mb?, budget_mb?}`? | The session's local model is loading (`model` is its local id): "Loading granite-4.2-3b · needs 2.9 of 4.4 GB" once the server has projected what it needs (`needed_mb`) of the memory a local model may use (`budget_mb`). Left out once it is ready, failed or stopped. |
 | `compacting` | bool, left out when false | The model sums up the conversation for a new epoch: the status line says "Compacting" whatever `phase` the summary is in (W3 DATA). |
 | `problem` | `SessionProblem`? | What keeps the session from going on as it is: its banner or error block (ui-spec.md 6.11), with the facts its words need (section 13). Left out when there is none; a status without it clears the banner (`problems.jsonl`, W3 DATA). |
+| `auto_allowed` | bool? | Whether this session offers `auto` mode: the OS sandbox is on and verified, or the host runs with `--dangerously-auto`. Mode pickers read it first, then `Hello.auto_allowed`. A change of `[sandbox]` applies to sessions opened afterwards (W5). |
 
 The leaf types are the engine's (section 13).
 
@@ -837,11 +877,12 @@ The leaf types are the engine's (section 13).
 |---|---|---|
 | `id` | int | Answer with `Op` `approval` and this `request`. |
 | `title` | string | e.g. `edit src/lib.rs`, `bash cargo test`. |
-| `kind` | `ToolKind` | `read_only`, `edit`, `execute`, `network`, `meta`. |
+| `kind` | `ToolKind` | `read_only`, `edit`, `execute`, `network`, `meta`, `mcp`. |
 | `preview_kind` | `diff`, `command`, `text` | |
 | `preview` | `[DiffLine]` | A diff for edits; the command or text as `ctx` lines otherwise. |
 | `risk` | `[string]` | Why this call is risky, e.g. `force-pushes git history`. |
-| `suggested_rule` | string? | The rule "always" would add, e.g. `bash(cargo test*)`. Left out for a risky call. |
+| `suggested_rule` | string? | The rule "always" would add, e.g. `bash(cargo test*)` or `mcp(tracker:create_issue)`. Left out for a risky call. |
+| `agent` | string? | A sub-agent asks (the `task` tool): its task's description, shown as "From the sub-agent: …" above the title. Left out for the session's own calls (W5). |
 
 An `ask` has `id` (answer with `Op` `ask_answer`), `question` and `options` (suggested
 answers; the user may type another). A question is the model's `ask` tool call, so like
@@ -1115,6 +1156,45 @@ theme): use the system's own text and background colours. The fields are those o
 `low_view::Theme` (`docs/themes.md`); the host also sends the resolved `palette`
 (proposed, section 16).
 
+**`McpServer`** (`mcp.list`, `mcp.refresh`):
+
+```json
+{"name":"tracker","scope":"user","transport":"http","target":"https://mcp.example.com/mcp","enabled":true,"state":"listed","protocol":"2026-07-28","server":{"name":"tracker-mcp","version":"1.4.0"},"key":"keychain","listed":"2026-11-28 21:40","tools_total":31,"offered":{"full":31,"lean":8},"spec_tokens":{"full":4210,"lean":960},"tools":[{"name":"create_issue","exposed":"mcp__tracker__create_issue","title":"Create issue","description":"…","offered":["full","lean"],"hints":["destructive"]}],"log":["…"]}
+```
+
+| Field | Type | |
+|---|---|---|
+| `name` | string | Its name in `[mcp.servers.<name>]`. |
+| `scope` | `user`, `project` | config.toml, or the project's `.low/settings*.toml`. |
+| `transport` | `stdio`, `http` | |
+| `target` | string | The command line, or the URL. |
+| `enabled` | bool | |
+| `state` | `never_listed`, `listed`, `starting`, `running`, `failed`, `needs_key`, `needs_oauth`, `disabled`, `shadowed`, `needs_trust` | `shadowed`: a project server named like one of the user's, which is used instead. `needs_trust`: the folder is not trusted, or its commands changed since. |
+| `protocol` | string? | The protocol version agreed. |
+| `server` | `{name, version?}`? | What the server says it is. |
+| `key` | `none`, `env`, `keychain`, `file`, `missing` | Where its key comes from. |
+| `listed` | string? | When its tools were listed, local time. |
+| `tools_total` | int | |
+| `offered` | `{full, lean}` | Tools offered to cloud (`full`) and local (`lean`) models. |
+| `spec_tokens` | `{full, lean}` | What those tools cost every prompt. |
+| `tools` | `[McpTool]` | `{name, exposed, title?, description?, offered, rejected?, hints}`: `offered` lists the profiles (`full`, `lean`), empty when a cap left it out; `rejected` says why it can never be; `hints` (`read_only`, `destructive`, `idempotent`, `open_world`) are what the server says, shown as "says …" and never used to decide anything. |
+| `error` | string? | Why it failed, or what it needs. |
+| `log` | `[string]`? | Its last stderr lines, oldest first. |
+
+**`SandboxStatus`** (`Hello.sandbox`, `sandbox.status`, `sandbox.check`, `app.event`
+`sandbox`):
+
+```json
+{"kind":"seatbelt","state":"verified","enabled":true,"network":false,"auto":true,"detail":"macOS 26.1 · /usr/bin/sandbox-exec","checked":"2026-11-28 22:10","probes":[{"name":"write_outside_refused","ok":true},{"name":"network_refused","ok":true}]}
+```
+
+`kind`: `seatbelt`, `bwrap`, `landlock` or `none`. `state`: `off` (`[sandbox] enabled =
+false`: commands run as before), `checking`, `verified` (commands run wrapped), `failed`
+(commands are refused; `reason` names the probe) or `unavailable` (no mechanism here:
+commands run unsandboxed and the status says so). `auto`: auto mode is offered on the
+sandbox's strength. Optional: `reason`, `remedy`, `detail`, `checked`, and a probe's
+`detail`.
+
 **`KeyStatus`**: `{provider, source, env?, account?}`; `source` is `env` (`env` names the
 variable), `keychain`, `file` (`credentials.toml`) or `missing`. `account` is there for a
 provider that signs in.
@@ -1160,6 +1240,8 @@ Passed through from the engine (`low-types`) with their serde shapes: enums are
 | `models_changed` | | Ask `models.list` again (section 8). |
 | `queue` | `{model, holder?, waiting?}` | Who has a local model and who waits for it (section 8). |
 | `config_problem` | `{problem?}` | config.toml does not read (`ConfigProblem`), or, without `problem`, reads again (section 8). |
+| `mcp_changed` | | Ask `mcp.list` again (section 8, W5). |
+| `sandbox` | `SandboxStatus` | The OS sandbox's status changed (section 12, W5). |
 
 An engine `AppEvent` `external` (a request from another process) is never sent as an
 `app.event`: the host sends it as `host.external` (section 8).
@@ -1202,7 +1284,7 @@ Enums:
 | `SessionStatus` | `idle`, `starting` (resolving the model or starting a server), `running`, `needs_approval`, `asked`, `failed` (the last turn ended with an error), `finished` (a turn finished while the session was not on screen; until `session.seen`), `queued` (waiting for a local model another session's turn holds) |
 | `PermissionMode` | `plan`, `ask`, `accept-edits`, `auto` |
 | `ReasoningLevel` | `off`, `low`, `medium`, `high`, `xhigh`, `max` |
-| `ToolKind` | `read_only`, `edit`, `execute`, `network`, `meta` |
+| `ToolKind` | `read_only`, `edit`, `execute`, `network`, `meta`, `mcp` (a tool from an MCP server, titled `mcp <server>:<tool>`) |
 | `PreviewKind` | `diff`, `command`, `text` |
 | `Level` | `info`, `warn`, `error` |
 | `TodoStatus` | `pending`, `in_progress`, `done` |
@@ -1264,6 +1346,9 @@ may come out of order (`errors.jsonl` shows it).
 | `problems.jsonl` | `hello` with a `config_problem`, `config_problem` events, a project whose folder is `missing`, every `SessionProblem` in a status and one without, `compacting`, a tool cell's `lines` in `put` and `meta`, `server.log`, `models.delete` refused and done, `jobs.discard`; then the repairs: `config.reload` still broken and fixed, `projects.update` with a `path` and refused, a local model's `ctx` and `kv` by `settings.set` with `model`, and `settings.unset` with `model` |
 | `auth_chatgpt.jsonl` | Sign in with ChatGPT: `keys.status` before anyone signed in, a sign-in with its `open_url` cancelled while the browser is open, a sign-in that finishes (`first_time`), `keys.status` with the account, its model list, a consent request the user declines, sign-out, and `keys.status` after it |
 | `errors.jsonl` | Every error kind (`locked` with its `data`), an unknown method, bad params, a protocol mismatch, `cancelled` at shutdown, out-of-order replies |
+| `mcp.jsonl` | `mcp.list` with a listed HTTP server, a project server never listed and one waiting for trust; `mcp.refresh` with `mcp_changed`; `mcp.set_key`, `mcp.remove_key`; the Enabled toggle by `settings.set`; an unknown server. Not replayed against the host until the MCP lane lands. |
+| `sandbox.jsonl` | `sandbox.status` and `sandbox.check` with the sandbox off, and the `sandbox` event |
+| `updates.jsonl` | `app.check_updates` without a releases address |
 
 Who reads them:
 
@@ -1371,6 +1456,9 @@ The JSON is the contract; the type names differ a little per language.
 | a session's problem, a remedy | `SessionProblem`, `MemoryRemedy` (from `low_types`) | `SessionProblem`, `MemoryRemedy` |
 | config.toml that does not read | `ConfigProblem` (from `low_types`) | `ConfigProblem` |
 | `hello`'s result | `Hello` | `Hello` |
+| an MCP server, its tools | `McpServerInfo`, `McpToolInfo`, `McpState`, `McpScope`, `McpTransport`, `McpKeySource`, `McpProfile`, `McpCounts`, `McpPeer` (from `low_types`) | `McpServer`, `McpTool`, `McpState`, `McpScope`, `McpTransport`, `McpKeySource`, `McpProfile`, `McpCounts`, `McpPeer` |
+| the sandbox's status | `SandboxStatus`, `SandboxKind`, `SandboxState`, `ProbeResult` (from `low_types`) | `SandboxStatus`, `SandboxKind`, `SandboxState`, `SandboxProbe` |
+| `app.check_updates`' result | `UpdateInfo` (from `low_types`) | `UpdateInfo` |
 | a pending entry | `PendingView::Approval { .. }` | `PendingView.approval(PendingView.Approval)` |
 | a block | `Block { kind: BlockKind, spans }` | `Block` with `kind: BlockKind` |
 | span style, run attributes | `u8` bits (`style::BOLD`, `attr::BOLD`) | `SpanStyle`, `TermAttr` (option sets) |

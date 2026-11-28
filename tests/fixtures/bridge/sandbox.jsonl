@@ -1,0 +1,5 @@
+{"dir":"c2h","note":"The OS sandbox's status as last checked; it runs nothing. `hello` carries it too.","msg":{"id":1,"method":"sandbox.status","params":{}}}
+{"dir":"h2c","note":"Off (`[sandbox] enabled = false`): commands run as before, and auto mode needs --dangerously-auto.","msg":{"id":1,"result":{"kind":"none","state":"off","enabled":false,"network":false,"auto":false,"probes":[]}}}
+{"dir":"c2h","note":"Check again: runs the probes (up to 60 s).","msg":{"id":2,"method":"sandbox.check","params":{}}}
+{"dir":"h2c","note":"Every window hears the new status.","msg":{"method":"app.event","params":{"type":"sandbox","data":{"kind":"none","state":"off","enabled":false,"network":false,"auto":false,"probes":[]}}}}
+{"dir":"h2c","msg":{"id":2,"result":{"kind":"none","state":"off","enabled":false,"network":false,"auto":false,"probes":[]}}}

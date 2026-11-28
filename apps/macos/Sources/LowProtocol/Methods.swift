@@ -326,6 +326,54 @@ public enum RPC {
         public static let name = "rules.check"
     }
 
+    /// The MCP servers config.toml names, and the project's. Starts nothing.
+    public enum McpList: RPCMethod {
+        public typealias Params = McpListParams
+        public typealias Result = McpServerList
+        public static let name = "mcp.list"
+    }
+
+    /// 60 s: the server may have to start before it lists its tools.
+    public enum McpRefresh: RPCMethod {
+        public typealias Params = McpServerRef
+        public typealias Result = McpServer
+        public static let name = "mcp.refresh"
+        public static var timeout: Duration { .seconds(60) }
+    }
+
+    public enum McpSetKey: RPCMethod {
+        public typealias Params = McpKeySet
+        public typealias Result = Empty
+        public static let name = "mcp.set_key"
+    }
+
+    public enum McpRemoveKey: RPCMethod {
+        public typealias Params = McpServerRef
+        public typealias Result = Empty
+        public static let name = "mcp.remove_key"
+    }
+
+    public enum SandboxStatus: RPCMethod {
+        public typealias Params = Empty
+        public typealias Result = LowProtocol.SandboxStatus
+        public static let name = "sandbox.status"
+    }
+
+    /// 60 s: the probes run.
+    public enum SandboxCheck: RPCMethod {
+        public typealias Params = Empty
+        public typealias Result = LowProtocol.SandboxStatus
+        public static let name = "sandbox.check"
+        public static var timeout: Duration { .seconds(60) }
+    }
+
+    /// One request to LOW's releases page, only when the user asks.
+    public enum AppCheckUpdates: RPCMethod {
+        public typealias Params = Empty
+        public typealias Result = UpdateInfo
+        public static let name = "app.check_updates"
+    }
+
     /// Every method, in the order of the protocol document.
     public static let all: [any RPCMethod.Type] = [
         Hello.self, Shutdown.self, UIVisible.self,
@@ -342,6 +390,8 @@ public enum RPC {
         ThemesList.self,
         ThemesGet.self, KeysStatus.self, KeysSet.self, KeysRemove.self, KeymapSet.self,
         RulesCheck.self,
+        McpList.self, McpRefresh.self, McpSetKey.self, McpRemoveKey.self,
+        SandboxStatus.self, SandboxCheck.self, AppCheckUpdates.self,
     ]
 
     /// The method with this name, if protocol 1 has it.

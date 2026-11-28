@@ -18,6 +18,9 @@
 //! | `local_ops` | W1 HUB | `models.list`, `models.run`, `models.stop`, `models.delete`, `models.add_file`, `models.files`, `server.log` |
 //! | `term` | R3 | `term.open`, `term.input`, `term.resize`, `term.close` |
 //! | `changes` | R4 | `session.diff`, `projects.update`, `sessions.rename`, `sessions.archive` |
+//! | `mcp` | W5 MCP | `mcp.list`, `mcp.refresh`, `mcp.set_key`, `mcp.remove_key` |
+//! | `sandbox` | W5 SANDBOX | `sandbox.status`, `sandbox.check` |
+//! | `update` | W5 HOOKS | `app.check_updates` |
 //!
 //! Returning `None` means "not implemented": the client gets `unsupported`. Otherwise the
 //! [`Reply`] carries the result or the error; [`Reply::then`] runs right after the reply
@@ -47,7 +50,7 @@ use crate::wire::{
     Notification, OpParams, PROTOCOL, ProjectList, Request, RpcError, SendAction, SendParams,
     SendResult, SessionList, SessionOpened, SessionRow, SessionsQuery,
 };
-use crate::{BridgeConfig, changes, jobs, local_ops, settings, term};
+use crate::{BridgeConfig, changes, jobs, local_ops, mcp, sandbox, settings, term, update};
 use low_core::host::{Host, HostError};
 use low_core::models::Machine;
 use low_core::secrets::{self, Keys};
@@ -463,6 +466,7 @@ impl Ctx {
                 .collect(),
             keymap: keymap(&cfg.keys),
             config_problem: self.host.config_problem(),
+            sandbox: Some(self.host.sandbox_status()),
         })
     }
 
@@ -935,6 +939,11 @@ pub(crate) async fn dispatch(ctx: &Arc<Ctx>, req: Request) -> Reply {
         R::SessionDiff(_) | R::ProjectsUpdate(_) | R::SessionsRename(_) | R::SessionsArchive(_) => {
             routed(changes::handle(ctx, &req).await, &req)
         }
+        R::McpList(_) | R::McpRefresh(_) | R::McpSetKey(_) | R::McpRemoveKey(_) => {
+            routed(mcp::handle(ctx, &req).await, &req)
+        }
+        R::SandboxStatus(_) | R::SandboxCheck(_) => routed(sandbox::handle(ctx, &req).await, &req),
+        R::AppCheckUpdates(_) => routed(update::handle(ctx, &req).await, &req),
     }
 }
 

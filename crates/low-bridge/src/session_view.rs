@@ -175,6 +175,7 @@ pub(crate) fn pending_view(p: &Pending) -> PendingView {
             },
             risk: r.risk.clone(),
             suggested_rule: r.suggested_rule.clone(),
+            agent: r.agent.clone(),
         },
         Pending::Ask(a) => PendingView::Ask {
             id: a.id,
@@ -709,6 +710,7 @@ impl SessionView {
             loading: self.loading.clone(),
             compacting: s.compaction.is_some(),
             problem: s.problem.clone(),
+            auto_allowed: s.auto_allowed,
         }
     }
 
@@ -907,6 +909,7 @@ fn placeholder_status() -> Status {
         loading: None,
         compacting: false,
         problem: None,
+        auto_allowed: None,
     }
 }
 

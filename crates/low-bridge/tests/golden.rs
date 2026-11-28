@@ -1092,6 +1092,20 @@ async fn hello() {
 }
 
 #[tokio::test]
+async fn sandbox() {
+    let (home, mut map) = world("golden-sandbox").await;
+    let mut c = Client::start(&home, MockScript::default());
+    check("sandbox", &mut c, &mut map, Scope::all()).await;
+}
+
+#[tokio::test]
+async fn updates() {
+    let (home, mut map) = world("golden-updates").await;
+    let mut c = Client::start(&home, MockScript::default());
+    check("updates", &mut c, &mut map, Scope::all()).await;
+}
+
+#[tokio::test]
 async fn chat_basic() {
     let (home, mut map) = world("golden-chat").await;
     // The answer streams in pieces 100 ms apart, so each lands in its own update; the

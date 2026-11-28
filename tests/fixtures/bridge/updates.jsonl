@@ -1,0 +1,2 @@
+{"dir":"c2h","note":"About › Check for updates: one request to LOW's releases page, only when clicked.","msg":{"id":1,"method":"app.check_updates","params":{}}}
+{"dir":"h2c","note":"LOW has no releases address yet: `latest` and `url` are left out, and the button says why.","msg":{"id":1,"result":{"current":"0.1.0"}}}

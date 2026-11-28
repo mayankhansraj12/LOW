@@ -709,7 +709,7 @@ pub struct McpServerInfo {
     pub tools_total: u32,
     pub offered: McpCounts,
     pub spec_tokens: McpCounts,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub tools: Vec<McpToolInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -730,14 +730,14 @@ pub struct McpToolInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     /// The profiles it is offered to; empty when a cap left it out or it was rejected.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub offered: Vec<McpProfile>,
     /// Why it can never be offered, e.g. `input schema is not an object`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rejected: Option<String>,
     /// What the server says of it (`read_only`, `destructive`, `idempotent`,
     /// `open_world`). Shown as "says …", never used for a decision.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub hints: Vec<String>,
 }
 
@@ -805,12 +805,15 @@ pub struct SandboxStatus {
     /// When it was last checked, local time (`2026-11-28 22:10`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checked: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub probes: Vec<ProbeResult>,
 }
 
 /// What a check for updates found (`app.check_updates`). `latest` and `url` are left out
 /// when LOW has no releases address.
+///
+/// These wave-five types follow the protocol's rule (`docs/bridge-protocol.md`): a field
+/// that is not an `Option` is always written, empty lists included.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateInfo {
     /// This LOW's version, e.g. `0.2.0`.

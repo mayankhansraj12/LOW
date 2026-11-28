@@ -259,4 +259,40 @@ extension LowClient {
     public func checkRule(_ rule: String) async throws -> RuleCheck {
         try await call(RPC.RulesCheck.self, RuleParams(rule: rule))
     }
+
+    // MARK: MCP servers, the sandbox, updates
+
+    /// The MCP servers config.toml names, and `project`'s. Starts nothing.
+    public func mcpServers(project: ProjectID? = nil) async throws -> [McpServer] {
+        try await call(RPC.McpList.self, McpListParams(project: project)).servers
+    }
+
+    /// Start a server if needed and list its tools again.
+    public func refreshMcp(_ name: String, project: ProjectID? = nil) async throws -> McpServer {
+        try await call(RPC.McpRefresh.self, McpServerRef(name: name, project: project))
+    }
+
+    /// The key is sent once and never logged or echoed by the host.
+    public func setMcpKey(_ name: String, project: ProjectID? = nil, key: String) async throws {
+        _ = try await call(RPC.McpSetKey.self, McpKeySet(name: name, project: project, key: key))
+    }
+
+    public func removeMcpKey(_ name: String, project: ProjectID? = nil) async throws {
+        _ = try await call(RPC.McpRemoveKey.self, McpServerRef(name: name, project: project))
+    }
+
+    /// The OS sandbox's status as last checked; runs nothing.
+    public func sandboxStatus() async throws -> SandboxStatus {
+        try await call(RPC.SandboxStatus.self)
+    }
+
+    /// Run the sandbox's probes again.
+    public func checkSandbox() async throws -> SandboxStatus {
+        try await call(RPC.SandboxCheck.self)
+    }
+
+    /// Ask LOW's releases page for the latest version (one request).
+    public func checkUpdates() async throws -> UpdateInfo {
+        try await call(RPC.AppCheckUpdates.self)
+    }
 }

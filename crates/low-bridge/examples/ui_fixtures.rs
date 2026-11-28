@@ -226,6 +226,7 @@ fn pending(p: &Pending) -> PendingView {
             preview: r.preview.as_deref().map(diff_lines).unwrap_or_default(),
             risk: r.risk.clone(),
             suggested_rule: r.suggested_rule.clone(),
+            agent: r.agent.clone(),
         },
         Pending::Ask(a) => PendingView::Ask {
             id: a.id,
@@ -274,6 +275,7 @@ fn attached(s: &AppState) -> SessionState {
             loading: None,
             compacting: false,
             problem: s.problem.clone(),
+            auto_allowed: s.auto_allowed,
         },
         pending: s.pending.iter().map(pending).collect(),
         todos: s.todos.clone(),

@@ -19,6 +19,9 @@
 //! | `local_ops` | the models to choose; running and stopping local models |
 //! | `term` | terminal frames |
 //! | `changes` | changed files and their diffs |
+//! | `mcp` | MCP servers |
+//! | `sandbox` | the OS sandbox's status |
+//! | `update` | "Check for updates" |
 //!
 //! Methods whose module is not written yet are answered `unsupported`.
 
@@ -28,13 +31,16 @@ mod changes;
 mod dispatch;
 mod jobs;
 mod local_ops;
+mod mcp;
 mod md;
 pub mod mock;
 mod patch;
+mod sandbox;
 mod session_view;
 mod settings;
 mod stdio;
 mod term;
+mod update;
 
 pub use mock::MockScript;
 pub use stdio::{serve, serve_stdio};

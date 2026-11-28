@@ -176,3 +176,295 @@ public struct RuleCheck: Codable, Hashable, Sendable {
         self.error = error
     }
 }
+
+// MARK: MCP servers (`mcp.*`)
+
+/// Where an MCP server is configured.
+public enum McpScope: String, WireEnum {
+    /// config.toml.
+    case user
+    /// The project's `.low/settings*.toml`.
+    case project
+    case unknown
+}
+
+public enum McpTransport: String, WireEnum {
+    case stdio
+    case http
+    case unknown
+}
+
+/// What an MCP server is doing, as the host knows it.
+public enum McpState: String, WireEnum {
+    case neverListed = "never_listed"
+    case listed
+    case starting
+    case running
+    case failed
+    case needsKey = "needs_key"
+    case needsOauth = "needs_oauth"
+    case disabled
+    /// A project server named like one of the user's, which is used instead.
+    case shadowed
+    /// The folder is not trusted, or its commands changed since it was.
+    case needsTrust = "needs_trust"
+    case unknown
+}
+
+/// Where an MCP server's key comes from.
+public enum McpKeySource: String, WireEnum {
+    case none
+    case env
+    case keychain
+    case file
+    case missing
+    case unknown
+}
+
+/// The tool profiles: `full` for cloud models, `lean` for local ones.
+public enum McpProfile: String, WireEnum {
+    case full
+    case lean
+    case unknown
+}
+
+/// A number for each profile.
+public struct McpCounts: Codable, Hashable, Sendable {
+    public var full: Int
+    public var lean: Int
+
+    public init(full: Int = 0, lean: Int = 0) {
+        self.full = full
+        self.lean = lean
+    }
+}
+
+/// What an MCP server says it is.
+public struct McpPeer: Codable, Hashable, Sendable {
+    public var name: String
+    public var version: String?
+
+    public init(name: String, version: String? = nil) {
+        self.name = name
+        self.version = version
+    }
+}
+
+/// One tool of an MCP server.
+public struct McpTool: Codable, Hashable, Sendable {
+    /// The server's own name for it.
+    public var name: String
+    /// The name the model sees: `mcp__<server>__<tool>`.
+    public var exposed: String
+    public var title: String?
+    public var description: String?
+    /// The profiles it is offered to; empty when a cap left it out.
+    public var offered: [McpProfile]
+    /// Why it can never be offered.
+    public var rejected: String?
+    /// What the server says of it ("says read-only"); never used to decide anything.
+    public var hints: [String]
+
+    public init(
+        name: String, exposed: String, title: String? = nil, description: String? = nil,
+        offered: [McpProfile] = [], rejected: String? = nil, hints: [String] = []
+    ) {
+        self.name = name
+        self.exposed = exposed
+        self.title = title
+        self.description = description
+        self.offered = offered
+        self.rejected = rejected
+        self.hints = hints
+    }
+}
+
+/// An MCP server, as Settings › MCP servers lists it.
+public struct McpServer: Codable, Hashable, Sendable {
+    public var name: String
+    public var scope: McpScope
+    public var transport: McpTransport
+    /// The command line, or the URL.
+    public var target: String
+    public var enabled: Bool
+    public var state: McpState
+    public var `protocol`: String?
+    public var server: McpPeer?
+    public var key: McpKeySource
+    /// When its tools were listed, local time.
+    public var listed: String?
+    public var toolsTotal: Int
+    public var offered: McpCounts
+    public var specTokens: McpCounts
+    public var tools: [McpTool]
+    public var error: String?
+    /// Its last stderr lines, oldest first.
+    public var log: [String]?
+
+    public init(
+        name: String, scope: McpScope = .user, transport: McpTransport = .stdio,
+        target: String, enabled: Bool = true, state: McpState = .neverListed,
+        protocol: String? = nil, server: McpPeer? = nil, key: McpKeySource = .none,
+        listed: String? = nil, toolsTotal: Int = 0, offered: McpCounts = McpCounts(),
+        specTokens: McpCounts = McpCounts(), tools: [McpTool] = [], error: String? = nil,
+        log: [String]? = nil
+    ) {
+        self.name = name
+        self.scope = scope
+        self.transport = transport
+        self.target = target
+        self.enabled = enabled
+        self.state = state
+        self.protocol = `protocol`
+        self.server = server
+        self.key = key
+        self.listed = listed
+        self.toolsTotal = toolsTotal
+        self.offered = offered
+        self.specTokens = specTokens
+        self.tools = tools
+        self.error = error
+        self.log = log
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case scope
+        case transport
+        case target
+        case enabled
+        case state
+        case `protocol`
+        case server
+        case key
+        case listed
+        case toolsTotal = "tools_total"
+        case offered
+        case specTokens = "spec_tokens"
+        case tools
+        case error
+        case log
+    }
+}
+
+/// `mcp.list`: with `project`, its servers too.
+public struct McpListParams: Codable, Hashable, Sendable {
+    public var project: ProjectID?
+    public init(project: ProjectID? = nil) { self.project = project }
+}
+
+public struct McpServerList: Codable, Hashable, Sendable {
+    public var servers: [McpServer]
+    public init(servers: [McpServer]) { self.servers = servers }
+}
+
+/// One MCP server, by its name, and the project when it is one of the project's.
+public struct McpServerRef: Codable, Hashable, Sendable {
+    public var name: String
+    public var project: ProjectID?
+
+    public init(name: String, project: ProjectID? = nil) {
+        self.name = name
+        self.project = project
+    }
+}
+
+/// `mcp.set_key`. The key is never logged or echoed.
+public struct McpKeySet: Codable, Hashable, Sendable {
+    public var name: String
+    public var project: ProjectID?
+    public var key: String
+
+    public init(name: String, project: ProjectID? = nil, key: String) {
+        self.name = name
+        self.project = project
+        self.key = key
+    }
+}
+
+// MARK: The OS sandbox (`sandbox.*`)
+
+public enum SandboxKind: String, WireEnum {
+    case seatbelt
+    case bwrap
+    case landlock
+    case none
+    case unknown
+}
+
+public enum SandboxState: String, WireEnum {
+    /// `[sandbox] enabled = false`: commands run as before.
+    case off
+    case checking
+    /// Commands run wrapped.
+    case verified
+    /// Commands are refused.
+    case failed
+    /// No mechanism here: commands run unsandboxed.
+    case unavailable
+    case unknown
+}
+
+/// One probe of the sandbox check.
+public struct SandboxProbe: Codable, Hashable, Sendable {
+    public var name: String
+    public var ok: Bool
+    public var detail: String?
+
+    public init(name: String, ok: Bool, detail: String? = nil) {
+        self.name = name
+        self.ok = ok
+        self.detail = detail
+    }
+}
+
+/// The OS sandbox's status (`Hello.sandbox`, `sandbox.status`, `app.event` `sandbox`).
+public struct SandboxStatus: Codable, Hashable, Sendable {
+    public var kind: SandboxKind
+    public var state: SandboxState
+    public var enabled: Bool
+    public var network: Bool
+    /// Auto mode is offered on the sandbox's strength.
+    public var auto: Bool
+    public var reason: String?
+    public var remedy: String?
+    public var detail: String?
+    /// When it was last checked, local time.
+    public var checked: String?
+    public var probes: [SandboxProbe]
+
+    public init(
+        kind: SandboxKind = .none, state: SandboxState = .off, enabled: Bool = false,
+        network: Bool = false, auto: Bool = false, reason: String? = nil,
+        remedy: String? = nil, detail: String? = nil, checked: String? = nil,
+        probes: [SandboxProbe] = []
+    ) {
+        self.kind = kind
+        self.state = state
+        self.enabled = enabled
+        self.network = network
+        self.auto = auto
+        self.reason = reason
+        self.remedy = remedy
+        self.detail = detail
+        self.checked = checked
+        self.probes = probes
+    }
+}
+
+// MARK: Updates (`app.check_updates`)
+
+/// What a check for updates found; `latest` and `url` are `nil` while LOW has no releases
+/// address.
+public struct UpdateInfo: Codable, Hashable, Sendable {
+    public var current: String
+    public var latest: String?
+    /// The release page of `latest`.
+    public var url: String?
+
+    public init(current: String, latest: String? = nil, url: String? = nil) {
+        self.current = current
+        self.latest = latest
+        self.url = url
+    }
+}

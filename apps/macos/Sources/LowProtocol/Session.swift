@@ -537,6 +537,9 @@ public struct Status: Codable, Hashable, Sendable {
     public var compacting: Bool
     /// What keeps the session from going on as it is, for its banner (ui-spec.md 6.11).
     public var problem: SessionProblem?
+    /// Whether this session offers auto mode; `nil` when the host does not say (then
+    /// `Hello.autoAllowed`).
+    public var autoAllowed: Bool?
 
     public init(
         busy: Bool = false, phase: Phase = .idle, phaseLabel: String? = nil,
@@ -544,7 +547,8 @@ public struct Status: Codable, Hashable, Sendable {
         model: String, reasoning: ReasoningLevel? = nil, meter: ContextMeter = ContextMeter(),
         stats: SessionStats = SessionStats(), lastTurn: TurnStats? = nil,
         server: ServerStatus? = nil, reasoningControl: ReasoningControl? = nil,
-        loading: LoadingInfo? = nil, compacting: Bool = false, problem: SessionProblem? = nil
+        loading: LoadingInfo? = nil, compacting: Bool = false, problem: SessionProblem? = nil,
+        autoAllowed: Bool? = nil
     ) {
         self.busy = busy
         self.phase = phase
@@ -562,6 +566,7 @@ public struct Status: Codable, Hashable, Sendable {
         self.loading = loading
         self.compacting = compacting
         self.problem = problem
+        self.autoAllowed = autoAllowed
     }
 
     enum CodingKeys: String, CodingKey {
@@ -581,6 +586,7 @@ public struct Status: Codable, Hashable, Sendable {
         case loading
         case compacting
         case problem
+        case autoAllowed = "auto_allowed"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -602,6 +608,7 @@ public struct Status: Codable, Hashable, Sendable {
         loading = try c.decodeIfPresent(LoadingInfo.self, forKey: .loading)
         compacting = try c.decodeIfPresent(Bool.self, forKey: .compacting) ?? false
         problem = try c.decodeIfPresent(SessionProblem.self, forKey: .problem)
+        autoAllowed = try c.decodeIfPresent(Bool.self, forKey: .autoAllowed)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -622,6 +629,7 @@ public struct Status: Codable, Hashable, Sendable {
         try c.encodeIfPresent(loading, forKey: .loading)
         if compacting { try c.encode(true, forKey: .compacting) }
         try c.encodeIfPresent(problem, forKey: .problem)
+        try c.encodeIfPresent(autoAllowed, forKey: .autoAllowed)
     }
 }
 
@@ -679,10 +687,13 @@ public enum PendingView: Codable, Hashable, Sendable, Identifiable {
         public var risk: [String]
         /// The rule "always allow" would add, e.g. `bash(cargo test*)`.
         public var suggestedRule: String?
+        /// The sub-agent that asks, by its task's description; `nil` for the session's own.
+        public var agent: String?
 
         public init(
             id: RequestID, title: String, kind: ToolKind, previewKind: PreviewKind,
-            preview: [DiffLine] = [], risk: [String] = [], suggestedRule: String? = nil
+            preview: [DiffLine] = [], risk: [String] = [], suggestedRule: String? = nil,
+            agent: String? = nil
         ) {
             self.id = id
             self.title = title
@@ -691,6 +702,7 @@ public enum PendingView: Codable, Hashable, Sendable, Identifiable {
             self.preview = preview
             self.risk = risk
             self.suggestedRule = suggestedRule
+            self.agent = agent
         }
 
         enum CodingKeys: String, CodingKey {
@@ -701,6 +713,7 @@ public enum PendingView: Codable, Hashable, Sendable, Identifiable {
             case preview
             case risk
             case suggestedRule = "suggested_rule"
+            case agent
         }
     }
 

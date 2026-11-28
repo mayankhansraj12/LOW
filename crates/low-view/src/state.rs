@@ -146,6 +146,10 @@ pub struct AppState {
     pub problem: Option<low_types::SessionProblem>,
     /// Where the model runs, for its icon; `None` when the host does not say.
     pub place: Option<low_types::ModelPlace>,
+    /// Whether this session offers auto mode (the OS sandbox is verified, or the host was
+    /// started with `--dangerously-auto`); `None` when the engine does not say, and the
+    /// frontend's own answer stands.
+    pub auto_allowed: Option<bool>,
 }
 
 /// A local model that loads, and the memory it needs of the budget, in MiB, once the
@@ -224,6 +228,7 @@ impl AppState {
             loading: None,
             problem: snap.problem.clone(),
             place: snap.place,
+            auto_allowed: snap.auto_allowed,
         };
         for item in &snap.items {
             s.replay_item(item);

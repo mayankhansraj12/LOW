@@ -144,9 +144,12 @@ struct WireTests {
     func methodTable() {
         let names = RPC.all.map { $0.name }
         #expect(Set(names).count == names.count)
-        #expect(names.count == 49)
+        #expect(names.count == 56)
         #expect(RPC.SessionOpen.timeout == .seconds(180))
         #expect(RPC.ModelsFiles.timeout == .seconds(60))
+        #expect(RPC.McpRefresh.timeout == .seconds(60))
+        #expect(RPC.SandboxCheck.timeout == .seconds(60))
+        #expect(RPC.McpList.timeout == .seconds(10))
         #expect(RPC.SessionAttach.timeout == .seconds(10))
         #expect(RPC.method(named: "session.frobnicate") == nil)
     }
@@ -165,6 +168,35 @@ struct WireTests {
             try decode(LocalState.self, #"{"type":"hibernating"}"#) == .unknown(type: "hibernating")
         )
         #expect(try decode(AppEvent.self, #"{"type":"models_changed"}"#) == .modelsChanged)
+    }
+
+    @Test("MCP servers, the sandbox's status and updates decode as the host writes them")
+    func waveFive() throws {
+        let sandbox = try decode(
+            SandboxStatus.self,
+            #"{"kind":"seatbelt","state":"verified","enabled":true,"network":false,"auto":true,"checked":"2026-11-28 22:10","probes":[{"name":"write_outside_refused","ok":true},{"name":"network_refused","ok":false,"detail":"connected"}]}"#
+        )
+        #expect(sandbox.state == .verified && sandbox.auto)
+        #expect(sandbox.probes.map(\.ok) == [true, false])
+        #expect(sandbox.reason == nil)
+        #expect(
+            try decode(
+                AppEvent.self,
+                #"{"type":"sandbox","data":{"kind":"none","state":"off","enabled":false,"network":false,"auto":false,"probes":[]}}"#
+            )
+                == .sandbox(SandboxStatus()))
+        #expect(try decode(AppEvent.self, #"{"type":"mcp_changed"}"#) == .mcpChanged)
+        #expect(try json(AppEvent.mcpChanged) == #"{"type":"mcp_changed"}"#)
+        let server = try decode(
+            McpServer.self,
+            #"{"name":"tracker","scope":"user","transport":"http","target":"https://mcp.example.com/mcp","enabled":true,"state":"needs_oauth","key":"missing","tools_total":1,"offered":{"full":1,"lean":0},"spec_tokens":{"full":90,"lean":0},"tools":[{"name":"create_issue","exposed":"mcp__tracker__create_issue","offered":["full"],"hints":["destructive"]}]}"#
+        )
+        #expect(server.state == .needsOauth && server.key == .missing)
+        #expect(server.tools.first?.offered == [.full])
+        #expect(server.log == nil && server.protocol == nil)
+        #expect(try decode(McpState.self, #""hibernating""#) == .unknown)
+        #expect(try decode(ToolKind.self, #""mcp""#) == .mcp)
+        #expect(try json(UpdateInfo(current: "0.2.0")) == #"{"current":"0.2.0"}"#)
     }
 
     @Test("session problems and remedies a newer host sends decode as unknown")
