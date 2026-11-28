@@ -123,4 +123,62 @@ struct WiringTests {
         #expect(composer.draft.hasPrefix("Plan the parser @src/lexer.rs"))
         #expect(composer.draft.hasSuffix("and the lexer"))
     }
+
+    // MARK: 2. Composer and transcript
+
+    @Test("a message the host takes brings the transcript back to the end")
+    func sendingFollowsTheEnd() async throws {
+        let (_, model) = try await attached()
+        let transcript = model.transcript
+        transcript.userScrolled(.up, distanceFromEnd: 500)
+        #expect(!transcript.follow.following)
+        let ends = transcript.endRequests
+        model.composer.edited("Run the tests", caret: 13)
+        model.composer.submit()
+        await model.settle()
+        #expect(transcript.follow.following)
+        #expect(transcript.endRequests == ends + 1)
+    }
+
+    @Test("Comment to the agent puts the hunk's lines in the composer")
+    func diffComment() async throws {
+        let (_, model) = try await attached()
+        model.composer.edited("See", caret: 3)
+        model.inspector.select("src/lexer.rs")
+        model.inspector.comment(hunk: "@@ -40,8 +40,10 @@")
+        #expect(model.composer.draft == "See @src/lexer.rs:40-49 ")
+    }
+
+    @Test("after a rewind the message is back in an empty composer")
+    func rewoundIntoTheComposer() async throws {
+        let (host, model) = try await attached()
+        model.transcript.rewind(to: try #require(model.transcript.cell(at: 0)))
+        await model.settle()
+        await model.inspector.confirmRewind()
+        #expect(model.composer.draft == "Fix the lexer\nIt drops tabs.")
+        #expect(try ops(host).last == .rewind(to: 1, conversation: true, files: true))
+        // "Files only" keeps the conversation, and the message in it.
+        model.composer.edited("", caret: 0)
+        model.transcript.rewind(to: try #require(model.transcript.cell(at: 2)))
+        await model.settle()
+        model.inspector.chooseRewind(.filesOnly)
+        await model.inspector.confirmRewind()
+        #expect(model.composer.draft == "")
+    }
+
+    @Test("over a draft, a toast offers the rewound message and inserts it")
+    func rewoundOverADraft() async throws {
+        let (_, app, model) = try await app()
+        model.composer.edited("half typed", caret: 10)
+        model.transcript.rewind(to: try #require(model.transcript.cell(at: 2)))
+        await model.settle()
+        await model.inspector.confirmRewind()
+        #expect(model.composer.draft == "half typed")
+        let toast = try #require(app.toasts.last)
+        #expect(toast.action == .insertMessage(id, "Now add a test"))
+        #expect(toast.action?.label == "Insert the old message")
+        await app.perform(try #require(toast.action), from: toast.id)
+        #expect(model.composer.draft == "half typed Now add a test")
+        #expect(app.toasts.isEmpty)
+    }
 }

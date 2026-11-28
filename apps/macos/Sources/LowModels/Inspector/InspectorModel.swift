@@ -85,6 +85,9 @@ public enum DiffLoad: Equatable, Sendable {
     @ObservationIgnored public var onComment: (@MainActor (String) -> Void)?
     /// "Open the model manager". The button is hidden until it is set.
     @ObservationIgnored public var onOpenModels: (@MainActor () -> Void)?
+    /// A rewind took the conversation back before a message: its text, for the composer
+    /// (6.10, "Afterwards").
+    @ObservationIgnored public var onRewound: (@MainActor (String) -> Void)?
 
     @ObservationIgnored private let session: SessionID
     @ObservationIgnored private let client: any LowClient
@@ -413,9 +416,10 @@ public enum DiffLoad: Equatable, Sendable {
     public func confirmRewind() async {
         guard let state = rewind, !busy else { return }
         rewind = nil
-        await send(
-            .rewind(
-                to: state.to, conversation: state.choice.conversation, files: state.choice.files))
+        let op = Op.rewind(
+            to: state.to, conversation: state.choice.conversation, files: state.choice.files)
+        guard (try? await client.op(session, op)) != nil else { return }
+        if state.choice.conversation { onRewound?(state.text) }
     }
 
     /// "Stop turn", beside the disabled "Rewind".

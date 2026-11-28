@@ -76,6 +76,8 @@ import Observation
     /// Carries out what the composer cannot: help, the theme picker, rewinding, a new
     /// session with another model, and so on.
     @ObservationIgnored public var onIntent: (@MainActor (ComposerIntent) -> Void)?
+    /// Told when the host took a message: the transcript follows the end again.
+    @ObservationIgnored public var onSent: (@MainActor () -> Void)?
 
     // MARK: Limits
 
@@ -314,6 +316,7 @@ import Observation
         }
         let result = try await client.send(session, text: text)
         lastResult = result
+        if result.action == .sent { onSent?() }
         let arrived = arrivedWhileSending ?? []
         if !hostQueue, result.action == .sent, wasBusy, ComposerModel.isMessage(text),
             !arrived.contains(where: { $0 == text || $0.hasPrefix(text) })

@@ -66,6 +66,9 @@ public enum AttachState: Equatable, Sendable {
 
     /// Set by the app: show the inspector on a tab (a changed file's diff, Compact…).
     @ObservationIgnored public var onOpenInspector: (@MainActor (InspectorTab) -> Void)?
+    /// Set by the app: a rewound message could not go into the composer, which holds a
+    /// draft, so a toast offers it ("Insert the old message", 6.10).
+    @ObservationIgnored public var onOldMessage: (@MainActor (String) -> Void)?
 
     public init(id: SessionID, client: any LowClient, env: AppEnvironment) {
         self.id = id
@@ -149,6 +152,16 @@ public enum AttachState: Equatable, Sendable {
 
     private func connectParts() {
         transcript.onRequest = { [weak self] in self?.serveTranscript() }
+        composer.onSent = { [weak transcript] in transcript?.didSend() }
+        // "Comment to the agent": the reference, then the user's words.
+        inspector.onComment = { [weak composer] in composer?.insertText($0 + " ") }
+        inspector.onRewound = { [weak self] in self?.restore($0) }
+    }
+
+    /// After a rewind the message goes back into an empty composer; over a draft the app
+    /// offers it instead.
+    private func restore(_ message: String) {
+        if !composer.fillIfEmpty(message) { onOldMessage?(message) }
     }
 
     /// Carry out what the transcript asks of another part, once: the rewind dialog, a

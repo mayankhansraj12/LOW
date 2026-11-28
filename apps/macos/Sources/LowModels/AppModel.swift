@@ -32,6 +32,9 @@ public struct Toast: Identifiable, Hashable, Sendable {
         case startSession
         /// "Show": the model manager, for a download that failed.
         case showDownloads
+        /// "Insert the old message": a rewound message, into its session's composer, which
+        /// held a draft (6.10).
+        case insertMessage(SessionID, String)
 
         /// The button's words.
         public var label: String {
@@ -40,6 +43,7 @@ public struct Toast: Identifiable, Hashable, Sendable {
             case .unarchive: "Undo"
             case .newSession: "New session"
             case .startSession: "Start a session"
+            case .insertMessage: "Insert the old message"
             }
         }
     }
@@ -311,6 +315,12 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             model.inspector.onOpenModels = { [weak self] in self?.openModels(on: .running) }
             model.onOpenInspector = { [weak self, id = model.id] tab in
                 self?.openInspector(on: tab, for: id)
+            }
+            model.onOldMessage = { [weak self, id = model.id] text in
+                self?.toast(
+                    Toast(
+                        id: 0, kind: .info, title: "Your draft was kept",
+                        message: RewindState.firstLine(text), action: .insertMessage(id, text)))
             }
         }
         sessions.willLeave = { model in
@@ -952,6 +962,8 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             await newSession()
         case .showDownloads:
             openModels(on: .downloads)
+        case .insertMessage(let id, let text):
+            sessions.model(for: id)?.composer.insertText(text)
         }
     }
 

@@ -99,6 +99,8 @@ public struct RewindState: Equatable, Sendable {
     public var to: ItemID
     /// The message's first line, shown under the title.
     public var message: String
+    /// The whole message, which goes back into the composer after a rewind.
+    public var text: String
     public var choice: RewindChoice
     /// The answer to `Op.rewindPreview`: the files a rewind with files would put back.
     /// `nil` while it is on its way.
@@ -112,6 +114,7 @@ public struct RewindState: Equatable, Sendable {
     ) {
         self.to = to
         self.message = RewindState.firstLine(message)
+        self.text = message
         self.choice = choice
         self.files = files
         self.previewFailed = previewFailed
