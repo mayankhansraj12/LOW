@@ -77,5 +77,11 @@ struct CodeBlockView: View {
         .lowContextMenu([
             .item(MenuItem(TranscriptA11y.copyCode) { model.copy(code.source) })
         ])
+        // A focus stop of the transcript's Up and Down; Mod+C then copies all of it (5.22).
+        .focusRing(
+            model.focus == TranscriptFocus(row: cell.index, code: code.block),
+            corner: Tokens.Radius.md
+        )
+        .id(TranscriptFocus(row: cell.index, code: code.block))
     }
 }

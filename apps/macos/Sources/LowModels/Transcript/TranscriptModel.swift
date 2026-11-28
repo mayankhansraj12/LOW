@@ -63,6 +63,9 @@ import Observation
     public private(set) var endRequests = 0
     /// A user message the view should scroll to, its top at the top (⌥↑, ⌥↓).
     public private(set) var cellRequest: CellRequest?
+    /// The block that has the focus ring while the transcript has keyboard focus (6.1.3):
+    /// Up and Down move it; `nil` until the first arrow.
+    public private(set) var focus: TranscriptFocus?
 
     /// "Show reasoning" (Ctrl+T): whether reasoning rows start open.
     public var showThinking: Bool {
@@ -599,4 +602,95 @@ public enum TranscriptRequest: Hashable, Sendable {
     /// A new session's suggestion: this text in the composer, not sent; `plan` also
     /// switches to Plan mode (6.12).
     case compose(text: String, plan: Bool)
+}
+
+/// A focus stop in the transcript (6.1.3): a row, or a code block inside an assistant
+/// message, which Mod+C copies whole (5.22).
+public struct TranscriptFocus: Hashable, Sendable {
+    /// `TranscriptRow.id`.
+    public var row: Int
+    /// The code block's index in the message's blocks; `nil`: the row itself.
+    public var code: Int?
+
+    public init(row: Int, code: Int? = nil) {
+        self.row = row
+        self.code = code
+    }
+}
+
+// MARK: Moving between blocks
+
+extension TranscriptModel {
+    /// Every focus stop, in reading order: each row, and after an assistant message its
+    /// code blocks.
+    public var focusStops: [TranscriptFocus] {
+        var out: [TranscriptFocus] = []
+        for row in rows {
+            out.append(TranscriptFocus(row: row.id))
+            guard case .cell(let index) = row, let cell = cell(at: index),
+                cell.kind == .assistant
+            else { continue }
+            for (i, block) in cell.blocks.enumerated() {
+                if case .code = block.kind { out.append(TranscriptFocus(row: row.id, code: i)) }
+            }
+        }
+        return out
+    }
+
+    /// Up (`down` false) or Down with the transcript focused. The first arrow starts at the
+    /// end while the view follows, else at the first block laid out.
+    public func moveFocus(down: Bool) {
+        let stops = focusStops
+        guard !stops.isEmpty else { return }
+        if let focus, let i = stops.firstIndex(of: focus) {
+            self.focus = stops[down ? min(i + 1, stops.count - 1) : max(i - 1, 0)]
+            return
+        }
+        if follow.following {
+            focus = stops.last
+        } else if let first = rows.first(where: { laidOut.contains($0.firstIndex) }) {
+            focus = TranscriptFocus(row: first.id)
+        } else {
+            focus = stops.first
+        }
+    }
+
+    /// The transcript lost keyboard focus: no ring.
+    public func clearFocus() {
+        focus = nil
+    }
+
+    /// Enter or Space on the focused block: open or close a tool, a group, reasoning or a
+    /// report; a code block is copied. Whether there was something to do.
+    @discardableResult public func activateFocus() -> Bool {
+        guard let focus else { return false }
+        if focus.code != nil, let text = focusedCopy {
+            copy(text)
+            return true
+        }
+        guard let row = rows.first(where: { $0.id == focus.row }) else { return false }
+        switch row {
+        case .group(let group):
+            toggle(group: group.cells.lowerBound)
+            return true
+        case .cell(let index):
+            guard let cell = cell(at: index) else { return false }
+            switch cell.kind {
+            case .tool, .thinking, .report:
+                toggle(cell)
+                return true
+            default:
+                return false
+            }
+        }
+    }
+
+    /// What Mod+C copies with the transcript focused and nothing selected: all of the
+    /// focused code block (5.22). `nil` when no code block has the focus.
+    public var focusedCopy: String? {
+        guard let focus, let block = focus.code, let cell = cell(at: focus.row),
+            cell.blocks.indices.contains(block)
+        else { return nil }
+        return cell.blocks[block].plainText
+    }
 }

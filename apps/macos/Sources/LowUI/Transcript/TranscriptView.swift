@@ -190,6 +190,30 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
                 model.jumpToLatest()
                 return .handled
             }
+            // Up and Down move between blocks, Enter and Space run the focused one's main
+            // action, Mod+C copies a focused code block (6.1.3, 5.22).
+            .onKeyPress(keys: [.upArrow, .downArrow, .return, .space], phases: .down) { press in
+                guard focused, press.modifiers.isDisjoint(with: [.command, .option, .control])
+                else { return .ignored }
+                switch press.key {
+                case .upArrow: model.moveFocus(down: false)
+                case .downArrow: model.moveFocus(down: true)
+                default: return model.activateFocus() ? .handled : .ignored
+                }
+                return .handled
+            }
+            .onCopyCommand(perform: copyFocused)
+            .onChange(of: model.focus) { _, focus in
+                guard let focus else { return }
+                if focus.code != nil {
+                    proxy.scrollTo(focus)
+                } else {
+                    proxy.scrollTo(focus.row)
+                }
+            }
+            .onChange(of: focused) { _, now in
+                if !now { model.clearFocus() }
+            }
             // A click does not take focus from the composer; F6 does.
             .focusable(interactions: .activate)
             .focusEffectDisabled()
@@ -201,6 +225,13 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
             // way to put back where an earlier one was, so it follows from there.
             .onAppear { if !model.follow.following { model.jumpToLatest() } }
         }
+    }
+
+    /// Mod+C with a code block focused and nothing selected: all of it. `nil` (the menu's
+    /// Copy disabled) otherwise.
+    private var copyFocused: (() -> [NSItemProvider])? {
+        guard focused, let text = model.focusedCopy else { return nil }
+        return { [NSItemProvider(object: text as NSString)] }
     }
 
     /// A new sample: tell the model about the user's scrolling, and while it follows, keep
@@ -319,6 +350,7 @@ struct TranscriptRowView: View {
 
     var body: some View {
         content
+            .focusRing(model.focus == TranscriptFocus(row: row.id), corner: Tokens.Radius.md)
             .padding(.top, isFirst ? 0 : gap)
             .onAppear {
                 probe?.appeared(row.id)
