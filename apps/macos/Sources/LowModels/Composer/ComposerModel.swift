@@ -594,6 +594,27 @@ import Observation
         return paths.count - taken.count
     }
 
+    /// Text from elsewhere in the window (a diff comment's `@src/lexer.rs:40-47`, a
+    /// suggestion) at the caret, after a space when a word comes before it, then focus.
+    public func insertText(_ text: String) {
+        guard !text.isEmpty else { return }
+        let units = Array(draft.utf16)
+        let at = min(caret, units.count)
+        let space = at > 0 && !ComposerTrigger.isSpace(units[at - 1]) ? " " : ""
+        replace(at..<at, with: space + text)
+        requestFocus()
+    }
+
+    /// Put text in an empty box, with the caret at its end, then focus (a rewound message,
+    /// 6.10). False when a draft is there: it stays.
+    @discardableResult
+    public func fillIfEmpty(_ text: String) -> Bool {
+        guard draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        setText(text, caret: text.utf16.count)
+        requestFocus()
+        return true
+    }
+
     /// A path relative to the project when it is inside it.
     func relative(_ path: String) -> String {
         guard !cwd.isEmpty else { return path }

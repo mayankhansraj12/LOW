@@ -60,6 +60,12 @@ public enum AttachState: Equatable, Sendable {
     @ObservationIgnored private var early: [SessionUpdate] = []
     @ObservationIgnored private let client: any LowClient
     @ObservationIgnored private let env: AppEnvironment
+    /// Work started by one part for another (the rewind dialog's preview).
+    @ObservationIgnored private var work: [Int: Task<Void, Never>] = [:]
+    @ObservationIgnored private var nextWork = 0
+
+    /// Set by the app: show the inspector on a tab (a changed file's diff, Compact…).
+    @ObservationIgnored public var onOpenInspector: (@MainActor (InspectorTab) -> Void)?
 
     public init(id: SessionID, client: any LowClient, env: AppEnvironment) {
         self.id = id
@@ -72,6 +78,7 @@ public enum AttachState: Equatable, Sendable {
         status = StatusModel(session: id, client: client, env: env)
         inspector = InspectorModel(session: id, client: client, env: env)
         terminal = TerminalModel(session: id, client: client, env: env)
+        connectParts()
     }
 
     /// Every part, in the order updates reach them.
@@ -136,6 +143,54 @@ public enum AttachState: Equatable, Sendable {
 
     public func apply(_ frame: TermFrame) {
         terminal.apply(frame)
+    }
+
+    // MARK: How the parts reach each other
+
+    private func connectParts() {
+        transcript.onRequest = { [weak self] in self?.serveTranscript() }
+    }
+
+    /// Carry out what the transcript asks of another part, once: the rewind dialog, a
+    /// changed file's diff in the inspector, a mention or a suggestion in the composer.
+    public func serveTranscript() {
+        guard let request = transcript.takeRequest() else { return }
+        switch request {
+        case .rewind(let item, let firstLine):
+            // The whole message, for the composer after the rewind; the dialog shows its
+            // first line.
+            let cell = transcript.cells.first { $0.kind == .user && $0.item == item }
+            let message = cell?.userText.typed ?? firstLine
+            run { [inspector] in await inspector.beginRewind(to: item, message: message) }
+        case .showDiff(let path):
+            inspector.show(.changes)
+            inspector.select(path)
+            onOpenInspector?(.changes)
+        case .mention(let path):
+            composer.mention([path])
+        case .compose(let text, let plan):
+            if !composer.fillIfEmpty(text) { composer.insertText(text) }
+            if plan { composer.setMode(.plan) }
+        }
+    }
+
+    /// Wait for the work the parts started for each other, and for theirs. For tests.
+    public func settle() async {
+        while let (id, task) = work.first {
+            await task.value
+            work[id] = nil
+        }
+        await inspector.settle()
+        await composer.settle()
+    }
+
+    private func run(_ body: @escaping @MainActor () async -> Void) {
+        nextWork += 1
+        let id = nextWork
+        work[id] = Task { [weak self] in
+            await body()
+            self?.work[id] = nil
+        }
     }
 
     /// A `seq` was skipped or a patch is unknown: attach again for the full state.

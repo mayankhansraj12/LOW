@@ -54,7 +54,11 @@ import Observation
     public private(set) var openGroups: Set<Int> = []
     /// Something for another part of the window to do (the rewind dialog, the inspector,
     /// the composer).
-    public private(set) var request: TranscriptRequest?
+    public private(set) var request: TranscriptRequest? {
+        didSet { if request != nil { onRequest?() } }
+    }
+    /// Told each time a request is made; `SessionModel` takes it at once.
+    @ObservationIgnored public var onRequest: (@MainActor () -> Void)?
     /// Bumped when the view should scroll to the end (a message was sent).
     public private(set) var endRequests = 0
 

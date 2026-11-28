@@ -338,6 +338,8 @@ struct TranscriptRowsTests {
         let r = try await Replay("chat_tools_approval", id: tools, env: env)
         r.play()
         let t = r.transcript
+        // The requests themselves, without the session that serves them (`WiringTests`).
+        t.onRequest = nil
         t.openFile("src/parse.rs")
         #expect(t.takeRequest() == .showDiff(path: "src/parse.rs"))
         #expect(t.request == nil)

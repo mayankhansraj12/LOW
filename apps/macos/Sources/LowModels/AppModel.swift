@@ -309,6 +309,9 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             if !draft.isEmpty { model.composer.draft = draft }
             // The Model tab's "Open the model manager", on Running.
             model.inspector.onOpenModels = { [weak self] in self?.openModels(on: .running) }
+            model.onOpenInspector = { [weak self, id = model.id] tab in
+                self?.openInspector(on: tab, for: id)
+            }
         }
         sessions.willLeave = { model in
             window.setDraft(model.composer.draft, for: model.id)
@@ -721,6 +724,14 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
 
     public func setInspectorTab(_ tab: InspectorTab) {
         window.setTab(tab, for: selection)
+    }
+
+    /// Open the inspector on a tab, for a session: the window's tab and the session's
+    /// inspector both move to it.
+    public func openInspector(on tab: InspectorTab, for id: SessionID) {
+        sessions.model(for: id)?.inspector.show(tab)
+        window.setTab(tab, for: id)
+        window.setInspector(true)
     }
 
     /// ⇧⌘M: the model manager, on `tab` or on the view it showed last.
