@@ -283,6 +283,35 @@ async fn http_legacy_keeps_its_session_and_ends_it() {
 }
 
 #[tokio::test]
+async fn an_ended_legacy_session_is_started_again_for_a_listing_but_never_for_a_call() {
+    let fake = Arc::new(Fake::new(FakeEra::Legacy));
+    let url = fake.clone().serve_http().await;
+    let r = rig("http-session");
+    let cfg = http_cfg("old", &url, |_| {});
+    r.manager.refresh(&cfg, None, "old").await.unwrap();
+    fake.end_session();
+    r.manager.refresh(&cfg, None, "old").await.unwrap();
+    let inits = fake.methods().iter().filter(|m| *m == "initialize").count();
+    assert_eq!(inits, 2, "{:?}", fake.methods());
+    fake.end_session();
+    let src = r.manager.source(&cfg, &r.root, true).unwrap();
+    let tools = src.tools(Profile::Full).tools;
+    let cx = crate::tools::testutil::cx(&r.root);
+    match tools[0].run(json!({"text": "x"}), &cx).await {
+        Err(ToolError::Failed(m)) => assert!(m.contains("not repeated"), "{m}"),
+        other => panic!("{:?}", other.map(|o| o.text)),
+    }
+    let calls = fake.methods().iter().filter(|m| *m == "tools/call").count();
+    assert_eq!(calls, 1, "a call is never sent twice");
+    // The next call starts a new session.
+    assert_eq!(
+        tools[0].run(json!({"text": "x"}), &cx).await.unwrap().text,
+        "echo: x"
+    );
+    r.manager.shutdown().await;
+}
+
+#[tokio::test]
 async fn http_dual_era_and_sse_answers_are_modern() {
     let mut fake = Fake::new(FakeEra::Dual);
     fake.sse = true;

@@ -108,6 +108,12 @@ impl Fake {
             .collect()
     }
 
+    /// End the legacy HTTP session, as a server that restarted would: requests with the
+    /// old id get `404`.
+    pub fn end_session(&self) {
+        *self.session.lock().unwrap() = None;
+    }
+
     pub fn seen(&self) -> Vec<Seen> {
         self.seen.lock().unwrap().clone()
     }
