@@ -72,6 +72,7 @@ fn snapshot(changes: Vec<FileChangeSummary>) -> Snapshot {
         busy: false,
         problem: None,
         place: None,
+        auto_allowed: None,
     }
 }
 

@@ -183,6 +183,7 @@ fn host(m: &mut AppModel, e: AppEvent) -> Vec<Effect> {
             m.config_problem = problem;
             Vec::new()
         }
+        AppEvent::McpChanged | AppEvent::Sandbox(_) => Vec::new(),
     }
 }
 

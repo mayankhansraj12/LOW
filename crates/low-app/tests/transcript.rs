@@ -69,6 +69,7 @@ fn snapshot(busy: bool) -> Snapshot {
         busy,
         problem: None,
         place: None,
+        auto_allowed: None,
     }
 }
 
@@ -183,6 +184,7 @@ fn approval(id: u64, call: &str, title: &str) -> ApprovalRequest {
         preview_kind: PreviewKind::Diff,
         risk: Vec::new(),
         suggested_rule: None,
+        agent: None,
     }
 }
 

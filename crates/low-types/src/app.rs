@@ -489,6 +489,11 @@ pub enum AppEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         problem: Option<crate::ConfigProblem>,
     },
+    /// An MCP server's state or tool list changed. No data: ask for the servers again
+    /// (`Host::mcp_servers`, `mcp.list`).
+    McpChanged,
+    /// The OS sandbox's status changed: a check started or ended.
+    Sandbox(SandboxStatus),
 }
 
 /// What another LOW process asks a running app to do (`low app`, `/app`).
@@ -593,6 +598,228 @@ pub enum ModelRowSource {
     ApiKey,
     /// A server config.toml names: OpenAI-compatible, llama-server or Ollama.
     Server,
+}
+
+/// Where an MCP server is configured.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpScope {
+    /// config.toml.
+    #[default]
+    User,
+    /// The project's `.low/settings.toml` or `.low/settings.local.toml`.
+    Project,
+}
+
+/// How LOW talks to an MCP server.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpTransport {
+    /// A child process, JSON-RPC lines on its stdin and stdout.
+    #[default]
+    Stdio,
+    /// Streamable HTTP.
+    Http,
+}
+
+/// What an MCP server is doing, as the host knows it. Reading it never starts a server.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpState {
+    /// No tool list cached yet: it is listed at the first turn that needs it, or on
+    /// Refresh.
+    #[default]
+    NeverListed,
+    /// A tool list is cached; no process or connection now.
+    Listed,
+    Starting,
+    Running,
+    /// The last start or call failed (`error` says why).
+    Failed,
+    NeedsKey,
+    /// The server asks for an OAuth sign-in, which LOW does not do.
+    NeedsOauth,
+    /// `enabled = false`.
+    Disabled,
+    /// A project server with the name of one of the user's: the user's is used.
+    Shadowed,
+    /// A project server in a folder not trusted, or whose commands changed since it was.
+    NeedsTrust,
+}
+
+/// Where an MCP server's key comes from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpKeySource {
+    /// The server takes no key.
+    #[default]
+    None,
+    /// `key_env` in LOW's environment.
+    Env,
+    Keychain,
+    /// `credentials.toml`, where there is no keychain.
+    File,
+    /// A key is expected (`key_var`, `key_header` or `key_env`) and none is saved.
+    Missing,
+}
+
+/// The two tool-description profiles: `full` for cloud models, `lean` for local ones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpProfile {
+    Full,
+    Lean,
+}
+
+/// A number for each profile: tools offered, or the tokens their specs cost.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpCounts {
+    pub full: u32,
+    pub lean: u32,
+}
+
+/// The name and version an MCP server reports for itself.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpPeer {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub version: String,
+}
+
+/// An MCP server, as Settings › MCP servers lists it (`mcp.list`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct McpServerInfo {
+    /// The name in `[mcp.servers.<name>]`.
+    pub name: String,
+    pub scope: McpScope,
+    pub transport: McpTransport,
+    /// The command line (stdio) or the URL (http).
+    pub target: String,
+    pub enabled: bool,
+    pub state: McpState,
+    /// The protocol version last agreed, e.g. `2026-07-28`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<McpPeer>,
+    pub key: McpKeySource,
+    /// When the tool list was last fetched, local time (`2026-11-28 21:40`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listed: Option<String>,
+    pub tools_total: u32,
+    pub offered: McpCounts,
+    pub spec_tokens: McpCounts,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<McpToolInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// The server's last stderr lines, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub log: Vec<String>,
+}
+
+/// One tool of an MCP server.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpToolInfo {
+    /// The server's own name for it.
+    pub name: String,
+    /// The name the model sees: `mcp__<server>__<tool>`.
+    pub exposed: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// The profiles it is offered to; empty when a cap left it out or it was rejected.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub offered: Vec<McpProfile>,
+    /// Why it can never be offered, e.g. `input schema is not an object`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rejected: Option<String>,
+    /// What the server says of it (`read_only`, `destructive`, `idempotent`,
+    /// `open_world`). Shown as "says …", never used for a decision.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hints: Vec<String>,
+}
+
+/// The OS sandbox mechanism.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SandboxKind {
+    /// macOS `sandbox-exec`.
+    Seatbelt,
+    /// Linux bubblewrap.
+    Bwrap,
+    /// Linux Landlock.
+    Landlock,
+    #[default]
+    None,
+}
+
+/// Whether the OS sandbox can be relied on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SandboxState {
+    /// `[sandbox] enabled = false`: commands run as in v0.1.
+    #[default]
+    Off,
+    /// The probe battery is running; commands wait.
+    Checking,
+    /// Every probe passed: commands run wrapped.
+    Verified,
+    /// A probe disagreed: commands are refused.
+    Failed,
+    /// No mechanism on this system: commands run unsandboxed and the status says so.
+    Unavailable,
+}
+
+/// One probe of the sandbox check.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProbeResult {
+    /// e.g. `write_outside_refused`.
+    pub name: String,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// The OS sandbox's status (`sandbox.status`, Settings › Permissions, `low doctor`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SandboxStatus {
+    pub kind: SandboxKind,
+    pub state: SandboxState,
+    /// `[sandbox] enabled`.
+    pub enabled: bool,
+    /// `[sandbox] network`.
+    pub network: bool,
+    /// Auto mode is offered on the sandbox's strength (it is verified).
+    pub auto: bool,
+    /// Why it is not verified, in a sentence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// What the user can do about it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remedy: Option<String>,
+    /// e.g. `macOS 26.1 · /usr/bin/sandbox-exec`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// When it was last checked, local time (`2026-11-28 22:10`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub probes: Vec<ProbeResult>,
+}
+
+/// What a check for updates found (`app.check_updates`). `latest` and `url` are left out
+/// when LOW has no releases address.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateInfo {
+    /// This LOW's version, e.g. `0.2.0`.
+    pub current: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest: Option<String>,
+    /// The release page of `latest`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 #[cfg(test)]
@@ -793,6 +1020,76 @@ mod tests {
             serde_json::from_str(r#"{"app.palette":"cmd+shift+p","turn.stop":[]}"#).unwrap();
         assert_eq!(keys["app.palette"].chords(), ["cmd+shift+p"]);
         assert!(keys["turn.stop"].chords().is_empty());
+    }
+
+    #[test]
+    fn wave_five_types_round_trip() {
+        assert_eq!(
+            serde_json::to_string(&AppEvent::McpChanged).unwrap(),
+            r#"{"type":"mcp_changed"}"#
+        );
+        let status = SandboxStatus {
+            kind: SandboxKind::Seatbelt,
+            state: SandboxState::Verified,
+            enabled: true,
+            network: false,
+            auto: true,
+            detail: Some("macOS 26.1 · /usr/bin/sandbox-exec".into()),
+            checked: Some("2026-11-28 22:10".into()),
+            probes: vec![ProbeResult {
+                name: "write_outside_refused".into(),
+                ok: true,
+                detail: None,
+            }],
+            ..Default::default()
+        };
+        let e = AppEvent::Sandbox(status.clone());
+        let s = serde_json::to_string(&e).unwrap();
+        assert_eq!(
+            s,
+            r#"{"type":"sandbox","data":{"kind":"seatbelt","state":"verified","enabled":true,"network":false,"auto":true,"detail":"macOS 26.1 · /usr/bin/sandbox-exec","checked":"2026-11-28 22:10","probes":[{"name":"write_outside_refused","ok":true}]}}"#
+        );
+        assert_eq!(serde_json::from_str::<AppEvent>(&s).unwrap(), e);
+
+        let server: McpServerInfo = serde_json::from_str(
+            r#"{"name":"tracker","scope":"user","transport":"http","target":"https://mcp.example.com/mcp","enabled":true,
+                "state":"listed","protocol":"2026-07-28","server":{"name":"tracker-mcp","version":"1.4.0"},
+                "key":"keychain","listed":"2026-11-28 21:40","tools_total":31,
+                "offered":{"full":31,"lean":8},"spec_tokens":{"full":4210,"lean":960},
+                "tools":[{"name":"create_issue","exposed":"mcp__tracker__create_issue","title":"Create issue",
+                          "description":"…","offered":["full","lean"],"hints":["destructive"]}],
+                "error":"…","log":["…"]}"#,
+        )
+        .unwrap();
+        assert_eq!(server.state, McpState::Listed);
+        assert_eq!(server.key, McpKeySource::Keychain);
+        assert_eq!(server.offered, McpCounts { full: 31, lean: 8 });
+        assert_eq!(
+            server.tools[0].offered,
+            [McpProfile::Full, McpProfile::Lean]
+        );
+        let back: McpServerInfo =
+            serde_json::from_str(&serde_json::to_string(&server).unwrap()).unwrap();
+        assert_eq!(back, server);
+        for (state, word) in [
+            (McpState::NeverListed, "never_listed"),
+            (McpState::NeedsOauth, "needs_oauth"),
+            (McpState::NeedsTrust, "needs_trust"),
+        ] {
+            assert_eq!(
+                serde_json::to_string(&state).unwrap(),
+                format!("\"{word}\"")
+            );
+        }
+
+        let none = UpdateInfo {
+            current: "0.2.0".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::to_string(&none).unwrap(),
+            r#"{"current":"0.2.0"}"#
+        );
     }
 
     #[test]

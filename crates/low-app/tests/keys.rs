@@ -51,6 +51,7 @@ fn snapshot() -> Snapshot {
         busy: false,
         problem: None,
         place: None,
+        auto_allowed: None,
     }
 }
 

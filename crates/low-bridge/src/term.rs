@@ -1192,6 +1192,7 @@ mod tests {
             busy: false,
             problem: None,
             place: None,
+            auto_allowed: None,
         }
     }
 

@@ -710,6 +710,7 @@ mod tests {
             busy: true,
             problem: None,
             place: None,
+            auto_allowed: None,
         }
     }
 

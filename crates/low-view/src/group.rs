@@ -385,6 +385,7 @@ mod tests {
             busy: true,
             problem: None,
             place: None,
+            auto_allowed: None,
         };
         AppState::new(&snap, false)
     }
@@ -446,6 +447,7 @@ mod tests {
             preview_kind: PreviewKind::Text,
             risk: Vec::new(),
             suggested_rule: None,
+            agent: None,
         })
     }
 

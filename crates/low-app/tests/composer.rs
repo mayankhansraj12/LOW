@@ -66,6 +66,7 @@ fn snapshot(busy: bool) -> Snapshot {
         busy,
         problem: None,
         place: None,
+        auto_allowed: None,
     }
 }
 
@@ -715,6 +716,7 @@ fn the_status_line_follows_5_18_for_each_phase() {
             preview_kind: low_types::PreviewKind::Command,
             risk: Vec::new(),
             suggested_rule: None,
+            agent: None,
         }),
     );
     assert_eq!(status(&h), "Waiting for your approval · 0:00 this turn");

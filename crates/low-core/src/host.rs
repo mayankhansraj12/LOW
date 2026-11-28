@@ -2311,6 +2311,7 @@ mod tests {
                 preview_kind: low_types::PreviewKind::Diff,
                 risk: Vec::new(),
                 suggested_rule: None,
+                agent: None,
             })
         };
 
@@ -2481,6 +2482,7 @@ mod tests {
                 preview_kind: low_types::PreviewKind::Command,
                 risk: Vec::new(),
                 suggested_rule: None,
+                agent: None,
             })
         };
         let decided = |id, call: &str, allowed| Event::ApprovalDecided {

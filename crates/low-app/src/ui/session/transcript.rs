@@ -1835,6 +1835,7 @@ mod tests {
             preview_kind: low_types::PreviewKind::Diff,
             risk: Vec::new(),
             suggested_rule: None,
+            agent: None,
         });
         assert_eq!(f.pill(Some(&approval)), Some(Pill::Approval));
         let ask = Pending::Ask(low_types::AskRequest {

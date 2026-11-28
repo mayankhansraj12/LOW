@@ -937,6 +937,7 @@ fn first_message(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {
         busy: false,
         problem: None,
         place: Some(low_types::ModelPlace::Local),
+        auto_allowed: None,
     };
     let state = low_view::AppState::new(&snapshot, false);
     let key = egui::Id::unique("low-first-message");

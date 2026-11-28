@@ -404,6 +404,10 @@ impl Permissions {
                     }
                 }
             }
+            ToolKind::Mcp => Verdict::Ask {
+                risk: Vec::new(),
+                suggested: None,
+            },
         }
     }
 }

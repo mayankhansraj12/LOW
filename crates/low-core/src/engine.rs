@@ -920,6 +920,7 @@ impl Engine {
             busy: self.busy,
             problem: self.problem.clone(),
             place: self.place(),
+            auto_allowed: None,
         }
     }
 
@@ -2796,6 +2797,7 @@ impl Engine {
                     preview_kind: PreviewKind::Text,
                     risk: Vec::new(),
                     suggested_rule: None,
+                    agent: None,
                 };
                 self.pending.push(Pending::Approval(req.clone()));
                 self.emit(Event::ApprovalRequested(req));
@@ -2988,6 +2990,7 @@ impl Engine {
             preview_kind,
             risk,
             suggested_rule: suggested.clone(),
+            agent: None,
         };
         self.pending.push(Pending::Approval(req.clone()));
         self.emit(Event::ApprovalRequested(req));

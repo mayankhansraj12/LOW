@@ -108,6 +108,10 @@ pub struct ApprovalRequest {
     /// Rule that "allow for session/project" would add, e.g. `bash(cargo test*)`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suggested_rule: Option<String>,
+    /// The sub-agent that asks, by its task's description; `None` for the session's own
+    /// calls. The call is then the parent's `task` call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -544,6 +548,11 @@ pub struct Snapshot {
     /// Where the model runs, for its icon; `None` when not known (frontends guess).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<crate::ModelPlace>,
+    /// Whether this session offers auto mode (the OS sandbox is verified, or LOW was
+    /// started with `--dangerously-auto`). `None` from an engine that does not say;
+    /// frontends then use what the host told them at start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_allowed: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -798,6 +807,7 @@ mod tests {
             busy: false,
             problem: None,
             place: None,
+            auto_allowed: None,
         };
         // Written the way an older version wrote it: no `changes` key at all.
         let old = serde_json::to_string(&snap).unwrap();
@@ -838,6 +848,7 @@ mod tests {
             busy: false,
             problem: None,
             place: None,
+            auto_allowed: None,
         }
     }
 

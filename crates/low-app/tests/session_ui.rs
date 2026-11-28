@@ -46,6 +46,7 @@ fn snapshot(busy: bool) -> Snapshot {
         busy,
         problem: None,
         place: None,
+        auto_allowed: None,
     }
 }
 
@@ -252,6 +253,7 @@ fn a_session_waiting_for_approval_does_not_redraw() {
         preview_kind: PreviewKind::Diff,
         risk: Vec::new(),
         suggested_rule: None,
+        agent: None,
     };
     h.state_mut().apply(&Event::ApprovalRequested(request));
     h.run();

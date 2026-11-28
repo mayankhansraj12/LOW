@@ -28,6 +28,8 @@ pub enum ToolKind {
     Execute,
     Network,
     Meta,
+    /// A tool from a Model Context Protocol server (`mcp__<server>__<tool>`).
+    Mcp,
 }
 
 /// One-line description of a finished tool call for transcripts and status lines.
@@ -103,7 +105,17 @@ pub fn tool_title(name: &str, input: &Value) -> String {
                 .map_or(0, Vec::len);
             format!("todo ({n} items)")
         }
-        _ => name.to_string(),
+        "task" => {
+            let description: String = text("description").chars().take(60).collect();
+            format!("task {description}")
+        }
+        _ => match name
+            .strip_prefix("mcp__")
+            .and_then(|rest| rest.split_once("__"))
+        {
+            Some((server, tool)) => format!("mcp {server}:{tool}"),
+            None => name.to_string(),
+        },
     }
 }
 
@@ -149,6 +161,17 @@ mod tests {
             ("ask", json!({"question": "All tests?"}), "ask All tests?"),
             ("exit_plan", json!({"plan": "…"}), "exit_plan"),
             ("frobnicate", json!({"path": "a"}), "frobnicate"),
+            (
+                "task",
+                json!({"description": "Find the parser", "prompt": "…"}),
+                "task Find the parser",
+            ),
+            (
+                "mcp__tracker__create_issue",
+                json!({"title": "x"}),
+                "mcp tracker:create_issue",
+            ),
+            ("mcp__broken", json!({}), "mcp__broken"),
         ] {
             assert_eq!(tool_title(name, &input), title, "{name} {input}");
         }
@@ -161,6 +184,10 @@ mod tests {
         assert_eq!(
             tool_title("ask", &json!({ "question": long })).len(),
             "ask ".len() + 60
+        );
+        assert_eq!(
+            tool_title("task", &json!({ "description": long })).len(),
+            "task ".len() + 60
         );
         assert_eq!(
             tool_title("read", &json!(r#"{"path": "a.rs"}"#)),

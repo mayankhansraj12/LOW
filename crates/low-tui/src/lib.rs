@@ -319,6 +319,7 @@ mod tests {
             busy: false,
             problem: None,
             place: None,
+            auto_allowed: None,
         }
     }
 
@@ -559,6 +560,7 @@ mod tests {
             preview_kind: low_types::PreviewKind::Command,
             risk: Vec::new(),
             suggested_rule: None,
+            agent: None,
         }));
         for (w, h) in [
             (1, 1),
