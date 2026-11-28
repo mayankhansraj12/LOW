@@ -26,6 +26,11 @@ public enum ModelsFormat {
         return "\(tenths((mib * 10 + 512) / 1024)) GB"
     }
 
+    /// Installed memory in whole GB: "16 GB" (6.5's machine line).
+    public static func wholeGB(_ mib: Int) -> String {
+        "\((max(0, mib) + 512) / 1024) GB"
+    }
+
     /// Memory used of a budget, both in MiB: "7.9 of 10.6 GB". `format::memory_of`.
     public static func memory(_ part: Int, of whole: Int) -> String {
         partOf(memory(part), memory(whole))

@@ -87,32 +87,27 @@ struct ContextPanel: View {
     }
 
     @ViewBuilder private var pins: some View {
-        if model.pins?.isEmpty != true {
+        // The host sends the pins with the session (D7); none: no section.
+        if let pins = model.pins, !pins.isEmpty {
             VStack(alignment: .leading, spacing: Tokens.Space.sp4) {
                 Text(ContextPanel.pins)
                     .lowFont(.smallStrong)
                     .foregroundStyle(look.color(.textMuted))
                     .accessibilityAddTraits(.isHeader)
-                if let pins = model.pins {
-                    ForEach(pins) { pin in
-                        HStack(alignment: .center, spacing: Tokens.Space.sp8) {
-                            Text("\(pin.id)")
-                                .lowFont(.small, tabular: true)
-                                .foregroundStyle(look.color(.textMuted))
-                            Text(pin.text)
-                                .lowFont(.small)
-                                .foregroundStyle(look.color(.text))
-                                .lineLimit(2)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            IconButton(.close, name: ContextPanel.unpin, size: .small) {
-                                Task { await model.unpin(pin.id) }
-                            }
+                ForEach(pins) { pin in
+                    HStack(alignment: .center, spacing: Tokens.Space.sp8) {
+                        Text("\(pin.id)")
+                            .lowFont(.small, tabular: true)
+                            .foregroundStyle(look.color(.textMuted))
+                        Text(pin.text)
+                            .lowFont(.small)
+                            .foregroundStyle(look.color(.text))
+                            .lineLimit(2)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        IconButton(.close, name: ContextPanel.unpin, size: .small) {
+                            Task { await model.unpin(pin.id) }
                         }
                     }
-                } else {
-                    Text(ContextFacts.pinsFallback)
-                        .lowFont(.small)
-                        .foregroundStyle(look.color(.textMuted))
                 }
             }
         }

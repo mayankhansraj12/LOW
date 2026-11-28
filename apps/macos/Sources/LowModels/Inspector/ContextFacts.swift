@@ -145,9 +145,6 @@ public struct ContextFacts: Equatable, Sendable {
         "Start fresh in this session? The conversation leaves the model's context. Files are"
         + " not touched."
 
-    /// What the Pins section reads until the host sends the list (11.4, D7).
-    public static let pinsFallback = "Pinned notes are listed in the full report."
-
     private static func capitalized(_ text: String) -> String {
         text.prefix(1).uppercased() + text.dropFirst()
     }

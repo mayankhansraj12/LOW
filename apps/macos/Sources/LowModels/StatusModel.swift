@@ -111,8 +111,14 @@ public struct ChatStatusLine: Hashable, Sendable {
         self.stops = stops
     }
 
-    /// The line as one string: the status element's accessible name (8.3).
+    /// The line as one string, as it reads.
     public var spoken: String { text + detail }
+
+    /// The status element's value (8.3, 12.5): the detail after the words, the clock and
+    /// speeds, without its " · ". The words are its name.
+    public var spokenDetail: String {
+        detail.hasPrefix(" · ") ? String(detail.dropFirst(3)) : detail
+    }
 
     /// The line for an activity, `elapsed` seconds after its phase began.
     public static func of(_ activity: ChatActivity, elapsed: Double) -> ChatStatusLine {

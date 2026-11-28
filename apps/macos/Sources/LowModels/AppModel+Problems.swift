@@ -53,10 +53,7 @@ extension AppModel {
             }
         case .howToInstall:
             env.clipboard.copy(OnboardingModel.LocalPath.installCommand)
-            toast(
-                Toast(
-                    id: 0, kind: .success, title: "Copied",
-                    message: OnboardingModel.LocalPath.installCommand))
+            toast(Toast(id: 0, kind: .success, title: Self.copiedInstall))
         case .compact:
             guard let id else { return }
             sessions.model(for: id)?.askCompact()
@@ -76,6 +73,9 @@ extension AppModel {
             break
         }
     }
+
+    /// The toast after "How to install" (12.5).
+    public static let copiedInstall = "Copied the install command"
 
     /// What "Try again" sends after a turn lost its connection, as Continue after the step
     /// limit does (6.11).

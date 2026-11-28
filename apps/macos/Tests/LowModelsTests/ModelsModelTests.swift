@@ -20,7 +20,7 @@ struct ModelsModelTests {
         // downloads the host kept.
         #expect(
             models.machine?.line
-                == "8.0 GB memory · Apple M2 · 4.3 GB usable for models · llama.cpp found")
+                == "8 GB memory · Apple M2 · 4.3 GB usable for models")
         #expect(models.machine?.serverPath == "/opt/homebrew/bin/llama-server")
         #expect(models.installedCards.isEmpty)
         #expect(models.runningCards.isEmpty)
@@ -318,7 +318,7 @@ struct ModelsModelTests {
         let models = ModelsModel(client: host, env: JobsFixture.env(defaultModel: nil))
         await models.jobs.refreshOverview()
         #expect(models.machine?.serverMissing == true)
-        #expect(models.machine?.line == "16.0 GB memory · Apple M5 · 10.6 GB usable for models")
+        #expect(models.machine?.line == "16 GB memory · Apple M5 · 10.6 GB usable for models")
         await models.checkAgain()
         #expect(!models.checking)
         #expect(host.params(of: "models.overview").count == 2)

@@ -59,7 +59,8 @@ public struct ModelFacts: Equatable, Sendable {
             ContextFacts.Fact("Requests", W.count(stats.requests)),
             ContextFacts.Fact(
                 "Tokens read",
-                "\(W.tokens(usage.input + usage.cacheRead)) · \(W.tokens(usage.cacheRead)) from cache"
+                "\(W.tokens(usage.input + usage.cacheRead + usage.cacheWrite)) · "
+                    + "\(W.tokens(usage.cacheRead)) from cache"
             ),
             ContextFacts.Fact("Tokens written", W.tokens(usage.output)),
             ContextFacts.Fact("Time reading", W.took(ms: ModelFacts.ms(stats.readMs))),

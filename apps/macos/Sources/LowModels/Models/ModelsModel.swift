@@ -472,8 +472,9 @@ import Observation
 // MARK: - What the views show
 
 extension ModelsModel {
-    /// The machine card (6.5): "16.0 GB memory · Apple M5 · 10.6 GB usable for models ·
-    /// llama.cpp found". The host sends llama-server's path, not its version.
+    /// The machine card (6.5): "16 GB memory · Apple M5 · 10.6 GB usable for models", the
+    /// installed memory in whole GB. Nothing about llama.cpp when it is found: the host
+    /// sends llama-server's path, not its version (12.5).
     public struct MachineSummary: Hashable, Sendable {
         public var line: String
         /// The llama-server LOW would start; `nil`: none was found.
@@ -482,10 +483,9 @@ extension ModelsModel {
         public var serverMissing: Bool { serverPath == nil }
 
         public init(_ machine: Machine) {
-            var parts = ["\(ModelsFormat.memory(machine.ramTotalMb)) memory"]
+            var parts = ["\(ModelsFormat.wholeGB(machine.ramTotalMb)) memory"]
             if !machine.cpu.isEmpty { parts.append(machine.cpu) }
             parts.append("\(ModelsFormat.memory(machine.budgetMb)) usable for models")
-            if machine.serverBinary != nil { parts.append(ModelsWords.serverFound) }
             line = parts.joined(separator: " · ")
             serverPath = machine.serverBinary
         }

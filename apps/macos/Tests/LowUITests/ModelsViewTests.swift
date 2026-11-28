@@ -40,7 +40,7 @@ struct ModelsViewTests {
     }
 
     private let machine = [
-        "group | This computer | 8.0 GB memory · Apple M2 · 4.3 GB usable for models · llama.cpp found",
+        "group | This computer | 8 GB memory · Apple M2 · 4.3 GB usable for models",
         "button | Check again",
     ]
     private let files = "text | Files are kept in /Users/demo/.local/share/low/models."

@@ -10,7 +10,6 @@ public enum ModelsWords {
     public static let thisComputer = "This computer"
     public static let lookingAtComputer = "Looking at this computer"
     public static let checkAgain = "Check again"
-    public static let serverFound = "llama.cpp found"
     /// The words of 6.11 for llama.cpp missing.
     public static let serverMissing = "llama.cpp was not found. Local models need it."
     public static let locate = "Locate…"

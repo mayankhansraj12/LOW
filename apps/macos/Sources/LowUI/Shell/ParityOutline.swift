@@ -297,8 +297,8 @@ public enum ParityOutline {
             if let hint = status.hint {
                 out.append(Line(depth: 0, role: "status", name: A11y.text(hint)))
             } else if let line = status.line(at: Date()) {
-                // Its words without the time, which counts on (a value, not a name).
-                out.append(Line(depth: 0, role: "status", name: A11y.text(line.text)))
+                out.append(
+                    Line(depth: 0, role: "status", name: StatusLineText.descriptor(line).name))
             }
             if status.meter != nil {
                 out.append(Line(depth: 0, role: "button", name: A11y.context))

@@ -68,6 +68,12 @@ struct StatusLineText: View {
     let line: ChatStatusLine?
     @Environment(\.look) private var look
 
+    /// Its role, name and value (8.3, 12.5): the phase's words are the name ("Waiting for
+    /// your approval"), the clock and speeds the value.
+    static func descriptor(_ line: ChatStatusLine) -> A11yDescriptor {
+        A11yDescriptor(.status, A11y.text(line.text), value: line.spokenDetail)
+    }
+
     var body: some View {
         if let line {
             HStack(spacing: Tokens.Space.sp6) {
@@ -85,7 +91,8 @@ struct StatusLineText: View {
                     .fixedSize()
                 }
             }
-            .accessibility(A11yDescriptor(.status, A11y.text(line.spoken)), grouping: .combine)
+            .accessibility(
+                StatusLineText.descriptor(line), grouping: .combine)
         }
     }
 
