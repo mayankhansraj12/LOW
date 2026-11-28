@@ -10,9 +10,7 @@ use crate::ui::widgets::{
     Banner, BannerKind, Button, Dialog, DialogAction, DialogOutcome, EmptyState, TextField,
 };
 use egui::Ui;
-use low_view::app::{
-    AppModel, LOOKUP, ModelDownload, ModelState, ModelsAction, ModelsTab, UiAction,
-};
+use low_view::app::{AppModel, LOOKUP, ModelDownload, ModelsAction, ModelsTab, UiAction};
 
 /// The "Add from Hugging Face…" dialog, kept between frames.
 #[derive(Default)]
@@ -54,13 +52,9 @@ pub fn show(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<Ui
         let low_memory = look.low_memory;
         for m in installed {
             let server = running.iter().find(|r| r.model == m.id);
-            // Low-memory mode: a model that is not running and would leave little of the
-            // memory (12.7). The banner sits on top of its card, with no gap.
-            let stopped = matches!(
-                s.state_of(&m.id),
-                ModelState::Stopped | ModelState::Failed(_)
-            );
-            let warning = s.leaves_little(m).filter(|_| low_memory && stopped);
+            // Low-memory mode: a model the overview lists no running server for, whose
+            // plan would leave little of the memory (12.7). On top of its card, no gap.
+            let warning = s.leaves_little(m).filter(|_| low_memory);
             if let Some(w) = warning {
                 ui.add(Banner::new(BannerKind::Warning, w));
                 ui.add_space(-ui.spacing().item_spacing.y);
