@@ -160,6 +160,10 @@ fn hand_off(
         // An app that runs takes it; else the one found before.
         match app_cmd::reach_running(paths, &req).await {
             Some(r) => r,
+            // The app that ran when the interface started has quit since.
+            None if matches!(found, app_cmd::Plan::Running { .. }) => {
+                app_cmd::start(paths, &req, app_cmd::installed_app(), starter).await
+            }
             None => app_cmd::start(paths, &req, found, starter).await,
         }
     });

@@ -175,7 +175,7 @@ pub fn app_installed() -> bool {
 }
 
 /// The app to start for this `low` when none runs.
-fn installed_app() -> Plan {
+pub fn installed_app() -> Plan {
     let exe = std::env::current_exe()
         .and_then(std::fs::canonicalize)
         .unwrap_or_else(|_| PathBuf::from("low"));
