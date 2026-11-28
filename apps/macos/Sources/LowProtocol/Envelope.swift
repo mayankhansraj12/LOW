@@ -15,7 +15,7 @@ public enum ErrorKind: String, WireEnum {
     case unknownSession = "unknown_session"
     /// The method needs `session.attach` first.
     case notAttached = "not_attached"
-    /// The session is open in another LOW process.
+    /// The session is open in another LOW process ("open elsewhere"); `data` names it.
     case locked
     /// The session could not start (no model, a server that failed to load, ...).
     case openFailed = "open_failed"
@@ -41,14 +41,31 @@ public struct RPCError: Error, Codable, Hashable, Sendable, CustomStringConverti
     public var code: Int
     public var kind: ErrorKind
     public var message: String
+    /// Facts for the app's own words, by kind: `locked` names the process. `nil`: none.
+    public var data: ErrorData?
 
-    public init(_ kind: ErrorKind, _ message: String) {
+    public init(_ kind: ErrorKind, _ message: String, data: ErrorData? = nil) {
         code = kind.code
         self.kind = kind
         self.message = message
+        self.data = data
     }
 
     public var description: String { message }
+}
+
+/// What an error says besides its message (`RPCError.data`).
+public struct ErrorData: Codable, Hashable, Sendable {
+    /// `locked`: the process that has the session open.
+    public var pid: Int?
+    /// `locked`: which program that is, as its lock names it: `app`, `terminal` (older
+    /// versions wrote `interactive` or `headless`). `nil` when it is not known.
+    public var app: String?
+
+    public init(pid: Int? = nil, app: String? = nil) {
+        self.pid = pid
+        self.app = app
+    }
 }
 
 /// A notification: host to client, without an id. (Not `Notification`, which Foundation has.)

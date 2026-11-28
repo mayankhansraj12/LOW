@@ -28,12 +28,15 @@ struct FakeHostTests {
         ) {
             _ = try await host.projects()
         }
-        host.fail("session.attach", .locked, "open in a terminal")
+        host.fail(
+            "session.attach", .locked, "open in a terminal",
+            data: ErrorData(pid: 4242, app: "terminal"))
         do {
             _ = try await host.attach("s1", window: 200)
             Issue.record("expected an error")
         } catch let error as LowError {
             #expect(error.kind == .locked)
+            #expect(error.data?.pid == 4242)
         }
     }
 

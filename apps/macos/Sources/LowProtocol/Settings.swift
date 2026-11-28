@@ -29,10 +29,34 @@ public struct SettingSet: Codable, Hashable, Sendable {
     public var key: String
     /// A string, number, boolean, or an array of them.
     public var value: JSONValue
+    /// With `local.models.ctx` or `local.models.kv`: the `[[local.models]]` entry's id.
+    public var model: String?
 
-    public init(key: String, value: JSONValue) {
+    public init(key: String, value: JSONValue, model: String? = nil) {
         self.key = key
         self.value = value
+        self.model = model
+    }
+}
+
+/// The settings of one `[[local.models]]` entry that `settings.set` takes with `model`.
+public enum LocalModelSetting: String, Sendable, CaseIterable {
+    /// The context, in tokens, or `"auto"`.
+    case ctx
+    /// The KV cache type: `f16`, `q8_0`, `q4_0`, ...
+    case kv
+}
+
+/// `config.reload`'s answer: why config.toml still does not read, or `nil` when it does.
+public struct ConfigReloaded: Codable, Hashable, Sendable {
+    public var configProblem: ConfigProblem?
+
+    public init(configProblem: ConfigProblem? = nil) {
+        self.configProblem = configProblem
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case configProblem = "config_problem"
     }
 }
 
@@ -41,7 +65,13 @@ public struct SettingSet: Codable, Hashable, Sendable {
 public struct KeyParams: Codable, Hashable, Sendable {
     /// Dotted path, e.g. `default_effort`, `local.port`, `providers.work-proxy`.
     public var key: String
-    public init(key: String) { self.key = key }
+    /// With `local.models.ctx` or `local.models.kv`: the `[[local.models]]` entry's id.
+    public var model: String?
+
+    public init(key: String, model: String? = nil) {
+        self.key = key
+        self.model = model
+    }
 }
 
 /// `keymap.set`: an action's chords in `[keys]`, `[]` for none, `nil` for its default.

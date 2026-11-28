@@ -102,6 +102,16 @@ struct WireTests {
             return
         }
         #expect(e.kind == .locked)
+        #expect(e.data == nil)
+
+        let elsewhere = Data(
+            #"{"id":6,"error":{"code":-32000,"kind":"locked","message":"open in a terminal","data":{"pid":4242,"app":"terminal"}}}"#
+                .utf8)
+        guard case .failure(6, let held) = try Inbound.parse(elsewhere) else {
+            Issue.record("not a failure")
+            return
+        }
+        #expect(held.data == ErrorData(pid: 4242, app: "terminal"))
 
         let note = Data(
             #"{"method":"app.event","params":{"type":"projects_changed"}}"#.utf8)
@@ -134,7 +144,7 @@ struct WireTests {
     func methodTable() {
         let names = RPC.all.map { $0.name }
         #expect(Set(names).count == names.count)
-        #expect(names.count == 46)
+        #expect(names.count == 47)
         #expect(RPC.SessionOpen.timeout == .seconds(180))
         #expect(RPC.SessionAttach.timeout == .seconds(10))
         #expect(RPC.method(named: "session.frobnicate") == nil)

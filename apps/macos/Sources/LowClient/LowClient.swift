@@ -63,6 +63,12 @@ public enum LowError: Error, Sendable, Equatable, CustomStringConvertible {
         return nil
     }
 
+    /// The host's facts besides its words: for `locked`, the process that has the session.
+    public var data: ErrorData? {
+        if case .rpc(let e) = self { return e.data }
+        return nil
+    }
+
     public var description: String {
         switch self {
         case .rpc(let e): e.message

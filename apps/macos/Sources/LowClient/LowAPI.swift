@@ -37,6 +37,11 @@ extension LowClient {
         try await call(RPC.ProjectsUpdate.self, update)
     }
 
+    /// "Locate…": the project's folder moved to `path`; its sessions and settings go with it.
+    public func relocateProject(_ id: ProjectID, to path: String) async throws -> Project {
+        try await call(RPC.ProjectsUpdate.self, ProjectUpdate(id: id, path: path))
+    }
+
     public func sessions(in project: ProjectID, archived: Bool = false) async throws
         -> [SessionRow]
     {
@@ -188,6 +193,26 @@ extension LowClient {
     /// Take a key of config.toml out, or a whole table (`providers.work-proxy`).
     public func unsetSetting(_ key: String) async throws {
         _ = try await call(RPC.SettingsUnset.self, KeyParams(key: key))
+    }
+
+    /// Set one `[[local.models]]` entry's `ctx` (tokens, or `"auto"`) or `kv` (`q8_0`), as
+    /// the not-enough-memory remedies do; `nil` gives it its default back.
+    public func setLocalModel(_ model: String, _ field: LocalModelSetting, _ value: JSONValue?)
+        async throws
+    {
+        let key = "local.models.\(field.rawValue)"
+        if let value {
+            _ = try await call(
+                RPC.SettingsSet.self, SettingSet(key: key, value: value, model: model))
+        } else {
+            _ = try await call(RPC.SettingsUnset.self, KeyParams(key: key, model: model))
+        }
+    }
+
+    /// Read config.toml again; the problem when it still does not read, `nil` when it does.
+    @discardableResult
+    public func reloadConfig() async throws -> ConfigProblem? {
+        try await call(RPC.ConfigReload.self).configProblem
     }
 
     public func setPrefs(theme: String? = nil, showThinking: Bool? = nil) async throws {

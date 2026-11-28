@@ -53,8 +53,10 @@ public final class FakeHost: LowClient, @unchecked Sendable {
     }
 
     /// Always answer `method` with an error.
-    public func fail(_ method: String, _ kind: ErrorKind, _ message: String) {
-        on(method) { _ in throw RPCError(kind, message) }
+    public func fail(
+        _ method: String, _ kind: ErrorKind, _ message: String, data: ErrorData? = nil
+    ) {
+        on(method) { _ in throw RPCError(kind, message, data: data) }
     }
 
     // MARK: Inspection

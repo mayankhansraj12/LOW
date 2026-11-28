@@ -23,12 +23,18 @@ public struct ProjectUpdate: Codable, Hashable, Sendable {
     public var name: String?
     public var pinned: Bool?
     public var trusted: Bool?
+    /// "Locate…": the folder the project lives in now. Its id, sessions, pin and trust stay.
+    public var path: String?
 
-    public init(id: ProjectID, name: String? = nil, pinned: Bool? = nil, trusted: Bool? = nil) {
+    public init(
+        id: ProjectID, name: String? = nil, pinned: Bool? = nil, trusted: Bool? = nil,
+        path: String? = nil
+    ) {
         self.id = id
         self.name = name
         self.pinned = pinned
         self.trusted = trusted
+        self.path = path
     }
 }
 

@@ -72,6 +72,55 @@ struct IntegrationTests {
         #expect(await host.waitForExit() == HostExit(status: 0))
         #expect(!recorder.events.contains { $0.isDisconnection })
     }
+
+    @Test("config.reload, a local model's context, and a project located in its new folder")
+    func repairs() async throws {
+        let binary = try #require(Integration.binary)
+        let home = try temporaryDirectory("home")
+        let folder = try temporaryDirectory("project")
+        let moved = folder.deletingLastPathComponent()
+            .appendingPathComponent(folder.lastPathComponent + "-moved")
+        defer {
+            for url in [home, folder, moved] { try? FileManager.default.removeItem(at: url) }
+        }
+        let script = home.appendingPathComponent("mock.json")
+        try Data(Integration.script.utf8).write(to: script)
+        let host = HostConnection(
+            .init(
+                executable: binary, arguments: ["host", "--stdio", "--mock", script.path],
+                environment: ["LOW_HOME": home.path], supervisor: Supervisor(limit: 0)))
+        defer { host.close() }
+        host.start(into: Recorder())
+        let hello = try await host.hello(client: ClientInfo(name: "LowClientTests", version: "1"))
+        let config = URL(fileURLWithPath: hello.paths.config)
+            .appendingPathComponent("config.toml")
+        try FileManager.default.createDirectory(
+            at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+        try Data("[ui]\ntheme = low-dark\n".utf8).write(to: config)
+        let problem = try await host.reloadConfig()
+        #expect(problem?.line == 2)
+        let entry = "# mine\n[[local.models]]\nid = \"tiny\"\npath = \"/m/tiny.gguf\"\n"
+        try Data(entry.utf8).write(to: config)
+        #expect(try await host.reloadConfig() == nil)
+        try await host.setLocalModel("tiny", .ctx, .number(32768))
+        try await host.setLocalModel("tiny", .kv, .string("q8_0"))
+        var text = try String(contentsOf: config, encoding: .utf8)
+        #expect(text.hasPrefix("# mine\n"))
+        #expect(text.contains("ctx = 32768\nkv = \"q8_0\"\n"))
+        try await host.setLocalModel("tiny", .ctx, nil)
+        text = try String(contentsOf: config, encoding: .utf8)
+        #expect(!text.contains("ctx ="))
+
+        let project = try await host.addProject(path: folder.path)
+        try FileManager.default.moveItem(at: folder, to: moved)
+        let located = try await host.relocateProject(project.id, to: moved.path)
+        #expect(located.id == project.id)
+        #expect(located.path.hasSuffix("/" + moved.lastPathComponent))
+        #expect(!located.missing)
+        host.close()
+        #expect(await host.waitForExit() == HostExit(status: 0))
+    }
 }
 
 /// Just enough of a session view to find the answer in the updates.
