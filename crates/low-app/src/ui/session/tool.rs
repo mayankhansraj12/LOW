@@ -12,6 +12,7 @@
 use crate::ui::a11y::names;
 use crate::ui::icons::{self, Glyph, Icon};
 use crate::ui::theme::{self, Colors32, Fit, Look, Type};
+use crate::ui::widgets::diff::DiffView;
 use crate::ui::widgets::{Button, focus_ring_inside, state};
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{
@@ -117,8 +118,11 @@ pub struct ToolLayout {
     pub verb: String,
     pub argument: String,
     pub open: Open,
-    /// The output shown, how high its view is, and whether it is a diff.
+    /// The output shown, and how high its view is.
     pub body: Option<(Arc<Galley>, f32)>,
+    /// An `edit` or `write` whose output is a diff: the diff, shown in the diff view
+    /// (5.23), and how high that view is.
+    pub diff: Option<(String, f32)>,
     pub foot: Option<Foot>,
     pub height: f32,
     pub output: bool,
@@ -127,6 +131,49 @@ pub struct ToolLayout {
 /// The output of an `edit` or `write`: a unified diff.
 fn is_diff(text: &str) -> bool {
     text.lines().any(|l| l.starts_with("@@"))
+}
+
+/// The unified diff in a tool's output: from its first file or hunk header on (an edit's
+/// output starts with a sentence).
+fn unified_of(text: &str) -> &str {
+    let mut at = 0;
+    for l in text.split_inclusive('\n') {
+        if l.starts_with("--- ") || l.starts_with("@@") {
+            return &text[at..];
+        }
+        at += l.len();
+    }
+    text
+}
+
+/// How high the diff view draws a diff at most `lines` lines high: its rows (hunk headers
+/// 24, lines 18), then a foot 28 high when the diff is cut (ui-spec.md 5.23). `None` for a
+/// binary or too large diff, which is shown as text.
+fn diff_height(unified: &str, lines: usize, line_h: f32) -> Option<f32> {
+    use crate::ui::widgets::diff::{Shown, shown};
+    const HUNK: f32 = 24.0;
+    const FOOT: f32 = 28.0;
+    match shown(unified, false) {
+        Shown::Lines {
+            lines: rows,
+            hidden,
+            ..
+        } => {
+            let content: f32 = rows
+                .iter()
+                .map(|l| {
+                    if l.kind == low_view::format::DiffKind::Hunk {
+                        HUNK
+                    } else {
+                        line_h
+                    }
+                })
+                .sum();
+            let view = content.min(lines as f32 * line_h);
+            Some(view + if hidden > 0 { FOOT } else { 0.0 })
+        }
+        _ => None,
+    }
 }
 
 /// Lay out a tool cell for a width.
@@ -139,6 +186,7 @@ pub fn layout(ctx: &Context, look: &Look, cell: &Cell, open: Open, width: f32) -
         argument: arg.to_string(),
         open,
         body: None,
+        diff: None,
         foot: None,
         height: row,
         output,
@@ -166,6 +214,22 @@ pub fn layout(ctx: &Context, look: &Look, cell: &Cell, open: Open, width: f32) -
             .and_then(|s| s.spilled.clone())
             .map(Foot::Capped)
     });
+    let line_h = look.line(Type::CodeSmall);
+    if matches!(verb, "edit" | "write") && is_diff(text) {
+        let unified = unified_of(text).to_string();
+        if let Some(h) = diff_height(&unified, t.limits.tool_output_lines, line_h) {
+            let capped = cell
+                .summary
+                .as_ref()
+                .and_then(|s| s.spilled.clone())
+                .map(Foot::Capped);
+            let foot_h = capped.as_ref().map_or(0.0, |_| line + FOOT);
+            out.height = line + HEADER + line + h + foot_h + line;
+            out.diff = Some((unified, h));
+            out.foot = capped;
+            return out;
+        }
+    }
     let galley = body_galley(ctx, look, &shown, is_diff(text));
     let max = t.limits.tool_output_lines as f32 * look.line(Type::CodeSmall);
     let view = galley.size().y.min(max);
@@ -179,7 +243,7 @@ pub fn layout(ctx: &Context, look: &Look, cell: &Cell, open: Open, width: f32) -
 }
 
 /// The output as a galley, its lines not wrapped; a diff's added and removed lines in
-/// their colours (the diff view of 5.23, `widgets::diff`, takes this over when it lands).
+/// their colours (`edit` and `write` show theirs in the diff view instead).
 fn body_galley(ctx: &Context, look: &Look, text: &str, diff: bool) -> Arc<Galley> {
     let c = look.colors();
     let mut job = LayoutJob::default();
@@ -424,6 +488,31 @@ pub fn paint(
     let stroke = Stroke::new(line, c.border_subtle);
     ui.painter()
         .hline(rect.x_range(), head.bottom() + line / 2.0, stroke);
+    if let Some((unified, h)) = &l.diff {
+        let body = Rect::from_min_size(
+            pos2(rect.left() + line, head.bottom() + line),
+            vec2(rect.width() - 2.0 * line, *h),
+        );
+        let mut child = ui.new_child(
+            UiBuilder::new()
+                .max_rect(body)
+                .id_salt(id.with("diff"))
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        child.set_clip_rect(body.intersect(ui.clip_rect()));
+        DiffView::new(unified, l.argument.as_str())
+            .max_lines(t.limits.tool_output_lines)
+            .show(&mut child);
+        if let Some(foot) = &l.foot {
+            let r = Rect::from_min_size(
+                pos2(rect.left() + line, body.bottom() + line),
+                vec2(rect.width() - 2.0 * line, FOOT),
+            );
+            ui.painter()
+                .hline(rect.x_range(), body.bottom() + line / 2.0, stroke);
+            out = foot_paint(ui, r, foot, id.with("foot")).or(out);
+        }
+    }
     if let Some((galley, view)) = &l.body {
         let body = Rect::from_min_size(
             pos2(rect.left() + line, head.bottom() + line),
