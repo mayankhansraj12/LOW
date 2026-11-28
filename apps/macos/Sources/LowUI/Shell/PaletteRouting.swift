@@ -25,6 +25,8 @@ public enum PaletteRoute: Hashable, Sendable {
     case focusComposer
     case copyResumeCommand
     case restartEngine
+    /// About, with a check for updates under way.
+    case checkForUpdates
     /// Nothing the shell can do yet; the report of package M2 lists these.
     case none
 
@@ -74,6 +76,7 @@ public enum PaletteRoute: Hashable, Sendable {
         case "session.clear": return .slash("/clear")
         case "session.copy_resume": return .copyResumeCommand
         case "app.restart_engine": return .restartEngine
+        case "app.check_updates": return .checkForUpdates
         default: return .none
         }
     }
@@ -133,6 +136,10 @@ public enum PaletteRoute: Hashable, Sendable {
             if let id = model.selection { model.copyResumeCommand(id) }
         case .restartEngine:
             model.restartEngine()
+        case .checkForUpdates:
+            model.settings.reveal("about.updates")
+            openSettings()
+            Task { await model.settings.checkUpdates() }
         case .none:
             break
         }

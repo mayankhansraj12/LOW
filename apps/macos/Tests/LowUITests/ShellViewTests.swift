@@ -386,8 +386,7 @@ struct ShellViewTests {
         let unserved = PaletteAction.all.filter { $0.step == nil }.map(\.id).filter {
             PaletteRoute.of(.action($0)) == .none
         }
-        // Updates are not checked yet.
-        #expect(unserved == ["app.check_updates"])
+        #expect(unserved.isEmpty)
         #expect(PaletteRoute.of(.action("transcript.prev_user")) == .session(.previousUserMessage))
         // Every single setting opens Settings on its section.
         for setting in PaletteSetting.all {
