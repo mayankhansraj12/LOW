@@ -5,18 +5,13 @@ import SwiftUI
 /// Settings › Keybindings (6.4): a search field, then the shortcuts of 7.1 grouped as
 /// there, each with a capture field and, when it differs from the default, a small `undo`
 /// button; "Reset all…" at the end. A chord already in use shows "Used by {action}" with
-/// "Replace".
+/// "Replace". Each change is written to `[keys]` in config.toml, which every LOW app reads.
 struct KeybindingsPage: View {
     @Bindable var model: SettingsModel
     @State private var confirmingReset = false
 
-    /// The host has no `[keys]` table and no `keymap.set` yet, so changes last until LOW
-    /// quits; this neutral banner says so.
-    static let unsavedNote = "Changes to shortcuts last until LOW quits."
-
     var body: some View {
         let keys = model.keybindings
-        Banner(KeybindingsPage.unsavedNote)
         SearchField(
             "Search shortcuts", text: Binding(get: { keys.query }, set: { keys.query = $0 }))
         ForEach(SettingsShortcutGroup.allCases) { group in

@@ -74,6 +74,8 @@ enum SettingsFixture {
             return project
         }
         host.reply(RPC.ProjectsRemove.self, with: Empty())
+        host.reply(RPC.SettingsUnset.self, with: Empty())
+        host.reply(RPC.KeymapSet.self, with: Empty())
         host.on(RPC.ProjectsAdd.self) { params in
             Project(
                 id: "e04b7c2a91d3", path: params.path,

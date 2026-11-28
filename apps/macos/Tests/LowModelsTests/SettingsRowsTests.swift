@@ -259,7 +259,7 @@ struct SettingsRowsTests {
         #expect(model.isLoaded)
     }
 
-    @Test("the defaults' choices: Default cannot be written back once a level is set")
+    @Test("the defaults' choices: Default can always be chosen again")
     func defaults() async throws {
         let (_, model) = try await SettingsFixture.playing()
         let effort = try #require(SettingsCatalog.row("default_effort"))
@@ -267,7 +267,7 @@ struct SettingsRowsTests {
         #expect(none.label == "Default" && none.value == .null)
         #expect(model.reasonUnavailable(none, in: effort) == nil)
         await model.change(effort, to: "medium")
-        #expect(model.reasonUnavailable(none, in: effort)?.contains("default_effort") == true)
+        #expect(model.reasonUnavailable(none, in: effort) == nil, "Default takes it out")
         #expect(
             effort.choices.map(\.label).dropFirst() == [
                 "Off", "Low", "Medium", "High", "Extra high", "Max",
@@ -276,7 +276,7 @@ struct SettingsRowsTests {
         #expect(model.modelChoices.first?.group == .local)
     }
 
-    @Test("the port: Fixed writes nothing until a port is typed; Automatic cannot come back")
+    @Test("the port: Fixed writes nothing until a port is typed; Automatic takes it out")
     func port() async throws {
         let (host, model) = try await SettingsFixture.playing()
         #expect(!model.portIsFixed && model.portAutomaticReason == nil)
@@ -287,6 +287,19 @@ struct SettingsRowsTests {
         #expect(!model.portIsFixed)
         await model.set("local.port", 8090)
         #expect(model.portIsFixed)
-        #expect(model.portAutomaticReason != nil)
+        #expect(model.portAutomaticReason == nil)
+        model.choosePort(fixed: false)
+        await model.portWrite?.value
+        #expect(host.params(of: "settings.unset") == [["key": "local.port"]])
+        #expect(!model.portIsFixed)
+    }
+
+    @Test("Default effort takes the key out of config.toml")
+    func effortDefault() async throws {
+        let (host, model) = try await SettingsFixture.playing()
+        await model.set("default_effort", "high")
+        await model.set("default_effort", .null)
+        #expect(host.params(of: "settings.unset") == [["key": "default_effort"]])
+        #expect(model.value("default_effort") == nil || model.value("default_effort") == .null)
     }
 }

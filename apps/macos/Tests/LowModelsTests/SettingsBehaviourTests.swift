@@ -48,7 +48,7 @@ struct SettingsBehaviourTests {
         #expect(keys.conflictTitle("view.inspector") == "Show or hide the sidebar")
         #expect(keys.shown("view.inspector") == "cmd+b")
         // Nothing changed yet.
-        #expect(keys.chords("view.inspector").primary == "alt+cmd+b")
+        #expect(keys.chords("view.inspector").primary == "cmd+alt+b")
         #expect(keys.chords("view.sidebar").primary == "cmd+b")
 
         keys.replace()
@@ -67,28 +67,73 @@ struct SettingsBehaviourTests {
         #expect(keys.conflictTitle("app.models") == "Command palette")
         keys.capture("app.models", chord: "cmd+alt+m")
         #expect(keys.conflict == nil)
-        #expect(keys.chords("app.models").primary == "alt+cmd+m")
+        #expect(keys.chords("app.models").primary == "cmd+alt+m")
         #expect(keys.isChanged("app.models"))
         keys.capture("app.models", chord: nil)
         #expect(keys.chords("app.models").primary == nil)
         keys.reset("app.models")
-        #expect(keys.chords("app.models").primary == "shift+cmd+m")
+        #expect(keys.chords("app.models").primary == "cmd+shift+m")
         #expect(!keys.isChanged("app.models"))
         keys.capture("app.quit", chord: "ctrl+q")
         keys.resetAll()
         #expect(keys.changed.isEmpty)
     }
 
-    @Test("chords are compared in one spelling, as LowUI's KeyChord writes them")
+    @Test("chords are compared in the one spelling of [keys]")
     func chordSpelling() {
         let cases: [(String, String?)] = [
-            ("cmd+alt+i", "alt+cmd+i"), ("Shift+Cmd+P", "shift+cmd+p"),
-            ("command+return", "cmd+enter"), ("ctrl+page_down", "ctrl+pagedown"),
+            ("alt+cmd+i", "cmd+alt+i"), ("Shift+Cmd+P", "cmd+shift+p"),
+            ("command+return", "cmd+enter"), ("ctrl+pagedown", "ctrl+page_down"),
             ("cmd++", "cmd++"), ("esc", "esc"), ("f12", "f12"), ("hyper+k", nil), ("", nil),
         ]
         for (chord, normal) in cases {
             #expect(SettingsChord.normalize(chord) == normal, "\(chord)")
         }
+    }
+
+    struct ChordVectors: Decodable {
+        struct Case: Decodable {
+            var input: String
+            var canonical: String?
+        }
+        var chords: [Case]
+    }
+
+    @Test("the shared chord vectors read and print as the Rust keymap does")
+    func sharedChordVectors() throws {
+        let url = Fixture.directory.deletingLastPathComponent()
+            .appendingPathComponent("ui/chords.json")
+        let v = try JSONDecoder().decode(ChordVectors.self, from: Data(contentsOf: url))
+        #expect(v.chords.count >= 20)
+        for c in v.chords {
+            #expect(SettingsChord.normalize(c.input) == c.canonical, "\(c.input)")
+        }
+    }
+
+    @Test("a changed shortcut goes to keymap.set; [keys] from settings.get is loaded")
+    func shortcutsAreWritten() async throws {
+        let (host, model) = try await SettingsFixture.playing()
+        let keys = model.keybindings
+        keys.capture("app.models", chord: "alt+cmd+m")
+        keys.capture("view.inspector", chord: "cmd+b")
+        keys.replace()
+        keys.reset("app.models")
+        await model.keymapWritten()
+        let sent = host.params(of: "keymap.set")
+        #expect(
+            sent == [
+                ["action": "app.models", "chords": ["cmd+alt+m"]],
+                ["action": "view.sidebar", "chords": []],
+                ["action": "view.inspector", "chords": ["cmd+b"]],
+                ["action": "app.models"],
+            ])
+        // The app's keymap follows at once.
+        let palette = model.info.keymap.first { $0.action == "view.inspector" }
+        #expect(palette?.chord == "cmd+b")
+        keys.load(.object(["app.palette": .string("shift+cmd+p"), "turn.stop": .array([])]))
+        #expect(keys.chords("app.palette").all == ["cmd+shift+p"])
+        #expect(keys.chords("turn.stop").all.isEmpty)
+        #expect(keys.isChanged("app.palette") && !keys.isChanged("view.inspector"))
     }
 
     @Test("the defaults of 7.1 are in one spelling and no two actions share a chord")

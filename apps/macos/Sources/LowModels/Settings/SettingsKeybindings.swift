@@ -23,7 +23,7 @@ public enum SettingsShortcutGroup: String, CaseIterable, Identifiable, Hashable,
 }
 
 /// An action of the keyboard map, by the name `[keys]` files it under, with its macOS
-/// chords as `KeyBinding.chord` writes them, the first one the one Settings changes.
+/// chords in the one spelling (`SettingsChord`), the first one the one Settings changes.
 public struct SettingsShortcut: Identifiable, Hashable, Sendable {
     public var action: String
     public var title: String
@@ -48,25 +48,25 @@ public struct SettingsShortcut: Identifiable, Hashable, Sendable {
     /// The actions of 7.1 that have a name, with their macOS defaults.
     public static let all: [SettingsShortcut] = [
         // General
-        SettingsShortcut("app.palette", "Command palette", .general, ["cmd+k", "shift+cmd+p"]),
+        SettingsShortcut("app.palette", "Command palette", .general, ["cmd+k", "cmd+shift+p"]),
         SettingsShortcut("session.new", "New session", .general, ["cmd+n"]),
         SettingsShortcut(
-            "session.new_in", "New session in a chosen project", .general, ["shift+cmd+n"]),
+            "session.new_in", "New session in a chosen project", .general, ["cmd+shift+n"]),
         SettingsShortcut("view.terminal", "Rich or terminal view", .general, ["f2"]),
         SettingsShortcut("view.sidebar", "Show or hide the sidebar", .general, ["cmd+b"]),
-        SettingsShortcut("view.inspector", "Show or hide the inspector", .general, ["alt+cmd+b"]),
-        SettingsShortcut("inspector.changes", "Open the Changes tab", .general, ["shift+cmd+d"]),
+        SettingsShortcut("view.inspector", "Show or hide the inspector", .general, ["cmd+alt+b"]),
+        SettingsShortcut("inspector.changes", "Open the Changes tab", .general, ["cmd+shift+d"]),
         SettingsShortcut(
             "session.switcher", "Most recent sessions", .general, ["ctrl+tab", "ctrl+shift+tab"]),
         SettingsShortcut(
             "session.goto_n", "Session 1 to 9 in the sidebar", .general,
             (1...9).map { "cmd+\($0)" }, isFamily: true),
-        SettingsShortcut("session.prev", "Session above", .general, ["shift+cmd+["]),
-        SettingsShortcut("session.next", "Session below", .general, ["shift+cmd+]"]),
+        SettingsShortcut("session.prev", "Session above", .general, ["cmd+shift+["]),
+        SettingsShortcut("session.next", "Session below", .general, ["cmd+shift+]"]),
         SettingsShortcut(
-            "session.next_attention", "Next session that needs you", .general, ["shift+cmd+a"]),
-        SettingsShortcut("sidebar.search", "Search sessions", .general, ["shift+cmd+f"]),
-        SettingsShortcut("app.models", "Model manager", .general, ["shift+cmd+m"]),
+            "session.next_attention", "Next session that needs you", .general, ["cmd+shift+a"]),
+        SettingsShortcut("sidebar.search", "Search sessions", .general, ["cmd+shift+f"]),
+        SettingsShortcut("app.models", "Model manager", .general, ["cmd+shift+m"]),
         SettingsShortcut("app.settings", "Settings", .general, ["cmd+,"]),
         SettingsShortcut("app.shortcuts", "List of shortcuts", .general, ["cmd+/"]),
         SettingsShortcut("app.pane_next", "Next pane", .general, ["f6"]),
@@ -85,36 +85,40 @@ public struct SettingsShortcut: Identifiable, Hashable, Sendable {
         SettingsShortcut(
             "transcript.prev_user", "Previous message of yours", .session, ["alt+up"]),
         SettingsShortcut("transcript.next_user", "Next message of yours", .session, ["alt+down"]),
-        SettingsShortcut("reply.copy", "Copy the last reply", .session, ["shift+cmd+c"]),
+        SettingsShortcut("reply.copy", "Copy the last reply", .session, ["cmd+shift+c"]),
         // Approvals
         SettingsShortcut("approval.allow_once", "Allow once", .approvals, ["cmd+enter"]),
-        SettingsShortcut("approval.allow_always", "Always allow", .approvals, ["shift+cmd+enter"]),
-        SettingsShortcut("approval.deny", "Deny", .approvals, ["shift+cmd+backspace"]),
+        SettingsShortcut("approval.allow_always", "Always allow", .approvals, ["cmd+shift+enter"]),
+        SettingsShortcut("approval.deny", "Deny", .approvals, ["cmd+shift+backspace"]),
     ]
 }
 
-/// Chords as `KeyBinding.chord` spells them, in one spelling: the modifiers `ctrl`, `alt`,
-/// `shift`, `cmd` in that order, then the key, as LowUI's `KeyChord.wire` writes it.
+/// Chords in the one spelling `[keys]`, `keymap.set` and `KeyBinding.chord` use: the
+/// modifiers `cmd`, `ctrl`, `alt`, `shift` in that order, then the key (`page_up`, `f1` to
+/// `f35`). Other spellings and orders are read and printed in it; the vectors of
+/// `tests/fixtures/ui/chords.json` are shared with the Rust keymap.
 public enum SettingsChord {
-    private static let modifierOrder = ["ctrl", "alt", "shift", "cmd"]
+    private static let modifierOrder = ["cmd", "ctrl", "alt", "shift"]
 
     /// The one spelling of a chord, or nil when a part is not a modifier or key.
     public static func normalize(_ chord: String) -> String? {
-        var parts = chord.lowercased().split(separator: "+", omittingEmptySubsequences: false)
-            .map(String.init)
-        // "cmd++": the last key is the plus key.
+        let text = chord.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !text.isEmpty else { return nil }
+        var parts = text.split(separator: "+", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        // "cmd++" and "+": the last key is the plus key.
         if parts.count >= 2, parts.suffix(2) == ["", ""] {
             parts.removeLast(2)
             parts.append("+")
         }
         guard let last = parts.popLast(), let key = key(last) else { return nil }
         var modifiers: Set<String> = []
-        for part in parts {
+        for part in parts where !part.isEmpty {
             switch part {
+            case "cmd", "command": modifiers.insert("cmd")
             case "ctrl", "control": modifiers.insert("ctrl")
             case "alt", "opt", "option": modifiers.insert("alt")
             case "shift": modifiers.insert("shift")
-            case "cmd", "command", "mod", "super", "meta": modifiers.insert("cmd")
             default: return nil
             }
         }
@@ -127,8 +131,8 @@ public enum SettingsChord {
         case "esc", "escape": "esc"
         case "tab", "space", "backspace", "up", "down", "left", "right", "home", "end": name
         case "delete", "del": "delete"
-        case "pageup", "page_up", "pgup": "pageup"
-        case "pagedown", "page_down", "pgdn": "pagedown"
+        case "pageup", "page_up", "pgup": "page_up"
+        case "pagedown", "page_down", "pgdn": "page_down"
         case "minus": "-"
         case "plus": "+"
         case "comma": ","
@@ -136,9 +140,9 @@ public enum SettingsChord {
         case "slash": "/"
         case "equal", "equals": "="
         default:
-            if name.count == 1 {
+            if name.count == 1, let c = name.first, !c.isWhitespace {
                 name
-            } else if name.hasPrefix("f"), let n = Int(name.dropFirst()), (1...20).contains(n) {
+            } else if name.hasPrefix("f"), let n = Int(name.dropFirst()), (1...35).contains(n) {
                 name
             } else {
                 nil
@@ -174,8 +178,8 @@ public struct SettingsShortcutConflict: Hashable, Sendable {
 /// Settings › Keybindings (6.4): the shortcuts of 7.1, each changed by pressing the new
 /// chord. A chord in use is a conflict until it is replaced.
 ///
-/// The host has no `[keys]` table and no `keymap.set` yet (protocol section 16), so the
-/// changes last until LOW quits; `bindings` hands them to the app's menus meanwhile.
+/// Each change goes to `[keys]` in config.toml through `write` (`keymap.set`), which every
+/// frontend reads; `load` takes the table as `settings.get` gives it.
 @MainActor @Observable public final class SettingsKeybindings {
     public let shortcuts: [SettingsShortcut]
     /// The actions whose chords differ from the defaults.
@@ -184,9 +188,37 @@ public struct SettingsShortcutConflict: Hashable, Sendable {
     public private(set) var conflict: SettingsShortcutConflict?
     /// Filters the table by an action's title, name or chord.
     public var query = ""
+    /// Where a change goes: an action and its chords, `[]` for none, nil for its default
+    /// (`keymap.set`).
+    @ObservationIgnored public var write: (@MainActor (String, [String]?) -> Void)?
 
     public init(shortcuts: [SettingsShortcut] = SettingsShortcut.all) {
         self.shortcuts = shortcuts
+    }
+
+    /// The chords `[keys]` gives (config.toml's `keys`, as `settings.get` reads it): one
+    /// chord, a list, or `[]` for none. Unknown actions and chords that do not read are
+    /// left out; nothing is written.
+    public func load(_ keys: JSONValue?) {
+        conflict = nil
+        var changed: [String: SettingsChords] = [:]
+        if case .object(let table) = keys {
+            for (action, value) in table where shortcut(action) != nil {
+                let written: [String]
+                switch value {
+                case .string(let chord): written = [chord]
+                case .array(let list): written = list.compactMap(\.stringValue)
+                default: continue
+                }
+                let chords = written.compactMap(SettingsChord.normalize)
+                guard chords.count == written.count else { continue }
+                let defaults = shortcut(action)?.defaults ?? []
+                guard chords != defaults else { continue }
+                changed[action] = SettingsChords(
+                    primary: chords.first, others: Array(chords.dropFirst()))
+            }
+        }
+        self.changed = changed
     }
 
     /// An action by its name.
@@ -260,13 +292,17 @@ public struct SettingsShortcutConflict: Hashable, Sendable {
     /// Back to the default chords.
     public func reset(_ action: String) {
         if conflict?.action == action { conflict = nil }
+        guard changed[action] != nil else { return }
         changed[action] = nil
+        write?(action, nil)
     }
 
     /// "Reset all…", once confirmed.
     public func resetAll() {
         conflict = nil
+        let actions = changed.keys.sorted()
         changed = [:]
+        for action in actions { write?(action, nil) }
     }
 
     /// The shortcuts of a group that the query matches, in the order of 7.1.
@@ -299,6 +335,20 @@ public struct SettingsShortcutConflict: Hashable, Sendable {
         let defaults = shortcut(action)?.defaults ?? []
         let isDefault =
             chords.primary == defaults.first && chords.others == Array(defaults.dropFirst())
+        let before = changed[action]
         changed[action] = isDefault ? nil : chords
+        if changed[action] != before { write?(action, isDefault ? nil : chords.all) }
+    }
+
+    /// `hello`'s keymap with the chords in effect here, so menus and keycaps follow at
+    /// once.
+    public func applied(to bindings: [KeyBinding]) -> [KeyBinding] {
+        bindings.map { binding in
+            guard shortcut(binding.action) != nil else { return binding }
+            let all = chords(binding.action).all
+            return KeyBinding(
+                action: binding.action, chord: all.first ?? "",
+                chords: all.count > 1 ? all : nil)
+        }
     }
 }

@@ -127,6 +127,38 @@ import Observation
         self.client = client
         self.env = env
         modelList = ModelChoices.of(env, client: client)
+        keybindings.write = { [weak self] action, chords in
+            self?.writeKeymap(action, chords)
+        }
+    }
+
+    /// Writes of `[keys]`, in order, one at a time.
+    @ObservationIgnored private var keymapWrites: Task<Void, Never>?
+
+    /// A shortcut changed in Settings › Keybindings: `keymap.set` writes it to `[keys]`,
+    /// and the app's keymap (menus, keycaps) follows at once.
+    private func writeKeymap(_ action: String, _ chords: [String]?) {
+        if var hello = info.hello {
+            hello.keymap = keybindings.applied(to: hello.keymap)
+            let (theme, showThinking) = (info.theme, info.showThinking)
+            info.update(hello)
+            info.theme = theme
+            info.showThinking = showThinking
+        }
+        let before = keymapWrites
+        keymapWrites = Task { [weak self, client] in
+            await before?.value
+            do {
+                try await client.setKeymap(action: action, chords: chords)
+            } catch {
+                self?.writeError = Self.message(error)
+            }
+        }
+    }
+
+    /// Wait for the shortcut writes sent so far (tests).
+    public func keymapWritten() async {
+        await keymapWrites?.value
     }
 
     /// Every model to choose (`models.list`), which the app keeps: the "Default model"
@@ -162,6 +194,7 @@ import Observation
             let settings = try await client.settings()
             self.settings = settings
             config = settings.config
+            keybindings.load(settings.config["keys"])
             confirmed = [:]
             portDraftFixed = false
         } catch {
@@ -331,7 +364,12 @@ import Observation
         var next: JSONValue? = value
         while let sent = next {
             do {
-                try await client.setSetting(key, sent)
+                // nil ("Default", "Automatic"): the key leaves config.toml, comments kept.
+                if sent == .null {
+                    try await client.unsetSetting(key)
+                } else {
+                    try await client.setSetting(key, sent)
+                }
                 confirmed[key] = sent
             } catch {
                 waiting[key] = nil
@@ -399,14 +437,10 @@ import Observation
 
     // MARK: - Choices that cannot be written back
 
-    /// Why a choice cannot be made, when it cannot. `settings.set` takes a value and has no
-    /// way to take a key out of config.toml, so "Default" (effort) cannot be chosen again
-    /// once a level is set.
+    /// Why a choice cannot be made, when it cannot. Every choice can: "Default" (effort)
+    /// takes the key out of config.toml (`settings.unset`).
     public func reasonUnavailable(_ choice: SettingChoice, in row: SettingRow) -> String? {
-        guard choice.value == .null, let key = row.key, let current = value(key),
-            current != .null
-        else { return nil }
-        return "Take \(key) out of config.toml to go back to \(choice.label)."
+        nil
     }
 
     /// Local models › Port is "Fixed": a port is set, or Fixed was chosen and a port is
@@ -417,16 +451,19 @@ import Observation
 
     /// Choose "Automatic" or "Fixed" for the port. Fixed shows the number field and writes
     /// nothing until a port is typed.
+    /// "Automatic" with a port set takes `local.port` out of config.toml; `portWrite` is
+    /// that write, for tests to wait on.
     public func choosePort(fixed: Bool) {
         portDraftFixed = fixed && int("local.port") == nil
+        if !fixed, int("local.port") != nil {
+            portWrite = Task { await set("local.port", .null) }
+        }
     }
 
-    /// Why "Automatic" cannot be chosen for the port: one is set, and `settings.set` cannot
-    /// take it out.
-    public var portAutomaticReason: String? {
-        int("local.port") == nil
-            ? nil : "Take local.port out of config.toml to go back to Automatic."
-    }
+    @ObservationIgnored public private(set) var portWrite: Task<Void, Never>?
+
+    /// Why "Automatic" cannot be chosen for the port: it always can (`settings.unset`).
+    public var portAutomaticReason: String? { nil }
 
     // MARK: - Search and the palette
 
