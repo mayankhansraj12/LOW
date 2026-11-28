@@ -1089,6 +1089,16 @@ pub struct AccountRow {
     pub stored: Option<KeyFrom>,
 }
 
+/// The open row of "Add another ChatGPT account": the name of its `[providers]` slot.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AccountDraft {
+    pub name: String,
+    /// Why the name cannot be used, or why saving it failed.
+    pub error: Option<String>,
+    /// `providers.<name>.type` is being written; the sign-in follows.
+    pub saving: bool,
+}
+
 /// What an account's row says under its status, until the next sign-in or sign-out.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccountNote {
@@ -1285,6 +1295,8 @@ pub struct Settings {
     pub signing_out: BTreeSet<String>,
     /// What the last sign-in or sign-out of an account said, by provider.
     pub account_notes: BTreeMap<String, AccountNote>,
+    /// "Add another ChatGPT account" is open.
+    pub account_draft: Option<AccountDraft>,
     pub themes: Vec<Theme>,
     /// The theme in effect.
     pub theme: String,
@@ -1547,6 +1559,23 @@ impl Settings {
             .map(|a| &a.account)
     }
 
+    /// Provider ids in use besides the built-in ones: `[providers]` and the accounts.
+    pub fn taken_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = match self.value("providers") {
+            Some(Value::Object(p)) => p.keys().cloned().collect(),
+            _ => Vec::new(),
+        };
+        ids.extend(self.accounts.iter().map(|a| a.provider.clone()));
+        ids.extend(self.keys.iter().map(|k| k.provider.clone()));
+        ids
+    }
+
+    /// Why the typed name cannot be a new account's, if it cannot.
+    pub fn account_name_problem(&self, name: &str) -> Option<String> {
+        let taken = self.taken_ids();
+        chatgpt::name_problem(name, taken.iter().map(String::as_str))
+    }
+
     /// "Register again" is offered: the sign-in expired, was signed out, or failed.
     pub fn can_register_again(&self, provider: &str) -> bool {
         let state = self.account(provider).map(|a| a.state);
@@ -1731,6 +1760,12 @@ pub enum SettingsAction {
     SignOut(String),
     /// "Manage usage": ChatGPT's usage settings.
     ManageUsage,
+    /// "Add another ChatGPT account": open the row that takes its name.
+    AddAccount,
+    AccountName(String),
+    /// "Save and sign in": `providers.<name>.type = "chatgpt"`, then sign in to it.
+    SaveAccount,
+    CancelAccount,
     // Lists
     AddRule(String),
     RemoveRule {
@@ -1894,6 +1929,7 @@ fn fx(e: SettingsEffect) -> Vec<Effect> {
 /// Leaving Settings: a key typed and not saved is dropped, not kept in memory.
 fn drop_drafts(s: &mut Settings) {
     s.key_edit = None;
+    s.account_draft = None;
     s.server_draft = None;
     s.renaming = None;
     s.confirm = None;
@@ -2066,6 +2102,43 @@ pub(crate) fn reduce(m: &mut AppModel, a: SettingsAction) -> Vec<Effect> {
             fx(SettingsEffect::SignOut(provider))
         }
         A::ManageUsage => vec![Effect::OpenUrl(low_types::CHATGPT_USAGE_URL.into())],
+        A::AddAccount => {
+            s.account_draft = Some(AccountDraft::default());
+            Vec::new()
+        }
+        A::AccountName(name) => {
+            if let Some(d) = &mut s.account_draft
+                && !d.saving
+            {
+                d.name = name;
+                d.error = None;
+            }
+            Vec::new()
+        }
+        A::CancelAccount => {
+            s.account_draft = None;
+            Vec::new()
+        }
+        A::SaveAccount => {
+            let Some(d) = s.account_draft.as_ref().filter(|d| !d.saving) else {
+                return Vec::new();
+            };
+            let name = d.name.trim().to_string();
+            let problem = s.account_name_problem(&name);
+            let d = s.account_draft.as_mut().expect("open");
+            if let Some(p) = problem {
+                d.error = Some(p);
+                return Vec::new();
+            }
+            d.name = name.clone();
+            d.saving = true;
+            d.error = None;
+            set(
+                m,
+                format!("providers.{name}.type"),
+                Value::String(CHATGPT.into()),
+            )
+        }
         A::ListModels(provider) => {
             s.servers.insert(provider.clone(), Server::Probing);
             fx(SettingsEffect::ListModels(provider))
@@ -2407,6 +2480,36 @@ pub(crate) fn done(m: &mut AppModel, o: SettingsOutcome) -> Vec<Effect> {
             Vec::new()
         }
         O::Saved { key, value, result } => {
+            // The new account's slot: on to its sign-in, or say why it was not saved.
+            let account = s
+                .account_draft
+                .as_ref()
+                .filter(|d| d.saving && key == format!("providers.{}.type", d.name))
+                .map(|d| d.name.clone());
+            let mut fx = Vec::new();
+            if let Some(name) = account {
+                match &result {
+                    Ok(()) => {
+                        s.account_draft = None;
+                        put_account(s, &name, AccountInfo::default());
+                        s.sign_ins.insert(name.clone(), SignInWait::default());
+                        fx = vec![
+                            Effect::Settings(SettingsEffect::LoadAccounts),
+                            Effect::Settings(SettingsEffect::SignIn {
+                                provider: name,
+                                consent: false,
+                                fresh: false,
+                            }),
+                        ];
+                    }
+                    Err(e) => {
+                        if let Some(d) = &mut s.account_draft {
+                            d.saving = false;
+                            d.error = Some(e.clone());
+                        }
+                    }
+                }
+            }
             let left = s.pending.get(&key).copied().unwrap_or(1).saturating_sub(1);
             if left == 0 {
                 s.pending.remove(&key);
@@ -2423,10 +2526,18 @@ pub(crate) fn done(m: &mut AppModel, o: SettingsOutcome) -> Vec<Effect> {
                 Err(e) => {
                     let before = s.confirmed.get(&key).cloned().unwrap_or(Value::Null);
                     put(&mut s.config, &key, before);
-                    s.error = Some(e);
+                    // A new account's failure is said in its own row.
+                    if !m
+                        .settings
+                        .account_draft
+                        .as_ref()
+                        .is_some_and(|d| d.error.is_some())
+                    {
+                        m.settings.error = Some(e);
+                    }
                 }
             }
-            Vec::new()
+            fx
         }
         O::Prefs(result) => {
             let before = s.prefs_before.take();
@@ -3493,5 +3604,92 @@ mod tests {
             ),
         );
         assert!(m.settings.account_notes.is_empty());
+    }
+
+    #[test]
+    fn another_chatgpt_account_is_saved_as_its_slot_then_signed_in() {
+        let mut m = with_account(chatgpt_row(SignInState::SignedIn, true));
+        act(&mut m, SettingsAction::AddAccount);
+        let problem = |m: &mut AppModel, name: &str| {
+            act(m, SettingsAction::AccountName(name.into()));
+            assert!(act(m, SettingsAction::SaveAccount).is_empty(), "{name}");
+            m.settings.account_draft.as_ref().unwrap().error.clone()
+        };
+        assert_eq!(problem(&mut m, "  ").as_deref(), Some("Type a name."));
+        assert_eq!(
+            problem(&mut m, "my work").as_deref(),
+            Some("Use letters, digits, - and _ only.")
+        );
+        for taken in ["chatgpt", "openai", "local", "lab"] {
+            assert_eq!(
+                problem(&mut m, taken),
+                Some(format!("{taken} is taken already.")),
+                "built in, or in [providers]"
+            );
+        }
+        act(&mut m, SettingsAction::AccountName(" chatgpt-work ".into()));
+        assert_eq!(m.settings.account_draft.as_ref().unwrap().error, None);
+        let fx = act(&mut m, SettingsAction::SaveAccount);
+        assert_eq!(
+            fx,
+            [Effect::Settings(SettingsEffect::Set {
+                key: "providers.chatgpt-work.type".into(),
+                value: json!("chatgpt"),
+            })]
+        );
+        assert!(m.settings.account_draft.as_ref().unwrap().saving);
+        assert!(act(&mut m, SettingsAction::SaveAccount).is_empty(), "once");
+        // Written: the accounts are read again and that slot alone signs in.
+        let fx = out(
+            &mut m,
+            SettingsOutcome::Saved {
+                key: "providers.chatgpt-work.type".into(),
+                value: json!("chatgpt"),
+                result: Ok(()),
+            },
+        );
+        assert_eq!(
+            fx,
+            [
+                Effect::Settings(SettingsEffect::LoadAccounts),
+                Effect::Settings(SettingsEffect::SignIn {
+                    provider: "chatgpt-work".into(),
+                    consent: false,
+                    fresh: false,
+                }),
+            ]
+        );
+        assert!(m.settings.account_draft.is_none());
+        assert!(m.settings.sign_ins.contains_key("chatgpt-work"));
+        assert!(
+            !m.settings.sign_ins.contains_key(CHATGPT),
+            "the other account is left"
+        );
+        assert_eq!(
+            m.settings.status_line(&row_of(&m, "chatgpt-work")),
+            "Finish signing in in your browser."
+        );
+        // A write that fails says why in the row, and nothing signs in.
+        let mut m = loaded();
+        act(&mut m, SettingsAction::AddAccount);
+        act(&mut m, SettingsAction::AccountName("chatgpt-home".into()));
+        act(&mut m, SettingsAction::SaveAccount);
+        let fx = out(
+            &mut m,
+            SettingsOutcome::Saved {
+                key: "providers.chatgpt-home.type".into(),
+                value: json!("chatgpt"),
+                result: Err("config.toml is read-only".into()),
+            },
+        );
+        assert!(fx.is_empty());
+        let d = m.settings.account_draft.as_ref().unwrap();
+        assert_eq!(d.error.as_deref(), Some("config.toml is read-only"));
+        assert!(!d.saving);
+        assert!(m.settings.sign_ins.is_empty());
+        assert_eq!(m.settings.error, None, "said in the row, not the banner");
+        // Cancel closes it.
+        act(&mut m, SettingsAction::CancelAccount);
+        assert!(m.settings.account_draft.is_none());
     }
 }

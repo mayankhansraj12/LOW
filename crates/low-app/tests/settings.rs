@@ -919,7 +919,9 @@ fn writes_reach_config_toml_through_the_host() {
     let store = Arc::new(MemoryKeyStore::new());
     let mut hc = HostConfig::new(paths.clone());
     hc.key_store = Some(store.clone());
-    let (host, _events) = {
+    // Nothing answers here: a sign-in started below never leaves this computer.
+    hc.endpoints = low_core::setup::Endpoints::all_at("http://127.0.0.1:9");
+    let (host, mut events) = {
         let _g = rt.enter();
         Host::start(hc)
     };
@@ -999,6 +1001,64 @@ fn writes_reach_config_toml_through_the_host() {
     wait(&mut m, &|_| {
         std::fs::read_to_string(&ui_toml).is_ok_and(|t| t.contains("low-light"))
     });
+    // Another ChatGPT account: its slot is written, the accounts are read again, and that
+    // slot signs in.
+    for a in [
+        SettingsAction::AddAccount,
+        SettingsAction::AccountName("chatgpt-work".into()),
+        SettingsAction::SaveAccount,
+    ] {
+        let fx = m.apply(AppAction::Ui(UiAction::Settings(a)));
+        run(&mut m, fx);
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !(m.settings.account_draft.is_none()
+        && m.settings
+            .accounts
+            .iter()
+            .any(|a| a.provider == "chatgpt-work")
+        && m.settings
+            .sign_ins
+            .get("chatgpt-work")
+            .is_some_and(|w| w.job.is_some()))
+    {
+        assert!(
+            Instant::now() < deadline,
+            "timed out: {:?}",
+            m.settings.account_draft
+        );
+        if let Ok(low_app::bus::Inbound::Action(a)) = inbox.recv_timeout(Duration::from_millis(50))
+        {
+            let fx = m.apply(a);
+            run(&mut m, fx);
+        }
+    }
+    let text = std::fs::read_to_string(paths.config_file()).unwrap();
+    assert!(
+        text.contains("[providers.chatgpt-work]") && text.contains("type = \"chatgpt\""),
+        "{text}"
+    );
+    assert!(text.contains("# my settings"), "comments kept");
+    let fx = m.apply(AppAction::Ui(UiAction::Settings(
+        SettingsAction::CancelSignIn("chatgpt-work".into()),
+    )));
+    run(&mut m, fx);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !m.settings.sign_ins.is_empty() {
+        assert!(Instant::now() < deadline, "the sign-in did not stop");
+        match events.try_recv() {
+            Ok(e) => {
+                let fx = m.apply(AppAction::Host(e));
+                run(&mut m, fx);
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(20)),
+        }
+    }
+    assert!(
+        m.settings.account_notes.is_empty(),
+        "Cancel says nothing: {:?}",
+        m.settings.account_notes
+    );
     rt.block_on(host.shutdown());
     let _ = std::fs::remove_dir_all(&home);
 }
@@ -1333,4 +1393,79 @@ fn the_first_plan_sign_in_shows_the_welcome_once() {
     h.run();
     assert!(!h.state().model.plan_welcome);
     assert!(h.query_by_label("You're using your ChatGPT plan").is_none());
+}
+
+/// "Add another ChatGPT account": a name that is not taken, then "Save and sign in"
+/// writes its slot and signs in to it alone; the help line says LOW never switches.
+#[test]
+fn another_chatgpt_account_is_added_from_providers() {
+    let mut h = harness();
+    // What the host reads back once the slot is in config.toml.
+    h.state_mut().accounts = vec![AccountRow {
+        provider: "chatgpt-work".into(),
+        account: AccountInfo::default(),
+        stored: None,
+    }];
+    go(&mut h, Section::Providers);
+    h.get_by_role_and_label(Role::Button, "Add another ChatGPT account")
+        .click();
+    h.run();
+    assert!(
+        h.query_by_label_contains(
+            "Requests use the account of the model you choose; LOW never switches accounts by \
+             itself."
+        )
+        .is_some()
+    );
+    h.get_by_role_and_label(Role::TextInput, "Account name")
+        .focus();
+    h.run();
+    h.get_by_role_and_label(Role::TextInput, "Account name")
+        .type_text("anthropic");
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Save and sign in")
+        .click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("anthropic is taken already.")
+            .is_some()
+    );
+    h.get_by_role_and_label(Role::TextInput, "Account name")
+        .focus();
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run();
+    h.get_by_role_and_label(Role::TextInput, "Account name")
+        .type_text("chatgpt-work");
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Save and sign in")
+        .click();
+    h.run();
+    let fx = &h.state().effects;
+    let set = Effect::Settings(SettingsEffect::Set {
+        key: "providers.chatgpt-work.type".into(),
+        value: json!("chatgpt"),
+    });
+    let sign_in = Effect::Settings(SettingsEffect::SignIn {
+        provider: "chatgpt-work".into(),
+        consent: false,
+        fresh: false,
+    });
+    let at = |e: &Effect| fx.iter().position(|x| x == e);
+    assert!(at(&set).is_some() && at(&set) < at(&sign_in), "{fx:?}");
+    assert!(fx.contains(&Effect::Settings(SettingsEffect::LoadAccounts)));
+    assert!(
+        !fx.iter().any(|e| matches!(e,
+            Effect::Settings(SettingsEffect::SignIn { provider, .. }) if provider == "chatgpt")),
+        "only the new slot signs in"
+    );
+    assert!(
+        h.query_by_role_and_label(Role::TextInput, "Account name")
+            .is_none()
+    );
+    assert!(h.query_by_label("chatgpt-work").is_some(), "its row");
+    assert!(
+        h.query_by_label("Finish signing in in your browser.")
+            .is_some()
+    );
 }

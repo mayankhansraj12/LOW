@@ -44,6 +44,16 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
         }
     });
     gap(ui);
+    if p.s.account_draft.is_some() {
+        account_form(ui, p);
+        gap(ui);
+    } else if ui
+        .add(Button::new(chatgpt::ADD_ACCOUNT).icon(Icon::Plus))
+        .clicked()
+    {
+        p.send(SettingsAction::AddAccount);
+    }
+    gap(ui);
     if p.s.server_draft.is_some() {
         server_form(ui, p);
         gap(ui);
@@ -273,6 +283,53 @@ fn account_actions(ui: &mut Ui, p: &mut Page, id: &str, account: &AccountInfo) {
     {
         p.send(sign_in(false, true));
     }
+}
+
+/// The open "Add another ChatGPT account" row: the slot's name, "Save and sign in" and
+/// "Cancel". The account is used only for the models chosen under it.
+fn account_form(ui: &mut Ui, p: &mut Page) {
+    let Some(d) = p.s.account_draft.clone() else {
+        return;
+    };
+    let look = look(ui);
+    let t = look.tokens();
+    Card::new().padded().show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = t.space.sp8;
+        let mut name = d.name.clone();
+        let mut submit = false;
+        let r = ui.add(
+            TextField::new(&mut name, chatgpt::ACCOUNT_NAME)
+                .labelled()
+                .placeholder("chatgpt-work")
+                .help(chatgpt::ADD_ACCOUNT_HELP)
+                .error(d.error.as_deref()),
+        );
+        submit |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if name != d.name {
+            p.send(SettingsAction::AccountName(name));
+        }
+        ui.horizontal(|ui| {
+            let ready = !d.name.trim().is_empty();
+            if ui
+                .add(
+                    Button::new(chatgpt::SAVE_AND_SIGN_IN)
+                        .primary()
+                        .small()
+                        .enabled(ready)
+                        .loading(d.saving),
+                )
+                .clicked()
+            {
+                submit = true;
+            }
+            if ui.add(Button::new("Cancel").ghost().small()).clicked() {
+                p.send(SettingsAction::CancelAccount);
+            }
+        });
+        if submit {
+            p.send(SettingsAction::SaveAccount);
+        }
+    });
 }
 
 /// What the last sign-in or sign-out said, under the account.

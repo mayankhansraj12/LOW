@@ -40,6 +40,44 @@ pub const EXPIRED: &str = "Your ChatGPT sign-in has expired or was disconnected.
 pub const NOT_CONFIRMED: &str = "Signed out on this computer. OpenAI did not confirm it; you can \
                                  disconnect LOW in ChatGPT settings.";
 
+/// Another account of the plan, as its own `[providers]` slot.
+pub const ADD_ACCOUNT: &str = "Add another ChatGPT account";
+pub const ACCOUNT_NAME: &str = "Account name";
+pub const ADD_ACCOUNT_HELP: &str = "A name for the account in config.toml, such as \
+                                    chatgpt-work. Requests use the account of the model you \
+                                    choose; LOW never switches accounts by itself.";
+pub const SAVE_AND_SIGN_IN: &str = "Save and sign in";
+
+/// Provider ids a new account cannot take, besides those in `[providers]`.
+pub const BUILT_IN: [&str; 7] = [
+    "anthropic",
+    "openai",
+    "openrouter",
+    "ollama",
+    "local",
+    "claude",
+    CHATGPT,
+];
+
+/// Why `name` cannot name a new account: empty, other characters than letters, digits,
+/// `-` and `_`, or an id in use (built in or in `[providers]`).
+pub fn name_problem<'a>(name: &str, taken: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Some("Type a name.".into());
+    }
+    if !name
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Some("Use letters, digits, - and _ only.".into());
+    }
+    if BUILT_IN.contains(&name) || taken.into_iter().any(|t| t == name) {
+        return Some(format!("{name} is taken already."));
+    }
+    None
+}
+
 /// "Signed in as ada@example.com".
 pub fn signed_in_as(label: &str) -> String {
     format!("Signed in as {label}")

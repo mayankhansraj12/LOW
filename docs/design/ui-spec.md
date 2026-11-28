@@ -2393,6 +2393,15 @@ Below 720 of width the three choice cards stack.
   offers it: "Use your ChatGPT plan", the line of the onboarding card, and "Continue with
   ChatGPT". A failed sign-in's sentence shows under the card or row in `error`. The rows
   say who is signed in and where the tokens are kept, never a token.
+- A secondary button with `plus`: "Add another ChatGPT account". It opens a padded row with
+  a field "Account name" (placeholder `chatgpt-work`; help: "A name for the account in
+  config.toml, such as chatgpt-work. Requests use the account of the model you choose; LOW
+  never switches accounts by itself."), "Save and sign in" (primary, small) and "Cancel"
+  (ghost). The name takes letters, digits, `-` and `_`, and not a built-in or existing
+  provider id ("Type a name.", "Use letters, digits, - and _ only.", "<name> is taken
+  already." under the field). Saving writes `providers.<name>.type = "chatgpt"`, reads the
+  accounts again, and signs in to that slot only; a write that fails says why under the
+  field.
 
 - A secondary button with `plus`: "Add an OpenAI-compatible server". It adds an open row
   with fields for a name, the address, an optional key, and models with their context
