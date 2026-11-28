@@ -11,6 +11,7 @@
 mod action;
 mod layout;
 mod model;
+mod models;
 mod notify;
 mod onboarding;
 mod overlays;
@@ -25,6 +26,11 @@ pub use layout::{
 pub use model::{
     AppModel, Clock, EngineState, ModelsView, OpenRow, ProjectEntry, Route, SessionEntry,
     SessionFacts, SettingsSection, Starting, Toast, ToastAction,
+};
+pub use models::{
+    FINDING, FileList, FootLine, FootModel, LOOKUP, ModelDownload, ModelState, ModelsAction,
+    ModelsState, ModelsTab, PullButton, PullState, ServerOp, ctx_k, file_fit, machine_line,
+    recommended_because, would_use,
 };
 pub use notify::{NotifyKind, NotifySettings, NotifyState, Standing, duration};
 pub use onboarding::{

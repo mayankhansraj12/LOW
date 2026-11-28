@@ -2,11 +2,14 @@
 
 use super::layout::{InspectorTab, ViewMode};
 use super::model::{EngineState, ModelsView, SessionFacts, SettingsSection};
+use super::models::ModelsAction;
 use super::onboarding::{CloudProvider, JobPurpose, LocalInfo, OnboardingAction};
 use super::overlays::{PaletteAction, SwitcherAction};
 use crate::keymap::Action;
+use low_types::overview::{ModelsOverview, RepoFiles};
 use low_types::{
-    AppEvent, JobId, JobSpec, OpenSession, Project, ProjectFlags, ProjectId, SessionId, SessionMeta,
+    AppEvent, JobId, JobSpec, OpenSession, Project, ProjectFlags, ProjectId, SessionId,
+    SessionMeta, UnfinishedJob,
 };
 use std::fmt;
 use std::path::PathBuf;
@@ -149,6 +152,8 @@ pub enum UiAction {
     /// LOW's window gained (`true`) or lost focus: notifications go to the operating system
     /// only while it is in the background (6.7).
     WindowFocus(bool),
+    /// The model manager and the sidebar foot.
+    Models(ModelsAction),
 }
 
 /// Something the user asked for that the frontend does, because the model does not hold
@@ -251,6 +256,25 @@ pub enum Outcome {
         project: ProjectId,
         result: Result<(), String>,
     },
+    /// The model overview, with `default_model` and where model files are kept.
+    Models {
+        overview: Result<Box<ModelsOverview>, String>,
+        default_model: Option<String>,
+        models_dir: String,
+    },
+    /// Downloads that stopped before they finished, from this run or an earlier one.
+    Unfinished(Vec<UnfinishedJob>),
+    /// A local model's server was started (`started`) or stopped.
+    Server {
+        model: String,
+        started: bool,
+        result: Result<(), String>,
+    },
+    /// The files of a repository, for the list kept under `key`.
+    Files {
+        key: String,
+        result: Result<RepoFiles, String>,
+    },
 }
 
 /// What the operating system is told about a session (ui-spec.md 6.7): a notification to
@@ -326,6 +350,19 @@ pub enum Effect {
         provider: String,
         model: String,
         tokens: u32,
+    },
+    /// Read the model overview, answered with `Outcome::Models`.
+    LoadModels,
+    /// Read the unfinished downloads, answered with `Outcome::Unfinished`.
+    LoadDownloads,
+    /// Start a local model's llama-server, or stop it; answered with `Outcome::Server`.
+    RunModel(String),
+    StopModel(String),
+    /// Read a repository's files and how each would run here, answered with
+    /// `Outcome::Files` under `key`.
+    ListFiles {
+        key: String,
+        spec: String,
     },
     /// Write `app.toml` (the frontend limits this to once a second).
     SaveState,

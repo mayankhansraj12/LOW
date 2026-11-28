@@ -176,6 +176,8 @@ pub enum JobPurpose {
     ServerModels { url: String },
     /// Download a catalog model or a Hugging Face repository.
     Download { model: String },
+    /// A pull started from the model manager.
+    Pull(JobSpec),
 }
 
 /// The fit planner's verdict on this computer, from the quick estimate (ui-spec.md 5.10).
@@ -1803,6 +1805,14 @@ fn finished(
                     s.models.clear();
                     s.model = None;
                 }
+            }
+            Vec::new()
+        }
+        // A pull of the model manager: its row followed the job; one that could not be
+        // started fails there.
+        JobPurpose::Pull(spec) => {
+            if id.is_none() {
+                m.models.start_failed(&spec, message);
             }
             Vec::new()
         }

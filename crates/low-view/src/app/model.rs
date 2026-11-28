@@ -2,6 +2,7 @@
 
 use super::action::{AppAction, Effect, UiAction};
 use super::layout::{InspectorTab, Layout, OpenRef, STATE_VERSION, SavedState, ViewMode};
+use super::models::ModelsState;
 use super::notify::NotifyState;
 use super::onboarding::{JobPurpose, Onboarding, Step};
 use super::overlays::{PaletteState, RECENT_KEPT, SwitcherState};
@@ -245,6 +246,8 @@ pub struct AppModel {
     /// The toast under the pointer: it stays while it is there.
     pub hovered_toast: Option<u64>,
     pub onboarding: Onboarding,
+    /// The model manager and the sidebar foot.
+    pub models: ModelsState,
     pub layout: Layout,
     /// How each session is shown, when not in [`Self::default_view`].
     pub views: HashMap<SessionId, ViewMode>,
@@ -301,6 +304,7 @@ impl AppModel {
             toasts: VecDeque::new(),
             hovered_toast: None,
             onboarding: Onboarding::default(),
+            models: ModelsState::default(),
             layout: Layout::default(),
             views: HashMap::new(),
             default_view: ViewMode::Rich,
@@ -659,6 +663,12 @@ impl AppModel {
         };
         self.opening.push(req.clone());
         vec![Effect::Open(req)]
+    }
+
+    /// The model manager's state, for other screens (the inspector's Model tab reads the
+    /// overview from it).
+    pub fn models(&self) -> &ModelsState {
+        &self.models
     }
 
     /// Feed an action, for code that holds the model directly.

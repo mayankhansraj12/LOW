@@ -3,11 +3,12 @@
 use super::action::{AppAction, Effect, HostChange, Outcome, UiAction};
 use super::layout::{InspectorTab, WindowSize, clamp_width};
 use super::model::{AfterAdd, AppModel, Clock, EngineState, OpenRow, Route, Starting, ToastAction};
+use super::models::{FileList, LOOKUP, ModelsAction, PullEnd, ServerOp};
 use super::onboarding::{self, JobPurpose, Step, models_page_effects, reduce as onboarding};
 use super::{notify, overlays};
 use crate::group::{Pane, WidthClass};
 use low_types::{
-    AppEvent, JobEvent, JobId, Level, OpenSession, ProjectFlags, ProjectId, SessionId,
+    AppEvent, JobEvent, JobId, JobSpec, Level, OpenSession, ProjectFlags, ProjectId, SessionId,
     SessionStatus,
 };
 
@@ -148,6 +149,22 @@ fn host(m: &mut AppModel, e: AppEvent) -> Vec<Effect> {
 }
 
 fn job_event(m: &mut AppModel, id: JobId, event: JobEvent) -> Vec<Effect> {
+    // Every pull has a row in the model manager, whichever page started it; a model it
+    // added changes the overview.
+    let mut fx = Vec::new();
+    match m.models.job(id, &event, m.now) {
+        Some(PullEnd::Added) if m.models.overview.is_some() => fx.push(Effect::LoadModels),
+        // A failed download says so in its row and a toast (ui-spec.md 6.11).
+        Some(PullEnd::Failed(reason)) => {
+            m.toast(Level::Error, reason);
+        }
+        _ => {}
+    }
+    fx.extend(purpose_event(m, id, event));
+    fx
+}
+
+fn purpose_event(m: &mut AppModel, id: JobId, event: JobEvent) -> Vec<Effect> {
     let Some(purpose) = m.jobs.get(&id).cloned() else {
         // A job can finish before the app hears it started; keep the result for then.
         if matches!(event, JobEvent::Finished { .. }) && m.early.len() < EARLY_JOBS {
@@ -509,12 +526,8 @@ pub(super) fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
             m.toast(Level::Info, "Copied");
             vec![Effect::Copy(format!("low --resume {id}"))]
         }
-        UiAction::OpenModels(view) => {
-            if !matches!(m.route, Route::Onboarding(_)) {
-                m.route = Route::Models(view);
-            }
-            Vec::new()
-        }
+        // The shell's way in and the model manager's own are the same.
+        UiAction::OpenModels(view) => models(m, ModelsAction::Open(view)),
         UiAction::OpenSettings(section) => {
             if !matches!(m.route, Route::Onboarding(_)) {
                 m.route = Route::Settings(section);
@@ -547,6 +560,160 @@ pub(super) fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
         UiAction::Switcher(a) => overlays::switcher(m, a),
         UiAction::Invoke(a) => overlays::invoke(m, a),
         UiAction::WindowFocus(focused) => notify::focus(m, focused),
+        UiAction::Models(a) => models(m, a),
+    }
+}
+
+fn pull_spec(spec: String, file: Option<String>) -> JobSpec {
+    JobSpec::Pull { spec, file }
+}
+
+/// Start (or start again, which resumes) a pull from the model manager.
+fn start_pull(m: &mut AppModel, spec: JobSpec) -> Vec<Effect> {
+    if m.models.download(&spec).is_some_and(|d| d.is_active()) {
+        return Vec::new();
+    }
+    m.models.starting(spec.clone());
+    vec![Effect::StartJob {
+        spec: spec.clone(),
+        purpose: JobPurpose::Pull(spec),
+    }]
+}
+
+fn load_models(m: &mut AppModel) -> Vec<Effect> {
+    m.models.loading = true;
+    vec![Effect::LoadModels, Effect::LoadDownloads]
+}
+
+/// The model manager and the sidebar foot (ui-spec.md 6.5, 6.1.1).
+fn models(m: &mut AppModel, a: ModelsAction) -> Vec<Effect> {
+    let s = &mut m.models;
+    match a {
+        ModelsAction::Load => load_models(m),
+        ModelsAction::Open(tab) => {
+            s.tab = tab;
+            if !matches!(m.route, Route::Onboarding(_)) {
+                m.route = Route::Models(tab);
+            }
+            let s = &mut m.models;
+            if s.overview.is_none() && !s.loading {
+                load_models(m)
+            } else {
+                Vec::new()
+            }
+        }
+        ModelsAction::Tab(tab) => {
+            s.tab = tab;
+            if let Route::Models(_) = m.route {
+                m.route = Route::Models(tab);
+            }
+            Vec::new()
+        }
+        ModelsAction::Download { spec, file } => {
+            let spec = spec.trim().to_string();
+            if spec.is_empty() {
+                return Vec::new();
+            }
+            start_pull(m, pull_spec(spec, file))
+        }
+        ModelsAction::Pause(spec) => s
+            .stop(&spec, false)
+            .map(Effect::CancelJob)
+            .into_iter()
+            .collect(),
+        ModelsAction::Cancel(spec) => match s.stop(&spec, true) {
+            Some(job) => vec![Effect::CancelJob(job)],
+            // Paused: nothing runs, the row goes away.
+            None => {
+                if s.download(&spec).is_some_and(|d| !d.is_active()) {
+                    s.forget(&spec);
+                }
+                Vec::new()
+            }
+        },
+        ModelsAction::Resume(spec) | ModelsAction::Retry(spec) => start_pull(m, spec),
+        ModelsAction::Remove(spec) => {
+            if s.download(&spec).is_some_and(|d| d.is_active()) {
+                return Vec::new();
+            }
+            s.forget(&spec)
+                .map(Effect::DiscardJob)
+                .into_iter()
+                .collect()
+        }
+        ModelsAction::ClearFinished => {
+            s.downloads.retain(|d| !d.is_finished());
+            Vec::new()
+        }
+        ModelsAction::MakeDefault(model) => vec![Effect::SetDefaultModel(model)],
+        ModelsAction::Run(id) => {
+            if matches!(s.servers.get(&id), Some(ServerOp::Starting)) {
+                return Vec::new();
+            }
+            s.servers.insert(id.clone(), ServerOp::Starting);
+            vec![Effect::RunModel(id)]
+        }
+        ModelsAction::Stop(id) => {
+            if matches!(s.servers.get(&id), Some(ServerOp::Stopping)) {
+                return Vec::new();
+            }
+            s.servers.insert(id.clone(), ServerOp::Stopping);
+            vec![Effect::StopModel(id)]
+        }
+        ModelsAction::ToggleRow(id) => {
+            if s.open.remove(&id) {
+                return Vec::new();
+            }
+            s.open.insert(id.clone());
+            match s.files.get(&id) {
+                Some(FileList::Reading | FileList::Ready(_)) => Vec::new(),
+                _ => {
+                    s.files.insert(id.clone(), FileList::Reading);
+                    vec![Effect::ListFiles {
+                        key: id.clone(),
+                        spec: id,
+                    }]
+                }
+            }
+        }
+        ModelsAction::PickFile { row, file } => {
+            s.picked.insert(row, file);
+            Vec::new()
+        }
+        ModelsAction::ShowTooBig(on) => {
+            s.show_too_big = on;
+            Vec::new()
+        }
+        ModelsAction::LookUp(text) => {
+            let spec = text.trim().to_string();
+            if spec.is_empty() {
+                return Vec::new();
+            }
+            s.lookup = spec.clone();
+            s.picked.remove(LOOKUP);
+            s.files.insert(LOOKUP.into(), FileList::Reading);
+            vec![Effect::ListFiles {
+                key: LOOKUP.into(),
+                spec,
+            }]
+        }
+        ModelsAction::AddFile => vec![Effect::PickModelFile],
+        ModelsAction::StartSession(model) => match m.current_project().cloned() {
+            Some(project) => {
+                m.route = Route::Workspace;
+                m.starting = Some(Starting::Project(project.clone()));
+                let req = OpenSession::New {
+                    project,
+                    model: Some(model),
+                };
+                if m.opening.contains(&req) {
+                    return Vec::new();
+                }
+                m.opening.push(req.clone());
+                vec![Effect::Open(req)]
+            }
+            None => vec![Effect::PickFolder],
+        },
     }
 }
 
@@ -690,8 +857,27 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
         | Outcome::DefaultModelSet(_)
         | Outcome::ServerBinaryPicked(_)
         | Outcome::ServerBinarySet(_)
-        | Outcome::DefaultModeSet(_)) => onboarding::outcome(m, o),
+        | Outcome::DefaultModeSet(_)) => {
+            // The model manager keeps the default, and lists a model file added while its
+            // overview is shown once the overview is read again.
+            if let Outcome::DefaultModelSet(Ok(model)) = &o {
+                m.models.default_model = Some(model.clone());
+            }
+            let reload = matches!(o, Outcome::LocalAdded(Ok(_))) && m.models.overview.is_some();
+            let mut fx = onboarding::outcome(m, o);
+            if reload {
+                fx.push(Effect::LoadModels);
+            }
+            fx
+        }
         Outcome::JobStarted { id, purpose } => {
+            match &purpose {
+                JobPurpose::Download { model } => {
+                    m.models.started(&pull_spec(model.clone(), None), id)
+                }
+                JobPurpose::Pull(spec) => m.models.started(spec, id),
+                _ => {}
+            }
             if let JobPurpose::Download { model } = &purpose
                 && let Some(d) = m.onboarding.local.download.as_mut()
                 && d.model == *model
@@ -723,6 +909,56 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
                 // Back to the lists as the host has them.
                 return vec![Effect::LoadProjects, Effect::LoadSessions(project)];
             }
+            Vec::new()
+        }
+        Outcome::Models {
+            overview,
+            default_model,
+            models_dir,
+        } => {
+            let s = &mut m.models;
+            s.loading = false;
+            s.default_model = default_model;
+            s.models_dir = Some(models_dir);
+            match overview {
+                Ok(o) => {
+                    s.overview = Some(*o);
+                    s.error = None;
+                }
+                Err(e) => s.error = Some(e),
+            }
+            Vec::new()
+        }
+        Outcome::Unfinished(list) => {
+            m.models.unfinished(&list);
+            Vec::new()
+        }
+        Outcome::Server {
+            model,
+            started,
+            result,
+        } => {
+            let s = &mut m.models;
+            match result {
+                Ok(()) => {
+                    s.servers.remove(&model);
+                }
+                Err(e) if started => {
+                    s.servers.insert(model, ServerOp::Failed(e));
+                }
+                Err(e) => {
+                    s.servers.remove(&model);
+                    m.toast(Level::Error, format!("Could not stop {model}: {e}"));
+                }
+            }
+            vec![Effect::LoadModels]
+        }
+        Outcome::Files { key, result } => {
+            let list = match result {
+                Ok(f) => FileList::Ready(f),
+                Err(e) => FileList::Failed(e),
+            };
+            m.models.files.insert(key, list);
             Vec::new()
         }
     }

@@ -1,0 +1,1088 @@
+//! The model manager (ui-spec.md 6.5) and the sidebar foot's summary of it (6.1.1).
+//!
+//! [`ModelsState`] keeps the latest [`ModelsOverview`], the view on screen, one
+//! [`ModelDownload`] per pull (from this run, and those left unfinished by an earlier one), what
+//! is happening to each local server, and the catalog rows that are open. Downloads follow
+//! the host's job events: every pull this app starts, here or in onboarding, gets a row.
+//! The page and the sidebar foot draw from here; what the user does arrives as
+//! [`ModelsAction`]s through the reducer.
+
+use super::model::ModelsView;
+use crate::format;
+use low_types::overview::{CatalogEntry, Fit, InstalledModel, ModelsOverview, RepoFiles};
+use low_types::{JobEvent, JobId, JobSpec, PulledModel, UnfinishedJob};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// A download's first step, before the host names the file. The bridge says the same, so
+/// both apps show it.
+pub const FINDING: &str = "finding the file that fits this machine";
+
+/// The model manager's four views: the route's [`ModelsView`], by the name this module
+/// uses.
+pub type ModelsTab = ModelsView;
+
+impl ModelsView {
+    pub const ALL: [ModelsTab; 4] = [
+        ModelsTab::Installed,
+        ModelsTab::Catalog,
+        ModelsTab::Downloads,
+        ModelsTab::Running,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Installed => "Installed",
+            Self::Catalog => "Catalog",
+            Self::Downloads => "Downloads",
+            Self::Running => "Running",
+        }
+    }
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|t| *t == self).unwrap_or(0)
+    }
+
+    pub fn from_index(i: usize) -> ModelsTab {
+        Self::ALL.get(i).copied().unwrap_or_default()
+    }
+}
+
+/// What the user did in the model manager or the sidebar foot.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ModelsAction {
+    /// Read the overview and the unfinished downloads (on start, "Check again").
+    Load,
+    /// Show a view, loading what it needs. The sidebar foot's rows send this.
+    Open(ModelsTab),
+    /// Switch the view.
+    Tab(ModelsTab),
+    /// Start a pull: a catalog id, a repository or a link, and optionally one of its files.
+    Download {
+        spec: String,
+        file: Option<String>,
+    },
+    /// A download row's buttons, by the row's spec.
+    Pause(JobSpec),
+    Resume(JobSpec),
+    Cancel(JobSpec),
+    Retry(JobSpec),
+    Remove(JobSpec),
+    ClearFinished,
+    /// `local/<id>` becomes `default_model`.
+    MakeDefault(String),
+    /// Start or stop a local model's llama-server, by its id.
+    Run(String),
+    Stop(String),
+    /// Open or close a catalog row (opening reads the repository's file list).
+    ToggleRow(String),
+    /// Pick a file in an open row's table.
+    PickFile {
+        row: String,
+        file: usize,
+    },
+    /// Show or hide the models too big for this computer.
+    ShowTooBig(bool),
+    /// "Add from Hugging Face…": look up what was typed.
+    LookUp(String),
+    /// "Add a .gguf file…".
+    AddFile,
+    /// "Start a session" on a finished download: a new session with `local/<id>`.
+    StartSession(String),
+}
+
+/// The state of a download, as its row shows it (6.5, Downloads).
+#[derive(Clone, Debug, PartialEq)]
+pub enum PullState {
+    /// Queued or running.
+    Downloading,
+    /// Stopped by "Pause", or cut off (when the app quit, say); starting it again resumes.
+    Paused,
+    /// Every byte is in and the host checks the file.
+    Verifying,
+    /// The host's words. The part already downloaded is kept.
+    Failed(String),
+    /// `model`: `local/<id>`, when it was added to config.toml.
+    Finished { model: Option<String> },
+}
+
+/// A button of a download row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PullButton {
+    Pause,
+    Resume,
+    Cancel,
+    Retry,
+    Remove,
+    StartSession,
+}
+
+impl PullButton {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Pause => "Pause",
+            Self::Resume => "Resume",
+            Self::Cancel => "Cancel",
+            Self::Retry => "Retry",
+            Self::Remove => "Remove",
+            Self::StartSession => "Start a session",
+        }
+    }
+}
+
+/// Which button stopped a download that has not ended yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stopping {
+    Pause,
+    Cancel,
+}
+
+/// One download.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelDownload {
+    /// What was started; starting it again resumes it.
+    pub spec: JobSpec,
+    /// The job that runs it now, or ran it last.
+    pub job: Option<JobId>,
+    /// The catalog id or the repository, as it was asked for.
+    pub name: String,
+    /// The file, once the host names it.
+    pub file: Option<String>,
+    /// What the host last said it is doing.
+    pub note: String,
+    /// Bytes fetched and the file's size (0 while unknown).
+    pub done: u64,
+    pub total: u64,
+    pub state: PullState,
+    /// Bytes a second, measured over this run.
+    pub rate: Option<u64>,
+    stopping: Option<Stopping>,
+    /// The first progress of this run that knew the size: when (app seconds) and how much.
+    sample: Option<(f64, u64)>,
+}
+
+impl ModelDownload {
+    fn new(spec: JobSpec) -> Self {
+        let name = match &spec {
+            JobSpec::Pull { spec, .. } => spec.clone(),
+            other => other.title(),
+        };
+        Self {
+            spec,
+            job: None,
+            name,
+            file: None,
+            note: FINDING.into(),
+            done: 0,
+            total: 0,
+            state: PullState::Downloading,
+            rate: None,
+            stopping: None,
+            sample: None,
+        }
+    }
+
+    /// One left unfinished by an earlier run (or an earlier job of this one): paused, or
+    /// failed with its reason.
+    fn unfinished(u: &UnfinishedJob) -> Self {
+        let mut d = Self::new(u.spec.clone());
+        d.job = Some(u.id);
+        // The host's title is `owner/repo: file.gguf`.
+        d.file = u
+            .title
+            .split_once(": ")
+            .map(|(_, f)| f.to_string())
+            .filter(|f| !f.is_empty());
+        d.done = u.done;
+        d.total = u.total;
+        d.note.clear();
+        d.state = match &u.error {
+            Some(e) => PullState::Failed(e.clone()),
+            None => PullState::Paused,
+        };
+        d
+    }
+
+    /// Running or being checked: it may still change.
+    pub fn is_active(&self) -> bool {
+        matches!(self.state, PullState::Downloading | PullState::Verifying)
+    }
+
+    pub fn is_finished(&self) -> bool {
+        matches!(self.state, PullState::Finished { .. })
+    }
+
+    /// What the row is called: the file, or what was asked for until the file is known.
+    pub fn title(&self) -> &str {
+        self.file.as_deref().unwrap_or(&self.name)
+    }
+
+    /// The fraction done while the size is known; a failed row's bar shows what was kept.
+    pub fn fraction(&self) -> Option<f32> {
+        match self.state {
+            PullState::Verifying | PullState::Finished { .. } => Some(1.0),
+            _ if self.total > 0 => Some((self.done as f64 / self.total as f64).min(1.0) as f32),
+            _ => None,
+        }
+    }
+
+    /// The whole percentage done ("62%" in the row, "62 %" in the foot).
+    pub fn percent(&self) -> u64 {
+        match self.state {
+            PullState::Verifying | PullState::Finished { .. } => 100,
+            _ => format::percent_value(self.done as f64, self.total as f64).min(100),
+        }
+    }
+
+    /// Seconds left at the measured rate.
+    pub fn seconds_left(&self) -> Option<f64> {
+        let rate = self.rate.filter(|r| *r > 0)?;
+        (self.state == PullState::Downloading && self.total > 0)
+            .then(|| self.total.saturating_sub(self.done) as f64 / rate as f64)
+    }
+
+    /// The line of facts under the bar (6.5): "2.1 of 3.4 GB · 14 MB/s · about 4 min left",
+    /// "Paused at 1.2 of 4.6 GB", "Checking SHA-256", the reason it failed, or "Finished ·
+    /// 3.4 GB · added as local/granite-4.2-8b". While the size is not known, what the host
+    /// says it is doing.
+    pub fn facts(&self) -> String {
+        match &self.state {
+            PullState::Downloading if self.total == 0 => self.note.clone(),
+            PullState::Downloading => {
+                let mut parts = vec![format::bytes_of(self.done, self.total)];
+                if let (Some(rate), Some(left)) = (self.rate, self.seconds_left()) {
+                    parts.push(format::bytes_per_sec(rate));
+                    parts.push(format!("about {} left", format::estimate(left)));
+                }
+                parts.join(" · ")
+            }
+            PullState::Paused if self.total > 0 => {
+                format!("Paused at {}", format::bytes_of(self.done, self.total))
+            }
+            PullState::Paused => format!("Paused at {}", format::bytes(self.done)),
+            PullState::Verifying => "Checking SHA-256".into(),
+            PullState::Failed(reason) => reason.clone(),
+            PullState::Finished { model } => {
+                let mut parts = vec!["Finished".to_string(), format::bytes(self.total)];
+                if let Some(m) = model {
+                    parts.push(format!("added as {m}"));
+                }
+                parts.join(" · ")
+            }
+        }
+    }
+
+    /// A second sentence: "The part already downloaded is kept." after a failure.
+    pub fn detail(&self) -> Option<&'static str> {
+        matches!(self.state, PullState::Failed(_)).then_some("The part already downloaded is kept.")
+    }
+
+    /// The buttons at the right of the row (6.5).
+    pub fn buttons(&self) -> &'static [PullButton] {
+        use PullButton::*;
+        match &self.state {
+            PullState::Downloading if self.stopping.is_some() => &[],
+            PullState::Downloading => &[Pause, Cancel],
+            PullState::Paused => &[Resume, Cancel],
+            PullState::Verifying => &[],
+            PullState::Failed(_) => &[Retry, Remove],
+            PullState::Finished { model: Some(_) } => &[StartSession],
+            PullState::Finished { model: None } => &[],
+        }
+    }
+
+    /// "62 % · 4 min", for the sidebar foot.
+    pub fn short(&self) -> String {
+        let percent = format!("{} %", self.percent());
+        match &self.state {
+            PullState::Verifying => "Checking SHA-256".into(),
+            _ => match self.seconds_left() {
+                Some(left) => format!("{percent} · {}", format::estimate(left)),
+                None => percent,
+            },
+        }
+    }
+
+    /// Fold in one job event, seen at `now` (app seconds). Returns the model a finished
+    /// pull added.
+    fn apply(&mut self, event: &JobEvent, now: f64) {
+        match event {
+            JobEvent::Started { .. } => {}
+            JobEvent::Log { line } => self.note = line.clone(),
+            JobEvent::Progress { done, total, note } => {
+                if *total > 0 {
+                    self.total = *total;
+                }
+                self.done = self.done.max(*done);
+                if let Some(f) = file_name(note) {
+                    self.file = Some(f);
+                }
+                self.note = note.clone();
+                if self.total > 0 {
+                    match self.sample {
+                        Some((at, from)) if now - at >= 1.0 && self.done > from => {
+                            self.rate = Some(((self.done - from) as f64 / (now - at)) as u64);
+                        }
+                        Some(_) => {}
+                        None => self.sample = Some((now, self.done)),
+                    }
+                }
+                self.state = if self.total > 0 && self.done >= self.total {
+                    PullState::Verifying
+                } else {
+                    PullState::Downloading
+                };
+            }
+            JobEvent::Finished { ok, message, data } => {
+                let pulled = data
+                    .clone()
+                    .and_then(|d| serde_json::from_value::<PulledModel>(d).ok());
+                if let Some(p) = &pulled {
+                    self.total = self.total.max(p.bytes);
+                    self.done = self.total;
+                    if let Some(name) = p.path.file_name() {
+                        self.file = Some(name.to_string_lossy().into_owned());
+                    }
+                }
+                self.state = match (ok, pulled) {
+                    (true, p) => PullState::Finished {
+                        model: p.and_then(|p| p.model),
+                    },
+                    // Fetched but not added to config.toml: the host says why.
+                    (false, Some(_)) => PullState::Failed(message.clone()),
+                    (false, None) if self.stopping.is_some() || is_stopped(message) => {
+                        PullState::Paused
+                    }
+                    (false, None) => PullState::Failed(message.clone()),
+                };
+                self.note.clear();
+                self.rate = None;
+                self.sample = None;
+            }
+        }
+    }
+}
+
+/// The host's words for a download that was stopped rather than failed.
+fn is_stopped(message: &str) -> bool {
+    message == "cancelled" || message.starts_with("paused")
+}
+
+/// The file named at the start of a progress note: "granite-4.2-3b-Q4_K_M.gguf" or
+/// "model-00001-of-00002.gguf (1/2)".
+fn file_name(note: &str) -> Option<String> {
+    let first = note.split(", ").next().unwrap_or(note);
+    let end = first.to_ascii_lowercase().find(".gguf")? + ".gguf".len();
+    Some(first[..end].to_string())
+}
+
+/// What is happening to a local model's server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ServerOp {
+    Starting,
+    Stopping,
+    /// It could not start: why.
+    Failed(String),
+}
+
+/// How a local model is, as its card and the sidebar foot show it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModelState {
+    Running,
+    Loading,
+    Stopped,
+    Failed(String),
+}
+
+/// What an open catalog row (or the Hugging Face dialog) shows.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FileList {
+    /// "Reading the file list".
+    Reading,
+    Ready(RepoFiles),
+    Failed(String),
+}
+
+/// The key of the Hugging Face dialog's file list in [`ModelsState::files`].
+pub const LOOKUP: &str = "\u{0}lookup";
+
+/// The model manager's state.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ModelsState {
+    pub tab: ModelsTab,
+    /// The latest overview; `None` until it is first read.
+    pub overview: Option<ModelsOverview>,
+    /// The overview is being read ("Looking at this computer").
+    pub loading: bool,
+    /// Why it could not be read.
+    pub error: Option<String>,
+    /// `default_model` in config.toml.
+    pub default_model: Option<String>,
+    /// Where model files are kept, for display: `~/.local/share/low/models`.
+    pub models_dir: Option<String>,
+    /// One per pull, oldest first.
+    pub downloads: Vec<ModelDownload>,
+    /// Local servers being started or stopped, or that failed to start, by model id.
+    pub servers: BTreeMap<String, ServerOp>,
+    /// Open catalog rows, by catalog id.
+    pub open: BTreeSet<String>,
+    /// File lists read, by catalog id ([`LOOKUP`] for the Hugging Face dialog).
+    pub files: BTreeMap<String, FileList>,
+    /// The file picked in each list (the recommended one until another is picked).
+    pub picked: BTreeMap<String, usize>,
+    pub show_too_big: bool,
+    /// What was last looked up in "Add from Hugging Face…".
+    pub lookup: String,
+}
+
+impl ModelsState {
+    /// The overview, for other screens (the inspector's Model tab).
+    pub fn overview(&self) -> Option<&ModelsOverview> {
+        self.overview.as_ref()
+    }
+
+    pub fn download(&self, spec: &JobSpec) -> Option<&ModelDownload> {
+        self.downloads.iter().find(|d| &d.spec == spec)
+    }
+
+    fn download_mut(&mut self, spec: &JobSpec) -> Option<&mut ModelDownload> {
+        self.downloads.iter_mut().find(|d| &d.spec == spec)
+    }
+
+    fn by_job(&mut self, id: JobId) -> Option<&mut ModelDownload> {
+        self.downloads.iter_mut().find(|d| d.job == Some(id))
+    }
+
+    /// Downloads still running.
+    pub fn active(&self) -> impl Iterator<Item = &ModelDownload> {
+        self.downloads.iter().filter(|d| d.is_active())
+    }
+
+    /// The counts of the four views: installed models, none, rows that have not
+    /// finished, running servers.
+    pub fn counts(&self) -> [Option<usize>; 4] {
+        let o = self.overview.as_ref();
+        [
+            o.map(|o| o.installed.len()),
+            None,
+            Some(self.downloads.iter().filter(|d| !d.is_finished()).count()),
+            o.map(|o| o.running.len()),
+        ]
+    }
+
+    /// How a local model is: its server's state, or what was last asked of it.
+    pub fn state_of(&self, id: &str) -> ModelState {
+        let running = self
+            .overview
+            .as_ref()
+            .is_some_and(|o| o.running.iter().any(|r| r.model == id));
+        match self.servers.get(id) {
+            Some(ServerOp::Starting) => ModelState::Loading,
+            Some(ServerOp::Failed(e)) if !running => ModelState::Failed(e.clone()),
+            _ if running => ModelState::Running,
+            _ => ModelState::Stopped,
+        }
+    }
+
+    pub fn is_default(&self, m: &InstalledModel) -> bool {
+        self.default_model.as_deref() == Some(m.model.as_str())
+    }
+
+    /// The download row a catalog model has, if one runs for it.
+    pub fn downloading(&self, c: &CatalogEntry) -> bool {
+        self.active().any(|d| match &d.spec {
+            JobSpec::Pull { spec, .. } => *spec == c.id || spec.starts_with(&c.repo),
+            _ => false,
+        })
+    }
+
+    /// The catalog in order, the models too big for this computer apart (6.5, Catalog).
+    pub fn catalog(&self) -> (Vec<&CatalogEntry>, Vec<&CatalogEntry>) {
+        let Some(o) = &self.overview else {
+            return (Vec::new(), Vec::new());
+        };
+        o.catalog.iter().partition(|c| c.fit != Fit::NoFit)
+    }
+
+    /// The file picked in a list: the one chosen, else the recommended one.
+    pub fn picked(&self, key: &str) -> Option<usize> {
+        let FileList::Ready(f) = self.files.get(key)? else {
+            return None;
+        };
+        self.picked.get(key).copied().or(f.recommended)
+    }
+
+    /// The model the sidebar foot shows, and what it says (6.1.1). `None` when no local
+    /// model is set up.
+    pub fn foot(&self) -> Option<FootModel> {
+        let o = self.overview.as_ref()?;
+        let local_default = self
+            .default_model
+            .as_deref()
+            .and_then(|m| m.strip_prefix("local/"))
+            .filter(|id| o.installed.iter().any(|i| i.id == *id));
+        let busy = self
+            .servers
+            .iter()
+            .find(|(_, op)| !matches!(op, ServerOp::Stopping))
+            .map(|(id, _)| id.as_str());
+        let id = match o.running.as_slice() {
+            [] => busy
+                .or(local_default)
+                .or(o.installed.first().map(|m| m.id.as_str()))?,
+            [one] => one.model.as_str(),
+            several => {
+                let names: Vec<&str> = several.iter().map(|r| r.model.as_str()).collect();
+                return Some(FootModel {
+                    name: names.join(", "),
+                    line: FootLine::Several(several.len()),
+                });
+            }
+        };
+        let line = if o.machine.server_binary.is_none() && o.running.is_empty() {
+            FootLine::Missing
+        } else {
+            match self.state_of(id) {
+                ModelState::Running => FootLine::Ready,
+                ModelState::Loading => FootLine::Loading,
+                ModelState::Stopped => FootLine::Stopped,
+                ModelState::Failed(_) => FootLine::Failed,
+            }
+        };
+        Some(FootModel {
+            name: id.to_string(),
+            line,
+        })
+    }
+
+    /// The sidebar foot's download rows: two at most, and how many more there are.
+    pub fn foot_downloads(&self) -> (Vec<&ModelDownload>, usize) {
+        let active: Vec<&ModelDownload> = self.active().collect();
+        let more = active.len().saturating_sub(2);
+        (active.into_iter().take(2).collect(), more)
+    }
+
+    // --- Changes, made by the reducer ---------------------------------------------------
+
+    /// A pull is about to start (or start again): its row, in the downloading state.
+    pub(crate) fn starting(&mut self, spec: JobSpec) {
+        match self.download_mut(&spec) {
+            Some(d) => {
+                // A paused or failed download resumes from its part; a finished one starts
+                // over.
+                if d.is_finished() {
+                    d.done = 0;
+                    d.total = 0;
+                    d.file = None;
+                }
+                d.state = PullState::Downloading;
+                d.stopping = None;
+                d.rate = None;
+                d.sample = None;
+                d.note = FINDING.into();
+            }
+            None => self.downloads.push(ModelDownload::new(spec)),
+        }
+    }
+
+    /// The host started the job for a pull.
+    pub(crate) fn started(&mut self, spec: &JobSpec, id: JobId) {
+        if let Some(d) = self.download_mut(spec) {
+            d.job = Some(id);
+        } else {
+            let mut d = ModelDownload::new(spec.clone());
+            d.job = Some(id);
+            self.downloads.push(d);
+        }
+    }
+
+    /// A pull could not be started.
+    pub(crate) fn start_failed(&mut self, spec: &JobSpec, error: String) {
+        if let Some(d) = self.download_mut(spec) {
+            d.state = PullState::Failed(error);
+        }
+    }
+
+    /// A job event, and how it ended a pull, if it did.
+    pub(crate) fn job(&mut self, id: JobId, event: &JobEvent, now: f64) -> Option<PullEnd> {
+        let d = self.by_job(id)?;
+        d.apply(event, now);
+        let cancelled = d.stopping == Some(Stopping::Cancel);
+        let done = matches!(event, JobEvent::Finished { .. });
+        if done {
+            d.stopping = None;
+        }
+        if !done {
+            return None;
+        }
+        let end = match &d.state {
+            PullState::Finished { model: Some(_) } => PullEnd::Added,
+            PullState::Failed(reason) => PullEnd::Failed(reason.clone()),
+            _ => PullEnd::Stopped,
+        };
+        if cancelled && d.state == PullState::Paused {
+            // Stopped by "Cancel": the row goes away.
+            self.downloads.retain(|x| x.job != Some(id));
+        }
+        Some(end)
+    }
+
+    /// Downloads an earlier run left unfinished, merged with this run's rows.
+    pub(crate) fn unfinished(&mut self, list: &[UnfinishedJob]) {
+        for u in list {
+            match self.download_mut(&u.spec) {
+                // This run knows it better, unless it only knows it from the list.
+                Some(d) if d.is_active() || d.job != Some(u.id) => {}
+                Some(d) => {
+                    d.done = d.done.max(u.done);
+                    d.total = d.total.max(u.total);
+                }
+                None => self.downloads.push(ModelDownload::unfinished(u)),
+            }
+        }
+    }
+
+    /// "Pause" or "Cancel" on a running row: the job to cancel.
+    pub(crate) fn stop(&mut self, spec: &JobSpec, cancel: bool) -> Option<JobId> {
+        let d = self.download_mut(spec)?;
+        if d.state != PullState::Downloading {
+            return None;
+        }
+        d.stopping = Some(if cancel {
+            Stopping::Cancel
+        } else {
+            Stopping::Pause
+        });
+        d.job
+    }
+
+    /// Forget a row; the job it last ran, so its partial file can be discarded.
+    pub(crate) fn forget(&mut self, spec: &JobSpec) -> Option<JobId> {
+        let i = self.downloads.iter().position(|d| &d.spec == spec)?;
+        self.downloads.remove(i).job
+    }
+}
+
+/// How a pull ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PullEnd {
+    /// It added a model to config.toml.
+    Added,
+    /// Paused, cancelled, or fetched without being added.
+    Stopped,
+    Failed(String),
+}
+
+/// The sidebar foot's local model row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FootModel {
+    /// The model's id; with several running, their ids.
+    pub name: String,
+    pub line: FootLine,
+}
+
+/// The second line of the foot's model row (6.1.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FootLine {
+    Ready,
+    Loading,
+    Stopped,
+    Failed,
+    /// llama.cpp is not installed.
+    Missing,
+    Several(usize),
+}
+
+impl FootLine {
+    /// The words. The memory a running model takes is not known yet (ui-spec.md 11.4 D8),
+    /// so "Ready" stands alone.
+    pub fn text(self) -> String {
+        match self {
+            Self::Ready => "Ready".into(),
+            Self::Loading => "Loading".into(),
+            Self::Stopped => "Stopped · starts when a session needs it".into(),
+            Self::Failed => "Could not load".into(),
+            Self::Missing => "llama.cpp not found".into(),
+            Self::Several(n) => format!("{n} models running"),
+        }
+    }
+}
+
+/// "16 GB memory · Apple M5 · 10.6 GB usable for models": the machine card's line.
+pub fn machine_line(o: &ModelsOverview) -> String {
+    let m = &o.machine;
+    let ram = format!("{} GB memory", (m.ram_total_mb + 512) / 1024);
+    let mut parts = vec![ram];
+    if !m.cpu.is_empty() {
+        parts.push(m.cpu.clone());
+    }
+    parts.push(format!("{} usable for models", format::memory(m.budget_mb)));
+    parts.join(" · ")
+}
+
+/// "64K" for 65,536 (as `low_core::models::ctx_k`).
+pub fn ctx_k(n: u32) -> String {
+    if n >= 1024 {
+        format!("{}K", n / 1024)
+    } else {
+        n.to_string()
+    }
+}
+
+/// How a file of a repository would run: "Fits · 64K context · q8_0 KV", "Tight · 32K
+/// context", "Too big", or "Unknown".
+pub fn file_fit(f: &low_types::overview::RepoFile) -> String {
+    let word = match f.fit {
+        Fit::Fits => "Fits",
+        Fit::Tight => "Tight",
+        Fit::NoFit => return "Too big".into(),
+        Fit::Unknown => return "Unknown".into(),
+    };
+    let mut parts = vec![word.to_string()];
+    if let Some(c) = f.ctx {
+        parts.push(format!("{} context", ctx_k(c)));
+    }
+    if let Some(kv) = &f.kv {
+        parts.push(format!("{kv} KV"));
+    }
+    parts.join(" · ")
+}
+
+/// Why the recommended file is recommended, when the mockup's reason applies: it fits
+/// with the context LOW aims for.
+pub fn recommended_because(f: &RepoFiles) -> Option<String> {
+    let r = &f.files[f.recommended?];
+    let target = f.target_ctx?;
+    (r.fit == Fit::Fits && r.ctx.is_some_and(|c| c >= target)).then(|| {
+        format!(
+            "Recommended: the largest file that still runs with the full {} context.",
+            ctx_k(target)
+        )
+    })
+}
+
+/// A stopped model's meta line: "would use 3.1 of 10.6 GB at 64K context".
+pub fn would_use(m: &InstalledModel) -> Option<String> {
+    let p = m.plan.as_ref()?;
+    Some(format!(
+        "would use {} at {} context",
+        format::memory_of(p.used_mib(), p.budget_mib),
+        ctx_k(p.ctx)
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn pull(spec: &str) -> JobSpec {
+        JobSpec::Pull {
+            spec: spec.into(),
+            file: None,
+        }
+    }
+
+    fn progress(done: u64, total: u64, note: &str) -> JobEvent {
+        JobEvent::Progress {
+            done,
+            total,
+            note: note.into(),
+        }
+    }
+
+    fn finished(ok: bool, message: &str, data: Option<serde_json::Value>) -> JobEvent {
+        JobEvent::Finished {
+            ok,
+            message: message.into(),
+            data,
+        }
+    }
+
+    fn running(s: &mut ModelsState, spec: &JobSpec, id: u64) {
+        s.starting(spec.clone());
+        s.started(spec, JobId(id));
+    }
+
+    const GB: u64 = 1_000_000_000;
+
+    #[test]
+    fn each_download_state_follows_from_its_job_events() {
+        let mut s = ModelsState::default();
+        let spec = pull("granite-4.2-8b");
+        running(&mut s, &spec, 2);
+        let d = s.download(&spec).unwrap();
+        assert_eq!(d.state, PullState::Downloading);
+        assert_eq!(d.facts(), FINDING);
+        assert_eq!(d.buttons(), [PullButton::Pause, PullButton::Cancel]);
+        assert_eq!(d.fraction(), None);
+
+        // The file is named; the size comes with the first progress, the rate a second on.
+        s.job(
+            JobId(2),
+            &JobEvent::Log {
+                line: "Q4_K_M.gguf · 3.4 GB · fits".into(),
+            },
+            1.0,
+        );
+        assert_eq!(
+            s.download(&spec).unwrap().facts(),
+            "Q4_K_M.gguf · 3.4 GB · fits"
+        );
+        let note = "granite-4.2-8b-Q4_K_M.gguf";
+        s.job(JobId(2), &progress(GB, 3_400_000_000, note), 2.0);
+        assert_eq!(s.download(&spec).unwrap().facts(), "1.0 of 3.4 GB");
+        s.job(
+            JobId(2),
+            &progress(2_100_000_000, 3_400_000_000, note),
+            2.0 + 1100.0 / 14.0,
+        );
+        let d = s.download(&spec).unwrap();
+        assert_eq!(d.title(), note);
+        assert_eq!(d.rate, Some(14_000_000));
+        assert_eq!(d.facts(), "2.1 of 3.4 GB · 14 MB/s · about 1.5 min left");
+        assert_eq!(d.percent(), 62);
+        assert_eq!(d.short(), "62 % · 1.5 min");
+
+        // Every byte in: the host checks the file.
+        s.job(
+            JobId(2),
+            &progress(3_400_000_000, 3_400_000_000, note),
+            100.0,
+        );
+        let d = s.download(&spec).unwrap();
+        assert_eq!(d.state, PullState::Verifying);
+        assert_eq!(d.facts(), "Checking SHA-256");
+        assert!(d.buttons().is_empty());
+        assert_eq!(d.fraction(), Some(1.0));
+
+        let data = json!({"model": "local/granite-4.2-8b", "path": "/m/granite-4.2-8b-Q4_K_M.gguf",
+                          "bytes": 3_400_000_000u64, "fetched": 3_400_000_000u64, "source": "x"});
+        assert_eq!(
+            s.job(
+                JobId(2),
+                &finished(true, "added local/granite-4.2-8b", Some(data)),
+                101.0
+            ),
+            Some(PullEnd::Added)
+        );
+        let d = s.download(&spec).unwrap();
+        assert_eq!(
+            d.state,
+            PullState::Finished {
+                model: Some("local/granite-4.2-8b".into())
+            }
+        );
+        assert_eq!(
+            d.facts(),
+            "Finished · 3.4 GB · added as local/granite-4.2-8b"
+        );
+        assert_eq!(d.buttons(), [PullButton::StartSession]);
+    }
+
+    #[test]
+    fn pause_cancel_failure_and_restart() {
+        let mut s = ModelsState::default();
+        let spec = pull("gemma-4-e4b");
+        running(&mut s, &spec, 3);
+        s.job(
+            JobId(3),
+            &progress(1_200_000_000, 4_600_000_000, "g.gguf"),
+            1.0,
+        );
+        assert_eq!(s.stop(&spec, false), Some(JobId(3)));
+        assert!(s.download(&spec).unwrap().buttons().is_empty(), "stopping");
+        assert_eq!(
+            s.job(
+                JobId(3),
+                &finished(false, "paused; start the download again to resume", None),
+                2.0
+            ),
+            Some(PullEnd::Stopped)
+        );
+        let d = s.download(&spec).unwrap();
+        assert_eq!(d.state, PullState::Paused);
+        assert_eq!(d.facts(), "Paused at 1.2 of 4.6 GB");
+        assert_eq!(d.buttons(), [PullButton::Resume, PullButton::Cancel]);
+        assert_eq!(s.stop(&spec, true), None, "a paused row has no job to stop");
+
+        // Resuming starts the same spec again: a new job, the same row.
+        running(&mut s, &spec, 4);
+        assert_eq!(s.downloads.len(), 1);
+        assert_eq!(s.download(&spec).unwrap().state, PullState::Downloading);
+        s.job(
+            JobId(4),
+            &finished(false, "connection reset by peer", None),
+            3.0,
+        );
+        let d = s.download(&spec).unwrap();
+        assert_eq!(
+            d.state,
+            PullState::Failed("connection reset by peer".into())
+        );
+        assert_eq!(d.facts(), "connection reset by peer");
+        assert_eq!(d.detail(), Some("The part already downloaded is kept."));
+        assert_eq!(d.buttons(), [PullButton::Retry, PullButton::Remove]);
+        assert_eq!(d.fraction(), Some(1_200_000_000.0 / 4_600_000_000.0));
+
+        // Cancel on a running row: once it stops, the row goes away.
+        running(&mut s, &spec, 5);
+        assert_eq!(s.stop(&spec, true), Some(JobId(5)));
+        s.job(
+            JobId(5),
+            &finished(false, "paused; start the download again to resume", None),
+            4.0,
+        );
+        assert!(s.download(&spec).is_none());
+    }
+
+    #[test]
+    fn unfinished_downloads_come_back_paused_or_failed() {
+        let mut s = ModelsState::default();
+        let spec = pull("ibm-granite/granite-4.2-8b-GGUF");
+        let failed = pull("qwen3.5-4b");
+        s.unfinished(&[
+            UnfinishedJob {
+                id: JobId(2),
+                spec: spec.clone(),
+                title: "ibm-granite/granite-4.2-8b-GGUF: granite-4.2-8b-Q4_K_M.gguf".into(),
+                done: 104_857_600,
+                total: 4_900_000_000,
+                error: None,
+                updated: 0,
+            },
+            UnfinishedJob {
+                id: JobId(5),
+                spec: failed.clone(),
+                title: "Download qwen3.5-4b".into(),
+                done: 0,
+                total: 0,
+                error: Some("no model repo".into()),
+                updated: 0,
+            },
+        ]);
+        let d = s.download(&spec).unwrap();
+        assert_eq!(d.title(), "granite-4.2-8b-Q4_K_M.gguf");
+        assert_eq!(d.state, PullState::Paused);
+        assert_eq!(d.facts(), "Paused at 105 MB of 4.9 GB");
+        let f = s.download(&failed).unwrap();
+        assert_eq!(f.title(), "qwen3.5-4b");
+        assert_eq!(f.state, PullState::Failed("no model repo".into()));
+        // Read again: nothing doubles.
+        s.unfinished(&[UnfinishedJob {
+            id: JobId(2),
+            spec: spec.clone(),
+            title: String::new(),
+            done: 2,
+            total: 4_900_000_000,
+            error: None,
+            updated: 0,
+        }]);
+        assert_eq!(s.downloads.len(), 2);
+        assert_eq!(s.forget(&spec), Some(JobId(2)));
+        assert_eq!(s.downloads.len(), 1);
+    }
+
+    #[test]
+    fn file_names_and_fits_are_worded_like_the_mockup() {
+        assert_eq!(
+            file_name("granite-4.2-3b-Q4_K_M.gguf, 18.4 MB/s").as_deref(),
+            Some("granite-4.2-3b-Q4_K_M.gguf")
+        );
+        assert_eq!(
+            file_name("m-00001-of-00002.gguf (1/2)").as_deref(),
+            Some("m-00001-of-00002.gguf")
+        );
+        assert_eq!(file_name("finding the file"), None);
+        let f = |fit, ctx, kv: Option<&str>| low_types::overview::RepoFile {
+            label: "x.gguf".into(),
+            size: 0,
+            fit,
+            ctx,
+            kv: kv.map(Into::into),
+        };
+        assert_eq!(
+            file_fit(&f(Fit::Fits, Some(65536), Some("q8_0"))),
+            "Fits · 64K context · q8_0 KV"
+        );
+        assert_eq!(
+            file_fit(&f(Fit::Tight, Some(32768), None)),
+            "Tight · 32K context"
+        );
+        assert_eq!(file_fit(&f(Fit::NoFit, None, None)), "Too big");
+        let files = RepoFiles {
+            repo: "o/m".into(),
+            files: vec![f(Fit::Fits, Some(65536), None)],
+            recommended: Some(0),
+            target_ctx: Some(65536),
+        };
+        assert_eq!(
+            recommended_because(&files).as_deref(),
+            Some("Recommended: the largest file that still runs with the full 64K context.")
+        );
+    }
+
+    #[test]
+    fn the_reducer_follows_every_pull_and_loads_once() {
+        use crate::app::{AppAction, AppModel, Effect, JobPurpose, Outcome, UiAction};
+        let mut m = AppModel::new(true);
+        let ui = |m: &mut AppModel, a: ModelsAction| m.apply(AppAction::Ui(UiAction::Models(a)));
+        // Opening loads the overview and the unfinished downloads, once.
+        assert_eq!(
+            ui(&mut m, ModelsAction::Open(ModelsTab::Running)),
+            [Effect::LoadModels, Effect::LoadDownloads]
+        );
+        assert_eq!(m.models.tab, ModelsTab::Running);
+        assert!(ui(&mut m, ModelsAction::Open(ModelsTab::Downloads)).is_empty());
+        assert_eq!(m.models.tab, ModelsTab::Downloads);
+
+        // A pull onboarding starts has a row too.
+        m.apply(AppAction::Done(Outcome::JobStarted {
+            id: JobId(9),
+            purpose: JobPurpose::Download {
+                model: "qwen3.5-4b".into(),
+            },
+        }));
+        let spec = pull("qwen3.5-4b");
+        assert_eq!(s_job(&m, &spec), Some(JobId(9)));
+        // Starting it again from the manager while it runs does nothing.
+        assert!(
+            ui(
+                &mut m,
+                ModelsAction::Download {
+                    spec: "qwen3.5-4b".into(),
+                    file: None
+                }
+            )
+            .is_empty()
+        );
+
+        // Run and Stop go out once each, however often they are pressed.
+        assert_eq!(
+            ui(&mut m, ModelsAction::Run("g".into())),
+            [Effect::RunModel("g".into())]
+        );
+        assert!(ui(&mut m, ModelsAction::Run("g".into())).is_empty());
+        assert_eq!(m.models.state_of("g"), ModelState::Loading);
+        assert_eq!(
+            ui(&mut m, ModelsAction::Stop("g".into())),
+            [Effect::StopModel("g".into())]
+        );
+        assert!(ui(&mut m, ModelsAction::Stop("g".into())).is_empty());
+
+        // A model file added while the overview is shown: the overview is read again.
+        m.apply(AppAction::Done(Outcome::Models {
+            overview: Err("no".into()),
+            default_model: None,
+            models_dir: String::new(),
+        }));
+        assert_eq!(m.models.error.as_deref(), Some("no"));
+        assert!(
+            !m.apply(AppAction::Done(Outcome::LocalAdded(Ok("q".into()))))
+                .contains(&Effect::LoadModels)
+        );
+    }
+
+    fn s_job(m: &crate::app::AppModel, spec: &JobSpec) -> Option<JobId> {
+        m.models.download(spec).and_then(|d| d.job)
+    }
+}
