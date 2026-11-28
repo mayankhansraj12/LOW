@@ -146,6 +146,59 @@ fn window_commands_go_to_the_shell() {
     assert!(rec.0.lock().unwrap().is_empty());
 }
 
+#[derive(Debug)]
+struct Dropped(std::path::PathBuf);
+
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        Err("not read".into())
+    }
+}
+
+/// Files dropped on the chat area become `@path` mentions at the caret, relative to the
+/// session's folder when inside it, ten at most; while dragged, the composer says what a
+/// drop does (ui-spec.md 7.4).
+#[test]
+fn dropped_files_become_mentions_in_the_composer() {
+    use low_app::session_ui::SessionRequest;
+    let rec = Recorder::default();
+    let mut h = harness(false, &rec);
+    h.run();
+    let cwd = h.state().state.session.cwd.clone();
+    h.input_mut().hovered_files = vec![egui::HoveredFile {
+        path: Some(format!("{cwd}/src/lexer.rs").into()),
+        mime: String::new(),
+    }];
+    h.step();
+    assert!(
+        h.query_by_label_contains("Drop to mention 1 file")
+            .is_some()
+    );
+    h.input_mut().hovered_files.clear();
+    h.input_mut().dropped_files = vec![
+        Arc::new(Dropped(format!("{cwd}/src/lexer.rs").into())),
+        Arc::new(Dropped("/tmp/notes.txt".into())),
+    ];
+    h.run();
+    assert_eq!(h.state().draft(), "@src/lexer.rs @/tmp/notes.txt ");
+    // More than ten: ten go in, and a toast says how many were left out.
+    h.input_mut().dropped_files = (0..12)
+        .map(|i| {
+            Arc::new(Dropped(format!("/tmp/f{i}.txt").into()))
+                as Arc<dyn egui::DroppedFile + Send + Sync>
+        })
+        .collect();
+    h.run();
+    assert_eq!(h.state().draft().matches("@/tmp/f").count(), 10);
+    assert_eq!(
+        h.state_mut().take_requests(),
+        [SessionRequest::Toast("2 files were left out".into())]
+    );
+}
+
 #[test]
 fn an_idle_session_stops_drawing() {
     let rec = Recorder::default();

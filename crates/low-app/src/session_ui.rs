@@ -87,6 +87,8 @@ pub struct SessionUi {
     log_open: bool,
     /// The keyboard map (`[keys]`), for the session's own keys (ui-spec.md 7.1).
     keymap: Keymap,
+    /// Files dragged over the chat area this frame.
+    dragged: usize,
 }
 
 /// What the session view asks of the shell around it.
@@ -102,6 +104,8 @@ pub enum SessionRequest {
     Rewind { to: low_types::ItemId, text: String },
     /// A button of the problem's error block at the end of the transcript (6.11).
     Problem(ProblemAction),
+    /// A toast: "3 files were left out" after a drop of more than ten.
+    Toast(String),
 }
 
 impl SessionUi {
@@ -131,6 +135,7 @@ impl SessionUi {
             command_items: Vec::new(),
             log_open: false,
             keymap: Keymap::new(Platform::current()),
+            dragged: 0,
         }
     }
 
@@ -338,6 +343,7 @@ impl SessionUi {
             self.applied = self.theme.name.clone();
         }
         self.session_keys(&ctx);
+        self.drops(ui);
         let look = theme::look(ui);
         egui::Panel::bottom("dock")
             .frame(egui::Frame::NONE.fill(look.colors().background))
@@ -346,6 +352,39 @@ impl SessionUi {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(look.colors().background))
             .show(ui, |ui| self.transcript_area(ui));
+    }
+
+    /// Files and folders dropped on the chat area become `@path` mentions at the caret,
+    /// relative to the session's folder when inside it, ten at most (ui-spec.md 7.4); while
+    /// they are dragged over it, the composer is outlined and says what a drop does.
+    fn drops(&mut self, ui: &egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let area = ui.max_rect();
+        let (hovered, dropped) = ctx.input_mut(|i| {
+            let here = i.pointer.latest_pos().is_none_or(|p| area.contains(p));
+            if !here {
+                return (0, Vec::new());
+            }
+            let dropped: Vec<PathBuf> = std::mem::take(&mut i.raw.dropped_files)
+                .into_iter()
+                .map(|f| f.path().to_path_buf())
+                .filter(|p| !p.as_os_str().is_empty())
+                .collect();
+            (i.raw.hovered_files.len(), dropped)
+        });
+        self.dragged = hovered;
+        if dropped.is_empty() {
+            return;
+        }
+        let cwd = std::path::Path::new(&self.state.session.cwd);
+        let paths = mention_paths(&dropped, cwd);
+        let id = composer::text_id(&self.state.session.id.0);
+        let left = composer::insert_mentions(&ctx, id, &mut self.input, &paths);
+        ctx.memory_mut(|m| m.request_focus(id));
+        if left > 0 {
+            self.requests.push(SessionRequest::Toast(left_out(left)));
+        }
+        ctx.request_repaint();
     }
 
     fn submit(&mut self, ctx: &egui::Context, text: String) {
@@ -543,6 +582,7 @@ impl SessionUi {
         props.models = &choices;
         props.auto_allowed = self.auto_allowed;
         props.chat_height = ctx.content_rect().height();
+        props.dragged_files = self.dragged;
         props.files = files.as_deref().map(Vec::as_slice);
         props.commands = &self.command_items;
         // The project's folder is gone: nothing can be sent (6.11).
@@ -601,6 +641,30 @@ impl SessionUi {
             Ok(model) => self.sink.send(Op::SetModel { model }),
             Err(e) => self.state.note(Level::Warn, e),
         }
+    }
+}
+
+/// Dropped paths as mentions name them: relative to `cwd` when inside it, else absolute,
+/// with `/` separators.
+pub fn mention_paths(paths: &[PathBuf], cwd: &std::path::Path) -> Vec<String> {
+    paths
+        .iter()
+        .map(|p| {
+            let shown = match p.strip_prefix(cwd) {
+                Ok(rel) if !rel.as_os_str().is_empty() => rel,
+                _ => p.as_path(),
+            };
+            shown.display().to_string().replace('\\', "/")
+        })
+        .collect()
+}
+
+/// "3 files were left out" (more than ten were dropped at once).
+pub fn left_out(n: usize) -> String {
+    if n == 1 {
+        "1 file was left out".to_string()
+    } else {
+        format!("{n} files were left out")
     }
 }
 

@@ -641,6 +641,9 @@ fn chat_area(
                                     s.inspector.open_rewind(to, &text)
                                 }
                                 SessionRequest::Ui(a) => out.push(a),
+                                SessionRequest::Toast(text) => {
+                                    s.actions.push(InspectorAction::Toast(text))
+                                }
                                 SessionRequest::Problem(a) => {
                                     problem_action(model, cache, Some(&mut *s), a, out)
                                 }
