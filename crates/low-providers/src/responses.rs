@@ -10,17 +10,33 @@
 //!
 //! The bearer token comes from a [`TokenSource`] before every request; a 401 asks it once
 //! for another token and sends the request again.
+//!
+//! Wire rules (OpenAI's preview limitations for this route):
+//! - `store: false` and `stream: true` on every request; `input` is always an array;
+//! - the system prompt goes in `instructions`; a mid-conversation system message is a
+//!   `developer` message, never a `system` item;
+//! - no `previous_response_id`: the whole history is sent each time, and reasoning is
+//!   replayed from its encrypted content;
+//! - function tools sit inside a namespace; no hosted tool is ever sent.
 
 use crate::auth::TokenSource;
+use crate::http::{self, Secret};
+use crate::sse::SseParser;
 use crate::{
     CacheKind, CacheProfile, CancellationToken, ChatRequest, EventStream, Provider, ProviderError,
 };
 use async_trait::async_trait;
-use low_types::{ModelInfo, ProviderKind, StreamEvent};
-use serde_json::Value;
-use std::collections::BTreeSet;
+use futures_util::StreamExt;
+use low_types::{
+    BlockKind, CHATGPT_USAGE_URL, Capabilities, ContentBlock, Message, ModelInfo, ProviderKind,
+    ProviderNote, ReasoningKind, ReasoningLevel, ResultPart, Role, StopReason, StreamEvent,
+    Timings, Usage, result_text,
+};
+use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc;
 
 /// The tool namespace LOW's own tools are sent in.
 pub const NAMESPACE: &str = "low";
@@ -47,6 +63,16 @@ pub const FORBIDDEN_FIELDS: [&str; 17] = [
     "service_tier",
 ];
 
+/// What the namespace tells the model about LOW's tools.
+const NAMESPACE_DESCRIPTION: &str = "Tools LOW runs on this computer.";
+
+/// The window assumed for a listed model whose catalog entry gives none.
+pub const DEFAULT_CONTEXT_WINDOW: u32 = 128_000;
+
+/// The optional fields, by the `error.param` the route names when it refuses one.
+const OPT_INCLUDE: &str = "include";
+const OPT_SUMMARY: &str = "reasoning.summary";
+
 /// A Responses API provider for one ChatGPT plan slot.
 pub struct OpenAiResponses {
     id: String,
@@ -66,6 +92,34 @@ impl OpenAiResponses {
             auth,
             http: crate::http::client(Duration::from_secs(10)),
             dropped: Mutex::new(BTreeSet::new()),
+        }
+    }
+
+    fn options(&self) -> BodyOptions {
+        let dropped = self.dropped.lock().unwrap_or_else(|e| e.into_inner());
+        BodyOptions {
+            encrypted_reasoning: !dropped.contains(OPT_INCLUDE),
+            reasoning_summary: !dropped.contains(OPT_SUMMARY),
+        }
+    }
+
+    /// Leave `field` out from now on. `false` when it already was.
+    fn drop_field(&self, field: &'static str) -> bool {
+        self.dropped
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(field)
+    }
+
+    async fn send(
+        &self,
+        rb: reqwest::RequestBuilder,
+        url: &str,
+        cancel: &CancellationToken,
+    ) -> Result<reqwest::Response, ProviderError> {
+        tokio::select! {
+            r = rb.send() => r.map_err(|e| ProviderError::Connect { url: url.to_string(), detail: e.to_string() }),
+            _ = cancel.cancelled() => Err(ProviderError::Cancelled),
         }
     }
 }
@@ -89,22 +143,553 @@ impl Default for BodyOptions {
     }
 }
 
+/// The route's effort word: low, medium and high as they are, anything above clamped to
+/// `high`, and `off` sends no reasoning settings at all.
+fn effort_word(l: ReasoningLevel) -> Option<&'static str> {
+    match l {
+        ReasoningLevel::Off => None,
+        ReasoningLevel::Low => Some("low"),
+        ReasoningLevel::Medium => Some("medium"),
+        ReasoningLevel::High | ReasoningLevel::XHigh | ReasoningLevel::Max => Some("high"),
+    }
+}
+
 /// The JSON body for `req`: a pure function of the request and the options.
+///
+/// Built from an allow-list: `req.extra`, `req.sampling` and `req.max_output` are never
+/// copied, so no field the route refuses can slip in.
 pub fn build_body(req: &ChatRequest, opts: &BodyOptions) -> Value {
-    let _ = (req, opts);
-    unimplemented!("not implemented")
+    let mut body = Map::new();
+    body.insert("model".into(), json!(req.model));
+    if !req.system.is_empty() {
+        body.insert("instructions".into(), json!(&*req.system));
+    }
+    body.insert("input".into(), Value::Array(input_items(req, opts)));
+    if !req.tools.is_empty() {
+        let tools: Vec<Value> = req
+            .tools
+            .iter()
+            .map(|t| {
+                json!({"type": "function", "name": t.name, "description": t.description,
+                    "parameters": t.input_schema, "strict": false})
+            })
+            .collect();
+        body.insert(
+            "tools".into(),
+            json!([{"type": "namespace", "name": NAMESPACE,
+                "description": NAMESPACE_DESCRIPTION, "tools": tools}]),
+        );
+    }
+    if req.reasoning.level != Some(ReasoningLevel::Off) {
+        let mut reasoning = Map::new();
+        if let Some(word) = req.reasoning.level.and_then(effort_word) {
+            reasoning.insert("effort".into(), json!(word));
+        }
+        if opts.reasoning_summary {
+            reasoning.insert("summary".into(), json!("auto"));
+        }
+        if !reasoning.is_empty() {
+            body.insert("reasoning".into(), Value::Object(reasoning));
+        }
+    }
+    if opts.encrypted_reasoning {
+        body.insert("include".into(), json!(["reasoning.encrypted_content"]));
+    }
+    body.insert("store".into(), json!(false));
+    body.insert("stream".into(), json!(true));
+    Value::Object(body)
+}
+
+fn image_part(media_type: &str, data: &str) -> Value {
+    json!({"type": "input_image", "image_url": format!("data:{media_type};base64,{data}"),
+        "detail": "auto"})
+}
+
+/// A reasoning item this adapter saved, to send back as it came. Only with its encrypted
+/// content: with `store: false` the server keeps nothing to look an id up in.
+fn replayable_reasoning(raw: &str, opts: &BodyOptions) -> Option<Value> {
+    if !opts.encrypted_reasoning {
+        return None;
+    }
+    let v: Value = serde_json::from_str(raw).ok()?;
+    let ok = v.get("type").and_then(Value::as_str) == Some("reasoning")
+        && v.get("encrypted_content")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty());
+    ok.then_some(v)
+}
+
+fn input_items(req: &ChatRequest, opts: &BodyOptions) -> Vec<Value> {
+    let mut out = Vec::with_capacity(req.messages.len());
+    for m in req.messages.iter() {
+        message_items(m, req.echo_reasoning, opts, &mut out);
+    }
+    // Reasoning with nothing after it answers nothing; the route wants it followed.
+    while out
+        .last()
+        .is_some_and(|v| v.get("type").and_then(Value::as_str) == Some("reasoning"))
+    {
+        out.pop();
+    }
+    out
+}
+
+fn message_items(m: &Message, echo_reasoning: bool, opts: &BodyOptions, out: &mut Vec<Value>) {
+    match m.role {
+        Role::System => {
+            let text = m.text();
+            if !text.is_empty() {
+                out.push(json!({"type": "message", "role": "developer", "content": text}));
+            }
+        }
+        Role::User => {
+            let mut texts: Vec<&str> = Vec::new();
+            let mut images: Vec<Value> = Vec::new();
+            let mut result_images: Vec<Value> = Vec::new();
+            for b in &m.content {
+                match b {
+                    ContentBlock::ToolResult {
+                        tool_use_id,
+                        content,
+                        is_error,
+                    } => {
+                        let mut text = result_text(content);
+                        if *is_error && !text.starts_with("Error") {
+                            text = format!("Error: {text}");
+                        }
+                        out.push(json!({"type": "function_call_output",
+                            "call_id": tool_use_id, "output": text}));
+                        for p in content {
+                            if let ResultPart::Image { media_type, data } = p {
+                                result_images.push(image_part(media_type, data));
+                            }
+                        }
+                    }
+                    ContentBlock::Text { text } if !text.is_empty() => texts.push(text),
+                    ContentBlock::Image { media_type, data } => {
+                        images.push(image_part(media_type, data))
+                    }
+                    _ => {}
+                }
+            }
+            if !result_images.is_empty() {
+                out.push(json!({"role": "user", "content": result_images}));
+            }
+            if images.is_empty() {
+                if !texts.is_empty() {
+                    out.push(json!({"role": "user", "content": texts.join("\n\n")}));
+                }
+            } else {
+                let mut parts: Vec<Value> = texts
+                    .iter()
+                    .map(|t| json!({"type": "input_text", "text": t}))
+                    .collect();
+                parts.extend(images);
+                out.push(json!({"role": "user", "content": parts}));
+            }
+        }
+        Role::Assistant => {
+            for b in &m.content {
+                match b {
+                    ContentBlock::Text { text } if !text.is_empty() => {
+                        out.push(json!({"role": "assistant", "content": text}));
+                    }
+                    ContentBlock::ToolUse {
+                        id,
+                        name,
+                        input,
+                        raw,
+                    } => {
+                        let args = raw
+                            .clone()
+                            .unwrap_or_else(|| serde_json::to_string(input).unwrap_or_default());
+                        out.push(json!({"type": "function_call", "call_id": id,
+                            "name": name, "arguments": args}));
+                    }
+                    ContentBlock::Thinking {
+                        signature: Some(raw),
+                        origin: ProviderKind::OpenAiResponses,
+                        ..
+                    }
+                    | ContentBlock::Opaque {
+                        origin: ProviderKind::OpenAiResponses,
+                        raw,
+                    } if echo_reasoning => {
+                        if let Some(item) = replayable_reasoning(raw, opts) {
+                            out.push(item);
+                        }
+                    }
+                    // Thinking of another origin, or reasoning not to be sent back.
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+/// A block being streamed, by its `output_index`.
+enum Open {
+    Text {
+        text: String,
+        started: bool,
+    },
+    Reasoning {
+        text: String,
+        started: bool,
+        /// The last summary or content part a delta came for, to separate parts.
+        part: Option<(bool, u64)>,
+    },
+    Call {
+        id: String,
+        name: String,
+        args: String,
+    },
 }
 
 /// Turns the route's stream events into [`StreamEvent`]s.
 pub struct ResponsesStream {
     model: String,
+    started: bool,
+    open: BTreeMap<u32, Open>,
+    calls: bool,
+    usage: Usage,
+    notes: Vec<ProviderNote>,
+    request_id: Option<String>,
+    sent_at: Instant,
+    first_at: Option<Instant>,
+}
+
+fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
+    v.get(k).and_then(Value::as_str).unwrap_or("")
+}
+
+fn index_of(v: &Value) -> u32 {
+    v.get("output_index").and_then(Value::as_u64).unwrap_or(0) as u32
+}
+
+/// The item JSON kept to replay a reasoning item: as it came, less its server-side id
+/// (with `store: false` there is nothing on the server to point at).
+fn saved_reasoning(item: &Value) -> String {
+    let mut item = item.clone();
+    if let Some(o) = item.as_object_mut() {
+        o.remove("id");
+    }
+    item.to_string()
+}
+
+/// The HTTP status an error code met inside the stream stands for.
+fn status_for_code(code: &str) -> u16 {
+    match code {
+        "subscription_sharing_usage_limit_exceeded" | "rate_limit_exceeded" => 429,
+        "subscription_sharing_usage_unavailable" | "subscription_sharing_user_unavailable" => 503,
+        "subscription_sharing_invalid_user" => 401,
+        "subscription_sharing_user_not_eligible"
+        | "subscription_sharing_route_not_supported"
+        | "chatpass_v2_scope_not_authorized"
+        | "chatpass_v2_invalid_authorization_context" => 403,
+        "subscription_sharing_unsupported_capability"
+        | "context_length_exceeded"
+        | "invalid_request_error"
+        | "invalid_prompt" => 400,
+        _ => 500,
+    }
 }
 
 impl ResponsesStream {
     pub fn new(model: impl Into<String>) -> Self {
         Self {
             model: model.into(),
+            started: false,
+            open: BTreeMap::new(),
+            calls: false,
+            usage: Usage::default(),
+            notes: Vec::new(),
+            request_id: None,
+            sent_at: Instant::now(),
+            first_at: None,
         }
+    }
+
+    fn first_output(&mut self) {
+        if self.first_at.is_none() {
+            self.first_at = Some(Instant::now());
+        }
+    }
+
+    fn read_usage(&mut self, u: &Value) {
+        let n = |p: &str| u.pointer(p).and_then(Value::as_u64);
+        let input = n("/input_tokens").unwrap_or(0);
+        let cached = n("/input_tokens_details/cached_tokens").unwrap_or(0);
+        self.usage = Usage {
+            input: input.saturating_sub(cached),
+            cache_read: cached,
+            cache_write: 0,
+            output: n("/output_tokens").unwrap_or(0),
+            reasoning: n("/output_tokens_details/reasoning_tokens"),
+        };
+    }
+
+    fn text_delta(&mut self, index: u32, piece: &str, out: &mut Vec<StreamEvent>) {
+        self.first_output();
+        let open = self.open.entry(index).or_insert(Open::Text {
+            text: String::new(),
+            started: false,
+        });
+        if let Open::Text { text, started } = open {
+            if !*started {
+                *started = true;
+                out.push(StreamEvent::BlockStart {
+                    index,
+                    kind: BlockKind::Text,
+                });
+            }
+            text.push_str(piece);
+            out.push(StreamEvent::TextDelta {
+                index,
+                text: piece.to_string(),
+            });
+        }
+    }
+
+    fn thinking_delta(
+        &mut self,
+        index: u32,
+        key: (bool, u64),
+        piece: &str,
+        out: &mut Vec<StreamEvent>,
+    ) {
+        self.first_output();
+        let open = self.open.entry(index).or_insert(Open::Reasoning {
+            text: String::new(),
+            started: false,
+            part: None,
+        });
+        if let Open::Reasoning {
+            text,
+            started,
+            part,
+        } = open
+        {
+            if !*started {
+                *started = true;
+                out.push(StreamEvent::BlockStart {
+                    index,
+                    kind: BlockKind::Thinking,
+                });
+            }
+            let mut piece = piece.to_string();
+            if part.is_some_and(|p| p != key) && !text.is_empty() {
+                piece.insert_str(0, "\n\n");
+            }
+            *part = Some(key);
+            text.push_str(&piece);
+            out.push(StreamEvent::ThinkingDelta { index, text: piece });
+        }
+    }
+
+    /// An output item is complete: its block, from the item itself where it has it.
+    fn item_done(&mut self, index: u32, item: &Value, out: &mut Vec<StreamEvent>) {
+        let open = self.open.remove(&index);
+        match str_of(item, "type") {
+            "message" => {
+                let (mut text, started) = match open {
+                    Some(Open::Text { text, started }) => (text, started),
+                    _ => (String::new(), false),
+                };
+                if text.is_empty() {
+                    for part in item
+                        .get("content")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                    {
+                        text.push_str(str_of(part, "text"));
+                        text.push_str(str_of(part, "refusal"));
+                    }
+                }
+                if text.is_empty() && !started {
+                    return;
+                }
+                if !started {
+                    out.push(StreamEvent::BlockStart {
+                        index,
+                        kind: BlockKind::Text,
+                    });
+                }
+                out.push(StreamEvent::BlockStop {
+                    index,
+                    block: ContentBlock::Text { text },
+                });
+            }
+            "function_call" => {
+                let (id, name, args, started) = match open {
+                    Some(Open::Call { id, name, args }) => (id, name, args, true),
+                    _ => (String::new(), String::new(), String::new(), false),
+                };
+                let id = if id.is_empty() {
+                    str_of(item, "call_id").to_string()
+                } else {
+                    id
+                };
+                let name = if name.is_empty() {
+                    str_of(item, "name").to_string()
+                } else {
+                    name
+                };
+                let args = item
+                    .get("arguments")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or(args);
+                if !started {
+                    out.push(StreamEvent::BlockStart {
+                        index,
+                        kind: BlockKind::ToolUse {
+                            id: id.clone(),
+                            name: name.clone(),
+                        },
+                    });
+                }
+                self.push_call(index, id, name, args, out);
+            }
+            "reasoning" => {
+                let (mut text, started) = match open {
+                    Some(Open::Reasoning { text, started, .. }) => (text, started),
+                    _ => (String::new(), false),
+                };
+                if text.is_empty() {
+                    let parts: Vec<&str> = item
+                        .get("summary")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .map(|p| str_of(p, "text"))
+                        .filter(|t| !t.is_empty())
+                        .collect();
+                    text = parts.join("\n\n");
+                }
+                let raw = saved_reasoning(item);
+                if text.is_empty() {
+                    // Nothing to show: kept only to be sent back, as Anthropic's
+                    // redacted thinking is.
+                    out.push(StreamEvent::BlockStop {
+                        index,
+                        block: ContentBlock::Opaque {
+                            origin: ProviderKind::OpenAiResponses,
+                            raw,
+                        },
+                    });
+                    return;
+                }
+                if !started {
+                    out.push(StreamEvent::BlockStart {
+                        index,
+                        kind: BlockKind::Thinking,
+                    });
+                }
+                out.push(StreamEvent::BlockStop {
+                    index,
+                    block: ContentBlock::Thinking {
+                        text,
+                        signature: Some(raw),
+                        origin: ProviderKind::OpenAiResponses,
+                    },
+                });
+            }
+            // Items LOW never asks for (hosted tools): nothing to show or send back.
+            _ => {}
+        }
+    }
+
+    fn push_call(
+        &mut self,
+        index: u32,
+        id: String,
+        name: String,
+        args: String,
+        out: &mut Vec<StreamEvent>,
+    ) {
+        self.calls = true;
+        let input = if args.trim().is_empty() {
+            json!({})
+        } else {
+            serde_json::from_str(&args).unwrap_or_else(|_| Value::String(args.clone()))
+        };
+        out.push(StreamEvent::BlockStop {
+            index,
+            block: ContentBlock::ToolUse {
+                id,
+                name,
+                input,
+                raw: Some(args),
+            },
+        });
+    }
+
+    /// Close what is still open at the end of the response. Calls whose arguments may be
+    /// partial (`complete == false`) are dropped rather than run.
+    fn flush(&mut self, complete: bool, out: &mut Vec<StreamEvent>) {
+        for (index, open) in std::mem::take(&mut self.open) {
+            match open {
+                Open::Text { text, started } if started || !text.is_empty() => {
+                    if !started {
+                        out.push(StreamEvent::BlockStart {
+                            index,
+                            kind: BlockKind::Text,
+                        });
+                    }
+                    out.push(StreamEvent::BlockStop {
+                        index,
+                        block: ContentBlock::Text { text },
+                    });
+                }
+                // Reasoning without its item has no encrypted content to send back.
+                Open::Reasoning { text, started, .. } if started => {
+                    out.push(StreamEvent::BlockStop {
+                        index,
+                        block: ContentBlock::Thinking {
+                            text,
+                            signature: None,
+                            origin: ProviderKind::OpenAiResponses,
+                        },
+                    });
+                }
+                Open::Call { id, name, args } if complete => {
+                    self.push_call(index, id, name, args, out)
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn finished(&mut self, stop: StopReason, out: &mut Vec<StreamEvent>) {
+        let now = Instant::now();
+        let first = self.first_at.unwrap_or(now);
+        let timings = Timings {
+            prompt_n: self.usage.input as u32,
+            prompt_ms: (first - self.sent_at).as_secs_f64() * 1000.0,
+            predicted_n: self.usage.output as u32,
+            predicted_ms: (now - first).as_secs_f64() * 1000.0,
+            cache_n: self.usage.cache_read as u32,
+            ttft_ms: Some((first - self.sent_at).as_secs_f64() * 1000.0),
+        };
+        out.push(StreamEvent::Finished {
+            stop,
+            usage: std::mem::take(&mut self.usage),
+            timings: Some(timings),
+            notes: std::mem::take(&mut self.notes),
+        });
+    }
+
+    fn failure(&self, err: &Value) -> ProviderError {
+        let code = str_of(err, "code");
+        let body = json!({"error": err}).to_string();
+        classify(
+            status_for_code(code),
+            &body,
+            None,
+            self.request_id.as_deref(),
+        )
     }
 
     /// Fold in one event (the `data` of an SSE event, with its `type`), adding what it
@@ -114,8 +699,161 @@ impl ResponsesStream {
         event: &Value,
         out: &mut Vec<StreamEvent>,
     ) -> Result<bool, ProviderError> {
-        let _ = (&self.model, event, out);
-        Err(ProviderError::Other("not implemented".into()))
+        let resp = event.get("response").unwrap_or(&Value::Null);
+        match str_of(event, "type") {
+            "response.created" | "response.in_progress" => {
+                if !self.started {
+                    self.started = true;
+                    let served = resp.get("model").and_then(Value::as_str);
+                    out.push(StreamEvent::Started {
+                        model: served.unwrap_or(&self.model).to_string(),
+                    });
+                }
+            }
+            "response.output_item.added" => {
+                let item = event.get("item").unwrap_or(&Value::Null);
+                let index = index_of(event);
+                if str_of(item, "type") == "function_call" {
+                    self.first_output();
+                    let id = str_of(item, "call_id").to_string();
+                    let name = str_of(item, "name").to_string();
+                    out.push(StreamEvent::BlockStart {
+                        index,
+                        kind: BlockKind::ToolUse {
+                            id: id.clone(),
+                            name: name.clone(),
+                        },
+                    });
+                    self.open.insert(
+                        index,
+                        Open::Call {
+                            id,
+                            name,
+                            args: str_of(item, "arguments").to_string(),
+                        },
+                    );
+                }
+            }
+            "response.function_call_arguments.delta" => {
+                let index = index_of(event);
+                let piece = str_of(event, "delta");
+                if let Some(Open::Call { args, .. }) = self.open.get_mut(&index) {
+                    args.push_str(piece);
+                    out.push(StreamEvent::ToolInputDelta {
+                        index,
+                        json: piece.to_string(),
+                    });
+                }
+            }
+            "response.output_text.delta" | "response.refusal.delta" => {
+                self.text_delta(index_of(event), str_of(event, "delta"), out);
+            }
+            "response.reasoning_summary_text.delta" => {
+                let part = event
+                    .get("summary_index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                self.thinking_delta(index_of(event), (true, part), str_of(event, "delta"), out);
+            }
+            "response.reasoning_text.delta" => {
+                let part = event
+                    .get("content_index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                self.thinking_delta(index_of(event), (false, part), str_of(event, "delta"), out);
+            }
+            "response.output_item.done" => {
+                let item = event.get("item").unwrap_or(&Value::Null);
+                self.item_done(index_of(event), item, out);
+            }
+            "response.completed" => {
+                if let Some(u) = resp.get("usage") {
+                    self.read_usage(u);
+                }
+                self.flush(true, out);
+                let stop = if self.calls {
+                    StopReason::ToolUse
+                } else {
+                    StopReason::EndTurn
+                };
+                self.finished(stop, out);
+                return Ok(true);
+            }
+            "response.incomplete" => {
+                if let Some(u) = resp.get("usage") {
+                    self.read_usage(u);
+                }
+                self.flush(false, out);
+                let reason = resp
+                    .pointer("/incomplete_details/reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("incomplete");
+                let stop = match reason {
+                    "max_output_tokens" => StopReason::MaxTokens,
+                    "content_filter" => StopReason::Refusal {
+                        category: Some("content_filter".into()),
+                    },
+                    other => StopReason::Other {
+                        detail: other.to_string(),
+                    },
+                };
+                self.finished(stop, out);
+                return Ok(true);
+            }
+            "response.failed" => {
+                let err = resp.get("error").cloned().unwrap_or(Value::Null);
+                return Err(self.failure(&err));
+            }
+            "error" => {
+                let err = match event.get("error") {
+                    Some(e) if e.is_object() => e.clone(),
+                    _ => json!({"code": event.get("code"), "message": event.get("message"),
+                        "param": event.get("param")}),
+                };
+                return Err(self.failure(&err));
+            }
+            _ => {}
+        }
+        Ok(false)
+    }
+}
+
+/// The text a ChatGPT plan error ends with: what to quote when reporting it.
+fn error_tail(status: Option<u16>, code: &str, request_id: Option<&str>) -> String {
+    let mut parts = Vec::new();
+    if let Some(s) = status {
+        parts.push(format!("HTTP {s}"));
+    }
+    if !code.is_empty() {
+        parts.push(format!("code {code}"));
+    }
+    if let Some(id) = request_id.filter(|s| !s.is_empty()) {
+        parts.push(format!("request {id}"));
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", parts.join(", "))
+    }
+}
+
+/// The `error.param` of a refusal to support part of the request, if that is what
+/// `body` is.
+fn unsupported_param(body: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(body).ok()?;
+    let err = v.get("error")?;
+    (str_of(err, "code") == "subscription_sharing_unsupported_capability")
+        .then(|| str_of(err, "param").to_string())
+}
+
+/// Which of LOW's optional fields `param` names, if any.
+fn optional_field(param: &str) -> Option<&'static str> {
+    if param == OPT_INCLUDE || param.starts_with("include[") {
+        Some(OPT_INCLUDE)
+    } else if param == OPT_SUMMARY {
+        Some(OPT_SUMMARY)
+    } else {
+        None
     }
 }
 
@@ -127,14 +865,171 @@ pub fn classify(
     retry_after: Option<u64>,
     request_id: Option<&str>,
 ) -> ProviderError {
-    let _ = (status, body, retry_after, request_id);
-    ProviderError::Other("not implemented".into())
+    let v: Option<Value> = serde_json::from_str(body).ok();
+    let err = v
+        .as_ref()
+        .and_then(|v| v.get("error"))
+        .filter(|e| e.is_object());
+    let code = err.map(|e| str_of(e, "code")).unwrap_or("");
+    let param = err.map(|e| str_of(e, "param")).unwrap_or("");
+    let message = err
+        .and_then(|e| e.get("message"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| {
+            v.as_ref()
+                .and_then(|v| v.get("detail"))
+                .map(|d| match d.as_str() {
+                    Some(s) => s.to_string(),
+                    None => d.to_string(),
+                })
+        })
+        .unwrap_or_else(|| body.trim().chars().take(400).collect());
+    tracing::debug!(
+        status,
+        code,
+        request_id = request_id.unwrap_or(""),
+        "the ChatGPT plan route refused a request"
+    );
+    let tail = error_tail(Some(status), code, request_id);
+    let http_tail = error_tail(None, code, request_id);
+    let other = |text: &str| ProviderError::Other(format!("{text}{tail}"));
+    match code {
+        "subscription_sharing_usage_limit_exceeded" => {
+            return ProviderError::Other(format!(
+                "Usage limit reached. Review your plan or app limit in ChatGPT settings: \
+                 {CHATGPT_USAGE_URL}{tail}"
+            ));
+        }
+        "subscription_sharing_usage_unavailable" | "subscription_sharing_user_unavailable" => {
+            return ProviderError::Http {
+                status: 503,
+                body: format!(
+                    "ChatGPT plan usage is temporarily unavailable. Your sign-in was kept.{http_tail}"
+                ),
+                retry_after,
+            };
+        }
+        "subscription_sharing_user_not_eligible" => {
+            return other(
+                "Your ChatGPT plan can't be used in LOW for this account, workspace or policy. \
+                 Use another account or an API key.",
+            );
+        }
+        "chatpass_v2_scope_not_authorized" | "chatpass_v2_invalid_authorization_context" => {
+            return other(
+                "This sign-in doesn't authorise ChatGPT plan use for LOW. \
+                 Choose Enable ChatGPT plan usage.",
+            );
+        }
+        "subscription_sharing_route_not_supported" => {
+            return other("LOW sent a request this route does not support. Please report it.");
+        }
+        "subscription_sharing_invalid_user" => {
+            return ProviderError::Auth(format!(
+                "OpenAI could not validate this ChatGPT account for plan use. \
+                 Your sign-in was kept.{tail}"
+            ));
+        }
+        "subscription_sharing_unsupported_capability" => {
+            return match param {
+                "model" => other("This model isn't available on your plan; pick another."),
+                "" => other(&format!(
+                    "The ChatGPT plan route does not support this request: {}.",
+                    message.trim_end_matches('.')
+                )),
+                p => other(&format!("The ChatGPT plan route does not support `{p}`.")),
+            };
+        }
+        "context_length_exceeded" => return ProviderError::ContextOverflow(message),
+        _ => {}
+    }
+    match status {
+        401 => ProviderError::Auth(format!(
+            "OpenAI could not validate this ChatGPT account for plan use. \
+             Your sign-in was kept.{tail}"
+        )),
+        403 => other(&format!(
+            "OpenAI refused this request (403): {}. This can be a policy or region restriction.",
+            message.trim_end_matches('.')
+        )),
+        503 => ProviderError::Http {
+            status,
+            body: format!(
+                "ChatGPT plan usage is temporarily unavailable. Your sign-in was kept.{http_tail}"
+            ),
+            retry_after,
+        },
+        _ => ProviderError::Http {
+            status,
+            body: format!("{message}{http_tail}"),
+            retry_after,
+        },
+    }
 }
 
 /// The models a `GET {base}/models` answer lists for the picker, in the server's order.
+///
+/// Only entries with `visibility: "list"` are kept. The id is the `slug` (what requests
+/// send) and the name its `display_name`.
 pub fn parse_models(v: &Value) -> Vec<ModelInfo> {
-    let _ = v;
-    unimplemented!("not implemented")
+    let Some(models) = v.get("models").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    models
+        .iter()
+        .filter(|m| str_of(m, "visibility") == "list")
+        .filter_map(|m| {
+            let slug = m.get("slug").and_then(Value::as_str)?;
+            if slug.is_empty() {
+                return None;
+            }
+            let window = ["context_window", "max_context_window"]
+                .iter()
+                .find_map(|k| m.get(*k).and_then(Value::as_u64))
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|n| *n > 0)
+                .unwrap_or(DEFAULT_CONTEXT_WINDOW);
+            let mut info = ModelInfo::simple(slug, window);
+            if let Some(name) = m.get("display_name").and_then(Value::as_str)
+                && !name.is_empty()
+            {
+                info.name = name.to_string();
+            }
+            let vision = m
+                .get("input_modalities")
+                .and_then(Value::as_array)
+                .is_none_or(|a| a.iter().any(|x| x.as_str() == Some("image")));
+            use ReasoningLevel::*;
+            info.caps = Capabilities {
+                tools: true,
+                parallel_tools: true,
+                vision,
+                reasoning: ReasoningKind::Effort {
+                    levels: vec![Low, Medium, High],
+                },
+                sampling: false,
+                mid_system_messages: true,
+                strict_history: false,
+            };
+            Some(info)
+        })
+        .collect()
+}
+
+/// The request id of an answer, for error texts and logs.
+fn request_id(headers: &reqwest::header::HeaderMap) -> Option<String> {
+    ["x-request-id", "openai-request-id"]
+        .iter()
+        .find_map(|k| headers.get(*k)?.to_str().ok().map(str::to_string))
+}
+
+async fn error_of(resp: reqwest::Response) -> (u16, String, Option<u64>, Option<String>) {
+    let status = resp.status().as_u16();
+    let retry = http::retry_after(resp.headers());
+    let id = request_id(resp.headers());
+    let text = resp.text().await.unwrap_or_default();
+    (status, text, retry, id)
 }
 
 #[async_trait]
@@ -148,8 +1043,33 @@ impl Provider for OpenAiResponses {
     }
 
     async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
-        let _ = (&self.base_url, &self.auth, &self.http, &self.dropped);
-        Err(ProviderError::Other("not implemented".into()))
+        let url = format!("{}/models", self.base_url);
+        let cancel = CancellationToken::new();
+        let mut token = self.auth.token().await?;
+        let mut renewed = false;
+        let resp = loop {
+            let rb = self
+                .http
+                .get(&url)
+                .bearer_auth(token.expose())
+                .timeout(Duration::from_secs(30));
+            let resp = self.send(rb, &url, &cancel).await?;
+            if resp.status().as_u16() == 401 && !renewed {
+                renewed = true;
+                token = self.auth.rejected(&token).await?;
+                continue;
+            }
+            break resp;
+        };
+        if !resp.status().is_success() {
+            let (status, text, retry, id) = error_of(resp).await;
+            return Err(classify(status, &text, retry, id.as_deref()));
+        }
+        let v: Value = resp
+            .json()
+            .await
+            .map_err(|e| ProviderError::Decode(e.to_string()))?;
+        Ok(parse_models(&v))
     }
 
     async fn stream(
@@ -157,8 +1077,114 @@ impl Provider for OpenAiResponses {
         req: ChatRequest,
         cancel: CancellationToken,
     ) -> Result<EventStream, ProviderError> {
-        let _ = (req, cancel);
-        Err(ProviderError::Other("not implemented".into()))
+        let url = format!("{}/responses", self.base_url);
+        let mut token: Secret = self.auth.token().await?;
+        let mut renewed = false;
+        let mut notes = Vec::new();
+        let sent_at = Instant::now();
+        let resp = loop {
+            let body = build_body(&req, &self.options());
+            let rb = self
+                .http
+                .post(&url)
+                .bearer_auth(token.expose())
+                .header("content-type", "application/json")
+                .header("accept", "text/event-stream")
+                .json(&body);
+            let resp = self.send(rb, &url, &cancel).await?;
+            let status = resp.status().as_u16();
+            if resp.status().is_success() {
+                break resp;
+            }
+            if status == 401 && !renewed {
+                renewed = true;
+                token = self.auth.rejected(&token).await?;
+                continue;
+            }
+            let (status, text, retry, id) = error_of(resp).await;
+            if status == 400
+                && let Some(param) = unsupported_param(&text)
+                && let Some(field) = optional_field(&param)
+                && self.drop_field(field)
+            {
+                notes.push(ProviderNote {
+                    text: format!(
+                        "The ChatGPT plan route does not support `{field}`; LOW no longer asks for it."
+                    ),
+                });
+                continue;
+            }
+            return Err(classify(status, &text, retry, id.as_deref()));
+        };
+        let rid = request_id(resp.headers());
+        let (tx, rx) = mpsc::channel::<Result<StreamEvent, ProviderError>>(256);
+        let model = req.model.clone();
+        tokio::spawn(async move {
+            let mut bytes = resp.bytes_stream();
+            let mut sse = SseParser::new();
+            let mut st = ResponsesStream::new(model);
+            st.sent_at = sent_at;
+            st.notes = notes;
+            st.request_id = rid;
+            let mut out = Vec::new();
+            loop {
+                let chunk = tokio::select! {
+                    c = bytes.next() => c,
+                    _ = cancel.cancelled() => {
+                        let _ = tx.send(Err(ProviderError::Cancelled)).await;
+                        return;
+                    }
+                };
+                let (events, eof) = match chunk {
+                    Some(Ok(b)) => (sse.push(&b), false),
+                    Some(Err(e)) => {
+                        let _ = tx
+                            .send(Err(ProviderError::Other(format!(
+                                "The response was cut off before it completed ({e})."
+                            ))))
+                            .await;
+                        return;
+                    }
+                    None => (sse.finish().into_iter().collect::<Vec<_>>(), true),
+                };
+                for ev in events {
+                    let Ok(mut v) = serde_json::from_str::<Value>(&ev.data) else {
+                        continue;
+                    };
+                    if v.get("type").is_none()
+                        && let (Some(name), Some(o)) = (ev.event, v.as_object_mut())
+                    {
+                        o.insert("type".into(), json!(name));
+                    }
+                    let terminal = st.on_event(&v, &mut out);
+                    for e in out.drain(..) {
+                        if tx.send(Ok(e)).await.is_err() {
+                            return;
+                        }
+                    }
+                    match terminal {
+                        Ok(false) => {}
+                        Ok(true) => return,
+                        Err(e) => {
+                            let _ = tx.send(Err(e)).await;
+                            return;
+                        }
+                    }
+                }
+                if eof {
+                    break;
+                }
+            }
+            let _ = tx
+                .send(Err(ProviderError::Other(
+                    "The response was cut off before it completed.".into(),
+                )))
+                .await;
+        });
+        Ok(Box::pin(futures_util::stream::unfold(
+            rx,
+            |mut rx| async move { rx.recv().await.map(|i| (i, rx)) },
+        )))
     }
 
     fn cache_profile(&self) -> CacheProfile {
