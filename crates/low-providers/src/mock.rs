@@ -57,6 +57,8 @@ pub struct MockProvider {
     pub requests: Arc<Mutex<Vec<ChatRequest>>>,
     pub context_window: u32,
     pub cache: CacheKind,
+    /// What the next requests report, in order, instead of the rough count.
+    usage: Mutex<VecDeque<Usage>>,
 }
 
 impl MockProvider {
@@ -67,11 +69,24 @@ impl MockProvider {
             requests: Arc::new(Mutex::new(Vec::new())),
             context_window: 32_768,
             cache: CacheKind::LocalKv,
+            usage: Mutex::new(VecDeque::new()),
         }
     }
 
     pub fn push(&self, reply: MockReply) {
         self.script.lock().unwrap().push_back(reply);
+    }
+
+    /// Make the next request without a scripted usage report `usage` (cache writes, say)
+    /// instead of the rough count of its bytes.
+    pub fn push_usage(&self, usage: Usage) {
+        self.usage.lock().unwrap().push_back(usage);
+    }
+
+    /// [`MockProvider::push_usage`] for each of `usage`, in order.
+    pub fn with_usage(self, usage: impl IntoIterator<Item = Usage>) -> Self {
+        self.usage.lock().unwrap().extend(usage);
+        self
     }
 
     pub fn request_count(&self) -> usize {
@@ -116,6 +131,7 @@ impl Provider for MockProvider {
             .unwrap()
             .pop_front()
             .ok_or_else(|| ProviderError::Other("mock script exhausted".into()))?;
+        let scripted = self.usage.lock().unwrap().pop_front();
         let mut events = vec![StreamEvent::Started {
             model: "mock-model".into(),
         }];
@@ -169,17 +185,19 @@ impl Provider for MockProvider {
                 block: b.clone(),
             });
         }
+        let usage = scripted.unwrap_or(Usage {
+            input: prompt,
+            output: out_tokens,
+            ..Default::default()
+        });
+        let (prompt_n, predicted_n) = (usage.prompt_total() as u32, usage.output as u32);
         events.push(StreamEvent::Finished {
             stop: reply.stop,
-            usage: Usage {
-                input: prompt,
-                output: out_tokens,
-                ..Default::default()
-            },
+            usage,
             timings: Some(Timings {
-                prompt_n: prompt as u32,
+                prompt_n,
                 prompt_ms: 10.0,
-                predicted_n: out_tokens as u32,
+                predicted_n,
                 predicted_ms: 10.0,
                 cache_n: 0,
                 ttft_ms: Some(10.0),
