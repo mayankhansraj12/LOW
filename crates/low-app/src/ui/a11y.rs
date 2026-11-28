@@ -15,6 +15,8 @@ use egui::{Context, Id};
 pub mod names {
     pub const NEW_SESSION: &str = "New session";
     pub const SEARCH_SESSIONS: &str = "Search sessions";
+    /// The sidebar's filter button, which opens its menu.
+    pub const FILTER_SESSIONS: &str = "Filter sessions";
     pub const SESSIONS: &str = "Sessions";
     /// A project row.
     pub const PROJECT: &str = "{name}, project";
@@ -27,6 +29,10 @@ pub mod names {
     pub const SETTINGS: &str = "Settings";
     pub const SIDEBAR: &str = "Sidebar";
     pub const INSPECTOR: &str = "Inspector";
+    /// The grip on the sidebar's line.
+    pub const RESIZE_SIDEBAR: &str = "Resize sidebar";
+    /// The grip on the inspector's line.
+    pub const RESIZE_INSPECTOR: &str = "Resize inspector";
     /// The view switch (a radio group).
     pub const VIEW: &str = "View";
     pub const RICH: &str = "Rich";
@@ -99,9 +105,10 @@ pub mod names {
     pub const TERMINAL_VIEW: &str = "Terminal view";
 
     /// Every name, in the order of `tests/fixtures/ui/a11y-names.txt`.
-    pub const ALL: [&str; 59] = [
+    pub const ALL: [&str; 62] = [
         NEW_SESSION,
         SEARCH_SESSIONS,
+        FILTER_SESSIONS,
         SESSIONS,
         PROJECT,
         SESSION,
@@ -111,6 +118,8 @@ pub mod names {
         SETTINGS,
         SIDEBAR,
         INSPECTOR,
+        RESIZE_SIDEBAR,
+        RESIZE_INSPECTOR,
         VIEW,
         RICH,
         TERMINAL,

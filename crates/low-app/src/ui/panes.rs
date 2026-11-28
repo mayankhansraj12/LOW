@@ -115,6 +115,15 @@ fn grip(ui: &mut Ui, pane: Pane, rect: Rect, line: f32, width: f32, out: &mut Ve
         Sense::click_and_drag() - Sense::FOCUSABLE
     };
     let resp = ui.interact(area, id, sense);
+    let name = match pane {
+        Pane::Sidebar => crate::ui::a11y::names::RESIZE_SIDEBAR,
+        Pane::Inspector => crate::ui::a11y::names::RESIZE_INSPECTOR,
+    };
+    resp.widget_info(|| {
+        let mut info = egui::WidgetInfo::labeled(egui::Role::Splitter, true, name);
+        info.current_text_value = Some(format!("{} points", width.round()));
+        info
+    });
     let l = &Tokens::get().layout;
     let (default, report): (f32, fn(f32) -> UiAction) = match pane {
         Pane::Sidebar => (l.sidebar_default, UiAction::SidebarWidth),

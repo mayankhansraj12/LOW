@@ -1107,6 +1107,7 @@ List Sessions
   Button Add a project
 Button Local models
 Button Settings
+Splitter Resize sidebar = 264 points
 Button Sidebar (on)
 Label = LOW
 Label = Open a project folder
@@ -1121,6 +1122,7 @@ List Sessions
   Row Check for dead links = Idle, api-server, 3d
 Button Local models
 Button Settings
+Splitter Resize sidebar = 264 points
 Button Sidebar (on)
 Label = LOW
 Label = Start a session in api-server
@@ -1142,6 +1144,8 @@ List Sessions
   Row Move the site to a new host = Idle, notes-site, 8 Nov
 Button Local models
 Button Settings
+Splitter Resize sidebar = 264 points
+Splitter Resize inspector = 360 points
 Button Sidebar (on)
 Button api-server
 Heading Fix flaky parser test

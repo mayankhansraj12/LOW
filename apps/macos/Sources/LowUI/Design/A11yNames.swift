@@ -7,6 +7,8 @@ public enum A11y {
     public static let newSession = "New session"
     /// Sidebar search.
     public static let searchSessions = "Search sessions"
+    /// Sidebar filter button, which opens its menu.
+    public static let filterSessions = "Filter sessions"
     /// Sidebar list.
     public static let sessions = "Sessions"
     /// Project row.
@@ -25,6 +27,10 @@ public enum A11y {
     public static let sidebar = "Sidebar"
     /// Inspector toggle, and the inspector's tab list.
     public static let inspector = "Inspector"
+    /// The grip on the sidebar's line.
+    public static let resizeSidebar = "Resize sidebar"
+    /// The grip on the inspector's line.
+    public static let resizeInspector = "Resize inspector"
     /// View switch.
     public static let view = "View"
     /// View switch: the rich view.
@@ -124,9 +130,9 @@ public enum A11y {
 
     /// Every name, in the order of the fixture.
     public static let all: [String] = [
-        newSession, searchSessions, sessions, projectTemplate, sessionTemplate,
-        localModelTemplate, stopModel, localModels, settings, sidebar, inspector, view, rich,
-        terminal,
+        newSession, searchSessions, filterSessions, sessions, projectTemplate, sessionTemplate,
+        localModelTemplate, stopModel, localModels, settings, sidebar, inspector, resizeSidebar,
+        resizeInspector, view, rich, terminal,
         changes, moreActions, conversation, you, low, reasoning, toolTemplate, explored,
         approvalCardTemplate, allowOnce, alwaysAllow, deny, stopTurn, questionCardTemplate,
         optionTemplate, message, add, permissionMode, model, reasoningEffort, send, stop, takeBack,

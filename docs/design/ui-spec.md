@@ -3119,6 +3119,7 @@ Braces mark the parts that vary.
 |---|---|---|---|
 | New session button | button | New session | |
 | Sidebar search | text field | Search sessions | |
+| Sidebar filter | button with menu | Filter sessions | the choices in effect, "Grouped by project, archived shown" |
 | Sidebar list | list | Sessions | |
 | Project row | row, expandable | {name}, project | expanded or collapsed; "{n} need you" when so |
 | Session row | row | {title} | "{state word}, {detail}, {project}, {time}"; selected |
@@ -3126,6 +3127,7 @@ Braces mark the parts that vary.
 | Its Stop button, and the inspector's Model tab's | button | Stop model | |
 | Navigation rows | button | Local models; Settings | selected |
 | Sidebar toggle, inspector toggle | toggle button | Sidebar; Inspector | pressed |
+| Pane grips | splitter | Resize sidebar; Resize inspector | the pane's width, "260 points" |
 | Session title | heading | {title} | |
 | View switch | radio group; radios | View; Rich, Terminal | checked |
 | Changes chip | button | Changes | "2 files, 42 added, 4 removed" |

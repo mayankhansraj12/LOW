@@ -1,5 +1,6 @@
 New session
 Search sessions
+Filter sessions
 Sessions
 {name}, project
 {title}
@@ -9,6 +10,8 @@ Local models
 Settings
 Sidebar
 Inspector
+Resize sidebar
+Resize inspector
 View
 Rich
 Terminal
