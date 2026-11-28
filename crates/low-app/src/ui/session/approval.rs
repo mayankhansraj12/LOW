@@ -1,2 +1,1321 @@
-//! Approval, plan and question cards (ui-spec.md 5.21). Filled in by the composer, status and
-//! approvals package (E4).
+//! Approval, plan and question cards (ui-spec.md 5.21): the blocks that wait for the user.
+//! Each is the last block of the transcript, never a window; other sessions stay usable.
+//!
+//! **Approval card.** Radius `r.lg`, `surface`, a 1 pt `border_strong` outline. A header 40
+//! high (`shield` in `warning`, the question built from the request's title with its path
+//! in the mono font, the line counts of an edit and "2 more waiting"); one `warning_soft`
+//! strip per risk; the preview (a diff of at most 18 lines, a command with its folder, or
+//! text of at most 12 lines); and the actions, 48 high: Allow once (`AllowOnce`), Always
+//! allow with the suggested rule and its menu (`AllowSession`, `AllowProject`), Deny… (a
+//! form with an optional note: `Deny { feedback }`) and Stop turn (`Op::Interrupt`). After a
+//! click the buttons are disabled and the clicked one shows the spinner glyph until the
+//! engine answers. Narrower than 520, Stop turn moves to a second row.
+//!
+//! Keys: Mod+Enter allows once, Mod+Shift+Enter always allows for this session and
+//! Mod+Shift+Backspace opens the deny form, anywhere in the window while no dialog is open,
+//! unless the composer has focus and holds text; Y, A and N do the same with focus on the
+//! card (N again denies without a note); Esc stops the turn with focus on the card or an
+//! empty composer; Tab moves through the card's buttons.
+//!
+//! **Plan card.** The same shell with `plan` in `accent`, "Plan ready" and the plan, at most
+//! half the transcript's height. **Question card.** `question` in `accent`, "LOW asks", the
+//! question, an option button per answer with its digit, and "Or type an answer below.".
+
+use super::composer::take_key;
+use crate::OpSink;
+use crate::ui::a11y::{self, names};
+use crate::ui::icons::{self, Glyph, Icon};
+use crate::ui::theme::{self, Fit, Look, Type, focus_visible, layout_format, look};
+use crate::ui::widgets::chip::{KeycapOn, paint_keycaps};
+use crate::ui::widgets::diff::DiffView;
+use crate::ui::widgets::{
+    Badge, Button, Keys, Menu, MenuEntry, TextField, allocate, focus_ring, painter, sense, state,
+};
+use egui::text::{LayoutJob, TextWrapping};
+use egui::{
+    Align, Color32, Context, Id, Key, KeyboardShortcut, Layout, Modifiers, Rect, Response, Role,
+    Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
+};
+use low_types::{
+    ApprovalRequest, AskRequest, Decision, Op, Pending, PreviewKind, RequestId, ToolKind,
+};
+use low_view::AppState;
+use low_view::format::{self, DiffKind};
+use low_view::markdown::{self, BlockKind};
+use low_view::tokens::Tokens;
+
+/// The header is 40 high (ui-spec.md 5.21).
+const HEADER_H: f32 = 40.0;
+/// The actions row is 48 high.
+const ACTIONS_H: f32 = 48.0;
+/// A question's options are 32 high.
+const OPTION_H: f32 = 32.0;
+/// The command and text previews are padded 10 x 12 (5.21 gives 10, off the spacing grid).
+const PREVIEW_PAD_Y: f32 = 10.0;
+
+/// The keys of the cards, by action (ui-spec.md 7.1, Approvals).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CardKey {
+    /// `approval.allow_once`: Mod+Enter.
+    AllowOnce,
+    /// `approval.allow_always`: Mod+Shift+Enter.
+    AllowAlways,
+    /// `approval.deny`: Mod+Shift+Backspace.
+    Deny,
+    /// `turn.stop`: Esc.
+    Stop,
+}
+
+impl CardKey {
+    pub fn shortcut(self) -> KeyboardShortcut {
+        let cmd = Modifiers::COMMAND;
+        match self {
+            CardKey::AllowOnce => KeyboardShortcut::new(cmd, Key::Enter),
+            CardKey::AllowAlways => KeyboardShortcut::new(cmd | Modifiers::SHIFT, Key::Enter),
+            CardKey::Deny => KeyboardShortcut::new(cmd | Modifiers::SHIFT, Key::Backspace),
+            CardKey::Stop => KeyboardShortcut::new(Modifiers::NONE, Key::Escape),
+        }
+    }
+}
+
+impl From<CardKey> for Keys {
+    fn from(k: CardKey) -> Self {
+        let s = k.shortcut();
+        if s.modifiers.is_none() {
+            Keys::from(s.logical_key)
+        } else {
+            Keys::from(s)
+        }
+    }
+}
+
+/// What the cards draw from.
+#[derive(Clone, Copy)]
+pub struct CardProps<'a> {
+    pub state: &'a AppState,
+    /// The composer's text field.
+    pub composer: Id,
+    /// The composer holds text (with focus on it, the approval keys do nothing).
+    pub composer_text: bool,
+    /// The buttons work: not while the engine is down (the card stays).
+    pub enabled: bool,
+    /// "For this project" can save a rule (11.4 D11).
+    pub project_rules: bool,
+    /// The transcript's height: a plan takes at most half of it.
+    pub transcript_height: f32,
+}
+
+impl<'a> CardProps<'a> {
+    pub fn new(state: &'a AppState, composer: Id, composer_text: bool) -> Self {
+        Self {
+            state,
+            composer,
+            composer_text,
+            enabled: true,
+            project_rules: true,
+            transcript_height: 720.0,
+        }
+    }
+
+    /// The user is typing in the composer: it has focus and holds text.
+    fn typing(&self, ctx: &Context) -> bool {
+        self.composer_text && ctx.memory(|m| m.has_focus(self.composer))
+    }
+}
+
+/// What a card asks the session for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CardAction {
+    /// A question was answered (`Op::AskAnswer` was sent): no event takes it out of
+    /// `pending`, so the session does.
+    Answered(RequestId),
+}
+
+/// The question of an approval, from its request's title: `edit X` asks "Allow edit to X?",
+/// `write X` "Allow writing X?", `bash …` "Allow this command?", `fetch …` "Allow fetching
+/// from host?", anything else "Allow title?". Returns the text before, the part in the
+/// mono font, and the text after.
+pub fn question(title: &str) -> (String, String, String) {
+    let title = title.trim();
+    let (verb, arg) = title.split_once(' ').unwrap_or((title, ""));
+    let arg = arg.trim();
+    match verb {
+        "edit" if !arg.is_empty() => ("Allow edit to ".into(), arg.into(), "?".into()),
+        "write" if !arg.is_empty() => ("Allow writing ".into(), arg.into(), "?".into()),
+        "bash" => ("Allow this command?".into(), String::new(), String::new()),
+        "fetch" if !arg.is_empty() => ("Allow fetching from ".into(), host(arg).into(), "?".into()),
+        _ => ("Allow ".into(), title.into(), "?".into()),
+    }
+}
+
+/// The host of a URL: `https://docs.rs/egui` is `docs.rs`.
+fn host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let rest = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    rest.rsplit_once('@').map_or(rest, |(_, h)| h)
+}
+
+/// The line counts of a diff preview: (added, removed).
+pub fn counts(diff: &str) -> (usize, usize) {
+    let lines = format::diff_lines(diff);
+    let added = lines.iter().filter(|l| l.kind == DiffKind::Added).count();
+    let removed = lines.iter().filter(|l| l.kind == DiffKind::Removed).count();
+    (added, removed)
+}
+
+/// "2 more waiting", when more requests wait after this one.
+pub fn more_waiting(state: &AppState) -> Option<String> {
+    let n = state.pending.len().saturating_sub(1);
+    (n > 0).then(|| format!("{n} more waiting"))
+}
+
+/// What the user chose on a card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Choice {
+    AllowOnce,
+    AllowSession,
+    AllowProject,
+    Deny,
+    Stop,
+    Option(usize),
+}
+
+/// A card's state between frames.
+#[derive(Clone, Debug, Default)]
+struct CardState {
+    /// The request this state is for.
+    request: Option<RequestId>,
+    /// The deny form is open, with its note.
+    deny: bool,
+    note: String,
+    /// Move the focus into the deny field.
+    focus_note: bool,
+    /// Chosen: the buttons are disabled and this one loads until the engine answers.
+    chosen: Option<Choice>,
+    /// The card's rect last frame (its focus target is registered before its buttons).
+    rect: Option<Rect>,
+    /// Focus the card and scroll to it once it is drawn.
+    focus_card: bool,
+}
+
+/// The id of the card of a session.
+pub fn card_id(state: &AppState) -> Id {
+    Id::unique(("low-card", state.session.id.0.as_str()))
+}
+
+/// Draw the card of the first request that waits for the user, if any: the last block of
+/// the transcript. Its buttons and keys send their ops through `sink`.
+pub fn approval_block(
+    ui: &mut Ui,
+    props: &CardProps<'_>,
+    sink: &dyn OpSink,
+    out: &mut Vec<CardAction>,
+) -> Option<Response> {
+    let ctx = ui.ctx().clone();
+    let id = card_id(props.state);
+    let Some(front) = props.state.pending.front() else {
+        ctx.data_mut(|d| d.remove::<CardState>(id));
+        return None;
+    };
+    let request = match front {
+        Pending::Approval(r) => r.id,
+        Pending::Ask(q) => q.id,
+    };
+    let mut st: CardState = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
+    if st.request != Some(request) {
+        // A new request: say so, and take the focus unless the user is typing.
+        st = CardState {
+            request: Some(request),
+            focus_card: !props.composer_text,
+            ..Default::default()
+        };
+        let said = match front {
+            Pending::Approval(r) if r.kind == ToolKind::Meta => {
+                "Approval needed: Plan ready".to_string()
+            }
+            Pending::Approval(r) => names::fill(names::APPROVAL_CARD, &[("title", &r.title)]),
+            Pending::Ask(q) => names::fill(names::QUESTION_CARD, &[("question", &q.question)]),
+        };
+        a11y::announce(&ctx, said, a11y::Urgency::AtOnce);
+    }
+    // The card's focus target, before its buttons in the Tab order.
+    let focus_rect = st
+        .rect
+        .unwrap_or(Rect::from_min_size(ui.cursor().min, vec2(1.0, 1.0)));
+    let card = ui.interact(focus_rect, id, Sense::FOCUSABLE);
+    if std::mem::take(&mut st.focus_card) {
+        card.request_focus();
+    }
+    let resp = match front {
+        Pending::Approval(r) if r.kind == ToolKind::Meta => {
+            plan_card(ui, props, r, &card, &mut st, sink)
+        }
+        Pending::Approval(r) => approval_card(ui, props, r, &card, &mut st, sink),
+        Pending::Ask(q) => question_card(ui, props, q, &card, &mut st, sink, out),
+    };
+    if st.rect.is_none_or(|r| r != resp.rect) {
+        ctx.request_repaint();
+    }
+    if card.gained_focus() {
+        ui.scroll_to_rect(resp.rect, Some(Align::BOTTOM));
+    }
+    st.rect = Some(resp.rect);
+    if card.has_focus() && focus_visible(&ctx) {
+        let look = look(ui);
+        focus_ring(&painter(ui), resp.rect, look.tokens().radius.lg, &look);
+    }
+    let name = match front {
+        Pending::Approval(r) if r.kind == ToolKind::Meta => "Plan ready".to_string(),
+        Pending::Approval(r) => names::fill(names::APPROVAL_CARD, &[("title", &r.title)]),
+        Pending::Ask(q) => names::fill(names::QUESTION_CARD, &[("question", &q.question)]),
+    };
+    card.widget_info(|| WidgetInfo::labeled(Role::Group, true, &name));
+    ctx.accesskit_node_builder(id, |n| {
+        n.set_bounds(egui::accesskit::Rect {
+            x0: resp.rect.min.x.into(),
+            y0: resp.rect.min.y.into(),
+            x1: resp.rect.max.x.into(),
+            y1: resp.rect.max.y.into(),
+        });
+    });
+    ctx.data_mut(|d| d.insert_temp(id, st));
+    Some(resp)
+}
+
+/// Whether focus is on the card or inside it.
+fn card_focused(ctx: &Context, card: &Response, rect: Option<Rect>) -> bool {
+    if card.has_focus() {
+        return true;
+    }
+    let Some(rect) = rect else { return false };
+    let Some(focused) = ctx.memory(|m| m.focused()) else {
+        return false;
+    };
+    ctx.read_response(focused)
+        .is_some_and(|r| rect.contains_rect(r.rect))
+}
+
+/// Whether nothing that takes keys of its own is in the way: no dialog, no menu.
+fn keys_free(ctx: &Context) -> bool {
+    ctx.memory(|m| m.top_modal_layer()).is_none() && !Menu::any_open(ctx)
+}
+
+/// Esc stops the turn: with focus on the card, or with an empty composer when the focus is
+/// nowhere else that has a use for it.
+fn esc_stops(ctx: &Context, props: &CardProps<'_>, on_card: bool) -> bool {
+    if !keys_free(ctx) {
+        return false;
+    }
+    let free = on_card
+        || (!props.composer_text
+            && ctx
+                .memory(|m| m.focused())
+                .is_none_or(|f| f == props.composer));
+    free && take_key(ctx, Modifiers::NONE, Key::Escape)
+}
+
+/// The global approval keys (and Y, A, N on the card). Returns what they chose.
+fn approval_keys(
+    ctx: &Context,
+    props: &CardProps<'_>,
+    on_card: bool,
+    st: &mut CardState,
+) -> Option<Choice> {
+    if st.chosen.is_some() || !props.enabled || !keys_free(ctx) {
+        return None;
+    }
+    if !props.typing(ctx) {
+        let shortcut = |k: CardKey| {
+            let s = k.shortcut();
+            take_key(ctx, s.modifiers, s.logical_key)
+        };
+        if shortcut(CardKey::AllowAlways) {
+            return Some(Choice::AllowSession);
+        }
+        if shortcut(CardKey::AllowOnce) {
+            return Some(Choice::AllowOnce);
+        }
+        if shortcut(CardKey::Deny) {
+            st.deny = true;
+            st.focus_note = true;
+            return None;
+        }
+    }
+    let field = ctx.text_edit_focused();
+    if on_card && !field {
+        if take_key(ctx, Modifiers::NONE, Key::Y) {
+            return Some(Choice::AllowOnce);
+        }
+        if take_key(ctx, Modifiers::NONE, Key::A) {
+            return Some(Choice::AllowSession);
+        }
+        if take_key(ctx, Modifiers::NONE, Key::N) {
+            if st.deny {
+                return Some(Choice::Deny);
+            }
+            // Focus stays on the card, so N again denies without a note.
+            st.deny = true;
+            return None;
+        }
+    }
+    None
+}
+
+/// Send what was chosen on an approval or plan card.
+fn decide(r: &ApprovalRequest, choice: Choice, note: &str, sink: &dyn OpSink) {
+    let decision = match choice {
+        Choice::AllowOnce => Decision::AllowOnce,
+        Choice::AllowSession => Decision::AllowSession,
+        Choice::AllowProject => Decision::AllowProject,
+        Choice::Deny => Decision::Deny {
+            feedback: (!note.trim().is_empty()).then(|| note.trim().to_string()),
+        },
+        Choice::Stop => {
+            sink.send(Op::Interrupt);
+            return;
+        }
+        Choice::Option(_) => return,
+    };
+    sink.send(Op::Approval {
+        request: r.id,
+        decision,
+    });
+}
+
+/// The card's shell: `surface`, a `border_strong` outline, radius `r.lg`, as wide as the
+/// column.
+fn shell<R>(ui: &mut Ui, look: &Look, add: impl FnOnce(&mut Ui) -> R) -> egui::InnerResponse<R> {
+    let t = look.tokens();
+    let c = look.colors();
+    egui::Frame::new()
+        .fill(c.surface)
+        .stroke(Stroke::new(t.stroke.hairline, c.border_strong))
+        .corner_radius(theme::corner(t.radius.lg))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+            add(ui)
+        })
+}
+
+/// A line under a part of the card.
+fn rule(ui: &mut Ui, look: &Look) {
+    let t = look.tokens();
+    let (rect, _) = ui.allocate_exact_size(
+        vec2(ui.available_width(), t.stroke.hairline),
+        Sense::hover(),
+    );
+    ui.painter().hline(
+        rect.x_range(),
+        rect.center().y,
+        Stroke::new(t.stroke.hairline, look.colors().border_subtle),
+    );
+}
+
+/// The header: an icon, the title (with a part in the mono font), and at the right the
+/// line counts and the count of requests waiting.
+fn header(
+    ui: &mut Ui,
+    look: &Look,
+    icon: Icon,
+    tint: Color32,
+    title: (&str, &str, &str),
+    counts: Option<(usize, usize)>,
+    more: Option<String>,
+) {
+    let t = look.tokens();
+    let c = look.colors();
+    let ctx = ui.ctx().clone();
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, HEADER_H), Sense::hover());
+    let pad = t.space.sp12;
+    let gap = t.space.sp8;
+    let y = rect.center().y;
+    let p = ui.painter();
+    let size = t.size.fixed.icon;
+    icons::paint(p, icon, pos2(rect.left() + pad + size / 2.0, y), size, tint);
+    let mut right = rect.right() - pad;
+    if let Some(m) = &more {
+        let badge = Badge::text(m.clone()).warning();
+        let sz = badge.size(look, ui);
+        let r = Rect::from_min_size(pos2(right - sz.x, y - sz.y / 2.0), sz);
+        badge.paint(look, ui, p, r);
+        right = r.left() - t.space.sp6;
+    }
+    if let Some((added, removed)) = counts {
+        let mut job = LayoutJob::default();
+        job.append(
+            &format!("+{added}"),
+            0.0,
+            look.numbers_format(Type::CodeSmall, c.diff_add),
+        );
+        job.append(" ", 0.0, look.numbers_format(Type::CodeSmall, c.text_muted));
+        job.append(
+            &format!("{}{removed}", crate::ui::widgets::diff::MINUS),
+            0.0,
+            look.numbers_format(Type::CodeSmall, c.diff_del),
+        );
+        let g = ctx.fonts_mut(|f| f.layout_job(job));
+        p.galley(
+            pos2(right - g.size().x, y - g.size().y / 2.0),
+            g.clone(),
+            c.text,
+        );
+        right -= g.size().x + t.space.sp6;
+    }
+    let x = rect.left() + pad + size + gap;
+    let mut job = LayoutJob::default();
+    let strong = look.format(Type::Subheading, c.text_strong);
+    let mut mono = look.format(Type::Code, c.text_strong);
+    mono.line_height = look.line_height(Type::Subheading);
+    job.append(title.0, 0.0, strong.clone());
+    job.append(title.1, 0.0, mono);
+    job.append(title.2, 0.0, strong);
+    job.wrap = TextWrapping {
+        max_width: (right - gap - x).max(0.0),
+        max_rows: 1,
+        break_anywhere: true,
+        ..Default::default()
+    };
+    let g = ctx.fonts_mut(|f| f.layout_job(job));
+    p.galley(pos2(x, y - g.size().y / 2.0), g, c.text_strong);
+    let text = format!("{}{}{}", title.0, title.1, title.2);
+    resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, &text));
+}
+
+/// One `warning_soft` strip per risk.
+fn risks(ui: &mut Ui, look: &Look, risks: &[String]) {
+    let t = look.tokens();
+    let c = look.colors();
+    for risk in risks {
+        let w = ui.available_width();
+        let (px, py) = (t.space.sp12, t.space.sp8);
+        let icon = t.size.fixed.icon_sm;
+        let gap = t.space.sp8;
+        let g = look.layout(
+            ui.ctx(),
+            risk.as_str(),
+            Type::Small,
+            c.text,
+            Fit::Wrap((w - 2.0 * px - icon - gap).max(0.0)),
+        );
+        let h = g.size().y.max(icon) + 2.0 * py;
+        let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+        let p = ui.painter();
+        p.rect_filled(rect, 0.0, c.warning_soft);
+        let line = look.line(Type::Small);
+        icons::paint(
+            p,
+            Icon::Alert,
+            pos2(rect.left() + px + icon / 2.0, rect.top() + py + line / 2.0),
+            icon,
+            c.warning,
+        );
+        p.galley(
+            pos2(rect.left() + px + icon + gap, rect.top() + py),
+            g,
+            c.text,
+        );
+        let text = risk.clone();
+        resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, &text));
+    }
+}
+
+/// The preview of an approval, by its kind.
+fn preview(ui: &mut Ui, look: &Look, props: &CardProps<'_>, r: &ApprovalRequest) {
+    let Some(text) = r.preview.as_deref().filter(|p| !p.trim().is_empty()) else {
+        return;
+    };
+    let t = look.tokens();
+    let c = look.colors();
+    let limits = &Tokens::get().limits;
+    match r.preview_kind {
+        PreviewKind::Diff => {
+            let path = r
+                .title
+                .split_once(' ')
+                .map_or(r.title.as_str(), |(_, a)| a.trim());
+            ui.add(
+                DiffView::new(text, path)
+                    .max_lines(limits.approval_diff_lines)
+                    .id_salt(("low-approval-diff", r.id.0)),
+            );
+        }
+        PreviewKind::Command => {
+            let (px, py) = (t.space.sp12, PREVIEW_PAD_Y);
+            let w = ui.available_width();
+            let mut job = LayoutJob::default();
+            job.append("$ ", 0.0, look.format(Type::Code, c.text_muted));
+            job.append(text.trim(), 0.0, look.format(Type::Code, c.code));
+            job.wrap = TextWrapping::wrap_at_width((w - 2.0 * px).max(0.0));
+            let g = ui.ctx().fonts_mut(|f| f.layout_job(job));
+            let folder = look.layout(
+                ui.ctx(),
+                props.state.session.cwd.as_str(),
+                Type::Small,
+                c.text_muted,
+                Fit::Truncate((w - 2.0 * px).max(0.0)),
+            );
+            let h = py + g.size().y + t.space.sp4 + folder.size().y + py;
+            let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+            let p = ui.painter();
+            let at = pos2(rect.left() + px, rect.top() + py);
+            let gh = g.size().y;
+            p.galley(at, g, c.code);
+            p.galley(at + vec2(0.0, gh + t.space.sp4), folder, c.text_muted);
+            let spoken = format!("$ {}", text.trim());
+            resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, &spoken));
+        }
+        PreviewKind::Text => {
+            let (px, py) = (t.space.sp12, PREVIEW_PAD_Y);
+            let line = look.line(Type::Body);
+            let max_h = limits.approval_text_lines as f32 * line;
+            let w = ui.available_width();
+            ui.add_space(py);
+            let area = egui::ScrollArea::vertical()
+                .id_salt(("low-approval-text", r.id.0))
+                .max_height(max_h)
+                .auto_shrink([false, true]);
+            crate::ui::widgets::scroll::show(ui, area, |ui| {
+                let g = look.layout(ui.ctx(), text, Type::Body, c.text, Fit::Wrap(w - 2.0 * px));
+                let (rect, resp) = ui.allocate_exact_size(vec2(w, g.size().y), Sense::hover());
+                ui.painter()
+                    .galley(pos2(rect.left() + px, rect.top()), g, c.text);
+                let text = text.to_string();
+                resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, &text));
+            });
+            ui.add_space(py);
+        }
+    }
+}
+
+/// The secondary look of the cards' own buttons (the option buttons and Always allow).
+fn paint_secondary(
+    p: &egui::Painter,
+    look: &Look,
+    rect: Rect,
+    st: &crate::ui::widgets::State,
+    enabled: bool,
+) -> Color32 {
+    let t = look.tokens();
+    let c = look.colors();
+    let r = theme::corner(t.radius.sm);
+    if !enabled {
+        p.rect_stroke(
+            rect,
+            r,
+            Stroke::new(t.stroke.hairline, c.border_subtle),
+            StrokeKind::Inside,
+        );
+        return c.text_disabled;
+    }
+    p.rect_filled(rect, r, c.surface);
+    if st.pressed {
+        p.rect_filled(rect, r, c.pressed);
+    } else if st.hovered {
+        p.rect_filled(rect, r, c.hover);
+    }
+    let outline = if st.hovered || st.pressed {
+        c.border_strong
+    } else {
+        c.border
+    };
+    p.rect_stroke(
+        rect,
+        r,
+        Stroke::new(t.stroke.hairline, outline),
+        StrokeKind::Inside,
+    );
+    c.text
+}
+
+/// "Always allow `rule`" with its menu: the label, then the rule in the mono font, then
+/// `chevron_down`.
+fn always_button(ui: &mut Ui, look: &Look, rule: &str, enabled: bool, loading: bool) -> Response {
+    let t = look.tokens();
+    let c = look.colors();
+    let ctx = ui.ctx().clone();
+    let pad = t.space.sp12;
+    let gap = t.space.sp6;
+    let chevron = 12.0;
+    let label = look.layout(
+        &ctx,
+        "Always allow",
+        Type::UiMedium,
+        Color32::PLACEHOLDER,
+        Fit::Extend,
+    );
+    let mono = look.layout(&ctx, rule, Type::Code, Color32::PLACEHOLDER, Fit::Extend);
+    let lead = if loading {
+        t.size.fixed.icon + gap
+    } else {
+        0.0
+    };
+    let w = pad + lead + label.size().x + gap + mono.size().x + gap + chevron + pad;
+    let h = look.size.control;
+    let active = enabled && !loading;
+    let (rect, resp) = allocate(ui, vec2(w, h), sense(active), None);
+    let st = state(ui, &resp, active, None);
+    if ui.is_rect_visible(rect) {
+        let p = painter(ui);
+        let ink = if loading {
+            paint_secondary(&p, look, rect, &crate::ui::widgets::State::default(), true);
+            c.text_muted
+        } else {
+            paint_secondary(&p, look, rect, &st, enabled)
+        };
+        let y = rect.center().y;
+        let mut x = rect.left() + pad;
+        if loading {
+            let s = t.size.fixed.icon;
+            icons::paint(&p, Glyph::Spinner, pos2(x + s / 2.0, y), s, ink);
+            x += lead;
+        }
+        let lw = label.size().x;
+        p.galley(pos2(x, y - label.size().y / 2.0), label, ink);
+        x += lw + gap;
+        let mw = mono.size().x;
+        p.galley(pos2(x, y - mono.size().y / 2.0), mono, ink);
+        x += mw + gap;
+        icons::paint(
+            &p,
+            Icon::ChevronDown,
+            pos2(x + chevron / 2.0, y),
+            chevron,
+            ink,
+        );
+        if st.ring {
+            focus_ring(&p, rect, t.radius.sm, look);
+        }
+    }
+    let rule = rule.to_string();
+    resp.widget_info(|| WidgetInfo {
+        label: Some(names::ALWAYS_ALLOW.to_string()),
+        current_text_value: Some(rule.clone()),
+        enabled: active,
+        ..WidgetInfo::new(Role::Button)
+    });
+    ui.ctx().accesskit_node_builder(resp.id, |n| {
+        n.set_has_popup(egui::accesskit::HasPopup::Menu);
+        n.set_keyboard_shortcut(Keys::from(CardKey::AllowAlways).text());
+        if loading {
+            n.set_busy();
+        }
+    });
+    resp
+}
+
+/// The actions row of an approval or plan card, or its deny form. Returns what was chosen.
+#[allow(clippy::too_many_arguments)]
+fn actions(
+    ui: &mut Ui,
+    look: &Look,
+    props: &CardProps<'_>,
+    st: &mut CardState,
+    buttons: &Actions<'_>,
+    rule: Option<&str>,
+    project: bool,
+) -> Option<Choice> {
+    let t = look.tokens();
+    let w = ui.available_width();
+    let narrow = w < t.layout.approval_wrap_below;
+    let pad = t.space.sp12;
+    let enabled = props.enabled && st.chosen.is_none();
+    let loading = |c: Choice| st.chosen == Some(c);
+    let mut chosen = None;
+    let row = |ui: &mut Ui| {
+        let (rect, _) = ui.allocate_exact_size(vec2(w, ACTIONS_H), Sense::hover());
+        let mut child = ui.new_child(
+            UiBuilder::new()
+                .max_rect(rect.shrink2(vec2(pad, 0.0)))
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        child.spacing_mut().item_spacing.x = t.space.sp8;
+        child
+    };
+    let mut first = row(ui);
+    if st.deny {
+        // The deny form, in place of the actions.
+        let deny_w = Button::new(buttons.deny_form).width(&first);
+        let cancel_w = Button::new("Cancel").ghost().width(&first);
+        let field_w = (first.available_width() - deny_w - cancel_w - 2.0 * t.space.sp8).max(0.0);
+        let note_id = Id::unique(("low-deny-note", st.request.map_or(0, |r| r.0)));
+        let field_focused = first.memory(|m| m.has_focus(note_id));
+        if field_focused && take_key(first.ctx(), Modifiers::NONE, Key::Escape) {
+            st.deny = false;
+            return None;
+        }
+        let mut field = None;
+        first.allocate_ui_with_layout(
+            vec2(field_w, look.size.input),
+            Layout::top_down(Align::Min),
+            |ui| {
+                let r = ui.add(
+                    TextField::new(&mut st.note, buttons.note_name)
+                        .placeholder(buttons.note_placeholder)
+                        .id(note_id)
+                        .enabled(enabled),
+                );
+                field = Some(r);
+            },
+        );
+        if std::mem::take(&mut st.focus_note) {
+            first.memory_mut(|m| m.request_focus(note_id));
+        }
+        let entered = field
+            .as_ref()
+            .is_some_and(|r| r.lost_focus() && first.input(|i| i.key_pressed(Key::Enter)));
+        let deny = first.add(
+            Button::new(buttons.deny_form)
+                .loading(loading(Choice::Deny))
+                .enabled(enabled),
+        );
+        if (deny.clicked() || entered) && enabled {
+            chosen = Some(Choice::Deny);
+        }
+        if first
+            .add(Button::new("Cancel").ghost().enabled(enabled))
+            .clicked()
+        {
+            st.deny = false;
+        }
+        return chosen;
+    }
+    let primary = first.add(
+        Button::new(buttons.primary)
+            .primary()
+            .keycap(CardKey::AllowOnce)
+            .loading(loading(buttons.primary_choice))
+            .enabled(enabled),
+    );
+    if primary.clicked() {
+        chosen = Some(buttons.primary_choice);
+    }
+    match (buttons.always, rule) {
+        (true, Some(rule)) => {
+            let loading_always = loading(Choice::AllowSession) || loading(Choice::AllowProject);
+            let r = always_button(&mut first, look, rule, enabled, loading_always);
+            let mut entries = vec![MenuEntry::item("For this session")];
+            if project {
+                entries.push(MenuEntry::item(
+                    "For this project · saved to .low/settings.toml",
+                ));
+            }
+            if let Some(k) = Menu::new(&entries)
+                .name(names::ALWAYS_ALLOW)
+                .above()
+                .show(&mut first, &r)
+            {
+                chosen = Some(if k == 0 {
+                    Choice::AllowSession
+                } else {
+                    Choice::AllowProject
+                });
+            }
+        }
+        (true, None) => {
+            let r = first.add(
+                Button::new("Allow for this session")
+                    .loading(loading(Choice::AllowSession))
+                    .enabled(enabled),
+            );
+            if r.clicked() {
+                chosen = Some(Choice::AllowSession);
+            }
+        }
+        (false, _) => {
+            let r = first.add(
+                Button::new(buttons.secondary)
+                    .keycap(CardKey::AllowAlways)
+                    .loading(loading(buttons.secondary_choice))
+                    .enabled(enabled),
+            );
+            if r.clicked() {
+                chosen = Some(buttons.secondary_choice);
+            }
+            let _ = r.accessible_name(buttons.secondary);
+        }
+    }
+    let deny = first.add(Button::new(buttons.deny).enabled(enabled));
+    if deny.clicked() {
+        st.deny = true;
+        st.focus_note = true;
+    }
+    let _ = deny.accessible_name(buttons.deny_name);
+    // Stop turn at the right, or on a second row when narrow.
+    let mut second = if narrow { row(ui) } else { first };
+    let stop_rect = second.available_rect_before_wrap();
+    let mut right = second.new_child(
+        UiBuilder::new()
+            .max_rect(stop_rect)
+            .layout(Layout::right_to_left(Align::Center)),
+    );
+    let stop = right.add(
+        Button::new(names::STOP_TURN)
+            .danger()
+            .keycap(CardKey::Stop)
+            .loading(loading(Choice::Stop))
+            .enabled(enabled),
+    );
+    if stop.clicked() {
+        chosen = Some(Choice::Stop);
+    }
+    chosen
+}
+
+/// The words of an approval or plan card's actions.
+struct Actions<'a> {
+    primary: &'a str,
+    primary_choice: Choice,
+    /// An "Always allow" button with the rule and its menu (approvals), else `secondary`.
+    always: bool,
+    secondary: &'a str,
+    secondary_choice: Choice,
+    deny: &'a str,
+    deny_name: &'a str,
+    deny_form: &'a str,
+    note_name: &'a str,
+    note_placeholder: &'a str,
+}
+
+const APPROVAL_ACTIONS: Actions<'static> = Actions {
+    primary: names::ALLOW_ONCE,
+    primary_choice: Choice::AllowOnce,
+    always: true,
+    secondary: names::ALWAYS_ALLOW,
+    secondary_choice: Choice::AllowSession,
+    deny: "Deny…",
+    deny_name: names::DENY,
+    deny_form: names::DENY,
+    note_name: "What should LOW do instead?",
+    note_placeholder: "What should LOW do instead? Optional.",
+};
+
+const PLAN_ACTIONS: Actions<'static> = Actions {
+    primary: "Approve and allow edits",
+    primary_choice: Choice::AllowSession,
+    always: false,
+    secondary: "Approve, ask before each edit",
+    secondary_choice: Choice::AllowOnce,
+    deny: "Keep planning…",
+    deny_name: "Keep planning",
+    deny_form: "Keep planning",
+    note_name: "What should change?",
+    note_placeholder: "What should change?",
+};
+
+fn approval_card(
+    ui: &mut Ui,
+    props: &CardProps<'_>,
+    r: &ApprovalRequest,
+    card: &Response,
+    st: &mut CardState,
+    sink: &dyn OpSink,
+) -> Response {
+    let ctx = ui.ctx().clone();
+    let look = look(ui);
+    let c = look.colors();
+    let on_card = card_focused(&ctx, card, st.rect);
+    let mut chosen = approval_keys(&ctx, props, on_card, st);
+    if chosen.is_none() && st.chosen.is_none() && esc_stops(&ctx, props, on_card) {
+        chosen = Some(Choice::Stop);
+    }
+    let (before, mono, after) = question(&r.title);
+    let lines = (r.preview_kind == PreviewKind::Diff)
+        .then(|| r.preview.as_deref().map(counts))
+        .flatten();
+    let more = more_waiting(props.state);
+    let resp = shell(ui, &look, |ui| {
+        header(
+            ui,
+            &look,
+            Icon::Shield,
+            c.warning,
+            (&before, &mono, &after),
+            lines,
+            more,
+        );
+        rule(ui, &look);
+        risks(ui, &look, &r.risk);
+        preview(ui, &look, props, r);
+        rule(ui, &look);
+        let rule_text = r.suggested_rule.as_deref();
+        actions(
+            ui,
+            &look,
+            props,
+            st,
+            &APPROVAL_ACTIONS,
+            rule_text,
+            props.project_rules,
+        )
+    });
+    if let Some(choice) = resp.inner.or(chosen)
+        && st.chosen.is_none()
+    {
+        decide(r, choice, &st.note, sink);
+        st.chosen = Some(choice);
+    }
+    resp.response
+}
+
+fn plan_card(
+    ui: &mut Ui,
+    props: &CardProps<'_>,
+    r: &ApprovalRequest,
+    card: &Response,
+    st: &mut CardState,
+    sink: &dyn OpSink,
+) -> Response {
+    let ctx = ui.ctx().clone();
+    let look = look(ui);
+    let t = look.tokens();
+    let c = look.colors();
+    let on_card = card_focused(&ctx, card, st.rect);
+    // The plan's keys: Mod+Enter approves and allows edits, Mod+Shift+Enter approves and
+    // asks before each edit, Mod+Shift+Backspace keeps planning.
+    let mut chosen = None;
+    if st.chosen.is_none() && props.enabled && keys_free(&ctx) && !props.typing(&ctx) {
+        let key = |k: CardKey| {
+            let s = k.shortcut();
+            take_key(&ctx, s.modifiers, s.logical_key)
+        };
+        if key(CardKey::AllowAlways) {
+            chosen = Some(Choice::AllowOnce);
+        } else if key(CardKey::AllowOnce) {
+            chosen = Some(Choice::AllowSession);
+        } else if key(CardKey::Deny) {
+            st.deny = true;
+            st.focus_note = true;
+        }
+    }
+    if chosen.is_none() && st.chosen.is_none() && esc_stops(&ctx, props, on_card) {
+        chosen = Some(Choice::Stop);
+    }
+    let more = more_waiting(props.state);
+    let plan = r.preview.as_deref().unwrap_or("");
+    let resp = shell(ui, &look, |ui| {
+        header(
+            ui,
+            &look,
+            Icon::Plan,
+            c.accent,
+            ("Plan ready", "", ""),
+            None,
+            more,
+        );
+        rule(ui, &look);
+        let max_h = (props.transcript_height / 2.0).max(look.line(Type::Body));
+        let w = ui.available_width();
+        let pad = t.space.sp12;
+        ui.add_space(t.space.sp8);
+        let area = egui::ScrollArea::vertical()
+            .id_salt(("low-plan", r.id.0))
+            .max_height(max_h)
+            .auto_shrink([false, true]);
+        crate::ui::widgets::scroll::show(ui, area, |ui| {
+            let (rect, _) = ui.allocate_exact_size(vec2(w, 0.0), Sense::hover());
+            let mut child = ui.new_child(
+                UiBuilder::new()
+                    .max_rect(Rect::from_min_size(
+                        pos2(rect.left() + pad, rect.top()),
+                        vec2(w - 2.0 * pad, f32::INFINITY),
+                    ))
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            plan_text(&mut child, &look, plan);
+            let used = child.min_rect().height();
+            ui.allocate_exact_size(vec2(w, used), Sense::hover());
+        });
+        ui.add_space(t.space.sp8);
+        rule(ui, &look);
+        actions(ui, &look, props, st, &PLAN_ACTIONS, None, false)
+    });
+    if let Some(choice) = resp.inner.or(chosen)
+        && st.chosen.is_none()
+    {
+        decide(r, choice, &st.note, sink);
+        st.chosen = Some(choice);
+    }
+    resp.response
+}
+
+/// A plan in markdown, as plain blocks: headings, items with their markers, paragraphs and
+/// code. (The transcript's renderer draws markdown in full.)
+fn plan_text(ui: &mut Ui, look: &Look, md: &str) {
+    let t = look.tokens();
+    let c = look.colors();
+    let w = ui.available_width();
+    ui.spacing_mut().item_spacing.y = t.space.sp6;
+    for b in markdown::parse(md) {
+        let (ty, color, indent, prefix) = match &b.kind {
+            BlockKind::Heading(_) => (Type::BodyStrong, c.text_strong, 0.0, String::new()),
+            BlockKind::Item { depth, marker } => (
+                Type::Body,
+                c.text,
+                t.space.sp20 * f32::from(*depth),
+                format!("{marker} "),
+            ),
+            BlockKind::Code { .. } => (Type::Code, c.code, 0.0, String::new()),
+            BlockKind::Rule => continue,
+            _ => (Type::Body, c.text, 0.0, String::new()),
+        };
+        let mut job = LayoutJob::default();
+        if !prefix.is_empty() {
+            job.append(&prefix, 0.0, look.format(ty, c.text_muted));
+        }
+        let sep = if matches!(b.kind, BlockKind::Code { .. }) {
+            "\n"
+        } else {
+            ""
+        };
+        for (i, s) in b.spans.iter().enumerate() {
+            let mut f = if s.style.code && ty != Type::Code {
+                let mut f = look.format(Type::Code, c.code);
+                f.line_height = look.line_height(ty);
+                f
+            } else {
+                look.format(ty, color)
+            };
+            if s.style.bold {
+                f.color = c.text_strong;
+            }
+            f.italics = s.style.italic;
+            if i > 0 {
+                job.append(sep, 0.0, look.format(ty, color));
+            }
+            job.append(&s.text, 0.0, f);
+        }
+        job.wrap = TextWrapping::wrap_at_width((w - indent).max(0.0));
+        let g = ui.ctx().fonts_mut(|f| f.layout_job(job));
+        let (rect, resp) = ui.allocate_exact_size(vec2(w, g.size().y), Sense::hover());
+        let text: String = b.spans.iter().map(|s| s.text.as_str()).collect();
+        ui.painter()
+            .galley(pos2(rect.left() + indent, rect.top()), g, color);
+        resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, &text));
+    }
+}
+
+/// An option of a question: a secondary button across the card, 32 high, its digit in a
+/// keycap before the label.
+fn option_button(
+    ui: &mut Ui,
+    look: &Look,
+    n: usize,
+    label: &str,
+    enabled: bool,
+    loading: bool,
+) -> Response {
+    let t = look.tokens();
+    let w = ui.available_width();
+    let active = enabled && !loading;
+    let (rect, resp) = allocate(ui, vec2(w, OPTION_H), sense(active), None);
+    let st = state(ui, &resp, active, None);
+    if ui.is_rect_visible(rect) {
+        let p = painter(ui);
+        let ink = if loading {
+            paint_secondary(&p, look, rect, &crate::ui::widgets::State::default(), true);
+            look.colors().text_muted
+        } else {
+            paint_secondary(&p, look, rect, &st, enabled)
+        };
+        let y = rect.center().y;
+        let mut x = rect.left() + t.space.sp12;
+        if loading {
+            let s = t.size.fixed.icon;
+            icons::paint(&p, Glyph::Spinner, pos2(x + s / 2.0, y), s, ink);
+            x += s + t.space.sp6;
+        }
+        let keys = Keys::words(&[&n.to_string()]);
+        x += paint_keycaps(ui, &p, look, &keys, x, y, KeycapOn::Surface) + t.space.sp6;
+        let room = (rect.right() - t.space.sp12 - x).max(0.0);
+        let g = layout_format(
+            ui.ctx(),
+            label.to_string(),
+            look.format(Type::UiMedium, ink),
+            Fit::Truncate(room),
+        );
+        p.galley(pos2(x, y - g.size().y / 2.0), g, ink);
+        if st.ring {
+            focus_ring(&p, rect, t.radius.sm, look);
+        }
+    }
+    let name = names::fill(
+        names::QUESTION_OPTION,
+        &[("n", &n.to_string()), ("option", label)],
+    );
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, active, &name));
+    resp
+}
+
+#[allow(clippy::too_many_arguments)]
+fn question_card(
+    ui: &mut Ui,
+    props: &CardProps<'_>,
+    q: &AskRequest,
+    card: &Response,
+    st: &mut CardState,
+    sink: &dyn OpSink,
+    out: &mut Vec<CardAction>,
+) -> Response {
+    let ctx = ui.ctx().clone();
+    let look = look(ui);
+    let t = look.tokens();
+    let c = look.colors();
+    let on_card = card_focused(&ctx, card, st.rect);
+    let mut chosen = None;
+    if st.chosen.is_none() && props.enabled && keys_free(&ctx) {
+        // An option's digit, with focus on the card or an empty composer.
+        if (on_card || !props.composer_text) && !ctx.text_edit_focused() {
+            for (k, key) in DIGITS.iter().enumerate().take(q.options.len()) {
+                if take_key(&ctx, Modifiers::NONE, *key) {
+                    chosen = Some(Choice::Option(k));
+                    break;
+                }
+            }
+        }
+        if chosen.is_none() && esc_stops(&ctx, props, on_card) {
+            chosen = Some(Choice::Stop);
+        }
+    }
+    let more = more_waiting(props.state);
+    let resp = shell(ui, &look, |ui| {
+        header(
+            ui,
+            &look,
+            Icon::Question,
+            c.accent,
+            ("LOW asks", "", ""),
+            None,
+            more,
+        );
+        rule(ui, &look);
+        let w = ui.available_width();
+        let pad = t.space.sp12;
+        ui.add_space(t.space.sp12);
+        let g = look.layout(
+            ui.ctx(),
+            q.question.as_str(),
+            Type::Body,
+            c.text,
+            Fit::Wrap(w - 2.0 * pad),
+        );
+        let (rect, resp) = ui.allocate_exact_size(vec2(w, g.size().y), Sense::hover());
+        ui.painter()
+            .galley(pos2(rect.left() + pad, rect.top()), g, c.text);
+        let text = q.question.clone();
+        resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, &text));
+        ui.add_space(t.space.sp12);
+        let mut picked = None;
+        let enabled = props.enabled && st.chosen.is_none();
+        let (area, _) = ui.allocate_exact_size(vec2(w, 0.0), Sense::hover());
+        let mut child = ui.new_child(
+            UiBuilder::new()
+                .max_rect(Rect::from_min_size(
+                    pos2(area.left() + pad, area.top()),
+                    vec2(w - 2.0 * pad, f32::INFINITY),
+                ))
+                .layout(Layout::top_down(Align::Min)),
+        );
+        child.spacing_mut().item_spacing.y = t.space.sp6;
+        for (k, option) in q.options.iter().enumerate().take(DIGITS.len()) {
+            let loading = st.chosen == Some(Choice::Option(k));
+            if option_button(&mut child, &look, k + 1, option, enabled, loading).clicked() {
+                picked = Some(Choice::Option(k));
+            }
+        }
+        let hint = look.layout(
+            child.ctx(),
+            "Or type an answer below.",
+            Type::Small,
+            c.text_muted,
+            Fit::Extend,
+        );
+        let (r, resp) =
+            child.allocate_exact_size(vec2(child.available_width(), hint.size().y), Sense::hover());
+        child.painter().galley(r.min, hint, c.text_muted);
+        resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, "Or type an answer below."));
+        let used = child.min_rect().height();
+        ui.allocate_exact_size(vec2(w, used), Sense::hover());
+        ui.add_space(t.space.sp12);
+        picked
+    });
+    if let Some(choice) = resp.inner.or(chosen)
+        && st.chosen.is_none()
+    {
+        match choice {
+            Choice::Option(k) => {
+                sink.send(Op::AskAnswer {
+                    request: q.id,
+                    answer: q.options[k].clone(),
+                });
+                out.push(CardAction::Answered(q.id));
+                st.chosen = Some(choice);
+            }
+            Choice::Stop => {
+                sink.send(Op::Interrupt);
+                st.chosen = Some(choice);
+            }
+            _ => {}
+        }
+    }
+    resp.response
+}
+
+/// The digits that pick a question's options.
+const DIGITS: [Key; 9] = [
+    Key::Num1,
+    Key::Num2,
+    Key::Num3,
+    Key::Num4,
+    Key::Num5,
+    Key::Num6,
+    Key::Num7,
+    Key::Num8,
+    Key::Num9,
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_question_follows_the_title() {
+        let q = |t: &str| {
+            let (a, b, c) = question(t);
+            format!("{a}[{b}]{c}")
+        };
+        assert_eq!(
+            q("edit tests/parser.rs"),
+            "Allow edit to [tests/parser.rs]?"
+        );
+        assert_eq!(q("write notes.txt"), "Allow writing [notes.txt]?");
+        assert_eq!(q("bash cargo test parser"), "Allow this command?[]");
+        assert_eq!(
+            q("fetch https://docs.rs/egui/latest?x=1"),
+            "Allow fetching from [docs.rs]?"
+        );
+        assert_eq!(q("mcp_search the web"), "Allow [mcp_search the web]?");
+    }
+
+    #[test]
+    fn keys_are_words_one_keycap_per_key() {
+        let mac = egui::os::OperatingSystem::Mac;
+        assert_eq!(
+            Keys::of_os(CardKey::AllowOnce.shortcut(), mac).text(),
+            "Cmd+Enter"
+        );
+        let nix = egui::os::OperatingSystem::Nix;
+        assert_eq!(
+            Keys::of_os(CardKey::Deny.shortcut(), nix).text(),
+            "Ctrl+Shift+Backspace"
+        );
+        assert_eq!(Keys::from(CardKey::Stop).text(), "Esc");
+    }
+
+    #[test]
+    fn edits_count_their_lines() {
+        let diff = "@@ -1,2 +1,3 @@\n a\n-b\n+c\n+d\n";
+        assert_eq!(counts(diff), (2, 1));
+    }
+}
