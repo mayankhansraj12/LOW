@@ -25,6 +25,3 @@ pub mod native;
 pub use session_ui::{GuiExit, GuiOptions, OpSink, SessionUi};
 pub use shell::{Shell, ShellOptions, ShellParts};
 pub use term::TerminalView;
-
-#[cfg(feature = "native")]
-pub use native::run_single;

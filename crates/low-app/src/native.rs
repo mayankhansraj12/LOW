@@ -1,21 +1,18 @@
 //! The window: eframe, the renderer, the folder picker, and the `low-app` program.
 
-use crate::bus::{STREAM_FRAME, is_delta};
 use crate::effects::Picker;
 use crate::fx_ipc::{self, Raise, Started};
 use crate::persist;
-use crate::session_ui::{GuiExit, GuiOptions, OpSink, SessionUi};
 use crate::setup::Setup;
 use crate::shell::{Shell, ShellOptions, ShellParts};
 use anyhow::Context as _;
 use eframe::egui;
 use low_core::config::{self, Paths};
-use low_core::engine::EngineHandle;
 use low_core::host::{Host, HostConfig};
 use low_core::models::Machine;
 use low_core::secrets::Keys;
 use low_core::wiring::{ModelRequest, Target};
-use low_types::{Event, SessionId, Snapshot};
+use low_types::SessionId;
 use low_view::app::{AppAction, AppModel, Outcome, SavedState, UiAction, WindowSize};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -82,82 +79,6 @@ impl Picker for NativePicker {
             .set_title("Locate llama-server")
             .pick_file()
     }
-}
-
-// ---------------------------------------------------------------------------------------
-// One session in a window, for `low gui`.
-
-/// Engine events, handed from the tokio side to the UI thread.
-type Inbox = Arc<Mutex<Vec<Event>>>;
-
-fn pump(
-    rt: &tokio::runtime::Handle,
-    ctx: egui::Context,
-    mut rx: tokio::sync::mpsc::UnboundedReceiver<Event>,
-) -> Inbox {
-    let inbox: Inbox = Arc::new(Mutex::new(Vec::new()));
-    let tx = inbox.clone();
-    rt.spawn(async move {
-        while let Some(ev) = rx.recv().await {
-            let delta = is_delta(&ev);
-            tx.lock().unwrap().push(ev);
-            if delta {
-                ctx.request_repaint_after(STREAM_FRAME);
-            } else {
-                ctx.request_repaint();
-            }
-        }
-    });
-    inbox
-}
-
-struct Window {
-    ui: SessionUi,
-    inbox: Inbox,
-    exit: Arc<Mutex<GuiExit>>,
-}
-
-impl eframe::App for Window {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let events: Vec<Event> = std::mem::take(&mut *self.inbox.lock().unwrap());
-        for e in &events {
-            self.ui.apply(e);
-        }
-        self.ui.show(ui);
-        if let Some(how) = self.ui.exit() {
-            *self.exit.lock().unwrap() = how;
-        }
-    }
-}
-
-/// One session in a window, for `low gui` (the terminal program with the `gui` feature).
-/// Blocks until the window closes; must run on the main thread.
-pub fn run_single(
-    handle: EngineHandle,
-    rt: tokio::runtime::Handle,
-    snapshot: Snapshot,
-    rx: tokio::sync::mpsc::UnboundedReceiver<Event>,
-    opts: GuiOptions,
-) -> anyhow::Result<GuiExit> {
-    let sink: Box<dyn OpSink> = Box::new(handle);
-    let exit = Arc::new(Mutex::new(GuiExit::Closed));
-    let exit_out = exit.clone();
-    let title = format!("LOW · {}", snapshot.model);
-    eframe::run_native(
-        "LOW",
-        native_options(&title, DEFAULT_SIZE),
-        Box::new(move |cc| {
-            let inbox = pump(&rt, cc.egui_ctx.clone(), rx);
-            Ok(Box::new(Window {
-                ui: SessionUi::new(&snapshot, sink, opts),
-                inbox,
-                exit,
-            }))
-        }),
-    )
-    .map_err(|e| anyhow::anyhow!("cannot open the window: {e}"))?;
-    let result = *exit_out.lock().unwrap();
-    Ok(result)
 }
 
 /// A small window that shows a message, for errors before the app can start.
