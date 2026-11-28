@@ -82,6 +82,9 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
     ))?;
     let mut owned = target.owned_server.clone();
     let plans = plan_accounts(&cfg, &paths, &target);
+    // With `[sandbox]` on and no cached answer, its check runs now (about a second, once),
+    // so the first session already knows whether auto mode is offered.
+    rt.block_on(low_core::sandbox::ensure(&cfg, &paths));
     let ec = engine_config(&cli, &cfg, &paths, &target, false, resume)?;
     let shared = low_core::wiring::Shared::new(&paths, low_core::secrets::Keys::new(&paths));
     // `/model` moves the session to another model; those load through a hub of its own.

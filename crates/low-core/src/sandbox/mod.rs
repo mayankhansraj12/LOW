@@ -773,6 +773,22 @@ pub fn status(cfg: &Config, paths: &Paths) -> SandboxStatus {
     status_of(cfg, entry.as_ref(), checking)
 }
 
+/// Make sure the sandbox has an answer: with `[sandbox]` on and nothing cached, run the
+/// check and wait for it. A cached answer, or the sandbox off, runs nothing. Hosts call it
+/// at start in the background, the terminal interface before its first session, so auto
+/// mode is offered from the first session.
+pub async fn ensure(cfg: &Config, paths: &Paths) {
+    if !cfg.sandbox.enabled {
+        return;
+    }
+    let Some((_, _, gate)) = keyed(cfg, paths) else {
+        return;
+    };
+    if gate.get() == GateState::Unknown {
+        let _ = check(cfg, paths).await;
+    }
+}
+
 /// Check the sandbox again: run the probe battery and cache the result. With `[sandbox]`
 /// off it runs nothing and says so (`low doctor` checks as if it were on).
 pub async fn check(cfg: &Config, paths: &Paths) -> SandboxStatus {

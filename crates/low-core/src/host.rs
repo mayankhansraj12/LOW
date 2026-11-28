@@ -790,7 +790,29 @@ impl Host {
         host.forward_servers();
         host.forward_gates();
         host.forward_mcp();
+        host.warm_sandbox();
         (host, rx)
+    }
+
+    /// With `[sandbox]` on and no cached answer, run its check in the background, so the
+    /// first session already knows whether auto mode is offered. Runs nothing otherwise.
+    fn warm_sandbox(&self) {
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let host = self.clone();
+        rt.spawn(async move {
+            let cfg = host.config();
+            if !cfg.sandbox.enabled {
+                return;
+            }
+            let before = crate::sandbox::status(&cfg, &host.inner.paths);
+            crate::sandbox::ensure(&cfg, &host.inner.paths).await;
+            let after = crate::sandbox::status(&cfg, &host.inner.paths);
+            if after != before {
+                host.emit(AppEvent::Sandbox(after));
+            }
+        });
     }
 
     /// Forward the MCP servers' changes as [`AppEvent::McpChanged`], from inside a tokio
