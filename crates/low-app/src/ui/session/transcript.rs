@@ -342,6 +342,8 @@ pub struct Transcript {
     refit_anchor: bool,
     /// The offset egui reported last frame.
     egui_offset: Option<f32>,
+    /// The scroll area's id, as egui gave it last frame (for its scroll bar's fade).
+    scroll_id: Option<egui::Id>,
     /// Cells, the newest version and pending requests, as last seen.
     stamp: (usize, u64, usize),
     generation: u64,
@@ -389,6 +391,7 @@ impl Transcript {
             anchor: Anchor::default(),
             refit_anchor: false,
             egui_offset: None,
+            scroll_id: None,
             stamp: (0, 0, 0),
             generation: 0,
             look: None,
@@ -646,6 +649,12 @@ impl Transcript {
         if set {
             scroll = scroll.vertical_scroll_offset(target);
         }
+        // The scroll bar comes and goes at once: egui would fade it in over a dozen frames
+        // the moment the reply outgrows the view, drawing at 60 a second while it streams
+        // (ui-spec.md 10.2). This sets the fade's state ahead of the scroll area.
+        if let Some(scroll_id) = self.scroll_id {
+            ctx.animate_bool_with_time(scroll_id.with("v"), max_off > 0.0, 0.0);
+        }
         let output = scroll.show_viewport(&mut area_ui, |ui, vp| {
             self.paint_rows(
                 ui,
@@ -664,6 +673,7 @@ impl Transcript {
                 now,
             )
         });
+        self.scroll_id = Some(output.id);
         let measured = output.inner;
         if has_pending && let (Some(k), Some(h)) = (pending_key, measured) {
             let old = self.pending_h.map(|p| p.1);
