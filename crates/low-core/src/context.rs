@@ -436,6 +436,7 @@ impl ContextEngine {
             reasoning,
             echo_reasoning: self.policy.echo_reasoning,
             extra: self.epoch.extra.clone(),
+            cache_key: None,
         }
     }
 

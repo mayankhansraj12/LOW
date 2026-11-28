@@ -2,6 +2,10 @@
 //!
 //! One adapter serves llama.cpp `llama-server` (and forks), Ollama, LM Studio, OpenRouter,
 //! Groq and OpenAI itself. Differences are captured by [`Dialect`], probed once.
+//!
+//! Caching: llama-server is asked to keep its KV cache (`cache_prompt`); OpenAI caches
+//! prefixes itself and is sent the session's `prompt_cache_key` (dropped for good the
+//! first time it is refused). Other servers get neither, since they may reject them.
 
 use crate::http::{self, Secret};
 use crate::sse::SseParser;
@@ -12,11 +16,12 @@ use crate::{
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use low_types::{
-    BlockKind, ContentBlock, Message, ModelInfo, ProviderKind, ReasoningLevel, Role, StopReason,
-    StreamEvent, Timings, Usage, result_text,
+    BlockKind, ContentBlock, Message, ModelInfo, ProviderKind, ProviderNote, ReasoningLevel, Role,
+    StopReason, StreamEvent, Timings, Usage, result_text,
 };
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
@@ -51,6 +56,12 @@ impl Dialect {
         }
     }
 
+    /// Whether the server takes OpenAI's `prompt_cache_key`. Opt-in: only OpenAI's own
+    /// API, as other servers may refuse a field they do not know.
+    pub fn sends_cache_key(self) -> bool {
+        self == Dialect::OpenAi
+    }
+
     fn guess_from_url(url: &str) -> Option<Self> {
         if url.contains("api.openai.com") {
             Some(Dialect::OpenAi)
@@ -72,6 +83,24 @@ pub struct OpenAiCompat {
     read_tps: Arc<Mutex<f32>>,
     /// Extra headers sent with every request (from `[providers.<id>.headers]`).
     headers: Vec<(String, String)>,
+    /// The server refused `prompt_cache_key`; it is left out from then on.
+    cache_key_refused: AtomicBool,
+}
+
+/// The field OpenAI's prompt-cache routing key travels in.
+const CACHE_KEY_FIELD: &str = "prompt_cache_key";
+
+/// Whether an error answer refuses `prompt_cache_key` (by `error.param`, or by naming it
+/// in the message as an unknown or unsupported argument).
+fn refuses_cache_key(status: u16, body: &str) -> bool {
+    if status != 400 {
+        return false;
+    }
+    let Ok(v) = serde_json::from_str::<Value>(body) else {
+        return false;
+    };
+    let field = |p: &str| v.pointer(p).and_then(Value::as_str).unwrap_or("");
+    field("/error/param") == CACHE_KEY_FIELD || field("/error/message").contains(CACHE_KEY_FIELD)
 }
 
 /// Normalise a base URL: trim the trailing slash and add `/v1` when no path was given.
@@ -104,6 +133,7 @@ impl OpenAiCompat {
                 _ => 20_000.0,
             })),
             headers: Vec::new(),
+            cache_key_refused: AtomicBool::new(false),
         }
     }
 
@@ -342,6 +372,11 @@ pub fn build_body(req: &ChatRequest, dialect: Dialect) -> Value {
         body.insert("cache_prompt".into(), json!(true));
         body.insert("return_progress".into(), json!(true));
     }
+    if dialect.sends_cache_key()
+        && let Some(key) = req.cache_key.as_deref().filter(|k| !k.is_empty())
+    {
+        body.insert(CACHE_KEY_FIELD.into(), json!(key));
+    }
     for (k, v) in &req.extra {
         body.insert(k.clone(), v.clone());
     }
@@ -451,6 +486,7 @@ pub struct ChatStreamState {
     started: bool,
     sent_at: Instant,
     first_token_at: Option<Instant>,
+    notes: Vec<ProviderNote>,
 }
 
 impl ChatStreamState {
@@ -468,6 +504,7 @@ impl ChatStreamState {
             started: false,
             sent_at: Instant::now(),
             first_token_at: None,
+            notes: Vec::new(),
         }
     }
 
@@ -706,7 +743,7 @@ impl ChatStreamState {
             stop,
             usage,
             timings,
-            notes: Vec::new(),
+            notes: self.notes,
         });
     }
 }
@@ -789,17 +826,48 @@ impl Provider for OpenAiCompat {
         req: ChatRequest,
         cancel: CancellationToken,
     ) -> Result<EventStream, ProviderError> {
-        let body = build_body(&req, self.dialect);
         let url = format!("{}/chat/completions", self.base_url);
-        let send = self.auth(self.http.post(&url)).json(&body).send();
+        let mut notes = Vec::new();
         let sent_at = Instant::now();
-        let resp = tokio::select! {
-            r = send => r.map_err(|e| connect_err(&url, e))?,
-            _ = cancel.cancelled() => return Err(ProviderError::Cancelled),
+        let resp = loop {
+            let mut body = build_body(&req, self.dialect);
+            let with_key = if self.cache_key_refused.load(Ordering::Relaxed) {
+                if let Some(o) = body.as_object_mut() {
+                    o.remove(CACHE_KEY_FIELD);
+                }
+                false
+            } else {
+                body.get(CACHE_KEY_FIELD).is_some()
+            };
+            let send = self.auth(self.http.post(&url)).json(&body).send();
+            let resp = tokio::select! {
+                r = send => r.map_err(|e| connect_err(&url, e))?,
+                _ = cancel.cancelled() => return Err(ProviderError::Cancelled),
+            };
+            if resp.status().is_success() {
+                break resp;
+            }
+            let status = resp.status().as_u16();
+            let retry_after = http::retry_after(resp.headers());
+            let text = resp.text().await.unwrap_or_default();
+            if with_key
+                && refuses_cache_key(status, &text)
+                && !self.cache_key_refused.swap(true, Ordering::Relaxed)
+            {
+                tracing::info!(
+                    provider = %self.id,
+                    "the server refused `prompt_cache_key`; sending without it"
+                );
+                notes.push(ProviderNote {
+                    text: format!(
+                        "`{}` does not accept `{CACHE_KEY_FIELD}`; LOW no longer sends it.",
+                        self.id
+                    ),
+                });
+                continue;
+            }
+            return Err(classify_error(status, &text, retry_after));
         };
-        if !resp.status().is_success() {
-            return Err(error_from_response(resp).await);
-        }
 
         let (tx, rx) = mpsc::channel::<Result<StreamEvent, ProviderError>>(256);
         let origin = self.dialect.kind();
@@ -810,6 +878,7 @@ impl Provider for OpenAiCompat {
             let mut sse = SseParser::new();
             let mut state = ChatStreamState::new(model, origin);
             state.sent_at = sent_at;
+            state.notes = notes;
             let mut out = Vec::new();
             'read: loop {
                 let chunk = tokio::select! {
@@ -1044,6 +1113,82 @@ mod tests {
         assert!(b.get("top_k").is_none());
         assert_eq!(b["reasoning_effort"], "medium");
         assert!(b.get("max_completion_tokens").is_some());
+    }
+
+    #[test]
+    fn only_openai_is_sent_the_cache_key() {
+        let mut r = req_with_history();
+        r.extra.clear();
+        r.cache_key = Some(crate::cache_key("session-a"));
+        let b = build_body(&r, Dialect::OpenAi);
+        assert_eq!(b["prompt_cache_key"], json!(crate::cache_key("session-a")));
+        assert!(b.get("prompt_cache_retention").is_none());
+        assert_eq!(
+            serde_json::to_string(&b).unwrap(),
+            serde_json::to_string(&build_body(&r, Dialect::OpenAi)).unwrap(),
+            "stable within a session"
+        );
+        r.cache_key = Some(crate::cache_key("session-b"));
+        assert_ne!(
+            build_body(&r, Dialect::OpenAi)["prompt_cache_key"],
+            b["prompt_cache_key"]
+        );
+        for d in [
+            Dialect::LlamaServer,
+            Dialect::Ollama,
+            Dialect::OpenRouter,
+            Dialect::Generic,
+        ] {
+            assert!(!d.sends_cache_key());
+            assert!(build_body(&r, d).get("prompt_cache_key").is_none(), "{d:?}");
+        }
+        r.cache_key = None;
+        assert!(
+            build_body(&r, Dialect::OpenAi)
+                .get("prompt_cache_key")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn cache_key_refusals_are_recognised() {
+        assert!(refuses_cache_key(
+            400,
+            r#"{"error":{"message":"Unknown parameter: 'prompt_cache_key'.","type":"invalid_request_error","param":"prompt_cache_key","code":"unknown_parameter"}}"#
+        ));
+        assert!(refuses_cache_key(
+            400,
+            r#"{"error":{"message":"Unrecognized request argument supplied: prompt_cache_key","type":"invalid_request_error","param":null,"code":null}}"#
+        ));
+        assert!(!refuses_cache_key(
+            400,
+            r#"{"error":{"message":"bad model","param":"model"}}"#
+        ));
+        assert!(!refuses_cache_key(
+            500,
+            r#"{"error":{"param":"prompt_cache_key"}}"#
+        ));
+    }
+
+    #[test]
+    fn openai_cached_tokens_are_read() {
+        let mut st = ChatStreamState::new("gpt", ProviderKind::OpenAi);
+        let mut out = Vec::new();
+        for c in [
+            r#"{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}"#,
+            r#"{"choices":[],"usage":{"prompt_tokens":2000,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":1792}}}"#,
+        ] {
+            st.on_chunk(&serde_json::from_str(c).unwrap(), &mut out);
+        }
+        st.finish(&mut out);
+        match out.last().unwrap() {
+            StreamEvent::Finished { usage, .. } => {
+                assert_eq!(usage.cache_read, 1792);
+                assert_eq!(usage.input, 208);
+                assert_eq!(usage.prompt_total(), 2000);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
     }
 
     fn run(chunks: &[&str]) -> Vec<StreamEvent> {

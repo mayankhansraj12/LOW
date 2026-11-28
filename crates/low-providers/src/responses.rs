@@ -18,6 +18,12 @@
 //! - no `previous_response_id`: the whole history is sent each time, and reasoning is
 //!   replayed from its encrypted content;
 //! - function tools sit inside a namespace; no hosted tool is ever sent.
+//!
+//! Caching: the route caches a request's prefix on its own, so the body is a pure
+//! function of the request (sorted keys, instructions and tools fixed for an epoch,
+//! reasoning replayed byte for byte, no timestamps), and `prompt_cache_key` carries the
+//! session's [`ChatRequest::cache_key`] so its turns reach the same cache. That key is
+//! optional like `include`: refused once, it is left out from then on.
 
 use crate::auth::TokenSource;
 use crate::http::{self, Secret};
@@ -72,6 +78,7 @@ pub const DEFAULT_CONTEXT_WINDOW: u32 = 128_000;
 /// The optional fields, by the `error.param` the route names when it refuses one.
 const OPT_INCLUDE: &str = "include";
 const OPT_SUMMARY: &str = "reasoning.summary";
+const OPT_CACHE_KEY: &str = "prompt_cache_key";
 
 /// A Responses API provider for one ChatGPT plan slot.
 pub struct OpenAiResponses {
@@ -100,6 +107,7 @@ impl OpenAiResponses {
         BodyOptions {
             encrypted_reasoning: !dropped.contains(OPT_INCLUDE),
             reasoning_summary: !dropped.contains(OPT_SUMMARY),
+            cache_key: !dropped.contains(OPT_CACHE_KEY),
         }
     }
 
@@ -132,6 +140,8 @@ pub struct BodyOptions {
     pub encrypted_reasoning: bool,
     /// `reasoning.summary: "auto"`, for the reasoning text shown to the user.
     pub reasoning_summary: bool,
+    /// `prompt_cache_key`, when the request has a [`ChatRequest::cache_key`].
+    pub cache_key: bool,
 }
 
 impl Default for BodyOptions {
@@ -139,6 +149,7 @@ impl Default for BodyOptions {
         Self {
             encrypted_reasoning: true,
             reasoning_summary: true,
+            cache_key: true,
         }
     }
 }
@@ -194,6 +205,11 @@ pub fn build_body(req: &ChatRequest, opts: &BodyOptions) -> Value {
     }
     if opts.encrypted_reasoning {
         body.insert("include".into(), json!(["reasoning.encrypted_content"]));
+    }
+    if opts.cache_key
+        && let Some(key) = req.cache_key.as_deref().filter(|k| !k.is_empty())
+    {
+        body.insert(OPT_CACHE_KEY.into(), json!(key));
     }
     body.insert("store".into(), json!(false));
     body.insert("stream".into(), json!(true));
@@ -838,12 +854,22 @@ fn error_tail(status: Option<u16>, code: &str, request_id: Option<&str>) -> Stri
 }
 
 /// The `error.param` of a refusal to support part of the request, if that is what
-/// `body` is.
+/// `body` is: the route's unsupported-capability code, or OpenAI's unknown-parameter
+/// refusal (whose `param` may be empty, with the field named only in the message).
 fn unsupported_param(body: &str) -> Option<String> {
     let v: Value = serde_json::from_str(body).ok()?;
     let err = v.get("error")?;
-    (str_of(err, "code") == "subscription_sharing_unsupported_capability")
-        .then(|| str_of(err, "param").to_string())
+    let param = str_of(err, "param");
+    match str_of(err, "code") {
+        "subscription_sharing_unsupported_capability" => Some(param.to_string()),
+        "unknown_parameter" | "unsupported_parameter" if !param.is_empty() => {
+            Some(param.to_string())
+        }
+        _ if param.is_empty() && str_of(err, "message").contains(OPT_CACHE_KEY) => {
+            Some(OPT_CACHE_KEY.to_string())
+        }
+        _ => None,
+    }
 }
 
 /// Which of LOW's optional fields `param` names, if any.
@@ -852,6 +878,8 @@ fn optional_field(param: &str) -> Option<&'static str> {
         Some(OPT_INCLUDE)
     } else if param == OPT_SUMMARY {
         Some(OPT_SUMMARY)
+    } else if param == OPT_CACHE_KEY {
+        Some(OPT_CACHE_KEY)
     } else {
         None
     }
@@ -1107,6 +1135,11 @@ impl Provider for OpenAiResponses {
                 && let Some(field) = optional_field(&param)
                 && self.drop_field(field)
             {
+                tracing::info!(
+                    provider = %self.id,
+                    field,
+                    "the ChatGPT plan route refused an optional field; sending without it"
+                );
                 notes.push(ProviderNote {
                     text: format!(
                         "The ChatGPT plan route does not support `{field}`; LOW no longer asks for it."

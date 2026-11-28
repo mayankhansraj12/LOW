@@ -489,3 +489,88 @@ async fn a_sign_in_error_stops_before_any_request() {
     assert!(matches!(e, ProviderError::SignIn(m) if m.contains("low auth login chatgpt")));
     assert!(p.list_models().await.is_err());
 }
+
+fn keyed(session: &str) -> ChatRequest {
+    let mut r = hello();
+    r.cache_key = Some(low_providers::cache_key(session));
+    r
+}
+
+const CACHED_STREAM: &str = "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":1200,\"input_tokens_details\":{\"cached_tokens\":1024},\"output_tokens\":3}}}\n\n";
+
+#[tokio::test]
+async fn the_cache_key_is_sent_on_every_turn_of_a_session() {
+    let (base, seen) = serve(vec![sse(CACHED_STREAM), sse(OK_STREAM), sse(OK_STREAM)]).await;
+    let p = provider(&base, Arc::new(Tokens::default()));
+    let c = CancellationToken::new();
+    let (_, _, usage, _) = collect(p.stream(keyed("s-1"), c.clone()).await.unwrap())
+        .await
+        .unwrap();
+    assert_eq!(usage.cache_read, 1024, "cached tokens are read");
+    assert_eq!(usage.input, 176);
+    let _ = collect(p.stream(keyed("s-1"), c.clone()).await.unwrap()).await;
+    let _ = collect(p.stream(keyed("s-2"), c).await.unwrap()).await;
+    let seen = seen.lock().unwrap();
+    let key = |i: usize| {
+        seen[i].json()["prompt_cache_key"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(key(0), key(1), "stable within a session");
+    assert_ne!(key(0), key(2), "different across sessions");
+    assert_eq!(
+        seen[0].body, seen[1].body,
+        "the same request, the same bytes"
+    );
+    for r in seen.iter() {
+        assert_eq!(r.json()["store"], false);
+        assert!(r.json().get("prompt_cache_retention").is_none());
+    }
+}
+
+#[tokio::test]
+async fn a_refused_cache_key_is_dropped_once_with_a_note() {
+    for refusal in [
+        r#"{"error":{"code":"subscription_sharing_unsupported_capability","message":"prompt_cache_key is not supported","param":"prompt_cache_key"}}"#,
+        r#"{"error":{"code":"unknown_parameter","type":"invalid_request_error","message":"Unknown parameter: 'prompt_cache_key'.","param":"prompt_cache_key"}}"#,
+        r#"{"error":{"code":null,"type":"invalid_request_error","message":"Unrecognized request argument supplied: prompt_cache_key","param":null}}"#,
+    ] {
+        let (base, seen) = serve(vec![
+            json_reply("400 Bad Request", refusal),
+            sse(OK_STREAM),
+            sse(OK_STREAM),
+            // Refused again although left out: not resent a second time.
+            json_reply("400 Bad Request", refusal),
+        ])
+        .await;
+        let p = provider(&base, Arc::new(Tokens::default()));
+        let c = CancellationToken::new();
+        let mut stream = p.stream(keyed("s-1"), c.clone()).await.unwrap();
+        let mut notes = Vec::new();
+        while let Some(ev) = stream.next().await {
+            if let StreamEvent::Finished { notes: n, .. } = ev.unwrap() {
+                notes = n;
+            }
+        }
+        assert_eq!(notes.len(), 1, "{refusal}");
+        assert!(
+            notes[0].text.contains("`prompt_cache_key`"),
+            "{:?}",
+            notes[0]
+        );
+        let _ = collect(p.stream(keyed("s-1"), c.clone()).await.unwrap()).await;
+        assert!(p.stream(keyed("s-1"), c).await.is_err());
+
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 4, "{refusal}");
+        assert!(seen[0].json().get("prompt_cache_key").is_some());
+        for r in &seen[1..] {
+            assert!(r.json().get("prompt_cache_key").is_none(), "{}", r.body);
+            assert!(
+                r.json().get("include").is_some(),
+                "only the key was dropped"
+            );
+        }
+    }
+}

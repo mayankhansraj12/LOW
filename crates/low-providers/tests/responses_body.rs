@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 /// The top-level fields LOW may send on this route.
-const ALLOWED: [&str; 8] = [
+const ALLOWED: [&str; 9] = [
     "model",
     "instructions",
     "input",
@@ -20,6 +20,7 @@ const ALLOWED: [&str; 8] = [
     "include",
     "store",
     "stream",
+    "prompt_cache_key",
 ];
 
 fn tool(name: &str) -> ToolSpec {
@@ -134,6 +135,7 @@ fn full_request() -> ChatRequest {
         r.extra.insert(f.to_string(), json!("x"));
     }
     r.extra.insert("chat_template_kwargs".into(), json!({}));
+    r.cache_key = Some(low_providers::cache_key("20261129-0930-abc123"));
     r
 }
 
@@ -183,6 +185,7 @@ fn stream_is_true() {
         &BodyOptions {
             encrypted_reasoning: false,
             reasoning_summary: false,
+            ..Default::default()
         },
     );
     assert_eq!(bare["stream"], json!(true));
@@ -412,6 +415,7 @@ fn reasoning_is_not_replayed_without_its_encrypted_content() {
         &BodyOptions {
             encrypted_reasoning: false,
             reasoning_summary: true,
+            ..Default::default()
         },
     );
     assert!(!input(&b).iter().any(|i| i["type"] == "reasoning"));
@@ -431,6 +435,7 @@ fn reasoning_options_and_effort() {
         &BodyOptions {
             encrypted_reasoning: false,
             reasoning_summary: false,
+            ..Default::default()
         },
     );
     assert!(off.get("include").is_none());
@@ -471,4 +476,105 @@ fn the_body_is_deterministic() {
     let a = serde_json::to_string(&body()).unwrap();
     let b = serde_json::to_string(&body()).unwrap();
     assert_eq!(a, b);
+}
+
+#[test]
+fn the_cache_key_is_the_sessions_and_never_names_the_user() {
+    let b = body();
+    let key = b["prompt_cache_key"].as_str().expect("a cache key is sent");
+    assert_eq!(key, low_providers::cache_key("20261129-0930-abc123"));
+    assert!(key.starts_with("low-") && key.len() == 20, "{key}");
+    assert!(!key.contains("20261129"), "a hash, not the session id");
+    // Stable within a session, different across sessions.
+    assert_eq!(body()["prompt_cache_key"], b["prompt_cache_key"]);
+    assert_ne!(
+        low_providers::cache_key("20261129-0930-abc123"),
+        low_providers::cache_key("20261129-0930-abc124")
+    );
+    // The retention setting the route refuses is never sent with it.
+    assert!(b.get("prompt_cache_retention").is_none());
+    assert!(b.get("user").is_none() && b.get("safety_identifier").is_none());
+}
+
+#[test]
+fn no_cache_key_without_one_or_once_refused() {
+    let bare = build_body(
+        &ChatRequest::simple("m", vec![Message::user_text("hi")]),
+        &BodyOptions::default(),
+    );
+    assert!(bare.get("prompt_cache_key").is_none());
+    let refused = build_body(
+        &full_request(),
+        &BodyOptions {
+            cache_key: false,
+            ..Default::default()
+        },
+    );
+    assert!(refused.get("prompt_cache_key").is_none());
+    assert_eq!(refused["store"], json!(false));
+}
+
+/// The next turn of [`full_request`]: the answer to the last message, a tool call with
+/// reasoning before it, its result and a new user message, all appended.
+fn next_turn() -> ChatRequest {
+    let mut r = full_request();
+    let reasoning =
+        json!({"type": "reasoning", "summary": [], "encrypted_content": "gAAAA-two"}).to_string();
+    let mut msgs = r.messages.to_vec();
+    msgs.push(Message::new(
+        Role::Assistant,
+        vec![
+            ContentBlock::Opaque {
+                origin: ProviderKind::OpenAiResponses,
+                raw: reasoning,
+            },
+            ContentBlock::ToolUse {
+                id: "call_3".into(),
+                name: "read".into(),
+                input: json!({"path": "c.rs"}),
+                raw: Some("{\"path\":\"c.rs\"}".into()),
+            },
+        ],
+    ));
+    msgs.push(Message::new(
+        Role::User,
+        vec![ContentBlock::ToolResult {
+            tool_use_id: "call_3".into(),
+            content: vec![ResultPart::text("struct C;")],
+            is_error: false,
+        }],
+    ));
+    msgs.push(Message::user_text("Thanks."));
+    r.messages = Arc::from(msgs);
+    r
+}
+
+#[test]
+fn consecutive_turns_share_a_byte_identical_prefix() {
+    let one = body();
+    let two = build_body(&next_turn(), &BodyOptions::default());
+    // Everything but the conversation is the same, byte for byte.
+    let rest = |b: &Value| {
+        let mut b = b.clone();
+        b.as_object_mut().unwrap().remove("input");
+        serde_json::to_string(&b).unwrap()
+    };
+    assert_eq!(rest(&one), rest(&two));
+    // The first turn's items, replayed reasoning included, open the second's unchanged.
+    let (a, b) = (input(&one), input(&two));
+    assert!(b.len() > a.len());
+    for (x, y) in a.iter().zip(b) {
+        assert_eq!(
+            serde_json::to_string(x).unwrap(),
+            serde_json::to_string(y).unwrap()
+        );
+    }
+    assert!(b.iter().any(|i| i["encrypted_content"] == "gAAAA-two"));
+    // So the serialised bodies agree up to the end of the first turn's last item.
+    let s1 = serde_json::to_string(&one).unwrap();
+    let s2 = serde_json::to_string(&two).unwrap();
+    let items = serde_json::to_string(&one["input"]).unwrap();
+    let items = items.strip_suffix(']').unwrap();
+    let end = s1.find(items).unwrap() + items.len();
+    assert_eq!(s1[..end], s2[..end]);
 }

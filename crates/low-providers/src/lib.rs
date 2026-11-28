@@ -38,6 +38,11 @@ pub struct ChatRequest {
     pub echo_reasoning: bool,
     /// Extra top-level request fields (e.g. llama.cpp `chat_template_kwargs`).
     pub extra: serde_json::Map<String, serde_json::Value>,
+    /// A stable key for provider-side prompt caching: the same on every request of a
+    /// session, different across sessions, and never anything that identifies the user
+    /// (see [`cache_key`]). Sent only to providers known to accept one (OpenAI's
+    /// `prompt_cache_key`); `None` sends nothing.
+    pub cache_key: Option<String>,
 }
 
 impl ChatRequest {
@@ -52,8 +57,21 @@ impl ChatRequest {
             reasoning: ReasoningConfig::default(),
             echo_reasoning: false,
             extra: Default::default(),
+            cache_key: None,
         }
     }
+}
+
+/// The prompt-cache key for a session: `low-` and 16 hex digits of a hash of `seed` (the
+/// session id), so it is stable for the session, differs between sessions and carries
+/// nothing that names the user or the machine. FNV-1a, so it never changes between builds.
+pub fn cache_key(seed: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in seed.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("low-{h:016x}")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
