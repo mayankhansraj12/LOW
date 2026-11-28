@@ -349,6 +349,13 @@ folder. [trust.md](trust.md) has the whole story: which file wins, what LOW asks
 the answers live. The folder's own slash commands (`.low/commands`) and the `[keys]` table
 are in [keys.md](keys.md).
 
+A project file may also add MCP servers (`[mcp.servers.<name>]`, never the `[mcp]` caps)
+and hooks (`[[hooks.pre_tool_use]]`, `[[hooks.post_tool_use]]`, `[[hooks.stop]]`). These
+are commands LOW runs, so trusting the folder approves them as they are then: when a server
+or hook is added or changed later (a `git pull`), the folder asks for trust again, listing
+each command, and its servers and hooks are left out until you answer. A project server
+named like one of config.toml's is ignored; yours is used.
+
 Choosing "Always allow, for this project" when LOW asks adds the rule to this file
 (creating it if needed) and keeps the file's comments. The rule is allowed for the rest of
 the session at once; in a project you have not trusted yet it applies to later sessions
@@ -372,3 +379,65 @@ committing) last. A line `@path/to/file.md` imports another file.
 [anthropic]
 fallbacks = "default"   # "off" disables server-side fallback to another model after a refusal
 ```
+
+## `[mcp]` (v0.2)
+
+Tools from Model Context Protocol servers. The caps are config.toml only; servers may also
+come from a trusted project (above). `mcp.md` will describe the servers, their keys
+and states once the MCP work lands; until then LOW reads the table and runs no server.
+
+```toml
+[mcp]
+max_tools_full = 40      # most MCP tools offered to a cloud model
+max_tokens_full = 6000   # most tokens their specs may cost a cloud model's prompt
+max_tools_lean = 8       # the same for local models; 0 offers them none
+max_tokens_lean = 1000
+idle_minutes = 10        # a server with no call for this long is stopped
+
+[mcp.servers.files]      # a server run as a child process
+command = "npx"
+args = ["-y", "@modelcontextprotocol/server-filesystem", "."]
+enabled = true
+```
+
+## `[hooks]` (v0.2)
+
+Commands run before and after tool calls and when a turn ends; they add up across
+config.toml and the project's files. `hooks.md` will describe them; until the
+hooks work lands LOW reads the table and runs no hook.
+
+```toml
+[[hooks.pre_tool_use]]
+match = "bash(git push*)"   # a permission rule; left out, every tool
+command = "scripts/check-push.sh"
+timeout_secs = 30
+```
+
+## `[sandbox]` (v0.2)
+
+```toml
+[sandbox]          # config.toml only
+enabled = false    # run `bash` and `!` commands in the OS sandbox
+network = false    # let sandboxed commands use the network
+```
+
+`sandbox.md` will describe each platform once the sandbox work lands; until
+then commands run as before, and auto mode needs `--dangerously-auto`.
+
+## `[agents]` (v0.2)
+
+```toml
+[agents]           # config.toml only
+enabled = true
+local = false      # also for local models (a sub-agent would evict the parent's cache)
+max_steps = 25
+timeout_secs = 900
+max_tokens = 300000
+tools = ["bash", "fetch", "glob", "grep", "read"]
+```
+
+The `task` tool runs a read-only sub-agent; `agents.md` will describe it. Until
+that work lands the tool is not offered.
+
+`[app] check_updates` takes only `"never"`: LOW asks its releases page only when you click
+"Check for updates".
