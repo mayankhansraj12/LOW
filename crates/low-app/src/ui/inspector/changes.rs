@@ -774,46 +774,14 @@ fn body(
     }
 }
 
-/// THE DIFF VIEW PLUGS IN HERE: `widgets::diff` (ui-spec.md 5.23) is the composer package's
-/// (E4), and still a stub on the branch this was built on. Until it lands, the lines of the
-/// unified diff are listed plainly in `code_small`, under the view's accessible name. With
-/// it, this becomes `ui.add(DiffView::new(unified, path).fill().id_salt(path))`.
+/// The file's diff in the shared diff view (`widgets::diff`, ui-spec.md 5.23), filling the
+/// room left, under the view's accessible name.
 fn diff_view(ui: &mut Ui, unified: &str, path: &str) {
-    let look = look(ui);
-    let c = look.colors();
-    let t = look.tokens();
-    let name = crate::ui::a11y::names::fill(names::DIFF, &[("path", path)]);
-    let lines = low_view::format::diff_lines(unified);
-    let area = egui::ScrollArea::both()
-        .id_salt(("inspector-diff", path))
-        .auto_shrink([false, false]);
-    let resp = ui
-        .scope(|ui| {
-            scroll::show(ui, area, |ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                for l in &lines {
-                    let (marker, ink) = match l.kind {
-                        low_view::format::DiffKind::Added => ("+", c.diff_add),
-                        low_view::format::DiffKind::Removed => ("\u{2212}", c.diff_del),
-                        _ => (" ", c.text_muted),
-                    };
-                    let number = l.number().map(|n| n.to_string()).unwrap_or_default();
-                    let line = match l.kind {
-                        low_view::format::DiffKind::Hunk => l.text.to_string(),
-                        _ => format!("{number:>4} {marker} {}", l.text),
-                    };
-                    let g = look.layout(ui.ctx(), line, Type::CodeSmall, ink, Fit::Extend);
-                    let (r, _) = ui.allocate_exact_size(
-                        vec2(g.size().x + 2.0 * t.space.sp12, look.line(Type::CodeSmall)),
-                        egui::Sense::hover(),
-                    );
-                    ui.painter()
-                        .galley(pos2(r.left() + t.space.sp12, r.top()), g, ink);
-                }
-            })
-        })
-        .response;
-    resp.widget_info(|| WidgetInfo::labeled(Role::MultilineTextInput, true, &name));
+    ui.add(
+        crate::ui::widgets::diff::DiffView::new(unified, path)
+            .fill()
+            .id_salt(("inspector-diff", path)),
+    );
 }
 
 /// The foot: "Mark as reviewed" for the shown file and, at the right, "0 of 2 reviewed".
