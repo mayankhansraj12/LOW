@@ -1,0 +1,7 @@
+# Keep shell scripts and the shared fixtures byte-identical on every system.
+*.sh text eol=lf
+*.jsonl text eol=lf
+*.json text eol=lf
+*.toml text eol=lf
+*.txt text eol=lf
+*.desktop text eol=lf
