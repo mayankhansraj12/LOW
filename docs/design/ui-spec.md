@@ -3693,6 +3693,8 @@ with the app that changes. Everything else here is what both apps do already.
 | Model inspector tab, "Tokens read" (6.1.5) | Everything the model read: input, cache reads and cache writes (`Usage::prompt_total`), then "· {n} from cache" (macOS to change from input + cache reads). |
 | Context categories (6.1.5, 5.18) | System prompt, Tool definitions, Memory and summary, Pinned notes, Your messages, Replies, Reasoning, Tool results, Images. |
 | Status line (5.18) | Its accessible name is the "Text" column ("Waiting for your approval"); the rest is its value (8.3). Both apps to change: today the name is the whole line, clock included. |
+| Open elsewhere (6.11) | "It is in use by {program} (process {pid})." where {program} is "low in a terminal" (the lock says `terminal`, or from older versions `interactive` or `headless`), "the LOW app" (`app`), or "another LOW process" (anything else, or nothing). egui to change from "low without a window" and "another LOW program". |
+| Sidebar filter's value (8.3) | "Grouped by project" or "Most recent first", then ", archived shown" when archived sessions are shown: "Grouped by project, archived shown". |
 
 **Remedies** on session banners (6.11), the same in both apps: "Try again" (a load that
 failed, a model that did not fit, or after "No connection", where it sends `continue` so

@@ -114,6 +114,12 @@ struct ProblemsTests {
         #expect(
             ProblemWords.elsewhere(ErrorData(pid: 7, app: "app"))
                 == "It is in use by the LOW app (process 7).")
+        #expect(
+            ProblemWords.elsewhere(ErrorData(pid: 7, app: "headless"))
+                == "It is in use by low in a terminal (process 7).")
+        #expect(
+            ProblemWords.elsewhere(ErrorData(pid: 7))
+                == "It is in use by another LOW process (process 7).")
         #expect(ProblemWords.elsewhere(ErrorData(app: "terminal")) == nil)
         #expect(
             ProblemWords.config(

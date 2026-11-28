@@ -678,8 +678,9 @@ impl AppModel {
         }
     }
 
-    /// The session on screen is open in another LOW program: the chat area's empty state
-    /// (ui-spec.md 6.11), its title and its text naming the program and its process.
+    /// The session on screen is open in another LOW process: the chat area's empty state
+    /// (ui-spec.md 6.11), its title and its text naming the program and its process, in
+    /// the words of 12.5.
     pub fn open_elsewhere(&self) -> Option<(&'static str, String)> {
         let id = self.active.as_ref()?;
         if self.is_live(id) {
@@ -687,10 +688,10 @@ impl AppModel {
         }
         let h = self.elsewhere.get(id)?;
         let program = match h.app.as_deref() {
-            Some("terminal" | "interactive") => "low in a terminal",
+            // `low -p` (`headless`) runs in a terminal too.
+            Some("terminal" | "interactive" | "headless") => "low in a terminal",
             Some("app") => "the LOW app",
-            Some("headless") => "low without a window",
-            _ => "another LOW program",
+            _ => "another LOW process",
         };
         Some((
             "This session is open elsewhere",

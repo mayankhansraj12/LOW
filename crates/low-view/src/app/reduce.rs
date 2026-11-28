@@ -1425,6 +1425,25 @@ mod tests {
                 "It is in use by low in a terminal (process 4242).".to_string()
             ))
         );
+        // The words of 12.5, the same in both apps.
+        for (app, program) in [
+            (Some("interactive"), "low in a terminal"),
+            (Some("headless"), "low in a terminal"),
+            (Some("app"), "the LOW app"),
+            (Some("something-new"), "another LOW process"),
+            (None, "another LOW process"),
+        ] {
+            let other = low_types::Holder {
+                pid: 7,
+                app: app.map(str::to_string),
+            };
+            m.elsewhere.insert(sid("a1"), other);
+            assert_eq!(
+                m.open_elsewhere().map(|(_, text)| text),
+                Some(format!("It is in use by {program} (process 7)."))
+            );
+        }
+        m.elsewhere.insert(sid("a1"), holder);
         // Try again, once the other process let it go.
         open(&mut m, "a", "a1");
         assert!(m.elsewhere.is_empty());
