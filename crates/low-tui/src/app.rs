@@ -385,6 +385,10 @@ impl App {
         }
         match slash::parse(&text) {
             Some(UiCommand::Op(op)) => h.send(op),
+            // The terminal shows `/usage` as a text report from the engine.
+            Some(UiCommand::Usage(range)) => h.send(Op::Command {
+                command: low_types::Command::Usage { range },
+            }),
             Some(UiCommand::Help) => self.modal = Some(Modal::Help),
             Some(UiCommand::Quit) => self.exit = Some(TuiExit::Quit),
             Some(UiCommand::ToggleThinking) => {

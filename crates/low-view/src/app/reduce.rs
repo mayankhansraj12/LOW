@@ -614,7 +614,10 @@ pub(super) fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
             Vec::new()
         }
         UiAction::LeaveRoute => {
-            if matches!(m.route, Route::Models(_) | Route::Settings(_)) {
+            if matches!(
+                m.route,
+                Route::Models(_) | Route::Settings(_) | Route::Usage
+            ) {
                 m.route = Route::Workspace;
                 super::settings::left(m);
             }
@@ -642,6 +645,7 @@ pub(super) fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
         UiAction::Models(a) => models(m, a),
         UiAction::Settings(a) => super::settings::reduce(m, a),
         UiAction::Mcp(a) => super::mcp::reduce(m, a),
+        UiAction::Usage(a) => super::usage::reduce(m, a),
         UiAction::Trust(a) => super::trust::reduce(m, a),
         UiAction::OpenUrl(url) => vec![Effect::OpenUrl(url)],
         UiAction::DismissPlanWelcome => {
@@ -1115,6 +1119,7 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
         }
         Outcome::Settings(o) => super::settings::done(m, o),
         Outcome::Mcp(o) => super::mcp::done(m, o),
+        Outcome::Usage(o) => super::usage::done(m, o),
     }
 }
 

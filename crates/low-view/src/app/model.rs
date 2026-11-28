@@ -55,6 +55,8 @@ pub enum Route {
     Models(ModelsView),
     /// Settings: in the egui app, the whole window with its own navigation.
     Settings(SettingsSection),
+    /// The Usage screen (6.13): the sidebar stays, the page takes the rest.
+    Usage,
 }
 
 /// A session the user has open.
@@ -323,6 +325,8 @@ pub struct AppModel {
     pub trust: super::trust::TrustState,
     /// Settings › MCP servers.
     pub mcp: super::mcp::McpModel,
+    /// The Usage screen.
+    pub usage: super::usage::UsageModel,
     next_toast: u64,
 }
 
@@ -379,6 +383,7 @@ impl AppModel {
             plan_welcome: false,
             trust: Default::default(),
             mcp: Default::default(),
+            usage: Default::default(),
             next_toast: 1,
         }
     }

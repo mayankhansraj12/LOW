@@ -8,6 +8,7 @@ use super::onboarding::{CloudProvider, JobPurpose, LocalInfo, OnboardingAction};
 use super::overlays::{PaletteAction, SwitcherAction};
 use super::settings::{SettingsAction, SettingsEffect, SettingsOutcome};
 use super::trust::TrustAction;
+use super::usage::{UsageAction, UsageEffect, UsageOutcome};
 use crate::keymap::Action;
 use low_types::overview::{ModelsOverview, RepoFiles};
 use low_types::{
@@ -178,6 +179,8 @@ pub enum UiAction {
     Settings(SettingsAction),
     /// Settings › MCP servers.
     Mcp(McpAction),
+    /// The Usage screen.
+    Usage(UsageAction),
     /// The trust dialog of a folder opened for the first time.
     Trust(TrustAction),
     /// "Insert the old message", the button of the toast a rewind shows when the
@@ -377,6 +380,7 @@ pub enum Outcome {
     },
     Settings(SettingsOutcome),
     Mcp(McpOutcome),
+    Usage(UsageOutcome),
 }
 
 /// What the operating system is told about a session (ui-spec.md 6.7): a notification to
@@ -533,4 +537,6 @@ pub enum Effect {
     Settings(SettingsEffect),
     /// Settings › MCP servers' work.
     Mcp(McpEffect),
+    /// The Usage screen's work.
+    Usage(UsageEffect),
 }

@@ -1371,7 +1371,7 @@ mod tests {
     #[test]
     fn every_icon_has_a_symbol_but_the_mark_and_thought() {
         let t = Tokens::get();
-        assert_eq!(t.icons.len(), 54);
+        assert_eq!(t.icons.len(), 55);
         for (name, icon) in &t.icons {
             let drawn = matches!(name.as_str(), "logo" | "thought");
             assert_eq!(icon.sf.is_none(), drawn, "{name}: sf {:?}", icon.sf);

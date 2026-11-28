@@ -14,6 +14,9 @@ pub enum UiCommand {
     Rewind(usize),
     /// Feedback to show the user (e.g. unknown command).
     Note(String),
+    /// `/usage [day|week|month|all|session]`: the apps open the Usage screen on it; the
+    /// terminal asks the engine for the text report (`Command::Usage`).
+    Usage(String),
 }
 
 /// `(command, arguments, description)` for help and completion.
@@ -39,6 +42,11 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("/compact", "", "summarise the conversation to free context"),
     ("/clear", "", "start fresh (keeps the session)"),
     ("/stats", "", "tokens, speeds and time for this session"),
+    (
+        "/usage",
+        "day|week|month|all|session",
+        "tokens and cost over time",
+    ),
     (
         "/pin",
         "<text>",
@@ -88,6 +96,7 @@ pub const BUILTIN: &[&str] = &[
     "/clear",
     "/new",
     "/stats",
+    "/usage",
     "/pin",
     "/unpin",
     "/memory",
@@ -221,6 +230,14 @@ pub fn parse(input: &str) -> Option<UiCommand> {
         "/stats" => op(Op::Command {
             command: Command::Stats,
         }),
+        "/usage" => match arg {
+            "" => Some(UiCommand::Usage("week".into())),
+            "day" | "today" => Some(UiCommand::Usage("day".into())),
+            "week" | "month" | "all" | "session" => Some(UiCommand::Usage(arg.into())),
+            _ => Some(UiCommand::Note(
+                "usage: /usage day|week|month|all|session".into(),
+            )),
+        },
         "/pin" => {
             if arg.is_empty() {
                 Some(UiCommand::Note("usage: /pin <text to keep in mind>".into()))

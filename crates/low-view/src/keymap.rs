@@ -399,6 +399,8 @@ actions! {
         mac ["cmd+shift+f"], other ["ctrl+shift+f"];
     Models => "app.models", "Model manager", General, true,
         mac ["cmd+shift+m"], other ["ctrl+shift+m"];
+    Usage => "app.usage", "Usage", General, true,
+        mac ["cmd+shift+u"], other ["ctrl+shift+u"];
     Settings => "app.settings", "Settings", General, true,
         mac ["cmd+,"], other ["ctrl+,"];
     Shortcuts => "app.shortcuts", "List of shortcuts", General, true,
@@ -762,6 +764,13 @@ mod tests {
                 true,
                 &["cmd+shift+m"],
                 &["ctrl+shift+m"],
+            ),
+            (
+                "app.usage",
+                General,
+                true,
+                &["cmd+shift+u"],
+                &["ctrl+shift+u"],
             ),
             ("app.settings", General, true, &["cmd+,"], &["ctrl+,"]),
             ("app.shortcuts", General, true, &["cmd+/"], &["ctrl+/"]),

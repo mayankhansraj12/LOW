@@ -495,6 +495,7 @@ const KEYED: &[(Action, &str, Need)] = &[
     (Action::NextAttention, "alert", Need::Waiting),
     (Action::SearchSessions, "search", Need::Nothing),
     (Action::Models, "chip", Need::Nothing),
+    (Action::Usage, "usage", Need::Nothing),
     (Action::Settings, "settings", Need::Nothing),
     (Action::Shortcuts, "keyboard", Need::Nothing),
     (Action::NextPane, "chevron_right", Need::Nothing),

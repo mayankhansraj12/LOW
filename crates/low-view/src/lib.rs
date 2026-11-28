@@ -19,6 +19,7 @@ pub mod state;
 pub mod termgrid;
 pub mod theme;
 pub mod tokens;
+pub mod usage;
 
 pub use prefs::UiPrefs;
 pub use state::{AppState, Cell, CellKind, Loading, Phase};

@@ -426,6 +426,15 @@ impl SessionUi {
                 UiAction::OpenSettings(low_view::app::SettingsSection::Keybindings),
             ),
             Some(UiCommand::Quit) => self.ask(ctx, UiAction::Invoke(KeyAction::Quit)),
+            // `/usage`: the Usage screen, on that range or this session's drill-down.
+            Some(UiCommand::Usage(range)) => {
+                let session = (range == "session").then(|| self.state.session.id.clone());
+                let range = low_types::UsageRange::parse(&range);
+                self.ask(
+                    ctx,
+                    UiAction::Usage(low_view::app::usage::UsageAction::Open { range, session }),
+                )
+            }
             Some(UiCommand::ToggleThinking) => self.toggle_thinking(),
             // `/tui`, `/app`: the session's other view, the terminal one (ui-spec.md 6.2).
             Some(UiCommand::SwitchUi) => self.ask(

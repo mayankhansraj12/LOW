@@ -22,6 +22,7 @@ mod reduce;
 mod rows;
 pub mod settings;
 pub mod trust;
+pub mod usage;
 
 pub use action::{
     ApiKey, AppAction, Effect, HostChange, LocalModelChange, Notification, Outcome, Request,

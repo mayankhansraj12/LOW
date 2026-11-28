@@ -372,6 +372,13 @@ pub(crate) fn invoke(m: &mut AppModel, a: Action) -> Vec<Effect> {
         Action::InspectorChanges => reduce::ui(m, UiAction::ShowChanges),
         Action::ViewTerminal => reduce::ui(m, UiAction::ToggleView),
         Action::Models => reduce::ui(m, UiAction::OpenModels(ModelsView::Installed)),
+        Action::Usage => reduce::ui(
+            m,
+            UiAction::Usage(super::usage::UsageAction::Open {
+                range: None,
+                session: None,
+            }),
+        ),
         Action::Settings => reduce::ui(m, UiAction::OpenSettings(SettingsSection::General)),
         Action::Shortcuts => reduce::ui(m, UiAction::OpenSettings(SettingsSection::Keybindings)),
         // From the palette, where Ctrl is not held: the session used before this one.
