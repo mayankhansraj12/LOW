@@ -138,6 +138,10 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
     let position: Position
     let toEnd: @MainActor (ScrollViewProxy, _ jump: Bool) -> Void
     @State private var tracker = ScrollTracker()
+    /// F6 onto the transcript (7.2): the scroll view takes focus, so the arrow keys and
+    /// Page Up and Down scroll it.
+    @FocusState private var focused: Bool
+    @Environment(WindowModel.self) private var window: WindowModel?
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -174,6 +178,13 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
             .onKeyPress(.end) {
                 model.jumpToLatest()
                 return .handled
+            }
+            // A click does not take focus from the composer; F6 does.
+            .focusable(interactions: .activate)
+            .focusEffectDisabled()
+            .focused($focused)
+            .onChange(of: window?.focusRequest?.serial) {
+                if window?.focusRequest?.pane == .transcript { focused = true }
             }
             // A new scroll view starts at its end (`defaultScrollAnchor`); macOS 14 has no
             // way to put back where an earlier one was, so it follows from there.
