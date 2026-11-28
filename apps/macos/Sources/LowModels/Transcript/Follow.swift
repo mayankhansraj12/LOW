@@ -7,8 +7,9 @@ import LowProtocol
 ///
 /// - It follows from the start, and while it follows new content keeps the end in view.
 /// - Any upward scroll by the user stops following at once.
-/// - Following resumes when the user scrolls back to within `threshold` of the end, jumps
-///   (the pill, End), or sends a message.
+/// - Following resumes when the view is back within `threshold` of the end, whether the
+///   user scrolled there or the content shrank under it; when the user jumps (the pill,
+///   End, ⌘↓); or when a message is sent.
 /// - While it does not follow, new content is added out of sight and marks the pill; an
 ///   approval or a question that arrives does not scroll the view either: the pill says so.
 public struct FollowState: Hashable, Sendable {
@@ -24,6 +25,9 @@ public struct FollowState: Hashable, Sendable {
     public enum Event: Hashable, Sendable {
         /// The user scrolled; `distanceFromEnd` is where the view's bottom edge is now.
         case scrolled(Scroll, distanceFromEnd: Double)
+        /// The view was measured where it is, with no upward scroll since the last time;
+        /// near the end it follows again, whatever moved it there.
+        case settled(distanceFromEnd: Double)
         /// The pill, or the "Jump to latest" key.
         case jumped
         /// The user sent a message.
@@ -43,6 +47,11 @@ public struct FollowState: Hashable, Sendable {
             following = false
         case .scrolled(.down, let distance):
             if distance <= FollowState.threshold {
+                following = true
+                unseen = false
+            }
+        case .settled(let distance):
+            if !following && distance <= FollowState.threshold {
                 following = true
                 unseen = false
             }
@@ -106,7 +115,7 @@ public struct ScrollSample: Hashable, Sendable {
     }
 
     /// Movements smaller than this are layout noise.
-    static let epsilon = 0.5
+    public static let epsilon = 0.5
 
     /// The scroll from `previous` to `self` that the user made, if any: up when the view
     /// moved towards the content's top and away from its end, down when it moved towards

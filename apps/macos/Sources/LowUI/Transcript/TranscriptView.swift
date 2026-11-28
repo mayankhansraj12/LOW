@@ -48,7 +48,12 @@ public struct TranscriptView: View {
     var content: CGRect?
     var viewport: CGFloat?
     var last: ScrollSample?
-    var scrollPending = false
+    /// Scrolls to the end made since the view was last at its end. A lazy stack learns the
+    /// height of rows below as it lays them out, so one scroll may stop short; each sample
+    /// that finds the view short while it follows scrolls again, at most `maxPasses` times.
+    var passes = 0
+
+    static let maxPasses = 3
 
     /// The current sample, once both the content and the viewport were measured.
     var sample: ScrollSample? {
@@ -58,13 +63,81 @@ public struct TranscriptView: View {
     }
 }
 
-/// The scrolling column and the "Jump to latest" pill over it.
+/// The scrolling column and the "Jump to latest" pill over it. On macOS 15 and later the
+/// end is the scroll view's bottom edge (`ScrollPosition`), which needs no row laid out; on
+/// macOS 14 it is the last row, then the space under it once that row is laid out.
 struct TranscriptScroll: View {
     let model: TranscriptModel
-    @State private var tracker = ScrollTracker()
 
     /// The id of the space under the last block: scrolling to it shows the end.
     static let endID = Int.min
+
+    @Environment(\.transcriptScrollsByRow) private var byRow
+
+    var body: some View {
+        if #available(macOS 15, *), !byRow {
+            EdgeScroll(model: model)
+        } else {
+            TranscriptScroller(model: model, position: EmptyModifier()) { proxy, jump in
+                if jump, let last = model.rows.last?.id {
+                    // The space under the last block is laid out only once that block is.
+                    proxy.scrollTo(last, anchor: .bottom)
+                    Task { @MainActor in proxy.scrollTo(TranscriptScroll.endID, anchor: .bottom) }
+                } else {
+                    proxy.scrollTo(TranscriptScroll.endID, anchor: .bottom)
+                }
+            }
+        }
+    }
+}
+
+private struct ScrollsByRowKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Take macOS 14's way to the end on a newer system too; for the tests.
+    var transcriptScrollsByRow: Bool {
+        get { self[ScrollsByRowKey.self] }
+        set { self[ScrollsByRowKey.self] = newValue }
+    }
+}
+
+/// macOS 15 and later: a jump scrolls to the bottom edge; a pass after it, when the view
+/// stopped short, scrolls to the space under the last block, which is laid out by then.
+@available(macOS 15, *)
+private struct EdgeScroll: View {
+    let model: TranscriptModel
+    @State private var position = ScrollPosition(idType: Int.self)
+
+    var body: some View {
+        TranscriptScroller(model: model, position: Positioned(position: $position)) {
+            proxy, jump in
+            if jump {
+                // The user's scrolling sets the position, so this is always a change.
+                position.scrollTo(edge: .bottom)
+            } else {
+                proxy.scrollTo(TranscriptScroll.endID, anchor: .bottom)
+            }
+        }
+    }
+
+    private struct Positioned: ViewModifier {
+        @Binding var position: ScrollPosition
+
+        func body(content: Content) -> some View {
+            content.scrollPosition($position)
+        }
+    }
+}
+
+/// The scroll view, its samples and the pill; `toEnd` scrolls to the end, for a jump
+/// (`true`) or for another pass after one (`false`).
+private struct TranscriptScroller<Position: ViewModifier>: View {
+    let model: TranscriptModel
+    let position: Position
+    let toEnd: @MainActor (ScrollViewProxy, _ jump: Bool) -> Void
+    @State private var tracker = ScrollTracker()
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -77,6 +150,7 @@ struct TranscriptScroll: View {
                         measured(proxy)
                     }
             }
+            .modifier(position)
             .defaultScrollAnchor(.bottom)
             .onGeometryChange(for: CGFloat.self) { geometry in
                 geometry.size.height
@@ -85,15 +159,15 @@ struct TranscriptScroll: View {
                 measured(proxy)
             }
             .overlay(alignment: .bottom) {
-                PillOverlay(model: model) {
-                    model.jumpToLatest()
-                    scrollToEnd(proxy)
-                }
+                PillOverlay(model: model) { model.jumpToLatest() }
             }
-            .onChange(of: model.endRequests) { scrollToEnd(proxy) }
+            // The pill, End, ⌘↓ and a message sent all ask the model, which asks here.
+            .onChange(of: model.endRequests) {
+                tracker.passes = 0
+                toEnd(proxy, true)
+            }
             .onKeyPress(.end) {
                 model.jumpToLatest()
-                scrollToEnd(proxy)
                 return .handled
             }
             // A new scroll view starts at its end (`defaultScrollAnchor`); macOS 14 has no
@@ -106,20 +180,18 @@ struct TranscriptScroll: View {
     /// the end in view.
     private func measured(_ proxy: ScrollViewProxy) {
         guard let sample = tracker.sample else { return }
-        if let last = tracker.last, let scroll = sample.scroll(since: last) {
+        let scroll = tracker.last.flatMap { sample.scroll(since: $0) }
+        if let scroll {
             model.userScrolled(scroll, distanceFromEnd: sample.distanceFromEnd)
         }
+        if scroll != .up { model.settled(distanceFromEnd: sample.distanceFromEnd) }
         tracker.last = sample
-        if model.follow.following && sample.distanceFromEnd > 0.5 { scrollToEnd(proxy) }
-    }
-
-    /// Scroll to the end, at once. The scroll changes the geometry, which may ask again
-    /// while it runs: that asks nothing more.
-    private func scrollToEnd(_ proxy: ScrollViewProxy) {
-        guard !tracker.scrollPending else { return }
-        tracker.scrollPending = true
-        proxy.scrollTo(TranscriptScroll.endID, anchor: .bottom)
-        tracker.scrollPending = false
+        if sample.distanceFromEnd <= ScrollSample.epsilon {
+            tracker.passes = 0
+        } else if model.follow.following && tracker.passes < ScrollTracker.maxPasses {
+            tracker.passes += 1
+            toEnd(proxy, false)
+        }
     }
 }
 

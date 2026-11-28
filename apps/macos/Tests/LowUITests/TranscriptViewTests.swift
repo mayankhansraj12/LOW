@@ -190,6 +190,72 @@ struct TranscriptViewTests {
         #expect(hosted.wait { hosted.distanceFromEnd <= 1 }, "\(hosted.distanceFromEnd)")
     }
 
+    /// 400 rows whose heights differ a lot: one-line notices and user messages of up to
+    /// 30 lines, so the lazy stack's estimates for rows it has not laid out are wrong.
+    func mixedHeights() -> SessionModel {
+        let session = SessionModel(id: "s", client: FakeHost(), env: .testing())
+        let cells = (0..<400).map { (i: Int) -> Cell in
+            guard i % 3 == 0 else {
+                return Cell(index: i, version: 1, kind: .notice, level: .info, text: "notice \(i)")
+            }
+            let lines: [String] = (0...(i * 7 % 30)).map { "line \($0) of \(i)" }
+            return Cell(
+                index: i, version: 1, kind: .user, text: lines.joined(separator: "\n"),
+                item: ItemID(i))
+        }
+        session.reset(
+            SessionState(
+                id: "s", cwd: "/p", totalCells: cells.count, cells: cells,
+                status: Status(model: "m")))
+        return session
+    }
+
+    @Test("from the top of a long transcript, the pill lands at the true end and follows")
+    func jumpFromTop() {
+        jump(reader: false)
+    }
+
+    @Test("on macOS 14's path too, the pill lands at the true end")
+    func jumpFromTopByRow() {
+        jump(reader: true)
+    }
+
+    func jump(reader: Bool) {
+        let session = mixedHeights()
+        let t = session.transcript
+        let probe = TranscriptProbe()
+        let hosted = HostedView(
+            TranscriptView(model: t).environment(\.transcriptProbe, probe)
+                .environment(\.transcriptScrollsByRow, reader), height: 600)
+        defer { hosted.close() }
+        hosted.pump(20)
+        // A long way up, past rows the stack has never laid out.
+        for _ in 0..<12 {
+            hosted.wheel(4000, times: 10)
+            if hosted.offset <= 1 { break }
+        }
+        #expect(!t.follow.following)
+        #expect(t.pill == .scrolledUp)
+        #expect(!probe.live.contains(399))
+
+        // The pill: the same as End and ⌘↓.
+        t.jumpToLatest()
+        #expect(
+            hosted.wait(3) { hosted.distanceFromEnd <= 1 && probe.live.contains(399) },
+            "\(hosted.distanceFromEnd) from the end")
+        hosted.pump(10)
+        #expect(hosted.distanceFromEnd <= 1, "\(hosted.distanceFromEnd) from the end")
+        #expect(t.follow.following)
+        #expect(t.pill == nil)
+
+        // Away and back by the menu's "Jump to Latest", which only tells the model.
+        hosted.wheel(300, times: 3)
+        #expect(!t.follow.following)
+        t.jumpToLatest()
+        #expect(hosted.wait(3) { hosted.distanceFromEnd <= 1 }, "\(hosted.distanceFromEnd)")
+        #expect(t.pill == nil)
+    }
+
     @Test("streamed text is drawn at most 30 times a second")
     func streamRate() throws {
         var env = AppEnvironment.testing()

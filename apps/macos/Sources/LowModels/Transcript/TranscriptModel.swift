@@ -59,7 +59,7 @@ import Observation
     }
     /// Told each time a request is made; `SessionModel` takes it at once.
     @ObservationIgnored public var onRequest: (@MainActor () -> Void)?
-    /// Bumped when the view should scroll to the end (a message was sent).
+    /// Bumped when the view should scroll to the end (a jump, or a message sent).
     public private(set) var endRequests = 0
 
     /// "Show reasoning" (Ctrl+T): whether reasoning rows start open.
@@ -413,9 +413,15 @@ import Observation
         handle(.scrolled(scroll, distanceFromEnd: distanceFromEnd))
     }
 
-    /// The pill, or the "Jump to latest" key: back to the end, following.
+    /// The view was measured with no upward scroll: near the end, it follows again.
+    public func settled(distanceFromEnd: Double) {
+        handle(.settled(distanceFromEnd: distanceFromEnd))
+    }
+
+    /// The pill, End, or Session › Jump to Latest (⌘↓): back to the end, following.
     public func jumpToLatest() {
         handle(.jumped)
+        endRequests &+= 1
     }
 
     /// The user sent a message (the transcript also notices the new message arriving).

@@ -40,6 +40,23 @@ struct FollowTests {
         #expect(f.pill(firstPending: nil) == nil)
     }
 
+    @Test("near the end it follows again without a downward scroll; farther it does not")
+    func settled() {
+        var f = FollowState()
+        f.handle(.scrolled(.up, distanceFromEnd: 300))
+        f.handle(.contentArrived)
+        f.handle(.settled(distanceFromEnd: 25))
+        #expect(!f.following)
+        #expect(f.pill(firstPending: nil) == .newContent)
+        // The content shrank under the view (an approval answered, reasoning folded).
+        f.handle(.settled(distanceFromEnd: 0))
+        #expect(f.following)
+        #expect(f.pill(firstPending: nil) == nil)
+        // While it follows, a sample changes nothing.
+        f.handle(.settled(distanceFromEnd: 900))
+        #expect(f.following)
+    }
+
     @Test("new content marks the pill only while not following")
     func newContent() {
         var f = FollowState()
