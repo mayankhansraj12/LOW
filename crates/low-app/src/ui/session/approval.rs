@@ -247,13 +247,25 @@ pub fn approval_block(
     if std::mem::take(&mut st.focus_card) {
         card.request_focus();
     }
-    let resp = match front {
-        Pending::Approval(r) if r.kind == ToolKind::Meta => {
-            plan_card(ui, props, r, &card, &mut st, sink)
-        }
-        Pending::Approval(r) => approval_card(ui, props, r, &card, &mut st, sink),
-        Pending::Ask(q) => question_card(ui, props, q, &card, &mut st, sink, out),
+    // The card is a group that holds what is drawn in it (8.3): its node first.
+    let name = match front {
+        Pending::Approval(r) if r.kind == ToolKind::Meta => "Plan ready".to_string(),
+        Pending::Approval(r) => names::fill(names::APPROVAL_CARD, &[("title", &r.title)]),
+        Pending::Ask(q) => names::fill(names::QUESTION_CARD, &[("question", &q.question)]),
     };
+    card.widget_info(|| WidgetInfo::labeled(Role::Group, true, &name));
+    let resp = ui
+        .scope_builder(
+            UiBuilder::new().accessibility_parent(id),
+            |ui| match front {
+                Pending::Approval(r) if r.kind == ToolKind::Meta => {
+                    plan_card(ui, props, r, &card, &mut st, sink)
+                }
+                Pending::Approval(r) => approval_card(ui, props, r, &card, &mut st, sink),
+                Pending::Ask(q) => question_card(ui, props, q, &card, &mut st, sink, out),
+            },
+        )
+        .inner;
     if st.rect.is_none_or(|r| r != resp.rect) {
         ctx.request_repaint();
     }
@@ -265,12 +277,6 @@ pub fn approval_block(
         let look = look(ui);
         focus_ring(&painter(ui), resp.rect, look.tokens().radius.lg, &look);
     }
-    let name = match front {
-        Pending::Approval(r) if r.kind == ToolKind::Meta => "Plan ready".to_string(),
-        Pending::Approval(r) => names::fill(names::APPROVAL_CARD, &[("title", &r.title)]),
-        Pending::Ask(q) => names::fill(names::QUESTION_CARD, &[("question", &q.question)]),
-    };
-    card.widget_info(|| WidgetInfo::labeled(Role::Group, true, &name));
     ctx.accesskit_node_builder(id, |n| {
         n.set_bounds(egui::accesskit::Rect {
             x0: resp.rect.min.x.into(),
