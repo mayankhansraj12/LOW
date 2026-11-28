@@ -990,3 +990,19 @@ fn a_question_is_answered_with_its_digit_from_an_empty_composer() {
     );
     assert!(h.state().dock.contains(&DockAction::Answered(RequestId(4))));
 }
+
+/// The inspector's "Comment to the agent" puts its reference at the caret, with spaces.
+#[test]
+fn a_reference_goes_in_at_the_caret() {
+    let mut h = harness(Session::new(snapshot(false)));
+    h.run();
+    focus_text(&mut h);
+    type_in(&mut h, "look at");
+    let id = composer::text_id("composer-test");
+    let ctx = h.ctx.clone();
+    composer::insert_at_caret(&ctx, id, &mut h.state_mut().draft, "@src/lexer.rs:40-49");
+    h.run();
+    assert_eq!(h.state().draft, "look at @src/lexer.rs:40-49 ");
+    type_in(&mut h, "please");
+    assert_eq!(h.state().draft, "look at @src/lexer.rs:40-49 please");
+}

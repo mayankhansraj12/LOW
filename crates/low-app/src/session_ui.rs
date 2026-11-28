@@ -145,6 +145,27 @@ impl SessionUi {
         self.state.apply(event);
     }
 
+    /// Put a reference (`@src/lexer.rs:40-49`) at the composer's caret and move the focus
+    /// there, leaving the sentence to the user (the inspector's "Comment to the agent").
+    pub fn mention(&mut self, ctx: &egui::Context, reference: &str) {
+        let id = composer::text_id(&self.state.session.id.0);
+        composer::insert_at_caret(ctx, id, &mut self.input, reference);
+        ctx.memory_mut(|m| m.request_focus(id));
+    }
+
+    /// Put a rewound message back in the composer. `false` when a draft is there: it is
+    /// kept, and the caller offers the message instead (ui-spec.md 6.10).
+    pub fn restore_message(&mut self, ctx: &egui::Context, text: &str) -> bool {
+        if !self.input.trim().is_empty() {
+            return false;
+        }
+        let id = composer::text_id(&self.state.session.id.0);
+        self.input = text.to_string();
+        composer::set_caret(ctx, id, self.input.chars().count());
+        ctx.memory_mut(|m| m.request_focus(id));
+        true
+    }
+
     /// Send text as if typed in the composer and submitted.
     pub fn send_user_text(&mut self, text: &str) {
         self.sink.send(Op::UserMessage {

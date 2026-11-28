@@ -708,6 +708,15 @@ pub fn drop_hint(n: usize) -> String {
 /// how many were left out.
 pub fn insert_mentions(ctx: &Context, id: Id, draft: &mut String, paths: &[String]) -> usize {
     let limit = low_view::tokens::Tokens::get().limits.mentions_per_drop;
+    let shown: Vec<String> = paths.iter().take(limit).map(|p| format!("@{p}")).collect();
+    insert_at_caret(ctx, id, draft, &shown.join(" "));
+    paths.len().saturating_sub(limit)
+}
+
+/// Put `text` at the caret, a space before it when the text there has none and one after
+/// it, and the caret after that: a reference such as `@src/lexer.rs:40-49` that the
+/// inspector's "Comment to the agent" brings (ui-spec.md 6.9).
+pub fn insert_at_caret(ctx: &Context, id: Id, draft: &mut String, text: &str) {
     let caret = TextEditState::load(ctx, id)
         .and_then(|s| s.cursor.char_range())
         .map_or(draft.chars().count(), |r| r.primary.index.0);
@@ -719,14 +728,12 @@ pub fn insert_mentions(ctx: &Context, id: Id, draft: &mut String, paths: &[Strin
     if !before.is_empty() && !before.ends_with(char::is_whitespace) {
         ins.push(' ');
     }
-    let shown: Vec<String> = paths.iter().take(limit).map(|p| format!("@{p}")).collect();
-    ins += &shown.join(" ");
+    ins += text;
     if !after.starts_with(char::is_whitespace) {
         ins.push(' ');
     }
     *draft = format!("{before}{ins}{after}");
     set_caret(ctx, id, before.chars().count() + ins.chars().count());
-    paths.len().saturating_sub(limit)
 }
 
 /// The add menu's characters: `@` at the caret (after a space), `/` or `# ` at the start.

@@ -281,11 +281,32 @@ impl Shell {
                     AppAction::Ui(UiAction::OpenModels(low_view::app::ModelsView::Running)),
                     ctx,
                 ),
-                // Until the composer takes text from outside (E4), and the shell can open a
-                // file, stop a model or show the server's log, these do nothing.
-                InspectorAction::Mention(_)
-                | InspectorAction::OldMessage(_)
-                | InspectorAction::OpenFile(_)
+                InspectorAction::Mention(reference) => {
+                    if let Some(v) = self.views.get_mut(id) {
+                        v.ui.mention(ctx, &reference);
+                    }
+                }
+                InspectorAction::OldMessage(text) => {
+                    let restored = self
+                        .views
+                        .get_mut(id)
+                        .is_some_and(|v| v.ui.restore_message(ctx, &text));
+                    if !restored {
+                        // The draft stays. A toast cannot carry an "Insert the old message"
+                        // button from here yet, so it names the message.
+                        let first = text.lines().next().unwrap_or("").trim();
+                        self.apply(
+                            AppAction::Host(AppEvent::Notice {
+                                level: low_types::Level::Info,
+                                text: format!("Your draft was kept. The old message: {first}"),
+                            }),
+                            ctx,
+                        );
+                    }
+                }
+                // Until the shell can open a file, stop a model or show the server's log,
+                // these do nothing.
+                InspectorAction::OpenFile(_)
                 | InspectorAction::StopModel(_)
                 | InspectorAction::OpenServerLog => {}
             }
