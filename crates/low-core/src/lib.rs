@@ -15,6 +15,7 @@ pub mod files;
 pub mod hooks;
 pub mod host;
 pub mod host_models;
+pub mod host_usage;
 pub mod ipc;
 pub mod jobs;
 pub mod local;

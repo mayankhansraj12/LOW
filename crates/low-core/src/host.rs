@@ -78,6 +78,9 @@ pub struct HostConfig {
     /// The releases API "Check for updates" asks (tests); `None` uses
     /// [`crate::update::RELEASES_API`].
     pub update_api: Option<String>,
+    /// Where "Check for latest prices" asks (tests); `None` uses
+    /// [`crate::pricing::PRICES_URL`].
+    pub prices_url: Option<String>,
 }
 
 impl HostConfig {
@@ -95,6 +98,7 @@ impl HostConfig {
             low_memory: false,
             hibernate_after: None,
             update_api: None,
+            prices_url: None,
         }
     }
 }
@@ -287,6 +291,10 @@ struct Inner {
     shared: wiring::Shared,
     /// The releases API "Check for updates" asks.
     update_api: Option<String>,
+    /// The usage history's reader (`usage.*`).
+    pub(crate) usage: Arc<crate::usage::Store>,
+    /// Where "Check for latest prices" asks.
+    pub(crate) prices_url: Option<String>,
 }
 
 /// What a banner says of a config.toml that does not read: the file as the user writes
@@ -763,6 +771,7 @@ impl Host {
             stopped: Mutex::new(BTreeSet::new()),
         });
         let jobs = Jobs::new(cfg.paths.clone(), env, tx.clone());
+        let usage = Arc::new(crate::usage::Store::open(&cfg.paths));
         let host = Host {
             inner: Arc::new(Inner {
                 paths: cfg.paths,
@@ -785,6 +794,8 @@ impl Host {
                 config_problem: Mutex::new(config_problem),
                 shared,
                 update_api: cfg.update_api,
+                usage,
+                prices_url: cfg.prices_url,
             }),
         };
         host.forward_servers();
@@ -1123,6 +1134,16 @@ impl Host {
 
     fn emit(&self, e: AppEvent) {
         let _ = self.inner.tx.send(e);
+    }
+
+    /// The usage history's reader (`host_usage.rs`).
+    pub fn usage_store(&self) -> Arc<crate::usage::Store> {
+        self.inner.usage.clone()
+    }
+
+    /// The prices address a test gave ([`HostConfig::prices_url`]).
+    pub(crate) fn prices_url(&self) -> Option<String> {
+        self.inner.prices_url.clone()
     }
 
     pub fn paths(&self) -> &Paths {
@@ -2767,7 +2788,10 @@ mod tests {
                 kind: low_types::BlockKind::Text,
             },
         ];
-        let finished = Event::CompactionFinished { ok: true };
+        let finished = Event::CompactionFinished {
+            ok: true,
+            stats: None,
+        };
         // `/compact`: running while the summary is written, idle after.
         let mut row = Row::default();
         let mut now = (Finished, Some("1 file changed".into()));

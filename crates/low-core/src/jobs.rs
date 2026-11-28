@@ -337,9 +337,7 @@ impl Jobs {
                 }
                 JobSpec::SignOut { provider } => jobs.run_sign_out(provider, &cfg, &cancel).await,
                 JobSpec::Bench { model } => jobs.run_bench(model, &cfg, &cancel).await,
-                JobSpec::UsageImport => {
-                    Outcome::failed("reading older sessions' usage is not supported yet")
-                }
+                JobSpec::UsageImport => jobs.run_usage_import(id, &cfg, &cancel).await,
             };
             after(out.config_changed);
             jobs.state.lock().unwrap().running.remove(&id);
@@ -697,6 +695,45 @@ impl Jobs {
                 }
             }
             Err(e) => Outcome::failed(e.user_message()),
+        }
+    }
+
+    /// Read older sessions' usage into the history ([`crate::usage::import`]), reporting
+    /// progress in logs read.
+    async fn run_usage_import(
+        &self,
+        id: JobId,
+        cfg: &Config,
+        cancel: &CancellationToken,
+    ) -> Outcome {
+        let (paths, cfg, stop) = (self.paths.clone(), cfg.clone(), cancel.clone());
+        let tx = self.tx.clone();
+        let meter = Mutex::new(Meter::new(0));
+        let read = tokio::task::spawn_blocking(move || {
+            let progress = |done: u64, total: u64| {
+                let mut m = meter.lock().unwrap();
+                m.total = total;
+                m.label = format!("{done} of {total} sessions");
+                if let Some(event) = m.progress(done, Instant::now()) {
+                    let _ = tx.send(AppEvent::Job { id, event });
+                }
+            };
+            crate::usage::import(&paths, &cfg, &progress, &stop)
+        })
+        .await;
+        match read {
+            _ if cancel.is_cancelled() => Outcome::cancelled(),
+            Ok(Ok(r)) => Outcome {
+                ok: true,
+                message: match r.logs {
+                    1 => "Read 1 older session".into(),
+                    n => format!("Read {n} older sessions"),
+                },
+                data: serde_json::to_value(&r).ok(),
+                config_changed: false,
+            },
+            Ok(Err(e)) => Outcome::failed(format!("Could not read older sessions: {e}")),
+            Err(e) => Outcome::failed(format!("Could not read older sessions: {e}")),
         }
     }
 
