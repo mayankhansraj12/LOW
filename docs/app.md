@@ -183,3 +183,12 @@ checked against their SHA-256, and NSIS from Chocolatey when the runner lacks it
 that fails to make an installer never stops the release. `scripts/smoke-app.sh` checks
 built programs: `low-app --version`, `low app --dry-run`, and `low-app --self-test` (under
 `xvfb-run` on Linux without a display).
+
+On Windows with the MSVC toolchain, `crates/low-app/build.rs` gives `low-app.exe` its
+version information (the numbers from the package version, ProductName "LOW",
+OriginalFilename `low-app.exe`) and its icon, the `.ico` named by `LOW_APP_ICO`. It writes
+a resource file itself (`crates/low-app/build/winres.rs`) that the linker takes as an
+input, so no resource compiler is needed. Without `LOW_APP_ICO` only the version goes in,
+and a problem making the file is a build warning, never a failed build. The release
+workflow sets `LOW_APP_ICO` to the `low.ico` that `cargo xtask icon` makes. Elsewhere the
+build script does nothing.
