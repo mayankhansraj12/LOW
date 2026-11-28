@@ -236,7 +236,7 @@ Examples are lines from the fixtures, shortened with `…`.
 | `has_config` | bool | config.toml exists. When false the app starts onboarding. |
 | `default_model` | string? | `provider/model` from config.toml. |
 | `auto_allowed` | bool | The `auto` permission mode may be chosen. |
-| `low_memory` | bool | 8 GB or less: attach with a 100-cell window, no highlighting, no animations. |
+| `low_memory` | bool | 8 GB or less: attach with a 100-cell window, no syntax colours (the host still classes code, 9.4), no animations. |
 | `total_ram_mb` | int | |
 | `paths` | `{config, data, state, cache}` | Where LOW keeps its files (`LOW_HOME` moves all four). |
 | `theme` | `Theme` | The theme in effect: `ui.toml`, then config.toml, then `low-dark` (section 12). |
@@ -616,7 +616,10 @@ arrived, or went with its sign-in): ask `models.list` again.
 A `config_problem` event says whether config.toml reads, after the host starts and after
 each reload: `{"type":"config_problem","data":{"problem":ConfigProblem}}` while it does not
 (LOW runs on defaults: the error app banner), and `{"type":"config_problem","data":{}}`
-once it reads again (`problems.jsonl`). `hello` carries the problem in effect.
+once it reads again (`problems.jsonl`). `hello` carries the problem in effect. When the
+host starts with a config.toml that does not read, a `notice` event at level `error`
+("… ; using the default settings") comes just before that first `config_problem` event,
+for clients without the banner; an app that shows the banner need not also toast it.
 
 **`session.update`**, **`term.frame`** and **`job.event`**: sections 9, 10 and 11.
 
@@ -693,7 +696,7 @@ Rules:
 | `item` | int? | User cells: the transcript item, for `Op` `rewind`. |
 | `summary` | `ToolSummary`? | Tool cells, once the call finished. A cell replayed from a session log has the summary the call had live, and the same `title`. From a log written before LOW kept summaries it has only `ok` and `title`: `detail` and `spilled` are left out and `tokens` and `elapsed_ms` are 0. |
 | `elapsed_ms` | int? | How long the cell streamed ("thought for 4 s"), once it stopped; left out when not known. A cell replayed from a session log has the time the engine recorded (`reasoning_ms`). |
-| `lines` | int? | Tool cells: how many lines the whole output has, for "212 lines · last 60 shown" when `text` holds its tail. Left out when not known (W3 DATA). |
+| `lines` | int? | Tool cells: how many lines the whole output has, for "212 lines · last 60 shown" when `text` holds only its tail. Sent only once the call has ended and only when `text` is a tail (the full output is longer than 4096 bytes): left out while the cell streams (the count changes with every line) and when `text` holds the whole output (the app counts its lines itself) (W3 DATA). |
 | `attachments` | `[Attachment]`? | User cells: the files and lines the message's `@` mentions attached, in the order typed, for its file chips (`{"path":"src/lexer.rs","range":[40,52],"lines":13}`). Left out when there are none. |
 
 What `text` holds:
@@ -768,8 +771,11 @@ and `spans`, a list of `Span`:
 | `c` | string? | Syntax class in highlighted code: `keyword`, `string`, `comment`, `number`, `type`, `func`, `punct`. The app maps classes to theme colours. |
 | `href` | string? | Link target. |
 
-Highlighting runs only on finished code blocks of up to 400 lines, and never in low-memory
-mode; until it lands, code spans have no `c`.
+The host classes code blocks of up to 400 lines in a known language (`low_view::highlight`);
+the app colours a block only once it is complete and not in low-memory mode. Every such
+block is classed, an open fence in a streaming reply too, so a block does not change shape
+when it closes. A block in a language the highlighter does not know, or past 400 lines, is
+one span without `c`. A span of plain text between classed ones has no `c` either.
 
 ### 9.5 Status
 
@@ -877,7 +883,7 @@ a/img.png and b/img.png differ`. A file whose content is back to what it was has
 
 The rewind dialog asks which files a rewind would put back with `session.op`
 `{"type":"rewind_preview","data":{"to":3}}`; the answer comes in a `session.update` as
-`rewind_preview` (proposed, section 16).
+`rewind_preview` (section 16; served by the host).
 
 ### 9.8 Windows and paging
 
@@ -1280,10 +1286,10 @@ Not part of version 1. Listed so the shapes can be agreed before anyone builds o
 |---|---|---|
 | Revert a changed file | `Op` `{"type":"revert_file","data":{"path":"src/a.rs"}}` | The Changes tab's Revert (S5). The engine has it and the host passes it through `session.op` (R4; section 9.7 says what follows). The Swift `Op` already has `revertFile(path:)`. |
 | Rewind preview | `Op` `{"type":"rewind_preview","data":{"to":3}}` through `session.op` → `{}`; the answer comes in the next `session.update` as `"rewind_preview":{"to":3,"files":[ChangedFile]}` | The rewind dialog's "Files that will change" (6.10 of the UI spec). Served by the host (R4). `to` is a user cell's `item`. `files` are what a rewind with `files: true` would put back, counted from each file's content at that message to now; `created: true`: the rewind deletes the file. `files` is `[]` when nothing would change, also when `to` is not a message to rewind to. Each answer is sent once, even when it equals the last; it is not part of `SessionState`. Works during a turn. Swift needs `Op.rewindPreview(to:)` and the field. |
-| `!command` | `Op` `command` `{"type":"run_shell","data":{"command":"ls"}}` | The composer's `!` (S4), once the engine has `Command::RunShell`. |
-| Server detail | `ServerStatus.memory_mb`? | The inspector's Model tab: memory bar (S5). Its log tail is `server.log` (section 7.5). |
+| `!command` | `Op` `command` `{"type":"command","data":{"command":{"type":"run_shell","data":{"command":"ls","add_to_context":true}}}}` | The composer's `!` (S4). The engine has `Command::RunShell` and the host passes it through `session.op` like any `Op`; the Swift `Op` does not have it yet. |
+| Server detail | `ServerStatus.memory_mb`? | The inspector's Model tab: memory bar (S5). Not built: `ServerStatus` has `model`, `port`, `ctx` and `ready`. Until it is, the tab can take the memory from `models.overview`'s `running` entry (`memory`, section 12). Its log tail is `server.log` (section 7.5). |
 | Large diffs | `Diff.truncated`? (bool) | Cap `session.diff` for huge files. |
-| Resolved palette | `Theme.palette`?: every colour of the theme as `low_view::Palette` serialises it: `base` (the 20 roles of `colors`), the 11 derived roles (`sidebar`, `overlay`, `user_bubble`, `border_subtle`, `border_strong`, `text_strong`, `text_disabled`, `accent_hover`, `accent_pressed`, `on_accent`, `on_error`), the 11 layers as `{color, alpha}` (`hover`, `pressed`, `selected`, `accent_soft`, `success_soft`, `warning_soft`, `error_soft`, `diff_add_bg`, `diff_del_bg`, `scrim`, `shadow`), `high_contrast` and `dark` | UI spec D3: the Mac app draws a custom theme exactly as the other apps derive it; the generated Swift `Palette` decodes this shape. Sent with `hello` and `themes.get` (R2). Not in the fixtures until the Swift `Theme` carries it; the golden test leaves it out. A notification when the theme changes (the rest of D3) is not built. |
+| Resolved palette | `Theme.palette`?: every colour of the theme as `low_view::Palette` serialises it: `base` (the 20 roles of `colors`), the 11 derived roles (`sidebar`, `overlay`, `user_bubble`, `border_subtle`, `border_strong`, `text_strong`, `text_disabled`, `accent_hover`, `accent_pressed`, `on_accent`, `on_error`), the 11 layers as `{color, alpha}` (`hover`, `pressed`, `selected`, `accent_soft`, `success_soft`, `warning_soft`, `error_soft`, `diff_add_bg`, `diff_del_bg`, `scrim`, `shadow`), `high_contrast` and `dark` | UI spec D3: the Mac app draws a custom theme exactly as the other apps derive it; the generated Swift `Palette` decodes this shape. Sent with `hello` and `themes.get` (R2). The Swift `Theme` decodes it as `ThemePalette` and falls back to a built-in palette without it. Not in the fixtures yet; the golden test leaves it out. A notification when the theme changes (the rest of D3) is not built. |
 | Mock model scripts | `low host --stdio --mock FILE`, below | For the self-test and the integration tests (R1; the host reads both forms). |
 | The terminal program ends | notification `term.exit` `{"id":"20261127-0915-k3f9aq","reason":"gui"}` | `/gui` or `/tui` in the terminal view (`gui`), or `/quit`, Ctrl+D or Ctrl+C on an empty prompt (`quit`): the app shows the rich view. Before it the host has closed the terminal view and resumed the session's updates, so `term.close` is not needed (and does no harm). Sent by the host (R3), after the reply to the `term.input` that ended it. A client that does not know it keeps the last picture; its next `term.input` answers `not_attached`, and F2 gets it back to the rich view. |
 | Crossed-out text | `TermRun.a` bit 32 | The terminal program draws `~~text~~` crossed out. Sent by the host (R3); a client that does not know the bit draws the text plain. |
