@@ -239,13 +239,13 @@ async fn a_second_401_stops_and_keeps_the_sign_in() {
     let tokens = Arc::new(Tokens::default());
     let p = provider(&base, tokens.clone());
     let e = start(&p).await.err().expect("an error");
-    assert!(matches!(e, ProviderError::Auth(_)));
+    assert!(matches!(e, ProviderError::SignIn(_)));
     let t = e.to_string();
     assert!(
-        t.contains(
+        t.starts_with(
             "OpenAI could not validate this ChatGPT account for plan use. Your sign-in was kept."
         ),
-        "{t}"
+        "no prefix: {t}"
     );
     assert!(t.contains("req_test_1"), "the request id is named: {t}");
     assert!(!t.contains("tok-"), "no token in the text");

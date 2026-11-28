@@ -473,11 +473,14 @@ fn a_401_is_an_auth_error_that_keeps_the_sign_in() {
         None,
         Some("req_401"),
     );
-    assert!(matches!(e, ProviderError::Auth(_)));
+    assert!(matches!(e, ProviderError::SignIn(_)));
     let t = e.to_string();
-    assert!(t.contains(
-        "OpenAI could not validate this ChatGPT account for plan use. Your sign-in was kept."
-    ));
+    assert!(
+        t.starts_with(
+            "OpenAI could not validate this ChatGPT account for plan use. Your sign-in was kept."
+        ),
+        "no prefix: {t}"
+    );
     assert!(t.contains("HTTP 401") && t.contains("req_401"), "{t}");
     assert!(!e.retryable());
 }

@@ -926,7 +926,7 @@ pub fn classify(
             return other("LOW sent a request this route does not support. Please report it.");
         }
         "subscription_sharing_invalid_user" => {
-            return ProviderError::Auth(format!(
+            return ProviderError::SignIn(format!(
                 "OpenAI could not validate this ChatGPT account for plan use. \
                  Your sign-in was kept.{tail}"
             ));
@@ -945,7 +945,7 @@ pub fn classify(
         _ => {}
     }
     match status {
-        401 => ProviderError::Auth(format!(
+        401 => ProviderError::SignIn(format!(
             "OpenAI could not validate this ChatGPT account for plan use. \
              Your sign-in was kept.{tail}"
         )),
