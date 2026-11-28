@@ -2356,7 +2356,7 @@ Below 720 of width the three choice cards stack.
 | Only when LOW is in the background | Toggle, on. | `[app.notify] background_only` |
 | Play a sound | Toggle, off. | `[app.notify] sound` |
 | The `low` command | "Installed at /usr/local/bin/low", or a button "Install…". | n/a |
-| Check for updates | Picker: Never, Weekly; and a button "Check now". Help: "LOW makes no network requests of its own unless you turn this on." | `[app] check_updates` |
+| Check for updates | A button "Check now" (no picker: LOW never checks on its own). Help: "LOW asks its releases page only when you click." Disabled, with "LOW has no public address yet.", while the build has no releases address. | `[app] check_updates` (only `"never"`) |
 
 **Appearance.**
 
@@ -3765,6 +3765,20 @@ suites. For X1, the shared parts are in place: the six screens' state and their 
 form (with the golden test), the six outlines and `palette.json`. Each app's outline tests
 against them, and the figures of 10.5 are in `docs/app-perf.md`, measured by the lead at
 the end of Wave 4.
+
+### 12.6 Settled in Wave 5
+
+| Where | Words |
+|---|---|
+| A sub-agent that hit a limit | Its result ends with one marker: "[stopped: step limit of {n}]", "[stopped: time limit of {s} s]", "[stopped: token limit of {n}]" or "[stopped: interrupted by the user]". |
+| An approval asked by a sub-agent | The approval card's question starts with "From the sub-agent: ", then the sub-agent's task. |
+| An MCP server that changed its tools | Notice: "server `{name}` changed its tools; this session uses the new list after /compact or /clear". Shown once per change. |
+| Settings › MCP servers, card states | "Ready", "Needs trust", "Turned off". Controls are named "Enabled", "Key for {server}", "Tools ({n})", "Refresh tools", "Set key…", "Remove key", "Show log" / "Hide log"; on macOS also "Project". |
+| Default mode (6.6) | "Auto mode is offered when the sandbox is on and its check passes; otherwise only when LOW is started with --dangerously-auto." |
+| Check for updates | See the General row in 6.6: "Check now" only, never on a timer. |
+
+A pre-tool hook cannot block `task` itself; it sees and can block each tool call the
+sub-agent makes.
 
 ## 13. Open questions
 
