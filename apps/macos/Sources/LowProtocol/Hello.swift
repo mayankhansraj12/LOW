@@ -334,14 +334,18 @@ public struct CommandInfo: Codable, Hashable, Sendable {
 }
 
 public struct KeyBinding: Codable, Hashable, Sendable {
-    /// e.g. `interrupt`, `toggle_thinking`, `palette`.
+    /// An action of the keyboard map, e.g. `app.palette`, `turn.stop`, `view.terminal`.
     public var action: String
-    /// e.g. `ctrl+t`, `shift+tab`, `cmd+k`, `f2`.
+    /// The chord keycaps show, e.g. `cmd+k`, `shift+tab`, `f2`; `""` when the action has
+    /// none.
     public var chord: String
+    /// Every chord of the action, first `chord`, when it has more than one.
+    public var chords: [String]?
 
-    public init(action: String, chord: String) {
+    public init(action: String, chord: String, chords: [String]? = nil) {
         self.action = action
         self.chord = chord
+        self.chords = chords
     }
 }
 

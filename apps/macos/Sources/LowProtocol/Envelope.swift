@@ -63,11 +63,15 @@ public enum HostNotification: Codable, Hashable, Sendable {
     case jobEvent(Job)
     /// The terminal program ended (proposed, protocol section 16).
     case termExit(TermExit)
+    /// Another LOW process asked the app to open something or come to the front.
+    case hostExternal(ExternalRequest)
     /// A notification this client does not know; ignore it.
     case unknown(method: String)
 
     /// Every notification method of protocol 1.
-    public static let methods = ["app.event", "session.update", "term.frame", "job.event"]
+    public static let methods = [
+        "app.event", "session.update", "term.frame", "job.event", "host.external",
+    ]
 
     enum Keys: String, CodingKey {
         case method
@@ -84,6 +88,8 @@ public enum HostNotification: Codable, Hashable, Sendable {
         case "term.frame": self = .termFrame(try c.decode(TermFrame.self, forKey: .params))
         case "job.event": self = .jobEvent(try c.decode(Job.self, forKey: .params))
         case "term.exit": self = .termExit(try c.decode(TermExit.self, forKey: .params))
+        case "host.external":
+            self = .hostExternal(try c.decode(ExternalRequest.self, forKey: .params))
         default: self = .unknown(method: method)
         }
     }
@@ -106,6 +112,9 @@ public enum HostNotification: Codable, Hashable, Sendable {
         case .termExit(let x):
             try c.encode("term.exit", forKey: .method)
             try c.encode(x, forKey: .params)
+        case .hostExternal(let r):
+            try c.encode("host.external", forKey: .method)
+            try c.encode(r, forKey: .params)
         case .unknown(let method):
             try c.encode(method, forKey: .method)
             try c.encode(Empty(), forKey: .params)

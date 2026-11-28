@@ -15,10 +15,10 @@
 //!   few places (`OpenSession::New::model`, `Op::SetReasoning::level`).
 
 use low_types::{
-    AppEvent, Attachment, ContextMeter, ItemId, Level, Op, OpenSession, PermissionMode, Pin,
-    PreviewKind, Project, ProjectId, QueuedMessage, ReadProgressInfo, ReasoningControl,
-    ReasoningLevel, RequestId, ServerStatus, SessionId, SessionMeta, SessionStats, SessionStatus,
-    Todo, ToolKind, ToolSummary, TurnStats,
+    AppEvent, Attachment, ContextMeter, ExternalRequest, ItemId, Level, Op, OpenSession,
+    PermissionMode, Pin, PreviewKind, Project, ProjectId, QueuedMessage, ReadProgressInfo,
+    ReasoningControl, ReasoningLevel, RequestId, ServerStatus, SessionId, SessionMeta,
+    SessionStats, SessionStatus, Todo, ToolKind, ToolSummary, TurnStats,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -319,6 +319,8 @@ methods! {
     "settings.get" => SettingsGet(Empty) -> Settings;
     /// Set one key of config.toml in place, keeping comments and layout.
     "settings.set" => SettingsSet(SettingSet) -> Empty;
+    /// Take one key of config.toml out, or a whole table, keeping comments and layout.
+    "settings.unset" => SettingsUnset(KeyParams) -> Empty;
     /// UI preferences shared with the terminal interface (`<state>/ui.toml`).
     "prefs.set" => PrefsSet(PrefsParams) -> Empty;
     "themes.list" => ThemesList(Empty) -> ThemeList;
@@ -330,6 +332,8 @@ methods! {
     /// Store a key in the keychain (or `credentials.toml`). Never logged or echoed.
     "keys.set" => KeysSet(KeySet) -> Empty;
     "keys.remove" => KeysRemove(ProviderRef) -> Empty;
+    /// Give an action of the keyboard map its chords in `[keys]`, or its default back.
+    "keymap.set" => KeymapSet(KeymapSetParams) -> Empty;
 
     /// Check a permission rule such as `bash(cargo test*)` without saving it.
     "rules.check" => RulesCheck(RuleParams) -> RuleCheck;
@@ -361,10 +365,20 @@ pub enum Notification {
     /// The whole job, each time it changes.
     #[serde(rename = "job.event")]
     JobEvent(Job),
+    /// Another LOW process asked the app to open something or come to the front
+    /// (`low app`, `/app`), through the app's socket.
+    #[serde(rename = "host.external")]
+    HostExternal(ExternalRequest),
 }
 
 /// Every notification method of protocol 1.
-pub const NOTIFICATIONS: &[&str] = &["app.event", "session.update", "term.frame", "job.event"];
+pub const NOTIFICATIONS: &[&str] = &[
+    "app.event",
+    "session.update",
+    "term.frame",
+    "job.event",
+    "host.external",
+];
 
 impl Notification {
     pub fn to_line(&self) -> String {
@@ -470,10 +484,14 @@ pub struct CommandInfo {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct KeyBinding {
-    /// e.g. `interrupt`, `toggle_thinking`, `palette`.
+    /// An action of the keyboard map, e.g. `app.palette`, `turn.stop`, `view.terminal`.
     pub action: String,
-    /// e.g. `ctrl+t`, `shift+tab`, `cmd+k`, `f2`.
+    /// The chord keycaps show, e.g. `cmd+k`, `shift+tab`, `f2`; `""` when the action has
+    /// none.
     pub chord: String,
+    /// Every chord of the action, first `chord`, when it has more than one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chords: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -695,6 +713,11 @@ pub struct SessionState {
     /// Left out when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub queued: Vec<QueuedMessage>,
+    /// The user's own commands this session can run (`<config>/commands`, and the
+    /// folder's `.low/commands` when it is trusted), for help and `/` completion beside
+    /// `Hello.commands`. Left out when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<CommandInfo>,
 }
 
 /// What changed in an attached session. Apply `truncate`, then `cells` in order, then
@@ -1412,6 +1435,25 @@ pub struct Settings {
     /// The file does not parse; `config` then holds the defaults.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+/// `settings.unset`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KeyParams {
+    /// Dotted path of a key or a table, e.g. `default_effort`, `local.port`,
+    /// `providers.work-proxy`.
+    pub key: String,
+}
+
+/// `keymap.set`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KeymapSetParams {
+    /// An action of the keyboard map, e.g. `app.palette`.
+    pub action: String,
+    /// Its chords, first the one keycaps show; `[]` leaves it without a key. Left out:
+    /// back to its default (the entry leaves `[keys]`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chords: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

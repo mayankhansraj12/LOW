@@ -15,6 +15,9 @@ public enum JobSpec: Codable, Hashable, Sendable {
     case signIn(provider: String, consent: Bool = false, fresh: Bool = false)
     /// Revoke the provider's tokens, then forget them.
     case signOut(provider: String)
+    /// Measure a local model's speeds (`model`: its id in config.toml) and write them to
+    /// config.toml. It waits for the model like a session's turn.
+    case bench(model: String)
     case unknown(kind: String)
 
     enum Keys: String, CodingKey {
@@ -25,6 +28,7 @@ public enum JobSpec: Codable, Hashable, Sendable {
         case key
         case consent
         case fresh
+        case model
     }
 
     public init(from decoder: any Decoder) throws {
@@ -48,6 +52,8 @@ public enum JobSpec: Codable, Hashable, Sendable {
                 fresh: try c.decodeIfPresent(Bool.self, forKey: .fresh) ?? false)
         case "sign_out":
             self = .signOut(provider: try c.decode(String.self, forKey: .provider))
+        case "bench":
+            self = .bench(model: try c.decode(String.self, forKey: .model))
         default:
             self = .unknown(kind: kind)
         }
@@ -76,6 +82,9 @@ public enum JobSpec: Codable, Hashable, Sendable {
         case .signOut(let provider):
             try c.encode("sign_out", forKey: .kind)
             try c.encode(provider, forKey: .provider)
+        case .bench(let model):
+            try c.encode("bench", forKey: .kind)
+            try c.encode(model, forKey: .model)
         case .unknown(let kind):
             try c.encode(kind, forKey: .kind)
         }
@@ -161,6 +170,7 @@ public enum JobResult: Codable, Hashable, Sendable {
     case listModels(ModelList)
     case signIn(SignInResult)
     case signOut(SignOutResult)
+    case bench(BenchResult)
     case unknown(kind: String)
 
     public init(from decoder: any Decoder) throws {
@@ -172,6 +182,7 @@ public enum JobResult: Codable, Hashable, Sendable {
         case "list_models": self = .listModels(try ModelList(from: decoder))
         case "sign_in": self = .signIn(try SignInResult(from: decoder))
         case "sign_out": self = .signOut(try SignOutResult(from: decoder))
+        case "bench": self = .bench(try BenchResult(from: decoder))
         default: self = .unknown(kind: kind)
         }
     }
@@ -193,6 +204,9 @@ public enum JobResult: Codable, Hashable, Sendable {
             try r.encode(to: encoder)
         case .signOut(let r):
             try c.encode("sign_out", forKey: AnyKey("kind"))
+            try r.encode(to: encoder)
+        case .bench(let r):
+            try c.encode("bench", forKey: AnyKey("kind"))
             try r.encode(to: encoder)
         case .unknown(let kind):
             try c.encode(kind, forKey: AnyKey("kind"))
@@ -346,6 +360,26 @@ public struct SignOutResult: Codable, Hashable, Sendable {
         self.provider = provider
         self.revoked = revoked
         self.account = account
+    }
+}
+
+/// What a `bench` job measured, in tokens a second, as written to config.toml.
+public struct BenchResult: Codable, Hashable, Sendable {
+    /// The local model id.
+    public var model: String
+    public var readTPS: Double
+    public var genTPS: Double
+
+    public init(model: String, readTPS: Double, genTPS: Double) {
+        self.model = model
+        self.readTPS = readTPS
+        self.genTPS = genTPS
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case model
+        case readTPS = "read_tps"
+        case genTPS = "gen_tps"
     }
 }
 

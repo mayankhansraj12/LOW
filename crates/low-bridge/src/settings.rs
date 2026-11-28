@@ -62,6 +62,8 @@ pub(crate) async fn handle(ctx: &Arc<Ctx>, req: &Request) -> Option<Reply> {
             blocking(move || one_at_a_time(&c, || keys_remove(&c, &provider))).await
         }
         R::RulesCheck(p) => Reply::ok(&rule_check(&p.rule)),
+        // Seam S2: KEYS answers these; until then they are `unsupported`.
+        R::SettingsUnset(_) | R::KeymapSet(_) => return None,
         _ => return None,
     })
 }

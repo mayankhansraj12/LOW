@@ -170,6 +170,11 @@ extension LowClient {
         _ = try await call(RPC.SettingsSet.self, SettingSet(key: key, value: value))
     }
 
+    /// Take a key of config.toml out, or a whole table (`providers.work-proxy`).
+    public func unsetSetting(_ key: String) async throws {
+        _ = try await call(RPC.SettingsUnset.self, KeyParams(key: key))
+    }
+
     public func setPrefs(theme: String? = nil, showThinking: Bool? = nil) async throws {
         let prefs = PrefsParams(theme: theme, showThinking: showThinking)
         _ = try await call(RPC.PrefsSet.self, prefs)
@@ -194,6 +199,11 @@ extension LowClient {
 
     public func removeKey(provider: String) async throws {
         _ = try await call(RPC.KeysRemove.self, ProviderRef(provider: provider))
+    }
+
+    /// Give an action its chords in `[keys]` (`[]`: none), or its default back (`nil`).
+    public func setKeymap(action: String, chords: [String]?) async throws {
+        _ = try await call(RPC.KeymapSet.self, KeymapSetParams(action: action, chords: chords))
     }
 
     public func checkRule(_ rule: String) async throws -> RuleCheck {

@@ -188,12 +188,14 @@ Timeouts are 10 s unless noted. "Host" says which package implements the method 
 | `models.stop` | `{model}` | `{}` | W1 |
 | `settings.get` | `{}` | `Settings` | R2 |
 | `settings.set` | `{key, value}` | `{}` | R2 |
+| `settings.unset` | `{key}` | `{}` | W2 KEYS |
 | `prefs.set` | `{theme?, show_thinking?}` | `{}` | R2 |
 | `themes.list` | `{}` | `{names}` | R2 |
 | `themes.get` | `{name}` | `Theme` | R2 |
 | `keys.status` | `{}` | `{keys}` | R2 |
 | `keys.set` | `{provider, key}` | `{}` | R2 |
 | `keys.remove` | `{provider}` | `{}` | R2 |
+| `keymap.set` | `{action, chords?}` | `{}` | W2 KEYS |
 | `rules.check` | `{rule}` | `{ok, error?}` | R2 |
 
 | Notification | Params | Sent |
@@ -202,6 +204,7 @@ Timeouts are 10 s unless noted. "Host" says which package implements the method 
 | `session.update` | `SessionUpdate` | Changes to an attached session, at most 30 a second. |
 | `term.frame` | `TermFrame` | Changed rows of an open terminal view, at most 25 a second. |
 | `job.event` | `Job` | The whole job, each time it changes; progress at most 4 a second. |
+| `host.external` | `ExternalRequest` | Another LOW process asked the app to open something or come to the front (W2 LAUNCH). |
 
 ## 7. Methods
 
@@ -213,7 +216,7 @@ Examples are lines from the fixtures, shortened with `…`.
 
 ```json
 {"id":1,"method":"hello","params":{"protocol":1,"client":{"name":"LOW.app","version":"0.1.0"}}}
-{"id":1,"result":{"protocol":1,"version":"0.1.0","has_config":true,"default_model":"local/granite-4.2-3b","auto_allowed":false,"low_memory":false,"total_ram_mb":16384,"paths":{"config":"/Users/demo/.config/low","data":"/Users/demo/.local/share/low","state":"/Users/demo/.local/state/low","cache":"/Users/demo/.cache/low"},"theme":{"name":"low-dark","dark":true,"terminal_default":false,"colors":{"background":"#15171b",…}},"show_thinking":false,"commands":[{"name":"/help","args":"","about":"keys and commands"},…],"keymap":[{"action":"interrupt","chord":"esc"},…]}}
+{"id":1,"result":{"protocol":1,"version":"0.1.0","has_config":true,"default_model":"local/granite-4.2-3b","auto_allowed":false,"low_memory":false,"total_ram_mb":16384,"paths":{"config":"/Users/demo/.config/low","data":"/Users/demo/.local/share/low","state":"/Users/demo/.local/state/low","cache":"/Users/demo/.cache/low"},"theme":{"name":"low-dark","dark":true,"terminal_default":false,"colors":{"background":"#15171b",…}},"show_thinking":false,"commands":[{"name":"/help","args":"","about":"keys and commands"},…],"keymap":[{"action":"app.palette","chord":"cmd+k","chords":["cmd+k","cmd+shift+p"]},{"action":"session.new","chord":"cmd+n"},…]}}
 ```
 
 | `Hello` field | Type | Meaning |
@@ -229,7 +232,7 @@ Examples are lines from the fixtures, shortened with `…`.
 | `theme` | `Theme` | The theme in effect: `ui.toml`, then config.toml, then `low-dark` (section 12). |
 | `show_thinking` | bool | Whether reasoning is shown, as the user last chose. |
 | `commands` | `[{name, args, about}]` | Slash commands for help and `/` completion, e.g. `{"name":"/mode","args":"plan\|ask\|accept-edits\|auto","about":"…"}`. `args` is `""` when there are none. |
-| `keymap` | `[{action, chord}]` | Default keys. A chord is modifiers and a key joined by `+`: modifiers `cmd`, `ctrl`, `alt`, `shift`; keys are one lowercase character or a name (`enter`, `esc`, `tab`, `space`, `backspace`, `delete`, `up`, `down`, `left`, `right`, `home`, `end`, `page_up`, `page_down`, `f1` to `f35`). |
+| `keymap` | `[{action, chord, chords?}]` | The keyboard map in effect: every action of ui-spec.md 7.1 by its name (`app.palette`, `turn.stop`, `view.terminal`), with its macOS chords and the user's `[keys]` over them. `chord` is the one keycaps show, `""` when the action has none; `chords` lists all of them, `chord` first, when there are more than one. A chord is modifiers and a key joined by `+`: modifiers `cmd`, `ctrl`, `alt`, `shift`; keys are one lowercase character or a name (`enter`, `esc`, `tab`, `space`, `backspace`, `delete`, `up`, `down`, `left`, `right`, `home`, `end`, `page_up`, `page_down`, `f1` to `f35`). |
 
 **`shutdown`** `{}` → `{}`. See section 5; the host exits after the reply.
 
@@ -244,7 +247,12 @@ A `Project`:
 ```
 
 `last_opened` is Unix seconds. `trusted` means the project's own settings may allow tools
-without asking.
+without asking. `trust_pending` (optional, left out when false): nobody has said yet
+whether to trust the folder, and it has something to trust (a `.low/settings.toml`, a
+`.low/settings.local.toml` or a `.low/commands` folder). The app asks "Trust this folder?"
+before its first session opens, and sends the answer as `projects.update` `trusted`, which
+records it in `trust.toml` and clears `trust_pending`. Until then the folder's own settings
+and commands are not used (`trust.jsonl`).
 
 **`projects.list`** `{}` → `{"projects":[Project]}`, pinned first, then the most recently
 opened.
@@ -339,12 +347,12 @@ the app to carry out:
 | `rewind` | turns, e.g. `"2"` | Finds the user cell that many turns back and sends `Op` `rewind` with its `item`, after confirming. |
 | `note` | the text | Shows it, e.g. `unknown command /frob (type /help)`. |
 | `quit` | | Closes the session's window or tab. |
-| `switch_ui` | | Switches between the rich view and the terminal view (`/tui`, `/gui`). |
+| `switch_ui` | | Switches between the rich view and the terminal view (`/tui`, `/app`, `/gui`). |
 
 **`session.op`** `{"id":…, "op":Op}` → `{}`. The engine's `Op` (section 13) passed through:
 approvals, answers, interrupt, mode, model, reasoning, commands, rewind. `suspend` and
-`shutdown` are refused with `bad_params` (use `session.close`), as is an op this engine does
-not know. The engine cannot switch a session's model yet: `set_model` is answered `{}`, and
+`shutdown` are refused with `bad_params` (use `session.close`), and so are `prewarm` (the
+host pre-warms by itself) and an op this engine does not know. The engine cannot switch a session's model yet: `set_model` is answered `{}`, and
 a warning notice says so.
 
 ```json
@@ -394,7 +402,7 @@ limits as `term.open`; `not_attached`.
 See sections 11 and 12 for the types.
 
 **`jobs.start`** `{"spec":JobSpec}` → `{"job":Job}`: `queued` for a download, `running`
-for a key check, a model list, a sign-in or a sign-out. Its `job.event`s follow, never
+for a key check, a model list, a sign-in, a sign-out or a benchmark. Its `job.event`s follow, never
 before the reply. Starting a download that is already running returns that job, and so
 does starting a sign-in while one is running for the same provider. A sign-in ends by
 itself (`failed`) after 10 minutes without an answer from the browser. A `validate_key`
@@ -481,6 +489,24 @@ when it cannot be stored.
 `credentials.toml`. Removing a key that is not there is not an error. `bad_params` for a
 provider that signs in (start a `sign_out` job instead).
 
+**`settings.unset`** `{"key":"default_effort"}` → `{}`. Takes one key of config.toml out,
+or a whole table (`providers.work-proxy`), keeping comments and layout, and reloads the
+configuration: what Settings' "Default" effort, "Automatic" port and removing a custom
+server do. `key` is a dotted path as for `settings.set`, or a table of it. Taking out a
+key that is not in the file is not an error. `bad_params` for a key that is not a setting
+or when the file would not parse afterwards; `io` when it cannot be written. It takes
+turns with the other edits.
+
+**`keymap.set`** `{"action":"app.palette","chords":["cmd+shift+p"]}` → `{}`. Gives an
+action of the keyboard map its chords in `[keys]` of config.toml (`"app.palette" =
+"cmd+shift+p"`, a list for more than one), first the one keycaps show; `[]` leaves the
+action without a key, and without `chords` it gets its default back (its entry leaves
+`[keys]`). Chords are written as `Hello.keymap` writes them; another order of modifiers,
+or `pageup` for `page_up`, is accepted and saved in that form. The next `hello` lists the
+change, and the terminal interface reads it when it starts. `bad_params` for an action that
+does not exist or a chord that is not one (`keys.jsonl`); `io` when the file cannot be
+written. It takes turns with the other edits.
+
 **`rules.check`** `{"rule":"bash(cargo test*)"}` → `{"ok":true}`, or
 ``{"ok":false,"error":"missing `)` at the end of `bash(cargo test`"}``. Checks a permission
 rule as the engine reads it, without saving it. A rule that names no tool (`(src/**)`,
@@ -504,6 +530,20 @@ conversation`, the pending request's title, the error's first line, or `2 files 
 after a turn. It is sent whenever the status or its words change, so a `running` session
 sends several `status` events per turn; a `/compact` is `running` until it ends, then `idle`.
 It is optional; a session row (`sessions.list`) may carry the same `detail`.
+
+A `queue` event says who has a local model now and who waits for it:
+`{"type":"queue","data":{"model":"granite-4.2-3b","holder":"…","waiting":["…"]}}`. One
+local model answers one session's turn at a time; the others wait in line, with the status
+`queued` (detail `Queued for granite-4.2-3b`) until their turn has it. `holder` and
+`waiting` are left out when empty. It is sent whenever either changes (`queue.jsonl`).
+
+**`host.external`** carries a request from another LOW process, which reached the host on
+the app's socket (`<state>/app.sock`): `{"kind":"open","project"?,"session"?,
+"owned_server"?}` (`low app PATH`, `low app --resume ID`, `/app` in the terminal
+interface: open the folder, adding it as a project, and the saved session, and come to
+the front; `owned_server` is a local model's server the sender started and hands over), or
+`{"kind":"focus"}` (come to the front). It is never sent as an `app.event`
+(`external.jsonl`).
 
 A `server` event says a local model's llama-server changed state, whichever session or
 request caused it: `{"type":"server","data":{"model":"granite-4.2-3b","state":LocalState}}`
@@ -536,6 +576,7 @@ markdown, and sends what changed. The client keeps a window of cells and applies
 | `changes` | `[ChangedFile]` | Files the session changed. |
 | `pins` | `[Pin]` | Notes pinned with `/pin`: `{id, text}`, numbered from 1 in the order pinned. Left out when there are none. |
 | `queued` | `[QueuedMessage]` | Messages sent while a turn runs, oldest first: `{id, text}`. `id` stays the same while the message waits; `session.op` `unqueue` takes it back. Left out when there are none. |
+| `commands` | `[{name, args, about}]` | The user's own commands this session can run (`<config>/commands/*.md`, and the folder's `.low/commands/*.md` when it is trusted), shaped as `Hello.commands`, for help and `/` completion beside those. `session.send` runs them. Left out when there are none. |
 
 Then `session.update` notifications, each a `SessionUpdate`:
 
@@ -857,6 +898,7 @@ names its kind in `kind`:
 | `list_models` | `provider` | The models a provider offers (`anthropic`, `openai`, `openrouter`, `ollama`, `local`, `chatgpt`, one from `[providers]`), or an OpenAI-compatible server at an address. |
 | `sign_in` | `provider`, `consent`?, `fresh`? | Sign in to a provider that signs in (`chatgpt`, or a `[providers]` entry of that type) in the system browser. `consent` (bool, left out when false): ask for ChatGPT plan use again. `fresh` (bool, left out when false): register LOW again instead of reusing the saved registration. No secret travels in either direction. |
 | `sign_out` | `provider` | Revoke the provider's tokens, then forget them. The registration is kept for the next sign-in. |
+| `bench` | `model` | Measure a local model's prompt-reading and generation speeds (`model`: its id in config.toml) with llama-server's own timings for a fixed prompt, twice, and write them to its `[[local.models]]` entry as `read_tps` and `gen_tps`. It waits for the model like a session's turn, and starts its server when it is not running. |
 
 `job.event` sends the whole `Job` each time it changes; replace it by `id`. A download's
 first event is `running` with the note `finding the file that fits this machine` (the
@@ -891,6 +933,7 @@ A `JobResult` names its kind in `kind`, like the spec:
 | `list_models` | `provider`, `base_url`? (for an address: the URL that answered), `models` (`[{id, name?, detail?}]`), `default`? (an index into `models`) |
 | `sign_in` | `provider`, `account` (`Account`, section 12), `first_time` (bool: the first sign-in that allows plan use; say "You're using your ChatGPT plan" once) |
 | `sign_out` | `provider`, `revoked` (bool: the provider confirmed it; when false the tokens are still gone from this computer), `account` (`Account`) |
+| `bench` | `model`, `read_tps` (float), `gen_tps` (float): tokens a second, as written to config.toml |
 
 A key check is `done` whenever the provider answered, `check` saying how (a refused key
 too), and `failed` when it could not ask: an unknown provider, no key given or saved, or a
@@ -1017,6 +1060,10 @@ Passed through from the engine (`low-types`) with their serde shapes: enums are
 | `notice` | `{level, text}` | Host-wide, for a toast. |
 | `server` | `{model, state}` | A local model's server changed state: `model` is the local id, `state` a `LocalState` (section 8). |
 | `models_changed` | | Ask `models.list` again (section 8). |
+| `queue` | `{model, holder?, waiting?}` | Who has a local model and who waits for it (section 8). |
+
+An engine `AppEvent` `external` (a request from another process) is never sent as an
+`app.event`: the host sends it as `host.external` (section 8).
 
 **`LocalState`**: `{"type":"stopped"}` (not running: it starts when a session needs it,
 or on `models.run`), `{"type":"loading","data":{"needed_mib"?,"budget_mib"?}}` (starting;
@@ -1031,7 +1078,7 @@ Enums:
 
 | Type | Values |
 |---|---|
-| `SessionStatus` | `idle`, `starting` (resolving the model or starting a server), `running`, `needs_approval`, `asked`, `failed` (the last turn ended with an error), `finished` (a turn finished while the session was not on screen; until `session.seen`) |
+| `SessionStatus` | `idle`, `starting` (resolving the model or starting a server), `running`, `needs_approval`, `asked`, `failed` (the last turn ended with an error), `finished` (a turn finished while the session was not on screen; until `session.seen`), `queued` (waiting for a local model another session's turn holds) |
 | `PermissionMode` | `plan`, `ask`, `accept-edits`, `auto` |
 | `ReasoningLevel` | `off`, `low`, `medium`, `high`, `xhigh`, `max` |
 | `ToolKind` | `read_only`, `edit`, `execute`, `network`, `meta` |
@@ -1078,7 +1125,7 @@ may come out of order (`errors.jsonl` shows it).
 | File | Covers |
 |---|---|
 | `hello.jsonl` | `hello`, `ui.visible`, `shutdown` |
-| `sidebar.jsonl` | Projects and saved sessions (list, add, update, remove, rename, archive); a session running in the background (its row's `detail`, its turn failing, the re-list); open and close; the `notice` of a config.toml that does not parse; every `app.event` but `open_failed`, `server` and `models_changed` (those two are in `models.jsonl`) |
+| `sidebar.jsonl` | Projects and saved sessions (list, add, update, remove, rename, archive); a session running in the background (its row's `detail`, its turn failing, the re-list); open and close; the `notice` of a config.toml that does not parse; every `app.event` but `open_failed`, `server`, `models_changed` and `queue` (`server` and `models_changed` are in `models.jsonl`, `queue` in `queue.jsonl`) |
 | `chat_basic.jsonl` | The demo: hello, the sidebar, resume and attach, a streamed answer (reading progress, reasoning with `append` and `elapsed_ms`, markdown `blocks` from a tail), status events, `seen`, `detach` |
 | `chat_tools_approval.jsonl` | A new session, `@` completion and a mention (the message as typed with its file in `attachments`, then the notice), tool cells with their approvals (an allowed call runs at once, as phase `tool`), a plan (`todo`), an edit approval with a diff, a question (`ask`), an "always" approval and a command's streamed output, a risky command denied with feedback, changes, highlighted code, links, `cell_text`, `diff` |
 | `composer.jsonl` | Every `session.send` action and every `Op` and `Command`, with the cells and status they cause: dividers, reports, notices (`set_model` gets a warning), a compaction (busy while it runs, then a divider and a notice), interrupt, rewind |
@@ -1087,6 +1134,10 @@ may come out of order (`errors.jsonl` shows it).
 | `term_basic.jsonl` | The saved session in the terminal view, recorded from the host: `term.open`, wide glyphs from an input method, every input form, changed rows, a frame where only the cursor moved, inputs that change nothing, a full frame after a resize, close |
 | `settings.jsonl` | `settings.get` and `.set`, `prefs.set`, themes, keys, `rules.check` |
 | `models.jsonl` | The models to choose (`models.list`, before and after a `models_changed`), `models.run` with its `server` events, an overview with a running server's memory, sessions and queue, `models.stop`, then a local session that opens without starting a server and loads the model on its first message (`loading`, then `server`) |
+| `external.jsonl` | `host.external`: `low app PATH`, the `/app` hand-off with the server it started, and a plain focus |
+| `keys.jsonl` | `keymap.set` (chords, none, back to the default, errors), `settings.unset` (a key, a table, an error), and an attach reply with the user's `commands` |
+| `trust.jsonl` | A folder with `trust_pending`, answered "Don't trust" and later trusted with `projects.update` |
+| `queue.jsonl` | Two sessions on one local model: `queue` events and a `queued` status, then a `bench` job with its result |
 | `auth_chatgpt.jsonl` | Sign in with ChatGPT: `keys.status` before anyone signed in, a sign-in with its `open_url` cancelled while the browser is open, a sign-in that finishes (`first_time`), `keys.status` with the account, its model list, a consent request the user declines, sign-out, and `keys.status` after it |
 | `errors.jsonl` | Every error kind, an unknown method, bad params, a protocol mismatch, `cancelled` at shutdown, out-of-order replies |
 
@@ -1138,8 +1189,6 @@ Not part of version 1. Listed so the shapes can be agreed before anyone builds o
 | Server detail | `ServerStatus.memory_mb`?, `server.log {model, lines}` → `{"lines":[string]}` | The inspector's Model tab: memory bar and log tail (S5). |
 | Delete a model | `models.delete {id}` → `{}` | The model manager's Installed tab (S7). |
 | Large diffs | `Diff.truncated`? (bool) | Cap `session.diff` for huge files. |
-| External requests | notification `host.external` `{kind, …}` | Requests arriving on `app.sock` (`low app PATH`, `/app` hand-off). |
-| Key map edits | `keymap.set {action, chord}` → `{}` | The Keybindings settings page (S6). |
 | Resolved palette | `Theme.palette`?: every colour of the theme as `low_view::Palette` serialises it: `base` (the 20 roles of `colors`), the 11 derived roles (`sidebar`, `overlay`, `user_bubble`, `border_subtle`, `border_strong`, `text_strong`, `text_disabled`, `accent_hover`, `accent_pressed`, `on_accent`, `on_error`), the 11 layers as `{color, alpha}` (`hover`, `pressed`, `selected`, `accent_soft`, `success_soft`, `warning_soft`, `error_soft`, `diff_add_bg`, `diff_del_bg`, `scrim`, `shadow`), `high_contrast` and `dark` | UI spec D3: the Mac app draws a custom theme exactly as the other apps derive it; the generated Swift `Palette` decodes this shape. Sent with `hello` and `themes.get` (R2). Not in the fixtures until the Swift `Theme` carries it; the golden test leaves it out. A notification when the theme changes (the rest of D3) is not built. |
 | Discard a download | `jobs.discard {job}` → `{}` | The Downloads tab's Remove for a stopped download: forget it and delete its partial files (`Host::discard_job`). Not built. |
 | Mock model scripts | `low host --stdio --mock FILE`, below | For the self-test and the integration tests (R1; the host reads both forms). |

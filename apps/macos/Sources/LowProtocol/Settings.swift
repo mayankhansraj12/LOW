@@ -37,6 +37,25 @@ public struct SettingSet: Codable, Hashable, Sendable {
 }
 
 /// `prefs.set`: preferences shared with the terminal interface. Left out: unchanged.
+/// `settings.unset`: a key of config.toml, or a whole table, to take out.
+public struct KeyParams: Codable, Hashable, Sendable {
+    /// Dotted path, e.g. `default_effort`, `local.port`, `providers.work-proxy`.
+    public var key: String
+    public init(key: String) { self.key = key }
+}
+
+/// `keymap.set`: an action's chords in `[keys]`, `[]` for none, `nil` for its default.
+public struct KeymapSetParams: Codable, Hashable, Sendable {
+    /// An action of the keyboard map, e.g. `app.palette`.
+    public var action: String
+    public var chords: [String]?
+
+    public init(action: String, chords: [String]?) {
+        self.action = action
+        self.chords = chords
+    }
+}
+
 public struct PrefsParams: Codable, Hashable, Sendable {
     public var theme: String?
     public var showThinking: Bool?

@@ -85,10 +85,14 @@ public enum SessionStatus: String, WireEnum {
     case failed
     /// A turn finished while the session was not on screen (until `session.seen`).
     case finished
+    /// Waiting for a local model another session's turn holds.
+    case queued
     case unknown
 
     public var needsUser: Bool { self == .needsApproval || self == .asked }
-    public var isActive: Bool { [.starting, .running, .needsApproval, .asked].contains(self) }
+    public var isActive: Bool {
+        [.starting, .running, .needsApproval, .asked, .queued].contains(self)
+    }
 }
 
 public enum TodoStatus: String, WireEnum {
@@ -128,10 +132,13 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     public var lastOpened: Int
     public var pinned: Bool
     public var trusted: Bool
+    /// Nobody has said whether to trust the folder, and it has settings or commands of its
+    /// own: ask before its first session opens. Left out on the wire when false.
+    public var trustPending: Bool
 
     public init(
         id: ProjectID, path: String, name: String, lastOpened: Int, pinned: Bool = false,
-        trusted: Bool = false
+        trusted: Bool = false, trustPending: Bool = false
     ) {
         self.id = id
         self.path = path
@@ -139,6 +146,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         self.lastOpened = lastOpened
         self.pinned = pinned
         self.trusted = trusted
+        self.trustPending = trustPending
     }
 
     enum CodingKeys: String, CodingKey {
@@ -148,6 +156,29 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         case lastOpened = "last_opened"
         case pinned
         case trusted
+        case trustPending = "trust_pending"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(ProjectID.self, forKey: .id)
+        path = try c.decode(String.self, forKey: .path)
+        name = try c.decode(String.self, forKey: .name)
+        lastOpened = try c.decode(Int.self, forKey: .lastOpened)
+        pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+        trusted = try c.decodeIfPresent(Bool.self, forKey: .trusted) ?? false
+        trustPending = try c.decodeIfPresent(Bool.self, forKey: .trustPending) ?? false
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(path, forKey: .path)
+        try c.encode(name, forKey: .name)
+        try c.encode(lastOpened, forKey: .lastOpened)
+        try c.encode(pinned, forKey: .pinned)
+        try c.encode(trusted, forKey: .trusted)
+        if trustPending { try c.encode(true, forKey: .trustPending) }
     }
 }
 
@@ -762,6 +793,9 @@ public enum AppEvent: Codable, Hashable, Sendable {
     case server(model: String, state: LocalState)
     /// The models to choose changed beyond config.toml: ask `models.list` again.
     case modelsChanged
+    /// Who has a local model (`holder`) and who waits for it, first in line first;
+    /// `model` is the local id.
+    case queue(model: String, holder: SessionID? = nil, waiting: [SessionID] = [])
     /// An event this client does not know (from a newer host). Ignore it.
     case unknown(type: String)
 
@@ -813,6 +847,12 @@ public enum AppEvent: Codable, Hashable, Sendable {
                 state: try d.decode(LocalState.self, forKey: AnyKey("state")))
         case "models_changed":
             self = .modelsChanged
+        case "queue":
+            let d = try data()
+            self = .queue(
+                model: try d.decode(String.self, forKey: AnyKey("model")),
+                holder: try d.decodeIfPresent(SessionID.self, forKey: AnyKey("holder")),
+                waiting: try d.decodeIfPresent([SessionID].self, forKey: AnyKey("waiting")) ?? [])
         default:
             self = .unknown(type: type)
         }
@@ -868,6 +908,12 @@ public enum AppEvent: Codable, Hashable, Sendable {
             try d.encode(state, forKey: AnyKey("state"))
         case .modelsChanged:
             try c.encode("models_changed", forKey: .type)
+        case .queue(let model, let holder, let waiting):
+            try c.encode("queue", forKey: .type)
+            var d = data()
+            try d.encode(model, forKey: AnyKey("model"))
+            try d.encodeIfPresent(holder, forKey: AnyKey("holder"))
+            if !waiting.isEmpty { try d.encode(waiting, forKey: AnyKey("waiting")) }
         case .unknown(let type):
             try c.encode(type, forKey: .type)
         }
@@ -940,6 +986,57 @@ public enum LocalState: Codable, Hashable, Sendable {
             try d.encode(message, forKey: AnyKey("message"))
         case .unknown(let type):
             try c.encode(type, forKey: .type)
+        }
+    }
+}
+
+/// What another LOW process asks the app to do (`host.external`): `low app PATH`,
+/// `low app --resume ID`, `/app` in the terminal interface.
+public enum ExternalRequest: Codable, Hashable, Sendable {
+    /// Open a folder (adding it as a project), a saved session, or both, and come to the
+    /// front. `ownedServer`: the local model id of a server the sender started and hands
+    /// over.
+    case open(project: String? = nil, session: SessionID? = nil, ownedServer: String? = nil)
+    /// Come to the front.
+    case focus
+    /// A request this client does not know; ignore it.
+    case unknown(kind: String)
+
+    enum Keys: String, CodingKey {
+        case kind
+        case project
+        case session
+        case ownedServer = "owned_server"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        let kind = try c.decode(String.self, forKey: .kind)
+        switch kind {
+        case "open":
+            self = .open(
+                project: try c.decodeIfPresent(String.self, forKey: .project),
+                session: try c.decodeIfPresent(SessionID.self, forKey: .session),
+                ownedServer: try c.decodeIfPresent(String.self, forKey: .ownedServer))
+        case "focus":
+            self = .focus
+        default:
+            self = .unknown(kind: kind)
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .open(let project, let session, let ownedServer):
+            try c.encode("open", forKey: .kind)
+            try c.encodeIfPresent(project, forKey: .project)
+            try c.encodeIfPresent(session, forKey: .session)
+            try c.encodeIfPresent(ownedServer, forKey: .ownedServer)
+        case .focus:
+            try c.encode("focus", forKey: .kind)
+        case .unknown(let kind):
+            try c.encode(kind, forKey: .kind)
         }
     }
 }

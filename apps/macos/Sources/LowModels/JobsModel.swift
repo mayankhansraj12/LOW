@@ -542,6 +542,7 @@ extension JobsModel {
             case .validateKey(let provider, _), .listModels(let provider),
                 .signIn(let provider, _, _), .signOut(let provider):
                 provider
+            case .bench(let model): model
             case .unknown(let kind): kind
             }
         }

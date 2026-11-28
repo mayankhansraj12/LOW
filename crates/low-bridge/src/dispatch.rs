@@ -448,13 +448,7 @@ impl Ctx {
                     about: about.to_string(),
                 })
                 .collect(),
-            keymap: KEYMAP
-                .iter()
-                .map(|(action, chord)| KeyBinding {
-                    action: action.to_string(),
-                    chord: chord.to_string(),
-                })
-                .collect(),
+            keymap: keymap(),
         })
     }
 
@@ -747,19 +741,24 @@ const EOF_GRACE: Duration = Duration::from_secs(2);
 /// 8 GB or less: smaller windows, no highlighting, no animations.
 const LOW_MEMORY_MB: u64 = 8 * 1024;
 
-/// The app's default keys (`Hello.keymap`).
-const KEYMAP: &[(&str, &str)] = &[
-    ("send", "enter"),
-    ("newline", "shift+enter"),
-    ("interrupt", "esc"),
-    ("cycle_mode", "shift+tab"),
-    ("toggle_thinking", "ctrl+t"),
-    ("palette", "cmd+k"),
-    ("new_session", "cmd+n"),
-    ("terminal_view", "f2"),
-    ("inspector", "cmd+alt+i"),
-    ("settings", "cmd+,"),
-];
+/// The keyboard map in effect (`Hello.keymap`): every action of ui-spec.md 7.1 with its
+/// macOS chords, the protocol's one client being the Mac app. Seam S2: KEYS lays the
+/// user's `[keys]` over them.
+fn keymap() -> Vec<KeyBinding> {
+    use low_view::keymap::{Keymap, Platform};
+    let map = Keymap::new(Platform::Mac);
+    low_view::keymap::Action::ALL
+        .iter()
+        .map(|&a| {
+            let chords: Vec<String> = map.chords(a).iter().map(ToString::to_string).collect();
+            KeyBinding {
+                action: a.name().to_string(),
+                chord: chords.first().cloned().unwrap_or_default(),
+                chords: (chords.len() > 1).then_some(chords),
+            }
+        })
+        .collect()
+}
 
 fn total_ram_mb() -> u64 {
     static TOTAL: OnceLock<u64> = OnceLock::new();
@@ -869,12 +868,14 @@ pub(crate) async fn dispatch(ctx: &Arc<Ctx>, req: Request) -> Reply {
         R::ModelsOverview(_)
         | R::SettingsGet(_)
         | R::SettingsSet(_)
+        | R::SettingsUnset(_)
         | R::PrefsSet(_)
         | R::ThemesList(_)
         | R::ThemesGet(_)
         | R::KeysStatus(_)
         | R::KeysSet(_)
         | R::KeysRemove(_)
+        | R::KeymapSet(_)
         | R::RulesCheck(_) => routed(settings::handle(ctx, &req).await, &req),
         R::ModelsList(_) | R::ModelsRun(_) | R::ModelsStop(_) => {
             routed(local_ops::handle(ctx, &req).await, &req)

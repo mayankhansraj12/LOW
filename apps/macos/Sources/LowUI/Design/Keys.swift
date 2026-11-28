@@ -386,7 +386,15 @@ public struct Keymap: Hashable, Sendable {
     public init(_ bindings: [KeyBinding] = []) {
         var overrides: [String: KeyChord] = [:]
         for binding in bindings {
-            if let chord = KeyChord(wire: binding.chord) { overrides[binding.action] = chord }
+            guard let chord = KeyChord(wire: binding.chord) else { continue }
+            // `hello` lists every action; one still on its default chords is no override.
+            if let action = KeyAction(rawValue: binding.action), chord == action.defaultChord,
+                (binding.chords?.dropFirst().first).flatMap(KeyChord.init(wire:))
+                    == action.alternateChord
+            {
+                continue
+            }
+            overrides[binding.action] = chord
         }
         self.overrides = overrides
     }

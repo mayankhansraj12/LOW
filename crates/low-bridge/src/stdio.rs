@@ -292,7 +292,12 @@ impl Forwarder {
                     reserve = None;
                     let Some(permit) = permit else { return };
                     if let Some(e) = self.queue.pop_front() {
-                        drop(permit.send(Notification::AppEvent(e).to_line()));
+                        let n = match e {
+                            // A request from another process goes to the app on its own.
+                            AppEvent::External(r) => Notification::HostExternal(r),
+                            e => Notification::AppEvent(e),
+                        };
+                        drop(permit.send(n.to_line()));
                     }
                 }
                 c = ctl.recv() => match c {

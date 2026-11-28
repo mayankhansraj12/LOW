@@ -328,6 +328,9 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
     @ObservationIgnored private var nextToast = 1
     /// Projects with a `session.open` of ours under way: its failure is ours to show.
     @ObservationIgnored private var opening: [ProjectID: Int] = [:]
+    /// Requests from other LOW processes (`host.external`) that arrived before the start
+    /// finished; `AppModel+External.swift` serves them.
+    @ObservationIgnored var pendingExternal: [ExternalRequest] = []
     @ObservationIgnored private var focusedPane: Pane?
 
     public init(client: any LowClient, env: AppEnvironment) {
@@ -449,6 +452,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         client.start { [weak self] events in self?.apply(events) }
         await connect()
         await restore()
+        await serveExternal()
     }
 
     @discardableResult
@@ -1252,6 +1256,8 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             case .termExit(let exit):
                 // The session store shows the rich view again; the window remembers it.
                 window.setView(.rich, for: exit.id)
+            case .external(let request):
+                receiveExternal(request)
             case .session, .term, .job:
                 break
             }
@@ -1283,7 +1289,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             // asked for.
             if opening[project, default: 0] == 0 { toast(error, level: .error) }
         // The model list follows `server` and `models_changed` itself (`ModelChoices`).
-        case .status, .sessionOpened, .sessionClosed, .server, .modelsChanged, .unknown:
+        case .status, .sessionOpened, .sessionClosed, .server, .modelsChanged, .queue, .unknown:
             break
         }
     }

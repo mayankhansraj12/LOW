@@ -1,0 +1,9 @@
+{"dir":"c2h","note":"A folder with its own `.low/settings.toml` that nobody has decided about.","msg":{"id":1,"method":"projects.add","params":{"path":"/Users/demo/code/website"}}}
+{"dir":"h2c","msg":{"method":"app.event","params":{"type":"projects_changed"}}}
+{"dir":"h2c","note":"`trust_pending`: the app asks \"Trust this folder?\" before its first session opens. Until then its settings and commands are not used.","msg":{"id":1,"result":{"id":"9d41c7e2a0b3","path":"/Users/demo/code/website","name":"website","last_opened":1795773600,"pinned":false,"trusted":false,"trust_pending":true}}}
+{"dir":"c2h","note":"\"Don't trust\" (the default): the answer goes to `trust.toml`, and the folder is not asked about again.","msg":{"id":2,"method":"projects.update","params":{"id":"9d41c7e2a0b3","trusted":false}}}
+{"dir":"h2c","msg":{"method":"app.event","params":{"type":"projects_changed"}}}
+{"dir":"h2c","msg":{"id":2,"result":{"id":"9d41c7e2a0b3","path":"/Users/demo/code/website","name":"website","last_opened":1795773600,"pinned":false,"trusted":false}}}
+{"dir":"c2h","note":"Trusting it later, from Settings › Projects.","msg":{"id":3,"method":"projects.update","params":{"id":"9d41c7e2a0b3","trusted":true}}}
+{"dir":"h2c","msg":{"method":"app.event","params":{"type":"projects_changed"}}}
+{"dir":"h2c","msg":{"id":3,"result":{"id":"9d41c7e2a0b3","path":"/Users/demo/code/website","name":"website","last_opened":1795773600,"pinned":false,"trusted":true}}}

@@ -226,6 +226,13 @@ public enum RPC {
         public static let name = "settings.set"
     }
 
+    /// Take a key of config.toml out, or a whole table, keeping comments and layout.
+    public enum SettingsUnset: RPCMethod {
+        public typealias Params = KeyParams
+        public typealias Result = Empty
+        public static let name = "settings.unset"
+    }
+
     public enum PrefsSet: RPCMethod {
         public typealias Params = PrefsParams
         public typealias Result = Empty
@@ -262,6 +269,13 @@ public enum RPC {
         public static let name = "keys.remove"
     }
 
+    /// Give an action of the keyboard map its chords in `[keys]`, or its default back.
+    public enum KeymapSet: RPCMethod {
+        public typealias Params = KeymapSetParams
+        public typealias Result = Empty
+        public static let name = "keymap.set"
+    }
+
     public enum RulesCheck: RPCMethod {
         public typealias Params = RuleParams
         public typealias Result = RuleCheck
@@ -279,8 +293,9 @@ public enum RPC {
         TermOpen.self, TermInput.self, TermResize.self, TermClose.self,
         JobsStart.self, JobsCancel.self, JobsList.self, ModelsOverview.self, ModelsList.self,
         ModelsRun.self, ModelsStop.self,
-        SettingsGet.self, SettingsSet.self, PrefsSet.self, ThemesList.self, ThemesGet.self,
-        KeysStatus.self, KeysSet.self, KeysRemove.self, RulesCheck.self,
+        SettingsGet.self, SettingsSet.self, SettingsUnset.self, PrefsSet.self, ThemesList.self,
+        ThemesGet.self, KeysStatus.self, KeysSet.self, KeysRemove.self, KeymapSet.self,
+        RulesCheck.self,
     ]
 
     /// The method with this name, if protocol 1 has it.

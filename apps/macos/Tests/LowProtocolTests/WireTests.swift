@@ -69,8 +69,11 @@ struct WireTests {
         #expect(patch == .unknown(op: "splice"))
         let block = try decode(Block.self, #"{"kind":"math","spans":[{"t":"x²"}]}"#)
         #expect(block.kind == .unknown("math"))
-        let n = try decode(HostNotification.self, #"{"method":"host.external","params":{}}"#)
-        #expect(n == .unknown(method: "host.external"))
+        let n = try decode(HostNotification.self, #"{"method":"host.frobnicate","params":{}}"#)
+        #expect(n == .unknown(method: "host.frobnicate"))
+        let external = try decode(ExternalRequest.self, #"{"kind":"teleport","to":"mars"}"#)
+        #expect(external == .unknown(kind: "teleport"))
+        #expect(try decode(SessionStatus.self, #""queued""#).isActive)
         // An unknown field is ignored.
         let cell = try decode(
             Cell.self,
@@ -131,7 +134,7 @@ struct WireTests {
     func methodTable() {
         let names = RPC.all.map { $0.name }
         #expect(Set(names).count == names.count)
-        #expect(names.count == 41)
+        #expect(names.count == 43)
         #expect(RPC.SessionOpen.timeout == .seconds(180))
         #expect(RPC.SessionAttach.timeout == .seconds(10))
         #expect(RPC.method(named: "session.frobnicate") == nil)

@@ -1,0 +1,9 @@
+{"dir":"h2c","note":"Two sessions on one local model: the first one's turn holds it, so the second waits in line.","msg":{"method":"app.event","params":{"type":"queue","data":{"model":"granite-4.2-3b","holder":"20261128-1010-m4d2qa","waiting":["20261128-1012-x7p3vd"]}}}}
+{"dir":"h2c","msg":{"method":"app.event","params":{"type":"status","data":{"id":"20261128-1012-x7p3vd","status":"queued","detail":"Queued for granite-4.2-3b"}}}}
+{"dir":"h2c","note":"The first turn finished: the second session has the model now.","msg":{"method":"app.event","params":{"type":"status","data":{"id":"20261128-1010-m4d2qa","status":"finished","detail":"1 file changed"}}}}
+{"dir":"h2c","msg":{"method":"app.event","params":{"type":"queue","data":{"model":"granite-4.2-3b","holder":"20261128-1012-x7p3vd"}}}}
+{"dir":"h2c","msg":{"method":"app.event","params":{"type":"status","data":{"id":"20261128-1012-x7p3vd","status":"running","detail":"Reading 4.1K of 18K"}}}}
+{"dir":"h2c","note":"Nobody has the model any more.","msg":{"method":"app.event","params":{"type":"queue","data":{"model":"granite-4.2-3b"}}}}
+{"dir":"c2h","note":"Bench, from the model manager: it waits for the model like a turn, measures it twice, and writes both speeds to the model's entry in config.toml.","msg":{"id":1,"method":"jobs.start","params":{"spec":{"kind":"bench","model":"granite-4.2-3b"}}}}
+{"dir":"h2c","msg":{"id":1,"result":{"job":{"id":1,"spec":{"kind":"bench","model":"granite-4.2-3b"},"title":"Benchmark granite-4.2-3b","state":"running","done":0,"total":0,"started":1795773700,"updated":1795773700}}}}
+{"dir":"h2c","msg":{"method":"job.event","params":{"id":1,"spec":{"kind":"bench","model":"granite-4.2-3b"},"title":"Benchmark granite-4.2-3b","state":"done","done":0,"total":0,"message":"Reads 412.5 tokens a second, writes 38.2","result":{"kind":"bench","model":"granite-4.2-3b","read_tps":412.5,"gen_tps":38.2},"started":1795773700,"updated":1795773731}}}

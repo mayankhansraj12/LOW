@@ -428,6 +428,8 @@ impl SessionView {
             changes: view.sent_changes.iter().map(changed_file).collect(),
             pins: view.sent_pins.clone(),
             queued: view.sent_queued.clone(),
+            // Seam S2: KEYS lists the user's commands (`low_core::commands`).
+            commands: Vec::new(),
         };
         (view, attached)
     }

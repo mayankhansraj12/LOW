@@ -21,11 +21,15 @@ public struct SessionState: Codable, Hashable, Sendable {
     /// Proposed (UI spec 11.4, D9): messages waiting for the running turn, oldest first.
     /// `nil` when the host does not send them.
     public var queued: [QueuedMessage]?
+    /// The user's own commands this session can run, for help and `/` completion beside
+    /// `Hello.commands`. `nil` when there are none.
+    public var commands: [CommandInfo]?
 
     public init(
         id: SessionID, seq: Int = 0, title: String? = nil, cwd: String, totalCells: Int,
         cells: [Cell], status: Status, pending: [PendingView] = [], todos: [Todo] = [],
-        changes: [ChangedFile] = [], pins: [Pin]? = nil, queued: [QueuedMessage]? = nil
+        changes: [ChangedFile] = [], pins: [Pin]? = nil, queued: [QueuedMessage]? = nil,
+        commands: [CommandInfo]? = nil
     ) {
         self.id = id
         self.seq = seq
@@ -39,6 +43,7 @@ public struct SessionState: Codable, Hashable, Sendable {
         self.changes = changes
         self.pins = pins
         self.queued = queued
+        self.commands = commands
     }
 
     enum CodingKeys: String, CodingKey {
@@ -54,6 +59,7 @@ public struct SessionState: Codable, Hashable, Sendable {
         case changes
         case pins
         case queued
+        case commands
     }
 }
 
