@@ -335,7 +335,7 @@ Usage: low-app [OPTIONS] [FOLDER | low://LINK]
   -V, --version       print the version
   -h, --help          print this help
 
-LOW_RENDERER=glow|wgpu picks the renderer.";
+LOW_RENDERER=glow|wgpu picks the renderer; otherwise [app] renderer in config.toml does.";
 
 /// Low-memory mode for the host: `[app] low_memory`, or on at 8 GB or less when it is
 /// `auto` (ui-spec.md 10.3).
