@@ -64,6 +64,15 @@ public protocol WallClock: Sendable {
     func now() -> Date
 }
 
+/// Monotonic time and waiting, for anything that paces itself (the terminal view's resizes).
+/// Tests pass a `ManualTicker` and move its time on themselves.
+public protocol Ticker: Sendable {
+    /// Time since some fixed point; only differences mean anything.
+    func now() -> Duration
+    /// Wait until `now()` reaches `deadline`, or less when the task is cancelled.
+    func sleep(until deadline: Duration) async
+}
+
 /// What the host said in `hello`, shared by every model.
 @MainActor @Observable public final class HostInfo {
     public private(set) var hello: Hello?
@@ -97,11 +106,13 @@ public struct AppEnvironment: Sendable {
     public var urls: any URLOpener
     public var defaults: any Defaults
     public var clock: any WallClock
+    public var ticker: any Ticker
     public var info: HostInfo
 
     public init(
         notifier: any Notifier, clipboard: any Clipboard, folders: any FolderPicker,
-        urls: any URLOpener, defaults: any Defaults, clock: any WallClock, info: HostInfo
+        urls: any URLOpener, defaults: any Defaults, clock: any WallClock,
+        ticker: any Ticker = SystemTicker(), info: HostInfo
     ) {
         self.notifier = notifier
         self.clipboard = clipboard
@@ -109,17 +120,20 @@ public struct AppEnvironment: Sendable {
         self.urls = urls
         self.defaults = defaults
         self.clock = clock
+        self.ticker = ticker
         self.info = info
     }
 
     /// Fakes for tests and previews.
     @MainActor public static func testing(
-        hello: Hello? = nil, folder: URL? = nil, now: Date = Date(timeIntervalSince1970: 0)
+        hello: Hello? = nil, folder: URL? = nil, now: Date = Date(timeIntervalSince1970: 0),
+        ticker: any Ticker = SystemTicker()
     ) -> AppEnvironment {
         AppEnvironment(
             notifier: RecordingNotifier(), clipboard: MemoryClipboard(),
             folders: FixedFolderPicker(folder), urls: RecordingURLOpener(),
-            defaults: MemoryDefaults(), clock: FixedClock(now), info: HostInfo(hello: hello))
+            defaults: MemoryDefaults(), clock: FixedClock(now), ticker: ticker,
+            info: HostInfo(hello: hello))
     }
 }
 
@@ -172,4 +186,74 @@ public struct FixedClock: WallClock {
     public var date: Date
     public init(_ date: Date) { self.date = date }
     public func now() -> Date { date }
+}
+
+/// The system's monotonic clock.
+public struct SystemTicker: Ticker {
+    private let origin = ContinuousClock.now
+    public init() {}
+    public func now() -> Duration { ContinuousClock.now - origin }
+    public func sleep(until deadline: Duration) async {
+        let wait = deadline - now()
+        if wait > .zero { try? await Task.sleep(for: wait) }
+    }
+}
+
+/// A clock that stands still until `advance(by:)`: sleepers whose time has come wake then,
+/// in order. A cancelled sleeper wakes at once.
+public final class ManualTicker: Ticker, @unchecked Sendable {
+    private struct Sleeper {
+        var id: Int
+        var deadline: Duration
+        var wake: CheckedContinuation<Void, Never>
+    }
+
+    private let lock = NSLock()
+    private var time: Duration = .zero
+    private var sleepers: [Sleeper] = []
+    private var nextID = 0
+
+    public init() {}
+
+    public func now() -> Duration { lock.withLock { time } }
+
+    /// How many are asleep.
+    public var sleeping: Int { lock.withLock { sleepers.count } }
+
+    public func sleep(until deadline: Duration) async {
+        let id = lock.withLock {
+            nextID += 1
+            return nextID
+        }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (wake: CheckedContinuation<Void, Never>) in
+                let now: Bool = lock.withLock {
+                    if deadline <= time || Task.isCancelled { return true }
+                    sleepers.append(Sleeper(id: id, deadline: deadline, wake: wake))
+                    return false
+                }
+                if now { wake.resume() }
+            }
+        } onCancel: {
+            wakeUp { $0.id == id }
+        }
+    }
+
+    /// Move time on and wake everyone whose time has come.
+    public func advance(by duration: Duration) {
+        let now = lock.withLock {
+            time += duration
+            return time
+        }
+        wakeUp { $0.deadline <= now }
+    }
+
+    private func wakeUp(_ due: (Sleeper) -> Bool) {
+        let woken: [Sleeper] = lock.withLock {
+            let woken = sleepers.filter(due).sorted { $0.deadline < $1.deadline }
+            sleepers.removeAll(where: due)
+            return woken
+        }
+        for sleeper in woken { sleeper.wake.resume() }
+    }
 }

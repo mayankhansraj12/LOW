@@ -12,10 +12,12 @@ import Testing
 struct TerminalModelTests {
     let sid: SessionID = "20261127-0915-k3f9aq"
 
-    private func fixtureModel() throws -> (FakeHost, SessionModel) {
+    private func fixtureModel(ticker: any Ticker = SystemTicker()) throws -> (
+        FakeHost, SessionModel
+    ) {
         let host = FakeHost()
         FixturePlayer.install(try Fixture.named("term_basic"), on: host)
-        let model = SessionModel(id: sid, client: host, env: .testing())
+        let model = SessionModel(id: sid, client: host, env: .testing(ticker: ticker))
         host.start { events in
             for case .term(let frame) in events { model.apply(frame) }
         }
@@ -192,7 +194,10 @@ struct TerminalModelTests {
 
     @Test("the first size opens; later sizes resize at most ten times a second; leaving closes")
     func openResizeClose() async throws {
-        let (host, model) = try fixtureModel()
+        // The resize pace runs on a clock of the test's own, so a busy machine changes
+        // nothing.
+        let ticker = ManualTicker()
+        let (host, model) = try fixtureModel(ticker: ticker)
         let term = model.terminal
         // Too small: nothing is opened.
         term.fit(TermGridSize(cols: 19, rows: 24))
@@ -203,17 +208,30 @@ struct TerminalModelTests {
         // A drag: many sizes at once become one resize, to the last.
         for cols in 81...100 { term.fit(TermGridSize(cols: cols, rows: 30)) }
         await term.idle()
+        #expect(term.resizePending)
         #expect(try sizes(host, "term.resize").isEmpty)
-        try await Task.sleep(for: TerminalModel.resizeInterval * 2)
-        await term.idle()
+        ticker.advance(by: TerminalModel.resizeInterval / 2)
+        await Task.yield()
+        #expect(term.resizePending)
+        #expect(try sizes(host, "term.resize").isEmpty)
+        ticker.advance(by: TerminalModel.resizeInterval / 2)
+        await term.resizeSent()
         await host.settle()
+        #expect(!term.resizePending)
         #expect(try sizes(host, "term.resize") == [TermGridSize(cols: 100, rows: 30)])
         #expect(term.cols == 100 && term.rows == 30)
         // The same size again sends nothing.
         term.fit(TermGridSize(cols: 100, rows: 30))
-        try await Task.sleep(for: TerminalModel.resizeInterval * 2)
-        await term.idle()
+        #expect(!term.resizePending)
+        ticker.advance(by: TerminalModel.resizeInterval * 2)
+        await term.resizeSent()
         #expect(try sizes(host, "term.resize").count == 1)
+        // A size a full interval after the last resize goes at once.
+        term.fit(TermGridSize(cols: 90, rows: 30))
+        #expect(!term.resizePending)
+        await term.idle()
+        await host.settle()
+        #expect(try sizes(host, "term.resize").last == TermGridSize(cols: 90, rows: 30))
 
         term.leave()
         await term.idle()

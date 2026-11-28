@@ -50,7 +50,7 @@ import Observation
     /// The size the area has room for, and the last one asked of the host.
     @ObservationIgnored private var wanted: TermGridSize?
     @ObservationIgnored private var requested: TermGridSize?
-    @ObservationIgnored private var lastResize: ContinuousClock.Instant?
+    @ObservationIgnored private var lastResize: Duration?
     @ObservationIgnored private var deferredResize: Task<Void, Never>?
     /// Wheel movement not yet a whole line.
     @ObservationIgnored private var wheel: Double = 0
@@ -71,7 +71,7 @@ import Observation
         guard active else {
             active = true
             requested = size
-            lastResize = ContinuousClock.now
+            lastResize = env.ticker.now()
             enqueue(.open(size))
             return
         }
@@ -100,13 +100,24 @@ import Observation
         while let pump { await pump.value }
     }
 
+    /// A resize is waiting for its turn (at most ten a second).
+    public var resizePending: Bool { deferredResize != nil }
+
+    /// Wait for a resize waiting for its turn to be sent and answered. (Tests, after moving
+    /// a `ManualTicker` on.)
+    public func resizeSent() async {
+        while let deferredResize { await deferredResize.value }
+        await idle()
+    }
+
     private func resizeIfNeeded() {
         guard active, let wanted, wanted != requested, deferredResize == nil else { return }
-        let now = ContinuousClock.now
+        let ticker = env.ticker
+        let now = ticker.now()
         if let last = lastResize, now - last < Self.resizeInterval {
-            let wait = Self.resizeInterval - (now - last)
+            let due = last + Self.resizeInterval
             deferredResize = Task { [weak self] in
-                try? await Task.sleep(for: wait)
+                await ticker.sleep(until: due)
                 guard !Task.isCancelled, let self else { return }
                 self.deferredResize = nil
                 self.resizeIfNeeded()
