@@ -243,35 +243,22 @@ fn tab_bar(
     let tabs = InspectorTab::ALL.map(|t| {
         let tab = Tab::new(t.name()).icon(t.icon());
         match t {
-            InspectorTab::Changes if files > 0 => tab.badge(Badge::count(files)),
-            InspectorTab::Plan if total > 0 => tab.badge(Badge::text(format!("{done}/{total}"))),
+            InspectorTab::Changes if files > 0 => {
+                tab.badge_said(Badge::count(files), files_word(files))
+            }
+            InspectorTab::Plan if total > 0 => tab.badge_said(
+                Badge::text(format!("{done}/{total}")),
+                format!("{done} of {total}"),
+            ),
             _ => tab,
         }
     });
     let mut index = input.tab.index();
-    let resp = ui.add(
+    ui.add(
         Tabs::new(names::INSPECTOR, &mut index, tabs)
             .header_band()
             .icons_only(narrow),
     );
-    // The tab bar names each tab by its label; its badge goes to the tab's value. Tabs are
-    // `resp.id.with(index)` (`widgets/tabs.rs`).
-    let spoken = [
-        (
-            InspectorTab::Changes,
-            (files > 0).then(|| files_word(files)),
-        ),
-        (
-            InspectorTab::Plan,
-            (total > 0).then(|| format!("{done} of {total}")),
-        ),
-    ];
-    for (t, value) in spoken {
-        if let Some(v) = value {
-            ui.ctx()
-                .accesskit_node_builder(resp.id.with(t.index()), |n| n.set_value(v));
-        }
-    }
     let tab = InspectorTab::ALL
         .get(index)
         .copied()
@@ -286,7 +273,7 @@ fn tab_bar(
 // Pieces the tabs share
 
 /// "1 file", "2 files".
-pub(crate) fn files_word(n: usize) -> String {
+pub fn files_word(n: usize) -> String {
     if n == 1 {
         "1 file".to_string()
     } else {

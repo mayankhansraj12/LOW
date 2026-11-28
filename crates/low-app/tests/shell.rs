@@ -1101,7 +1101,7 @@ Button Inspector (on)
 Button More actions
 ProgressIndicator Loading
 TabList Inspector
-  Tab Changes (selected)
+  Tab Changes = 2 files (selected)
   Tab Plan
   Tab Context
   Tab Model

@@ -18,6 +18,8 @@ pub struct Tab<'a> {
     pub label: Cow<'a, str>,
     pub icon: Option<Icon>,
     pub badge: Option<Badge>,
+    /// The badge as a screen reader says it: "2 files", "3 of 5" (ui-spec.md 8.3).
+    pub spoken: Option<Cow<'a, str>>,
     pub enabled: bool,
 }
 
@@ -27,6 +29,7 @@ impl<'a> Tab<'a> {
             label: label.into(),
             icon: None,
             badge: None,
+            spoken: None,
             enabled: true,
         }
     }
@@ -40,6 +43,13 @@ impl<'a> Tab<'a> {
     /// A badge 6 after the label ("2 files", "3 of 5").
     pub fn badge(mut self, badge: Badge) -> Self {
         self.badge = Some(badge);
+        self
+    }
+
+    /// A badge and how it is said: "2 files" for `2`, "3 of 5" for `3/5`.
+    pub fn badge_said(mut self, badge: Badge, spoken: impl Into<Cow<'a, str>>) -> Self {
+        self.badge = Some(badge);
+        self.spoken = Some(spoken.into());
         self
     }
 
@@ -222,7 +232,12 @@ impl Widget for Tabs<'_> {
             }
             let label = tab.label.to_string();
             let selected = i == *self.value;
-            tr.widget_info(|| WidgetInfo::labeled(Role::Tab, on, &label));
+            let spoken = tab.spoken.as_ref().map(|s| s.to_string());
+            tr.widget_info(|| {
+                let mut info = WidgetInfo::labeled(Role::Tab, on, &label);
+                info.current_text_value = spoken.clone();
+                info
+            });
             ui.ctx()
                 .accesskit_node_builder(tr.id, |n| n.set_selected(selected));
             if self.icons_only {

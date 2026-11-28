@@ -524,11 +524,16 @@ fn inspector_body(
         .unwrap_or_default();
     let mut changes = Tab::new("Changes").icon(Icon::Diff);
     if facts.files > 0 {
-        changes = changes.badge(Badge::count(facts.files));
+        let said = inspector::files_word(facts.files);
+        changes = changes.badge_said(Badge::count(facts.files), said);
     }
     let mut plan = Tab::new("Plan").icon(Icon::Plan);
     if facts.todos > 0 {
-        plan = plan.badge(Badge::text(format!("{}/{}", facts.todos_done, facts.todos)));
+        let (done, all) = (facts.todos_done, facts.todos);
+        plan = plan.badge_said(
+            Badge::text(format!("{done}/{all}")),
+            format!("{done} of {all}"),
+        );
     }
     let tabs = [
         changes,
