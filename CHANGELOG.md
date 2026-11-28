@@ -7,6 +7,17 @@ All notable changes to LOW are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Usage history** (seam). Every model request's tokens, and its cost when a price applies,
+  are kept on this computer in `<state>/usage/` and in the session's log, for the coming
+  Usage screen and `low usage`. Nothing is sent anywhere; `[usage] record = false` turns it
+  off. Prices come from a table shipped with LOW (Anthropic and OpenAI list prices, each
+  with the date it was read and its page; cache writes at both lifetimes; OpenAI prompts
+  over 272K tokens have no price), with `[[prices]]` in config.toml winning over it. A
+  ChatGPT plan is "Included in your ChatGPT plan"; local models are "Local". `cargo xtask
+  prices-check` lists prices older than 90 days. Host protocol: `usage.summary`,
+  `usage.records`, `usage.export`, `usage.prices`, `usage.update_prices`, the
+  `usage_import` job, `Status.billing` and `Status.price`, the error kinds `offline`,
+  `not_configured` and `invalid`.
 - **MCP servers.** LOW connects to Model Context Protocol servers over stdio and Streamable
   HTTP. It supports revision 2026-07-28 and the 2025-11-25 line, and finds out which one a
   server speaks. Their tools appear as `mcp__server__tool`, and the caps keep tool specs
@@ -168,6 +179,11 @@ All notable changes to LOW are documented here. The format follows
   `LOW.app`, and `low` is built without egui. `low gui` is now an alias of `low app`.
 
 ### Fixed
+- **A live session counted each request twice.** Its requests now match what the session
+  shows after a resume (`/stats`, the inspector, `stats.requests`).
+- **Compaction's own request was not counted.** A turn that compacted, and the session's
+  totals, now include the summary request; a `/compact` between turns counts at once and
+  after a resume.
 - Saved keys (`low auth set openai|openrouter`) are used for the built-in OpenAI and
   OpenRouter providers, not just environment variables.
 - `headers` and per-model `context_window` in `[providers.<id>]` now take effect.
