@@ -1,27 +1,43 @@
+import AppKit
 import LowClient
 import LowModels
 import LowProtocol
 import LowUI
 import SwiftUI
 
-/// The app's scenes: one main window and Settings. `main.swift` starts it. (Package S2 adds
-/// the menus and commands from `Hello.keymap`, the app delegate and window state.)
+/// The app's scenes: one main window and Settings, with the menu bar of `AppCommands`.
+/// `main.swift` starts it.
 struct LowApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model: AppModel
     private let selfTest: SelfTest?
 
     init() {
         let options = Launch.options
-        let model = AppModel(client: makeClient(options), env: .live())
+        var env = AppEnvironment.live()
+        if options.demo || options.selfTest {
+            // A recorded or scripted run keeps its window state to itself.
+            env.defaults = MemoryDefaults()
+        }
+        let model = AppModel(client: makeClient(options), env: env)
+        if !options.demo {
+            // The demo's folders are not on this machine.
+            model.sidebar.folderExists = { FileManager.default.fileExists(atPath: $0) }
+        }
         _model = State(initialValue: model)
         selfTest = options.selfTest ? SelfTest(model: model, options: options) : nil
+        // Full screen yes, window tabs no (9.2).
+        NSWindow.allowsAutomaticWindowTabbing = false
     }
 
     var body: some Scene {
         Window("LOW", id: "main") {
             RootView(model: model)
-                .frame(minWidth: 720, minHeight: 480)
-                .onAppear { selfTest?.windowAppeared() }
+                .onAppear {
+                    delegate.model = model
+                    AlternateKeys.install(model)
+                    selfTest?.windowAppeared()
+                }
                 .task {
                     await model.start()
                     if let selfTest {
@@ -31,11 +47,34 @@ struct LowApp: App {
                     }
                 }
         }
-        .defaultSize(width: 1100, height: 720)
+        .defaultSize(width: PaneRule.windowDefaultWidth, height: PaneRule.windowDefaultHeight)
+        .windowResizability(.contentMinSize)
+        .windowToolbarStyle(.unified(showsTitle: false))
+        .commands { AppCommands(model: model) }
 
         Settings {
             SettingsView(model: model.settings)
+                .lowRoot(model.look)
+                .environment(\.keymap, model.keymap)
         }
+    }
+}
+
+/// Quitting while sessions work asks first (7.8): "2 sessions are still working. They stop
+/// now and can be resumed later."
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+    var model: AppModel?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let model, model.workingCount > 0 else { return .terminateNow }
+        let count = model.workingCount
+        let alert = NSAlert()
+        alert.messageText = AppModel.stillWorking(count)
+        alert.informativeText =
+            (count == 1 ? "It stops" : "They stop") + " now and can be resumed later."
+        alert.addButton(withTitle: "Quit")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
     }
 }
 
