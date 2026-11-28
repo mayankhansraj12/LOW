@@ -316,6 +316,11 @@ impl ContextEngine {
         self.push(Origin::Assistant, msg)
     }
 
+    /// [`Self::push_assistant`], with how frontends show it (how long it reasoned).
+    pub fn push_assistant_shown(&mut self, msg: Message, shown: Shown) -> TranscriptItem {
+        self.push_shown(Origin::Assistant, msg, shown)
+    }
+
     /// Keep how a tool call went with the answer `item` that made it (what frontends show;
     /// the model reads nothing new).
     pub fn note_tool(&mut self, item: ItemId, call: CallSummary) {
@@ -482,6 +487,35 @@ impl ContextEngine {
         self.last_prompt = reported;
         self.last_output = usage.output as u32;
         self.last_len = included_items;
+    }
+
+    /// Use another policy from now on: the model's real window became known, or the session
+    /// moved to another model. What was sent stays as it is; only the budgets change.
+    pub fn set_policy(&mut self, policy: ContextPolicy) {
+        self.policy = policy;
+    }
+
+    /// Forget what the provider reported of earlier requests, and the tokenizer's measured
+    /// ratio: another model reads the conversation next, with a tokenizer and a cache of
+    /// its own. Counts are estimates again until its first answer.
+    pub fn forget_usage(&mut self) {
+        self.calib = Calibrator::default();
+        self.last_prompt = 0;
+        self.last_output = 0;
+        self.last_len = 0;
+        for it in &mut self.items {
+            it.tokens.exact = false;
+        }
+    }
+
+    /// About how many tokens `text` is, at the measured ratio.
+    pub fn tokens_of(&self, text: &str) -> u32 {
+        tokens::estimate(text, self.calib.ratio())
+    }
+
+    /// About how many bytes of text make one token, as measured so far.
+    pub fn bytes_per_token(&self) -> f32 {
+        self.calib.ratio()
     }
 
     pub fn set_read_tps(&mut self, tps: f32) {
@@ -739,5 +773,29 @@ mod tests {
         assert!(e.rewind_to(b.id));
         assert_eq!(e.items().len(), 2);
         assert_eq!(e.items()[0].id, a.id);
+    }
+
+    #[test]
+    fn a_new_policy_changes_the_budgets_and_forgetting_usage_goes_back_to_estimates() {
+        let mut e = engine(true);
+        e.push_user("hello".into());
+        e.observe_usage(
+            &Usage {
+                input: 500,
+                ..Default::default()
+            },
+            1,
+        );
+        assert_eq!(e.meter().used, 500);
+        let wider =
+            ContextPolicy::new(true, 131_072, 8192, 118.0, &ContextConfig::default(), false);
+        let compact_at = wider.compact_at;
+        e.set_policy(wider);
+        let m = e.meter();
+        assert_eq!((m.window, m.compact_at, m.used), (131_072, compact_at, 500));
+        e.forget_usage();
+        let m = e.meter();
+        assert!(m.used < 500 && m.cached_prefix == 0, "{m:?}");
+        assert!(e.items().iter().all(|i| !i.tokens.exact));
     }
 }
