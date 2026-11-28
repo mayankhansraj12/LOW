@@ -54,8 +54,8 @@ struct LowApp: App {
         .commands { AppCommands(model: model) }
 
         Settings {
-            SettingsView(model: model.settings)
-                .lowRoot(model.look)
+            // It sets its own look from the settings it shows.
+            SettingsRoot(model: model)
                 .environment(\.keymap, model.keymap)
         }
     }
