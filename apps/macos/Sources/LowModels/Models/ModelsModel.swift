@@ -318,11 +318,16 @@ import Observation
     /// "Open the log file": the model's newest server log, `<state>/logs/server-<id>-<time>.log`
     /// (the folder when there is none).
     public func openLog(_ id: String) {
-        guard let state = env.info.hello?.paths.state else { return }
+        if let url = Self.logURL(of: id, env: env) { env.urls.open(url) }
+    }
+
+    /// A model's newest server log, or the logs folder when it has none; `nil` before
+    /// `hello`.
+    public static func logURL(of id: String, env: AppEnvironment) -> URL? {
+        guard let state = env.info.hello?.paths.state else { return nil }
         let folder = URL(fileURLWithPath: state, isDirectory: true).appendingPathComponent("logs")
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        let file = Self.newestLog(of: id, in: names).map { folder.appendingPathComponent($0) }
-        env.urls.open(file ?? folder)
+        return newestLog(of: id, in: names).map { folder.appendingPathComponent($0) } ?? folder
     }
 
     /// The newest of a model's server logs among file names: `server-<id>-<unix time>.log`,

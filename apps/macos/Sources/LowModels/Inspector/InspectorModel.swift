@@ -77,6 +77,9 @@ public enum DiffLoad: Equatable, Sendable {
 
     /// Where a cloud model's key comes from, once asked (`keys.status`).
     public private(set) var key: KeyStatus?
+    /// The last lines of the session's local model's server log (`server.log`), once
+    /// asked; empty when it has none or the host does not serve it.
+    public private(set) var serverLog: [String] = []
 
     // MARK: Hooks
 
@@ -148,6 +151,25 @@ public enum DiffLoad: Equatable, Sendable {
     public func stopModel() {
         guard canStopModel, let status, let local = ModelFacts.localID(status) else { return }
         onStopModel?(local)
+    }
+
+    /// How many lines of the server log the Model tab shows (6.1.5).
+    public static let serverLogLines = 50
+
+    /// The disclosure "Server log" opened: read the local model's log's last lines.
+    public func loadServerLog() async {
+        guard let status, let local = ModelFacts.localID(status),
+            let lines = try? await client.serverLog(local, lines: Self.serverLogLines)
+        else { return }
+        if lines != serverLog { serverLog = lines }
+    }
+
+    /// "Open the log file".
+    public func openServerLog() {
+        guard let status, let local = ModelFacts.localID(status),
+            let url = ModelsModel.logURL(of: local, env: env)
+        else { return }
+        env.urls.open(url)
     }
     /// The session is in plan mode: the Plan tab says nothing changes until a plan is
     /// approved.

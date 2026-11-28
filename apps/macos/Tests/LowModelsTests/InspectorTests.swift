@@ -379,6 +379,30 @@ struct InspectorTests {
         #expect(inspector.planMode)
     }
 
+    @Test("the Model tab reads the local model's server log; a cloud model has none")
+    func serverLog() async throws {
+        let host = scripted()
+        let paths = HostPaths(config: "/c", data: "/d", state: "/s", cache: "/k")
+        let env = AppEnvironment.testing(
+            hello: Hello(
+                version: "0", hasConfig: true, totalRamMb: 1, paths: paths, theme: .lowDark))
+        let model = try await session(host, state(model: "local/granite-4.2-3b"), env: env)
+        let inspector = model.inspector
+        // Until the host serves `server.log`, nothing.
+        await inspector.loadServerLog()
+        #expect(inspector.serverLog.isEmpty)
+        host.reply(RPC.ServerLog.self, with: ServerLog(lines: ["main: server is listening"]))
+        await inspector.loadServerLog()
+        #expect(host.params(of: "server.log").last == ["model": "granite-4.2-3b", "lines": 50])
+        #expect(inspector.serverLog == ["main: server is listening"])
+        inspector.openServerLog()
+        #expect((env.urls as? RecordingURLOpener)?.opened.last?.path == "/s/logs")
+
+        let cloud = try await session(scripted(), state(model: "anthropic/claude-opus-5-5"))
+        await cloud.inspector.loadServerLog()
+        #expect(cloud.inspector.serverLog.isEmpty)
+    }
+
     // MARK: Rewind
 
     @Test("the rewind dialog asks for a preview, shows its files and sends the chosen flags")

@@ -5,12 +5,18 @@ import SwiftUI
 /// The Model tab (ui-spec 6.1.5): a card for the model the session runs on and a card for
 /// the session's totals. A local model that runs or loads has "Stop model".
 ///
+/// A local model's card has the disclosure "Server log": the last 50 lines on a `surface`
+/// card at most 240 high, and a ghost "Open the log file".
+///
 /// Not drawn until the host sends what they need (UI spec 11.4, D8): the memory-fit bar,
-/// the server log and "Open the log file", the KV cache type, and the sessions waiting for
-/// the model.
+/// the KV cache type, and the sessions waiting for the model.
 struct ModelPanel: View {
     let model: InspectorModel
+    @State private var logOpen = false
     @Environment(\.look) private var look
+
+    static let serverLog = "Server log"
+    static let openLogFile = "Open the log file"
 
     static let modelCard = "Model"
     static let sessionCard = "This session"
@@ -82,6 +88,7 @@ struct ModelPanel: View {
                     if let key = model.key.flatMap(ModelFacts.key) { muted(key) }
                     if let cost = facts.cost { muted(cost) }
                 }
+                if facts.isLocal { serverLog }
                 let canStop = model.canStopModel && model.onStopModel != nil
                 if model.onOpenModels != nil || canStop {
                     HStack(spacing: Tokens.Space.sp8) {
@@ -96,6 +103,40 @@ struct ModelPanel: View {
                     }
                 }
             }
+        }
+    }
+
+    private var serverLog: some View {
+        Disclosure(isExpanded: $logOpen, name: ModelPanel.serverLog) {
+            Text(ModelPanel.serverLog)
+                .lowFont(.small)
+                .foregroundStyle(look.color(.textMuted))
+        } content: {
+            VStack(alignment: .leading, spacing: Tokens.Space.sp6) {
+                if !model.serverLog.isEmpty {
+                    ScrollView([.vertical, .horizontal]) {
+                        Text(model.serverLog.joined(separator: "\n"))
+                            .lowFont(.codeSmall)
+                            .foregroundStyle(look.color(.textMuted))
+                            .fixedSize()
+                            .textSelection(.enabled)
+                            .padding(Tokens.Space.sp8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .defaultScrollAnchor(.bottom)
+                    .frame(maxHeight: 240)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .background(
+                        RoundedRectangle(cornerRadius: Tokens.Radius.md, style: .continuous)
+                            .fill(look.color(.surface)))
+                }
+                LowButton(ModelPanel.openLogFile, variant: .ghost, size: .small) {
+                    model.openServerLog()
+                }
+            }
+        }
+        .onChange(of: logOpen) { _, open in
+            if open { Task { await model.loadServerLog() } }
         }
     }
 
