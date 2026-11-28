@@ -46,6 +46,8 @@ fn native_options(title: &str, size: [f32; 2]) -> eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(title)
             .with_app_id("low")
+            // The placeholder `cargo xtask icon` draws, until there is a real one.
+            .with_icon(Arc::new(crate::icon::icon_data()))
             .with_inner_size(size)
             // ui-spec.md 4.4: 480 x 360; below it the panes are drawers.
             .with_min_inner_size(low_view::tokens::Tokens::get().layout.window_min_egui),
@@ -313,9 +315,11 @@ impl SelfTest {
 
 const HELP: &str = "LOW: an AI agent harness that runs well on low-end machines.
 
-Usage: low-app [OPTIONS] [FOLDER]
+Usage: low-app [OPTIONS] [FOLDER | low://LINK]
 
   FOLDER              a project folder to open and start a session in
+  low://LINK          what a link opens: low://session/ID, low://project/PATH or
+                      low://open?project=PATH&session=ID; other links bring LOW forward
   -m, --model MODEL   provider/model for new sessions (default: default_model in config.toml)
   -r, --resume ID     open a saved session (of FOLDER's project, when FOLDER is given)
       --owned-server MODEL
@@ -354,6 +358,8 @@ pub fn main(args: Vec<String>, process_start: Instant) -> anyhow::Result<ExitCod
     let mut owned_server = None;
     let mut test = false;
     let mut case_names = Vec::new();
+    // A `low://` link the system opened LOW with (the desktop entry's `%u`).
+    let mut link: Option<Started> = None;
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -375,7 +381,27 @@ pub fn main(args: Vec<String>, process_start: Instant) -> anyhow::Result<ExitCod
                 owned_server = Some(it.next().context("--owned-server needs a model id")?);
             }
             s if s.starts_with('-') => anyhow::bail!("unknown option `{s}` (see --help)"),
-            s => folder = Some(PathBuf::from(s)),
+            s => match fx_ipc::link(s) {
+                Some(l) => link = Some(l),
+                None => folder = Some(PathBuf::from(s)),
+            },
+        }
+    }
+    // What a link names, unless the arguments named it already. A folder it names that is
+    // not there is left out: a link never stops the app from opening.
+    if let Some(l) = link {
+        resume = resume.or(l.resume);
+        if folder.is_none() {
+            folder = l.folder.filter(|f| {
+                let there = f.is_dir();
+                if !there {
+                    eprintln!(
+                        "low-app: the link names {}, which is not there",
+                        f.display()
+                    );
+                }
+                there
+            });
         }
     }
     let rt = tokio::runtime::Builder::new_multi_thread()

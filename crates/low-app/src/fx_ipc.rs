@@ -122,3 +122,128 @@ pub fn listen(
         }
     }
 }
+
+/// The scheme of the links the installers register LOW for.
+pub const SCHEME: &str = "low";
+
+/// What a `low://` link asks for: always the window, and a project or a session when it
+/// names one. Read as the app's own start-up arguments, so a running app is reached the
+/// same way ([`forward`]).
+///
+/// - `low://open?project=<path>&session=<id>`: either or both (percent-encoded).
+/// - `low://session/<id>`, `low://project/<path>`.
+/// - `low://` or anything else of the scheme: the window only.
+///
+/// `None`: not a `low:` link at all.
+pub fn link(url: &str) -> Option<Started> {
+    let (scheme, rest) = url.split_once(':')?;
+    if !scheme.eq_ignore_ascii_case(SCHEME) {
+        return None;
+    }
+    let rest = rest.trim_start_matches('/');
+    let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let path = path.split('#').next().unwrap_or("").trim_end_matches('/');
+    let mut out = Started::default();
+    let mut project = None;
+    let mut session = None;
+    match path.split_once('/') {
+        Some(("session", id)) => session = Some(decode(id)),
+        Some(("project", p)) => project = Some(decode(p)),
+        _ if path == "open" || path.is_empty() => {
+            for pair in query.split('#').next().unwrap_or("").split('&') {
+                match pair.split_once('=') {
+                    Some(("project", v)) => project = Some(decode(v)),
+                    Some(("session", v)) => session = Some(decode(v)),
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+    out.folder = project.filter(|p| !p.trim().is_empty()).map(PathBuf::from);
+    // A session id is letters, digits, `-` and `_` (`20261127-0915-k3f9aq`).
+    out.resume = session
+        .filter(|s| {
+            !s.is_empty()
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        })
+        .map(SessionId);
+    Some(out)
+}
+
+/// Percent-decoding (and `+` as a space in a query), leaving bad escapes as they are.
+fn decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+        match b[i] {
+            b'%' if i + 2 < b.len() => match (hex(b[i + 1]), hex(b[i + 2])) {
+                (Some(h), Some(l)) => {
+                    out.push(h * 16 + l);
+                    i += 3;
+                    continue;
+                }
+                _ => out.push(b'%'),
+            },
+            b'+' => out.push(b' '),
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn started(folder: Option<&str>, resume: Option<&str>) -> Option<Started> {
+        Some(Started {
+            folder: folder.map(PathBuf::from),
+            resume: resume.map(|s| SessionId(s.into())),
+            owned_server: None,
+        })
+    }
+
+    #[test]
+    fn low_links_name_a_session_a_project_or_only_the_window() {
+        assert_eq!(
+            link("low://session/20261127-0915-k3f9aq"),
+            started(None, Some("20261127-0915-k3f9aq"))
+        );
+        assert_eq!(
+            link("low://open?project=%2FUsers%2Fdemo%2Fcode%2Fapi%20server&session=abc-1"),
+            started(Some("/Users/demo/code/api server"), Some("abc-1"))
+        );
+        assert_eq!(
+            link("low://project/%2Fwork%2Fnotes-site"),
+            started(Some("/work/notes-site"), None)
+        );
+        assert_eq!(link("LOW://open/"), started(None, None));
+        // Unknown, odd or unsafe parts are left out: the window only.
+        for url in [
+            "low://",
+            "low:",
+            "low://settings/providers",
+            "low://open?theme=dark",
+            "low://session/..%2F..%2Fetc",
+            "low://open?session=",
+            "low://open?project=%zz",
+        ] {
+            let s = link(url).unwrap_or_else(|| panic!("{url}"));
+            assert_eq!(s.resume, None, "{url}");
+            if url.ends_with("%zz") {
+                assert_eq!(s.folder, Some(PathBuf::from("%zz")));
+            } else {
+                assert_eq!(s.folder, None, "{url}");
+            }
+        }
+        // Not a link: a folder, as before.
+        assert_eq!(link("/Users/demo/code"), None);
+        assert_eq!(link("C:\\work"), None);
+        assert_eq!(link("lowfolder"), None);
+    }
+}
