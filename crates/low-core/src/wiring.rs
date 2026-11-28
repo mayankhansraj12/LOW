@@ -1,9 +1,12 @@
 //! Turning a model request and the config into a concrete provider + model, and a session
 //! request into an [`EngineConfig`]. Shared by the CLI, the TUI and the app.
 
-use crate::config::{Config, Paths, ProviderType, SamplingProfiles, ThinkingProfile};
+use crate::auth::oauth::AuthEndpoints;
+use crate::config::{
+    Config, Paths, ProviderConfig, ProviderType, SamplingProfiles, ThinkingProfile,
+};
 use crate::engine::EngineConfig;
-use crate::secrets;
+use crate::secrets::{self, Keys};
 use anyhow::{Context, bail};
 use low_providers::Provider;
 use low_providers::http::Secret;
@@ -50,10 +53,11 @@ fn anthropic_target(
     base_url: Option<&str>,
     env_var: Option<&str>,
     cfg: &Config,
-    paths: &Paths,
+    keys: &Keys,
 ) -> anyhow::Result<Target> {
-    let (key, _) =
-        secrets::lookup(id, ProviderType::Anthropic, env_var, paths).ok_or_else(|| {
+    let (key, _) = keys
+        .lookup(id, ProviderType::Anthropic, env_var)
+        .ok_or_else(|| {
             anyhow::anyhow!(
                 "no Anthropic API key: set ANTHROPIC_API_KEY or run `low auth set {id}`"
             )
@@ -78,11 +82,40 @@ fn anthropic_target(
 
 const DEFAULT_LOCAL_URL: &str = "http://127.0.0.1:8080/v1";
 
+/// A ChatGPT plan slot as a target. Bails, without the network, when the slot is not
+/// signed in or its plan use is off.
+fn chatgpt_target(
+    id: &str,
+    model: String,
+    pc: Option<&ProviderConfig>,
+    keys: &Keys,
+    ep: &AuthEndpoints,
+) -> anyhow::Result<Target> {
+    let _ = (id, model, pc, keys, ep);
+    bail!("signing in with ChatGPT is not implemented yet")
+}
+
+/// [`resolve_in`] with the process's default keychain and the production sign-in
+/// endpoints.
 pub async fn resolve(
     req: &ModelRequest,
     cfg: &Config,
     paths: &Paths,
     on_server: ServerProgress<'_>,
+) -> anyhow::Result<Target> {
+    let keys = Keys::new(paths);
+    resolve_in(req, cfg, paths, on_server, &keys, &AuthEndpoints::default()).await
+}
+
+/// The provider and model for `req`, with saved keys and sign-ins read through `keys` and
+/// ChatGPT reached at `ep`.
+pub async fn resolve_in(
+    req: &ModelRequest,
+    cfg: &Config,
+    paths: &Paths,
+    on_server: ServerProgress<'_>,
+    keys: &Keys,
+    ep: &AuthEndpoints,
 ) -> anyhow::Result<Target> {
     if let Some(url) = &req.base_url {
         let key = req
@@ -121,8 +154,9 @@ pub async fn resolve(
     };
 
     if let Some(pc) = cfg.providers.get(&r.provider) {
-        let key =
-            secrets::lookup(&r.provider, pc.kind, pc.api_key_env.as_deref(), paths).map(|(k, _)| k);
+        let key = keys
+            .lookup(&r.provider, pc.kind, pc.api_key_env.as_deref())
+            .map(|(k, _)| k);
         let dialect = match pc.kind {
             ProviderType::LlamaServer => Dialect::LlamaServer,
             ProviderType::Ollama => Dialect::Ollama,
@@ -136,8 +170,11 @@ pub async fn resolve(
                     pc.base_url.as_deref(),
                     pc.api_key_env.as_deref(),
                     cfg,
-                    paths,
+                    keys,
                 );
+            }
+            ProviderType::Chatgpt => {
+                return chatgpt_target(&r.provider, r.model, Some(pc), keys, ep);
             }
         };
         let url = pc
@@ -166,7 +203,7 @@ pub async fn resolve(
             } else {
                 (ProviderType::Openrouter, Dialect::OpenRouter)
             };
-            let Some((key, _)) = secrets::lookup(&r.provider, kind, None, paths) else {
+            let Some((key, _)) = keys.lookup(&r.provider, kind, None) else {
                 bail!(
                     "no {0} API key: set {1} or run `low auth set {0}`",
                     r.provider,
@@ -218,7 +255,8 @@ pub async fn resolve(
             });
             Ok(t)
         }
-        "anthropic" => anthropic_target("anthropic", r.model, None, None, cfg, paths),
+        "anthropic" => anthropic_target("anthropic", r.model, None, None, cfg, keys),
+        "chatgpt" => chatgpt_target("chatgpt", r.model, None, keys, ep),
         other => {
             bail!("unknown provider `{other}`; add it under [providers.{other}] in config.toml")
         }

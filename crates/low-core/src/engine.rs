@@ -162,6 +162,8 @@ pub fn reasoning_control(cfg: &EngineConfig) -> Option<ReasoningControl> {
         // Chat Completions takes no effort together with tools, and LOW always sends tools;
         // Ollama has no portable control.
         ProviderKind::OpenAi | ProviderKind::Ollama => Some(ReasoningControl::fixed()),
+        // The ChatGPT plan route takes low, medium and high; higher levels send high.
+        ProviderKind::OpenAiResponses => Some(ReasoningControl::levels([Low, Medium, High])),
         ProviderKind::Mock => None,
     }
 }

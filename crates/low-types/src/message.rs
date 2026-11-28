@@ -23,6 +23,8 @@ pub enum ProviderKind {
     Anthropic,
     /// OpenAI's own API.
     OpenAi,
+    /// OpenAI's Responses API, used with a ChatGPT plan sign-in.
+    OpenAiResponses,
     /// Scripted provider used in tests.
     Mock,
 }
@@ -40,6 +42,7 @@ impl ProviderKind {
             Anthropic => 1,
             OpenAi => 2,
             Mock => 3,
+            OpenAiResponses => 4,
         };
         fam(self) == fam(other)
     }

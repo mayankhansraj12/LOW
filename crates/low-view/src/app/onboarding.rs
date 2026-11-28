@@ -498,7 +498,7 @@ impl Download {
     /// when it did.
     pub fn apply(&mut self, event: &JobEvent, now: f64) -> Option<Ended> {
         match event {
-            JobEvent::Started { .. } | JobEvent::Log { .. } => None,
+            JobEvent::Started { .. } | JobEvent::Log { .. } | JobEvent::OpenUrl { .. } => None,
             JobEvent::Progress { done, total, note } => {
                 self.done = *done;
                 self.total = *total;

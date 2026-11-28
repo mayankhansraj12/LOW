@@ -17,7 +17,7 @@ serde_json.workspace = true
 toml.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "process", "io-util", "fs"] }
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "process", "io-util", "fs", "net"] }
 tokio-util.workspace = true
 futures-util.workspace = true
 async-trait.workspace = true
@@ -35,6 +35,12 @@ shlex = "2.0.1"
 # OS keychain: Keychain Services on macOS, Credential Manager on Windows, and the Secret
 # Service over D-Bus (pure Rust, no libdbus) on Linux and the BSDs.
 keyring = { version = "4.2.0", default-features = false, features = ["v1"] }
+# Sign in with ChatGPT: PKCE, the host key and ID-token signatures (`ring`), base64url
+# (`base64`) and form bodies and query strings (`form_urlencoded`). All three are already
+# built for rustls, reqwest and url.
+ring = "0.17.14"
+base64 = "0.23.1"
+form_urlencoded = "1.2.3"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }

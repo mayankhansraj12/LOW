@@ -19,7 +19,8 @@ pub fn default_env_var(kind: ProviderType, provider_id: &str) -> Option<String> 
         ProviderType::Anthropic => "ANTHROPIC_API_KEY",
         ProviderType::Openai => "OPENAI_API_KEY",
         ProviderType::Openrouter => "OPENROUTER_API_KEY",
-        ProviderType::LlamaServer | ProviderType::Ollama => return None,
+        // ChatGPT signs in; it takes no API key.
+        ProviderType::LlamaServer | ProviderType::Ollama | ProviderType::Chatgpt => return None,
         ProviderType::OpenaiCompatible => {
             return match provider_id {
                 "groq" => Some("GROQ_API_KEY".into()),
@@ -40,6 +41,7 @@ pub fn builtin_kind(provider_id: &str) -> Option<ProviderType> {
         "openai" => ProviderType::Openai,
         "openrouter" => ProviderType::Openrouter,
         "ollama" => ProviderType::Ollama,
+        "chatgpt" => ProviderType::Chatgpt,
         _ => return None,
     })
 }
@@ -430,6 +432,62 @@ impl Keys {
         };
         let from_file = remove_from_file(&self.paths, provider_id)?;
         Ok(from_keychain? || from_file)
+    }
+
+    /// A named secret other than an API key (a sign-in record), from the keychain and
+    /// from `credentials.toml` (as `["<name>"] value = '…'`): every copy found, keychain
+    /// first. A keychain that fails is skipped.
+    pub fn secret_get(&self, name: &str) -> Vec<(String, KeySource)> {
+        let mut found = Vec::new();
+        if let Some(store) = &self.store {
+            match store.get(name) {
+                Ok(Some(v)) if !v.is_empty() => {
+                    found.push((v, KeySource::Keychain(store.name().to_string())));
+                }
+                Ok(_) => {}
+                Err(e) => tracing::debug!("keychain lookup for a saved sign-in failed: {e}"),
+            }
+        }
+        if let Some(v) = read_credentials(&self.paths)
+            .get(name)
+            .and_then(|t| t.get("value"))
+            .and_then(toml::Value::as_str)
+            .filter(|v| !v.is_empty())
+        {
+            found.push((v.to_string(), KeySource::File));
+        }
+        found
+    }
+
+    /// Save a named secret in the keychain, or in `credentials.toml` when there is no
+    /// keychain or it fails. A copy left in the file is removed once the keychain has it.
+    pub fn secret_set(&self, name: &str, value: &str) -> std::io::Result<Saved> {
+        let mut keychain_error = None;
+        if let Some(store) = &self.store {
+            match store.set(name, value) {
+                Ok(()) => {
+                    let _ = remove_from_file(&self.paths, name);
+                    return Ok(Saved::Keychain(store.name().to_string()));
+                }
+                Err(KeyStoreError::Unavailable(_)) => {}
+                Err(e) => keychain_error = Some(e.to_string()),
+            }
+        }
+        let mut creds = read_credentials(&self.paths);
+        let mut t = toml::Table::new();
+        t.insert("value".into(), toml::Value::String(value.to_string()));
+        creds.insert(name.to_string(), t);
+        write_credentials(&self.paths, &creds)?;
+        Ok(Saved::File {
+            path: credentials_path(&self.paths),
+            keychain_error,
+        })
+    }
+
+    /// Remove a named secret from the keychain and `credentials.toml`. Returns whether
+    /// there was one.
+    pub fn secret_remove(&self, name: &str) -> std::io::Result<bool> {
+        self.remove(name)
     }
 }
 

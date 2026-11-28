@@ -387,10 +387,12 @@ limits as `term.open`; `not_attached`.
 See sections 11 and 12 for the types.
 
 **`jobs.start`** `{"spec":JobSpec}` → `{"job":Job}`: `queued` for a download, `running`
-for a key check or a model list. Its `job.event`s follow, never before the reply.
-Starting a download that is already running returns that job. A `validate_key` without
-`key` checks the key saved for the provider. `bad_params` for a spec this host does not
-know, or a pull that names nothing.
+for a key check, a model list, a sign-in or a sign-out. Its `job.event`s follow, never
+before the reply. Starting a download that is already running returns that job, and so
+does starting a sign-in while one is running for the same provider. A sign-in ends by
+itself (`failed`) after 10 minutes without an answer from the browser. A `validate_key`
+without `key` checks the key saved for the provider. `bad_params` for a spec this host
+does not know, or a pull that names nothing.
 
 **`jobs.cancel`** `{"job":2}` → `{}` once the job has stopped (at most 5 s), after its
 `cancelled` `job.event`, so starting the spec again resumes the download instead of
@@ -436,16 +438,22 @@ where).
 
 **`keys.status`** `{}` → `{"keys":[KeyStatus]}`: where each provider's API key comes
 from, never the key itself: the built-in providers that take a key (`anthropic`,
-`openai`, `openrouter`), then those in `[providers]` (all but Ollama's, which take none),
-then any other with a key in `credentials.toml`.
+`openai`, `openrouter`), then those in `[providers]` (all but Ollama's, which take none,
+and ChatGPT's, which sign in), then any other with a key in `credentials.toml`. Then the
+providers that sign in, with `account`: the built-in `chatgpt` once someone has signed in
+to it (its registration is kept after sign-out), then every `[providers]` entry of type
+`chatgpt`. For them `source` says where the tokens are (`keychain`, `file`), or `missing`
+when there are none.
 
 **`keys.set`** `{"provider":"openrouter","key":"…"}` → `{}`. Stores the key in the keychain
 (or `credentials.toml`, mode 0600). The key is never logged, echoed or written to
-config.toml. `bad_params` for an empty key, or a provider id that is not letters, digits,
-`-` and `_`; `io` when it cannot be stored.
+config.toml. `bad_params` for an empty key, a provider id that is not letters, digits,
+`-` and `_`, or a provider that signs in (`chatgpt`: start a `sign_in` job instead); `io`
+when it cannot be stored.
 
 **`keys.remove`** `{"provider":"work-proxy"}` → `{}`: from the keychain and
-`credentials.toml`. Removing a key that is not there is not an error.
+`credentials.toml`. Removing a key that is not there is not an error. `bad_params` for a
+provider that signs in (start a `sign_out` job instead).
 
 **`rules.check`** `{"rule":"bash(cargo test*)"}` → `{"ok":true}`, or
 ``{"ok":false,"error":"missing `)` at the end of `bash(cargo test`"}``. Checks a permission
@@ -797,20 +805,25 @@ same. If the session closes, its terminal view ends: the grid keeps its last pic
 
 ## 11. Jobs
 
-Background work: downloads, key checks, model lists. A `JobSpec` names its kind in `kind`:
+Background work: downloads, key checks, model lists, signing in and out. A `JobSpec`
+names its kind in `kind`:
 
 ```json
 {"kind":"pull","spec":"granite-4.2-3b"}
 {"kind":"pull","spec":"ibm-granite/granite-4.2-8b-GGUF","file":"Q4_K_M"}
 {"kind":"validate_key","provider":"anthropic","key":"…"}
 {"kind":"list_models","provider":"ollama"}
+{"kind":"sign_in","provider":"chatgpt"}
+{"kind":"sign_out","provider":"chatgpt"}
 ```
 
 | `kind` | Fields | |
 |---|---|---|
 | `pull` | `spec`, `file`? | Download a GGUF model and add it to config.toml. `spec`: a catalog id, `owner/repo`, `owner/repo:QUANT` or a huggingface.co link. `file`: one of the repo's files (name, path or quantisation); left out: the one that fits this machine. |
 | `validate_key` | `provider`, `key`? | Ask a provider whether an API key works, without spending tokens. The client sends `key`; specs from the host never include it. |
-| `list_models` | `provider` | The models a provider offers (`anthropic`, `openai`, `openrouter`, `ollama`, `local`, one from `[providers]`), or an OpenAI-compatible server at an address. |
+| `list_models` | `provider` | The models a provider offers (`anthropic`, `openai`, `openrouter`, `ollama`, `local`, `chatgpt`, one from `[providers]`), or an OpenAI-compatible server at an address. |
+| `sign_in` | `provider`, `consent`?, `fresh`? | Sign in to a provider that signs in (`chatgpt`, or a `[providers]` entry of that type) in the system browser. `consent` (bool, left out when false): ask for ChatGPT plan use again. `fresh` (bool, left out when false): register LOW again instead of reusing the saved registration. No secret travels in either direction. |
+| `sign_out` | `provider` | Revoke the provider's tokens, then forget them. The registration is kept for the next sign-in. |
 
 `job.event` sends the whole `Job` each time it changes; replace it by `id`. A download's
 first event is `running` with the note `finding the file that fits this machine` (the
@@ -831,6 +844,7 @@ the latest state of a job once, not a backlog.
 | `state` | `queued`, `running`, `done`, `failed`, `cancelled` | A cancelled or failed download resumes when its spec is started again. |
 | `done`, `total` | int | Progress in bytes for downloads; `total` is 0 until known. `done` never goes down within a job. |
 | `note` | string? | What it is doing now. A download's progress names the file, with its speed once a second of it was measured (`granite-4.2-3b-Q4_K_M.gguf, 18.4 MB/s`). |
+| `open_url` | string? | A sign-in's page for the system browser, opened once per job: an address on this computer (`http://127.0.0.1:<port>/auth/start?a=…`) that forwards to the provider. It never holds a token. Sent as soon as it is known, and left out once the job ends. |
 | `message` | string? | How it ended, for people: the host's own words (`the key works`, `2 models`, why it failed), and for a download `Downloaded <file> (<size>) and added it as local/<id>` or `Cancelled. Starting it again resumes the download.` |
 | `result` | `JobResult`? | What a `done` job produced. |
 | `started`, `updated` | int | Unix seconds. |
@@ -842,10 +856,17 @@ A `JobResult` names its kind in `kind`, like the spec:
 | `pull` | `model`? (`local/<id>`, once in config.toml), `path`, `bytes`, `fetched` (bytes this run fetched; fewer after a resume), `source` (the file's Hugging Face page at its commit) |
 | `validate_key` | `provider`, `check` (`works`, `rejected` (HTTP 401 or 403), `unknown` (offline or another answer)), `models` (`[string]`, models the key can use when the check listed them) |
 | `list_models` | `provider`, `base_url`? (for an address: the URL that answered), `models` (`[{id, name?, detail?}]`), `default`? (an index into `models`) |
+| `sign_in` | `provider`, `account` (`Account`, section 12), `first_time` (bool: the first sign-in that allows plan use; say "You're using your ChatGPT plan" once) |
+| `sign_out` | `provider`, `revoked` (bool: the provider confirmed it; when false the tokens are still gone from this computer), `account` (`Account`) |
 
 A key check is `done` whenever the provider answered, `check` saying how (a refused key
 too), and `failed` when it could not ask: an unknown provider, no key given or saved, or a
 provider that takes none.
+
+A sign-in is `running` while the browser is open, with the note `Waiting for you to finish
+signing in in your browser` and `open_url`; it is `done` with its result once the account
+is saved, `failed` with the reason for the user (declined, timed out, another account),
+and `cancelled` after `jobs.cancel`, which closes the listener.
 
 ## 12. Models, settings, themes, keys
 
@@ -893,8 +914,15 @@ theme): use the system's own text and background colours. The fields are those o
 `low_view::Theme` (`docs/themes.md`); the host also sends the resolved `palette`
 (proposed, section 16).
 
-**`KeyStatus`**: `{provider, source, env?}`; `source` is `env` (`env` names the variable),
-`keychain`, `file` (`credentials.toml`) or `missing`.
+**`KeyStatus`**: `{provider, source, env?, account?}`; `source` is `env` (`env` names the
+variable), `keychain`, `file` (`credentials.toml`) or `missing`. `account` is there for a
+provider that signs in.
+
+**`Account`**: `{state, label?, email?, plan_usage}`, who is signed in, never a token.
+`state` is `none` (nobody has signed in), `signed_out` (the registration is kept, the
+tokens are gone), `expired` (expired or disconnected: sign in again) or `signed_in`.
+`label` is what to call the account (its email, with the provider id when that is not
+`chatgpt`); `plan_usage` (bool): the sign-in allows requests on the user's ChatGPT plan.
 
 ## 13. Engine types
 
@@ -990,6 +1018,7 @@ may come out of order (`errors.jsonl` shows it).
 | `jobs_pull.jsonl` | Onboarding on an 8 GB machine: `models.overview`, a download with progress, a cancelled and a failed download, a key check, a model list, `jobs.list` |
 | `term_basic.jsonl` | The saved session in the terminal view, recorded from the host: `term.open`, wide glyphs from an input method, every input form, changed rows, a frame where only the cursor moved, inputs that change nothing, a full frame after a resize, close |
 | `settings.jsonl` | `settings.get` and `.set`, `prefs.set`, themes, keys, `rules.check` |
+| `auth_chatgpt.jsonl` | Sign in with ChatGPT: `keys.status` before anyone signed in, a sign-in with its `open_url` cancelled while the browser is open, a sign-in that finishes (`first_time`), `keys.status` with the account, its model list, a consent request the user declines, sign-out, and `keys.status` after it |
 | `errors.jsonl` | Every error kind, an unknown method, bad params, a protocol mismatch, `cancelled` at shutdown, out-of-order replies |
 
 Who reads them:

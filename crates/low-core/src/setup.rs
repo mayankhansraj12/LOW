@@ -6,6 +6,7 @@
 //! so tests can point them at a local server. Keys travel only in request headers and
 //! never appear in errors.
 
+use crate::auth::oauth::AuthEndpoints;
 use crate::catalog::{self, CatalogModel};
 use crate::config::edit::Added;
 use crate::config::{self, Config, Paths, ProviderConfig, ProviderType, edit};
@@ -28,6 +29,8 @@ pub struct Endpoints {
     pub openrouter: String,
     /// Ollama's root (its own API is under `/api`).
     pub ollama: String,
+    /// Sign in with ChatGPT, and the API its plan route uses.
+    pub chatgpt: AuthEndpoints,
 }
 
 impl Default for Endpoints {
@@ -37,6 +40,7 @@ impl Default for Endpoints {
             openai: "https://api.openai.com/v1".into(),
             openrouter: "https://openrouter.ai/api/v1".into(),
             ollama: "http://127.0.0.1:11434".into(),
+            chatgpt: AuthEndpoints::default(),
         }
     }
 }
@@ -50,6 +54,7 @@ impl Endpoints {
             openai: format!("{r}/v1"),
             openrouter: format!("{r}/api/v1"),
             ollama: r.to_string(),
+            chatgpt: AuthEndpoints::all_at(r),
         }
     }
 }
@@ -387,6 +392,9 @@ pub async fn check_key(
                 .map(|v| model_ids(&v))
         }
         ProviderType::Ollama => return Err(format!("{provider} does not use an API key")),
+        ProviderType::Chatgpt => {
+            return Err(format!("{provider} signs in; it takes no API key"));
+        }
     };
     let (check, models, message) = match outcome {
         Ok(models) => (KeyCheck::Works, models, "the key works".to_string()),
@@ -482,6 +490,21 @@ pub async fn list_models(
     }
     let (kind, pc) =
         provider_of(cfg, provider).ok_or_else(|| format!("unknown provider `{provider}`"))?;
+    if kind == ProviderType::Chatgpt {
+        let auth = crate::auth::chatgpt::ChatGptAuth::new(
+            provider,
+            keys.clone(),
+            keys.paths(),
+            ep.chatgpt.clone(),
+        );
+        let models = crate::auth::chatgpt::models(&auth, &ep.chatgpt).await?;
+        return Ok(ModelList {
+            provider: provider.to_string(),
+            base_url: None,
+            default: (!models.is_empty()).then_some(0),
+            models,
+        });
+    }
     let key = keys
         .lookup(provider, kind, pc.and_then(|p| p.api_key_env.as_deref()))
         .map(|(k, _)| k);
@@ -535,6 +558,7 @@ pub async fn list_models(
                 .map_err(|e| format!("{provider}: {e}"))?;
             Ok(plain_list(provider, None, model_ids(&v)))
         }
+        ProviderType::Chatgpt => unreachable!("listed above"),
     }
 }
 

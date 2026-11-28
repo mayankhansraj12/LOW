@@ -19,7 +19,7 @@ use crate::wire::{
     self, ErrorKind, KeyList, KeySet, KeySource, KeyStatus, PrefsParams, Request, RpcError,
     RuleCheck, SettingSet, Settings, ThemeList,
 };
-use low_core::config::{ConfigError, Paths};
+use low_core::config::{ConfigError, Paths, ProviderType};
 use low_core::secrets;
 use low_core::settings::{self, KeyOrigin};
 use low_view::{UiPrefs, theme};
@@ -194,15 +194,47 @@ fn keys_status(ctx: &Ctx) -> Reply {
                 provider: s.provider,
                 source,
                 env,
+                account: None,
             }
         })
+        .chain(
+            // Sign-in providers: who is signed in, and where the tokens are.
+            settings::account_status(&cfg, &ctx.keys).into_iter().map(
+                |(provider, account, stored)| {
+                    let (source, env) = match stored {
+                        Some(secrets::KeySource::Keychain(_)) => (KeySource::Keychain, None),
+                        Some(secrets::KeySource::File) => (KeySource::File, None),
+                        Some(secrets::KeySource::Env(var)) => (KeySource::Env, Some(var)),
+                        None => (KeySource::Missing, None),
+                    };
+                    KeyStatus {
+                        provider,
+                        source,
+                        env,
+                        account: Some(crate::jobs::wire_account(&account)),
+                    }
+                },
+            ),
+        )
         .collect();
     Reply::ok(&KeyList { keys })
+}
+
+/// A provider that signs in instead of taking a key: `keys.set` and `keys.remove` refuse it.
+fn signs_in(ctx: &Ctx, provider: &str) -> Option<Reply> {
+    (settings::provider_kind(&ctx.host.config(), provider) == ProviderType::Chatgpt).then(|| {
+        bad(format!(
+            "{provider} signs in instead of taking a key: start a `sign_in` or `sign_out` job"
+        ))
+    })
 }
 
 fn keys_set(ctx: &Ctx, p: &KeySet) -> Reply {
     if let Err(e) = settings::check_provider(&p.provider) {
         return bad(e);
+    }
+    if let Some(refused) = signs_in(ctx, &p.provider) {
+        return refused;
     }
     if p.key.trim().is_empty() {
         return bad("keys.set: the key is empty");
@@ -230,6 +262,9 @@ fn keys_set(ctx: &Ctx, p: &KeySet) -> Reply {
 fn keys_remove(ctx: &Ctx, provider: &str) -> Reply {
     if let Err(e) = settings::check_provider(provider) {
         return bad(e);
+    }
+    if let Some(refused) = signs_in(ctx, provider) {
+        return refused;
     }
     match ctx.keys.remove(provider) {
         Ok(_) => Reply::empty(),

@@ -77,13 +77,18 @@ public struct KeyStatus: Codable, Hashable, Sendable, Identifiable {
     public var source: KeySource
     /// `env`: the variable that holds it.
     public var env: String?
+    /// A provider that signs in: who is signed in. `source` then says where the tokens are.
+    public var account: Account?
 
     public var id: String { provider }
 
-    public init(provider: String, source: KeySource, env: String? = nil) {
+    public init(
+        provider: String, source: KeySource, env: String? = nil, account: Account? = nil
+    ) {
         self.provider = provider
         self.source = source
         self.env = env
+        self.account = account
     }
 }
 

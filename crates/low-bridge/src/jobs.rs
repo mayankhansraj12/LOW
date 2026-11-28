@@ -46,6 +46,8 @@ const RATE_WINDOW: Duration = Duration::from_secs(3);
 const FINDING: &str = "finding the file that fits this machine";
 const CANCELLED_PULL: &str = "Cancelled. Starting it again resumes the download.";
 const STOPPED_PULL: &str = "Stopped. Starting it again resumes the download.";
+/// A sign-in's note while the browser is open.
+const SIGN_IN_WAITING: &str = "Waiting for you to finish signing in in your browser";
 
 /// Package R2: answer `jobs.start`, `jobs.cancel` and `jobs.list` (`dispatch.rs` says what a
 /// handler may use).
@@ -141,6 +143,14 @@ impl Tracked {
                 self.running();
                 self.job.note = Some(line);
             }
+            // A sign-in's page: the client opens it once, so it goes out at once.
+            JobEvent::OpenUrl { url } => {
+                self.running();
+                self.job.open_url = Some(url);
+                self.job.note = Some(SIGN_IN_WAITING.into());
+                self.changed(true);
+                return;
+            }
             JobEvent::Finished { ok, message, data } => {
                 self.finish(ok, message, data);
                 return;
@@ -156,6 +166,7 @@ impl Tracked {
         // A key that was refused is an answer too: the check itself worked.
         let checked = matches!(result, Some(JobResult::ValidateKey(_)));
         self.job.note = None;
+        self.job.open_url = None;
         if ok || checked {
             self.job.state = JobState::Done;
             self.job.message = Some(match &result {
@@ -230,6 +241,7 @@ impl Jobs {
                         done: 0,
                         total: 0,
                         note: None,
+                        open_url: None,
                         message: None,
                         result: None,
                         started: now,
@@ -330,6 +342,7 @@ impl Jobs {
                     done: 0,
                     total: 0,
                     note: None,
+                    open_url: None,
                     message: None,
                     result: None,
                     started: now,
@@ -479,6 +492,18 @@ fn core_spec(ctx: &Ctx, spec: &JobSpec) -> Result<low_types::JobSpec, RpcError> 
         JobSpec::ListModels { provider } => low_types::JobSpec::ListModels {
             provider: provider.clone(),
         },
+        JobSpec::SignIn {
+            provider,
+            consent,
+            fresh,
+        } => low_types::JobSpec::SignIn {
+            provider: provider.clone(),
+            consent: *consent,
+            fresh: *fresh,
+        },
+        JobSpec::SignOut { provider } => low_types::JobSpec::SignOut {
+            provider: provider.clone(),
+        },
     })
 }
 
@@ -507,6 +532,33 @@ fn wire_spec(spec: &low_types::JobSpec) -> JobSpec {
         low_types::JobSpec::ListModels { provider } => JobSpec::ListModels {
             provider: provider.clone(),
         },
+        low_types::JobSpec::SignIn {
+            provider,
+            consent,
+            fresh,
+        } => JobSpec::SignIn {
+            provider: provider.clone(),
+            consent: *consent,
+            fresh: *fresh,
+        },
+        low_types::JobSpec::SignOut { provider } => JobSpec::SignOut {
+            provider: provider.clone(),
+        },
+    }
+}
+
+/// An account as the client sees it.
+pub(crate) fn wire_account(a: &low_types::AccountInfo) -> wire::Account {
+    wire::Account {
+        state: match a.state {
+            low_types::SignInState::None => wire::SignInState::None,
+            low_types::SignInState::SignedOut => wire::SignInState::SignedOut,
+            low_types::SignInState::Expired => wire::SignInState::Expired,
+            low_types::SignInState::SignedIn => wire::SignInState::SignedIn,
+        },
+        label: a.label.clone(),
+        email: a.email.clone(),
+        plan_usage: a.plan_usage,
     }
 }
 
@@ -552,6 +604,22 @@ fn wire_result(spec: &JobSpec, data: Value) -> Option<JobResult> {
                 default: l.default.and_then(|d| u32::try_from(d).ok()),
             })
         }
+        JobSpec::SignIn { .. } => {
+            let r: low_types::SignInResult = serde_json::from_value(data).ok()?;
+            JobResult::SignIn(wire::SignInResult {
+                provider: r.provider,
+                account: wire_account(&r.account),
+                first_time: r.first_time,
+            })
+        }
+        JobSpec::SignOut { .. } => {
+            let r: low_types::SignOutResult = serde_json::from_value(data).ok()?;
+            JobResult::SignOut(wire::SignOutResult {
+                provider: r.provider,
+                revoked: r.revoked,
+                account: wire_account(&r.account),
+            })
+        }
     })
 }
 
@@ -582,6 +650,7 @@ fn stopped_download(u: &UnfinishedJob) -> Job {
         done: u.done,
         total: u.total,
         note: None,
+        open_url: None,
         message: Some(u.error.clone().unwrap_or_else(|| STOPPED_PULL.into())),
         result: None,
         started: u.updated,
@@ -643,6 +712,7 @@ mod tests {
             done: 0,
             total: 0,
             note: None,
+            open_url: None,
             message: None,
             result: None,
             started: 0,

@@ -491,7 +491,9 @@ extension JobsModel {
         static func asked(_ spec: JobSpec) -> String {
             switch spec {
             case .pull(let spec, let file): file.map { "\(spec):\($0)" } ?? spec
-            case .validateKey(let provider, _), .listModels(let provider): provider
+            case .validateKey(let provider, _), .listModels(let provider),
+                .signIn(let provider, _, _), .signOut(let provider):
+                provider
             case .unknown(let kind): kind
             }
         }

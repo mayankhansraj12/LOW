@@ -1175,6 +1175,21 @@ pub enum JobSpec {
     },
     /// The models a provider offers, or an OpenAI-compatible server at an address.
     ListModels { provider: String },
+    /// Sign in to an account-based provider (`chatgpt`) in the system browser. `consent`
+    /// asks for plan use again; `fresh` registers LOW again. No secret travels either way.
+    SignIn {
+        provider: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        consent: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        fresh: bool,
+    },
+    /// Sign out of an account-based provider: revoke its tokens, then forget them.
+    SignOut { provider: String },
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// A job as the app shows it. `job.event` sends the whole job each time it changes.
@@ -1191,6 +1206,10 @@ pub struct Job {
     /// What it is doing now, e.g. `checking the part downloaded earlier`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// A page the client opens once in the system browser (sign-in jobs): an address on
+    /// this computer that forwards to the provider. It never holds a token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_url: Option<String>,
     /// How it ended, for people.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
@@ -1219,6 +1238,50 @@ pub enum JobResult {
     Pull(PulledModel),
     ValidateKey(KeyCheckResult),
     ListModels(ModelList),
+    SignIn(SignInResult),
+    SignOut(SignOutResult),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SignInResult {
+    pub provider: String,
+    pub account: Account,
+    /// The first sign-in that allows plan use: say so to the user once.
+    pub first_time: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SignOutResult {
+    pub provider: String,
+    /// The provider confirmed the tokens were revoked.
+    pub revoked: bool,
+    pub account: Account,
+}
+
+/// Who is signed in to an account-based provider. Never holds a token.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Account {
+    pub state: SignInState,
+    /// What to call the account: its email, with the provider id when that is not the
+    /// built-in one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    /// The sign-in allows requests on the user's ChatGPT plan.
+    pub plan_usage: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignInState {
+    /// Nobody has signed in.
+    None,
+    /// Signed out: the registration is kept, the tokens are gone.
+    SignedOut,
+    /// The sign-in expired or was disconnected.
+    Expired,
+    SignedIn,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1339,6 +1402,9 @@ pub struct KeyStatus {
     /// `env`: the variable that holds it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<String>,
+    /// Sign-in providers: who is signed in. `source` then says where the tokens are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<Account>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

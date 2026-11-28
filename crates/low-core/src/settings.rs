@@ -211,7 +211,10 @@ pub fn key_status(cfg: &Config, keys: &Keys) -> Vec<KeyState> {
         providers.push((id.to_string(), kind, env));
     }
     for (id, pc) in &cfg.providers {
-        if !KEYED.contains(&id.as_str()) && pc.kind != ProviderType::Ollama {
+        // Ollama needs no key, and ChatGPT signs in instead ([`account_status`]).
+        if !KEYED.contains(&id.as_str())
+            && !matches!(pc.kind, ProviderType::Ollama | ProviderType::Chatgpt)
+        {
             providers.push((id.clone(), pc.kind, pc.api_key_env.clone()));
         }
     }
@@ -238,6 +241,29 @@ pub fn key_status(cfg: &Config, keys: &Keys) -> Vec<KeyState> {
             }
         })
         .collect()
+}
+
+/// Who is signed in to each sign-in provider, and where its tokens are (`None` when they
+/// are gone): the built-in `chatgpt` once it has a record, then every `[providers]` entry
+/// of that type. Never a token.
+pub fn account_status(
+    cfg: &Config,
+    keys: &Keys,
+) -> Vec<(String, low_types::AccountInfo, Option<secrets::KeySource>)> {
+    let store = crate::auth::record::AccountStore::new(keys.clone(), keys.paths());
+    let mut out = Vec::new();
+    if !cfg.providers.contains_key("chatgpt")
+        && let Some((info, source)) = store.status("chatgpt")
+    {
+        out.push(("chatgpt".to_string(), info, source));
+    }
+    for (id, pc) in &cfg.providers {
+        if pc.kind == ProviderType::Chatgpt {
+            let (info, source) = store.status(id).unwrap_or_default();
+            out.push((id.clone(), info, source));
+        }
+    }
+    out
 }
 
 /// The kind of a provider: as `[providers]` configures it, else the built-in one.

@@ -306,7 +306,7 @@ impl ModelDownload {
     /// pull added.
     fn apply(&mut self, event: &JobEvent, now: f64) {
         match event {
-            JobEvent::Started { .. } => {}
+            JobEvent::Started { .. } | JobEvent::OpenUrl { .. } => {}
             JobEvent::Log { line } => self.note = line.clone(),
             JobEvent::Progress { done, total, note } => {
                 if *total > 0 {

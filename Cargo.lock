@@ -2650,7 +2650,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "base64",
  "fastrand",
+ "form_urlencoded",
  "futures-util",
  "globset",
  "ignore",
@@ -2663,6 +2665,7 @@ dependencies = [
  "low-view",
  "regex",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "sha2",

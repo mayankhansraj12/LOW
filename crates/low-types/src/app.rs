@@ -151,6 +151,20 @@ pub enum JobSpec {
     /// `ollama`, `local` or one from `[providers]`), or the address of an
     /// OpenAI-compatible server. Finishes with [`ModelList`].
     ListModels { provider: String },
+    /// Sign in to an account-based provider (`chatgpt` or a `[providers]` slot of that
+    /// type) in the system browser. `consent` asks the provider to show its consent page
+    /// again; `fresh` registers LOW again instead of reusing the saved registration.
+    /// Reports [`JobEvent::OpenUrl`] once, then finishes with [`SignInResult`].
+    SignIn {
+        provider: String,
+        #[serde(default)]
+        consent: bool,
+        #[serde(default)]
+        fresh: bool,
+    },
+    /// Sign out of an account-based provider: revoke its tokens, then forget them.
+    /// Finishes with [`SignOutResult`].
+    SignOut { provider: String },
 }
 
 impl JobSpec {
@@ -164,6 +178,8 @@ impl JobSpec {
             } => format!("Download {spec} ({f})"),
             Self::ValidateKey { provider, .. } => format!("Check the {provider} API key"),
             Self::ListModels { provider } => format!("List {provider} models"),
+            Self::SignIn { .. } => "Sign in to ChatGPT".into(),
+            Self::SignOut { .. } => "Sign out of ChatGPT".into(),
         }
     }
 }
@@ -183,6 +199,20 @@ impl std::fmt::Debug for JobSpec {
                 .finish(),
             Self::ListModels { provider } => f
                 .debug_struct("ListModels")
+                .field("provider", provider)
+                .finish(),
+            Self::SignIn {
+                provider,
+                consent,
+                fresh,
+            } => f
+                .debug_struct("SignIn")
+                .field("provider", provider)
+                .field("consent", consent)
+                .field("fresh", fresh)
+                .finish(),
+            Self::SignOut { provider } => f
+                .debug_struct("SignOut")
                 .field("provider", provider)
                 .finish(),
         }
@@ -206,6 +236,11 @@ pub enum JobEvent {
     },
     Log {
         line: String,
+    },
+    /// A page for the user to open in the system browser, once per job. It is an address
+    /// on this computer that forwards to the provider, and holds no token.
+    OpenUrl {
+        url: String,
     },
     /// `data` is the job's result: see each [`JobSpec`] kind.
     Finished {
@@ -276,6 +311,57 @@ pub struct PulledModel {
     pub fetched: u64,
     /// The Hugging Face page of the file, at the commit it came from.
     pub source: String,
+}
+
+/// Where usage of a ChatGPT plan is reviewed and managed.
+pub const CHATGPT_USAGE_URL: &str = "https://chatgpt.com/settings/usage";
+
+/// Whether an account-based provider can be used.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignInState {
+    /// Nobody has signed in here.
+    #[default]
+    None,
+    /// Signed out: the registration is kept, the tokens are gone.
+    SignedOut,
+    /// The sign-in expired or was disconnected; signing in again fixes it.
+    Expired,
+    SignedIn,
+}
+
+/// Who is signed in to an account-based provider. Never holds a token.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountInfo {
+    pub state: SignInState,
+    /// What to call the account: its email, with the slot id when that is not the
+    /// built-in one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    /// The sign-in allows requests on the user's ChatGPT plan.
+    #[serde(default)]
+    pub plan_usage: bool,
+}
+
+/// The result of a [`JobSpec::SignIn`] job.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignInResult {
+    pub provider: String,
+    pub account: AccountInfo,
+    /// The first sign-in that allows plan usage: say so to the user once.
+    #[serde(default)]
+    pub first_time: bool,
+}
+
+/// The result of a [`JobSpec::SignOut`] job.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignOutResult {
+    pub provider: String,
+    /// The provider confirmed the tokens were revoked.
+    pub revoked: bool,
+    pub account: AccountInfo,
 }
 
 /// A download that stopped before it finished (cancelled, failed, or cut off when the

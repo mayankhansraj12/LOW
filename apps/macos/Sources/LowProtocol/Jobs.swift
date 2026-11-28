@@ -10,6 +10,11 @@ public enum JobSpec: Codable, Hashable, Sendable {
     case validateKey(provider: String, key: String? = nil)
     /// The models a provider offers, or an OpenAI-compatible server at an address.
     case listModels(provider: String)
+    /// Sign in to a provider that signs in (`chatgpt`) in the system browser. `consent`
+    /// asks for plan use again; `fresh` registers LOW again. No secret travels either way.
+    case signIn(provider: String, consent: Bool = false, fresh: Bool = false)
+    /// Revoke the provider's tokens, then forget them.
+    case signOut(provider: String)
     case unknown(kind: String)
 
     enum Keys: String, CodingKey {
@@ -18,6 +23,8 @@ public enum JobSpec: Codable, Hashable, Sendable {
         case file
         case provider
         case key
+        case consent
+        case fresh
     }
 
     public init(from decoder: any Decoder) throws {
@@ -34,6 +41,13 @@ public enum JobSpec: Codable, Hashable, Sendable {
                 key: try c.decodeIfPresent(String.self, forKey: .key))
         case "list_models":
             self = .listModels(provider: try c.decode(String.self, forKey: .provider))
+        case "sign_in":
+            self = .signIn(
+                provider: try c.decode(String.self, forKey: .provider),
+                consent: try c.decodeIfPresent(Bool.self, forKey: .consent) ?? false,
+                fresh: try c.decodeIfPresent(Bool.self, forKey: .fresh) ?? false)
+        case "sign_out":
+            self = .signOut(provider: try c.decode(String.self, forKey: .provider))
         default:
             self = .unknown(kind: kind)
         }
@@ -52,6 +66,15 @@ public enum JobSpec: Codable, Hashable, Sendable {
             try c.encodeIfPresent(key, forKey: .key)
         case .listModels(let provider):
             try c.encode("list_models", forKey: .kind)
+            try c.encode(provider, forKey: .provider)
+        case .signIn(let provider, let consent, let fresh):
+            try c.encode("sign_in", forKey: .kind)
+            try c.encode(provider, forKey: .provider)
+            // Left out when false, as the host writes them.
+            if consent { try c.encode(true, forKey: .consent) }
+            if fresh { try c.encode(true, forKey: .fresh) }
+        case .signOut(let provider):
+            try c.encode("sign_out", forKey: .kind)
             try c.encode(provider, forKey: .provider)
         case .unknown(let kind):
             try c.encode(kind, forKey: .kind)
@@ -83,6 +106,9 @@ public struct Job: Codable, Hashable, Sendable, Identifiable {
     public var total: Int
     /// What it is doing now.
     public var note: String?
+    /// A sign-in's page for the system browser, opened once per job: an address on this
+    /// computer that forwards to the provider. It never holds a token.
+    public var openUrl: String?
     /// How it ended, for people.
     public var message: String?
     /// What a finished job produced.
@@ -93,7 +119,7 @@ public struct Job: Codable, Hashable, Sendable, Identifiable {
 
     public init(
         id: JobID, spec: JobSpec, title: String, state: JobState, done: Int = 0,
-        total: Int = 0, note: String? = nil, message: String? = nil,
+        total: Int = 0, note: String? = nil, openUrl: String? = nil, message: String? = nil,
         result: JobResult? = nil, started: Int, updated: Int
     ) {
         self.id = id
@@ -103,10 +129,26 @@ public struct Job: Codable, Hashable, Sendable, Identifiable {
         self.done = done
         self.total = total
         self.note = note
+        self.openUrl = openUrl
         self.message = message
         self.result = result
         self.started = started
         self.updated = updated
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case spec
+        case title
+        case state
+        case done
+        case total
+        case note
+        case openUrl = "open_url"
+        case message
+        case result
+        case started
+        case updated
     }
 
     /// 0 to 1, or `nil` while the total is not known.
@@ -117,6 +159,8 @@ public enum JobResult: Codable, Hashable, Sendable {
     case pull(PulledModel)
     case validateKey(KeyCheckResult)
     case listModels(ModelList)
+    case signIn(SignInResult)
+    case signOut(SignOutResult)
     case unknown(kind: String)
 
     public init(from decoder: any Decoder) throws {
@@ -126,6 +170,8 @@ public enum JobResult: Codable, Hashable, Sendable {
         case "pull": self = .pull(try PulledModel(from: decoder))
         case "validate_key": self = .validateKey(try KeyCheckResult(from: decoder))
         case "list_models": self = .listModels(try ModelList(from: decoder))
+        case "sign_in": self = .signIn(try SignInResult(from: decoder))
+        case "sign_out": self = .signOut(try SignOutResult(from: decoder))
         default: self = .unknown(kind: kind)
         }
     }
@@ -141,6 +187,12 @@ public enum JobResult: Codable, Hashable, Sendable {
             try r.encode(to: encoder)
         case .listModels(let r):
             try c.encode("list_models", forKey: AnyKey("kind"))
+            try r.encode(to: encoder)
+        case .signIn(let r):
+            try c.encode("sign_in", forKey: AnyKey("kind"))
+            try r.encode(to: encoder)
+        case .signOut(let r):
+            try c.encode("sign_out", forKey: AnyKey("kind"))
             try r.encode(to: encoder)
         case .unknown(let kind):
             try c.encode(kind, forKey: AnyKey("kind"))
@@ -223,6 +275,77 @@ public struct ListedModel: Codable, Hashable, Sendable {
         self.id = id
         self.name = name
         self.detail = detail
+    }
+}
+
+/// Whether a provider that signs in can be used.
+public enum SignInState: String, WireEnum {
+    /// Nobody has signed in.
+    case none
+    /// Signed out: the registration is kept, the tokens are gone.
+    case signedOut = "signed_out"
+    /// The sign-in expired or was disconnected; signing in again fixes it.
+    case expired
+    case signedIn = "signed_in"
+    case unknown
+}
+
+/// Who is signed in to a provider that signs in. Never holds a token.
+public struct Account: Codable, Hashable, Sendable {
+    public var state: SignInState
+    /// What to call the account: its email, with the provider id when that is not
+    /// `chatgpt`.
+    public var label: String?
+    public var email: String?
+    /// The sign-in allows requests on the user's ChatGPT plan.
+    public var planUsage: Bool
+
+    public init(
+        state: SignInState, label: String? = nil, email: String? = nil, planUsage: Bool = false
+    ) {
+        self.state = state
+        self.label = label
+        self.email = email
+        self.planUsage = planUsage
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case state
+        case label
+        case email
+        case planUsage = "plan_usage"
+    }
+}
+
+public struct SignInResult: Codable, Hashable, Sendable {
+    public var provider: String
+    public var account: Account
+    /// The first sign-in that allows plan use: say "You're using your ChatGPT plan" once.
+    public var firstTime: Bool
+
+    public init(provider: String, account: Account, firstTime: Bool = false) {
+        self.provider = provider
+        self.account = account
+        self.firstTime = firstTime
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case provider
+        case account
+        case firstTime = "first_time"
+    }
+}
+
+public struct SignOutResult: Codable, Hashable, Sendable {
+    public var provider: String
+    /// The provider confirmed it; when false the tokens are still gone from this computer.
+    public var revoked: Bool
+    public var account: Account
+
+    public init(provider: String, revoked: Bool, account: Account) {
+        self.provider = provider
+        self.revoked = revoked
+        self.account = account
     }
 }
 

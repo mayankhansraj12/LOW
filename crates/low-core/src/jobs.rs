@@ -314,6 +314,9 @@ impl Jobs {
                     jobs.run_validate(provider, key, &cfg, &cancel).await
                 }
                 JobSpec::ListModels { provider } => jobs.run_list(provider, &cfg, &cancel).await,
+                JobSpec::SignIn { .. } | JobSpec::SignOut { .. } => {
+                    Outcome::failed("not implemented")
+                }
             };
             after(out.config_changed);
             jobs.state.lock().unwrap().running.remove(&id);

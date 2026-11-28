@@ -226,6 +226,10 @@ pub enum ProviderType {
     Openai,
     Openrouter,
     Anthropic,
+    /// A ChatGPT plan, used after `low auth login chatgpt`. Its `base_url`, `headers` and
+    /// `api_key_env` are ignored, so the sign-in's token only ever goes to OpenAI; `models`
+    /// is honoured.
+    Chatgpt,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

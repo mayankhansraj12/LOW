@@ -4,9 +4,11 @@
 //! [`low_types::StreamEvent`] sequence, so the engine never sees wire formats.
 
 pub mod anthropic;
+pub mod auth;
 pub mod http;
 pub mod mock;
 pub mod openai_chat;
+pub mod responses;
 pub mod sse;
 pub mod tokens;
 
