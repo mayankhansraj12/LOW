@@ -256,6 +256,7 @@ fn tab_bar(
     let mut index = input.tab.index();
     ui.add(
         Tabs::new(names::INSPECTOR, &mut index, tabs)
+            .id(tabs_id())
             .header_band()
             .icons_only(narrow),
     );
@@ -271,6 +272,11 @@ fn tab_bar(
 
 // ---------------------------------------------------------------------------------------
 // Pieces the tabs share
+
+/// The inspector's tab bar, which F6 moves the focus to (ui-spec.md 7.2).
+pub fn tabs_id() -> egui::Id {
+    egui::Id::unique("low-inspector-tabs")
+}
 
 /// "1 file", "2 files".
 pub fn files_word(n: usize) -> String {

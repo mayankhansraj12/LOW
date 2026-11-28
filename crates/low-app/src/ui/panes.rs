@@ -79,20 +79,79 @@ pub fn docked(
     rect
 }
 
+/// A focused grip moves its line by this much per arrow key.
+pub const KEY_STEP: f32 = 16.0;
+
+/// The id of a docked pane's grip.
+pub fn grip_id(pane: Pane) -> Id {
+    region_id(pane).with("grip")
+}
+
+/// Give a docked pane's grip the keyboard focus (F6): it takes Left and Right until the
+/// focus moves on.
+pub fn focus_grip(ctx: &Context, pane: Pane) {
+    let id = grip_id(pane);
+    ctx.data_mut(|d| d.insert_temp(id.with("armed"), true));
+    ctx.memory_mut(|m| m.request_focus(id));
+}
+
 /// The grip on a docked pane's line.
 fn grip(ui: &mut Ui, pane: Pane, rect: Rect, line: f32, width: f32, out: &mut Vec<UiAction>) {
     let look = look(ui);
     let t = look.tokens();
     let half = t.size.fixed.resize_grip / 2.0;
     let area = Rect::from_x_y_ranges(line - half..=line + half, rect.y_range());
-    let id = region_id(pane).with("grip");
-    let resp = ui.interact(area, id, Sense::click_and_drag() - Sense::FOCUSABLE);
+    let id = grip_id(pane);
+    // Tab passes the grip by; F6 focuses it (`focus_grip`), and it keeps the focus until it
+    // moves on.
+    let armed_id = id.with("armed");
+    let armed = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(armed_id))
+        .unwrap_or(false);
+    let sense = if armed {
+        Sense::click_and_drag()
+    } else {
+        Sense::click_and_drag() - Sense::FOCUSABLE
+    };
+    let resp = ui.interact(area, id, sense);
     let l = &Tokens::get().layout;
     let (default, report): (f32, fn(f32) -> UiAction) = match pane {
         Pane::Sidebar => (l.sidebar_default, UiAction::SidebarWidth),
         Pane::Inspector => (l.inspector_default, UiAction::InspectorWidth),
     };
-    if resp.hovered() || resp.dragged() {
+    if armed && !resp.has_focus() {
+        ui.ctx().data_mut(|d| d.remove::<bool>(armed_id));
+    }
+    let focused = armed && resp.has_focus();
+    if focused {
+        // Left and Right move the line by 16 (ui-spec.md 4.4).
+        ui.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                id,
+                egui::EventFilter {
+                    horizontal_arrows: true,
+                    ..Default::default()
+                },
+            )
+        });
+        let (left, right) = ui.input_mut(|i| {
+            (
+                i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft),
+                i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight),
+            )
+        });
+        let step = KEY_STEP * (f32::from(u8::from(right)) - f32::from(u8::from(left)));
+        // The sidebar grows to the right, the inspector to the left.
+        let by = match pane {
+            Pane::Sidebar => step,
+            Pane::Inspector => -step,
+        };
+        if by != 0.0 {
+            out.push(report((width + by).round()));
+        }
+    }
+    if resp.hovered() || resp.dragged() || focused {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
         ui.painter().vline(
             line,

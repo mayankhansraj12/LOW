@@ -730,6 +730,11 @@ impl Shell {
                 }
             }
             Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            // From the palette: the frame moves the focus on its next pass.
+            Action::NextPane | Action::PreviousPane => {
+                crate::ui::frame::step_pane(&mut self.cache, a == Action::NextPane);
+                ctx.request_repaint();
+            }
             // The session on screen's own: the composer, the turn, the transcript.
             a => {
                 if let Some(v) = self.active_view() {

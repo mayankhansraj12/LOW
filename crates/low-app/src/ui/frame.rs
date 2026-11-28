@@ -249,6 +249,10 @@ pub fn frame(
         switcher::switcher(ui, model, cache, &mut out);
     }
     toasts::show(ui, model, cache, &mut out);
+    let mut session = session;
+    if model.route == Route::Workspace {
+        pane_keys(&ctx, model, cache, session.as_mut());
+    }
     match model.route {
         Route::Onboarding(_) => pages::onboarding::screen(ui, model, cache, &mut out),
         Route::Settings(_) => {
@@ -264,6 +268,124 @@ pub fn frame(
     plan_welcome(&ctx, model, &mut out);
     super::trust::dialog(&ctx, model, &mut out);
     out
+}
+
+/// F6 or Shift+F6 asked for from outside the frame (the palette's "Next pane").
+#[derive(Default)]
+struct PaneStep(Option<bool>);
+
+/// Move the focus to the next pane (`forward`) or the previous one on the next frame, as
+/// F6 and Shift+F6 do.
+pub fn step_pane(cache: &mut UiCache, forward: bool) {
+    cache.get::<PaneStep>().0 = Some(forward);
+}
+
+/// A place F6 stops at (ui-spec.md 4.4, 7.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stop {
+    SidebarList,
+    SidebarGrip,
+    Transcript(egui::Id),
+    Composer(egui::Id),
+    Terminal,
+    InspectorGrip,
+    InspectorTabs,
+}
+
+/// F6 and Shift+F6 (`app.pane_next`, `app.pane_prev`): the focus moves through the panes
+/// that are open, in reading order, the docked panes' grips among them: the sidebar's list,
+/// its grip, the transcript, the composer (or the terminal grid), the inspector's grip and
+/// its tabs.
+fn pane_keys(
+    ctx: &Context,
+    model: &AppModel,
+    cache: &mut UiCache,
+    session: Option<&mut OnScreen<'_>>,
+) {
+    use low_view::keymap::Action as A;
+    if ctx.memory(|m| m.top_modal_layer().is_some()) {
+        return;
+    }
+    let mut step = cache.get::<PaneStep>().0.take();
+    // In the terminal view the grid takes the app's global keys itself (they come back as
+    // `step_pane` through the shell).
+    let terminal = session.as_ref().is_some_and(|s| {
+        s.term.is_some() && model.view(&s.view.state.session.id) == ViewMode::Terminal
+    });
+    if !terminal {
+        if !palette::take_chords(ctx, model, A::NextPane).is_empty() {
+            step = Some(true);
+        }
+        if !palette::take_chords(ctx, model, A::PreviousPane).is_empty() {
+            step = Some(false);
+        }
+    }
+    let Some(forward) = step else {
+        return;
+    };
+    let shown = model.layout.panes(ctx.content_rect().width());
+    let mut stops = Vec::new();
+    if shown.sidebar != PaneShown::Closed {
+        stops.push(Stop::SidebarList);
+    }
+    if shown.sidebar == PaneShown::Docked {
+        stops.push(Stop::SidebarGrip);
+    }
+    let mut term_focus = false;
+    if let Some(s) = &session {
+        let id = s.view.state.session.id.clone();
+        match s.term.as_deref() {
+            Some(t) if model.view(&id) == ViewMode::Terminal => {
+                stops.push(Stop::Terminal);
+                term_focus = t.has_focus(ctx);
+            }
+            _ => {
+                if let Some(list) = s.view.transcript().list_id() {
+                    stops.push(Stop::Transcript(list));
+                }
+                stops.push(Stop::Composer(super::session::composer::text_id(&id.0)));
+            }
+        }
+    }
+    if shown.inspector == PaneShown::Docked {
+        stops.push(Stop::InspectorGrip);
+    }
+    if shown.inspector != PaneShown::Closed {
+        stops.push(Stop::InspectorTabs);
+    }
+    if stops.is_empty() {
+        return;
+    }
+    let focused = ctx.memory(|m| m.focused());
+    let at = stops.iter().position(|s| match s {
+        Stop::SidebarList => focused == Some(sidebar::list_id()),
+        Stop::SidebarGrip => focused == Some(panes::grip_id(Pane::Sidebar)),
+        Stop::Transcript(id) | Stop::Composer(id) => focused == Some(*id),
+        Stop::Terminal => term_focus,
+        Stop::InspectorGrip => focused == Some(panes::grip_id(Pane::Inspector)),
+        Stop::InspectorTabs => focused == Some(inspector::tabs_id()),
+    });
+    let n = stops.len();
+    let next = match (at, forward) {
+        (Some(i), true) => (i + 1) % n,
+        (Some(i), false) => (i + n - 1) % n,
+        (None, true) => 0,
+        (None, false) => n - 1,
+    };
+    let focus = |id: egui::Id| ctx.memory_mut(|m| m.request_focus(id));
+    match stops[next] {
+        Stop::SidebarList => focus(sidebar::list_id()),
+        Stop::SidebarGrip => panes::focus_grip(ctx, Pane::Sidebar),
+        Stop::Transcript(id) | Stop::Composer(id) => focus(id),
+        Stop::Terminal => {
+            if let Some(t) = session.and_then(|s| s.term.as_deref_mut()) {
+                t.request_focus();
+            }
+        }
+        Stop::InspectorGrip => panes::focus_grip(ctx, Pane::Inspector),
+        Stop::InspectorTabs => focus(inspector::tabs_id()),
+    }
+    ctx.request_repaint();
 }
 
 /// "You're using your ChatGPT plan": once, after the first sign-in that allows plan use
@@ -548,6 +670,7 @@ fn inspector_body(
     let narrow = ui.max_rect().width() < t.layout.inspector_icon_tabs_below;
     let r = ui.add(
         Tabs::new(names::INSPECTOR, &mut i, tabs)
+            .id(inspector::tabs_id())
             .header_band()
             .icons_only(narrow),
     );

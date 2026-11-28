@@ -79,6 +79,8 @@ pub struct Tabs<'a> {
     band: bool,
     icons_only: bool,
     preview: Option<Preview>,
+    /// The tab bar's own id, for focusing it from outside (F6).
+    id: Option<egui::Id>,
 }
 
 impl<'a> Tabs<'a> {
@@ -94,7 +96,14 @@ impl<'a> Tabs<'a> {
             band: false,
             icons_only: false,
             preview: None,
+            id: None,
         }
+    }
+
+    /// Give the tab bar an id of its own, which F6 can move the focus to.
+    pub fn id(mut self, id: egui::Id) -> Self {
+        self.id = Some(id);
+        self
     }
 
     /// The top band of the inspector: `header` high, beside the header.
@@ -174,7 +183,7 @@ impl Widget for Tabs<'_> {
             + between * (widths.len() as f32 - 1.0).max(0.0);
         let w = natural.max(ui.available_width());
         let any_enabled = ui.is_enabled() && self.tabs.iter().any(|t| t.enabled);
-        let (rect, mut resp) = allocate(ui, vec2(w, h), sense(any_enabled), None);
+        let (rect, mut resp) = allocate(ui, vec2(w, h), sense(any_enabled), self.id);
         let st = state(ui, &resp, any_enabled, self.preview);
         let before = *self.value;
         if resp.has_focus() {

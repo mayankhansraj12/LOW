@@ -732,6 +732,58 @@ fn a_theme_chosen_in_settings_reaches_new_sessions() {
     );
 }
 
+/// F6 and Shift+F6 move the focus through the panes in reading order, the sidebar's grip
+/// among them; a focused grip moves its line by 16 with the arrow keys (ui-spec.md 4.4,
+/// 7.2).
+#[test]
+fn f6_moves_through_the_panes_and_arrows_move_a_grip() {
+    use egui::{Key, Modifiers};
+    let mut env = Env::new("panes", vec![vec![MockReply::text("done")]]);
+    config::edit::set_string(&env.paths, None, "default_model", "mock/demo").unwrap();
+    let p = env.folder("panes");
+    env.host.add_project(&p).unwrap();
+    let pid = project_id(&env.host, &p);
+    let mut shell = env.shell(AppModel::new(true), p.clone(), None);
+    shell.dispatch(AppAction::Ui(UiAction::NewSession(Some(pid))));
+    let mut h = harness(shell);
+    wait(&mut h, "the session", |h| {
+        h.query_by_label("Send").is_some()
+    });
+    send(&mut h, "hello");
+    wait(&mut h, "the reply", |h| {
+        has_text(h, "done") && h.query_by_label("Stop").is_none()
+    });
+    let focused = |h: &Harness<'_, Shell>| h.ctx.memory(|m| m.focused());
+    let f6 = |h: &mut Harness<'_, Shell>, m: Modifiers| {
+        h.key_press_modifiers(m, Key::F6);
+        h.run();
+    };
+    f6(&mut h, Modifiers::NONE);
+    assert_eq!(focused(&h), Some(low_app::ui::sidebar::list_id()));
+    f6(&mut h, Modifiers::NONE);
+    let grip = low_app::ui::panes::grip_id(low_view::group::Pane::Sidebar);
+    assert_eq!(focused(&h), Some(grip));
+    let before = h.state().model().layout.sidebar.width;
+    h.key_press(Key::ArrowRight);
+    h.run();
+    assert_eq!(h.state().model().layout.sidebar.width, before + 16.0);
+    assert_eq!(focused(&h), Some(grip), "the arrows stay on the grip");
+    f6(&mut h, Modifiers::NONE);
+    f6(&mut h, Modifiers::NONE);
+    let id = h.state().model().active.clone().unwrap();
+    let composer = low_app::ui::session::composer::text_id(&id.0);
+    assert_eq!(
+        focused(&h),
+        Some(composer),
+        "past the transcript, the composer"
+    );
+    f6(&mut h, Modifiers::SHIFT);
+    assert_ne!(focused(&h), Some(composer));
+    assert_ne!(focused(&h), Some(grip), "back on the transcript");
+    f6(&mut h, Modifiers::SHIFT);
+    assert_eq!(focused(&h), Some(grip));
+}
+
 // ---------------------------------------------------------------------------------------
 // The frame drawn straight from model fixtures (the E2 checks of ui-spec.md 12.4).
 

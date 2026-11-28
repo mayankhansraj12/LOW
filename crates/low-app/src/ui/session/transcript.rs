@@ -405,6 +405,11 @@ impl Transcript {
         }
     }
 
+    /// The transcript's one Tab stop, once drawn (F6 moves the focus to it).
+    pub fn list_id(&self) -> Option<Id> {
+        self.list_id
+    }
+
     /// How many cells come before the first one shown.
     pub fn hidden(&self) -> usize {
         self.rows.first().map_or(0, |r| r.first)
