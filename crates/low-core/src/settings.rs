@@ -304,6 +304,58 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
 
+    #[test]
+    fn sign_ins_are_accounts_and_never_keys() {
+        use crate::auth::record::{AccountRecord, AccountStore};
+        use low_types::SignInState;
+        let (home, paths) = temp_paths("accounts");
+        let keys =
+            Keys::with_store(&paths, Some(Arc::new(MemoryKeyStore::new()))).with_env(|_| None);
+        let mut cfg = Config::default();
+        assert!(
+            account_status(&cfg, &keys).is_empty(),
+            "nobody signed in: no row"
+        );
+        let store = AccountStore::new(keys.clone(), &paths);
+        let record = AccountRecord {
+            client_id: "oaiapp_1".into(),
+            subject: Some("user-1".into()),
+            email: Some("ada@example.com".into()),
+            scopes: vec![crate::auth::oauth::PLAN_SCOPE.into()],
+            access_token: Some("at-secret".into()),
+            refresh_token: Some("rt-secret".into()),
+            expires_at: crate::project::now_secs() + 3600,
+            ..AccountRecord::default()
+        };
+        store.save("chatgpt", &record).unwrap();
+        let rows = account_status(&cfg, &keys);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, "chatgpt");
+        assert_eq!(rows[0].1.state, SignInState::SignedIn);
+        assert!(matches!(rows[0].2, Some(secrets::KeySource::Keychain(_))));
+        // A second slot is listed even before it signs in; neither is an API key.
+        cfg.providers.insert(
+            "chatgpt-work".into(),
+            toml::from_str("type = \"chatgpt\"").unwrap(),
+        );
+        let rows = account_status(&cfg, &keys);
+        assert_eq!(rows[1].0, "chatgpt-work");
+        assert_eq!(
+            (rows[1].1.state, rows[1].2.clone()),
+            (SignInState::None, None)
+        );
+        let listed: Vec<String> = key_status(&cfg, &keys)
+            .into_iter()
+            .map(|k| k.provider)
+            .collect();
+        assert!(
+            !listed.iter().any(|p| p.starts_with("chatgpt")),
+            "{listed:?}"
+        );
+        assert!(!format!("{rows:?}").contains("secret"));
+        let _ = std::fs::remove_dir_all(home);
+    }
+
     fn temp_paths(tag: &str) -> (PathBuf, Paths) {
         let home = std::env::temp_dir().join(format!("low-settings-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);

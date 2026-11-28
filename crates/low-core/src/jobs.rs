@@ -1088,6 +1088,141 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn signing_in_and_out_of_chatgpt_as_jobs() {
+        use crate::auth::fake::FakeOpenAi;
+        let fake = FakeOpenAi::start().await;
+        let home = scratch("signin");
+        let (host, mut rx) = start_host(&home, None, Endpoints::all_at(&fake.url));
+        let spec = JobSpec::SignIn {
+            provider: "chatgpt".into(),
+            consent: false,
+            fresh: false,
+        };
+        let id = host.start_job(spec.clone());
+        assert_eq!(
+            host.start_job(JobSpec::SignIn {
+                provider: "chatgpt".into(),
+                consent: true,
+                fresh: false,
+            }),
+            id,
+            "one sign-in per provider at a time"
+        );
+        // The page comes first, then the user goes through it.
+        let first = tokio::time::timeout(Duration::from_secs(10), async {
+            let mut seen = Vec::new();
+            while let Some(e) = rx.recv().await {
+                if let AppEvent::Job { id: got, event } = e
+                    && got == id
+                {
+                    let url = match &event {
+                        JobEvent::OpenUrl { url } => Some(url.clone()),
+                        _ => None,
+                    };
+                    seen.push(event);
+                    if let Some(url) = url {
+                        return (seen, url);
+                    }
+                }
+            }
+            panic!("no page")
+        })
+        .await
+        .unwrap();
+        let (mut events, url) = first;
+        assert!(url.starts_with("http://127.0.0.1:") && url.contains("/auth/start?a="));
+        fake.browse(&url).await.unwrap();
+        events.extend(events_of(&mut rx, id).await);
+        assert_eq!(
+            events[0],
+            JobEvent::Started {
+                title: "Sign in to ChatGPT".into()
+            }
+        );
+        assert!(matches!(events[1], JobEvent::OpenUrl { .. }));
+        assert_eq!(events.len(), 3, "{events:?}");
+        let Some(JobEvent::Finished {
+            ok: true,
+            message,
+            data: Some(data),
+        }) = events.last()
+        else {
+            panic!("{events:?}")
+        };
+        assert_eq!(message, "Signed in as ada@example.com");
+        let r: low_types::SignInResult = serde_json::from_value(data.clone()).unwrap();
+        assert!(r.first_time && r.account.plan_usage);
+
+        // The plan's models, through the same job as any provider's.
+        let id = host.start_job(JobSpec::ListModels {
+            provider: "chatgpt".into(),
+        });
+        let Some(JobEvent::Finished {
+            ok: true,
+            data: Some(data),
+            ..
+        }) = events_of(&mut rx, id).await.pop()
+        else {
+            panic!()
+        };
+        let list: ModelList = serde_json::from_value(data).unwrap();
+        assert_eq!(list.default, Some(0));
+        assert_eq!(list.models[0].id, "gpt-6.2-sol");
+
+        // A cancelled sign-in frees its port.
+        let id = host.start_job(spec.clone());
+        let url = loop {
+            match rx.recv().await {
+                Some(AppEvent::Job {
+                    id: got,
+                    event: JobEvent::OpenUrl { url },
+                }) if got == id => break url,
+                Some(_) => {}
+                None => panic!("no page"),
+            }
+        };
+        host.cancel_job(id);
+        let Some(JobEvent::Finished {
+            ok: false, message, ..
+        }) = events_of(&mut rx, id).await.pop()
+        else {
+            panic!()
+        };
+        assert_eq!(message, "Cancelled.");
+        assert!(fake.browse(&url).await.is_err(), "nobody listens");
+
+        let id = host.start_job(JobSpec::SignOut {
+            provider: "chatgpt".into(),
+        });
+        let events = events_of(&mut rx, id).await;
+        let Some(JobEvent::Finished {
+            ok: true,
+            message,
+            data: Some(data),
+        }) = events.last()
+        else {
+            panic!("{events:?}")
+        };
+        assert_eq!(message, "Signed out of ChatGPT");
+        let out: low_types::SignOutResult = serde_json::from_value(data.clone()).unwrap();
+        assert!(out.revoked);
+        assert_eq!(out.account.state, low_types::SignInState::SignedOut);
+
+        // A keyed provider does not sign in.
+        let id = host.start_job(JobSpec::SignIn {
+            provider: "anthropic".into(),
+            consent: false,
+            fresh: false,
+        });
+        assert!(matches!(
+            events_of(&mut rx, id).await.last(),
+            Some(JobEvent::Finished { ok: false, .. })
+        ));
+        host.shutdown().await;
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     #[test]
     fn keys_are_scrubbed_from_messages() {
         assert_eq!(

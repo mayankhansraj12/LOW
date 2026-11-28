@@ -500,6 +500,87 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_chatgpt_model_needs_a_sign_in_and_takes_its_window_from_the_plan() {
+        use crate::auth::fake::FakeOpenAi;
+        use crate::secrets::MemoryKeyStore;
+        let home = std::env::temp_dir().join(format!("low-wiring-chatgpt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let h = home.clone();
+        let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+        let keys = Keys::with_store(&paths, Some(Arc::new(MemoryKeyStore::new())));
+        let fake = FakeOpenAi::start().await;
+        let ep = fake.endpoints();
+        let mut cfg = Config::default();
+        let req = |m: &str| ModelRequest {
+            model: Some(m.into()),
+            ..ModelRequest::default()
+        };
+        let resolve = async |cfg: &Config, m: &str| {
+            resolve_in(&req(m), cfg, &paths, &|_| {}, &keys, &ep).await
+        };
+
+        let e = resolve(&cfg, "chatgpt/gpt-6.2-sol")
+            .await
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains("low auth login chatgpt"), "{e}");
+        assert!(fake.requests().is_empty(), "no network before signing in");
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let on = move |p: crate::auth::chatgpt::LoginProgress| {
+            if let crate::auth::chatgpt::LoginProgress::OpenUrl(u) = p {
+                let _ = tx.send(u);
+            }
+        };
+        let opts = crate::auth::chatgpt::LoginOptions::default();
+        let browser = async {
+            let url = rx.recv().await.unwrap();
+            fake.browse(&url).await.unwrap();
+        };
+        let cancel = low_providers::CancellationToken::new();
+        let (signed, ()) = tokio::join!(
+            crate::auth::chatgpt::login(&keys, &paths, &ep, opts, &on, cancel),
+            browser
+        );
+        signed.unwrap();
+
+        let t = resolve(&cfg, "chatgpt/gpt-6.1-sol").await.unwrap();
+        assert_eq!(t.kind, ProviderKind::OpenAiResponses);
+        assert_eq!(t.label, "chatgpt/gpt-6.1-sol");
+        assert_eq!(t.window, 200_000, "from the plan's catalog");
+        assert!(t.pricing.is_none());
+        let t = resolve(&cfg, "chatgpt").await.unwrap();
+        assert_eq!(t.model, "gpt-6.2-sol", "the first listed model");
+        assert_eq!(t.window, 400_000);
+        let t = resolve(&cfg, "chatgpt/unlisted").await.unwrap();
+        assert_eq!(t.window, 128_000);
+
+        // A window from the config wins, without asking the catalog.
+        let seen = fake.requests_to("/v1/models").len();
+        let pc: ProviderConfig = toml::from_str(
+            "type = \"chatgpt\"\nbase_url = \"https://elsewhere.example/v1\"\n\
+             models = [{ id = \"gpt-6.1-sol\", context_window = 64000 }]",
+        )
+        .unwrap();
+        cfg.providers.insert("chatgpt".into(), pc);
+        let t = resolve(&cfg, "chatgpt/gpt-6.1-sol").await.unwrap();
+        assert_eq!(t.window, 64_000);
+        assert_eq!(fake.requests_to("/v1/models").len(), seen);
+
+        // Another slot is its own sign-in.
+        let pc: ProviderConfig = toml::from_str("type = \"chatgpt\"").unwrap();
+        cfg.providers.insert("chatgpt-work".into(), pc);
+        let e = resolve(&cfg, "chatgpt-work")
+            .await
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains("low auth login chatgpt-work"), "{e}");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     #[test]
     fn the_default_effort_applies_unless_one_is_asked_for() {
         let paths = Paths::from_env(|_| None, Some(PathBuf::from("/nowhere")));
