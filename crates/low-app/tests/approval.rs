@@ -1,0 +1,621 @@
+//! The approval, plan and question cards and the diff view (ui-spec.md 5.21, 5.23), driven
+//! headless through their accessibility tree: the E4 checks of 12.4. Run with
+//! `cargo test -p low-app --no-default-features`.
+
+use egui::accesskit::Role;
+use egui::{Key, Modifiers, vec2};
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+use low_app::OpSink;
+use low_app::ui::a11y;
+use low_app::ui::session::approval::{self, CardAction, CardProps};
+use low_app::ui::session::composer::{self, ComposerProps, DockAction};
+use low_app::ui::theme::{self, Look};
+use low_app::ui::widgets::diff::{self, DiffView, Shown};
+use low_types::{
+    ApprovalRequest, AskRequest, ContextMeter, Decision, Event, ModelRef, Op, Pending,
+    PermissionMode, PreviewKind, RequestId, SessionId, SessionInfo, SessionStats, Snapshot,
+    ToolCall, ToolKind,
+};
+use low_view::AppState;
+use std::sync::{Arc, Mutex};
+
+#[derive(Clone, Default)]
+struct Recorder(Arc<Mutex<Vec<Op>>>);
+
+impl OpSink for Recorder {
+    fn send(&self, op: Op) {
+        self.0.lock().unwrap().push(op);
+    }
+}
+
+impl Recorder {
+    fn take(&self) -> Vec<Op> {
+        std::mem::take(&mut *self.0.lock().unwrap())
+    }
+}
+
+fn snapshot() -> Snapshot {
+    Snapshot {
+        session: SessionInfo {
+            id: SessionId("approval-test".into()),
+            cwd: "/projects/demo".into(),
+            title: None,
+            created: "2026-11-27T10:00:00Z".into(),
+        },
+        items: Vec::new(),
+        live: None,
+        pending: Vec::new(),
+        meter: ContextMeter::default(),
+        todos: Vec::new(),
+        changes: Vec::new(),
+        pins: Vec::new(),
+        queued: Vec::new(),
+        mode: PermissionMode::Ask,
+        model: ModelRef::new("local", "bonsai-2.5-27b"),
+        reasoning: None,
+        reasoning_control: None,
+        stats: SessionStats::default(),
+        server: None,
+        busy: true,
+    }
+}
+
+const DIFF: &str = "--- a/tests/parser.rs
++++ b/tests/parser.rs
+@@ -118,4 +118,4 @@ fn tokens_after_comment() {
+     let toks = lex(\"a // note\\nb\");
+     assert_eq!(
+-        kinds(&toks), vec![Ident, Comment, Ident, Newline]
++        kinds(&toks), vec![Ident, Comment, Newline, Ident]
+";
+
+fn edit(id: u64, rule: Option<&str>) -> ApprovalRequest {
+    ApprovalRequest {
+        id: RequestId(id),
+        call: ToolCall {
+            id: format!("call-{id}"),
+            name: "edit".into(),
+            input: serde_json::json!({"path": "tests/parser.rs"}),
+        },
+        kind: ToolKind::Edit,
+        title: "edit tests/parser.rs".into(),
+        preview: Some(DIFF.into()),
+        preview_kind: PreviewKind::Diff,
+        risk: vec!["Outside the project folder".into()],
+        suggested_rule: rule.map(String::from),
+    }
+}
+
+fn command(id: u64) -> ApprovalRequest {
+    ApprovalRequest {
+        id: RequestId(id),
+        call: ToolCall {
+            id: format!("call-{id}"),
+            name: "bash".into(),
+            input: serde_json::json!({"command": "cargo test parser"}),
+        },
+        kind: ToolKind::Execute,
+        title: "bash cargo test parser".into(),
+        preview: Some("cargo test parser".into()),
+        preview_kind: PreviewKind::Command,
+        risk: Vec::new(),
+        suggested_rule: Some("bash(cargo test*)".into()),
+    }
+}
+
+fn plan(id: u64) -> ApprovalRequest {
+    ApprovalRequest {
+        id: RequestId(id),
+        call: ToolCall {
+            id: format!("call-{id}"),
+            name: "exit_plan".into(),
+            input: serde_json::json!({}),
+        },
+        kind: ToolKind::Meta,
+        title: "Plan ready: approve it?".into(),
+        preview: Some("## The plan\n\n- Make `peek()` scan\n- Update the test".into()),
+        preview_kind: PreviewKind::Text,
+        risk: Vec::new(),
+        suggested_rule: None,
+    }
+}
+
+/// A session with its card and dock, as the session screen draws them.
+struct Session {
+    state: AppState,
+    draft: String,
+    sink: Recorder,
+    dock: Vec<DockAction>,
+    cards: Vec<CardAction>,
+}
+
+fn draw(ui: &mut egui::Ui, s: &mut Session) {
+    let Session {
+        state,
+        draft,
+        sink,
+        dock,
+        cards,
+    } = s;
+    egui::Panel::bottom("dock").show(ui, |ui| {
+        let props = ComposerProps::new(state);
+        composer::dock(ui, draft, &props, sink, dock);
+    });
+    egui::CentralPanel::default().show(ui, |ui| {
+        let id = composer::text_id(&state.session.id.0);
+        let props = CardProps::new(state, id, !draft.trim().is_empty());
+        approval::approval_block(ui, &props, sink, cards);
+    });
+    // The session takes an answered question out of `pending`: no event does.
+    let from_dock = dock.iter().filter_map(|a| match a {
+        DockAction::Answered(id) => Some(*id),
+        _ => None,
+    });
+    let answered: Vec<RequestId> = cards
+        .drain(..)
+        .map(|CardAction::Answered(id)| id)
+        .chain(from_dock)
+        .collect();
+    for id in answered {
+        if matches!(state.pending.front(), Some(Pending::Ask(q)) if q.id == id) {
+            state.pending.pop_front();
+        }
+    }
+}
+
+fn harness_with(width: f32) -> Harness<'static, Session> {
+    let look = Look::new(&low_view::theme::low_dark());
+    let s = Session {
+        state: AppState::new(&snapshot(), false),
+        draft: String::new(),
+        sink: Recorder::default(),
+        dock: Vec::new(),
+        cards: Vec::new(),
+    };
+    Harness::builder()
+        .with_size(vec2(width, 900.0))
+        .with_max_steps(40)
+        .with_context_setup(move |ctx| theme::apply(ctx, look))
+        .build_ui_state(draw, s)
+}
+
+fn harness() -> Harness<'static, Session> {
+    harness_with(1000.0)
+}
+
+/// A request arrives, as the engine sends it.
+fn arrive(h: &mut Harness<'_, Session>, r: ApprovalRequest) {
+    h.state_mut().state.apply(&Event::ToolStarted {
+        call: r.call.id.clone(),
+        name: r.call.name.clone(),
+        title: r.title.clone(),
+    });
+    h.state_mut().state.apply(&Event::ApprovalRequested(r));
+    h.run();
+}
+
+/// The engine answers a decision: the card goes.
+fn decided(h: &mut Harness<'_, Session>, id: u64, allowed: bool) {
+    h.state_mut().state.apply(&Event::ApprovalDecided {
+        request: RequestId(id),
+        call: format!("call-{id}"),
+        allowed,
+    });
+    h.run();
+}
+
+fn approval(id: u64, decision: Decision) -> Op {
+    Op::Approval {
+        request: RequestId(id),
+        decision,
+    }
+}
+
+fn press(h: &mut Harness<'_, Session>, m: Modifiers, key: Key) {
+    h.key_press_modifiers(m, key);
+    h.run();
+}
+
+fn button<'a>(h: &'a Harness<'_, Session>, name: &'a str) -> egui_kittest::Node<'a> {
+    h.get_by_role_and_label(Role::Button, name)
+}
+
+fn text<'a>(h: &'a Harness<'_, Session>) -> egui_kittest::Node<'a> {
+    h.get_by_role_and_label(Role::MultilineTextInput, "Message")
+}
+
+#[test]
+fn each_button_sends_the_exact_op() {
+    let mut h = harness();
+    h.run();
+    // Allow once; the buttons are disabled until the engine answers, then the card goes.
+    arrive(&mut h, edit(1, Some("edit(tests/*)")));
+    assert!(
+        h.query_by_role_and_label(Role::Group, "Approval needed: edit tests/parser.rs")
+            .is_some()
+    );
+    button(&h, "Allow once").click();
+    h.run();
+    assert_eq!(h.state().sink.take(), [approval(1, Decision::AllowOnce)]);
+    assert!(button(&h, "Allow once").accesskit_node().is_disabled());
+    assert!(button(&h, "Stop turn").accesskit_node().is_disabled());
+    decided(&mut h, 1, true);
+    assert!(h.query_by_label("Allow once").is_none(), "the card is gone");
+
+    // Always allow, for this session and for this project.
+    for (id, item, decision) in [
+        (2, "For this session", Decision::AllowSession),
+        (
+            3,
+            "For this project · saved to .low/settings.toml",
+            Decision::AllowProject,
+        ),
+    ] {
+        arrive(&mut h, edit(id, Some("edit(tests/*)")));
+        let always = button(&h, "Always allow");
+        assert_eq!(always.value().as_deref(), Some("edit(tests/*)"), "the rule");
+        always.click();
+        h.run();
+        h.get_by_role_and_label(Role::MenuItem, item).click();
+        h.run();
+        assert_eq!(h.state().sink.take(), [approval(id, decision)]);
+        decided(&mut h, id, true);
+    }
+
+    // Without a rule: "Allow for this session", no menu.
+    arrive(&mut h, edit(4, None));
+    button(&h, "Allow for this session").click();
+    h.run();
+    assert_eq!(h.state().sink.take(), [approval(4, Decision::AllowSession)]);
+    decided(&mut h, 4, true);
+
+    // Deny… opens the form; Deny sends the note.
+    arrive(&mut h, edit(5, None));
+    button(&h, "Deny").click();
+    h.run();
+    let note = h.get_by_role_and_label(Role::TextInput, "What should LOW do instead?");
+    assert!(note.is_focused(), "the form starts in its field");
+    note.type_text("use the other parser");
+    h.run();
+    button(&h, "Deny").click();
+    h.run();
+    assert_eq!(
+        h.state().sink.take(),
+        [approval(
+            5,
+            Decision::Deny {
+                feedback: Some("use the other parser".into())
+            }
+        )]
+    );
+    decided(&mut h, 5, false);
+
+    // Cancel closes the form and sends nothing; a Deny without a note sends none.
+    arrive(&mut h, edit(6, None));
+    button(&h, "Deny").click();
+    h.run();
+    button(&h, "Cancel").click();
+    h.run();
+    assert!(h.state().sink.take().is_empty());
+    assert!(
+        h.query_by_label("Allow once").is_some(),
+        "the actions are back"
+    );
+    button(&h, "Deny").click();
+    h.run();
+    button(&h, "Deny").click();
+    h.run();
+    assert_eq!(
+        h.state().sink.take(),
+        [approval(6, Decision::Deny { feedback: None })]
+    );
+    decided(&mut h, 6, false);
+
+    // Stop turn.
+    arrive(&mut h, command(7));
+    button(&h, "Stop turn").click();
+    h.run();
+    assert_eq!(h.state().sink.take(), [Op::Interrupt]);
+}
+
+#[test]
+fn each_key_sends_the_exact_op() {
+    let mut h = harness();
+    h.run();
+    // Anywhere in the window: Mod+Enter, Mod+Shift+Enter, Mod+Shift+Backspace.
+    arrive(&mut h, edit(1, Some("edit(tests/*)")));
+    press(&mut h, Modifiers::COMMAND, Key::Enter);
+    assert_eq!(h.state().sink.take(), [approval(1, Decision::AllowOnce)]);
+    decided(&mut h, 1, true);
+    arrive(&mut h, edit(2, Some("edit(tests/*)")));
+    press(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::Enter);
+    assert_eq!(h.state().sink.take(), [approval(2, Decision::AllowSession)]);
+    decided(&mut h, 2, true);
+    arrive(&mut h, edit(3, None));
+    press(
+        &mut h,
+        Modifiers::COMMAND | Modifiers::SHIFT,
+        Key::Backspace,
+    );
+    let note = h.get_by_role_and_label(Role::TextInput, "What should LOW do instead?");
+    assert!(note.is_focused());
+    assert!(h.state().sink.take().is_empty(), "it only opens the form");
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(
+        h.state().sink.take(),
+        [approval(3, Decision::Deny { feedback: None })],
+        "Enter runs the form's default, Deny"
+    );
+    decided(&mut h, 3, false);
+
+    // With focus on the card (it takes it when the composer is empty): Y, A, N, N, Esc.
+    for (id, keys, decision) in [
+        (4, vec![Key::Y], Some(Decision::AllowOnce)),
+        (5, vec![Key::A], Some(Decision::AllowSession)),
+        (
+            6,
+            vec![Key::N, Key::N],
+            Some(Decision::Deny { feedback: None }),
+        ),
+        (7, vec![Key::Escape], None),
+    ] {
+        arrive(&mut h, edit(id, None));
+        let card = h.get_by_role_and_label(Role::Group, "Approval needed: edit tests/parser.rs");
+        assert!(card.is_focused(), "{id}: focus moved to the card");
+        for k in keys {
+            press(&mut h, Modifiers::NONE, k);
+        }
+        let want = match decision {
+            Some(d) => approval(id, d),
+            None => Op::Interrupt,
+        };
+        assert_eq!(h.state().sink.take(), [want], "{id}");
+        decided(&mut h, id, true);
+    }
+
+    // Esc with an empty composer, focus anywhere but another field: stop the turn.
+    arrive(&mut h, command(8));
+    h.get_by_role_and_label(Role::Group, "Approval needed: bash cargo test parser")
+        .focus();
+    h.run();
+    h.ctx.memory_mut(|m| {
+        if let Some(f) = m.focused() {
+            m.surrender_focus(f);
+        }
+    });
+    h.run();
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    assert_eq!(h.state().sink.take(), [Op::Interrupt]);
+}
+
+#[test]
+fn the_keys_do_nothing_while_the_composer_has_focus_and_text() {
+    let mut h = harness();
+    h.run();
+    text(&h).focus();
+    h.run();
+    text(&h).type_text("wait, also");
+    h.run();
+    arrive(&mut h, edit(1, Some("edit(tests/*)")));
+    assert!(text(&h).is_focused(), "typing: the focus stays put");
+    for (m, k) in [
+        (Modifiers::COMMAND, Key::Enter),
+        (Modifiers::COMMAND | Modifiers::SHIFT, Key::Enter),
+        (Modifiers::NONE, Key::Escape),
+    ] {
+        press(&mut h, m, k);
+    }
+    assert_eq!(h.state().draft, "wait, also", "the text is kept");
+    // Mod+Shift+Backspace is the text field's own key then.
+    press(
+        &mut h,
+        Modifiers::COMMAND | Modifiers::SHIFT,
+        Key::Backspace,
+    );
+    assert!(h.state().sink.take().is_empty(), "no approval, no stop");
+    assert!(
+        h.query_by_label("Allow once").is_some(),
+        "no deny form either"
+    );
+    // An empty composer with the focus: the keys work again.
+    h.state_mut().draft.clear();
+    h.run();
+    assert!(text(&h).is_focused());
+    press(&mut h, Modifiers::COMMAND, Key::Enter);
+    assert_eq!(h.state().sink.take(), [approval(1, Decision::AllowOnce)]);
+}
+
+#[test]
+fn the_card_asks_shows_the_risk_and_the_preview_and_is_announced() {
+    let mut h = harness();
+    h.run();
+    arrive(&mut h, edit(1, Some("edit(tests/*)")));
+    h.state_mut().state.apply(&Event::AskRequested(AskRequest {
+        id: RequestId(2),
+        question: "Later".into(),
+        options: Vec::new(),
+    }));
+    h.run();
+    assert!(h.query_by_value("Allow edit to tests/parser.rs?").is_some());
+    assert!(h.query_by_value("Outside the project folder").is_some());
+    let view = h.get_by_role_and_label(Role::MultilineTextInput, "Diff of tests/parser.rs");
+    let value = view.value().unwrap_or_default();
+    assert!(value.contains("removed:         kinds(&toks), vec![Ident, Comment, Ident, Newline]"));
+    assert!(value.contains("added:         kinds(&toks), vec![Ident, Comment, Newline, Ident]"));
+    assert_eq!(
+        a11y::last_announcement(&h.ctx).map(|a| a.0).as_deref(),
+        Some("Approval needed: edit tests/parser.rs")
+    );
+    // A command: the question, and the command after a `$`.
+    decided(&mut h, 1, true);
+    h.state_mut().state.pending.clear();
+    arrive(&mut h, command(3));
+    assert!(h.query_by_value("Allow this command?").is_some());
+    assert!(h.query_by_value("$ cargo test parser").is_some());
+    assert_eq!(
+        button(&h, "Always allow").value().as_deref(),
+        Some("bash(cargo test*)")
+    );
+}
+
+#[test]
+fn narrower_than_520_stop_turn_moves_to_a_second_row() {
+    for (width, below) in [(1000.0, false), (480.0, true)] {
+        let mut h = harness_with(width);
+        h.run();
+        arrive(&mut h, command(1));
+        let allow = button(&h, "Allow once").rect();
+        let stop = button(&h, "Stop turn").rect();
+        assert_eq!(stop.top() >= allow.bottom(), below, "{width}");
+    }
+}
+
+#[test]
+fn a_plan_card_approves_asks_or_keeps_planning() {
+    let mut h = harness();
+    h.run();
+    arrive(&mut h, plan(1));
+    assert!(
+        h.query_by_role_and_label(Role::Group, "Plan ready")
+            .is_some()
+    );
+    assert!(h.query_by_value("Make peek() scan").is_some());
+    button(&h, "Approve and allow edits").click();
+    h.run();
+    assert_eq!(h.state().sink.take(), [approval(1, Decision::AllowSession)]);
+    decided(&mut h, 1, true);
+
+    arrive(&mut h, plan(2));
+    button(&h, "Approve, ask before each edit").click();
+    h.run();
+    assert_eq!(h.state().sink.take(), [approval(2, Decision::AllowOnce)]);
+    decided(&mut h, 2, true);
+
+    arrive(&mut h, plan(3));
+    button(&h, "Keep planning").click();
+    h.run();
+    h.get_by_role_and_label(Role::TextInput, "What should change?")
+        .type_text("test the lexer first");
+    h.run();
+    button(&h, "Keep planning").click();
+    h.run();
+    assert_eq!(
+        h.state().sink.take(),
+        [approval(
+            3,
+            Decision::Deny {
+                feedback: Some("test the lexer first".into())
+            }
+        )]
+    );
+    decided(&mut h, 3, false);
+
+    // Its keys: Mod+Enter approves and allows edits, Mod+Shift+Enter asks before each.
+    arrive(&mut h, plan(4));
+    press(&mut h, Modifiers::COMMAND, Key::Enter);
+    assert_eq!(h.state().sink.take(), [approval(4, Decision::AllowSession)]);
+    decided(&mut h, 4, true);
+    arrive(&mut h, plan(5));
+    press(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::Enter);
+    assert_eq!(h.state().sink.take(), [approval(5, Decision::AllowOnce)]);
+}
+
+#[test]
+fn a_question_is_answered_by_its_option_or_its_digit() {
+    let mut h = harness();
+    h.run();
+    let ask = |id| {
+        Event::AskRequested(AskRequest {
+            id: RequestId(id),
+            question: "Which parser?".into(),
+            options: vec!["The new one".into(), "The old one".into()],
+        })
+    };
+    h.state_mut().state.apply(&ask(1));
+    h.run();
+    assert!(
+        h.query_by_role_and_label(Role::Group, "LOW asks: Which parser?")
+            .is_some()
+    );
+    assert!(h.query_by_value("Or type an answer below.").is_some());
+    let option = button(&h, "1: The new one");
+    assert_eq!(option.rect().height(), 32.0);
+    option.click();
+    h.run();
+    assert_eq!(
+        h.state().sink.take(),
+        [Op::AskAnswer {
+            request: RequestId(1),
+            answer: "The new one".into()
+        }]
+    );
+    assert!(
+        h.state().state.pending.is_empty(),
+        "answered: the card goes"
+    );
+
+    // The digit, with focus on the card.
+    h.state_mut().state.apply(&ask(2));
+    h.run();
+    assert!(
+        h.get_by_role_and_label(Role::Group, "LOW asks: Which parser?")
+            .is_focused()
+    );
+    press(&mut h, Modifiers::NONE, Key::Num2);
+    assert_eq!(
+        h.state().sink.take(),
+        [Op::AskAnswer {
+            request: RequestId(2),
+            answer: "The old one".into()
+        }]
+    );
+}
+
+/// A view of the fixture at a width, recording whether it drew one number column.
+fn diff_harness(width: f32) -> Harness<'static, Option<bool>> {
+    let look = Look::new(&low_view::theme::low_dark());
+    Harness::builder()
+        .with_size(vec2(width, 300.0))
+        .with_context_setup(move |ctx| theme::apply(ctx, look))
+        .build_ui_state(
+            |ui, one: &mut Option<bool>| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| {
+                        let out = DiffView::new(DIFF, "tests/parser.rs").show(ui);
+                        *one = Some(out.one_column);
+                    });
+            },
+            None,
+        )
+}
+
+#[test]
+fn diff_line_numbers_are_right_and_one_number_is_used_below_420() {
+    let Shown::Lines { lines, .. } = diff::shown(DIFF, false) else {
+        panic!("lines");
+    };
+    let two: Vec<[Option<u32>; 2]> = lines.iter().map(|l| diff::numbers(l, false)).collect();
+    assert_eq!(
+        two,
+        [
+            [None, None],
+            [Some(118), Some(118)],
+            [Some(119), Some(119)],
+            [Some(120), None],
+            [None, Some(120)],
+        ]
+    );
+    let one: Vec<Option<u32>> = lines.iter().map(|l| diff::numbers(l, true)[0]).collect();
+    assert_eq!(one, [None, Some(118), Some(119), Some(120), Some(120)]);
+    for (width, want) in [(600.0, false), (440.0, false), (410.0, true), (360.0, true)] {
+        let mut h = diff_harness(width);
+        h.run();
+        assert_eq!(*h.state(), Some(want), "{width}");
+        let view = h.get_by_role_and_label(Role::MultilineTextInput, "Diff of tests/parser.rs");
+        assert!(view.accesskit_node().is_read_only());
+        // A hunk header 24 high and four lines of 18.
+        assert_eq!(view.rect().height(), 24.0 + 4.0 * 18.0, "{width}");
+    }
+}
