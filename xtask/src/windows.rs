@@ -151,6 +151,13 @@ mod tests {
             .to_path_buf()
     }
 
+    /// A file of the repository, with LF line ends whatever the checkout did.
+    fn read(path: &str) -> String {
+        std::fs::read_to_string(repo_root().join(path))
+            .unwrap()
+            .replace("\r\n", "\n")
+    }
+
     #[test]
     fn versions_windows_can_carry() {
         assert_eq!(version4("0.1.0").unwrap(), "0.1.0.0");
@@ -182,7 +189,7 @@ mod tests {
             args.contains(&"-DSTAGE=C:\\stage dir".to_string()),
             "spaces stay in one argument"
         );
-        let script = std::fs::read_to_string(repo_root().join(SCRIPT)).unwrap();
+        let script = read(SCRIPT);
         for define in ["VERSION", "VERSION4", "STAGE", "OUTFILE"] {
             assert!(
                 args.iter().any(|a| a.starts_with(&format!("-D{define}="))),
@@ -197,7 +204,7 @@ mod tests {
 
     #[test]
     fn the_script_installs_per_user_with_a_shortcut_an_optional_path_and_an_uninstaller() {
-        let script = std::fs::read_to_string(repo_root().join(SCRIPT)).unwrap();
+        let script = read(SCRIPT);
         assert!(script.contains("RequestExecutionLevel user"));
         assert!(script.contains("InstallDir \"$LOCALAPPDATA\\Programs\\LOW\""));
         assert!(
@@ -246,7 +253,7 @@ mod tests {
 
     #[test]
     fn the_path_helper_keeps_other_entries_and_their_type() {
-        let ps1 = std::fs::read_to_string(repo_root().join(PATH_SCRIPT)).unwrap();
+        let ps1 = read(PATH_SCRIPT);
         assert!(
             ps1.contains("CurrentUser.OpenSubKey('Environment', $true)"),
             "the user's PATH only"

@@ -422,11 +422,13 @@ mod tests {
 
     #[test]
     fn info_plist_rejects_a_template_that_lost_a_key() {
-        let broken = REAL_TEMPLATE.replace(
+        // A Windows checkout may have CRLF line ends.
+        let template = REAL_TEMPLATE.replace("\r\n", "\n");
+        let broken = template.replace(
             "<key>CFBundleExecutable</key>\n\t<string>LOW</string>",
             "<key>CFBundleExecutable</key>\n\t<string>LowApp</string>",
         );
-        assert_ne!(broken, REAL_TEMPLATE, "the test edits the template");
+        assert_ne!(broken, template, "the test edits the template");
         let err = info_plist(&broken, "a.b", "0.1.0").unwrap_err();
         assert!(err.contains("CFBundleExecutable"), "{err}");
     }
