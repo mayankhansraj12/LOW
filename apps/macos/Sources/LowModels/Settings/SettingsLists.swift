@@ -165,6 +165,20 @@ extension SettingsModel {
         }
     }
 
+    /// "Locate…" of a project whose folder is gone: the folder chooser, then the project
+    /// moves there with its sessions, pin and trust (`projects.update` with a path).
+    public func locate(_ id: ProjectID) async {
+        guard let url = await env.folders.pickFolder(prompt: AppModel.locatePrompt) else { return }
+        writeError = nil
+        do {
+            let moved = try await client.relocateProject(id, to: url.path)
+            if let i = projects.firstIndex(where: { $0.id == id }) { projects[i] = moved }
+            refreshSearch()
+        } catch {
+            writeError = Self.message(error)
+        }
+    }
+
     /// "Show in the file manager".
     public func showInFileManager(_ id: ProjectID) {
         guard let project = projects.first(where: { $0.id == id }) else { return }

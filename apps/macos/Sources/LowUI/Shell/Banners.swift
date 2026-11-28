@@ -37,7 +37,7 @@ struct BannerWords: Equatable {
             let shown = (path as NSString).abbreviatingWithTildeInPath
             return BannerWords(
                 text: "The folder \(shown) was not found.", kind: .warning,
-                actions: ["Remove the project"])
+                actions: [ProblemAction.locateProject.label, ProblemAction.removeProject.label])
         case .couldNotLoad(let model):
             return BannerWords(
                 text: "\(model) could not be loaded.", kind: .error,
@@ -111,7 +111,10 @@ struct SessionBannerView: View {
         switch banner {
         case .folderMissing:
             guard let project = model.sidebar.project(of: session) else { return [] }
-            return [BannerAction(labels[0]) { model.requestRemove(project) }]
+            return [
+                BannerAction(labels[0]) { Task { await model.locateProject(project) } },
+                BannerAction(labels[1]) { model.requestRemove(project) },
+            ]
         case .couldNotLoad:
             return [
                 BannerAction(labels[0]) { Task { await model.retry() } },

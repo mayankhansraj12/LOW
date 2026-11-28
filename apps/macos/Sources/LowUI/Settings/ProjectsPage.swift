@@ -69,9 +69,6 @@ private struct ProjectRow: View {
     @FocusState private var renaming: Bool
     @Environment(\.look) private var look
 
-    /// Why "Locate…" cannot run: the host has no way to move a project to another folder.
-    static let locateReason = "LOW cannot point a project at another folder yet."
-
     var body: some View {
         let missing = model.isMissing(project)
         HStack(spacing: Tokens.Space.sp12) {
@@ -102,8 +99,9 @@ private struct ProjectRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if missing {
-                LowButton("Locate…", size: .small) {}
-                    .disabled(true, reason: ProjectRow.locateReason)
+                LowButton(ProblemAction.locateProject.label, size: .small) {
+                    Task { await model.locate(project.id) }
+                }
             }
             if project.trustPending {
                 // Undecided: LOW asks before its first session.

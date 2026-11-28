@@ -71,6 +71,7 @@ enum SettingsFixture {
             if let name = change.name { project.name = name.isEmpty ? "notes" : name }
             if let pinned = change.pinned { project.pinned = pinned }
             if let trusted = change.trusted { project.trusted = trusted }
+            if let path = change.path { project.path = path }
             return project
         }
         host.reply(RPC.ProjectsRemove.self, with: Empty())

@@ -450,6 +450,19 @@ struct SettingsBehaviourTests {
         #expect(host.params(of: "projects.list").count == 1)
     }
 
+    @Test("Locate… moves a missing project to the folder chosen")
+    func locate() async throws {
+        let (host, model) = try await SettingsFixture.playing()
+        model.system = SettingsSystem(
+            isSet: { _ in false }, fileExists: { $0 != "/Users/demo/notes" })
+        #expect(model.isMissing(model.projects[1]))
+        (model.env.folders as? FixedFolderPicker)?.folder = URL(fileURLWithPath: "/Users/demo/n2")
+        await model.locate(SettingsFixture.notes)
+        #expect(host.params(of: "projects.update").last?["path"] == "/Users/demo/n2")
+        #expect(model.projects[1].path == "/Users/demo/n2")
+        #expect(!model.isMissing(model.projects[1]))
+    }
+
     // MARK: Facts and files
 
     @Test("facts from this computer, and the files of Advanced")

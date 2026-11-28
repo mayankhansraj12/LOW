@@ -53,7 +53,14 @@ struct ProblemsTests {
                 "Pick a smaller file", "Close other applications, then try again",
             ])
         #expect(
-            memory.rows.map { $0.button?.label } == [nil, nil, "Open the catalog", "Try again"])
+            memory.rows.map { $0.button?.label } == [
+                "Use 32K", "Use q8_0", "Open the catalog", "Try again",
+            ])
+        #expect(
+            memory.rows.compactMap { $0.button?.action }.prefix(2) == [
+                .changeLocalModel("bonsai-2.5-27b", .ctx, .number(32768)),
+                .changeLocalModel("bonsai-2.5-27b", .kv, .string("q8_0")),
+            ])
 
         // The model stopped: a block.
         #expect(banners[2] == nil)
@@ -72,8 +79,12 @@ struct ProblemsTests {
                 ["Anthropic rejected the key (401).", "Open Providers"],
                 ["llama.cpp was not found. Local models need it.", "How to install", "Locate…"],
                 ["The context is full. Compact it to continue.", "Compact…"],
-                ["The folder ~/code/api-server was not found.", "Remove the project"],
+                [
+                    "The folder ~/code/api-server was not found.", "Locate…",
+                    "Remove the project",
+                ],
             ])
+        #expect(banners[7]?.buttons.first?.action == .locateProject)
         #expect(banners[3]?.level == .warning)
         #expect(banners[4]?.level == .error)
         #expect(blocks[3...7].allSatisfy { $0 == nil })
@@ -95,6 +106,15 @@ struct ProblemsTests {
                 == "The model stopped (exit code 1). It will re-read 6.1K tokens, when it starts again."
         )
         #expect(ProblemWords.keyRejected("openai", status: nil) == "OpenAI rejected the key.")
+        #expect(ProblemWords.localID("local/bonsai") == "bonsai")
+        #expect(ProblemWords.localID("bonsai") == "bonsai")
+        #expect(
+            ProblemWords.elsewhere(ErrorData(pid: 4242, app: "terminal"))
+                == "It is in use by low in a terminal (process 4242).")
+        #expect(
+            ProblemWords.elsewhere(ErrorData(pid: 7, app: "app"))
+                == "It is in use by the LOW app (process 7).")
+        #expect(ProblemWords.elsewhere(ErrorData(app: "terminal")) == nil)
         #expect(
             ProblemWords.config(
                 ConfigProblem(
@@ -202,6 +222,61 @@ struct ProblemsTests {
         #expect(app.confirmation == .removeProject(api, name: "api-server"))
     }
 
+    @Test("Locate… moves the project to the folder chosen; Use 32K changes the model, then runs it")
+    func repairs() async throws {
+        var missing = project(api, "api-server")
+        missing.missing = true
+        let host = ScriptedHost(projects: [missing], sessions: [api: [session("s1", "One")]])
+        var moved = missing
+        moved.path = "/tmp"
+        moved.missing = false
+        host.fake.on(RPC.ProjectsUpdate.self) { [moved] _ in moved }
+        host.fake.on(RPC.SettingsSet.self) { _ in Empty() }
+        host.fake.on(RPC.ModelsRun.self) { _ in Empty() }
+        let app = await app(host)
+        await app.select("s1")
+        #expect(app.sessionBanner(for: "s1") == .folderMissing(path: "/home/demo/code/api-server"))
+
+        // Cancelled: nothing changes.
+        await app.perform(.locateProject, for: "s1")
+        #expect(host.fake.params(of: "projects.update").isEmpty)
+        (app.env.folders as? FixedFolderPicker)?.folder = URL(fileURLWithPath: "/tmp")
+        await app.perform(.locateProject, for: "s1")
+        let update = try #require(host.fake.params(of: "projects.update").first)
+        #expect(update["id"] == .string(api.rawValue))
+        #expect(update["path"] == "/tmp")
+
+        await app.perform(.changeLocalModel("bonsai", .ctx, .number(32768)), for: "s1")
+        let set = try #require(host.fake.params(of: "settings.set").first)
+        #expect(set["key"] == "local.models.ctx")
+        #expect(set["model"] == "bonsai")
+        #expect(set["value"] == .number(32768))
+        #expect(host.fake.params(of: "models.run").first?["model"] == "bonsai")
+
+        // A setting the host could not write: a toast, and the model is not started.
+        host.fake.fail("settings.set", .badParams, "no such model")
+        await app.perform(.changeLocalModel("gone", .kv, .string("q8_0")), for: "s1")
+        #expect(host.fake.params(of: "models.run").count == 1)
+        #expect(app.toasts.last?.title.hasPrefix("Could not change gone") == true)
+    }
+
+    @Test("a session open elsewhere names the program and its process")
+    func elsewhere() async throws {
+        let host = oneSession()
+        host.fake.fail(
+            "session.attach", .locked, "open in another process",
+            data: ErrorData(pid: 4242, app: "terminal"))
+        host.fake.fail(
+            "session.open", .locked, "open in another process",
+            data: ErrorData(pid: 4242, app: "terminal"))
+        let app = await app(host)
+        await app.select("s1")
+        #expect(
+            app.chatArea
+                == .problem("s1", .elsewhere("It is in use by low in a terminal (process 4242)."))
+        )
+    }
+
     @Test("config.toml that does not read: the error app banner, Open config.toml and Reload")
     func configBanner() async throws {
         var hello = Hello.shellTest()
@@ -215,16 +290,15 @@ struct ProblemsTests {
         let opened = (app.env.urls as? RecordingURLOpener)?.opened.last
         #expect(opened?.path == ("~/.config/low/config.toml" as NSString).expandingTildeInPath)
 
-        // Reload while the file still does not parse keeps the banner.
-        host.fake.reply(
-            RPC.SettingsGet.self,
-            with: Settings(file: "", exists: true, config: .object([:]), error: "line 14"))
+        // Reload (`config.reload`) while the file still does not parse says its new problem.
+        let still = ConfigProblem(file: "~/.config/low/config.toml", line: 3, message: "bad")
+        host.fake.reply(RPC.ConfigReload.self, with: ConfigReloaded(configProblem: still))
         await app.perform(.reloadConfig, for: nil)
-        #expect(app.configProblem != nil)
-        host.fake.reply(
-            RPC.SettingsGet.self, with: Settings(file: "", exists: true, config: .object([:])))
+        #expect(app.appBanner == .configProblem(still))
+        host.fake.reply(RPC.ConfigReload.self, with: ConfigReloaded())
         await app.perform(.reloadConfig, for: nil)
         #expect(app.appBanner == nil)
+        #expect(host.fake.params(of: "config.reload").count == 2)
 
         // The host's event says so too, both ways.
         let again = ConfigProblem(file: "~/.config/low/config.toml", message: "expected `=`")

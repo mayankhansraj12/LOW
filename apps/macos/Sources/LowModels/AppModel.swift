@@ -148,7 +148,8 @@ public enum SessionBanner: Hashable, Sendable {
 
 /// Why the selected session is not shown.
 public enum OpenProblem: Hashable, Sendable {
-    /// Open in another LOW process (`locked`); the host's words name it.
+    /// Open in another LOW process (`locked`): "It is in use by low in a terminal (process
+    /// 4242).", from the error's data; the host's words when it names no process.
     case elsewhere(String)
     /// A local model could not be loaded (`open_failed`).
     case couldNotLoad(String)
@@ -158,7 +159,9 @@ public enum OpenProblem: Hashable, Sendable {
     init(_ error: Error) {
         let text = "\(error)"
         switch (error as? LowError)?.kind {
-        case .locked: self = .elsewhere(text)
+        case .locked:
+            let data = (error as? LowError)?.data
+            self = .elsewhere(data.flatMap(ProblemWords.elsewhere) ?? text)
         case .openFailed: self = .couldNotLoad(text)
         default: self = .failed(text)
         }
@@ -1257,7 +1260,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         if toasts.count > 3 { toasts.removeFirst(toasts.count - 3) }
     }
 
-    private func toast(_ error: Error) {
+    func toast(_ error: Error) {
         toast(Toast(id: 0, kind: .error, title: "\(error)"))
     }
 

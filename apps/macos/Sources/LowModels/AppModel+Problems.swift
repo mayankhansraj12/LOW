@@ -32,7 +32,8 @@ extension AppModel {
     }
 
     /// A problem's button, for a session (`nil`: the app's banner). "Open Providers" and
-    /// "Locate…" need the views (Settings, a file panel): they do nothing here.
+    /// the llama-server's "Locate…" need the views (Settings, a file panel): they do nothing
+    /// here.
     public func perform(_ action: ProblemAction, for id: SessionID?) async {
         switch action {
         case .runModel(let local):
@@ -66,6 +67,11 @@ extension AppModel {
             openConfigFile()
         case .reloadConfig:
             await reloadConfig()
+        case .locateProject:
+            guard let id, let project = sidebar.project(of: id) else { return }
+            await locateProject(project)
+        case .changeLocalModel(let local, let setting, let value):
+            await changeLocalModel(local, setting, value)
         case .openProviders, .locateServer:
             break
         }
@@ -86,15 +92,44 @@ extension AppModel {
         env.urls.open(URL(fileURLWithPath: file))
     }
 
-    /// "Reload": read config.toml again. The host says when it reads with a
-    /// `config_problem` event; until then `settings.get` tells whether the file parses now.
+    /// "Reload": read config.toml again (`config.reload`). The banner goes when it reads,
+    /// and says the new problem when it still does not.
     public func reloadConfig() async {
         do {
-            let settings = try await client.settings()
-            if settings.error == nil { configProblem = nil }
+            configProblem = try await client.reloadConfig()
         } catch {
             toast("\(error)", level: .error)
         }
+    }
+
+    /// "Locate…" of a project whose folder is gone: the folder chooser, then the project
+    /// moves there with its sessions (`projects.update` with a path). The host restarts its
+    /// open sessions in the new folder.
+    public func locateProject(_ id: ProjectID) async {
+        guard let url = await env.folders.pickFolder(prompt: Self.locatePrompt) else { return }
+        do {
+            _ = try await client.relocateProject(id, to: url.path)
+            await refreshProjects()
+        } catch {
+            toast(error)
+        }
+    }
+
+    /// The folder chooser's button for "Locate…".
+    public static let locatePrompt = "Locate"
+
+    /// "Use 32K", "Use q8_0": write the local model's setting, then start it again, as
+    /// "Try again" does.
+    public func changeLocalModel(_ local: String, _ setting: LocalModelSetting, _ value: JSONValue)
+        async
+    {
+        do {
+            try await client.setLocalModel(local, setting, value)
+        } catch {
+            toast("Could not change \(local): \(error)", level: .error)
+            return
+        }
+        await runModel(local)
     }
 
     /// "Locate…" in the llama.cpp-missing banner: use this llama-server, then look again.

@@ -25,6 +25,12 @@ public enum ProblemAction: Hashable, Sendable {
     case howToInstall
     /// "Locate…": choose the llama-server program.
     case locateServer
+    /// "Locate…" of a missing folder: choose where the session's project is now
+    /// (`projects.update` with its path).
+    case locateProject
+    /// "Use 32K", "Use q8_0": change one local model's own setting (its id in config.toml),
+    /// then start it again.
+    case changeLocalModel(String, LocalModelSetting, JSONValue)
     /// "Compact…": the Context tab asks first.
     case compact
     /// "Remove the project".
@@ -36,6 +42,10 @@ public enum ProblemAction: Hashable, Sendable {
 
     public var label: String {
         switch self {
+        case .locateProject: "Locate…"
+        case .changeLocalModel(_, .ctx, .number(let ctx)): "Use \(ModelsFormat.context(Int(ctx)))"
+        case .changeLocalModel(_, _, .string(let value)): "Use \(value)"
+        case .changeLocalModel: "Use it"
         case .runModel: "Try again"
         case .openModels: "Open the model manager"
         case .openCatalog: "Open the catalog"
@@ -174,6 +184,24 @@ public enum ProblemWords {
         return status.map { "\(name) rejected the key (\($0))." } ?? "\(name) rejected the key."
     }
 
+    /// The text of the "open elsewhere" empty state (6.11): "It is in use by low in a
+    /// terminal (process 4242)." `nil` without a process.
+    public static func elsewhere(_ holder: ErrorData) -> String? {
+        guard let pid = holder.pid else { return nil }
+        let program =
+            switch holder.app {
+            case "terminal", "interactive", "headless": "low in a terminal"
+            case "app": "the LOW app"
+            default: "another LOW process"
+            }
+        return "It is in use by \(program) (process \(pid))."
+    }
+
+    /// A local model's id in config.toml: `bonsai` of `local/bonsai`.
+    public static func localID(_ model: String) -> String {
+        model.hasPrefix("local/") ? String(model.dropFirst("local/".count)) : model
+    }
+
     public static let llamaMissing = ModelsWords.serverMissing
     public static let contextFull = "The context is full. Compact it to continue."
 
@@ -213,7 +241,10 @@ extension SessionProblem {
         case .loadFailed(let model, _):
             ProblemBanner(
                 ProblemWords.couldNotLoad(model), level: .error,
-                buttons: [ProblemButton(.runModel(model)), ProblemButton(.openModels)])
+                buttons: [
+                    ProblemButton(.runModel(ProblemWords.localID(model))),
+                    ProblemButton(.openModels),
+                ])
         case .offline(_, let host):
             ProblemBanner(
                 ProblemWords.offline(host), level: .warning,
@@ -233,11 +264,9 @@ extension SessionProblem {
             ProblemBanner(
                 ProblemWords.contextFull, level: .warning, buttons: [ProblemButton(.compact)])
         case .folderMissing(let path):
-            // Locate… needs a way to move a project to another folder, which the host does
-            // not offer yet.
             ProblemBanner(
                 ProblemWords.folderMissing(path), level: .warning,
-                buttons: [ProblemButton(.removeProject)])
+                buttons: [ProblemButton(.locateProject), ProblemButton(.removeProject)])
         case .noMemory, .modelStopped, .unknown:
             nil
         }
@@ -247,23 +276,26 @@ extension SessionProblem {
     public var block: ProblemBlock? {
         switch self {
         case .loadFailed(let model, let logTail):
+            let run = ProblemButton(.runModel(ProblemWords.localID(model)))
             return ProblemBlock(
                 ProblemWords.couldNotLoad(model), log: logTail,
-                buttons: [
-                    ProblemButton(.runModel(model)), ProblemButton(.openModels),
-                    ProblemButton(.chooseModel),
-                ])
+                buttons: [run, ProblemButton(.openModels), ProblemButton(.chooseModel)])
         case .noMemory(let model, let needed, let available, let remedies):
-            // Using another context or KV cache needs a way to change one local model's
-            // settings, which the host does not offer yet: those rows have no button.
+            let local = ProblemWords.localID(model)
             let rows = remedies.compactMap { remedy -> ProblemBlock.Row? in
                 guard let text = ProblemWords.remedy(remedy) else { return nil }
                 switch remedy {
                 case .smallerFile:
                     return ProblemBlock.Row(text, button: ProblemButton(.openCatalog))
                 case .closeApps:
-                    return ProblemBlock.Row(text, button: ProblemButton(.runModel(model)))
-                case .context, .kvCache, .unknown: return ProblemBlock.Row(text)
+                    return ProblemBlock.Row(text, button: ProblemButton(.runModel(local)))
+                case .context(let ctx, _):
+                    let change = ProblemAction.changeLocalModel(local, .ctx, .number(Double(ctx)))
+                    return ProblemBlock.Row(text, button: ProblemButton(change))
+                case .kvCache(let kv, _):
+                    let change = ProblemAction.changeLocalModel(local, .kv, .string(kv))
+                    return ProblemBlock.Row(text, button: ProblemButton(change))
+                case .unknown: return ProblemBlock.Row(text)
                 }
             }
             var block = ProblemBlock(
@@ -276,7 +308,8 @@ extension SessionProblem {
                 ProblemWords.modelStopped(
                     exitCode: exitCode, rereadTokens: tokens, rereadSecs: secs),
                 buttons: [
-                    ProblemButton(.runModel(model), label: "Restart the model"),
+                    ProblemButton(
+                        .runModel(ProblemWords.localID(model)), label: "Restart the model"),
                     ProblemButton(.openModels),
                 ])
         case .offline, .keyRejected, .llamaMissing, .contextFull, .folderMissing, .unknown:
