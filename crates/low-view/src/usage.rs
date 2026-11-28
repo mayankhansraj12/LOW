@@ -323,6 +323,11 @@ pub fn date_weekday(day: &str) -> String {
     }
 }
 
+/// Today's local date, `YYYY-MM-DD`, from the clock (Unix seconds, seconds east of UTC).
+pub fn today(unix: i64, utc_offset: i32) -> String {
+    day_of_number((unix + i64::from(utc_offset)).div_euclid(86_400))
+}
+
 /// A local time of day, `14:05`, of a Unix time in milliseconds.
 pub fn clock_time(at_ms: i64, utc_offset: i32) -> String {
     let secs = at_ms.div_euclid(1000) + i64::from(utc_offset);
@@ -1182,6 +1187,8 @@ mod tests {
             Some(("2026-11-25".into(), "2026-11-25".into()))
         );
         assert_eq!(clock_time(1_796_117_400_000, 0), "09:30");
+        assert_eq!(today(1_796_117_400, 0), "2026-12-01");
+        assert_eq!(today(1_796_083_199, 0), "2026-11-30");
         assert_eq!(clock_time(1_796_117_400_000, 19_800), "15:00");
     }
 
