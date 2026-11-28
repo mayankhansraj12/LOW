@@ -770,6 +770,43 @@ fn a_left_aligned_button_keeps_its_label_left_and_keycaps_right() {
     );
 }
 
+/// A file row leaves a zero count out (unless both are), says what happens to the file
+/// before the counts, and has a `text_disabled` form.
+#[test]
+fn a_file_row_leaves_zero_out_and_says_its_state() {
+    use low_app::ui::widgets::FileRow;
+    use low_app::ui::widgets::rows::FileChange;
+    let mut h = Harness::builder()
+        .with_size(vec2(500.0, 200.0))
+        .build_ui(|ui| {
+            ui.add(FileRow::new("tests/new.rs", FileChange::Created, 42, 0).state("deleted"));
+            ui.add(FileRow::new("src/same.rs", FileChange::Changed, 0, 0).dimmed(true));
+        });
+    h.run();
+    let texts: Vec<String> = h
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+            _ => None,
+        })
+        .collect();
+    assert!(texts.iter().any(|t| t == "+42"));
+    assert!(texts.iter().any(|t| t == "deleted"));
+    assert_eq!(
+        texts.iter().filter(|t| *t == "\u{2212}0").count(),
+        1,
+        "{texts:?}"
+    );
+    assert_eq!(texts.iter().filter(|t| *t == "+0").count(), 1);
+    let row = h.get_by_role_and_label(Role::Row, "tests/new.rs");
+    assert_eq!(
+        row.accesskit_node().value().as_deref(),
+        Some("created, 42 added, 0 removed, deleted")
+    );
+}
+
 #[test]
 fn a_popover_takes_focus_and_gives_it_back() {
     let mut h = harness();

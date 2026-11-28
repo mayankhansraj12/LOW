@@ -9,7 +9,7 @@ use super::files_word;
 use crate::ui::theme::{Fit, Type, look};
 use crate::ui::widgets::rows::FileChange;
 use crate::ui::widgets::{Button, Dialog, DialogAction, DialogOutcome, FileRow, scroll};
-use egui::{Context, Layout, Role, Ui, UiBuilder, WidgetInfo, pos2, vec2};
+use egui::{Context, Layout, Ui, UiBuilder, vec2};
 use low_types::FileChangeSummary;
 
 /// The id of the "Revert all…" dialog.
@@ -18,9 +18,6 @@ pub(super) const ALL_DIALOG: &str = "inspector-revert-all";
 pub(super) const ROW_H: f32 = 32.0;
 /// The rows the "Revert all…" dialog lists before its list scrolls.
 const ALL_ROWS: usize = 8;
-/// How faint the rows are that a rewind leaves as they are ("Files stay as they are",
-/// 6.10). `FileRow` has no `text_disabled` form; this stands in for it.
-pub(super) const STAYS_OPACITY: f32 = 0.5;
 
 /// The question for one file: "Revert src/lexer.rs?", or for a file the session created
 /// "Delete tests/lexer_peek.rs?".
@@ -146,43 +143,22 @@ pub(super) fn outcome_rows(
 }
 
 fn outcome_row(ui: &mut Ui, file: &FileChangeSummary, stays: bool) {
-    let look = look(ui);
-    let t = look.tokens();
-    let c = look.colors();
-    let color = if stays { c.text_disabled } else { c.text_muted };
-    let word = outcome(file);
-    let g = look.layout(ui.ctx(), word, Type::Small, color, Fit::Extend);
     let w = ui.available_width();
     let (_, rect) = ui.allocate_space(vec2(w, ROW_H));
-    let word_w = g.size().x + t.space.sp8;
-    let row = egui::Rect::from_min_max(rect.min, pos2(rect.right() - word_w, rect.bottom()));
-    let mut child = ui.new_child(UiBuilder::new().max_rect(row));
+    // Read only: nothing in the row can be chosen.
+    let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
     child.disable();
-    if stays {
-        child.multiply_opacity(STAYS_OPACITY);
-    }
     let kind = if file.created {
         FileChange::Created
     } else {
         FileChange::Changed
     };
-    child.add(FileRow::new(
-        file.path.as_str(),
-        kind,
-        file.removed,
-        file.added,
-    ));
-    let at = pos2(row.right(), rect.center().y - g.size().y / 2.0);
-    let word_rect = egui::Rect::from_min_size(at, g.size());
-    if ui.is_rect_visible(word_rect) {
-        ui.painter().galley(at, g, color);
-    }
-    let resp = ui.interact(
-        word_rect,
-        ui.scope_id().with(("outcome", &file.path)),
-        egui::Sense::hover(),
+    // What the rewind does to it, so the counts are the other way round.
+    child.add(
+        FileRow::new(file.path.as_str(), kind, file.removed, file.added)
+            .state(outcome(file))
+            .dimmed(stays),
     );
-    resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, word));
 }
 
 #[cfg(test)]

@@ -147,6 +147,13 @@ fn rows(h: &Harness<'_, Fx>) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
+/// A file row says what happens to its file ("restored", "deleted") in its value.
+fn row_says(h: &Harness<'_, Fx>, word: &str) -> bool {
+    rows(h)
+        .iter()
+        .any(|(_, v)| v.as_deref().is_some_and(|v| v.ends_with(word)))
+}
+
 fn has_label(h: &Harness<'_, Fx>, label: &str) -> bool {
     h.query_all_by_label(label).next().is_some()
 }
@@ -433,7 +440,7 @@ fn revert_all_asks_in_a_dialog_then_sends_one_revert_file_per_file() {
         h.query_by_role_and_label(Role::Dialog, "Revert 2 files?")
             .is_some()
     );
-    assert!(has_label(&h, "restored") && has_label(&h, "deleted"));
+    assert!(row_says(&h, "restored") && row_says(&h, "deleted"));
     assert!(
         h.query_by_role_and_label(Role::Button, "Cancel")
             .unwrap()
@@ -521,7 +528,7 @@ fn the_rewind_dialog_previews_shows_its_files_and_sends_the_chosen_flags() {
         assert!(has_label(&h, "Files that will change"));
         let listed: Vec<String> = rows(&h).into_iter().map(|r| r.0).collect();
         assert_eq!(listed, ["src/lexer.rs", "tests/lexer_peek.rs"]);
-        assert!(has_label(&h, "restored") && has_label(&h, "deleted"));
+        assert!(row_says(&h, "restored") && row_says(&h, "deleted"));
         assert_eq!(ops(&h).len(), 1, "the preview is asked for once");
 
         click(&mut h, Role::RadioButton, choice);
@@ -570,7 +577,7 @@ fn the_rewind_dialog_asks_again_when_files_change_and_says_when_none_do() {
         },
     );
     // A preview for another message is not this one's.
-    assert!(!has_label(&h, "No files change.") && !has_label(&h, "restored"));
+    assert!(!has_label(&h, "No files change.") && !row_says(&h, "restored"));
     apply(
         &mut h,
         Event::RewindPreview {

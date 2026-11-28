@@ -804,6 +804,11 @@ pub struct FileRow<'a> {
     revert: Option<&'a mut bool>,
     reach: Reach,
     preview: Option<Preview>,
+    /// What happens to the file, before the counts: "restored", "deleted" (6.9, 6.10).
+    state: Option<Cow<'a, str>>,
+    /// Drawn in `text_disabled`: the files stay as they are (a rewind of the conversation
+    /// only).
+    dimmed: bool,
 }
 
 /// A file row is 32 high (ui-spec.md 5.13).
@@ -826,7 +831,21 @@ impl<'a> FileRow<'a> {
             revert: None,
             reach: Reach::Tab,
             preview: None,
+            state: None,
+            dimmed: false,
         }
+    }
+
+    /// What happens to the file, in `small` `text_muted` before the counts.
+    pub fn state(mut self, word: impl Into<Cow<'a, str>>) -> Self {
+        self.state = Some(word.into());
+        self
+    }
+
+    /// Everything in `text_disabled`: the row says what would not happen.
+    pub fn dimmed(mut self, on: bool) -> Self {
+        self.dimmed = on;
+        self
     }
 
     pub fn reviewed(mut self, reviewed: bool) -> Self {
@@ -876,38 +895,54 @@ impl Widget for FileRow<'_> {
         let (pad_l, pad_r, gap) = (t.space.sp12, t.space.sp8, t.space.sp8);
         let y = rect.center().y;
         let undo_w = SMALL;
-        let added = format!("+{}", self.added);
-        let removed = format!("\u{2212}{}", self.removed);
+        let dim = self.dimmed.then_some(c.text_disabled);
+        let (add_ink, del_ink) = (dim.unwrap_or(c.diff_add), dim.unwrap_or(c.diff_del));
+        // A zero count is left out, unless both are zero.
+        let both_zero = self.added == 0 && self.removed == 0;
+        let added = (self.added > 0 || both_zero).then(|| format!("+{}", self.added));
+        let removed = (self.removed > 0 || both_zero).then(|| format!("\u{2212}{}", self.removed));
         let ga = look.layout(
             ui.ctx(),
-            added.as_str(),
+            added.as_deref().unwrap_or(""),
             Type::CodeSmall,
-            c.diff_add,
+            add_ink,
             Fit::Extend,
         );
         let gr = look.layout(
             ui.ctx(),
-            removed.as_str(),
+            removed.as_deref().unwrap_or(""),
             Type::CodeSmall,
-            c.diff_del,
+            del_ink,
             Fit::Extend,
         );
+        let gs = self.state.as_deref().map(|w| {
+            let ink = dim.unwrap_or(c.text_muted);
+            look.layout(ui.ctx(), w, Type::Small, ink, Fit::Extend)
+        });
+        let state_w = gs.as_ref().map_or(0.0, |g| g.size().x + gap);
         let check_w = if self.reviewed {
             t.size.fixed.status_glyph + gap
         } else {
             0.0
         };
-        let counts_w = ga.size().x + t.space.sp6 + gr.size().x;
-        let right_w = counts_w + check_w + if hover_tools { undo_w + gap } else { 0.0 };
+        let between = if added.is_some() && removed.is_some() {
+            t.space.sp6
+        } else {
+            0.0
+        };
+        let counts_w = ga.size().x + between + gr.size().x;
+        let right_w = counts_w + check_w + state_w + if hover_tools { undo_w + gap } else { 0.0 };
         if ui.is_rect_visible(rect) {
             let p = painter(ui);
             paint_row(&p, &look, rect, self.selected, st.hovered, st.pressed);
             let mark = t.size.fixed.icon;
             let mr =
                 Rect::from_min_size(pos2(rect.left() + pad_l, y - mark / 2.0), vec2(mark, mark));
-            let (letter, ink, fill) = match self.change {
-                FileChange::Changed => ("M", c.warning, c.warning_soft),
-                FileChange::Created => ("A", c.success, c.success_soft),
+            let (letter, ink, fill) = match (self.change, dim) {
+                (FileChange::Changed, None) => ("M", c.warning, c.warning_soft),
+                (FileChange::Created, None) => ("A", c.success, c.success_soft),
+                (FileChange::Changed, Some(d)) => ("M", d, c.surface),
+                (FileChange::Created, Some(d)) => ("A", d, c.surface),
             };
             p.rect_filled(mr, theme::corner(t.radius.xs), fill);
             let mut f = look.format(Type::Micro, ink);
@@ -924,8 +959,16 @@ impl Widget for FileRow<'_> {
                 None => ("", shown.as_str()),
             };
             let mut job = egui::text::LayoutJob::default();
-            job.append(folders, 0.0, look.format(Type::CodeSmall, c.text_muted));
-            job.append(name, 0.0, look.format(Type::CodeSmall, c.text));
+            job.append(
+                folders,
+                0.0,
+                look.format(Type::CodeSmall, dim.unwrap_or(c.text_muted)),
+            );
+            job.append(
+                name,
+                0.0,
+                look.format(Type::CodeSmall, dim.unwrap_or(c.text)),
+            );
             let g = ui.ctx().fonts_mut(|fonts| fonts.layout_job(job));
             p.galley(text_pos(x, y, g.size().y), g, c.text);
             let mut rx = rect.right() - pad_r;
@@ -937,14 +980,20 @@ impl Widget for FileRow<'_> {
             p.galley(
                 text_pos(rx - gr.size().x, y, gr.size().y),
                 gr.clone(),
-                c.diff_del,
+                del_ink,
             );
-            rx -= gr.size().x + t.space.sp6;
+            rx -= gr.size().x + between;
             p.galley(
                 text_pos(rx - ga.size().x, y, ga.size().y),
                 ga.clone(),
-                c.diff_add,
+                add_ink,
             );
+            rx -= ga.size().x;
+            if let Some(g) = gs.clone() {
+                rx -= gap;
+                let ink = dim.unwrap_or(c.text_muted);
+                p.galley(text_pos(rx - g.size().x, y, g.size().y), g, ink);
+            }
             if ring(self.reach, st.ring) {
                 focus_ring_inside(&p, rect, t.radius.sm, &look);
             }
@@ -961,6 +1010,9 @@ impl Widget for FileRow<'_> {
         if self.reviewed {
             value.push("reviewed".to_string());
         }
+        if let Some(w) = &self.state {
+            value.push(w.to_string());
+        }
         let (value, selected) = (value.join(", "), self.selected);
         resp.widget_info(|| WidgetInfo {
             label: Some(path.clone()),
@@ -971,7 +1023,7 @@ impl Widget for FileRow<'_> {
         ui.ctx()
             .accesskit_node_builder(resp.id, |n| n.set_selected(selected));
         if hover_tools && let Some(clicked) = self.revert {
-            let right = rect.right() - pad_r - counts_w - check_w - gap - undo_w / 2.0;
+            let right = rect.right() - pad_r - counts_w - check_w - state_w - gap - undo_w / 2.0;
             let br = Rect::from_center_size(pos2(right, y), Vec2::splat(undo_w));
             let mut child = ui.new_child(UiBuilder::new().max_rect(br));
             if child
