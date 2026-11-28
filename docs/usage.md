@@ -1,0 +1,172 @@
+# Usage history
+
+LOW keeps the tokens of every model request on this computer, with its cost when a price
+applies. The Usage screen, `low usage` and `/usage` read it. Nothing is sent anywhere, and
+the history is kept until you delete it.
+
+Costs are estimates from list prices. Your provider's invoice is what you pay.
+
+## What is kept
+
+One record per model request:
+
+- when it ended, and the local day it is filed under;
+- the session, its request number and turn, and the session that ran it for a sub-agent;
+- the project folder, the provider and model asked for, and the model that answered when
+  it was another;
+- what it was for: a turn, a compaction, a sub-agent, a pre-warm or a benchmark;
+- who pays: `metered` (per token), `plan` (a ChatGPT plan) or `local` (this computer or a
+  local server);
+- the tokens: fresh input, read from the cache, written to the cache (and the part written
+  with the longer lifetime), output (and the part spent reasoning);
+- the cost and the id of the price it was costed at; for a ChatGPT plan, what it would
+  have cost at OpenAI's API price, kept apart and never added to a cost;
+- how long it took, the time to the first token, and the attempts that failed first.
+
+A session's title is never kept here: it is the first line of a prompt. The views read
+titles from the sessions themselves.
+
+A request that the provider did not fully report (an interrupt, a failure mid-answer, a
+server that reports nothing) is kept as `partial`. A request whose attempts all failed to
+start is not kept: it was not billed.
+
+## Where
+
+`~/.local/state/low/usage/` (or `$LOW_HOME/state/usage/`):
+
+| File | Holds |
+|---|---|
+| `2026-11.jsonl` | Every request of that month, one JSON line each. The history itself. |
+| `2026-11.idx.json` | The month's totals by day, session, project, model, kind and class. Rebuilt from the ledger at any time. |
+| `prices.jsonl` | Every price a request was costed at, so an old cost can be explained. |
+| `prices-fetched.toml` | The price table "Check for latest prices" saved, if it ran. |
+| `import.json` | Older sessions were read in (see below). |
+
+Each session's own log also keeps its requests, so a lost ledger can be recovered from the
+logs.
+
+Writing costs two appends of one line per request: no read, no lock, no thread, no timer.
+Reading folds only the lines added since the last read into the month's totals: a second
+look at the same range reads no ledger at all. On a history of 100,000 requests a year's
+totals take about 16 ms once they are in memory, and about 60 ms for a new reader.
+
+Several LOW processes may write the same month's file at once. A line that does not parse
+(a torn write, a hand edit) is skipped and counted; `low doctor` says how many.
+
+`[usage] record = false` in config.toml stops the history (docs/config.md). Each session's
+log still keeps its requests.
+
+## Older sessions
+
+Sessions saved before LOW kept each request have only their turns' totals. The first time
+the Usage screen opens, or `low usage` runs, LOW reads them in once: each such turn becomes
+one record marked approximate, on the day the session was started or resumed, with the
+turn's request count. Its cost is what the session showed. These rows carry an
+"Approximate" chip.
+
+Reading them in again (`low usage rebuild --from-logs`) adds only what is missing, so
+nothing is counted twice. It also puts back any request a session's log holds that the
+ledger lost. `/usage` in a session never reads older sessions in; until something has, it
+says "Older sessions are not counted yet: run `low usage` once."
+
+## `low usage`
+
+```
+low usage [--day | --week | --month | --year | --all] [--from DATE] [--to DATE]
+          [--by day|week|month|project|model|provider|kind|session]
+          [--project PATH] [--model PROVIDER/MODEL] [--provider ID] [--kind KIND] [--session ID]
+          [--records] [--reprice] [--format table|json|csv]
+low usage prices  [--format table|json|toml] [--update]
+low usage rebuild [--from-logs]
+```
+
+- Ranges roll back from today: `--day` is today, `--week` the last 7 days (the default),
+  `--month` 30, `--year` 365, `--all` everything. `--from` and `--to` (`YYYY-MM-DD`, both
+  included) set the range instead.
+- `--by week` groups by ISO week (`2026-W48`), `--by month` by calendar month. `--by
+  session` counts a sub-agent's requests under the session that ran it.
+- `--project .` is the current folder. `--model` takes `provider/model`. `--session` is a
+  session and its sub-agents.
+- `--records` lists the requests themselves, newest first.
+- `--reprice` adds what the same tokens cost at today's prices ("Cost now"), beside the
+  recorded cost. It covers at most 366 days.
+- `--format json` prints the summary of the protocol's `usage.summary` (or the records),
+  and `--format csv` one line per row (or record) with these columns:
+  `key,label,billing,requests,retries,input,cache_read,cache_write,output,reasoning,wall_ms,cost_usd,api_equiv_usd,unpriced,approx,partial`.
+  A money cell nobody had is empty.
+
+```
+Usage, 23 to 29 Nov 2026 · all projects · prices as of 29 Nov 2026 (shipped with LOW)
+Model                      Requests  Read  Cached  Written    Time  Cost
+anthropic/claude-opus-5-5       289  3.2M    3.1M      52K  58 min  $2.45
+chatgpt/gpt-6.2-sol              64  620K    580K      41K  19 min  Plan · ~$0.548
+local/bonsai-2.5-27b             47  1.9M       0      88K   8 min  Local
+openai/gpt-x                     12  120K       0       4K   2 min  no price
+Total                           412  5.9M    3.7M     185K  1 h 27  $2.45 · 12 requests have no price
+12 requests have no price: add a [[prices]] row to config.toml (`low usage prices`).
+Included in your ChatGPT plan: 620K read, 41K written · about $0.548 at API prices
+Local: 1.9M read, 88K written
+```
+
+"Read" counts every prompt token (fresh, from the cache and written to it); "Cached" is the
+part read from the cache; "Written" is output.
+
+`low usage rebuild` folds every ledger again from its first line; it reads only the ledgers.
+`low doctor` prints the folder, its size, the requests, the skipped lines, the prices' date
+and the problems of your price rows.
+
+## `/usage` in a session
+
+`/usage [day|week|month|all|session]` (`week` when bare) prints the range's totals, the top
+five models and this session's line in the terminal. In the apps it opens the Usage screen;
+`/usage session` opens this session's requests.
+
+## Prices
+
+Prices are per million tokens in USD, Standard tier. They come from, in this order:
+
+1. a `[[prices]]` row in config.toml naming the provider (its name in `[providers]`);
+2. a `[[prices]]` row naming its type (`anthropic`, `openai`, `openai-compatible`, ...);
+3. the table "Check for latest prices" saved, when it is newer than LOW's own;
+4. LOW's own table (`crates/low-core/src/prices.toml`), each row with the day its official
+   page was read and the page.
+
+Within each, the model that answered wins over the one asked for, and an exact id over the
+longest `*` prefix. Nothing matching is "no price", never a guess. See docs/config.md for
+the row's keys; `low usage prices --format toml` prints every row in that form, to copy
+into config.toml.
+
+- A ChatGPT plan is "Included in your ChatGPT plan". Its requests also get what they would
+  have cost at OpenAI's API price for the model that answered, shown apart ("about $0.31 at
+  API prices") and never added to a cost.
+- A model on this computer, the mock, or an OpenAI-compatible server on a loopback address
+  is "Local": no money.
+- An OpenAI request whose prompt is above 272,000 tokens has no price: the long-context
+  price could not be confirmed.
+- A recorded cost never changes. "Current prices" (the Usage screen) and `--reprice` show
+  what the same tokens cost now.
+
+LOW's prices say "as of" the newest row's date, and past 180 days add "They may have
+changed."
+
+### Check for latest prices
+
+"Check for latest prices" (the Usage screen's Prices dialog, the palette, `low usage prices
+--update`) asks LOW's own repository for a newer `prices.toml`:
+
+- only when you ask: never at start, on a timer or in the background;
+- one `GET`, with `User-Agent: low` and nothing else of this computer, no redirect
+  followed, at most 15 seconds and 256 KB;
+- the answer must pass the same checks as LOW's own table, every row dated and with an
+  `https` page, and be no older than it; otherwise nothing changes and the reason is shown;
+- it is saved as `prices-fetched.toml`, and the result says what changed: "3 prices
+  changed, 2 added."
+
+While this build has no address for it, it is disabled: "Price updates are not set up in
+this build."
+
+## Protocol
+
+The apps read the history with `usage.summary`, `usage.records`, `usage.export`,
+`usage.prices` and `usage.update_prices`, and read older sessions in with the
+`usage_import` job (docs/bridge-protocol.md 7.7).
