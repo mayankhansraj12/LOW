@@ -114,7 +114,12 @@ pub fn rule_matches(rule: &Rule, tool: &dyn Tool, input: &Value, workspace: &Pat
 }
 
 /// Why auto mode cannot be chosen.
-pub const AUTO_NEEDS: &str = "auto mode needs --dangerously-auto (LOW has no OS sandbox yet)";
+pub const AUTO_NEEDS: &str =
+    "auto mode needs the OS sandbox on and checked (Settings › Permissions), or --dangerously-auto";
+
+/// What `bash` asks when a call sets `outside_sandbox`.
+pub const OUTSIDE_SANDBOX_RISK: &str =
+    "runs outside the sandbox: it can write wherever you can and use the network";
 
 /// What auto mode rests on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -201,7 +206,7 @@ pub enum Verdict {
 }
 
 /// Canonicalise as far as the path exists (resolves symlinks), keeping the rest lexically.
-fn canonical(p: &Path) -> PathBuf {
+pub(crate) fn canonical(p: &Path) -> PathBuf {
     let mut existing = p.to_path_buf();
     let mut tail = Vec::new();
     while !existing.exists() {
@@ -223,18 +228,22 @@ fn canonical(p: &Path) -> PathBuf {
     out
 }
 
+/// What LOW never touches, under the home folder, and what each holds. The OS sandbox
+/// hides them from commands where it can (`crate::sandbox`).
+pub const SENSITIVE: &[(&str, &str)] = &[
+    (".ssh", "SSH keys"),
+    (".aws", "AWS credentials"),
+    (".gnupg", "GPG keys"),
+    (".config/gcloud", "Google Cloud credentials"),
+    (".kube", "Kubernetes credentials"),
+    (".docker", "Docker credentials"),
+    ("Library/Keychains", "the keychain"),
+    (".netrc", "network credentials"),
+];
+
 fn sensitive(p: &Path) -> Option<&'static str> {
     let home = std::env::home_dir()?;
-    for (dir, what) in [
-        (".ssh", "SSH keys"),
-        (".aws", "AWS credentials"),
-        (".gnupg", "GPG keys"),
-        (".config/gcloud", "Google Cloud credentials"),
-        (".kube", "Kubernetes credentials"),
-        (".docker", "Docker credentials"),
-        ("Library/Keychains", "the keychain"),
-        (".netrc", "network credentials"),
-    ] {
+    for (dir, what) in SENSITIVE.iter().copied() {
         if p.starts_with(home.join(dir)) {
             return Some(what);
         }
@@ -338,6 +347,16 @@ impl Permissions {
         if let Some(r) = self.deny.iter().find(|r| r.matches(name, &subject)) {
             return Verdict::Deny {
                 reason: format!("blocked by the rule `{}`", r.to_string_form()),
+            };
+        }
+        // Leaving the sandbox is asked every time, whatever the mode and the allow rules.
+        if kind == ToolKind::Execute
+            && self.sandboxed
+            && input.get("outside_sandbox").and_then(Value::as_bool) == Some(true)
+        {
+            return Verdict::Ask {
+                risk: vec![OUTSIDE_SANDBOX_RISK.into()],
+                suggested: None,
             };
         }
         if self.ask.iter().any(|r| r.matches(name, &subject)) {

@@ -5,6 +5,7 @@ use async_trait::async_trait;
 use low_types::{PreviewKind, ToolKind, ToolSpec};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -23,6 +24,9 @@ struct BashIn {
     timeout_ms: Option<u64>,
     #[serde(default)]
     cwd: Option<String>,
+    /// Run outside the OS sandbox; the permission check asks every time.
+    #[serde(default)]
+    outside_sandbox: bool,
 }
 
 fn shell() -> (String, &'static str) {
@@ -62,16 +66,23 @@ impl Tool for Bash {
                  for looking at files; never scan the whole filesystem."
             }
         };
+        let mut properties = json!({
+            "command": {"type": "string", "description": "Command to run"},
+            "timeout_ms": {"type": "integer", "description": "Timeout in milliseconds (default 120000)"},
+            "cwd": {"type": "string", "description": "Directory to run in (default: working directory)"}
+        });
+        if profile == Profile::Full {
+            properties["outside_sandbox"] = json!({
+                "type": "boolean",
+                "description": "Run outside the OS sandbox, which keeps commands from writing outside the project and from using the network. The user is asked every time; use it only when the sandbox stopped something the task needs."
+            });
+        }
         ToolSpec {
             name: "bash".into(),
             description: description.into(),
             input_schema: json!({
                 "type": "object",
-                "properties": {
-                    "command": {"type": "string", "description": "Command to run"},
-                    "timeout_ms": {"type": "integer", "description": "Timeout in milliseconds (default 120000)"},
-                    "cwd": {"type": "string", "description": "Directory to run in (default: working directory)"}
-                },
+                "properties": properties,
                 "required": ["command"]
             }),
         }
@@ -105,8 +116,21 @@ impl Tool for Bash {
             .map(|d| cx.resolve(d))
             .unwrap_or_else(|| cx.cwd.clone());
         let (sh, flag) = shell();
-        let mut cmd = tokio::process::Command::new(sh);
-        cmd.arg(flag).arg(&a.command).current_dir(&dir);
+        // An approved `outside_sandbox` runs as v0.1 did (the permission check asked).
+        let sandbox = cx.sandbox.as_ref().filter(|_| !a.outside_sandbox);
+        let mut cmd = match sandbox {
+            Some(s) => {
+                s.ready().await.map_err(ToolError::Failed)?;
+                let args = [OsStr::new(flag), OsStr::new(&a.command)];
+                s.command(OsStr::new(&sh), &args, &dir)
+                    .map_err(|e| ToolError::Failed(e.to_string()))?
+            }
+            None => {
+                let mut c = tokio::process::Command::new(&sh);
+                c.arg(flag).arg(&a.command).current_dir(&dir);
+                c
+            }
+        };
         for (k, _) in std::env::vars_os() {
             if let Some(k) = k.to_str()
                 && crate::secrets::is_secret_var(k)
@@ -125,9 +149,19 @@ impl Tool for Bash {
             .kill_on_drop(true);
         #[cfg(unix)]
         cmd.process_group(0);
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| ToolError::Failed(format!("cannot start shell: {e}")))?;
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                if let Some(s) = sandbox {
+                    // The wrapper itself did not start: never retry unsandboxed.
+                    s.fail(&format!("the wrapper did not start ({e})"));
+                    return Err(ToolError::Failed(format!(
+                        "the sandbox did not start: {e}; commands are not run until its check passes again (`low doctor`)"
+                    )));
+                }
+                return Err(ToolError::Failed(format!("cannot start shell: {e}")));
+            }
+        };
         let pid = child.id();
         let buf = Arc::new(Mutex::new(String::new()));
         let mut readers = Vec::new();
@@ -190,6 +224,20 @@ impl Tool for Bash {
         if text.len() >= MAX_CAPTURE {
             text.push_str("\n… output capture limit reached");
         }
+        let code = match &end {
+            End::Exited(s) => s.code(),
+            _ => None,
+        };
+        if let Some(s) = sandbox
+            && s.wrapper_failed(&text, code)
+        {
+            s.fail(text.trim());
+            return Err(ToolError::Failed(format!(
+                "the sandbox did not start ({}); commands are not run until its check passes again (`low doctor`)",
+                text.trim()
+            )));
+        }
+        let hint = sandbox.and_then(|s| s.hint(&text, code));
         let lines = text.lines().count();
         let (suffix, detail, ok) = match end {
             End::Exited(s) => match s.code() {
@@ -212,6 +260,10 @@ impl Tool for Bash {
             text = "(no output)".into();
         }
         text.push_str(&suffix);
+        if !ok && let Some(h) = hint {
+            text.push('\n');
+            text.push_str(h);
+        }
         let mut out = ToolOutput::ok(text).with_detail(detail);
         out.is_error = !ok && suffix.contains("timed out");
         Ok(out)

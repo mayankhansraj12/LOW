@@ -1,20 +1,31 @@
 //! The OS sandbox for shell commands (`bash` and `!`): Seatbelt on macOS, bubblewrap or
 //! Landlock on Linux (docs/sandbox.md). Commands may write only to the project, the
-//! session and temporary folders and `add_dirs`, and use the network only with
-//! `[sandbox] network = true`. A probe battery checks the mechanism before it is relied on;
-//! when a probe fails, commands are refused rather than run unsandboxed.
+//! session and temporary folders and config.toml's `add_dirs`, and use the network only
+//! with `[sandbox] network = true`. A probe battery checks the mechanism before it is
+//! relied on; when a probe fails, commands are refused rather than run unsandboxed.
 //!
 //! LOW itself, MCP servers and hooks are not sandboxed.
 //!
-//! This is the seam: no mechanism is built in yet, so sessions run commands as v0.1 did
-//! and auto mode needs `--dangerously-auto`.
+//! - [`for_session`] decides how a session runs commands, from the cached check only.
+//! - [`Sandbox::ready`] waits for a check that has not run yet (`bash` calls it first).
+//! - [`check`] runs the battery ([`probe`]) and caches the result ([`cache`]).
+//! - [`probe_child`] is the probe's own side, inside the sandbox: LOW started again.
+
+mod bwrap;
+mod cache;
+mod landlock;
+mod probe;
+mod seatbelt;
+mod seccomp;
 
 use crate::config::{Config, Paths};
 use crate::permissions::AutoBasis;
-use low_types::{SandboxKind, SandboxState, SandboxStatus};
-use std::ffi::OsStr;
+use low_types::{ProbeResult, SandboxKind, SandboxState, SandboxStatus};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex};
 
 /// What sandboxed commands may do.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -28,36 +39,532 @@ pub struct Policy {
     pub network: bool,
 }
 
+impl Policy {
+    /// The policy of a session working in `cwd`, with its folder at `session_dir`;
+    /// `user_roots` are config.toml's `add_dirs` (plan 4.1). Every path is canonical.
+    pub fn session(
+        cwd: &Path,
+        session_dir: &Path,
+        user_roots: &[PathBuf],
+        network: bool,
+    ) -> Policy {
+        let project = canonical(cwd);
+        let session = canonical(session_dir);
+        let mut roots = vec![project.clone(), session.clone()];
+        roots.extend(temp_roots());
+        roots.extend(
+            user_roots
+                .iter()
+                .filter(|d| d.is_dir())
+                .map(|d| canonical(d)),
+        );
+        let mut read_only = vec![project.join(".low")];
+        if project.join(".git").is_dir() {
+            read_only.push(project.join(".git").join("hooks"));
+            read_only.push(project.join(".git").join("config"));
+        }
+        read_only.push(session.join("snapshots"));
+        read_only.push(session.join("agents"));
+        let deny_read = std::env::home_dir()
+            .map(|home| {
+                crate::permissions::SENSITIVE
+                    .iter()
+                    .map(|(rel, _)| canonical(&home.join(rel)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut p = Policy {
+            roots,
+            read_only,
+            deny_read,
+            network,
+        };
+        p.tidy();
+        p
+    }
+
+    /// Drop repeated paths, keeping the first.
+    fn tidy(&mut self) {
+        for list in [&mut self.roots, &mut self.read_only, &mut self.deny_read] {
+            let mut seen = std::collections::HashSet::new();
+            list.retain(|p| seen.insert(p.clone()));
+        }
+    }
+
+    /// The temporary folder commands get as `TMPDIR`.
+    fn temp_dir(&self) -> Option<PathBuf> {
+        temp_roots().into_iter().next()
+    }
+}
+
+/// The canonical temporary folders: `$TMPDIR` (or the system's), and `/tmp`.
+fn temp_roots() -> Vec<PathBuf> {
+    let mut v = vec![canonical(&std::env::temp_dir())];
+    #[cfg(unix)]
+    v.push(canonical(Path::new("/tmp")));
+    v.dedup();
+    v
+}
+
+/// Canonical as far as the path exists (resolves `/tmp` to `/private/tmp` on macOS), the
+/// rest kept as written.
+fn canonical(p: &Path) -> PathBuf {
+    crate::permissions::canonical(p)
+}
+
+/// A sandbox mechanism as the check found it on this computer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum Mech {
+    Seatbelt,
+    Bwrap {
+        path: PathBuf,
+        #[serde(default)]
+        version: Option<String>,
+        /// Its `--disable-userns` exists.
+        #[serde(default)]
+        disable_userns: bool,
+    },
+    Landlock {
+        abi: u32,
+    },
+}
+
+impl Mech {
+    fn kind(&self) -> SandboxKind {
+        match self {
+            Mech::Seatbelt => SandboxKind::Seatbelt,
+            Mech::Bwrap { .. } => SandboxKind::Bwrap,
+            Mech::Landlock { .. } => SandboxKind::Landlock,
+        }
+    }
+
+    /// e.g. `macOS 26.1 · /usr/bin/sandbox-exec`.
+    fn detail(&self) -> String {
+        match self {
+            Mech::Seatbelt => format!(
+                "macOS {} · {}",
+                cache::os_version().unwrap_or_else(|| "?".into()),
+                seatbelt::SANDBOX_EXEC
+            ),
+            Mech::Bwrap { path, version, .. } => match version {
+                Some(v) => format!("bubblewrap {v} · {}", path.display()),
+                None => format!("bubblewrap · {}", path.display()),
+            },
+            Mech::Landlock { abi } => match seccomp::Arch::current() {
+                Some(a) => format!("Landlock ABI {abi} · seccomp {}", a.name()),
+                None => format!("Landlock ABI {abi} · no seccomp filter on this architecture"),
+            },
+        }
+    }
+}
+
+/// The mechanisms this computer may have, in the order they are tried, and why there is
+/// none when the list is empty.
+struct Candidates {
+    mechs: Vec<Mech>,
+    none: String,
+}
+
+/// `LOW_SANDBOX_MECHANISM` (`seatbelt`, `bwrap`, `landlock` or `none`) picks one, for the
+/// tests and CI; otherwise every mechanism found is a candidate.
+fn candidates() -> Candidates {
+    let only = std::env::var("LOW_SANDBOX_MECHANISM").ok();
+    let wants = |k: &str| only.as_deref().is_none_or(|o| o == k);
+    let mut mechs = Vec::new();
+    let mut none = Vec::new();
+    if cfg!(target_os = "macos") {
+        if wants("seatbelt") && Path::new(seatbelt::SANDBOX_EXEC).exists() {
+            mechs.push(Mech::Seatbelt);
+        } else {
+            none.push(format!("{} not found", seatbelt::SANDBOX_EXEC));
+        }
+    } else if cfg!(target_os = "linux") {
+        match bwrap::find() {
+            Some(path) if wants("bwrap") => mechs.push(Mech::Bwrap {
+                path,
+                version: None,
+                disable_userns: false,
+            }),
+            Some(_) => {}
+            None => none.push("bubblewrap not found".to_string()),
+        }
+        let abi = landlock::abi();
+        if abi >= 1 && wants("landlock") {
+            mechs.push(Mech::Landlock { abi });
+        } else {
+            none.push(format!("Landlock ABI {abi}"));
+        }
+    } else {
+        none.push("LOW has no OS sandbox on Windows yet".into());
+    }
+    if only.as_deref() == Some("none") {
+        mechs.clear();
+    }
+    Candidates {
+        mechs,
+        none: none.join("; "),
+    }
+}
+
+/// What a wrapper needs to run commands under one mechanism and policy, made once.
+enum Prepared {
+    Seatbelt {
+        profile: String,
+        params: Vec<(String, PathBuf)>,
+    },
+    Bwrap {
+        path: PathBuf,
+        args: Vec<OsString>,
+    },
+    #[cfg(target_os = "linux")]
+    Landlock(Arc<landlock::Restriction>),
+}
+
+impl Prepared {
+    fn new(mech: &Mech, policy: &Policy) -> std::io::Result<Prepared> {
+        match mech {
+            Mech::Seatbelt => {
+                let (profile, params) = seatbelt::profile(policy);
+                Ok(Prepared::Seatbelt { profile, params })
+            }
+            Mech::Bwrap {
+                path,
+                disable_userns,
+                ..
+            } => {
+                // A bwrap the commands could have written is no wrapper.
+                if policy.roots.iter().any(|r| path.starts_with(r)) {
+                    return Err(std::io::Error::other(format!(
+                        "{} is in a folder commands may write",
+                        path.display()
+                    )));
+                }
+                let args = bwrap::args(policy, *disable_userns, &|p| {
+                    std::fs::symlink_metadata(p).ok().map(|m| m.is_dir())
+                });
+                Ok(Prepared::Bwrap {
+                    path: path.clone(),
+                    args,
+                })
+            }
+            #[cfg(target_os = "linux")]
+            Mech::Landlock { abi } => Ok(Prepared::Landlock(Arc::new(landlock::Restriction::new(
+                policy, *abi,
+            )?))),
+            #[cfg(not(target_os = "linux"))]
+            Mech::Landlock { .. } => Err(std::io::Error::other("Landlock exists only on Linux")),
+        }
+    }
+
+    /// `program args` in `dir`, inside the wrapper.
+    fn command(&self, program: &OsStr, args: &[&OsStr], dir: &Path) -> std::process::Command {
+        match self {
+            Prepared::Seatbelt { profile, params } => {
+                let mut c = std::process::Command::new(seatbelt::SANDBOX_EXEC);
+                c.args(seatbelt::argv(profile, params, program, args));
+                c.current_dir(dir);
+                c
+            }
+            Prepared::Bwrap { path, args: pre } => {
+                let mut c = std::process::Command::new(path);
+                c.args(pre)
+                    .arg("--chdir")
+                    .arg(dir)
+                    .arg("--")
+                    .arg(program)
+                    .args(args)
+                    .current_dir(dir);
+                c
+            }
+            #[cfg(target_os = "linux")]
+            Prepared::Landlock(r) => {
+                let mut c = std::process::Command::new(program);
+                c.args(args).current_dir(dir);
+                let r = r.clone();
+                // SAFETY: `apply` makes only raw, async-signal-safe system calls on what
+                // the parent prepared; it allocates nothing.
+                unsafe {
+                    use std::os::unix::process::CommandExt;
+                    c.pre_exec(move || r.apply());
+                }
+                c
+            }
+        }
+    }
+}
+
+/// What a check found, shared by every session with the same check key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum GateState {
+    /// Not checked under this key yet.
+    Unknown,
+    Verified(Mech),
+    /// The failing probe and what it saw.
+    Failed(String),
+    /// No mechanism here.
+    Unavailable,
+}
+
+struct Gate {
+    state: Mutex<GateState>,
+    /// Held while a check runs: one at a time per key.
+    run: tokio::sync::Mutex<()>,
+}
+
+impl Gate {
+    fn get(&self) -> GateState {
+        self.state.lock().unwrap().clone()
+    }
+    fn set(&self, s: GateState) {
+        *self.state.lock().unwrap() = s;
+    }
+}
+
+static GATES: LazyLock<Mutex<HashMap<String, Arc<Gate>>>> = LazyLock::new(Default::default);
+
+/// The gate for a cache folder and check key; a new one starts from the cache file.
+fn gate(paths: &Paths, key: &str) -> Arc<Gate> {
+    let id = format!("{}|{key}", paths.cache.display());
+    let mut gates = GATES.lock().unwrap();
+    gates
+        .entry(id)
+        .or_insert_with(|| {
+            let state = match cache::load(paths, key) {
+                Some(e) => e.gate_state(),
+                None => GateState::Unknown,
+            };
+            Arc::new(Gate {
+                state: Mutex::new(state),
+                run: tokio::sync::Mutex::new(()),
+            })
+        })
+        .clone()
+}
+
+/// What a check needs besides the gate.
+#[derive(Clone, Debug)]
+struct CheckInput {
+    paths: Paths,
+    network: bool,
+    key: String,
+}
+
+/// The program the probe runs inside the sandbox: LOW itself unless a test says otherwise.
+#[derive(Clone, Debug)]
+pub(crate) struct Helper {
+    pub program: PathBuf,
+    pub args: Vec<OsString>,
+}
+
+static HELPER: Mutex<Option<Helper>> = Mutex::new(None);
+
+/// Tests only: run `program args` as the probe instead of this program (a test binary
+/// that calls [`probe_child`] first, e.g. `--exact probe_entry`).
+#[doc(hidden)]
+pub fn set_probe_helper(program: PathBuf, args: Vec<String>) {
+    *HELPER.lock().unwrap() = Some(Helper {
+        program,
+        args: args.into_iter().map(OsString::from).collect(),
+    });
+}
+
+fn helper() -> Option<Helper> {
+    if let Some(h) = HELPER.lock().unwrap().clone() {
+        return Some(h);
+    }
+    // This crate's own test binary answers as the probe in `tests::probe_entry`.
+    let args = if cfg!(test) {
+        [
+            "sandbox::tests::probe_entry",
+            "--exact",
+            "--nocapture",
+            "--test-threads=1",
+            "-q",
+        ]
+        .map(OsString::from)
+        .to_vec()
+    } else {
+        Vec::new()
+    };
+    Some(Helper {
+        program: std::env::current_exe().ok()?,
+        args,
+    })
+}
+
+/// Tests only: leave a hole in the profile so the probe named here must fail
+/// (`write_outside_refused`, `network_refused`, `read_denied`, `protected_refused`).
+#[doc(hidden)]
+pub fn loosen_for_tests(probe: Option<&'static str>) {
+    *LOOSEN.lock().unwrap() = probe;
+}
+
+static LOOSEN: Mutex<Option<&'static str>> = Mutex::new(None);
+
+fn loosened() -> Option<&'static str> {
+    *LOOSEN.lock().unwrap()
+}
+
+/// The line added to a failed command that the sandbox seems to have stopped.
+pub const HINT: &str =
+    "[sandbox] This command was kept from writing outside the project or from using the network.";
+
+/// The line added when a tool tried to start its own sandbox inside LOW's.
+pub const NESTED_HINT: &str = "[sandbox] This tool tried to start its own sandbox, which cannot \
+     run inside LOW's; look for a flag that turns it off (swift build --disable-sandbox).";
+
+/// The message a refused command gets when the check failed.
+fn refusal(what: &str) -> String {
+    format!(
+        "The sandbox check failed ({what}); commands are not run. Turn the sandbox off in \
+         Settings › Permissions or see `low doctor`."
+    )
+}
+
 /// A verified sandbox, ready to wrap commands.
-#[derive(Debug)]
 pub struct Sandbox {
     kind: SandboxKind,
-    #[allow(dead_code)]
     policy: Policy,
+    gate: Arc<Gate>,
+    input: CheckInput,
+    prepared: Mutex<Option<(Mech, Arc<Prepared>)>>,
+}
+
+impl std::fmt::Debug for Sandbox {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Sandbox")
+            .field("kind", &self.kind())
+            .field("policy", &self.policy)
+            .field("state", &self.gate.get())
+            .finish()
+    }
 }
 
 impl Sandbox {
     /// The command that runs `program args` in `dir` inside the sandbox. Environment,
-    /// pipes, process group and kill are the caller's, as for an unwrapped command.
+    /// pipes, process group and kill are the caller's, as for an unwrapped command. An
+    /// error when the check has not passed: call [`Sandbox::ready`] first.
     pub fn command(
         &self,
         program: &OsStr,
         args: &[&OsStr],
         dir: &Path,
     ) -> std::io::Result<tokio::process::Command> {
-        let mut c = tokio::process::Command::new(program);
-        c.args(args).current_dir(dir);
-        Ok(c)
+        let mech = match self.gate.get() {
+            GateState::Verified(m) => m,
+            GateState::Failed(what) => return Err(std::io::Error::other(refusal(&what))),
+            GateState::Unknown => {
+                return Err(std::io::Error::other(
+                    "the sandbox has not been checked yet",
+                ));
+            }
+            GateState::Unavailable => {
+                return Err(std::io::Error::other("no sandbox on this computer"));
+            }
+        };
+        let prepared = {
+            let mut slot = self.prepared.lock().unwrap();
+            match slot.as_ref() {
+                Some((m, p)) if *m == mech => p.clone(),
+                _ => {
+                    let p = Arc::new(Prepared::new(&mech, &self.policy)?);
+                    *slot = Some((mech, p.clone()));
+                    p
+                }
+            }
+        };
+        let mut c = prepared.command(program, args, dir);
+        if let Some(t) = self.policy.temp_dir() {
+            c.env("TMPDIR", t);
+        }
+        Ok(c.into())
+    }
+
+    /// Wait until the sandbox is checked: at once when the cache said so, else after the
+    /// probe battery (run now when no one else runs it). `Err` is the refusal a command
+    /// gets when the check failed.
+    pub async fn ready(&self) -> Result<(), String> {
+        loop {
+            match self.gate.get() {
+                GateState::Verified(_) => return Ok(()),
+                GateState::Failed(what) => return Err(refusal(&what)),
+                GateState::Unavailable => return Err(refusal("no mechanism was found")),
+                GateState::Unknown => {}
+            }
+            let _running = self.gate.run.lock().await;
+            if self.gate.get() != GateState::Unknown {
+                continue;
+            }
+            let input = self.input.clone();
+            let gate = self.gate.clone();
+            let done = tokio::task::spawn_blocking(move || run_check(&input, &gate)).await;
+            if done.is_err() || self.gate.get() == GateState::Unknown {
+                self.gate
+                    .set(GateState::Failed("the check did not finish".into()));
+            }
+        }
+    }
+
+    /// The wrapper itself failed for a command (it did not start, or printed its own
+    /// error): forget the check and refuse commands until it passes again.
+    pub fn fail(&self, why: &str) {
+        cache::remove(&self.input.paths, &self.input.key);
+        self.gate.set(GateState::Failed(format!("runs: {why}")));
+    }
+
+    /// Whether `output` and `exit` are the wrapper's own error, before the command ran.
+    pub fn wrapper_failed(&self, output: &str, exit: Option<i32>) -> bool {
+        let first = output.lines().next().unwrap_or("");
+        match self.kind() {
+            SandboxKind::Seatbelt => {
+                matches!(exit, Some(64 | 65 | 71))
+                    && first.starts_with("sandbox-exec:")
+                    && output.lines().count() == 1
+            }
+            SandboxKind::Bwrap => {
+                exit == Some(1) && first.starts_with("bwrap:") && output.lines().count() == 1
+            }
+            _ => false,
+        }
     }
 
     /// The line added to a failed command's result when its output looks like the
     /// sandbox refused something.
-    pub fn hint(&self, _output: &str, _exit: Option<i32>) -> Option<&'static str> {
-        None
+    pub fn hint(&self, output: &str, exit: Option<i32>) -> Option<&'static str> {
+        if exit == Some(0) {
+            return None;
+        }
+        if output.contains("sandbox_apply: Operation not permitted") {
+            return Some(NESTED_HINT);
+        }
+        const SIGNS: &[&str] = &[
+            "Operation not permitted",
+            "Read-only file system",
+            "Permission denied",
+            "Could not resolve host",
+            "Couldn't resolve host",
+            "Temporary failure in name resolution",
+            "nodename nor servname provided",
+            "Network is unreachable",
+            "Couldn't connect to server",
+            "Failed to connect to",
+            "Connection refused",
+            "getaddrinfo",
+        ];
+        SIGNS.iter().any(|s| output.contains(s)).then_some(HINT)
     }
 
     pub fn kind(&self) -> SandboxKind {
-        self.kind
+        match self.gate.get() {
+            GateState::Verified(m) => m.kind(),
+            _ => self.kind,
+        }
+    }
+
+    /// What it lets commands do.
+    pub fn policy(&self) -> &Policy {
+        &self.policy
     }
 }
 
@@ -72,71 +579,321 @@ pub enum Session {
     Refuse(String),
 }
 
-/// How a session in `cwd` with its log in `session_dir` runs commands; `user_roots` are
-/// config.toml's `add_dirs` and `--add-dir`.
-pub fn for_session(
-    _cfg: &Config,
-    _paths: &Paths,
-    _cwd: &Path,
-    _session_dir: &Path,
-    _user_roots: &[PathBuf],
-) -> Session {
-    Session::Off
+/// The check key and the gate, when the sandbox is on and a mechanism may exist.
+fn keyed(cfg: &Config, paths: &Paths) -> Option<(Candidates, String, Arc<Gate>)> {
+    let c = candidates();
+    if c.mechs.is_empty() {
+        return None;
+    }
+    let key = cache::key(&c.mechs, cfg.sandbox.network, helper().as_ref(), loosened());
+    let g = gate(paths, &key);
+    Some((c, key, g))
 }
 
-/// The status as last checked, from the cache only: it runs nothing.
-pub fn status(cfg: &Config, _paths: &Paths) -> SandboxStatus {
-    let s = &cfg.sandbox;
-    let mut status = SandboxStatus {
-        kind: SandboxKind::None,
-        state: SandboxState::Off,
-        enabled: s.enabled,
-        network: s.network,
-        auto: false,
-        ..Default::default()
+/// How a session in `cwd` with its log in `session_dir` runs commands; `user_roots` are
+/// config.toml's `add_dirs` (a project's own never widen the sandbox). Reads the cache
+/// only; when it has no answer the session's first command waits for the check, which is
+/// started here in the background.
+pub fn for_session(
+    cfg: &Config,
+    paths: &Paths,
+    cwd: &Path,
+    session_dir: &Path,
+    user_roots: &[PathBuf],
+) -> Session {
+    if !cfg.sandbox.enabled {
+        return Session::Off;
+    }
+    let Some((c, key, gate)) = keyed(cfg, paths) else {
+        return Session::Off;
     };
-    if s.enabled {
-        status.state = SandboxState::Unavailable;
-        status.reason = Some("This build of LOW cannot sandbox commands yet.".into());
+    // LOW makes the session folder itself; it is a root, so it must exist to be named.
+    let _ = std::fs::create_dir_all(session_dir);
+    let input = CheckInput {
+        paths: paths.clone(),
+        network: cfg.sandbox.network,
+        key,
+    };
+    match gate.get() {
+        GateState::Unavailable => return Session::Off,
+        GateState::Failed(what) => return Session::Refuse(refusal(&what)),
+        GateState::Unknown => in_background(&input, &gate),
+        GateState::Verified(_) => {
+            if cache::load(paths, &input.key).is_some_and(|e| e.stale()) {
+                let again = input.clone();
+                let g = gate.clone();
+                spawn(async move {
+                    let _running = g.run.lock().await;
+                    let g2 = g.clone();
+                    let _ = tokio::task::spawn_blocking(move || run_check(&again, &g2)).await;
+                });
+            }
+        }
+    }
+    Session::Wrapped(Arc::new(Sandbox {
+        kind: c.mechs[0].kind(),
+        policy: Policy::session(cwd, session_dir, user_roots, cfg.sandbox.network),
+        gate,
+        input,
+        prepared: Mutex::new(None),
+    }))
+}
+
+/// Start the check in the background, when there is a runtime and no one runs it.
+fn in_background(input: &CheckInput, gate: &Arc<Gate>) {
+    let input = input.clone();
+    let g = gate.clone();
+    spawn(async move {
+        let _running = g.run.lock().await;
+        if g.get() == GateState::Unknown {
+            let g2 = g.clone();
+            let _ = tokio::task::spawn_blocking(move || run_check(&input, &g2)).await;
+        }
+    });
+}
+
+fn spawn(fut: impl std::future::Future<Output = ()> + Send + 'static) {
+    if let Ok(h) = tokio::runtime::Handle::try_current() {
+        h.spawn(fut);
+    }
+}
+
+/// Run the battery on each candidate in turn, cache what it found and set the gate.
+/// bubblewrap that cannot start (no user namespaces) gives way to Landlock; any other
+/// failing probe is the answer.
+fn run_check(input: &CheckInput, gate: &Gate) -> cache::Entry {
+    let c = candidates();
+    let mut entry = cache::Entry::new(&input.key);
+    let Some(helper) = helper() else {
+        entry.fail(None, Vec::new(), "runs: LOW cannot find its own program");
+        gate.set(entry.gate_state());
+        return entry;
+    };
+    if c.mechs.is_empty() {
+        entry.unavailable(&c.none);
+        gate.set(GateState::Unavailable);
+        return entry;
+    }
+    let mut first_failure: Option<(Mech, Vec<ProbeResult>)> = None;
+    for mech in &c.mechs {
+        let mech = match mech {
+            Mech::Bwrap { path, .. } => bwrap::describe(path),
+            m => m.clone(),
+        };
+        let probes = probe::battery(&mech, input.network, &input.paths.cache, &helper);
+        if probes.iter().all(|p| p.ok) {
+            entry.verify(mech, probes);
+            cache::save(&input.paths, &entry);
+            gate.set(entry.gate_state());
+            return entry;
+        }
+        let cannot_start = probes.iter().any(|p| p.name == "runs" && !p.ok);
+        if first_failure.is_none() {
+            first_failure = Some((mech.clone(), probes));
+        }
+        if !(cannot_start && matches!(mech, Mech::Bwrap { .. })) {
+            break;
+        }
+    }
+    let (mech, probes) = first_failure.expect("a candidate ran");
+    let failing = probes
+        .iter()
+        .find(|p| !p.ok)
+        .map(|p| match &p.detail {
+            Some(d) => format!("{}: {d}", p.name),
+            None => p.name.clone(),
+        })
+        .unwrap_or_else(|| "runs".into());
+    entry.fail(Some(mech), probes, &failing);
+    cache::save(&input.paths, &entry);
+    gate.set(entry.gate_state());
+    entry
+}
+
+/// The status a cache entry (or its absence) gives, with the config's switches.
+fn status_of(cfg: &Config, entry: Option<&cache::Entry>, checking: bool) -> SandboxStatus {
+    let s = &cfg.sandbox;
+    let mut status = match entry {
+        Some(e) => e.status.clone(),
+        None => SandboxStatus {
+            kind: candidates()
+                .mechs
+                .first()
+                .map(Mech::kind)
+                .unwrap_or(SandboxKind::None),
+            state: SandboxState::Checking,
+            reason: Some("Not checked yet: LOW checks it before the first command.".into()),
+            ..Default::default()
+        },
+    };
+    if checking {
+        status.state = SandboxState::Checking;
+    }
+    status.enabled = s.enabled;
+    status.network = s.network;
+    if !s.enabled {
+        status.state = SandboxState::Off;
+        status.reason = None;
+        status.remedy = None;
+    }
+    if status.state == SandboxState::Unavailable {
         status.remedy =
             Some("Commands run unsandboxed; auto mode needs --dangerously-auto.".into());
     }
+    status.auto = s.enabled && status.state == SandboxState::Verified;
     status
 }
 
-/// Check the sandbox again: run the probe battery and cache the result.
+/// The status as last checked, from the cache only: it runs nothing.
+pub fn status(cfg: &Config, paths: &Paths) -> SandboxStatus {
+    let Some((c, key, gate)) = keyed(cfg, paths) else {
+        let c = candidates();
+        let mut s = cache::Entry::new("");
+        s.unavailable(&c.none);
+        return status_of(cfg, Some(&s), false);
+    };
+    drop(c);
+    let checking = gate.run.try_lock().is_err();
+    let mut entry = cache::load(paths, &key);
+    // The wrapper failed at run time: the cache was dropped, the gate says why.
+    if entry.is_none()
+        && let GateState::Failed(what) = gate.get()
+    {
+        let mut e = cache::Entry::new(&key);
+        e.fail(None, Vec::new(), &what);
+        entry = Some(e);
+    }
+    status_of(cfg, entry.as_ref(), checking)
+}
+
+/// Check the sandbox again: run the probe battery and cache the result. It runs whether
+/// or not `[sandbox]` is on, so the status can say whether turning it on would work.
 pub async fn check(cfg: &Config, paths: &Paths) -> SandboxStatus {
-    status(cfg, paths)
+    let Some((_, key, gate)) = keyed(cfg, paths) else {
+        return status(cfg, paths);
+    };
+    let input = CheckInput {
+        paths: paths.clone(),
+        network: cfg.sandbox.network,
+        key,
+    };
+    let _running = gate.run.lock().await;
+    let g = gate.clone();
+    let entry = match tokio::task::spawn_blocking(move || run_check(&input, &g)).await {
+        Ok(e) => e,
+        Err(_) => {
+            let mut e = cache::Entry::new("");
+            e.fail(None, Vec::new(), "the check did not finish");
+            gate.set(e.gate_state());
+            e
+        }
+    };
+    status_of(cfg, Some(&entry), false)
 }
 
 /// What auto mode rests on: the sandbox when it is on and verified, else `--dangerously-auto`
-/// (`flag`), else nothing.
-pub fn auto_basis(_cfg: &Config, _paths: &Paths, flag: bool) -> AutoBasis {
+/// (`flag`), else nothing. The flag wins: it asks for v0.1's auto mode.
+pub fn auto_basis(cfg: &Config, paths: &Paths, flag: bool) -> AutoBasis {
     if flag {
-        AutoBasis::Flag
-    } else {
-        AutoBasis::None
+        return AutoBasis::Flag;
     }
+    if cfg.sandbox.enabled
+        && let Some((_, _, gate)) = keyed(cfg, paths)
+        && matches!(gate.get(), GateState::Verified(_))
+    {
+        return AutoBasis::Sandbox;
+    }
+    AutoBasis::None
 }
 
 /// When this process was started as a sandbox probe (`LOW_SANDBOX_PROBE`), run the probe
 /// and give its exit code; `None` otherwise. Called first in `main`.
 pub fn probe_child() -> Option<std::process::ExitCode> {
-    None
+    probe::child().map(|code| std::process::ExitCode::from(code as u8))
+}
+
+/// Tests only: how many processes the battery has started in this process.
+#[doc(hidden)]
+pub fn probe_runs() -> usize {
+    probe::RUNS.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// `low doctor`'s line: `seatbelt · verified (13 probes) · network off`.
+pub fn summary(s: &SandboxStatus) -> String {
+    let kind = match s.kind {
+        SandboxKind::Seatbelt => "seatbelt",
+        SandboxKind::Bwrap => "bwrap",
+        SandboxKind::Landlock => "landlock",
+        SandboxKind::None => "none",
+    };
+    let net = if s.network {
+        "network on"
+    } else {
+        "network off"
+    };
+    let failing = || {
+        s.probes
+            .iter()
+            .find(|p| !p.ok)
+            .map(|p| match &p.detail {
+                Some(d) => format!("{} ({d})", p.name),
+                None => p.name.clone(),
+            })
+            .or_else(|| s.reason.clone())
+            .unwrap_or_default()
+    };
+    let what = match s.state {
+        SandboxState::Verified => format!("verified ({} probes)", s.probes.len()),
+        SandboxState::Failed => format!("failed: {}", failing()),
+        SandboxState::Checking => "checking".into(),
+        SandboxState::Unavailable => {
+            return format!("none ({})", s.reason.clone().unwrap_or_default());
+        }
+        SandboxState::Off => "off".into(),
+    };
+    let version = s
+        .detail
+        .as_deref()
+        .and_then(|d| d.strip_prefix("bubblewrap "))
+        .and_then(|d| d.split(' ').next())
+        .filter(|v| v.chars().next().is_some_and(|c| c.is_ascii_digit()));
+    match version {
+        Some(v) => format!("{kind} {v} · {what} · {net}"),
+        None => format!("{kind} · {what} · {net}"),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn home(tag: &str) -> Paths {
+        let d = std::env::temp_dir().join(format!(
+            "low-sandbox-{tag}-{}-{}",
+            std::process::id(),
+            fastrand::u32(..)
+        ));
+        Paths::from_env(|k| (k == "LOW_HOME").then(|| d.clone()), None)
+    }
+
+    /// The probe's side when this test binary is the helper.
     #[test]
-    fn the_seam_runs_commands_as_before() {
-        let paths = Paths::from_env(|_| None, Some(PathBuf::from("/nowhere")));
-        let mut cfg = Config::default();
+    fn probe_entry() {
+        if let Some(code) = probe_child() {
+            std::process::exit(if code == std::process::ExitCode::SUCCESS {
+                0
+            } else {
+                1
+            });
+        }
+    }
+
+    #[test]
+    fn off_runs_commands_as_before() {
+        let paths = home("off");
+        let cfg = Config::default();
         assert_eq!(status(&cfg, &paths).state, SandboxState::Off);
-        cfg.sandbox.enabled = true;
-        let s = status(&cfg, &paths);
-        assert_eq!((s.state, s.auto), (SandboxState::Unavailable, false));
+        assert!(!status(&cfg, &paths).auto);
         assert!(matches!(
             for_session(&cfg, &paths, Path::new("/p"), Path::new("/s"), &[]),
             Session::Off
@@ -144,5 +901,193 @@ mod tests {
         assert_eq!(auto_basis(&cfg, &paths, false), AutoBasis::None);
         assert_eq!(auto_basis(&cfg, &paths, true), AutoBasis::Flag);
         assert!(probe_child().is_none());
+    }
+
+    #[test]
+    fn unchecked_waits_and_auto_is_not_offered() {
+        if candidates().mechs.is_empty() {
+            return;
+        }
+        let paths = home("unchecked");
+        let mut cfg = Config::default();
+        cfg.sandbox.enabled = true;
+        let s = status(&cfg, &paths);
+        assert_eq!((s.state, s.auto), (SandboxState::Checking, false));
+        assert_eq!(auto_basis(&cfg, &paths, false), AutoBasis::None);
+        // No runtime here, so nothing starts; the session's commands would wait.
+        let dir = std::env::temp_dir();
+        let Session::Wrapped(sb) = for_session(&cfg, &paths, &dir, &dir.join("s"), &[]) else {
+            panic!("wrapped");
+        };
+        assert!(sb.command(OsStr::new("/bin/sh"), &[], &dir).is_err());
+    }
+
+    #[test]
+    fn a_failed_check_refuses_commands_and_names_the_probe() {
+        if candidates().mechs.is_empty() {
+            return;
+        }
+        let paths = home("failed");
+        let mut cfg = Config::default();
+        cfg.sandbox.enabled = true;
+        let c = candidates();
+        let key = cache::key(&c.mechs, false, helper().as_ref(), None);
+        let mut e = cache::Entry::new(&key);
+        e.fail(
+            Some(c.mechs[0].clone()),
+            vec![ProbeResult {
+                name: "network_refused".into(),
+                ok: false,
+                detail: Some("connected to 127.0.0.1".into()),
+            }],
+            "network_refused: connected to 127.0.0.1",
+        );
+        cache::save(&paths, &e);
+        let s = status(&cfg, &paths);
+        assert_eq!(s.state, SandboxState::Failed);
+        assert!(summary(&s).contains("failed: network_refused (connected to 127.0.0.1)"));
+        let Session::Refuse(why) = for_session(&cfg, &paths, Path::new("/p"), Path::new("/s"), &[])
+        else {
+            panic!("refused");
+        };
+        assert!(
+            why.starts_with("The sandbox check failed (network_refused"),
+            "{why}"
+        );
+        assert!(why.contains("Settings › Permissions"));
+        assert_eq!(auto_basis(&cfg, &paths, false), AutoBasis::None);
+    }
+
+    #[test]
+    fn a_verified_cache_offers_auto_and_wraps_without_spawning() {
+        if candidates().mechs.is_empty() {
+            return;
+        }
+        let paths = home("verified");
+        let mut cfg = Config::default();
+        cfg.sandbox.enabled = true;
+        let c = candidates();
+        let key = cache::key(&c.mechs, false, helper().as_ref(), None);
+        let mut e = cache::Entry::new(&key);
+        e.verify(c.mechs[0].clone(), vec![ProbeResult::default()]);
+        cache::save(&paths, &e);
+        let before = probe_runs();
+        let s = status(&cfg, &paths);
+        assert_eq!((s.state, s.auto), (SandboxState::Verified, true));
+        assert_eq!(auto_basis(&cfg, &paths, false), AutoBasis::Sandbox);
+        let dir = std::env::temp_dir();
+        assert!(matches!(
+            for_session(&cfg, &paths, &dir, &dir.join("s"), &[]),
+            Session::Wrapped(_)
+        ));
+        assert_eq!(probe_runs(), before, "a cache hit starts nothing");
+        // The network switch is part of the key: turning it on asks for a new check.
+        cfg.sandbox.network = true;
+        assert_eq!(status(&cfg, &paths).state, SandboxState::Checking);
+    }
+
+    #[test]
+    fn the_session_policy_holds_the_roots_and_protects_low_and_git() {
+        let d = std::env::temp_dir().join(format!("low-sb-policy-{}", fastrand::u32(..)));
+        let project = d.join("project");
+        std::fs::create_dir_all(project.join(".git/hooks")).unwrap();
+        let extra = d.join("extra");
+        std::fs::create_dir_all(&extra).unwrap();
+        let session = d.join("session");
+        let p = Policy::session(
+            &project,
+            &session,
+            &[extra.clone(), d.join("missing")],
+            false,
+        );
+        let project = canonical(&project);
+        assert_eq!(p.roots[0], project);
+        assert_eq!(p.roots[1], canonical(&session));
+        assert!(p.roots.contains(&canonical(&std::env::temp_dir())));
+        assert!(p.roots.contains(&canonical(&extra)));
+        assert!(!p.roots.iter().any(|r| r.ends_with("missing")));
+        for ro in [".low", ".git/hooks", ".git/config"] {
+            assert!(p.read_only.contains(&project.join(ro)), "{ro}");
+        }
+        assert!(p.read_only.contains(&canonical(&session).join("snapshots")));
+        if let Some(h) = std::env::home_dir() {
+            assert!(p.deny_read.contains(&canonical(&h.join(".ssh"))));
+        }
+        assert!(!p.network);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn hints_name_denials_only_on_failure() {
+        let paths = home("hint");
+        let sb = Sandbox {
+            kind: SandboxKind::Seatbelt,
+            policy: Policy::default(),
+            gate: Arc::new(Gate {
+                state: Mutex::new(GateState::Unknown),
+                run: tokio::sync::Mutex::new(()),
+            }),
+            input: CheckInput {
+                paths,
+                network: false,
+                key: String::new(),
+            },
+            prepared: Mutex::new(None),
+        };
+        assert_eq!(
+            sb.hint("touch: /x: Operation not permitted", Some(1)),
+            Some(HINT)
+        );
+        assert_eq!(sb.hint("Operation not permitted", Some(0)), None);
+        assert_eq!(sb.hint("error[E0308]: mismatched types", Some(101)), None);
+        assert_eq!(
+            sb.hint(
+                "sandbox-exec: sandbox_apply: Operation not permitted",
+                Some(71)
+            ),
+            Some(NESTED_HINT)
+        );
+        assert!(sb.wrapper_failed(
+            "sandbox-exec: sandbox_apply: Operation not permitted\n",
+            Some(71)
+        ));
+        assert!(!sb.wrapper_failed(
+            "building…\nsandbox-exec: sandbox_apply: Operation not permitted",
+            Some(71)
+        ));
+        assert!(!sb.wrapper_failed("sandbox-exec: x", Some(1)));
+    }
+
+    #[test]
+    fn summaries_read_as_doctor_prints_them() {
+        let mut s = SandboxStatus {
+            kind: SandboxKind::Seatbelt,
+            state: SandboxState::Verified,
+            probes: vec![
+                ProbeResult {
+                    ok: true,
+                    ..Default::default()
+                };
+                13
+            ],
+            ..Default::default()
+        };
+        assert_eq!(summary(&s), "seatbelt · verified (13 probes) · network off");
+        s.kind = SandboxKind::Bwrap;
+        s.state = SandboxState::Failed;
+        s.detail = Some("bubblewrap 0.9.0 · /usr/bin/bwrap".into());
+        s.probes[3] = ProbeResult {
+            name: "network_refused".into(),
+            ok: false,
+            detail: Some("connected to 127.0.0.1".into()),
+        };
+        assert_eq!(
+            summary(&s),
+            "bwrap 0.9.0 · failed: network_refused (connected to 127.0.0.1) · network off"
+        );
+        s.kind = SandboxKind::None;
+        s.state = SandboxState::Unavailable;
+        s.reason = Some("bubblewrap not found; Landlock ABI 0".into());
+        assert_eq!(summary(&s), "none (bubblewrap not found; Landlock ABI 0)");
     }
 }

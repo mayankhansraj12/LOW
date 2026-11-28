@@ -2164,9 +2164,12 @@ mod tests {
         ));
         assert!(host.mcp_refresh("files", None).await.is_err());
         assert!(host.mcp_set_key("files", None, Some("k")).is_err());
-        let status = host.sandbox_status();
+        assert_eq!(host.sandbox_status().state, low_types::SandboxState::Off);
+        // "Check again" runs the probes even while `[sandbox]` is off; it stays off.
+        let status = host.sandbox_check().await;
         assert_eq!(status.state, low_types::SandboxState::Off);
-        assert_eq!(host.sandbox_check().await, status);
+        assert!(!status.auto);
+        assert_eq!(host.sandbox_status(), status, "the check is cached");
         assert_eq!(
             wait_for(&mut rx, |e| matches!(e, AppEvent::Sandbox(_))).await,
             AppEvent::Sandbox(status)
