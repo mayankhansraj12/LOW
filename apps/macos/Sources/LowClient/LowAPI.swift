@@ -303,4 +303,36 @@ extension LowClient {
     public func checkUpdates() async throws -> UpdateInfo {
         try await call(RPC.AppCheckUpdates.self)
     }
+
+    // MARK: Usage history
+
+    public func usageSummary(_ query: UsageQuery) async throws -> UsageSummary {
+        try await call(RPC.UsageSummary.self, query)
+    }
+
+    public func usageRecords(_ query: UsageRecordsQuery) async throws -> UsagePage {
+        try await call(RPC.UsageRecords.self, query)
+    }
+
+    /// Write `query`'s rows or records to `path` (chosen in a save dialog).
+    public func exportUsage(
+        _ query: UsageQuery, what: ExportWhat, format: ExportFormat, to path: String
+    ) async throws -> UsageExported {
+        let params = UsageExportParams(query: query, what: what, format: format, path: path)
+        return try await call(RPC.UsageExport.self, params)
+    }
+
+    public func usagePrices() async throws -> PriceList {
+        try await call(RPC.UsagePrices.self)
+    }
+
+    /// "Check for latest prices": `notConfigured`, `offline` or `invalid` on failure.
+    public func updatePrices() async throws -> PricesUpdated {
+        try await call(RPC.UsageUpdatePrices.self)
+    }
+
+    /// Start reading older sessions' usage into the history (a `usage_import` job).
+    public func importUsage() async throws -> Job {
+        try await startJob(.usageImport)
+    }
 }

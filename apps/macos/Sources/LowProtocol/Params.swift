@@ -162,6 +162,8 @@ public enum SendAction: String, WireEnum {
     case quit
     /// `/tui` or `/gui`: switch between the rich and the terminal view.
     case switchUi = "switch_ui"
+    /// `/usage`: open the Usage screen; `arg` is the range, or `session`.
+    case usage
     case unknown
 }
 

@@ -568,6 +568,7 @@ extension JobsModel {
                 .signIn(let provider, _, _), .signOut(let provider):
                 provider
             case .bench(let model): model
+            case .usageImport: "usage_import"
             case .unknown(let kind): kind
             }
         }

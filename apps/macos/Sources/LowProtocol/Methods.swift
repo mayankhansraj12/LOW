@@ -374,6 +374,42 @@ public enum RPC {
         public static let name = "app.check_updates"
     }
 
+    /// Totals, rows and the chart's series of the usage history.
+    public enum UsageSummary: RPCMethod {
+        public typealias Params = UsageQuery
+        public typealias Result = LowProtocol.UsageSummary
+        public static let name = "usage.summary"
+    }
+
+    /// A page of usage records, newest first.
+    public enum UsageRecords: RPCMethod {
+        public typealias Params = UsageRecordsQuery
+        public typealias Result = UsagePage
+        public static let name = "usage.records"
+    }
+
+    /// 60 s: a year of records can be long to write.
+    public enum UsageExport: RPCMethod {
+        public typealias Params = UsageExportParams
+        public typealias Result = UsageExported
+        public static let name = "usage.export"
+        public static var timeout: Duration { .seconds(60) }
+    }
+
+    public enum UsagePrices: RPCMethod {
+        public typealias Params = Empty
+        public typealias Result = PriceList
+        public static let name = "usage.prices"
+    }
+
+    /// One request to LOW's own price table, only when the user asks (15 s on the host).
+    public enum UsageUpdatePrices: RPCMethod {
+        public typealias Params = Empty
+        public typealias Result = PricesUpdated
+        public static let name = "usage.update_prices"
+        public static var timeout: Duration { .seconds(20) }
+    }
+
     /// Every method, in the order of the protocol document.
     public static let all: [any RPCMethod.Type] = [
         Hello.self, Shutdown.self, UIVisible.self,
@@ -392,6 +428,8 @@ public enum RPC {
         RulesCheck.self,
         McpList.self, McpRefresh.self, McpSetKey.self, McpRemoveKey.self,
         SandboxStatus.self, SandboxCheck.self, AppCheckUpdates.self,
+        UsageSummary.self, UsageRecords.self, UsageExport.self, UsagePrices.self,
+        UsageUpdatePrices.self,
     ]
 
     /// The method with this name, if protocol 1 has it.

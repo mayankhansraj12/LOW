@@ -24,6 +24,12 @@ public enum ErrorKind: String, WireEnum {
     case cancelled
     /// The host does not implement this yet.
     case unsupported
+    /// A request LOW made for the user did not get through (`usage.update_prices`).
+    case offline
+    /// The build lacks what the method needs (`usage.update_prices`: a prices address).
+    case notConfigured = "not_configured"
+    /// What came back could not be used; nothing was changed.
+    case invalid
     case unknown
 
     /// The JSON-RPC code the host sends with this kind.

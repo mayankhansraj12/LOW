@@ -540,6 +540,10 @@ public struct Status: Codable, Hashable, Sendable {
     /// Whether this session offers auto mode; `nil` when the host does not say (then
     /// `Hello.autoAllowed`).
     public var autoAllowed: Bool?
+    /// Who pays for the session's model; `nil` from an older host (show cost as before).
+    public var billing: Billing?
+    /// The price its requests are costed at, when one applies.
+    public var price: Rate?
 
     public init(
         busy: Bool = false, phase: Phase = .idle, phaseLabel: String? = nil,
@@ -548,7 +552,7 @@ public struct Status: Codable, Hashable, Sendable {
         stats: SessionStats = SessionStats(), lastTurn: TurnStats? = nil,
         server: ServerStatus? = nil, reasoningControl: ReasoningControl? = nil,
         loading: LoadingInfo? = nil, compacting: Bool = false, problem: SessionProblem? = nil,
-        autoAllowed: Bool? = nil
+        autoAllowed: Bool? = nil, billing: Billing? = nil, price: Rate? = nil
     ) {
         self.busy = busy
         self.phase = phase
@@ -567,6 +571,8 @@ public struct Status: Codable, Hashable, Sendable {
         self.compacting = compacting
         self.problem = problem
         self.autoAllowed = autoAllowed
+        self.billing = billing
+        self.price = price
     }
 
     enum CodingKeys: String, CodingKey {
@@ -587,6 +593,8 @@ public struct Status: Codable, Hashable, Sendable {
         case compacting
         case problem
         case autoAllowed = "auto_allowed"
+        case billing
+        case price
     }
 
     public init(from decoder: any Decoder) throws {
@@ -609,6 +617,8 @@ public struct Status: Codable, Hashable, Sendable {
         compacting = try c.decodeIfPresent(Bool.self, forKey: .compacting) ?? false
         problem = try c.decodeIfPresent(SessionProblem.self, forKey: .problem)
         autoAllowed = try c.decodeIfPresent(Bool.self, forKey: .autoAllowed)
+        billing = try c.decodeIfPresent(Billing.self, forKey: .billing)
+        price = try c.decodeIfPresent(Rate.self, forKey: .price)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -630,6 +640,8 @@ public struct Status: Codable, Hashable, Sendable {
         if compacting { try c.encode(true, forKey: .compacting) }
         try c.encodeIfPresent(problem, forKey: .problem)
         try c.encodeIfPresent(autoAllowed, forKey: .autoAllowed)
+        try c.encodeIfPresent(billing, forKey: .billing)
+        try c.encodeIfPresent(price, forKey: .price)
     }
 }
 

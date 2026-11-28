@@ -18,6 +18,8 @@ public enum JobSpec: Codable, Hashable, Sendable {
     /// Measure a local model's speeds (`model`: its id in config.toml) and write them to
     /// config.toml. It waits for the model like a session's turn.
     case bench(model: String)
+    /// Read the usage of sessions saved before LOW kept each request into the usage history.
+    case usageImport
     case unknown(kind: String)
 
     enum Keys: String, CodingKey {
@@ -54,6 +56,8 @@ public enum JobSpec: Codable, Hashable, Sendable {
             self = .signOut(provider: try c.decode(String.self, forKey: .provider))
         case "bench":
             self = .bench(model: try c.decode(String.self, forKey: .model))
+        case "usage_import":
+            self = .usageImport
         default:
             self = .unknown(kind: kind)
         }
@@ -85,6 +89,8 @@ public enum JobSpec: Codable, Hashable, Sendable {
         case .bench(let model):
             try c.encode("bench", forKey: .kind)
             try c.encode(model, forKey: .model)
+        case .usageImport:
+            try c.encode("usage_import", forKey: .kind)
         case .unknown(let kind):
             try c.encode(kind, forKey: .kind)
         }
@@ -171,6 +177,7 @@ public enum JobResult: Codable, Hashable, Sendable {
     case signIn(SignInResult)
     case signOut(SignOutResult)
     case bench(BenchResult)
+    case usageImport(UsageImportResult)
     case unknown(kind: String)
 
     public init(from decoder: any Decoder) throws {
@@ -183,6 +190,7 @@ public enum JobResult: Codable, Hashable, Sendable {
         case "sign_in": self = .signIn(try SignInResult(from: decoder))
         case "sign_out": self = .signOut(try SignOutResult(from: decoder))
         case "bench": self = .bench(try BenchResult(from: decoder))
+        case "usage_import": self = .usageImport(try UsageImportResult(from: decoder))
         default: self = .unknown(kind: kind)
         }
     }
@@ -207,6 +215,9 @@ public enum JobResult: Codable, Hashable, Sendable {
             try r.encode(to: encoder)
         case .bench(let r):
             try c.encode("bench", forKey: AnyKey("kind"))
+            try r.encode(to: encoder)
+        case .usageImport(let r):
+            try c.encode("usage_import", forKey: AnyKey("kind"))
             try r.encode(to: encoder)
         case .unknown(let kind):
             try c.encode(kind, forKey: AnyKey("kind"))

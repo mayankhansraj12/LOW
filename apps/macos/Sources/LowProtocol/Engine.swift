@@ -299,12 +299,16 @@ public struct ContextMeter: Codable, Hashable, Sendable {
 }
 
 public struct Usage: Codable, Hashable, Sendable {
-    /// Prompt tokens read fresh (not from a cache).
+    /// Prompt tokens read fresh (neither from a cache nor written to one).
     public var input = 0
     public var cacheRead = 0
+    /// Prompt tokens written to the provider's cache.
     public var cacheWrite = 0
     public var output = 0
+    /// The part of `output` spent reasoning.
     public var reasoning: Int?
+    /// The part of `cacheWrite` written with the longer lifetime (Anthropic 1 h, OpenAI 12 h).
+    public var cacheWriteLong: Int?
 
     public init() {}
 
@@ -314,6 +318,7 @@ public struct Usage: Codable, Hashable, Sendable {
         case cacheWrite = "cache_write"
         case output
         case reasoning
+        case cacheWriteLong = "cache_write_long"
     }
 }
 
@@ -348,6 +353,8 @@ public struct TurnStats: Codable, Hashable, Sendable {
     public var toolMs = 0
     public var requests = 0
     public var costUsd: Double?
+    /// Metered requests that had no price; `nil` when none.
+    public var unpriced: Int?
 
     public init() {}
 
@@ -360,6 +367,7 @@ public struct TurnStats: Codable, Hashable, Sendable {
         case toolMs = "tool_ms"
         case requests
         case costUsd = "cost_usd"
+        case unpriced
     }
 }
 
@@ -371,6 +379,8 @@ public struct SessionStats: Codable, Hashable, Sendable {
     public var genMs = 0.0
     public var toolMs = 0
     public var costUsd = 0.0
+    /// Metered requests that had no price; `nil` when none.
+    public var unpriced: Int?
     public var lastReadTps: Double?
     public var lastGenTps: Double?
 
@@ -384,6 +394,7 @@ public struct SessionStats: Codable, Hashable, Sendable {
         case genMs = "gen_ms"
         case toolMs = "tool_ms"
         case costUsd = "cost_usd"
+        case unpriced
         case lastReadTps = "last_read_tps"
         case lastGenTps = "last_gen_tps"
     }
@@ -605,6 +616,8 @@ public enum Command: Codable, Hashable, Sendable {
     case remember(text: String)
     case contextReport
     case stats
+    /// `/usage` as a text report: `day`, `week`, `month`, `all` or `session`.
+    case usage(range: String)
     /// The composer's `!command`: run it as the model's `bash` tool runs, with the same
     /// permission check, shown as a tool call. With `addToContext` its output goes to the
     /// model with the next message; without, only the user sees it.
@@ -626,6 +639,8 @@ public enum Command: Codable, Hashable, Sendable {
             self = .remember(text: try data().decode(String.self, forKey: AnyKey("text")))
         case "context_report": self = .contextReport
         case "stats": self = .stats
+        case "usage":
+            self = .usage(range: try data().decode(String.self, forKey: AnyKey("range")))
         case "run_shell":
             let d = try data()
             self = .runShell(
@@ -658,6 +673,10 @@ public enum Command: Codable, Hashable, Sendable {
             try d.encode(text, forKey: AnyKey("text"))
         case .contextReport: try c.encode("context_report", forKey: .type)
         case .stats: try c.encode("stats", forKey: .type)
+        case .usage(let range):
+            try c.encode("usage", forKey: .type)
+            var d = c.nestedContainer(keyedBy: AnyKey.self, forKey: .data)
+            try d.encode(range, forKey: AnyKey("range"))
         case .runShell(let command, let addToContext):
             try c.encode("run_shell", forKey: .type)
             var d = c.nestedContainer(keyedBy: AnyKey.self, forKey: .data)
