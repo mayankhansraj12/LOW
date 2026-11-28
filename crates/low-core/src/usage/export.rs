@@ -4,9 +4,9 @@
 //! - Rows as CSV: one line per row of the summary, with the fixed columns. Money nobody
 //!   had is an empty cell; counts are numbers.
 //! - Rows as JSON: the whole [`low_types::UsageSummary`] (rows, totals and series).
-//! - Records as CSV: one line per record, oldest first; `key` is the local time it ended,
+//! - Records as CSV: one line per record, in the order they were recorded; `key` is the local time it ended,
 //!   `label` its `provider/model`.
-//! - Records as JSON: an array of records as the ledger keeps them, oldest first.
+//! - Records as JSON: an array of records as the ledger keeps them, in that order.
 //!
 //! Records are read a month at a time and written as they come, so an export of
 //! everything holds one line in memory, not the history.

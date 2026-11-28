@@ -274,7 +274,7 @@ pub fn prices_toml(book: &PriceBook) -> String {
         let prices: Vec<_> = rows
             .iter()
             .filter(|r| r.origin == origin)
-            .map(|r| entry_of(r))
+            .map(entry_of)
             .collect();
         if prices.is_empty() {
             continue;

@@ -58,10 +58,12 @@ pub(super) fn week_key(d: jiff::civil::Date) -> String {
 /// The unit of the chart's bars over `days` days: days up to 92, ISO weeks up to two
 /// years, then months.
 pub(super) fn series_unit(days: i64) -> SeriesUnit {
-    match days {
-        ..=92 => SeriesUnit::Day,
-        ..=730 => SeriesUnit::Week,
-        _ => SeriesUnit::Month,
+    if days <= 92 {
+        SeriesUnit::Day
+    } else if days <= 730 {
+        SeriesUnit::Week
+    } else {
+        SeriesUnit::Month
     }
 }
 

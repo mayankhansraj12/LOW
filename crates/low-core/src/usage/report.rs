@@ -56,7 +56,7 @@ pub(super) fn report(
     if s.total.requests == 0 {
         let _ = writeln!(o, "No requests yet.");
     } else {
-        let _ = writeln!(o, "{}", totals_line(&s.total));
+        let _ = writeln!(o, "{}", totals_line(&s.total, true));
         for line in class_lines(&s) {
             let _ = writeln!(o, "{line}");
         }
@@ -100,7 +100,7 @@ pub(super) fn report(
             let _ = writeln!(
                 o,
                 "This session: {} · {}",
-                totals_line(&t.total),
+                totals_line(&t.total, false),
                 cost_long(billing, &t.total)
             );
         }
@@ -168,7 +168,7 @@ pub(super) fn prices_words(s: &UsageSummary, today: &str) -> String {
 }
 
 /// `412 requests · 4.1M read (3.9M from cache) · 88.4K written · $7.41`.
-fn totals_line(t: &UsageTotals) -> String {
+fn totals_line(t: &UsageTotals, cost: bool) -> String {
     let mut s = format!(
         "{} {} · {} read",
         count(t.requests),
@@ -183,7 +183,7 @@ fn totals_line(t: &UsageTotals) -> String {
         let _ = write!(s, " ({} from cache)", tokens(t.usage.cache_read));
     }
     let _ = write!(s, " · {} written", tokens(t.usage.output));
-    if let Some(c) = t.cost_usd {
+    if cost && let Some(c) = t.cost_usd {
         let _ = write!(s, " · {}", money(c));
     }
     s
@@ -264,18 +264,22 @@ pub(super) fn money(usd: f64) -> String {
 /// `950`, `18.2K`, `128K`, `4.1M`.
 pub(super) fn tokens(n: u64) -> String {
     let tenths = |v: u64| {
-        if v % 10 == 0 {
+        if v.is_multiple_of(10) {
             (v / 10).to_string()
         } else {
             format!("{}.{}", v / 10, v % 10)
         }
     };
-    match n {
-        ..1000 => n.to_string(),
-        ..100_000 => format!("{}K", tenths((n + 50) / 100)),
-        ..999_500 => format!("{}K", (n + 500) / 1000),
-        ..100_000_000 => format!("{}M", tenths((n + 50_000) / 100_000)),
-        _ => format!("{}M", (n + 500_000) / 1_000_000),
+    if n < 1000 {
+        n.to_string()
+    } else if n < 100_000 {
+        format!("{}K", tenths((n + 50) / 100))
+    } else if n < 999_500 {
+        format!("{}K", (n + 500) / 1000)
+    } else if n < 100_000_000 {
+        format!("{}M", tenths((n + 50_000) / 100_000))
+    } else {
+        format!("{}M", (n + 500_000) / 1_000_000)
     }
 }
 
@@ -284,7 +288,7 @@ pub(super) fn count(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, d) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(d);
