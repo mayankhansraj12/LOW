@@ -7,6 +7,30 @@ All notable changes to LOW are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **MCP servers.** LOW connects to Model Context Protocol servers over stdio and Streamable
+  HTTP. It supports revision 2026-07-28 and the 2025-11-25 line, and finds out which one a
+  server speaks. Their tools appear as `mcp__server__tool`, and the caps keep tool specs
+  small for local models. Permission rules read `mcp(server:glob)`. A project's own servers
+  run only when the project is trusted and the command is pinned. Settings › MCP servers in
+  both apps, and `low mcp`, show each server's state, tools, key and log. See
+  `docs/mcp.md`.
+- **Hooks.** Commands run before and after tool calls and when a turn ends
+  (`[[hooks.pre_tool_use]]`, `[[hooks.post_tool_use]]`, `[[hooks.stop]]`). Exit code 2
+  blocks a call. Each hook has a 30 s timeout. A project's hooks run only when the project
+  is trusted and they are pinned. See `docs/hooks.md`.
+- **Sub-agents.** The `task` tool runs a read-only sub-agent with its own step, time and
+  token limits. Its approvals reach you labelled "From the sub-agent: …", and its log is
+  kept with the session. Cloud models only, unless `[agents] local = true`. See
+  `docs/agents.md`.
+- **OS sandbox** (`[sandbox] enabled`). Commands from `bash` and `!` run in Seatbelt on
+  macOS, or bubblewrap, else Landlock with seccomp, on Linux. A probe battery checks the
+  sandbox before LOW trusts it; if a probe fails, commands are refused. Auto mode is offered
+  when the check passes. `low doctor` and Settings › Permissions show the result. See
+  `docs/sandbox.md`.
+- **Check for updates**, only when you click: one request to LOW's releases page, with
+  nothing about you or your computer. See `docs/updates.md`.
+- **Prompt caching on OpenAI.** Requests to the ChatGPT plan and to api.openai.com carry a
+  per-session `prompt_cache_key`, so a session's repeated prefix is read from the cache.
 - **Sign in with ChatGPT**, so eligible requests use your ChatGPT plan (Plus or Pro):
   `low auth login chatgpt`, **Continue with ChatGPT** in both apps, and the provider
   type `chatgpt` (more accounts or workspaces as `[providers.<id>] type = "chatgpt"`).
