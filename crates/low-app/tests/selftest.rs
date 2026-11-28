@@ -239,6 +239,7 @@ fn the_self_test_cases_ask_for_no_frame_while_still() {
         Case::Terminal,
         Case::Models,
         Case::Settings,
+        Case::Usage,
     ] {
         put_up(&mut h, &mut screens, case);
         if case == Case::Models {
