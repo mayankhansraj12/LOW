@@ -371,6 +371,13 @@ impl AnthropicStream {
         if let Some(v) = n("cache_creation_input_tokens") {
             self.usage.cache_write = v;
         }
+        // The part written with the one-hour lifetime; the rest has the default five minutes.
+        if let Some(v) = u
+            .pointer("/cache_creation/ephemeral_1h_input_tokens")
+            .and_then(Value::as_u64)
+        {
+            self.usage.cache_write_long = Some(v).filter(|&v| v > 0);
+        }
         if let Some(v) = n("output_tokens") {
             self.usage.output = v;
         }
@@ -397,6 +404,12 @@ impl AnthropicStream {
                             .served_model
                             .clone()
                             .unwrap_or_else(|| self.requested_model.clone()),
+                    });
+                }
+                // What the prompt cost is known now: an interrupted request still has it.
+                if !self.usage.is_empty() {
+                    out.push(StreamEvent::PromptUsage {
+                        usage: self.usage.clone(),
                     });
                 }
             }
