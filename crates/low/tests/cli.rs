@@ -1,0 +1,246 @@
+//! The `low` command as a user runs it: the built binary, a temporary `LOW_HOME`, no
+//! keychain, no network and no API keys from the environment. Each test checks what the
+//! command prints and that it leaves the user's real files alone.
+
+use low_core::config::Paths;
+use low_core::session::{Record, SessionLog};
+use low_types::SessionId;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+/// The provider keys `low` reads from the environment; a developer's own must not leak in.
+const KEY_VARS: [&str; 3] = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"];
+
+/// A temporary `LOW_HOME` with an empty project folder in it, removed when dropped.
+struct Home {
+    root: PathBuf,
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+impl Home {
+    fn new(tag: &str) -> Home {
+        // Short: `low app` may look for a Unix socket in here, whose path has a length limit.
+        let root = std::env::temp_dir().join(format!("low-cli-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("project")).unwrap();
+        Home { root }
+    }
+
+    fn paths(&self) -> Paths {
+        let root = self.root.clone();
+        Paths::from_env(move |k| (k == "LOW_HOME").then(|| root.clone()), None)
+    }
+
+    /// The project folder, as the operating system names it (macOS's temporary folder is
+    /// behind a link, and `low` keys sessions by the real path).
+    fn project(&self) -> PathBuf {
+        std::fs::canonicalize(self.root.join("project")).unwrap()
+    }
+
+    /// `low ARGS` in the project folder.
+    fn low(&self, args: &[&str]) -> Output {
+        self.command(args).output().unwrap()
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_low"));
+        cmd.args(args)
+            .current_dir(self.project())
+            .env("LOW_HOME", &self.root)
+            .env("LOW_KEYCHAIN", "off")
+            .env("NO_COLOR", "1")
+            // Nothing found on the search path: no `low-app`, no `llama-server`.
+            .env("PATH", self.root.join("nothing"));
+        for var in KEY_VARS {
+            cmd.env_remove(var);
+        }
+        cmd
+    }
+}
+
+fn stdout(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+fn stderr(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+/// Every file under `dir`, relative to it.
+fn files_under(dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else {
+                out.push(p.strip_prefix(dir).unwrap().display().to_string());
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn version_names_the_program_and_the_workspace_version() {
+    let h = Home::new("ver");
+    for flag in ["--version", "-V"] {
+        let out = h.low(&[flag]);
+        assert!(out.status.success(), "{}", stderr(&out));
+        assert_eq!(
+            stdout(&out).trim(),
+            format!("low {}", env!("CARGO_PKG_VERSION"))
+        );
+    }
+    assert!(files_under(&h.root).is_empty(), "nothing written");
+}
+
+#[test]
+fn local_catalog_lists_suggested_models_offline() {
+    let h = Home::new("cat");
+    let out = h.low(&["local", "catalog"]);
+    let text = stdout(&out);
+    assert!(out.status.success(), "{text}{}", stderr(&out));
+    assert!(text.starts_with("Suggested models"), "{text}");
+    assert!(
+        text.contains("this machine:"),
+        "the fit is for this machine: {text}"
+    );
+    // One line per model: an id, its smallest download and whether it fits here.
+    let rows: Vec<&str> = text
+        .lines()
+        .filter(|l| l.contains(" GB ") && (l.contains("fits") || l.contains("too big")))
+        .collect();
+    assert!(rows.len() >= 3, "{text}");
+    assert!(
+        text.contains("low local pull <id>"),
+        "says how to get one: {text}"
+    );
+    // Nothing is downloaded.
+    assert!(!h.paths().models_dir().exists());
+}
+
+#[test]
+fn sessions_lists_the_saved_sessions_of_this_folder_only() {
+    let h = Home::new("ses");
+    let out = h.low(&["sessions"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out).trim(), "no sessions in this folder yet");
+
+    // A session saved for the project folder, as the engine writes it.
+    let key = low_core::engine::project_key(&h.project());
+    let id = "20261128-0930-abc123";
+    let path = h
+        .paths()
+        .sessions_dir()
+        .join(&key)
+        .join(format!("{id}.jsonl"));
+    let mut log = SessionLog::open(&path).unwrap();
+    log.append(&Record::Session {
+        v: 1,
+        id: SessionId(id.into()),
+        cwd: h.project().display().to_string(),
+        created: "2026-11-28T09:30:00Z".into(),
+        model: "mock/scripted".into(),
+        low: env!("CARGO_PKG_VERSION").into(),
+    })
+    .unwrap();
+    log.append(&Record::Title {
+        title: "Fix the flaky test".into(),
+    })
+    .unwrap();
+    drop(log);
+
+    let out = h.low(&["sessions"]);
+    let text = stdout(&out);
+    assert!(out.status.success(), "{text}{}", stderr(&out));
+    let line = text
+        .lines()
+        .find(|l| l.starts_with(id))
+        .unwrap_or_else(|| panic!("no line for the session: {text}"));
+    assert!(line.contains("Fix the flaky test"), "{line}");
+    assert!(line.contains("0 turns"), "{line}");
+
+    // Another folder has none of them.
+    let other = h.root.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let out = h
+        .command(&["sessions"])
+        .current_dir(&other)
+        .output()
+        .unwrap();
+    assert_eq!(stdout(&out).trim(), "no sessions in this folder yet");
+}
+
+#[test]
+fn app_dry_run_prints_the_plan_and_starts_nothing() {
+    let h = Home::new("app");
+    let out = h.low(&["app", "--dry-run"]);
+    let text = stdout(&out);
+    // `low-app` may sit next to this `low` in the build folder; nothing else is found,
+    // since the search path is empty.
+    let beside = Path::new(env!("CARGO_BIN_EXE_low"))
+        .with_file_name(format!("low-app{}", std::env::consts::EXE_SUFFIX));
+    if beside.is_file() {
+        assert!(out.status.success(), "{text}{}", stderr(&out));
+        assert!(
+            text.starts_with(&format!("low app: would start {}", beside.display())),
+            "{text}"
+        );
+    } else {
+        assert_eq!(out.status.code(), Some(1), "{text}");
+        assert!(
+            text.starts_with("low app: found no LOW app to open"),
+            "{text}"
+        );
+    }
+    // A dry run writes nothing: no socket, no state.
+    assert_eq!(files_under(&h.root), Vec::<String>::new());
+    // `gui` is the same command.
+    let gui = h.low(&["gui", "--dry-run"]);
+    assert_eq!(stdout(&gui), text);
+}
+
+#[test]
+fn auth_status_shows_every_provider_without_keys_or_secrets() {
+    let h = Home::new("auth");
+    let out = h.low(&["auth", "status"]);
+    let text = stdout(&out);
+    assert!(out.status.success(), "{text}{}", stderr(&out));
+    for provider in ["anthropic", "openai", "openrouter"] {
+        let line = text
+            .lines()
+            .find(|l| l.trim_start().starts_with(provider))
+            .unwrap_or_else(|| panic!("no {provider} line: {text}"));
+        assert!(line.contains("no key"), "{line}");
+    }
+    assert!(
+        text.lines()
+            .any(|l| l.trim_start().starts_with("chatgpt") && l.contains("not signed in")),
+        "{text}"
+    );
+    // Saved keys would go into this LOW_HOME, not the user's config.
+    let credentials = h.paths().config.join("credentials.toml");
+    assert!(text.contains(&credentials.display().to_string()), "{text}");
+    assert!(!credentials.exists(), "status writes nothing");
+
+    // A key in the environment is reported by its variable, never printed.
+    let secret = "sk-ant-test-0123456789abcdef";
+    let out = h
+        .command(&["auth", "status"])
+        .env("ANTHROPIC_API_KEY", secret)
+        .output()
+        .unwrap();
+    let text = stdout(&out);
+    assert!(out.status.success(), "{text}");
+    assert!(text.contains("key from $ANTHROPIC_API_KEY"), "{text}");
+    assert!(!text.contains(secret) && !stderr(&out).contains(secret));
+}
