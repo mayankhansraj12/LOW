@@ -34,6 +34,10 @@ pub struct Machine {
     /// The llama-server LOW would start, if one was found.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_binary: Option<String>,
+    /// That llama-server's version as the machine line shows it: `b6123` (its build), else
+    /// the version it printed. Left out when unknown, e.g. no server was found or asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_version: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -25,11 +25,19 @@ use std::time::{Duration, Instant};
 /// llama-server's device list is asked for again after this long.
 const DEVICES_TTL: Duration = Duration::from_secs(300);
 
-/// What llama-server said about the devices, by binary, and when. Keep one for the life of
-/// the frontend, so the server is run at most every [`DEVICES_TTL`].
+/// What llama-server said about the devices and its version, by binary, and when. Keep one
+/// for the life of the frontend, so the server is run at most every [`DEVICES_TTL`].
 #[derive(Default)]
 pub struct Devices {
-    seen: Mutex<HashMap<PathBuf, (Instant, Vec<Gpu>)>>,
+    seen: Mutex<HashMap<PathBuf, (Instant, Probed)>>,
+}
+
+/// What one run of llama-server said: its devices, and its version as the machine line
+/// shows it (`b6123`, else the version it printed).
+#[derive(Clone, Default)]
+struct Probed {
+    gpus: Vec<Gpu>,
+    version: Option<String>,
 }
 
 /// Why the overview could not be made.
@@ -58,10 +66,13 @@ pub async fn overview(
     };
     // The devices llama-server lists are what the server will see. With a budget given the
     // server is not run.
+    let mut server_version = None;
     if machine.is_none()
         && let Some(bin) = &binary
     {
-        hw = low_local::hw::with_devices(hw, devices.of(bin).await);
+        let probed = devices.of(bin).await;
+        server_version = probed.version;
+        hw = low_local::hw::with_devices(hw, probed.gpus);
     }
     let free_mib = match machine {
         Some(m) => m.free_mib,
@@ -70,7 +81,8 @@ pub async fn overview(
             .unwrap_or(hw.ram_available / low_local::MIB),
     };
     let budget_mib = free_mib.saturating_sub(cfg.local.gpu_headroom_mib);
-    let machine = wire_machine(&hw, budget_mib, binary.as_deref());
+    let mut machine = wire_machine(&hw, budget_mib, binary.as_deref());
+    machine.server_version = server_version;
     let catalog = catalog_entries(cfg, paths, free_mib, budget_mib);
     // Headers of local files and the server records: off the runtime's threads.
     let (cfg, paths) = (cfg.clone(), paths.clone());
@@ -89,25 +101,28 @@ pub async fn overview(
 }
 
 impl Devices {
-    /// The devices llama-server reports, asked at most every [`DEVICES_TTL`].
-    async fn of(&self, bin: &Path) -> Vec<Gpu> {
-        if let Some((at, gpus)) = self.seen.lock().unwrap().get(bin)
+    /// The devices and version llama-server reports, asked at most every [`DEVICES_TTL`].
+    async fn of(&self, bin: &Path) -> Probed {
+        if let Some((at, probed)) = self.seen.lock().unwrap().get(bin)
             && at.elapsed() < DEVICES_TTL
         {
-            return gpus.clone();
+            return probed.clone();
         }
-        let gpus = match low_local::binary::probe(bin).await {
-            Ok(p) => p.devices,
+        let probed = match low_local::binary::probe(bin).await {
+            Ok(p) => Probed {
+                version: p.build.map(|b| format!("b{b}")).or(p.version),
+                gpus: p.devices,
+            },
             Err(e) => {
                 tracing::warn!("cannot ask {} for its devices: {e}", bin.display());
-                Vec::new()
+                Probed::default()
             }
         };
         self.seen
             .lock()
             .unwrap()
-            .insert(bin.to_path_buf(), (Instant::now(), gpus.clone()));
-        gpus
+            .insert(bin.to_path_buf(), (Instant::now(), probed.clone()));
+        probed
     }
 }
 
@@ -147,6 +162,7 @@ fn wire_machine(hw: &Hardware, budget_mib: u64, binary: Option<&Path>) -> ov::Ma
             .collect(),
         budget_mb: budget_mib,
         server_binary: binary.map(|p| p.display().to_string()),
+        server_version: None,
     }
 }
 
@@ -550,5 +566,38 @@ mod tests {
         assert_eq!(got[49], "line 80");
         assert!(tail(&dir.join("none.log"), 50).is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The version the machine line shows comes from the same run as the devices, and is
+    /// kept as long as they are.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_server_version_is_asked_with_the_devices_and_kept() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("low-devices-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let runs = dir.join("runs");
+        let bin = dir.join("llama-server");
+        std::fs::write(
+            &bin,
+            format!(
+                "#!/bin/sh\necho x >> '{}'\n[ \"$1\" = --version ] && echo 'version: 6123 (abc1234)'\nexit 0\n",
+                runs.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let devices = Devices::default();
+        let first = devices.of(&bin).await;
+        assert_eq!(first.version.as_deref(), Some("b6123"));
+        let asked = std::fs::read_to_string(&runs).unwrap().lines().count();
+        assert_eq!(devices.of(&bin).await.version.as_deref(), Some("b6123"));
+        assert_eq!(
+            std::fs::read_to_string(&runs).unwrap().lines().count(),
+            asked,
+            "not run again"
+        );
+        assert_eq!(devices.of(&dir.join("missing")).await.version, None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

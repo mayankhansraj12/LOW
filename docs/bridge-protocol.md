@@ -1220,6 +1220,7 @@ and `cancelled` after `jobs.cancel`, which closes the listener.
 | `gpus` | `[{name, backend, total_mb, free_mb, unified}]` | `backend`: `metal`, `cuda`, `vulkan`, `rocm`, `sycl`, `cpu` or `other`. `unified`: shares memory with the CPU. |
 | `budget_mb` | int | Memory a local model may use: the GPU's free memory (llama-server's own device list when a server binary is known), less `local.gpu_headroom_mib`. |
 | `server_binary` | string? | The llama-server LOW would start, if one was found. |
+| `server_version` | string? | That llama-server's version as the machine line shows it: `b6123` (its build number), else the version it printed. Left out when unknown: no server was found, it did not answer, or the host was given a machine (tests). Swift: `serverVersion`. |
 
 | `installed` entry | | |
 |---|---|---|

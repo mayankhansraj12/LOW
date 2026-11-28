@@ -32,11 +32,13 @@ public struct Machine: Codable, Hashable, Sendable {
     public var budgetMb: Int
     /// The llama-server LOW would start, if one was found.
     public var serverBinary: String?
+    /// That server's version as the machine line shows it, e.g. `b6123`; `nil` when unknown.
+    public var serverVersion: String?
 
     public init(
         os: String, osVersion: String, arch: String, cpu: String, cpuThreads: Int,
         ramTotalMb: Int, ramAvailableMb: Int, appleSilicon: Bool, gpus: [Gpu] = [],
-        budgetMb: Int, serverBinary: String? = nil
+        budgetMb: Int, serverBinary: String? = nil, serverVersion: String? = nil
     ) {
         self.os = os
         self.osVersion = osVersion
@@ -49,6 +51,7 @@ public struct Machine: Codable, Hashable, Sendable {
         self.gpus = gpus
         self.budgetMb = budgetMb
         self.serverBinary = serverBinary
+        self.serverVersion = serverVersion
     }
 
     enum CodingKeys: String, CodingKey {
@@ -63,6 +66,7 @@ public struct Machine: Codable, Hashable, Sendable {
         case gpus
         case budgetMb = "budget_mb"
         case serverBinary = "server_binary"
+        case serverVersion = "server_version"
     }
 }
 
