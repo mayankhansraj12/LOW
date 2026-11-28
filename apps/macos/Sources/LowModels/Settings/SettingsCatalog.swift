@@ -387,7 +387,7 @@ public enum SettingsCatalog {
             "permissions.default_mode", .permissions, group: "Default mode",
             label: "Default mode",
             detail: "Auto mode is offered when the sandbox is on and its check passes; otherwise "
-                + "only when LOW is started with `--dangerously-auto`.",
+                + "only when LOW is started with --dangerously-auto.",
             control: .radioCards(modeChoices), store: .config("permissions.default_mode")),
         SettingRow(
             "sandbox.enabled", .permissions, group: "Sandbox",

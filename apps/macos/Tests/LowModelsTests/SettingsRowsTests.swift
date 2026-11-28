@@ -299,4 +299,144 @@ struct SettingsRowsTests {
         #expect(host.params(of: "settings.unset") == [["key": "default_effort"]])
         #expect(model.value("default_effort") == nil || model.value("default_effort") == .null)
     }
+
+    // MARK: Parity with the egui app (12.7)
+
+    /// `tests/fixtures/ui/settings-rows.json`, made from `low_view::app::settings::ROWS`.
+    static func fixtureRows() throws -> JSONValue {
+        let url = UsageFormatTests.ui.appendingPathComponent("settings-rows.json")
+        return try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: url))
+    }
+
+    /// Rows whose choices the Mac labels its own way (12.4): keys drawn as symbols. Their
+    /// values must still match.
+    static let ownLabels: Set<String> = ["app.send_key"]
+    /// Rows the Mac draws as a fact because the system decides (9.2): only where they sit
+    /// and what they say must match.
+    static let systemDecides: Set<String> = ["app.reduce_motion"]
+
+    /// A catalog row as the fixture writes it.
+    static func json(_ row: SettingRow) -> JSONValue {
+        var out: [String: JSONValue] = [
+            "id": .string(row.id), "section": .string(row.section.rawValue),
+            "label": .string(row.label), "control": json(row.control),
+        ]
+        if let group = row.group { out["group"] = .string(group) }
+        if let detail = row.detail { out["detail"] = .string(detail) }
+        if row.eguiOnly {
+            out["egui_only"] = true
+        } else {
+            out["store"] = json(row.store)
+        }
+        return .object(out)
+    }
+
+    static func json(_ control: SettingControl) -> JSONValue {
+        func choices(_ kind: String, _ list: [SettingChoice]) -> JSONValue {
+            let items: [JSONValue] = list.map { c in
+                var o: [String: JSONValue] = ["value": c.value, "label": .string(c.label)]
+                if let detail = c.detail { o["detail"] = .string(detail) }
+                return .object(o)
+            }
+            return ["kind": .string(kind), "choices": .array(items)]
+        }
+        func kind(_ k: String) -> JSONValue { ["kind": .string(k)] }
+        switch control {
+        case .toggle(let on, let off): return ["kind": "toggle", "on": on, "off": off]
+        case .segmented(let c): return choices("segmented", c)
+        case .picker(let c): return choices("picker", c)
+        case .radioCards(let c): return choices("radio_cards", c)
+        case .number(let unit, let range):
+            return [
+                "kind": "number", "unit": .string(unit),
+                "min": .number(Double(range.lowerBound)), "max": .number(Double(range.upperBound)),
+            ]
+        case .automaticOrNumber: return kind("port")
+        case .themes: return kind("themes")
+        case .themePicker: return kind("theme_picker")
+        case .models: return kind("models")
+        case .rules: return kind("rules")
+        case .folders: return kind("folders")
+        case .names: return kind("names")
+        case .path: return kind("path")
+        case .fact: return kind("fact")
+        case .actions: return kind("actions")
+        }
+    }
+
+    static func json(_ store: SettingStore) -> JSONValue {
+        switch store {
+        case .config(let key): ["config": .string(key)]
+        case .prefsTheme: "prefs_theme"
+        case .prefsShowThinking: "prefs_show_thinking"
+        case .none: "none"
+        case .unavailable(let what): ["unavailable": .string(what)]
+        }
+    }
+
+    /// A row with its choices' labels left out, for the rows of `ownLabels`.
+    static func withoutLabels(_ row: JSONValue) -> JSONValue {
+        guard var o = row.objectValue, var control = o["control"]?.objectValue,
+            case .array(let list)? = control["choices"]
+        else { return row }
+        control["choices"] = .array(
+            list.map { c in
+                var c = c.objectValue ?? [:]
+                c["label"] = nil
+                return .object(c)
+            })
+        o["control"] = .object(control)
+        return .object(o)
+    }
+
+    @Test("the catalog lists the rows of settings-rows.json, in its order, as egui has them")
+    func parity() throws {
+        let fixture = try Self.fixtureRows()
+        guard case .array(let rows)? = fixture["rows"] else {
+            Issue.record("settings-rows.json has no rows")
+            return
+        }
+        #expect(
+            SettingsCatalog.rows.map(\.id) == rows.compactMap { $0["id"]?.stringValue },
+            "the same rows in the same order")
+        for expected in rows {
+            guard let id = expected["id"]?.stringValue else { continue }
+            guard let row = SettingsCatalog.row(id) else {
+                Issue.record("\(id) is not in the Mac's catalog")
+                continue
+            }
+            var mine = Self.json(row)
+            var theirs = expected
+            if Self.systemDecides.contains(id) {
+                for key in ["id", "section", "label", "group"] {
+                    #expect(mine[key] == theirs[key], "\(id): \(key)")
+                }
+                continue
+            }
+            if Self.ownLabels.contains(id) {
+                mine = Self.withoutLabels(mine)
+                theirs = Self.withoutLabels(theirs)
+            }
+            #expect(mine == theirs, "\(id)")
+        }
+    }
+
+    @Test("each of the palette's composite settings names rows of its own section")
+    func composites() throws {
+        let fixture = try Self.fixtureRows()
+        guard case .array(let composites)? = fixture["composites"] else {
+            Issue.record("settings-rows.json has no composites")
+            return
+        }
+        #expect(composites.count == 3)
+        for composite in composites {
+            let section = composite["section"]?.stringValue
+            guard case .array(let ids)? = composite["rows"] else { continue }
+            #expect(!ids.isEmpty)
+            for id in ids.compactMap(\.stringValue) {
+                let row = SettingsCatalog.row(id)
+                #expect(row?.section.rawValue == section, "\(id) in \(section ?? "")")
+            }
+        }
+    }
 }
