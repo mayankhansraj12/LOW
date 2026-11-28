@@ -205,7 +205,12 @@ struct ToolCard: View {
             .padding(.horizontal, reach)
             .lowContextMenu(ToolCellView.menu(model, cell, row))
             CardDivider()
-            if lines.count > Tokens.Limits.toolOutputLines {
+            if row.verb == "edit" || row.verb == "write", ToolDetails.diffCounts(text) != nil {
+                // `edit` and `write` show their diff in the diff view (5.20, 5.23).
+                DiffView(
+                    unified: text, path: row.argument,
+                    maxVisibleLines: Tokens.Limits.toolOutputLines)
+            } else if lines.count > Tokens.Limits.toolOutputLines {
                 // Taller than 12 lines: it scrolls inside the card.
                 ScrollView([.vertical, .horizontal]) {
                     outputText(lines)
@@ -252,24 +257,9 @@ struct ToolCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// The output, with a diff's added and removed lines in their colours.
+    /// The output in `text_muted`.
     private func output(_ lines: [Substring]) -> Text {
-        let text = lines.joined(separator: "\n")
-        guard row.verb == "edit" || row.verb == "write" else {
-            return Text(text).foregroundColor(look.color(.textMuted))
-        }
-        var out = AttributedString()
-        for (i, line) in DiffText.lines(text).enumerated() {
-            var part = AttributedString((i == 0 ? "" : "\n") + line.text)
-            part.foregroundColor =
-                switch line.kind {
-                case .added: look.color(.diffAdd)
-                case .removed: look.color(.diffDel)
-                case .plain, .hunk, .context, .note: look.color(.textMuted)
-                }
-            out += part
-        }
-        return Text(out)
+        Text(lines.joined(separator: "\n")).foregroundColor(look.color(.textMuted))
     }
 
     private func footRow(_ foot: Foot, lines: Int) -> some View {

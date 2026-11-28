@@ -60,9 +60,11 @@ struct TranscriptViewTests {
 
     @Test("every block draws in the four palettes and both densities")
     func palettes() throws {
+        let tools = try TranscriptReplay("chat_tools_approval", id: TranscriptReplay.tools)
+        // The edit's card is open: its diff is drawn in the diff view.
+        tools.transcript.setOpen(try #require(tools.transcript.cell(at: 4)), true)
         let models = [
-            everyKind().transcript,
-            try TranscriptReplay("chat_tools_approval", id: TranscriptReplay.tools).transcript,
+            everyKind().transcript, tools.transcript,
             try TranscriptReplay("chat_basic", id: TranscriptReplay.basic).transcript,
         ]
         for name in Palette.builtinNames {
