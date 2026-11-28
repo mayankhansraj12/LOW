@@ -346,10 +346,15 @@ impl ModelsEnv {
 }
 
 /// A [`ModelSource`] for a session outside a host: the terminal `low`, so `/model` can
-/// move it to another model. Its local models load through `hub`, a local models hub of
-/// its own, whose servers the caller stops with [`LocalHub::shutdown`] when it is done.
-/// Call it from inside a tokio runtime.
-pub fn standalone(cfg: Config, paths: Paths) -> (Arc<HostModels>, Arc<LocalHub>) {
+/// move it to another model. The model it started on is ready as the caller made it (a
+/// local one's server already runs); the models it moves to load through `hub`, a local
+/// models hub of its own, whose servers the caller stops with [`LocalHub::shutdown`]
+/// when it is done. Call it from inside a tokio runtime.
+pub fn standalone(
+    cfg: Config,
+    paths: Paths,
+    started_on: ModelRef,
+) -> (Arc<dyn ModelSource>, Arc<LocalHub>) {
     let config = Arc::new(Mutex::new(cfg));
     let source = config.clone();
     let read: ConfigSource = Arc::new(move || source.lock().unwrap().clone());
@@ -366,7 +371,48 @@ pub fn standalone(cfg: Config, paths: Paths) -> (Arc<HostModels>, Arc<LocalHub>)
         free_mib: None,
         stopped: Mutex::new(BTreeSet::new()),
     });
-    (Arc::new(HostModels::new(env, None)), hub)
+    let models = Standalone {
+        inner: HostModels::new(env, None),
+        started_on: Mutex::new(Some(started_on)),
+    };
+    (Arc::new(models), hub)
+}
+
+/// [`standalone`]'s source: [`HostModels`], except for the model the session started on
+/// while it is on it.
+struct Standalone {
+    inner: HostModels,
+    /// The model the caller readied, until the session moves to another.
+    started_on: Mutex<Option<ModelRef>>,
+}
+
+#[async_trait::async_trait]
+impl ModelSource for Standalone {
+    async fn ready(
+        &self,
+        model: &ModelRef,
+        progress: &(dyn Fn(ServerEvent) + Send + Sync),
+        cancel: &CancellationToken,
+    ) -> Result<Option<ModelFacts>, String> {
+        if self.started_on.lock().unwrap().as_ref() == Some(model) {
+            return Ok(None);
+        }
+        self.inner.ready(model, progress, cancel).await
+    }
+
+    async fn switch(&self, from: &ModelRef, to: &ModelRef) -> Result<ModelSwap, String> {
+        let swap = self.inner.switch(from, to).await?;
+        *self.started_on.lock().unwrap() = None;
+        Ok(swap)
+    }
+
+    fn problem(&self, model: &ModelRef, error: &str) -> Option<SessionProblem> {
+        self.inner.problem(model, error)
+    }
+
+    fn stopped_on_purpose(&self, model: &ModelRef) -> bool {
+        self.inner.stopped_on_purpose(model)
+    }
 }
 
 /// Whether `model` is a local model the hub serves: `local/<id>`, with no
@@ -818,5 +864,37 @@ type = "chatgpt"
         assert!(c.wants_refresh(), "Retry");
         c.pending = true;
         assert!(!c.wants_refresh(), "one read at a time");
+    }
+
+    #[tokio::test]
+    async fn a_standalone_session_is_ready_on_its_model_and_switches_to_another() {
+        let home = std::env::temp_dir().join(format!("low-standalone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let h = home.clone();
+        let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+        let cfg: Config = toml::from_str(
+            "[[local.models]]\nid = \"tiny\"\npath = \"/m/tiny.gguf\"\n[[local.models]]\nid = \"other\"\npath = \"/m/other.gguf\"\n",
+        )
+        .unwrap();
+        let tiny = ModelRef::new("local", "tiny");
+        let (source, hub) = standalone(cfg, paths, tiny.clone());
+        let never = CancellationToken::new();
+        let ready = source.ready(&tiny, &|_| {}, &never).await;
+        assert!(matches!(ready, Ok(None)), "the caller started it");
+        assert!(
+            source
+                .switch(&tiny, &ModelRef::new("local", "ghost"))
+                .await
+                .is_err()
+        );
+        let swap = source
+            .switch(&tiny, &ModelRef::new("local", "other"))
+            .await
+            .unwrap();
+        assert_eq!(swap.model_ref, ModelRef::new("local", "other"));
+        assert_eq!(swap.kind, ProviderKind::LlamaServer);
+        assert!(swap.server.is_none(), "it loads on the next turn");
+        hub.shutdown().await;
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

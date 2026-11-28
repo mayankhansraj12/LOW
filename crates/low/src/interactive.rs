@@ -65,7 +65,12 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
         );
     }
     // Before the interface starts: a folder with its own settings or commands asks first.
-    crate::trust_prompt::ask(&paths, &std::env::current_dir()?)?;
+    let cwd = std::env::current_dir()?;
+    crate::trust_prompt::ask(&paths, &cwd)?;
+    // A trusted folder may name its own default model.
+    if cli.model.is_none() && cli.base_url.is_none() {
+        cli.model = project_default_model(&cfg, &paths, &cwd);
+    }
 
     let target = rt.block_on(low_core::wiring::resolve(
         &cli.model_request(),
@@ -76,9 +81,17 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
     let mut owned = target.owned_server.clone();
     let plans = plan_accounts(&cfg, &paths, &target);
     let ec = engine_config(&cli, &cfg, &paths, &target, false, resume)?;
-    let handle = {
+    // `/model` moves the session to another model; those load through a hub of its own.
+    let (handle, hub) = {
         let _rt = rt.enter();
-        engine::spawn(ec)
+        let (models, hub) =
+            low_core::host_models::standalone(cfg.clone(), paths.clone(), ec.model_ref.clone());
+        let extras = engine::Extras {
+            models: Some(models),
+            local_events: Some(hub.subscribe()),
+            ..Default::default()
+        };
+        (engine::spawn_with(ec, extras), hub)
     };
 
     let prefs_path = prefs_file(&paths);
@@ -124,7 +137,19 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
     if let Some(id) = owned {
         let _ = rt.block_on(low_core::local::manager(&paths).stop(&id));
     }
+    // The servers of the models `/model` moved to.
+    rt.block_on(hub.shutdown());
     outcome.map(|_| ExitCode::SUCCESS)
+}
+
+/// The default model a trusted folder's own settings name, when other than config.toml's.
+fn project_default_model(cfg: &config::Config, paths: &Paths, cwd: &Path) -> Option<String> {
+    match low_core::wiring::session_config(cfg, paths, cwd, None) {
+        Ok((layered, true)) => layered
+            .default_model
+            .filter(|m| cfg.default_model.as_ref() != Some(m)),
+        _ => None,
+    }
 }
 
 /// `/app`: shut the engine down, wait until the session is saved and free, and hand it to
@@ -279,6 +304,38 @@ mod tests {
             .join(engine::project_key(&cwd))
             .join(format!("{}.jsonl", snap.session.id.0));
         (handle, snap.session.id, log)
+    }
+
+    #[test]
+    fn a_trusted_folder_names_its_own_default_model() {
+        let home = std::env::temp_dir().join(format!("low-pdm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let dir = home.join("proj");
+        std::fs::create_dir_all(dir.join(".low")).unwrap();
+        std::fs::write(
+            dir.join(".low/settings.toml"),
+            "default_model = \"mock/b\"\n",
+        )
+        .unwrap();
+        let h = home.clone();
+        let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+        let mut cfg = config::Config::default();
+        cfg.default_model = Some("mock/a".into());
+        assert_eq!(
+            project_default_model(&cfg, &paths, &dir),
+            None,
+            "not trusted"
+        );
+        low_core::trust::Trust::load(&paths)
+            .set(&dir, true)
+            .unwrap();
+        assert_eq!(
+            project_default_model(&cfg, &paths, &dir).as_deref(),
+            Some("mock/b")
+        );
+        cfg.default_model = Some("mock/b".into());
+        assert_eq!(project_default_model(&cfg, &paths, &dir), None, "the same");
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// `/app`: the engine lets go of the session, and the app that runs is asked to open
