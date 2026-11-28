@@ -56,6 +56,24 @@ jobs:
       - name: low has no egui
         shell: bash
         run: "! cargo tree -p low | grep -q egui"
+      # The Linux package from a debug build: the desktop entry validates, and dpkg-deb
+      # builds and reads the .deb. The release builds it the same way from release binaries.
+      - name: Linux package
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y desktop-file-utils
+          desktop-file-validate packaging/linux/low.desktop
+          cargo build -p low -p low-app
+          cargo xtask linux --bin-dir target/debug --deb "$RUNNER_TEMP/low.deb" --appdir "$RUNNER_TEMP/LOW.AppDir"
+          dpkg-deb --info "$RUNNER_TEMP/low.deb"
+          dpkg-deb --contents "$RUNNER_TEMP/low.deb"
+          desktop-file-validate "$RUNNER_TEMP/LOW.AppDir/low.desktop"
+      - name: Windows installer files
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          cargo build -p low -p low-app
+          cargo xtask windows --bin-dir target/debug --stage-only
 
   swift:
     name: macOS app (SwiftUI)
@@ -115,6 +133,10 @@ jobs:
       - name: Linux GUI libraries
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev
       - run: cargo build --release -p low -p low-app
-      - run: |
-          ls -l target/release/low | awk '{print "low binary:", $5, "bytes"}' >> "$GITHUB_STEP_SUMMARY"
-          ls -l target/release/low-app | awk '{print "low-app binary:", $5, "bytes"}' >> "$GITHUB_STEP_SUMMARY"
+      - name: Sizes
+        run: |
+          for program in low low-app; do
+            bytes="$(wc -c < "target/release/$program" | tr -d ' ')"
+            printf '%s binary: %s bytes (%s MB)\n' "$program" "$bytes" "$(awk "BEGIN { printf \"%.1f\", $bytes / 1e6 }")" \
+              | tee -a "$GITHUB_STEP_SUMMARY"
+          done

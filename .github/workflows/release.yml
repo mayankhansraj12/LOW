@@ -2,6 +2,10 @@ name: Release
 
 # Push a tag like `v0.1.0` to build every platform and open a draft release. Run it by
 # hand (workflow_dispatch) to get the same archives as workflow artifacts, without a release.
+#
+# The archives (.tar.gz, .zip) and the macOS disk image are the release. The installers
+# (Linux .deb and AppImage, Windows setup.exe) are extras built with pinned tools, and a
+# step that fails to make one never blocks the release: `continue-on-error`.
 on:
   push:
     tags: ["v*"]
@@ -14,6 +18,14 @@ env:
   CARGO_TERM_COLOR: always
   # Run on macOS 11 and later.
   MACOSX_DEPLOYMENT_TARGET: "11.0"
+  # Installer tools, pinned with their checksums (GitHub's release asset digests).
+  APPIMAGETOOL_VERSION: "1.9.1"
+  APPIMAGETOOL_SHA256_X86_64: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+  APPIMAGETOOL_SHA256_AARCH64: f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158
+  APPIMAGE_RUNTIME_VERSION: "20251108"
+  APPIMAGE_RUNTIME_SHA256_X86_64: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+  APPIMAGE_RUNTIME_SHA256_AARCH64: 00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
+  NSIS_VERSION: "3.10"
 
 jobs:
   build:
@@ -49,7 +61,11 @@ jobs:
 
       - name: Linux GUI libraries
         if: runner.os == 'Linux' && matrix.variant == 'app'
-        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev
+        # xvfb and Mesa's software renderer give the app's self-test a window to draw in.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev \
+            xvfb libgl1-mesa-dri libegl1
 
       - name: musl tools
         if: contains(matrix.target, 'musl')
@@ -77,7 +93,37 @@ jobs:
           bin="target/${{ matrix.target }}/release"
           "$bin/low" --version
           "$bin/low" local catalog > /dev/null
-          if [ "${{ matrix.variant }}" = "app" ]; then "$bin/low-app" --version; fi
+          if [ "${{ matrix.variant }}" = "app" ]; then
+            scripts/smoke-app.sh --bin-dir "$bin" --no-self-test
+          fi
+
+      - name: App self-test
+        # A real window on a runner without a GPU. Its first runs are watched, not trusted
+        # to gate a release yet.
+        if: matrix.variant == 'app' && matrix.target != 'x86_64-apple-darwin'
+        continue-on-error: true
+        shell: bash
+        run: |
+          report="$RUNNER_TEMP/self-test.json"
+          status=0
+          scripts/smoke-app.sh --bin-dir "target/${{ matrix.target }}/release" --report "$report" || status=$?
+          if [ -f "$report" ]; then
+            printf '`low-app --self-test` on ${{ matrix.target }}\n\n```json\n%s\n```\n' "$(cat "$report")" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
+
+      - name: Sizes
+        shell: bash
+        run: |
+          bin="target/${{ matrix.target }}/release"
+          ext=""
+          if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
+          for program in low low-app; do
+            if [ -f "$bin/$program$ext" ]; then
+              size="$(wc -c < "$bin/$program$ext" | tr -d ' ')"
+              echo "$program$ext (${{ matrix.target }}): $size bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          done
 
       - name: Package
         id: package
@@ -100,6 +146,78 @@ jobs:
           fi
           ls -l dist
           echo "artifact=$name-${{ matrix.target }}" >> "$GITHUB_OUTPUT"
+          echo "tag=${GITHUB_REF_NAME//\//-}" >> "$GITHUB_OUTPUT"
+
+      # The installers. Each writes into a temporary folder first and moves the finished
+      # file into dist/, so a failed step leaves nothing half-made to upload.
+      - name: Debian package
+        if: runner.os == 'Linux' && matrix.variant == 'app'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          arch="${TARGET%%-*}"
+          out="$RUNNER_TEMP/deb/LOW-$TAG-linux-$arch.deb"
+          cargo xtask linux --bin-dir "target/$TARGET/release" --arch "$arch" --deb "$out"
+          dpkg-deb --info "$out"
+          dpkg-deb --contents "$out"
+          mv "$out" dist/
+        env:
+          TARGET: ${{ matrix.target }}
+          TAG: ${{ steps.package.outputs.tag }}
+
+      - name: AppImage
+        if: runner.os == 'Linux' && matrix.variant == 'app'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          arch="${TARGET%%-*}"
+          tools="$RUNNER_TEMP/appimage-tools"
+          mkdir -p "$tools"
+          if [ "$arch" = "x86_64" ]; then
+            tool_sha="$APPIMAGETOOL_SHA256_X86_64"; runtime_sha="$APPIMAGE_RUNTIME_SHA256_X86_64"
+          else
+            tool_sha="$APPIMAGETOOL_SHA256_AARCH64"; runtime_sha="$APPIMAGE_RUNTIME_SHA256_AARCH64"
+          fi
+          curl -fsSL -o "$tools/appimagetool" \
+            "https://github.com/AppImage/appimagetool/releases/download/$APPIMAGETOOL_VERSION/appimagetool-$arch.AppImage"
+          curl -fsSL -o "$tools/runtime" \
+            "https://github.com/AppImage/type2-runtime/releases/download/$APPIMAGE_RUNTIME_VERSION/runtime-$arch"
+          echo "$tool_sha  $tools/appimagetool" | sha256sum -c -
+          echo "$runtime_sha  $tools/runtime" | sha256sum -c -
+          chmod +x "$tools/appimagetool"
+
+          appdir="$RUNNER_TEMP/LOW.AppDir"
+          cargo xtask linux --bin-dir "target/$TARGET/release" --arch "$arch" --appdir "$appdir"
+          out="$RUNNER_TEMP/LOW-$TAG-linux-$arch.AppImage"
+          # The runners have no FUSE; the tool unpacks itself instead.
+          APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$arch" "$tools/appimagetool" --no-appstream \
+            --runtime-file "$tools/runtime" "$appdir" "$out"
+          APPIMAGE_EXTRACT_AND_RUN=1 "$out" --version
+          mv "$out" dist/
+        env:
+          TARGET: ${{ matrix.target }}
+          TAG: ${{ steps.package.outputs.tag }}
+
+      - name: Windows installer
+        if: runner.os == 'Windows' && matrix.variant == 'app'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          nsis_dir="/c/Program Files (x86)/NSIS"
+          if ! command -v makensis > /dev/null && [ ! -x "$nsis_dir/makensis.exe" ]; then
+            choco install nsis --version="$NSIS_VERSION" -y --no-progress
+          fi
+          export PATH="$PATH:$nsis_dir"
+          makensis -VERSION
+          out="$RUNNER_TEMP/LOW-$TAG-windows-x64-setup.exe"
+          cargo xtask windows --bin-dir "target/$TARGET/release" --out "$(cygpath -w "$out")"
+          mv "$out" dist/
+        env:
+          TARGET: ${{ matrix.target }}
+          TAG: ${{ steps.package.outputs.tag }}
 
       - uses: actions/upload-artifact@v4
         with:
@@ -248,6 +366,13 @@ jobs:
           macOS 11 to 13) with the `low` command beside it; `low-lite-…` is the `low` command
           alone, for the terminal, and smaller. The `x86_64-unknown-linux-musl` build is static
           and runs on any Linux.
+
+          Installers, where this release has them: `LOW-…-windows-x64-setup.exe` installs
+          for your user only, with a Start-menu shortcut and, if you tick it, the `low`
+          command on your PATH. It is not signed yet, so Windows SmartScreen may warn: click
+          More info, then Run anyway. On Debian and Ubuntu, `sudo apt install
+          ./LOW-…-linux-<arch>.deb`. `LOW-…-linux-<arch>.AppImage` runs on most Linux
+          systems: make it executable and open it.
 
           On a Mac with macOS 14 or later, `LOW-…-macos-universal.dmg` is the app: open it
           and drag LOW to Applications. If macOS says Apple could not verify that LOW is
