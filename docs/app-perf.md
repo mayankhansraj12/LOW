@@ -122,7 +122,10 @@ apps reported `ok: true`. A dash: the app does not measure it yet.
 | Memory, one session | | 110.5 MB | 49.3 MB (the host 4.5 MB more) |
 | First frame | | 118 ms | 218 ms |
 | Frame build p95 in the self-test | | 2.05 ms | — |
-| Frame build p95 in a 10,000-cell session (`crates/low-app/tests/perf.rs`, perf profile) | 4 ms | — | n/a |
+| Frame build p95 in a 10,000-cell session (`crates/low-app/tests/perf.rs`, perf profile) | 4 ms | 0.57 ms | n/a |
+
+The 10,000-cell figure is headless (no renderer), measured on 2026-11-29 on the same
+laptop: the median of three runs' p95 over 80 pages (0.54 to 0.62 ms; worst page 0.84 ms).
 
 The macOS runs also had 0 host updates in the idle window after the turn and in the
 terminal view, 23 to 28 main-thread wakeups and 4.8 to 7.1 ms of CPU in those two
