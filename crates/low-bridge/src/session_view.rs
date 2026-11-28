@@ -9,25 +9,28 @@
 //!
 //! What the view adds to `low_view::AppState`:
 //! - a reasoning cell stops streaming when the next block begins, and carries how long it
-//!   streamed (`elapsed_ms`), known only for cells that streamed while attached;
+//!   took (`elapsed_ms`): as the engine timed it (`Shown.reasoning_ms` of the answer, also
+//!   for answers replayed from the log), else as long as it streamed while attached;
 //! - user cells replayed from a session log get their transcript item back, so the app
 //!   can rewind to them;
 //! - an answered approval or question leaves `pending` at once (and an allowed call shows
 //!   as running), and so does a question whose tool call ended;
-//! - the local server's status, which `AppState` does not keep;
+//! - the local server's status, which `AppState` does not keep: `server` once it is ready
+//!   (gone when it stops, or the session moves to another model), and `loading` with the
+//!   memory words while it loads;
 //! - each answer to `Op::RewindPreview`, sent once in the next update (`rewind_preview`).
 
 use crate::md;
 use crate::patch::{self, Sent, len32};
 use crate::stdio::{Out, Reserve};
 use crate::wire::{
-    self, Cell, CellKind, CellPatch, ChangedFile, DiffKind, DiffLine, Notification, PendingView,
-    SessionState, SessionUpdate, Status, TOOL_TEXT_TAIL,
+    self, Cell, CellKind, CellPatch, ChangedFile, DiffKind, DiffLine, LoadingInfo, Notification,
+    PendingView, SessionState, SessionUpdate, Status, TOOL_TEXT_TAIL,
 };
 use low_core::engine::EngineHandle;
 use low_types::{
-    Event, FileChangeSummary, ItemId, Origin, Pending, Pin, PreviewKind, QueuedMessage, RequestId,
-    ServerEvent, ServerStatus, SessionId, Snapshot, Todo,
+    ContentBlock, Event, FileChangeSummary, ItemId, Origin, Pending, Pin, PreviewKind,
+    QueuedMessage, RequestId, ServerEvent, ServerStatus, SessionId, Snapshot, Todo, TranscriptItem,
 };
 use low_view::AppState;
 use low_view::state as vs;
@@ -246,6 +249,56 @@ pub(crate) fn diff_lines(unified: &str) -> Vec<DiffLine> {
     out
 }
 
+/// How long each reasoning cell an answer shows took, as the engine timed its blocks
+/// (`Shown.reasoning_ms`), in the order the cells come: one per reasoning block with text.
+/// `None` for each when the times do not match the blocks.
+fn reasoning_times(item: &TranscriptItem) -> Vec<Option<u64>> {
+    let blocks: Vec<bool> = item
+        .message
+        .content
+        .iter()
+        .filter_map(|b| match b {
+            ContentBlock::Thinking { text, .. } => Some(!text.trim().is_empty()),
+            _ => None,
+        })
+        .collect();
+    let shown = blocks.iter().filter(|b| **b).count();
+    let ms = &item.shown.reasoning_ms;
+    if ms.len() == blocks.len() {
+        blocks
+            .iter()
+            .zip(ms)
+            .filter(|(b, _)| **b)
+            .map(|(_, m)| Some(*m))
+            .collect()
+    } else if ms.len() == shown {
+        ms.iter().map(|m| Some(*m)).collect()
+    } else {
+        vec![None; shown]
+    }
+}
+
+/// Give replayed reasoning cells the times the engine kept for them.
+fn restore_reasoning(state: &AppState, overlay: &mut [Overlay], snap: &Snapshot) {
+    let times: Vec<Option<u64>> = snap
+        .items
+        .iter()
+        .filter(|i| i.origin == Origin::Assistant)
+        .flat_map(reasoning_times)
+        .collect();
+    let cells: Vec<usize> = (0..state.cells.len())
+        .filter(|&i| state.cells[i].kind == vs::CellKind::Thinking && !state.cells[i].streaming)
+        .collect();
+    if cells.len() != times.len() {
+        return;
+    }
+    for (i, t) in cells.into_iter().zip(times) {
+        if t.is_some() {
+            overlay[i].elapsed = t;
+        }
+    }
+}
+
 /// Give user cells replayed from the transcript their item ids (`low_view` keeps them only
 /// for messages sent while it watches), so the app can rewind to them.
 fn restore_items(state: &mut AppState, snap: &Snapshot) {
@@ -292,6 +345,8 @@ pub(crate) struct SessionView {
     /// The engine's last answer to `Op::RewindPreview`, until an update carries it.
     rewind_preview: Option<(ItemId, Vec<FileChangeSummary>)>,
     server: Option<ServerStatus>,
+    /// The session's local model loads.
+    loading: Option<LoadingInfo>,
     /// `low_view`'s phase start and the same moment in Unix milliseconds.
     phase_clock: (std::time::Instant, i64),
     /// Questions by the tool call that asked them.
@@ -331,6 +386,7 @@ impl SessionView {
             sent_queued: state.queued.clone(),
             rewind_preview: None,
             server: snap.server.clone(),
+            loading: None,
             asks: Vec::new(),
             ask_call: None,
             deferred: None,
@@ -338,6 +394,7 @@ impl SessionView {
             state,
         };
         view.sync_overlay();
+        restore_reasoning(&view.state, &mut view.overlay, snap);
         let start = n.saturating_sub(window as usize);
         let mut cells = Vec::with_capacity(n - start);
         for i in 0..n {
@@ -435,11 +492,31 @@ impl SessionView {
                 }
             }
             Event::Server(e) => self.server_event(e),
+            // The new model's server is not the old one's.
+            Event::ModelChanged { .. } => {
+                self.server = None;
+                self.loading = None;
+            }
             Event::RewindPreview { to, files } => {
                 self.rewind_preview = Some((*to, files.clone()));
             }
             _ => {}
         }
+        // The reasoning cells an answer streamed, to give them the engine's times.
+        let answer = match ev {
+            Event::ItemCommitted(item)
+                if item.origin == Origin::Assistant && !item.shown.reasoning_ms.is_empty() =>
+            {
+                let streamed: Vec<usize> = (0..self.state.cells.len())
+                    .filter(|&i| {
+                        let c = &self.state.cells[i];
+                        c.kind == vs::CellKind::Thinking && c.streaming
+                    })
+                    .collect();
+                Some((item, streamed, self.state.cells.len()))
+            }
+            _ => None,
+        };
         self.state.apply(ev);
         if let Some(i) = cut_at {
             self.truncate = Some(self.truncate.map_or(i, |t| t.min(i)));
@@ -450,8 +527,12 @@ impl SessionView {
             // Nothing waits for the user once a turn is over.
             self.state.pending.clear();
             self.asks.clear();
+            self.loading = None;
         }
         self.sync_overlay();
+        if let Some((item, streamed, before)) = answer {
+            self.timed(item, streamed, before);
+        }
         match ev {
             Event::ReadProgress(_) if was_reading => Some(Urgency::Reading),
             Event::ToolInputDelta { .. }
@@ -483,32 +564,78 @@ impl SessionView {
         before != (self.state.pending.len(), self.state.phase.clone())
     }
 
+    /// Give the reasoning cells of the answer `item` the engine's times: those that
+    /// streamed (`streamed`), else the one cell the commit added after `before`.
+    fn timed(&mut self, item: &TranscriptItem, streamed: Vec<usize>, before: usize) {
+        let times = reasoning_times(item);
+        let cells = if streamed.is_empty() {
+            (before..self.state.cells.len())
+                .filter(|&i| self.state.cells[i].kind == vs::CellKind::Thinking)
+                .collect()
+        } else {
+            streamed
+        };
+        if cells.len() == times.len() {
+            for (i, t) in cells.into_iter().zip(times) {
+                if t.is_some()
+                    && let Some(ov) = self.overlay.get_mut(i)
+                {
+                    ov.elapsed = t;
+                }
+            }
+        } else if cells.len() == 1 && times.iter().all(Option::is_some) {
+            // All the reasoning in one cell: all its time.
+            if let Some(ov) = self.overlay.get_mut(cells[0]) {
+                ov.elapsed = Some(times.iter().flatten().sum());
+            }
+        }
+    }
+
     fn server_event(&mut self, e: &ServerEvent) {
         match e {
             ServerEvent::Loading { model } => {
-                let s = self.server.get_or_insert_with(|| ServerStatus {
+                self.loading = Some(LoadingInfo {
                     model: model.clone(),
-                    port: 0,
-                    ctx: 0,
-                    ready: false,
+                    needed_mb: None,
+                    budget_mb: None,
                 });
-                s.ready = false;
+                // Not answering until it is ready: `loading` says so meanwhile.
+                self.server = None;
             }
             ServerEvent::Ready { ctx, port } => {
-                let s = self.server.get_or_insert_with(|| ServerStatus {
-                    model: String::new(),
+                let model = match &self.loading {
+                    Some(l) => l.model.clone(),
+                    None => {
+                        let m = &self.state.model;
+                        m.strip_prefix("local/").unwrap_or(m).to_string()
+                    }
+                };
+                let s = self.server.get_or_insert(ServerStatus {
+                    model,
                     port: *port,
                     ctx: *ctx,
                     ready: true,
                 });
                 (s.ctx, s.port, s.ready) = (*ctx, *port, true);
+                self.loading = None;
             }
+            // Stopped, failed or gone: no server, and nothing loads.
             ServerEvent::Exited { .. } => {
-                if let Some(s) = self.server.as_mut() {
-                    s.ready = false;
+                self.server = None;
+                self.loading = None;
+            }
+            // What the server projects it needs, against the memory a local model may use
+            // (the host's hub says the budget there).
+            ServerEvent::Projection {
+                needed_mib,
+                free_mib,
+            } => {
+                if let Some(l) = self.loading.as_mut() {
+                    l.needed_mb = Some(*needed_mib);
+                    l.budget_mb = Some(*free_mib);
                 }
             }
-            ServerEvent::Projection { .. } | ServerEvent::Log { .. } => {}
+            ServerEvent::Log { .. } => {}
         }
     }
 
@@ -573,8 +700,7 @@ impl SessionView {
             stats: s.stats.clone(),
             last_turn: s.last_turn.clone(),
             server: self.server.clone(),
-            // Seam S1: the local models hub fills this (Wave 1).
-            loading: None,
+            loading: self.loading.clone(),
         }
     }
 
@@ -1047,5 +1173,141 @@ impl ViewTask {
                 _ = tokio::time::sleep_until(wake.unwrap_or(now)), if wake.is_some() => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use low_types::{
+        ContextMeter, Message, ModelRef, PermissionMode, ProviderKind, Role, SessionInfo,
+        SessionStats, Shown, TokenCount,
+    };
+
+    fn thinking(text: &str) -> ContentBlock {
+        ContentBlock::Thinking {
+            text: text.into(),
+            signature: None,
+            origin: ProviderKind::Mock,
+        }
+    }
+
+    fn answer(id: u64, blocks: Vec<ContentBlock>, reasoning_ms: Vec<u64>) -> TranscriptItem {
+        TranscriptItem {
+            id: ItemId(id),
+            epoch: 0,
+            turn: 1,
+            origin: Origin::Assistant,
+            message: Message::new(Role::Assistant, blocks),
+            tokens: TokenCount::default(),
+            shown: Shown {
+                reasoning_ms,
+                ..Default::default()
+            },
+        }
+    }
+
+    fn snapshot(items: Vec<TranscriptItem>) -> Snapshot {
+        Snapshot {
+            session: SessionInfo {
+                id: SessionId("s".into()),
+                cwd: "/p".into(),
+                title: None,
+                created: "now".into(),
+            },
+            items,
+            live: None,
+            pending: Vec::new(),
+            meter: ContextMeter::default(),
+            todos: Vec::new(),
+            changes: Vec::new(),
+            pins: Vec::new(),
+            queued: Vec::new(),
+            reasoning_control: None,
+            mode: PermissionMode::Ask,
+            model: ModelRef::new("local", "granite-4.2-3b"),
+            reasoning: None,
+            stats: SessionStats::default(),
+            server: None,
+            busy: false,
+        }
+    }
+
+    #[test]
+    fn replayed_reasoning_carries_the_engines_times() {
+        let snap = snapshot(vec![
+            answer(
+                1,
+                vec![
+                    thinking("first"),
+                    ContentBlock::Text { text: "a".into() },
+                    thinking(" "),
+                    thinking("second"),
+                ],
+                vec![1400, 5, 2600],
+            ),
+            // Times that do not match the blocks are left out.
+            answer(2, vec![thinking("third")], vec![1, 2]),
+        ]);
+        let (_, state) = SessionView::new(&snap, 100);
+        let times: Vec<Option<u64>> = state
+            .cells
+            .iter()
+            .filter(|c| c.kind == CellKind::Thinking)
+            .map(|c| c.elapsed_ms)
+            .collect();
+        assert_eq!(times, [Some(1400), Some(2600), None]);
+    }
+
+    #[test]
+    fn the_status_says_a_local_model_loads_then_has_its_server() {
+        let (mut v, state) = SessionView::new(&snapshot(Vec::new()), 100);
+        assert!(state.status.server.is_none() && state.status.loading.is_none());
+        let server = |v: &mut SessionView| v.status().server;
+        v.apply(&Event::Server(ServerEvent::Loading {
+            model: "granite-4.2-3b".into(),
+        }));
+        assert_eq!(
+            v.status().loading,
+            Some(LoadingInfo {
+                model: "granite-4.2-3b".into(),
+                needed_mb: None,
+                budget_mb: None,
+            })
+        );
+        v.apply(&Event::Server(ServerEvent::Projection {
+            needed_mib: 2949,
+            free_mib: 4437,
+        }));
+        let l = v.status().loading.unwrap();
+        assert_eq!((l.needed_mb, l.budget_mb), (Some(2949), Some(4437)));
+        assert!(server(&mut v).is_none(), "not until it is ready");
+        v.apply(&Event::Server(ServerEvent::Ready {
+            ctx: 32768,
+            port: 41231,
+        }));
+        assert!(v.status().loading.is_none());
+        assert_eq!(
+            server(&mut v),
+            Some(ServerStatus {
+                model: "granite-4.2-3b".into(),
+                port: 41231,
+                ctx: 32768,
+                ready: true,
+            })
+        );
+        // Stopped: the server goes, it does not read as loading.
+        v.apply(&Event::Server(ServerEvent::Exited { code: None }));
+        assert!(server(&mut v).is_none() && v.status().loading.is_none());
+        // Another model: the old one's server is not this session's.
+        v.apply(&Event::Server(ServerEvent::Ready {
+            ctx: 32768,
+            port: 41231,
+        }));
+        v.apply(&Event::ModelChanged {
+            model: ModelRef::new("local", "other"),
+            reasoning_control: None,
+        });
+        assert!(server(&mut v).is_none());
     }
 }
