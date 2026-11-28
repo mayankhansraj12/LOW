@@ -189,11 +189,14 @@ public struct HeaderInfo: Hashable, Sendable {
 public enum Confirmation: Hashable, Sendable, Identifiable {
     case archiveWorking(SessionID)
     case removeProject(ProjectID, name: String)
+    /// Stopping a local model (its id in config.toml) that open sessions use.
+    case stopModel(String, sessions: Int)
 
     public var id: String {
         switch self {
         case .archiveWorking(let s): "archive:" + s.rawValue
         case .removeProject(let p, _): "remove:" + p.rawValue
+        case .stopModel(let m, _): "stop:" + m
         }
     }
 
@@ -201,6 +204,8 @@ public enum Confirmation: Hashable, Sendable, Identifiable {
         switch self {
         case .archiveWorking: AppModel.stillWorking(1)
         case .removeProject(_, let name): "Remove \(name) from LOW?"
+        case .stopModel(_, let n):
+            n == 1 ? "1 session uses this model." : "\(n) sessions use this model."
         }
     }
 
@@ -208,6 +213,10 @@ public enum Confirmation: Hashable, Sendable, Identifiable {
         switch self {
         case .archiveWorking: "It stops now and can be resumed later."
         case .removeProject: "The folder and its sessions stay on disk."
+        case .stopModel(_, let n):
+            n == 1
+                ? "If it is answering, it stops; otherwise it loads the model again on its next message."
+                : "One that is answering stops; the others load it again on their next message."
         }
     }
 
@@ -216,6 +225,7 @@ public enum Confirmation: Hashable, Sendable, Identifiable {
         switch self {
         case .archiveWorking: "Archive"
         case .removeProject: "Remove"
+        case .stopModel: "Stop"
         }
     }
 }
@@ -274,6 +284,8 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
     public let sidebar: SidebarModel
     public let window: WindowModel
     public let jobs: JobsModel
+    /// Every model to choose (`models.list`), for the pickers, the foot and Settings.
+    public let modelChoices: ModelChoices
     public let models: ModelsModel
     public let onboarding: OnboardingModel
     public let settings: SettingsModel
@@ -321,6 +333,8 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         sessions = SessionStore(client: client, env: env)
         sidebar = SidebarModel(client: client, env: env)
         window = WindowModel(defaults: env.defaults)
+        // Before the parts that read it, so they find this one.
+        modelChoices = ModelChoices(client: client, env: env)
         jobs = JobsModel(client: client, env: env)
         // The manager shares the app's jobs, which get their events from the app.
         models = ModelsModel(client: client, env: env, jobs: jobs)
@@ -328,21 +342,29 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         settings = SettingsModel(client: client, env: env)
         notifications = NotificationPolicy(client: client, env: env)
         display = DisplayPrefs()
+        models.onStop = { [weak self] local in await self?.requestStopModel(local) }
         let window = window
         sessions.didMake = { [weak self] model in
             model.viewMode = window.view(for: model.id)
             let draft = window.draft(for: model.id)
             if !draft.isEmpty { model.composer.draft = draft }
-            // The Model tab's "Open the model manager", on Running.
+            // The Model tab's "Open the model manager", on Running, and "Stop model".
             model.inspector.onOpenModels = { [weak self] in self?.openModels(on: .running) }
+            model.inspector.onStopModel = { [weak self] local in
+                Task { await self?.requestStopModel(local) }
+            }
             model.onOpenInspector = { [weak self, id = model.id] tab in
                 self?.openInspector(on: tab, for: id)
             }
-            // `/rewind n` and the plan strip.
+            // `/rewind n`, the plan strip, and the model picker.
             model.composer.onIntent = { [weak self, weak model, id = model.id] intent in
                 switch intent {
                 case .rewind(let turns): model?.rewindLast(turns: turns)
                 case .openPlan: self?.openInspector(on: .plan, for: id)
+                case .chooseModel(let chosen):
+                    guard let ref = ModelRef(chosen) else { return }
+                    Task { await self?.setModel(ref, for: id) }
+                case .manageModels: self?.openModels()
                 default: break
                 }
             }
@@ -392,7 +414,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
 
     /// Every app-level part, in the order events reach them.
     public var parts: [any AppPart] {
-        [sessions, sidebar, jobs, models, onboarding, settings, notifications]
+        [sessions, sidebar, modelChoices, jobs, models, onboarding, settings, notifications]
     }
 
     /// The client's version, sent in `hello`.
@@ -435,6 +457,9 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             everConnected = true
             await refreshProjects()
             await loadDisplay()
+            // The models to choose, once; events keep them current. The overview is the
+            // model manager's: it reads every model file, so launch never asks for it.
+            await modelChoices.load()
             return true
         } catch {
             host = .disconnected(reason: "\(error)", stderrTail: [])
@@ -623,6 +648,8 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         case .archiveWorking(let id):
             try? await client.closeSession(id)
             await archive(id)
+        case .stopModel(let local, _):
+            await stopModel(local)
         case .removeProject(let project, _):
             do {
                 let gone = sidebar.sessionsByProject[project]?.map(\.id) ?? []
@@ -743,11 +770,60 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
     /// The palette's "Change model": the session on screen moves to another model.
     public func setModel(_ ref: ModelRef) async {
         guard let id = selection else { return }
+        await setModel(ref, for: id)
+    }
+
+    /// The model picker: a session moves to another model in place (`Op::SetModel`); the
+    /// engine says what it carried over and what reading it again costs.
+    public func setModel(_ ref: ModelRef, for id: SessionID) async {
         do {
             try await client.op(id, .setModel(ref))
         } catch {
             toast(error)
         }
+    }
+
+    // MARK: Running and stopping local models
+
+    /// "Run": start a local model's server (its id in config.toml). The reply comes once
+    /// the load has started; `server` events say the rest.
+    public func runModel(_ local: String) async {
+        do {
+            try await client.runModel(local)
+        } catch {
+            toast(error)
+        }
+    }
+
+    /// "Stop" in the model manager, the inspector or the sidebar foot: sessions that use
+    /// the model are asked about first (6.5).
+    public func requestStopModel(_ local: String) async {
+        let users = sessionsUsing(local: local)
+        if users > 0 {
+            confirmation = .stopModel(local, sessions: users)
+        } else {
+            await stopModel(local)
+        }
+    }
+
+    /// Stop a local model's server, or its load, without asking.
+    public func stopModel(_ local: String) async {
+        do {
+            try await client.stopModel(local)
+        } catch {
+            toast(error)
+        }
+        await jobs.refreshOverviewIfLoaded()
+    }
+
+    /// How many open sessions use a local model: those the overview's server lists, and
+    /// those the app knows of.
+    func sessionsUsing(local: String) -> Int {
+        let model = JobsModel.localPrefix + local
+        var ids = sessions.sessions(using: model)
+        let server = jobs.overview?.running.first { $0.model == local }
+        ids.formUnion(server?.sessions ?? [])
+        return ids.count
     }
 
     // MARK: Moving between sessions
@@ -1181,7 +1257,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             // The `session.open` that failed reports it too; ours are shown where they were
             // asked for.
             if opening[project, default: 0] == 0 { toast(error, level: .error) }
-        // The model list and the server states are MAC-B's (Wave 1): not shown yet.
+        // The model list follows `server` and `models_changed` itself (`ModelChoices`).
         case .status, .sessionOpened, .sessionClosed, .server, .modelsChanged, .unknown:
             break
         }

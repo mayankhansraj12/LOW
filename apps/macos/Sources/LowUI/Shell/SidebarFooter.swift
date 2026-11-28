@@ -3,10 +3,14 @@ import LowProtocol
 import SwiftUI
 
 /// The sidebar's foot (ui-spec 6.1.1): a `border_subtle` line above, padding 8, 2 between
-/// rows. The local model row, shown while a server runs or when the default model is local,
-/// opens the model manager on Running; a row for each of the first two downloads under way
-/// (then "1 more download") opens it on Downloads; then the navigation rows "Local models"
-/// and "Settings". (Package S7.)
+/// rows. The local model row, shown while a server runs or loads or when the default model
+/// is local, opens the model manager on Running, and has a Stop button while the model runs
+/// or loads; a row for each of the first two downloads under way (then "1 more download")
+/// opens it on Downloads; then the navigation rows "Local models" and "Settings".
+/// (Package S7.)
+///
+/// The foot reads the models to choose (`models.list`) and the jobs; it never asks for the
+/// model overview, which reads every model file.
 ///
 /// Given the `AppModel`, the foot follows the model manager's jobs and servers and its rows
 /// change the route. Given only a `JobsModel` it shows that model's state, and the rows
@@ -33,7 +37,7 @@ public struct SidebarFooter: View {
         let foot = jobs.foot
         VStack(alignment: .leading, spacing: Tokens.Space.sp2) {
             if let local = foot.local {
-                LocalModelRow(local: local) { open(.running) }
+                LocalModelRow(local: local, stop: stop(local)) { open(.running) }
             }
             ForEach(foot.downloads) { download in
                 FootDownloadRow(download: download) { open(.downloads) }
@@ -51,11 +55,17 @@ public struct SidebarFooter: View {
         .padding(Tokens.Space.sp8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .top) { CardDivider() }
-        .task { await jobs.loadIfNeeded() }
+        .task { await jobs.loadJobsIfNeeded() }
     }
 
     private func open(_ tab: ModelsModel.Tab?) {
         if let app { SidebarFooter.open(tab, in: app) }
+    }
+
+    /// The row's Stop, with the app: it asks first when sessions use the model.
+    private func stop(_ local: JobsModel.Foot.Local) -> (() -> Void)? {
+        guard let app, local.canStop else { return nil }
+        return { Task { await app.requestStopModel(local.name) } }
     }
 
     /// Opens the model manager, on `tab` or on the view it showed last.
@@ -69,10 +79,22 @@ public struct SidebarFooter: View {
 /// in `small`: `text_muted`, or `warning` when llama.cpp is missing.
 struct LocalModelRow: View {
     let local: JobsModel.Foot.Local
+    /// The Stop button at the right, while the model runs or loads.
+    var stop: (() -> Void)?
     let action: () -> Void
     @Environment(\.look) private var look
 
     var body: some View {
+        row
+            .overlay(alignment: .trailing) {
+                if let stop {
+                    IconButton(.stop, name: A11y.stopModel, size: .small, action: stop)
+                        .padding(.trailing, Tokens.Space.sp4)
+                }
+            }
+    }
+
+    private var row: some View {
         Button(action: action) {
             Interactive { state in
                 HStack(alignment: .top, spacing: Tokens.Space.sp8) {
@@ -92,7 +114,9 @@ struct LocalModelRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.vertical, Tokens.Space.sp6)
-                .padding(.horizontal, Tokens.Space.sp8)
+                .padding(.leading, Tokens.Space.sp8)
+                // Room for the Stop button.
+                .padding(.trailing, stop == nil ? Tokens.Space.sp8 : Tokens.Space.sp32)
                 .help("\(local.name)\n\(local.line)")
                 .rowChrome(state)
             }

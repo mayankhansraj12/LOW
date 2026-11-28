@@ -3,11 +3,11 @@ import LowProtocol
 import SwiftUI
 
 /// The Model tab (ui-spec 6.1.5): a card for the model the session runs on and a card for
-/// the session's totals.
+/// the session's totals. A local model that runs or loads has "Stop model".
 ///
-/// Not drawn until the host sends what they need (protocol section 16, "Server detail";
-/// UI spec 11.4, D8): the memory-fit bar, the server log and "Open the log file", the KV
-/// cache type, the sessions waiting for the model, and "Stop model".
+/// Not drawn until the host sends what they need (UI spec 11.4, D8): the memory-fit bar,
+/// the server log and "Open the log file", the KV cache type, and the sessions waiting for
+/// the model.
 struct ModelPanel: View {
     let model: InspectorModel
     @Environment(\.look) private var look
@@ -20,9 +20,13 @@ struct ModelPanel: View {
     static let openModels = "Open the model manager"
 
     /// The chip of a local model's state, as the model manager draws its states (6.5):
-    /// "Ready" (ok, `ring_dot`), "Loading" (accent, `half_ring`).
+    /// "Ready" (ok, `ring_dot`), "Loading" (accent, `half_ring`), "Stopped" (quiet, `dash`).
     static func stateChip(_ state: String) -> (variant: ChipVariant, glyph: Glyph) {
-        state == "Ready" ? (.ok, .ringDot) : (.accent, .halfRing)
+        switch state {
+        case "Ready": (.ok, .ringDot)
+        case "Stopped": (.quiet, .dash)
+        default: (.accent, .halfRing)
+        }
     }
 
     var body: some View {
@@ -78,8 +82,18 @@ struct ModelPanel: View {
                     if let key = model.key.flatMap(ModelFacts.key) { muted(key) }
                     if let cost = facts.cost { muted(cost) }
                 }
-                if let open = model.onOpenModels {
-                    LowButton(ModelPanel.openModels, size: .small) { open() }
+                let canStop = model.canStopModel && model.onStopModel != nil
+                if model.onOpenModels != nil || canStop {
+                    HStack(spacing: Tokens.Space.sp8) {
+                        if let open = model.onOpenModels {
+                            LowButton(ModelPanel.openModels, size: .small) { open() }
+                        }
+                        if canStop {
+                            LowButton(A11y.stopModel, variant: .ghost, size: .small) {
+                                model.stopModel()
+                            }
+                        }
+                    }
                 }
             }
         }

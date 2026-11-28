@@ -96,7 +96,9 @@ struct ModelsViewTests {
         await models.jobs.settle()
         #expect(
             outline(models, .installed)
-                == head("Installed") + machine + [running, "button | Details", files])
+                == head("Installed") + machine + [
+                    running, "button | Stop", "button | Details", files,
+                ])
         #expect(
             outline(models, .catalog).prefix(head("Catalog").count + machine.count + 2)
                 == ArraySlice(
@@ -111,7 +113,8 @@ struct ModelsViewTests {
                 == head("Downloads") + machine + failed + paused + [
                     finished, "button | Clear finished",
                 ])
-        #expect(outline(models, .running) == head("Running") + machine + [running])
+        #expect(
+            outline(models, .running) == head("Running") + machine + [running, "button | Stop"])
 
         // With a way to start a session, a finished download offers one.
         models.tab = .downloads
@@ -196,7 +199,21 @@ struct ModelsViewTests {
         #expect(lines() == ["button | granite-4.2-3b | 26 %, 1.4 min"] + nav)
         jobs.apply(events[4])
         await jobs.settle()
-        #expect(lines() == ["button | Local model granite-4.2-3b | Ready"] + nav)
+        // The foot asks for no overview: the server's state comes from the models to choose.
+        #expect(lines() == nav)
+        host.reply(
+            RPC.ModelsList.self,
+            with: ModelChoiceList(models: [
+                ModelChoice(
+                    id: "local/granite-4.2-3b", name: "granite-4.2-3b", provider: "local",
+                    group: "Local models", source: .local,
+                    state: .ready(port: 41231, ctx: 32768, owned: true))
+            ]))
+        await jobs.modelChoices.load()
+        #expect(
+            lines() == [
+                "button | Local model granite-4.2-3b | Ready", "button | Stop model",
+            ] + nav)
         #expect(renders(SidebarFooter(model: jobs).frame(width: 264)))
 
         // In the app, the rows open the model manager on their view, and "Local models" is

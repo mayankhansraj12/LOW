@@ -59,8 +59,9 @@ import Observation
     public private(set) var hasTurns = false
     /// The project folder: the history is the project's.
     public private(set) var cwd = ""
-    /// The models installed on this computer, for the model picker.
-    public private(set) var localModels: [ComposerLocalModel] = []
+    /// Every model to choose (`models.list`), which the app keeps; the model picker lists
+    /// it.
+    public let modelChoices: ModelChoices
     /// The ChatGPT accounts whose models use the plan (`keys.status`), read with the
     /// models when the session's model may be one of theirs.
     public private(set) var planAccounts: Set<String> = []
@@ -125,6 +126,7 @@ import Observation
         self.client = client
         self.env = env
         link = SessionLink.of(session, env: env)
+        modelChoices = ModelChoices.of(env, client: client)
         link.composer = self
     }
 
@@ -142,9 +144,23 @@ import Observation
     /// `provider/model`.
     public var model: String { status?.model ?? "" }
 
-    /// Where the model runs: a session with a local server runs on this computer.
+    /// Where the model runs: a session with a local server runs on this computer; else
+    /// where the list says its model comes from, or what its provider says.
     public var place: ModelPlace {
-        status?.server != nil ? .computer : ModelPlace.of(model)
+        if status?.server != nil { return .computer }
+        switch modelChoices.row(model)?.source {
+        case .local?: return .computer
+        case .chatgptPlan?, .apiKey?: return .cloud
+        case .server?: return .server
+        case .unknown?, nil: return ModelPlace.of(model)
+        }
+    }
+
+    /// The model picker's menu: every model to choose, by group, with the price of moving
+    /// to a local one.
+    public var modelSections: [ComposerModelSection] {
+        ComposerModels.sections(
+            rows: modelChoices.rows, current: model, tokens: hasTurns ? status?.meter.used ?? 0 : 0)
     }
 
     /// The reasoning level; nil is the provider's default.
@@ -692,14 +708,15 @@ import Observation
         }
     }
 
-    /// Fill the model picker's "On this computer" group, and learn whether the model uses
-    /// a ChatGPT plan.
+    /// Learn whether the model uses a ChatGPT plan. The models to choose are the app's,
+    /// asked once (`ModelChoices`); a composer on its own asks for them here, once.
     public func loadModels() async {
-        if ComposerModel.mayUsePlan(model), let keys = try? await client.keyStatus() {
+        if !modelChoices.isLoaded { await modelChoices.load() }
+        if ComposerModel.mayUsePlan(model), modelChoices.row(model)?.source != .chatgptPlan,
+            let keys = try? await client.keyStatus()
+        {
             planAccounts = SignIn.planAccounts(keys)
         }
-        guard let overview = try? await client.modelsOverview() else { return }
-        localModels = ComposerLocalModel.of(overview)
     }
 
     /// The model is not one of the providers that take a key or run locally, so it may be
@@ -711,18 +728,20 @@ import Observation
     }
 
     /// "Using ChatGPT plan · Manage usage" shows beside the model picker.
-    public var usesChatGPTPlan: Bool { SignIn.usesPlan(model, accounts: planAccounts) }
+    public var usesChatGPTPlan: Bool {
+        modelChoices.row(model)?.source == .chatgptPlan
+            || SignIn.usesPlan(model, accounts: planAccounts)
+    }
 
     /// "Manage usage": ChatGPT's usage settings in the browser.
     public func openUsage() {
         env.urls.open(SignIn.usageURL)
     }
 
-    /// Another model in the model picker: the app reopens this session with it, or starts
-    /// a new one when this one has turns.
+    /// Another model in the model picker: the app moves the session to it.
     public func chooseModel(_ model: String) {
         guard model != self.model else { return }
-        onIntent?(.chooseModel(model, newSession: hasTurns))
+        onIntent?(.chooseModel(model))
     }
 
     /// "Manage models".

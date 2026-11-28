@@ -248,7 +248,10 @@ public enum ModelsOutline {
     /// navigation rows.
     public static func foot(_ foot: JobsModel.Foot, route: Route?) -> [A11yDescriptor] {
         var out: [A11yDescriptor] = []
-        if let local = foot.local { out.append(localModel(local)) }
+        if let local = foot.local {
+            out.append(localModel(local))
+            if local.canStop { out.append(A11yDescriptor(.button, A11y.stopModel)) }
+        }
         out += foot.downloads.map(footDownload)
         if let more = foot.moreLine { out.append(A11yDescriptor(.button, more)) }
         out.append(NavRow.descriptor(A11y.localModels, isSelected: route == .models))

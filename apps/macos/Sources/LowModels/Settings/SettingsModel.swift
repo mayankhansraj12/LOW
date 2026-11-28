@@ -126,6 +126,27 @@ import Observation
     public init(client: any LowClient, env: AppEnvironment) {
         self.client = client
         self.env = env
+        modelList = ModelChoices.of(env, client: client)
+    }
+
+    /// Every model to choose (`models.list`), which the app keeps: the "Default model"
+    /// picker lists it as the composer's model picker does.
+    @ObservationIgnored public let modelList: ModelChoices
+
+    /// The "Default model" picker's menu: the models to choose by their group, the default
+    /// marked. Until the host lists them, the models config.toml and the key checks name.
+    public var defaultModelSections: [ComposerModelSection] {
+        let current = string("default_model") ?? ""
+        if !modelList.rows.isEmpty {
+            return ComposerModels.sections(rows: modelList.rows, current: current, tokens: 0)
+        }
+        let choices = modelChoices
+        return SettingsModelChoice.Group.allCases.compactMap { group in
+            let items = choices.filter { $0.group == group }.map {
+                ComposerModelItem(model: $0.model, name: $0.model, isCurrent: $0.model == current)
+            }
+            return items.isEmpty ? nil : ComposerModelSection(title: group.rawValue, items: items)
+        }
     }
 
     /// What the host said in `hello`, shared with every model.
@@ -266,6 +287,9 @@ import Observation
         switch row.store {
         case .config(let key):
             await set(key, value)
+            // The list marks nothing as the default, but a new default can bring a model
+            // the list did not have.
+            if key == "default_model" { modelList.refresh() }
             hooks.changed?(key)
         case .prefsTheme:
             if let name = value.stringValue { await chooseTheme(name) }

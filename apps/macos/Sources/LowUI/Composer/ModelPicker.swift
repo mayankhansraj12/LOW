@@ -3,9 +3,11 @@ import LowProtocol
 import SwiftUI
 
 /// The model picker (5.17): an icon for where the model runs and its name without the
-/// provider. The groups "On this computer" (each installed model with "Ready", "Stopped"
-/// or its fit), "Cloud" and "Servers", then "Manage models". In a session with turns, each
-/// other model starts a new session, and says so.
+/// provider. The menu lists every model to choose (`models.list`) under the host's
+/// headings: the local models with their state or fit at the right, each signed-in
+/// ChatGPT account's plan models ("ChatGPT plan · ada@example.com"), the providers with a
+/// key, the servers; then "Manage models". Choosing one moves the session to it; a local
+/// one says what that costs ("Re-reads 18K tokens · about 2.5 min").
 struct ModelPicker: View {
     let model: ComposerModel
 
@@ -17,34 +19,27 @@ struct ModelPicker: View {
         }
     }
 
-    /// The menu. Only the installed models are known to the app (`models.overview`); the
-    /// cloud and server groups list the current model when it is one of theirs, until the
-    /// host can list the models to choose (proposed `models.list`).
+    static let manage = "Manage models"
+
+    /// The menu of `sections`, then a separator and "Manage models".
     static func menu(
-        current: String, place: ModelPlace, local: [ComposerLocalModel], hasTurns: Bool,
-        choose: @escaping @MainActor (String) -> Void, manage: @escaping @MainActor () -> Void
+        _ sections: [ComposerModelSection], choose: @escaping @MainActor (String) -> Void,
+        manage: @escaping @MainActor () -> Void
     ) -> [MenuEntry] {
-        func item(_ model: String, _ name: String, state: String?) -> MenuEntry {
-            let isCurrent = model == current
-            return .item(
-                MenuItem(
-                    name, detail: hasTurns && !isCurrent ? "Starts a new session" : nil,
-                    isCurrent: isCurrent, trailing: state.map { .value($0) }, id: model
-                ) { choose(model) })
-        }
         var entries: [MenuEntry] = []
-        var computer = local.map { item($0.model, $0.name, state: $0.state) }
-        if place == .computer && !local.contains(where: { $0.model == current }) {
-            computer.insert(item(current, ModelPlace.name(current), state: nil), at: 0)
+        for section in sections {
+            entries.append(.head(section.title))
+            for item in section.items {
+                entries.append(
+                    .item(
+                        MenuItem(
+                            item.name, detail: item.price, isCurrent: item.isCurrent,
+                            trailing: item.state.map { .value($0) }, id: item.model
+                        ) { choose(item.model) }))
+            }
         }
-        if !computer.isEmpty { entries += [.head("On this computer")] + computer }
-        if place == .cloud {
-            entries += [.head("Cloud"), item(current, ModelPlace.name(current), state: nil)]
-        }
-        if place == .server {
-            entries += [.head("Servers"), item(current, ModelPlace.name(current), state: nil)]
-        }
-        return entries + [.separator, .item(MenuItem("Manage models", id: "manage") { manage() })]
+        if !entries.isEmpty { entries.append(.separator) }
+        return entries + [.item(MenuItem(ModelPicker.manage, id: "manage") { manage() })]
     }
 
     var body: some View {
@@ -52,8 +47,7 @@ struct ModelPicker: View {
             ModelPlace.name(model.model), name: A11y.model, icon: ModelPicker.icon(model.place),
             kind: .inline, opensAbove: true, openRequest: model.modelPickerRequest,
             menu: ModelPicker.menu(
-                current: model.model, place: model.place, local: model.localModels,
-                hasTurns: model.hasTurns, choose: { [model] in model.chooseModel($0) },
+                model.modelSections, choose: { [model] in model.chooseModel($0) },
                 manage: { [model] in model.manageModels() }))
     }
 }

@@ -16,6 +16,9 @@ import Observation
 
     /// Sessions open in the host: this app opened them, or the host said so.
     @ObservationIgnored public private(set) var opened: Set<SessionID> = []
+    /// The model of each session the host said it opened (`session_opened`), until it
+    /// closes: who uses a local model.
+    @ObservationIgnored public private(set) var openModels: [SessionID: String] = [:]
     /// Called with a model just made, before it attaches: the shell restores its view and
     /// draft.
     @ObservationIgnored public var didMake: (@MainActor (SessionModel) -> Void)?
@@ -100,9 +103,24 @@ import Observation
     /// attached. Showing a session opens and attaches it again.
     public func hostRestarted() async {
         opened = []
+        openModels = [:]
         for model in models.values where model.attachState != .detached {
             await model.detach()
         }
+    }
+
+    /// The open sessions that use a model (`provider/model`): those the host said it
+    /// opened with it, and those shown whose status names it now.
+    public func sessions(using model: String) -> Set<SessionID> {
+        var ids = Set(openModels.filter { $0.value == model }.keys)
+        for (id, session) in models where opened.contains(id) {
+            if session.composer.model == model {
+                ids.insert(id)
+            } else if !session.composer.model.isEmpty {
+                ids.remove(id)
+            }
+        }
+        return ids
     }
 
     /// The models in the order they were shown, the current one last.
@@ -119,10 +137,12 @@ import Observation
         case .termExit(let exit):
             // The host closed the terminal view already; show the rich view again.
             models[exit.id]?.viewMode = .rich
-        case .app(.sessionOpened(let id, _, _)):
+        case .app(.sessionOpened(let id, _, let model)):
             opened.insert(id)
+            openModels[id] = model
         case .app(.sessionClosed(let id)):
             opened.remove(id)
+            openModels[id] = nil
             if let model = models.removeValue(forKey: id) { willLeave?(model) }
             recent.removeAll { $0 == id }
         default:

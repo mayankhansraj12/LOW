@@ -47,12 +47,12 @@ struct ModelsModelTests {
         #expect(cards[0].state == .running)
         #expect(cards[0].file == "granite-4.2-3b-Q4_K_M.gguf")
         #expect(cards[0].facts == "2.0 GB on disk · port 41231 · 32K context")
-        #expect(cards[0].actions == [.details])
+        #expect(cards[0].actions == [.stop, .details])
         #expect(cards[0].isDefault == false)
         // The overview carries no plan parts (ui-spec 11.4, D8): no memory-fit bar.
         #expect(cards[0].memory == nil)
         #expect(models.runningCards.map(\.id) == ["granite-4.2-3b"])
-        #expect(models.runningCards[0].actions.isEmpty)
+        #expect(models.runningCards[0].actions == [.stop])
         #expect(models.catalogRows.first?.action == .installed)
         #expect(models.downloads.map(\.state) == [.failed, .paused, .finished])
         #expect(ModelsModel.Tab.allCases.map(models.count) == [1, nil, 2, 1])
@@ -71,9 +71,9 @@ struct ModelsModelTests {
         #expect(card.state == .stopped)
         #expect(card.fit == .fits)
         #expect(card.facts == "1.9 GB on disk · 64K context")
-        // Run, Benchmark and Remove… have no host method: only Make default is offered.
-        #expect(card.actions == [.makeDefault])
-        #expect(ModelsModel.served == [.details, .makeDefault])
+        // Benchmark and Remove… have no host method: Run and Make default are offered.
+        #expect(card.actions == [.run, .makeDefault])
+        #expect(ModelsModel.served == [.run, .stop, .details, .makeDefault])
 
         await models.perform(.makeDefault, on: card)
         #expect(
@@ -82,7 +82,7 @@ struct ModelsModelTests {
             ])
         let after = try #require(models.installedCards.first)
         #expect(after.isDefault)
-        #expect(after.actions.isEmpty)
+        #expect(after.actions == [.run])
         // The sidebar foot follows the new default.
         #expect(models.jobs.foot.local == .init(name: "granite-4.2-3b", state: .stopped))
     }
@@ -97,12 +97,58 @@ struct ModelsModelTests {
         await models.jobs.refreshOverview()
         #expect(models.tab == .installed)
         let card = try #require(models.installedCards.first)
-        #expect(card.actions == [.details])
+        #expect(card.actions == [.stop, .details])
         await models.perform(.details, on: card)
         #expect(models.tab == .running)
         #expect(ModelsModel(client: FakeHost(), env: env).tab == .running)
         #expect(models.runningCards.first?.facts == "1.9 GB on disk · port 51234 · 64K context")
     }
+
+    @Test("the Running card offers Stop and calls it; a stopped one runs; a load stops")
+    func runAndStop() async throws {
+        let overview = ModelsOverview(
+            machine: JobsFixture.machine(), installed: [JobsFixture.installed("granite-4.2-3b")],
+            running: [JobsFixture.server("granite-4.2-3b")])
+        let host = JobsFixture.host(overview)
+        host.on(RPC.ModelsStop.self) { _ in Empty() }
+        host.on(RPC.ModelsRun.self) { _ in Empty() }
+        let models = ModelsModel(client: host, env: JobsFixture.env(defaultModel: nil))
+        await models.jobs.refreshOverview()
+        let running = try #require(models.runningCards.first)
+        #expect(running.actions == [.stop])
+        #expect(Card.Action.stop.label == "Stop")
+        await models.perform(.stop, on: running)
+        #expect(host.params(of: "models.stop") == [["model": "granite-4.2-3b"]])
+        // Stopped, the overview it had is asked for again.
+        #expect(host.params(of: "models.overview").count == 2)
+
+        host.reply(
+            RPC.ModelsOverview.self,
+            with: ModelsOverview(
+                machine: JobsFixture.machine(),
+                installed: [JobsFixture.installed("granite-4.2-3b")]))
+        await models.jobs.refreshOverview()
+        let stopped = try #require(models.installedCards.first)
+        #expect(stopped.actions == [.run, .makeDefault])
+        await models.perform(.run, on: stopped)
+        #expect(host.params(of: "models.run") == [["model": "granite-4.2-3b"]])
+
+        // While it loads, Stop cancels the load.
+        host.reply(
+            RPC.ModelsList.self,
+            with: ModelChoiceList(models: [JobsFixture.choice("granite-4.2-3b", .loading())]))
+        await models.jobs.modelChoices.load()
+        #expect(models.installedCards.first?.actions == [.stop])
+
+        // In the app, Stop goes through the app, which asks first when sessions use it.
+        var asked: [String] = []
+        models.onStop = { asked.append($0) }
+        await models.perform(.stop, on: running)
+        #expect(asked == ["granite-4.2-3b"])
+        #expect(host.params(of: "models.stop").count == 1)
+    }
+
+    typealias Card = ModelsModel.Card
 
     @Test("a running server the config does not list still has a card")
     func strayServer() async {

@@ -31,10 +31,15 @@ public enum ChatActivity: Hashable, Sendable {
     /// The model asked the user something.
     case question
 
-    /// What a session's status says it is doing. A local server that is not ready yet is
-    /// a model loading; the host does not say how much memory it needs (proposed
-    /// `ServerStatus.memory_mb`), nor how fast a reply is written right now.
+    /// What a session's status says it is doing. A local model loads while the status
+    /// says so (`loading`, with what it needs of the memory LOW may use once the server
+    /// has said), or while its server is not ready yet. The host does not say how fast a
+    /// reply is written right now.
     public static func of(_ status: Status, pending: [PendingView]) -> ChatActivity {
+        if let loading = status.loading {
+            return .loading(
+                model: loading.model, needsMib: loading.neededMb, budgetMib: loading.budgetMb)
+        }
         if let server = status.server, !server.ready {
             return .loading(model: server.model, needsMib: nil, budgetMib: nil)
         }

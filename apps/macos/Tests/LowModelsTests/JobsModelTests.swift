@@ -56,6 +56,13 @@ enum JobsFixture {
     }
 
     /// A host that answers `models.overview` with `overview`.
+    /// A local model to choose, in the state its server is in.
+    static func choice(_ id: String, _ state: LocalState = .stopped) -> ModelChoice {
+        ModelChoice(
+            id: "local/\(id)", name: id, provider: "local", group: "Local models", source: .local,
+            state: state, fit: .fits)
+    }
+
     static func host(_ overview: ModelsOverview) -> FakeHost {
         let host = FakeHost()
         host.reply(RPC.ModelsOverview.self, with: overview)
@@ -385,61 +392,93 @@ struct JobsModelTests {
         jobs.apply(.job(events[3]))
         #expect(jobs.foot.downloads.map(\.footLine) == ["79 % · 23 s"])
 
-        // Done: the row goes, and the overview is asked for again; the model is installed
-        // and its server runs.
+        // Done: the row goes, and the overview, which was asked for, is asked for again.
         jobs.apply(.job(events[4]))
         #expect(jobs.foot.downloads.isEmpty)
         await jobs.settle()
         #expect(host.params(of: "models.overview").count == 2)
+        // The model row follows the models to choose, which say the server runs.
+        host.reply(
+            RPC.ModelsList.self,
+            with: ModelChoiceList(models: [
+                JobsFixture.choice("granite-4.2-3b", .ready(port: 41231, ctx: 32768, owned: true))
+            ]))
+        await jobs.modelChoices.load()
         let local = try #require(jobs.foot.local)
         #expect(local.name == "granite-4.2-3b")
         #expect(local.line == "Ready")
         #expect(local.spoken == "Ready")
         #expect(local.tone == .muted)
+        #expect(local.canStop)
     }
 
-    @Test("the local model row: stopped, llama.cpp missing, several, a cloud default")
+    @Test("the foot asks for the jobs alone, never the model overview")
+    func footAsksNoOverview() async throws {
+        let (host, env) = try await JobsFixture.playing()
+        let jobs = JobsModel(client: host, env: env)
+        await jobs.loadJobsIfNeeded()
+        await jobs.loadJobsIfNeeded()
+        #expect(host.calls.map(\.method) == ["jobs.list"])
+        #expect(jobs.downloads.map(\.state) == [.failed, .paused])
+    }
+
+    @Test("the local model row: stopped, loading, failed, llama.cpp missing, several, cloud")
     func footStates() async {
         typealias Local = JobsModel.Foot.Local
-        let catalog: [CatalogEntry] = []
-        func foot(default model: String?, running: [RunningServer], server: String?)
-            async -> Local?
-        {
-            let overview = ModelsOverview(
-                machine: JobsFixture.machine(server: server),
-                installed: [
-                    JobsFixture.installed("bonsai-2.5-27b"),
-                    JobsFixture.installed("granite-4.2-3b"),
-                ],
-                running: running, catalog: catalog)
-            let jobs = JobsModel(
-                client: JobsFixture.host(overview), env: JobsFixture.env(defaultModel: model))
-            await jobs.refreshOverview()
+        let ready = LocalState.ready(port: 51_234, ctx: 65_536, owned: true)
+        /// The foot for the default model and the servers' states, from the models to
+        /// choose; with `server`, the model manager has looked at this computer too.
+        func foot(
+            default model: String?, _ states: [String: LocalState] = [:],
+            overview server: String?? = .none
+        ) async -> Local? {
+            let host = FakeHost()
+            host.reply(
+                RPC.ModelsList.self,
+                with: ModelChoiceList(
+                    models: ["bonsai-2.5-27b", "granite-4.2-3b"].map {
+                        JobsFixture.choice($0, states[$0] ?? .stopped)
+                    }))
+            let jobs = JobsModel(client: host, env: JobsFixture.env(defaultModel: model))
+            await jobs.modelChoices.load()
+            if case .some(let server) = server {
+                host.reply(
+                    RPC.ModelsOverview.self,
+                    with: ModelsOverview(machine: JobsFixture.machine(server: server)))
+                await jobs.refreshOverview()
+            }
             return jobs.foot.local
         }
-        let llama = "/opt/homebrew/bin/llama-server"
-        let stopped = await foot(default: "local/bonsai-2.5-27b", running: [], server: llama)
+        let stopped = await foot(default: "local/bonsai-2.5-27b")
         #expect(stopped == Local(name: "bonsai-2.5-27b", state: .stopped))
         #expect(stopped?.line == "Stopped · starts when a session needs it")
         #expect(stopped?.spoken == "Stopped, starts when a session needs it")
+        #expect(stopped?.canStop == false)
 
-        let missing = await foot(default: "local/bonsai-2.5-27b", running: [], server: nil)
+        let loading = await foot(default: nil, ["granite-4.2-3b": .loading()])
+        #expect(loading == Local(name: "granite-4.2-3b", state: .loading))
+        #expect(loading?.line == "Loading")
+        #expect(loading?.canStop == true)
+
+        let failed = await foot(
+            default: "local/bonsai-2.5-27b", ["bonsai-2.5-27b": .failed(message: "exit 1")])
+        #expect(failed?.line == "Could not load")
+        #expect(failed?.tone == .error)
+
+        let missing = await foot(default: "local/bonsai-2.5-27b", overview: .some(nil))
         #expect(missing == Local(name: "bonsai-2.5-27b", state: .serverMissing))
         #expect(missing?.line == "llama.cpp not found")
         #expect(missing?.tone == .warning)
 
-        let two = [
-            JobsFixture.server("granite-4.2-3b"),
-            JobsFixture.server("bonsai-2.5-27b", port: 51_235),
-        ]
-        let several = await foot(default: "local/bonsai-2.5-27b", running: two, server: llama)
+        let two = ["granite-4.2-3b": ready, "bonsai-2.5-27b": ready]
+        let several = await foot(default: "local/bonsai-2.5-27b", two)
         #expect(several == Local(name: "bonsai-2.5-27b", state: .several(2)))
         #expect(several?.line == "2 models running")
 
-        let one = await foot(default: "anthropic/claude-opus-5-5", running: [two[0]], server: llama)
+        let one = await foot(default: "anthropic/claude-opus-5-5", ["granite-4.2-3b": ready])
         #expect(one == Local(name: "granite-4.2-3b", state: .ready))
 
-        let cloud = await foot(default: "anthropic/claude-opus-5-5", running: [], server: llama)
+        let cloud = await foot(default: "anthropic/claude-opus-5-5")
         #expect(cloud == nil)
     }
 

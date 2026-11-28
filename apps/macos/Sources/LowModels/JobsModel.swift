@@ -4,8 +4,9 @@ import LowProtocol
 import Observation
 
 /// Background jobs (downloads, key checks, model lists), kept up to date by `job.event`, and
-/// the local-model state the sidebar foot shows: the model overview (`models.overview`) and
-/// the default model. (Package S7.)
+/// the local-model state the sidebar foot shows: the models to choose (`models.list`, with
+/// each local server's state) and the default model. The model overview
+/// (`models.overview`) is the model manager's; it is asked for only there. (Package S7.)
 ///
 /// Downloads follow ui-spec 6.5: `Download` turns each job into its state, bar, facts and
 /// buttons. Pausing is `jobs.cancel`, since the host keeps the part downloaded and starting
@@ -33,7 +34,10 @@ import Observation
 
     @ObservationIgnored private let client: any LowClient
     @ObservationIgnored private let env: AppEnvironment
+    /// The models to choose, which the app keeps.
+    @ObservationIgnored public let modelChoices: ModelChoices
     @ObservationIgnored private var loading: Task<Void, Never>?
+    @ObservationIgnored private var loadingJobs: Task<Void, Never>?
     @ObservationIgnored private var refreshing: Task<Void, Never>?
     @ObservationIgnored private var refreshAgain = false
 
@@ -44,6 +48,7 @@ import Observation
     public init(client: any LowClient, env: AppEnvironment) {
         self.client = client
         self.env = env
+        modelChoices = ModelChoices.of(env, client: client)
     }
 
     /// Newest first.
@@ -92,6 +97,36 @@ import Observation
         }
         loading = task
         await task.value
+    }
+
+    /// The jobs alone, once (`jobs.list`), for the sidebar foot's downloads: cheap, and it
+    /// asks nothing about models.
+    public func loadJobsIfNeeded() async {
+        if let loading {
+            await loading.value
+            return
+        }
+        if let loadingJobs {
+            await loadingJobs.value
+            return
+        }
+        let task = Task {
+            do {
+                merge(try await client.jobs())
+            } catch {
+                problem = "\(error)"
+                loadingJobs = nil
+            }
+        }
+        loadingJobs = task
+        await task.value
+    }
+
+    /// A server started or stopped: the overview, when the model manager has it, says
+    /// what it uses now.
+    public func refreshOverviewIfLoaded() async {
+        guard overview != nil else { return }
+        await refreshOverview()
     }
 
     /// Ask for the overview again: a download finished, a session opened or closed, the
@@ -213,6 +248,11 @@ import Observation
             overviewChanged()
         case .app(.sessionClosed), .app(.openFailed):
             overviewChanged()
+        case .app(.server(_, let state)):
+            // Started, stopped or failed: the overview's running servers changed. A load
+            // that only progressed changes nothing there.
+            if case .loading = state { break }
+            overviewChanged()
         case .reconnected:
             // A new host: downloads that were running were cut off, and servers may be gone.
             Task {
@@ -294,25 +334,33 @@ import Observation
             more: max(0, active.count - 2))
     }
 
-    /// The local model row: shown while a server runs or when the default model is local.
-    /// The host does not say how much memory a server uses or who waits for it (ui-spec
-    /// 11.4, D8), nor when one is loading or failed to load, so "Ready" stands alone.
+    /// The local model row: shown while a server runs or loads, or when the default model
+    /// is local; from the models to choose, which say each server's state.
     private var localModel: Foot.Local? {
-        guard let overview else { return nil }
-        let running = overview.running
+        let local = modelChoices.local
         let prefix = Self.localPrefix
         let chosen = defaultModel.flatMap { model -> String? in
             model.hasPrefix(prefix) ? String(model.dropFirst(prefix.count)) : nil
         }
+        func named(_ row: ModelChoice) -> String { row.localID ?? row.name }
+        let running = local.filter { if case .ready = $0.state { true } else { false } }
         if running.count > 1 {
-            let name = running.first { $0.model == chosen }?.model ?? running[0].model
+            let name = running.first { named($0) == chosen }.map(named) ?? named(running[0])
             return Foot.Local(name: name, state: .several(running.count))
         }
         if let server = running.first {
-            return Foot.Local(name: server.model, state: .ready)
+            return Foot.Local(name: named(server), state: .ready)
+        }
+        if let loading = local.first(where: { if case .loading = $0.state { true } else { false } })
+        {
+            return Foot.Local(name: named(loading), state: .loading)
         }
         guard let chosen else { return nil }
-        if overview.machine.serverBinary == nil {
+        if case .failed = modelChoices.state(ofLocal: chosen) {
+            return Foot.Local(name: chosen, state: .failed)
+        }
+        // Known only once the model manager has looked at this computer.
+        if let overview, overview.machine.serverBinary == nil {
             return Foot.Local(name: chosen, state: .serverMissing)
         }
         return Foot.Local(name: chosen, state: .stopped)
@@ -564,7 +612,10 @@ extension JobsModel {
                 case ready
                 /// Several servers run.
                 case several(Int)
+                case loading
                 case stopped
+                /// The last start failed.
+                case failed
                 /// No llama-server was found.
                 case serverMissing
             }
@@ -590,12 +641,28 @@ extension JobsModel {
                 switch state {
                 case .ready: "Ready"
                 case .several(let n): "\(n) models running"
+                case .loading: "Loading"
                 case .stopped: "Stopped · starts when a session needs it"
+                case .failed: "Could not load"
                 case .serverMissing: "llama.cpp not found"
                 }
             }
 
-            public var tone: Tone { state == .serverMissing ? .warning : .muted }
+            public var tone: Tone {
+                switch state {
+                case .serverMissing: .warning
+                case .failed: .error
+                case .ready, .several, .loading, .stopped: .muted
+                }
+            }
+
+            /// The row has a Stop button: the model runs or loads.
+            public var canStop: Bool {
+                switch state {
+                case .ready, .several, .loading: true
+                case .stopped, .failed, .serverMissing: false
+                }
+            }
 
             /// The row's value for assistive technology (8.3: "Ready, 7.9 of 10.6
             /// gigabytes, 1 waiting").

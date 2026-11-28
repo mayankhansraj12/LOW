@@ -193,11 +193,12 @@ struct TranscriptRowsTests {
         other.play(through: 1)
         #expect(other.transcript.follow.following)
         #expect(other.transcript.endRequests == before + 1)
+        // A jump (the pill, End, ⌘↓) asks the view to go to the end too.
         t.jumpToLatest()
         #expect(t.follow.following)
-        #expect(t.endRequests == requests)
-        t.didSend()
         #expect(t.endRequests == requests + 1)
+        t.didSend()
+        #expect(t.endRequests == requests + 2)
     }
 
     @Test("reports start open and close when the next message is sent")

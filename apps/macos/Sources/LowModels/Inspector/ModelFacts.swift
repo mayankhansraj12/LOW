@@ -12,7 +12,8 @@ public struct ModelFacts: Equatable, Sendable {
     public var effort: String?
     /// The model runs on this computer.
     public var isLocal: Bool
-    /// A local model's state chip: "Ready" or "Loading". `nil` before the server is known.
+    /// A local model's state chip: "Ready", "Loading", or "Stopped" while it has no
+    /// server (it loads when a message needs it).
     public var state: String?
     /// A local model: "port 41231 · 32.8K context". A cloud model: the window LOW uses,
     /// "200K context".
@@ -37,7 +38,9 @@ public struct ModelFacts: Equatable, Sendable {
         isLocal = ModelFacts.isLocal(status)
         let stats = status.stats
         if isLocal {
-            state = status.server.map { $0.ready ? "Ready" : "Loading" }
+            state =
+                status.loading != nil
+                ? "Loading" : status.server.map { $0.ready ? "Ready" : "Loading" } ?? "Stopped"
             detail = status.server.map { "port \($0.port) · \(W.tokens($0.ctx)) context" }
             var speeds: [String] = []
             if let read = stats.lastReadTps { speeds.append("Reads \(W.speed(read))") }
@@ -79,6 +82,14 @@ public struct ModelFacts: Equatable, Sendable {
     /// is one of `local/`.
     public static func isLocal(_ status: Status) -> Bool {
         status.server != nil || ModelRef(status.model)?.provider == "local"
+    }
+
+    /// A local model's id in config.toml (`granite-4.2-3b`): the server's, or the model's
+    /// own when it is one of `local/`. `nil` for any other model.
+    public static func localID(_ status: Status) -> String? {
+        if let server = status.server { return server.model }
+        guard let ref = ModelRef(status.model), ref.provider == "local" else { return nil }
+        return ref.model
     }
 
     /// The effort as the effort picker names it (5.17), "Effort: extra high"; `nil` is the

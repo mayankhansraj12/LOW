@@ -85,6 +85,9 @@ public enum DiffLoad: Equatable, Sendable {
     @ObservationIgnored public var onComment: (@MainActor (String) -> Void)?
     /// "Open the model manager". The button is hidden until it is set.
     @ObservationIgnored public var onOpenModels: (@MainActor () -> Void)?
+    /// "Stop model", with the local model's id in config.toml. The button is hidden until
+    /// it is set.
+    @ObservationIgnored public var onStopModel: (@MainActor (String) -> Void)?
     /// A rewind took the conversation back before a message: its text, for the composer
     /// (6.10, "Afterwards").
     @ObservationIgnored public var onRewound: (@MainActor (String) -> Void)?
@@ -131,6 +134,18 @@ public enum DiffLoad: Equatable, Sendable {
     /// The Model tab's facts.
     public var modelFacts: ModelFacts? {
         status.map { ModelFacts(status: $0, session: session, cwd: cwd) }
+    }
+
+    /// "Stop model": the session's local model runs or loads.
+    public var canStopModel: Bool {
+        guard let status, ModelFacts.localID(status) != nil else { return false }
+        return status.server != nil || status.loading != nil
+    }
+
+    /// "Stop model": the app asks first when other sessions use it.
+    public func stopModel() {
+        guard canStopModel, let status, let local = ModelFacts.localID(status) else { return }
+        onStopModel?(local)
     }
     /// The session is in plan mode: the Plan tab says nothing changes until a plan is
     /// approved.

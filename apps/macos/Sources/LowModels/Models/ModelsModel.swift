@@ -9,9 +9,9 @@ import Observation
 /// The overview and the jobs live in a `JobsModel`, which the sidebar foot shows too. The
 /// manager makes its own unless it is given the app's (`init(client:env:jobs:)`).
 ///
-/// Of the model buttons the host serves "Make default" (`settings.set default_model`).
-/// Run, Stop, Benchmark and Remove have no method yet (bridge-protocol 16 proposes
-/// `models.stop` and `models.delete`), so they are not offered (`served`).
+/// Of the model buttons the host serves "Make default" (`settings.set default_model`), Run
+/// (`models.run`) and Stop (`models.stop`, which asks first while sessions use the model).
+/// Benchmark and Remove have no method yet, so they are not offered (`served`).
 @MainActor @Observable public final class ModelsModel: AppPart {
     /// The four views of the page.
     public enum Tab: String, CaseIterable, Codable, Hashable, Sendable {
@@ -54,7 +54,13 @@ import Observation
     static let tabKey = "models.view"
 
     /// The model buttons the host serves (`served.contains(action)`).
-    public nonisolated static let served: Set<Card.Action> = [.details, .makeDefault]
+    public nonisolated static let served: Set<Card.Action> = [
+        .run, .stop, .details, .makeDefault,
+    ]
+
+    /// Set by the app: Stop asks first while sessions use the model (the app's dialog).
+    /// Without it, Stop stops at once.
+    @ObservationIgnored public var onStop: (@MainActor (String) async -> Void)?
 
     /// With a `JobsModel` of its own, fed the events this part gets.
     public convenience init(client: any LowClient, env: AppEnvironment) {
@@ -192,6 +198,9 @@ import Observation
         if let server {
             facts += Card.serverFacts(server, ctx: installed.ctx)
             actions = [.stop, .benchmark] + (tab == .installed ? [.details] : [])
+        } else if case .loading = jobs.modelChoices.state(ofLocal: installed.id) {
+            // Stop cancels the load.
+            actions = [.stop]
         } else {
             // What it would use: the plan's total is not sent (11.4, D8); its context is.
             if let ctx = installed.ctx { facts.append("\(ModelsFormat.context(ctx)) context") }
@@ -212,8 +221,44 @@ import Observation
         switch action {
         case .details: tab = .running
         case .makeDefault: await makeDefault(card.id)
-        case .run, .stop, .benchmark, .remove: break
+        case .run: await run(card.id)
+        case .stop:
+            if let onStop {
+                await onStop(card.id)
+            } else {
+                await stop(card.id)
+            }
+        case .benchmark, .remove: break
         }
+    }
+
+    /// "Run": `models.run`; the reply comes once the load has started, and `server`
+    /// events say the rest.
+    public func run(_ id: String) async {
+        busy.insert(id)
+        defer { busy.remove(id) }
+        do {
+            try await client.runModel(id)
+            ownProblem = nil
+        } catch {
+            ownProblem = "\(error)"
+        }
+        jobs.modelChoices.refresh()
+        await jobs.refreshOverviewIfLoaded()
+    }
+
+    /// "Stop": `models.stop`, which also stops a load under way.
+    public func stop(_ id: String) async {
+        busy.insert(id)
+        defer { busy.remove(id) }
+        do {
+            try await client.stopModel(id)
+            ownProblem = nil
+        } catch {
+            ownProblem = "\(error)"
+        }
+        jobs.modelChoices.refresh()
+        await jobs.refreshOverviewIfLoaded()
     }
 
     /// "Make default": `settings.set default_model local/<id>`.
@@ -224,6 +269,7 @@ import Observation
         do {
             try await client.setSetting("default_model", .string(installed.model))
             jobs.defaultChanged(to: installed.model)
+            jobs.modelChoices.refresh()
             ownProblem = nil
         } catch {
             ownProblem = "\(error)"

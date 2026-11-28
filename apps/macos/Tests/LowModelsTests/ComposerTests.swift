@@ -447,12 +447,12 @@ struct ComposerTests {
         #expect(
             ComposerEfforts.price(place: .computer, rereadSecs: 150)
                 == "The model re-reads the conversation: about 2.5 min")
-        // Another model: a new session, since this one has turns.
+        // Another model: the session moves to it.
         var intents: [ComposerIntent] = []
         composer.onIntent = { intents.append($0) }
         composer.chooseModel("anthropic/claude-sonnet-5")
         composer.chooseModel("local/granite-4.2-3b")
-        #expect(intents == [.chooseModel("anthropic/claude-sonnet-5", newSession: true)])
+        #expect(intents == [.chooseModel("anthropic/claude-sonnet-5")])
     }
 
     @Test("the add menu types its character; dropped files become mentions")

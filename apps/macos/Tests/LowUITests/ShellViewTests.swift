@@ -69,8 +69,13 @@ private func app(_ client: any LowClient, now date: Date) async -> AppModel {
 /// The sidebar's top, list role and foot, around the rows between.
 private func sidebar(_ rows: [String], newSession: String = "button | New session") -> [String] {
     [newSession, "text field | Search sessions", "button with menu | Filter", "list | Sessions"]
-        + rows + ["button | Local models", "button | Settings"]
+        + rows + [localModel, "button | Local models", "button | Settings"]
 }
+
+/// The foot's local model row, for the hello's local default model: stopped, as nothing
+/// started it (the foot asks for no overview).
+private let localModel =
+    "button | Local model granite-4.2-3b | Stopped, starts when a session needs it"
 
 private let noSession = ["toggle button | Sidebar | pressed", "text | LOW"]
 

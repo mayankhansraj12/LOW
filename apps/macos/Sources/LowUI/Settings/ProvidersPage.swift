@@ -434,8 +434,8 @@ private struct ServerForm: View {
     }
 }
 
-/// "Default model": an outlined picker of the models the host knows of, grouped as the
-/// model picker groups them.
+/// "Default model": an outlined picker of every model to choose, grouped as the composer's
+/// model picker groups them (`models.list`), each local one with its state.
 private struct DefaultModelRow: View {
     let model: SettingsModel
 
@@ -443,26 +443,26 @@ private struct DefaultModelRow: View {
         if let row = SettingsCatalog.row("default_model") {
             let current = model.string("default_model") ?? ""
             SettingsRow(row.label, detail: row.detail) {
-                LowPicker(current, name: row.label, kind: .outlined, menu: menu(row, current))
+                LowPicker(current, name: row.label, kind: .outlined, menu: menu(row))
             }
             .settingsHighlight(model.isHighlighted(row.id))
             .id(row.id)
+            .task { if !model.modelList.isLoaded { await model.modelList.load() } }
         }
     }
 
-    private func menu(_ row: SettingRow, _ current: String) -> [MenuEntry] {
-        let choices = model.modelChoices
+    private func menu(_ row: SettingRow) -> [MenuEntry] {
         var entries: [MenuEntry] = []
-        for group in SettingsModelChoice.Group.allCases {
-            let models = choices.filter { $0.group == group }
-            guard !models.isEmpty else { continue }
-            entries.append(.head(group.rawValue))
-            for choice in models {
+        for section in model.defaultModelSections {
+            entries.append(.head(section.title))
+            for item in section.items {
                 entries.append(
                     .item(
-                        MenuItem(choice.model, isCurrent: choice.model == current, id: choice.model)
-                        {
-                            Task { await model.change(row, to: .string(choice.model)) }
+                        MenuItem(
+                            item.name, isCurrent: item.isCurrent,
+                            trailing: item.state.map { .value($0) }, id: item.model
+                        ) {
+                            Task { await model.change(row, to: .string(item.model)) }
                         }))
             }
         }

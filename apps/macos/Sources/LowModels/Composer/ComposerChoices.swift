@@ -116,33 +116,99 @@ public enum ComposerInsert: String, Hashable, Sendable, CaseIterable {
 
 // MARK: - The model picker
 
-/// One local model in the model picker's "On this computer" group.
-public struct ComposerLocalModel: Hashable, Sendable, Identifiable {
-    /// `local/granite-4.2-3b`.
+/// A model in the model picker's menu.
+public struct ComposerModelItem: Hashable, Sendable, Identifiable {
+    /// `local/granite-4.2-3b`, `chatgpt/gpt-6.2-sol`: what `set_model` takes.
     public var model: String
-    /// `granite-4.2-3b`.
+    /// The display name: `granite-4.2-3b`, `GPT-6.2 Sol`.
     public var name: String
-    /// At the right: "Ready", "Stopped", or the fit verdict when it does not fit well.
-    public var state: String
+    /// At the right, for a local model: "Ready", "Loading", "Stopped", "Could not load" or
+    /// its fit ("Tight", "Too big").
+    public var state: String?
+    /// Under the name: what changing to it costs, for a local model in a session with
+    /// turns ("Re-reads 18K tokens · about 2.5 min"); nothing for a cloud model.
+    public var price: String?
+    public var isCurrent: Bool
 
     public var id: String { model }
 
-    /// The installed models of an overview, with their state.
-    public static func of(_ overview: ModelsOverview) -> [ComposerLocalModel] {
-        let running = Set(overview.running.map(\.model))
-        return overview.installed.map { m in
-            let state: String =
-                if running.contains(m.id) {
-                    "Ready"
-                } else {
-                    switch m.fit {
-                    case .tight: "Tight"
-                    case .noFit: "Too big"
-                    case .fits, .unknown: "Stopped"
-                    }
-                }
-            return ComposerLocalModel(model: m.model, name: m.id, state: state)
+    public init(
+        model: String, name: String, state: String? = nil, price: String? = nil,
+        isCurrent: Bool = false
+    ) {
+        self.model = model
+        self.name = name
+        self.state = state
+        self.price = price
+        self.isCurrent = isCurrent
+    }
+}
+
+/// A heading of the model picker's menu and its models: the groups of `models.list`
+/// ("Local models", "ChatGPT plan · ada@example.com", "OpenRouter", a server's id).
+public struct ComposerModelSection: Hashable, Sendable, Identifiable {
+    public var title: String
+    public var items: [ComposerModelItem]
+
+    public var id: String { title }
+
+    public init(title: String, items: [ComposerModelItem]) {
+        self.title = title
+        self.items = items
+    }
+}
+
+/// The model picker's menu (5.17), from the models to choose.
+public enum ComposerModels {
+    /// Every model of `rows` by its group, in the host's order. The session's model is
+    /// marked; when the list does not have it, it comes first, in its provider's group or
+    /// under a heading of its own. Each other local model says what the switch costs once
+    /// the session has a conversation of `tokens` to read again.
+    public static func sections(
+        rows: [ModelChoice], current: String, tokens: Int
+    ) -> [ComposerModelSection] {
+        var sections = ModelGroup.of(rows).map { group in
+            ComposerModelSection(
+                title: group.title,
+                items: group.rows.map { row in
+                    ComposerModelItem(
+                        model: row.id, name: row.name, state: row.stateWord,
+                        price: row.id == current || row.localID == nil
+                            ? nil : price(tokens: tokens, readTps: row.readTps),
+                        isCurrent: row.id == current)
+                })
         }
+        if !current.isEmpty && !rows.contains(where: { $0.id == current }) {
+            let item = ComposerModelItem(
+                model: current, name: ModelPlace.name(current), isCurrent: true)
+            let provider = ModelRef(current)?.provider
+            if let i = sections.firstIndex(where: { section in
+                rows.contains { $0.group == section.title && $0.provider == provider }
+            }) {
+                sections[i].items.insert(item, at: 0)
+            } else {
+                sections.insert(ComposerModelSection(title: heading(current), items: [item]), at: 0)
+            }
+        }
+        return sections
+    }
+
+    /// The heading for a model the list does not have.
+    static func heading(_ model: String) -> String {
+        switch ModelPlace.of(model) {
+        case .computer: "Local models"
+        case .cloud, .server: ModelRef(model)?.provider ?? model
+        }
+    }
+
+    /// What moving to a local model costs: it reads the conversation again, "Re-reads 18K
+    /// tokens · about 2.5 min" at its reading speed when known. Nothing before there is a
+    /// conversation.
+    public static func price(tokens: Int, readTps: Double?) -> String? {
+        guard tokens > 0 else { return nil }
+        let reads = "Re-reads \(StatusFormat.tokens(tokens)) tokens"
+        guard let readTps, readTps > 0 else { return reads }
+        return reads + " · about " + StatusFormat.estimate(Double(tokens) / readTps)
     }
 }
 
@@ -226,10 +292,10 @@ public enum ComposerIntent: Hashable, Sendable {
     case quit
     /// `/tui`, `/gui`: switch between the rich and the terminal view.
     case switchView
-    /// Another model in the model picker. In a session without turns it reopens the
-    /// session with it; otherwise it starts a new session (5.17).
-    case chooseModel(String, newSession: Bool)
-    /// "Manage models".
+    /// Another model in the model picker: the session moves to it (`Op::SetModel`), and
+    /// keeps its conversation (5.17, D12).
+    case chooseModel(String)
+    /// "Manage models": the model manager.
     case manageModels
     /// The plan strip: open the inspector on Plan.
     case openPlan
