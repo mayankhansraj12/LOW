@@ -42,6 +42,12 @@ ring = "0.17.14"
 base64 = "0.23.1"
 form_urlencoded = "1.2.3"
 
+[features]
+# `low_core::auth::fake`: a fake OpenAI sign-in and API server on 127.0.0.1, for tests in
+# other crates (`low-core = { workspace = true, features = ["testkit"] }` under
+# `[dev-dependencies]`).
+testkit = []
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }
 # What a frontend makes of the engine's events, for the tests that check what it shows.

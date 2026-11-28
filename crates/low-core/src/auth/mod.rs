@@ -9,9 +9,13 @@
 //! - [`record`]: one saved account per provider slot, through [`crate::secrets::Keys`].
 //! - [`chatgpt`]: sign-in, sign-out, renewing tokens and the model list.
 //!
+//! - [`fake`] (tests, or the `testkit` feature): a fake OpenAI on `127.0.0.1`.
+//!
 //! Tokens never appear in URLs, logs, `config.toml`, the bridge or job specs.
 
 pub mod chatgpt;
+#[cfg(any(test, feature = "testkit"))]
+pub mod fake;
 pub mod host_id;
 pub mod jwt;
 pub mod loopback;
