@@ -1,0 +1,62 @@
+/// The fixed words of the model manager and the sidebar foot (ui-spec 6.5, 6.1.1, 6.11,
+/// 6.12), in one place for the views, their accessibility and the tests.
+public enum ModelsWords {
+    // The page.
+    public static let title = "Local models"
+    /// The view switch. 8.3 names no such control; the mockup labels it so.
+    public static let viewSwitch = "Local models view"
+
+    // The machine card.
+    public static let thisComputer = "This computer"
+    public static let lookingAtComputer = "Looking at this computer"
+    public static let checkAgain = "Check again"
+    public static let serverFound = "llama.cpp found"
+    /// The words of 6.11 for llama.cpp missing.
+    public static let serverMissing = "llama.cpp was not found. Local models need it."
+    public static let locate = "Locate…"
+
+    // Model cards.
+    public static let running = "Running"
+    public static let defaultChip = "Default"
+    public static let onDisk = "on disk"
+
+    // The catalog.
+    public static let download = "Download"
+    public static let installed = "Installed"
+    public static let downloading = "Downloading"
+    public static let from = "from"
+    public static let show = "Show"
+    /// Why a model that is too big cannot be downloaded: the folded row's words.
+    public static let tooBigReason = "It needs more memory than this computer has."
+
+    // Downloads.
+    public static let starting = "Starting"
+    public static let checkingSHA = "Checking SHA-256"
+    public static let downloadFailed = "The download failed"
+    public static let partKept = "The part already downloaded is kept."
+    public static let clearFinished = "Clear finished"
+
+    // Empty states (6.12).
+    public static let noModels = "No local models yet"
+    public static let noModelsText =
+        "Pick one from the catalog. LOW chooses the file that fits this computer."
+    public static let browseCatalog = "Browse the catalog"
+    public static let noDownloads = "No downloads"
+    public static let noDownloadsText = "Models you download from the catalog appear here."
+    public static let noneRunning = "No model is running"
+    public static let noneRunningText = "A local model starts when a session needs it."
+    public static let showInstalled = "Show installed models"
+
+    /// "Files are kept in ~/.local/share/low/models."
+    public static func filesKept(in folder: String) -> String {
+        "Files are kept in \(folder)."
+    }
+
+    /// The folded row of the catalog: "5 larger models are hidden: they need more memory
+    /// than this computer has."
+    public static func hidden(_ count: Int) -> String {
+        count == 1
+            ? "1 larger model is hidden: it needs more memory than this computer has."
+            : "\(count) larger models are hidden: they need more memory than this computer has."
+    }
+}
