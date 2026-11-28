@@ -631,6 +631,86 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_signed_in_model_answers_through_the_plan_route() {
+        use low_core::auth::fake::Reply;
+        use low_providers::{ChatRequest, collect};
+        let fake = FakeOpenAi::start().await;
+        let (paths, keys) = home();
+        let cfg = Config::default();
+        let request = low_core::wiring::ModelRequest {
+            model: Some("chatgpt".into()),
+            ..Default::default()
+        };
+        let no_server = |_: low_types::ServerEvent| {};
+        // Not signed in: no request is made, and the command to run is named.
+        let e = low_core::wiring::resolve_in(
+            &request,
+            &cfg,
+            &paths,
+            &no_server,
+            &keys,
+            &fake.endpoints(),
+        )
+        .await
+        .err()
+        .expect("not signed in");
+        assert!(format!("{e:#}").contains("low auth login chatgpt"), "{e:#}");
+
+        login(&fake, &paths, &cfg, &keys, chatgpt())
+            .await
+            .0
+            .unwrap();
+        let target = low_core::wiring::resolve_in(
+            &request,
+            &cfg,
+            &paths,
+            &no_server,
+            &keys,
+            &fake.endpoints(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(target.kind, low_types::ProviderKind::OpenAiResponses);
+        assert_eq!(
+            target.label, "chatgpt/gpt-6.2-sol",
+            "the first listed model"
+        );
+        let req = ChatRequest::simple(
+            target.model.clone(),
+            vec![low_types::Message::user_text("Say exactly: Hello, world!")],
+        );
+        let stream = target
+            .provider
+            .stream(req.clone(), CancellationToken::new())
+            .await
+            .unwrap();
+        let (msg, ..) = collect(stream).await.unwrap();
+        assert_eq!(msg.text(), "Hello, world!");
+        let sent = fake.requests_to("/v1/responses");
+        let body: serde_json::Value = serde_json::from_str(&sent[0].body).unwrap();
+        assert_eq!(body["store"], false);
+        assert_eq!(body["stream"], true);
+        assert!(sent[0].bearer().is_some());
+
+        // The plan's usage limit ends the turn with the notice, not a retry.
+        fake.push_response(Reply::api_error(
+            429,
+            "subscription_sharing_usage_limit_exceeded",
+            None,
+        ));
+        let e = target
+            .provider
+            .stream(req, CancellationToken::new())
+            .await
+            .err()
+            .unwrap();
+        assert!(!e.retryable());
+        assert!(e.to_string().starts_with(
+            "Usage limit reached. Review your plan or app limit in ChatGPT settings: https://chatgpt.com/settings/usage"
+        ));
+    }
+
+    #[tokio::test]
     async fn a_declined_sign_in_changes_nothing() {
         let fake = FakeOpenAi::start().await;
         fake.set_authorize(AuthorizeScript::Deny);
