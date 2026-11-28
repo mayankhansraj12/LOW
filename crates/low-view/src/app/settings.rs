@@ -271,8 +271,15 @@ pub const LOW_MEMORY_EFFECT: &str = "Low-memory mode leaves room for a local mod
      keeps fewer messages of each session and fewer sessions ready, draws less often, and \
      turns off code colours, shadows and animations.";
 
-/// The line under "Check for updates".
-pub const UPDATES_HELP: &str = "LOW makes no network requests of its own unless you turn this on.";
+/// The line under "Check for updates" (General; decision O11: there is no schedule).
+pub const UPDATES_HELP: &str = "LOW asks its releases page only when you click.";
+
+/// Why "Check now" and "Check for updates" are disabled while LOW has no releases address
+/// (`low_core::update::RELEASES_API`), as About's links say.
+pub const UPDATES_REASON: &str = "LOW has no public address yet.";
+
+/// The button of a check that found a newer version.
+pub const OPEN_RELEASE: &str = "Open the release page";
 
 /// The line above the rule cards.
 pub const RULES_HELP: &str =
@@ -441,8 +448,8 @@ pub static ROWS: &[Row] = &[
             "app.check_updates",
             S::General,
             "Check for updates",
-            Control::Picker(&[c(V::Str("never"), "Never"), c(V::Str("weekly"), "Weekly")]),
-            Store::Unavailable("[app] check_updates"),
+            Control::Actions,
+            Store::None,
         ),
         UPDATES_HELP,
     ),
@@ -924,6 +931,35 @@ pub fn rows_in(section: Section) -> impl Iterator<Item = &'static Row> {
     ROWS.iter().filter(move |r| r.section == section)
 }
 
+/// Why "Check now" and "Check for updates" cannot run, when they cannot.
+pub fn updates_reason(s: &Settings) -> Option<&'static str> {
+    (!s.facts.releases).then_some(UPDATES_REASON)
+}
+
+/// The line under "Check for updates" after a click, and the release page to offer when a
+/// newer version exists. `latest` is the newer of this version and the release's
+/// (`low_core::update::check`), so `latest == current` means nothing newer.
+pub fn updates_line(s: &Settings) -> Option<(String, Option<String>)> {
+    if s.checking_updates {
+        return Some(("Checking…".into(), None));
+    }
+    match s.updates.as_ref()? {
+        Ok(UpdateInfo {
+            current,
+            latest: Some(latest),
+            url,
+        }) if latest != current => Some((format!("LOW {latest} is available."), url.clone())),
+        Ok(UpdateInfo {
+            current,
+            latest: Some(_),
+            ..
+        }) => Some((format!("LOW {current} is the latest version."), None)),
+        // No address: the button's reason says so.
+        Ok(UpdateInfo { latest: None, .. }) => None,
+        Err(e) => Some((format!("Could not check: {e}"), None)),
+    }
+}
+
 /// Why a row cannot be changed, when it cannot.
 pub fn unavailable_reason(row: &Row) -> Option<String> {
     match row.store {
@@ -1302,6 +1338,8 @@ pub struct Facts {
     pub missing: BTreeSet<ProjectId>,
     /// The OS sandbox's status as last checked (`Host::sandbox_status`).
     pub sandbox: Option<SandboxStatus>,
+    /// LOW has a releases page to ask ("Check for updates" can run).
+    pub releases: bool,
 }
 
 /// What a load reads.
@@ -2597,7 +2635,10 @@ pub(crate) fn reduce(m: &mut AppModel, a: SettingsAction) -> Vec<Effect> {
             fx(SettingsEffect::CheckSandbox)
         }
         A::CheckUpdates => {
-            if s.checking_updates {
+            // One request per click: none while one runs, none without an address. Before
+            // Settings has read its facts (the palette opens it and checks at once), the
+            // host decides: without an address it asks nobody.
+            if s.checking_updates || (s.loaded && !s.facts.releases) {
                 return Vec::new();
             }
             s.checking_updates = true;
@@ -4245,6 +4286,72 @@ mod tests {
                 session: id,
                 line: "/model local/granite-4.2-3b".into()
             })]
+        );
+    }
+
+    #[test]
+    fn a_check_for_updates_runs_once_per_click_and_only_with_an_address() {
+        let mut m = loaded();
+        assert_eq!(updates_reason(&m.settings), Some(UPDATES_REASON));
+        assert!(
+            act(&mut m, SettingsAction::CheckUpdates).is_empty(),
+            "no address"
+        );
+        assert!(!m.settings.checking_updates);
+
+        m.settings.facts.releases = true;
+        assert_eq!(updates_reason(&m.settings), None);
+        assert_eq!(
+            act(&mut m, SettingsAction::CheckUpdates),
+            [Effect::Settings(SettingsEffect::CheckUpdates)]
+        );
+        assert!(
+            act(&mut m, SettingsAction::CheckUpdates).is_empty(),
+            "one runs"
+        );
+        assert_eq!(updates_line(&m.settings), Some(("Checking…".into(), None)));
+        let info = |latest: &str| UpdateInfo {
+            current: "0.2.0".into(),
+            latest: Some(latest.into()),
+            url: Some("https://example.invalid/r".into()),
+        };
+        out(&mut m, SettingsOutcome::Updates(Ok(info("0.2.1"))));
+        assert_eq!(
+            updates_line(&m.settings),
+            Some((
+                "LOW 0.2.1 is available.".into(),
+                Some("https://example.invalid/r".into())
+            ))
+        );
+        act(&mut m, SettingsAction::CheckUpdates);
+        out(&mut m, SettingsOutcome::Updates(Ok(info("0.2.0"))));
+        assert_eq!(
+            updates_line(&m.settings),
+            Some(("LOW 0.2.0 is the latest version.".into(), None))
+        );
+        act(&mut m, SettingsAction::CheckUpdates);
+        out(
+            &mut m,
+            SettingsOutcome::Updates(Err("the releases page answered 500".into())),
+        );
+        assert_eq!(
+            updates_line(&m.settings),
+            Some((
+                "Could not check: the releases page answered 500".into(),
+                None
+            ))
+        );
+    }
+
+    #[test]
+    fn generals_update_row_is_a_button_with_no_schedule() {
+        let row = row_by_id("app.check_updates").unwrap();
+        assert_eq!(row.control, Control::Actions);
+        assert_eq!(row.store, Store::None);
+        assert_eq!(row.detail, Some(UPDATES_HELP));
+        assert_eq!(
+            UPDATES_HELP,
+            "LOW asks its releases page only when you click."
         );
     }
 }
