@@ -3130,13 +3130,6 @@ Braces mark the parts that vary.
 | Local model row | button | Local model {name} | "Ready, 7.9 of 10.6 gigabytes, 1 waiting" |
 | Its Stop button, and the inspector's Model tab's | button | Stop model | |
 | Navigation rows | button | Local models; Settings | selected |
-| Settings navigation (6.4) | button | Back to sessions (egui only); General, Appearance, Providers, Local models, Permissions, Keybindings, Context, Projects, Advanced, About | selected |
-| Settings search | text field | Search settings | |
-| Onboarding stepper | group | Step {n} of 3 | the steps, "Welcome done, Model current, Project next" |
-| Model manager view switch | radio group; radios | Local models view; Installed, Catalog, Downloads, Running | checked; the count, "2 models" |
-| Machine card (6.5) | group | This computer | its line, "16 GB memory · Apple M5 · 10.6 GB usable for models" |
-| Model card (6.5) | group | {model id} | its chips and meta line, "Running, Default, port 51234, 64K context" |
-| Provider row (6.4) | group | {provider}: ChatGPT plan, Anthropic, OpenAI, OpenRouter, {server name}; the offer card: Use your ChatGPT plan | its status line, "Key in the keychain" |
 | Sidebar toggle, inspector toggle | toggle button | Sidebar; Inspector | pressed |
 | Pane grips | splitter | Resize sidebar; Resize inspector | the pane's width, "260 points" |
 | Session title | heading | {title} | |
@@ -3150,16 +3143,15 @@ Braces mark the parts that vary.
 | Tool row | button, expandable | {verb} {argument} | "{state}, {details}" |
 | Group row | button, expandable | Explored | "4 files, 2 searches" |
 | Approval card | group | Approval needed: {title} | |
-| Its preview | text area, read-only | Diff of {path} (a diff preview); the command or text otherwise is the card's value | |
-| Its buttons | button; "Always allow" a button with menu | Allow once; Always allow; Deny; Stop turn | the rule, for Always allow |
+| Its buttons | button (Always allow: button with menu) | Allow once; Always allow; Deny; Stop turn | the rule, for Always allow |
 | Question card | group | LOW asks: {question} | |
 | Its options | button | {n}: {option} | |
 | Composer text | multi-line text field | Message | |
 | Composer controls | button with menu | Add; Permission mode; Model; Reasoning effort | the current choice |
-| Send, Stop | button | Send (Remember when the text is a `# ` note); Stop | disabled when so |
+| Send, Stop | button | Send; Stop | disabled when so |
 | A queued message's remove button | button | Take back | |
 | Plan strip | button | Plan | "3 of 5 done. Now: {step}" |
-| Chat status line | status | its words (5.18, the "Text" column: "Waiting for your approval", "Writing"; for an idle session, the first part: "Last turn 0:42") | the rest of the line: "0:42 this turn", "12.4 tok/s" |
+| Chat status line | status | {its text} | the rest of the line (see below) |
 | Context meter | button | Context | "28 percent used, 18.2K of 64K tokens, re-reading takes about 2.5 minutes" |
 | "Jump to latest" | button | Jump to latest; Approval needed; Question waiting | |
 | Inspector tabs | tab list; tabs | Inspector; Changes, Plan, Context, Model | selected; the badge as "2 files", "3 of 5" |
@@ -3175,6 +3167,26 @@ Braces mark the parts that vary.
 | Command palette | dialog; text field; list | Command palette; Search; Results | |
 | Toast, banner | alert (errors, warnings) or status | {its text} | |
 | Terminal grid | text area | Terminal view | the visible text |
+
+Names settled in Wave 4 (12.5), to join the table above and `a11y-names.txt` together
+with both apps' name constants (12.3):
+
+| Element | Role | Name | Value or state |
+|---|---|---|---|
+| Settings navigation (6.4) | button | Back to sessions (egui only); General, Appearance, Providers, Local models, Permissions, Keybindings, Context, Projects, Advanced, About | selected |
+| Settings search | text field | Search settings | |
+| Onboarding stepper | group | Step {n} of 3 | the steps, "Welcome done, Model current, Project next" |
+| Model manager view switch | radio group; radios | Local models view; Installed, Catalog, Downloads, Running | checked; the count, "2 models" |
+| Machine card (6.5) | group | This computer | its line, "16 GB memory · Apple M5 · 10.6 GB usable for models" |
+| Model card (6.5) | group | {model id} | its chips and meta line, "Running, Default, port 51234, 64K context" |
+| Provider row (6.4) | group | {provider}: ChatGPT plan, Anthropic, OpenAI, OpenRouter, {server name}; the offer card: Use your ChatGPT plan | its status line, "Key in the keychain" |
+| An approval card's diff preview | text area, read-only | Diff of {path} | as the diff view |
+| Send, for a `# ` note | button | Remember | |
+
+The chat status line's name, `{its text}`, is the words of the "Text" column of 5.18
+("Waiting for your approval", "Writing", "Loading bonsai-2.5-27b"; for an idle session the
+first part, "Last turn 0:42"); what follows in `text_muted` ("0:42 this turn", "12.4
+tok/s") is its value, so the name does not change as the clock ticks.
 
 Every other control is named by its visible label as shown, an ellipsis included and a
 keycap left out ("Check again", "Remove…", "Continue with ChatGPT"); the names in the table
