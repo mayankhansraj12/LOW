@@ -549,6 +549,8 @@ pub fn engine_config(
         server: target.server.clone(),
         resume,
         pricing: target.pricing.clone(),
+        // config.toml's folders, before the project's are laid on (plan 4.1).
+        sandbox_roots: cfg.permissions.add_dirs.clone(),
     })
 }
 

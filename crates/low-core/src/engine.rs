@@ -59,6 +59,10 @@ pub struct EngineConfig {
     pub resume: Option<crate::session::LoadedSession>,
     /// Prices for cost tracking (cloud models).
     pub pricing: Option<low_types::Pricing>,
+    /// Folders the OS sandbox lets commands write besides the project, session and temp
+    /// folders: config.toml's `add_dirs` only. A project's own `add_dirs` widen the edit
+    /// tools' path guard (in `config`) but never the sandbox.
+    pub sandbox_roots: Vec<PathBuf>,
 }
 
 /// Where an engine gets its model ready, and what it needs to move to another (seam S0;
@@ -524,7 +528,7 @@ impl Engine {
             &cfg.paths,
             &cfg.cwd,
             &session_dir,
-            &cfg.config.permissions.add_dirs,
+            &cfg.sandbox_roots,
         );
         perms.sandboxed = matches!(sandbox, crate::sandbox::Session::Wrapped(_));
         let now = jiff::ZonedDateTime::now()
@@ -3631,6 +3635,7 @@ mod tests {
             server: None,
             resume: None,
             pricing: None,
+            sandbox_roots: Vec::new(),
         }
     }
 
