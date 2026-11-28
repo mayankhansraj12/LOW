@@ -156,4 +156,36 @@ struct DiffNumberingTests {
         }
         #expect(rows.count == 10)
     }
+
+    /// The inspector keeps a diff view of its own (`InspectorDiffView`, for the hunk that
+    /// "Comment to the agent" names); its rows must say what the shared view's say.
+    @Test("the inspector's diff rows number every fixture diff as the shared rows do")
+    func inspectorRowsAgree() throws {
+        struct Line: Equatable {
+            var kind: DiffRowKind
+            var old: Int?
+            var new: Int?
+            var text: String
+        }
+        func kind(_ k: DiffRows.Kind) -> DiffRowKind {
+            switch k {
+            case .context: .context
+            case .added: .added
+            case .removed: .removed
+            case .hunk: .hunk
+            case .note: .note
+            }
+        }
+        let diffs = try fixtureDiffs()
+        #expect(!diffs.isEmpty)
+        for lines in diffs {
+            let shared = DiffNumbering.rows(lines).map {
+                Line(kind: $0.kind, old: $0.old, new: $0.new, text: $0.text)
+            }
+            let inspector = DiffRows(lines, showAll: true).rows.map {
+                Line(kind: kind($0.kind), old: $0.old, new: $0.new, text: $0.text)
+            }
+            #expect(inspector == shared)
+        }
+    }
 }

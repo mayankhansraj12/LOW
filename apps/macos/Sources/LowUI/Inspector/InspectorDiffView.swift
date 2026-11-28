@@ -2,13 +2,19 @@ import LowModels
 import LowProtocol
 import SwiftUI
 
-/// The Changes tab's diff view (ui-spec 5.23), a small one of the inspector's own until the
-/// shared `Common/DiffView.swift` is on `main`: `code_small` lines 18 high; one number
-/// column 36 wide below 420, else old and new numbers 32 wide each, in `text_disabled`; a
-/// marker column 16 wide; added and removed lines filled across the whole width. The code
-/// column scrolls sideways as one while the numbers and markers stay. Hunk headers are 24
-/// high with the `hover` layer, cut with an ellipsis. More than 400 lines show the first
-/// 200 and "Show all". N and P jump to the next and previous hunk.
+/// The Changes tab's diff view (ui-spec 5.23). It stays the inspector's own rather than the
+/// shared `Common/DiffView.swift`, which does not yet tell its owner the hunk under the
+/// pointer or reached with N and P (what "Comment to the agent" names), moves between hunks
+/// only in its bounded form (the approval preview), and keeps "Show all" to itself, where
+/// the Changes tab keeps it across a new answer for the same file. Its rows (`DiffRows`)
+/// are numbered as `DiffNumbering` numbers the shared view's.
+///
+/// `code_small` lines 18 high; one number column 36 wide below 420, else old and new
+/// numbers 32 wide each, in `text_disabled`; a marker column 16 wide; added and removed
+/// lines filled across the whole width. The code column scrolls sideways as one while the
+/// numbers and markers stay. Hunk headers are 24 high with the `hover` layer, cut with an
+/// ellipsis. More than 400 lines show the first 200 and "Show all". N and P jump to the
+/// next and previous hunk.
 struct InspectorDiffView: View, Equatable {
     let diff: Diff
     let path: String
