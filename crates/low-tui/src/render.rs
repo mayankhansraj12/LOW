@@ -825,22 +825,66 @@ fn draw_pending(f: &mut Frame, app: &App, body: Rect, p: &Pending) {
     f.render_widget(Paragraph::new(shown), inner);
 }
 
+/// Chords as the help lists them: `Ctrl+T`, `Shift+Tab`, `Esc`, `End / Ctrl+End`; "none"
+/// for an action left without a key.
+pub(crate) fn keycaps(chords: &[low_view::keymap::Chord]) -> String {
+    if chords.is_empty() {
+        return "none".into();
+    }
+    let one = |c: &low_view::keymap::Chord| {
+        let m = c.mods;
+        let mut parts: Vec<String> = [
+            (m.cmd, "Cmd"),
+            (m.ctrl, "Ctrl"),
+            (m.alt, "Alt"),
+            (m.shift, "Shift"),
+        ]
+        .into_iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, name)| name.to_string())
+        .collect();
+        let key = c.key.wire();
+        parts.push(match key.as_str() {
+            "page_up" => "PgUp".into(),
+            "page_down" => "PgDn".into(),
+            k if k.chars().count() == 1 => k.to_uppercase(),
+            k => {
+                let mut cs = k.chars();
+                cs.next()
+                    .map(|f| f.to_uppercase().chain(cs).collect())
+                    .unwrap_or_default()
+            }
+        });
+        parts.join("+")
+    };
+    chords.iter().map(one).collect::<Vec<_>>().join(" / ")
+}
+
 fn draw_help(f: &mut Frame, app: &App, body: Rect) {
     let pal = &app.pal;
     let mut lines = vec![Line::from(s(
         "Keys",
         pal.accent().add_modifier(Modifier::BOLD),
     ))];
+    use low_view::keymap::Action;
+    // The rebindable keys as the keymap has them (`[keys]` in config.toml).
+    let key = |a: Action| keycaps(app.keymap.chords(a));
     for (k, d) in [
-        ("Enter", "send"),
-        ("Alt+Enter / Ctrl+J", "new line"),
-        ("Esc", "stop the current turn"),
-        ("Shift+Tab", "cycle mode: ask → accept-edits → plan"),
-        ("Ctrl+T", "show/hide reasoning"),
-        ("Ctrl+O", "expand the last tool output"),
-        ("PgUp / PgDn, Ctrl+↑/↓", "scroll · End follows"),
-        ("↑ / ↓", "message history"),
-        ("Ctrl+D", "quit"),
+        ("Enter".to_string(), "send"),
+        ("Alt+Enter / Ctrl+J".into(), "new line"),
+        (key(Action::StopTurn), "stop the current turn"),
+        (
+            key(Action::CycleMode),
+            "cycle mode: ask → accept-edits → plan",
+        ),
+        (key(Action::ToggleReasoning), "show/hide reasoning"),
+        (key(Action::ToggleLastTool), "expand the last tool output"),
+        (
+            format!("PgUp / PgDn, Ctrl+↑/↓ · {}", key(Action::JumpToLatest)),
+            "scroll · follow again",
+        ),
+        ("↑ / ↓".into(), "message history"),
+        ("Ctrl+D".into(), "quit"),
     ] {
         lines.push(Line::from(vec![
             s(format!("  {k:<24}"), pal.text()),
@@ -852,7 +896,14 @@ fn draw_help(f: &mut Frame, app: &App, body: Rect) {
         "Commands",
         pal.accent().add_modifier(Modifier::BOLD),
     )));
-    for (c, a, d) in low_view::slash::COMMANDS {
+    let user = app.commands.iter().map(|c| {
+        (
+            c.name.as_str(),
+            c.argument_hint.as_deref().unwrap_or(""),
+            c.description.as_deref().unwrap_or("your command"),
+        )
+    });
+    for (c, a, d) in low_view::slash::COMMANDS.iter().copied().chain(user) {
         lines.push(Line::from(vec![
             s(
                 format!(
@@ -865,7 +916,7 @@ fn draw_help(f: &mut Frame, app: &App, body: Rect) {
                 ),
                 pal.text(),
             ),
-            s(*d, pal.muted()),
+            s(d.to_string(), pal.muted()),
         ]));
     }
     lines.push(Line::from(""));

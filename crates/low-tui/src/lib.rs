@@ -68,8 +68,7 @@ pub struct PlanAccount {
 pub enum TuiExit {
     Quit,
     SwitchToGui,
-    /// `/app`: hand the session to the app, which resumes it (seam S2: LAUNCH; the
-    /// interface does not end this way yet).
+    /// `/app`: hand the session to the app, which resumes it.
     HandOffToApp,
 }
 
@@ -158,6 +157,36 @@ impl TuiSession {
         self.app.plans = plans;
     }
 
+    /// The chords in effect, `[keys]` of config.toml over the defaults
+    /// ([`Keymap::from_config`](low_view::keymap::Keymap::from_config)). The interface takes
+    /// the keys of the actions it knows from it: stopping the turn, the next mode, showing
+    /// reasoning, the last tool, jumping to the latest and the list of shortcuts. Until
+    /// this is called it has the defaults.
+    pub fn set_keymap(&mut self, keymap: low_view::keymap::Keymap) {
+        self.app.keymap = keymap;
+    }
+
+    /// The user's own commands this session can run
+    /// ([`low_core::commands::for_folder`]): `/name args` sends the command's text, and
+    /// help and Tab completion list them. A built-in command of the same name wins.
+    pub fn set_commands(&mut self, commands: Vec<low_core::commands::UserCommand>) {
+        self.app.commands = commands
+            .into_iter()
+            .filter(|c| !low_view::slash::is_builtin(&c.name))
+            .collect();
+    }
+
+    /// The keymap and the user's commands of the configuration in `paths`, for a session
+    /// in `cwd`: what [`run`] reads before it starts.
+    pub fn configure(&mut self, paths: &low_core::config::Paths, cwd: &std::path::Path) {
+        let keys = low_core::config::load_user(paths)
+            .map(|c| c.keys)
+            .unwrap_or_default();
+        let platform = low_view::keymap::Platform::current();
+        self.set_keymap(low_view::keymap::Keymap::from_config(platform, &keys).0);
+        self.set_commands(low_core::commands::for_folder(paths, cwd));
+    }
+
     /// The current theme (`/theme` changes it).
     pub fn theme(&self) -> &Theme {
         &self.app.pal.theme
@@ -186,8 +215,10 @@ pub async fn run_with_plans(
     };
     let mut terminal = ratatui::init();
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableBracketedPaste);
+    let cwd = PathBuf::from(&snapshot.session.cwd);
     let mut session = TuiSession::new(&snapshot, opts);
     session.set_plan_accounts(plans);
+    session.configure(&low_core::config::Paths::resolve(), &cwd);
     let mut events = EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -627,5 +658,119 @@ mod tests {
         let all = screen(&term);
         assert!(all.contains(&limit), "{all}");
         assert!(all.contains(signed_out), "{all}");
+    }
+
+    fn press(code: KeyCode, mods: KeyModifiers) -> KeyEvent {
+        KeyEvent::new(code, mods)
+    }
+
+    /// `[keys]` as config.toml holds it gives the terminal interface its keys (low-app's
+    /// `tests/keys.rs` gives the same table to the app).
+    #[test]
+    fn a_rebinding_in_keys_changes_the_terminal_interface() {
+        use low_view::keymap::{Keymap, Platform};
+        let table = "[keys]\n\"reasoning.toggle\" = \"ctrl+r\"\n\"mode.cycle\" = []\n\
+                     \"turn.stop\" = [\"esc\", \"ctrl+g\"]\n";
+        let cfg: low_core::config::Config = toml::from_str(table).unwrap();
+
+        // The terminal interface.
+        let mut tui = TuiSession::new(&snapshot(), options());
+        tui.set_keymap(Keymap::from_config(Platform::Other, &cfg.keys).0);
+        let sent = Sent::default();
+        assert!(!tui.state().show_thinking);
+        tui.on_key(ctrl('t'), &sent);
+        assert!(!tui.state().show_thinking, "Ctrl+T is no longer the key");
+        tui.on_key(ctrl('r'), &sent);
+        assert!(tui.state().show_thinking, "Ctrl+R is");
+        tui.on_key(press(KeyCode::BackTab, KeyModifiers::SHIFT), &sent);
+        assert!(sent.0.borrow().is_empty(), "the next mode has no key");
+        tui.apply(&Event::TurnStarted { turn: 1 });
+        tui.on_key(ctrl('g'), &sent);
+        tui.on_key(key(KeyCode::Esc), &sent);
+        assert_eq!(*sent.0.borrow(), [Op::Interrupt, Op::Interrupt]);
+    }
+
+    #[test]
+    fn the_defaults_stand_until_a_keymap_is_given() {
+        let mut tui = TuiSession::new(&snapshot(), options());
+        let sent = Sent::default();
+        tui.on_key(ctrl('t'), &sent);
+        assert!(tui.state().show_thinking);
+        tui.on_key(press(KeyCode::BackTab, KeyModifiers::SHIFT), &sent);
+        assert!(matches!(sent.0.borrow()[..], [Op::SetMode { .. }]));
+        // End moves the cursor in a message being typed, and follows again otherwise.
+        for c in "ab".chars() {
+            tui.on_key(key(KeyCode::Char(c)), &sent);
+        }
+        tui.on_key(key(KeyCode::Home), &sent);
+        tui.on_key(key(KeyCode::End), &sent);
+        tui.on_key(key(KeyCode::Char('c')), &sent);
+        assert_eq!(tui.draft(), "abc");
+        // Esc with nothing running clears the message box.
+        tui.on_key(key(KeyCode::Esc), &sent);
+        assert_eq!(tui.draft(), "");
+    }
+
+    #[test]
+    fn app_hands_the_session_off_and_gui_and_tui_switch() {
+        let mut opts = options();
+        opts.gui_available = true;
+        for (line, exit) in [
+            ("/app", TuiExit::HandOffToApp),
+            ("/gui", TuiExit::SwitchToGui),
+            ("/tui", TuiExit::SwitchToGui),
+        ] {
+            let mut tui = TuiSession::new(&snapshot(), opts.clone());
+            tui.set_draft(line);
+            tui.on_key(key(KeyCode::Enter), &Sent::default());
+            assert_eq!(tui.exit(), Some(exit), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_user_command_sends_its_text_and_a_builtin_name_wins() {
+        use low_core::commands::UserCommand;
+        let cmd = |name: &str, body: &str| UserCommand {
+            name: name.into(),
+            description: Some("review a file".into()),
+            argument_hint: Some("<file>".into()),
+            body: body.into(),
+            file: PathBuf::new(),
+        };
+        let mut tui = TuiSession::new(&snapshot(), options());
+        tui.set_commands(vec![
+            cmd("/review", "Review $ARGUMENTS for bugs."),
+            cmd("/plan", "not the built-in"),
+        ]);
+        let sent = Sent::default();
+        tui.set_draft("/review src/lib.rs");
+        tui.on_key(key(KeyCode::Enter), &sent);
+        tui.set_draft("/plan");
+        tui.on_key(key(KeyCode::Enter), &sent);
+        assert_eq!(
+            *sent.0.borrow(),
+            [
+                Op::UserMessage {
+                    text: "Review src/lib.rs for bugs.".into()
+                },
+                Op::SetMode {
+                    mode: PermissionMode::Plan
+                },
+            ]
+        );
+        // Tab completes it; help lists it.
+        tui.set_draft("/rev");
+        tui.on_key(key(KeyCode::Tab), &sent);
+        assert_eq!(tui.draft(), "/review ");
+        tui.set_draft("");
+        tui.on_key(key(KeyCode::F(1)), &sent);
+        let mut term = Terminal::new(TestBackend::new(90, 60)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        let s = screen(&term);
+        assert!(
+            s.contains("/review <file>") && s.contains("review a file"),
+            "{s}"
+        );
+        assert!(s.contains("Ctrl+T") && s.contains("Shift+Tab"), "{s}");
     }
 }

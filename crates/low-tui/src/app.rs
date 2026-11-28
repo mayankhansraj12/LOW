@@ -5,10 +5,65 @@ use crate::render::RenderCache;
 use crate::style::Palette;
 use crate::{OpSender, TuiExit, UiPrefs};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use low_core::commands::{self, UserCommand};
 use low_types::{Decision, Level, Op, Pending, Snapshot};
 use low_view::AppState;
+use low_view::keymap::{Action, Chord, Key, Keymap, Mods, Platform};
 use low_view::slash::{self, UiCommand};
 use std::path::PathBuf;
+
+/// The actions of the keyboard map the terminal interface knows; their keys come from the
+/// keymap (`[keys]` in config.toml), so a rebinding there changes them here too.
+pub const ACTIONS: &[Action] = &[
+    Action::StopTurn,
+    Action::CycleMode,
+    Action::ToggleReasoning,
+    Action::ToggleLastTool,
+    Action::JumpToLatest,
+    Action::Shortcuts,
+];
+
+/// A key press as the keymap writes chords. The terminal reports Command only where it
+/// passes the Super key on (the kitty keyboard protocol); elsewhere a chord with `cmd`
+/// never comes.
+pub fn chord_of(key: &KeyEvent) -> Option<Chord> {
+    let m = key.modifiers;
+    let mut mods = Mods {
+        cmd: m.contains(KeyModifiers::SUPER),
+        ctrl: m.contains(KeyModifiers::CONTROL),
+        alt: m.contains(KeyModifiers::ALT),
+        shift: m.contains(KeyModifiers::SHIFT),
+    };
+    let k = match key.code {
+        KeyCode::Char(' ') => Key::Space,
+        KeyCode::Char(c) => {
+            if c.is_uppercase() {
+                mods.shift = true;
+            }
+            Key::Char(c.to_lowercase().next()?)
+        }
+        KeyCode::Enter => Key::Enter,
+        KeyCode::Esc => Key::Esc,
+        KeyCode::Tab => Key::Tab,
+        KeyCode::BackTab => {
+            mods.shift = true;
+            Key::Tab
+        }
+        KeyCode::Backspace => Key::Backspace,
+        KeyCode::Delete => Key::Delete,
+        KeyCode::Up => Key::Up,
+        KeyCode::Down => Key::Down,
+        KeyCode::Left => Key::Left,
+        KeyCode::Right => Key::Right,
+        KeyCode::Home => Key::Home,
+        KeyCode::End => Key::End,
+        KeyCode::PageUp => Key::PageUp,
+        KeyCode::PageDown => Key::PageDown,
+        KeyCode::F(n) if (1..=35).contains(&n) => Key::F(n),
+        _ => return None,
+    };
+    Some(Chord::new(mods, k))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Modal {
@@ -34,6 +89,10 @@ pub struct App {
     pub gui_available: bool,
     /// Providers whose requests use the user's ChatGPT plan (Sign in with ChatGPT).
     pub plans: Vec<crate::PlanAccount>,
+    /// The chords in effect: the defaults with `[keys]` over them.
+    pub keymap: Keymap,
+    /// The user's own commands (`<config>/commands`, and the folder's when trusted).
+    pub commands: Vec<UserCommand>,
 }
 
 impl App {
@@ -77,7 +136,53 @@ impl App {
             auto_allowed: opts.auto_allowed,
             gui_available: opts.gui_available,
             plans: Vec::new(),
+            keymap: Keymap::new(Platform::current()),
+            commands: Vec::new(),
         }
+    }
+
+    /// Run an action of the keymap the interface knows. `false` when it does nothing now,
+    /// so the key goes on to its built-in meaning (End moves in a message being typed).
+    fn run(&mut self, action: Action, h: &dyn OpSender) -> bool {
+        match action {
+            Action::StopTurn => {
+                if self.state.busy {
+                    h.send(Op::Interrupt);
+                } else {
+                    self.composer.clear();
+                }
+            }
+            Action::CycleMode => {
+                let next = self.state.mode.next(self.auto_allowed);
+                h.send(Op::SetMode { mode: next });
+            }
+            Action::ToggleReasoning => {
+                self.state.toggle_thinking();
+                self.prefs.show_thinking = self.state.show_thinking;
+                self.save_prefs();
+            }
+            Action::ToggleLastTool => self.state.toggle_last_tool(),
+            Action::JumpToLatest if self.composer.is_empty() => self.scroll = 0,
+            Action::Shortcuts => self.modal = Some(Modal::Help),
+            _ => return false,
+        }
+        true
+    }
+
+    /// The commands Tab completes: the built-in ones, then the user's.
+    fn completions(&self, prefix: &str) -> Vec<String> {
+        let mut out: Vec<String> = slash::completions(prefix)
+            .iter()
+            .map(|c| c.0.to_string())
+            .collect();
+        // Built-in names are not among the user's (`TuiSession::set_commands`).
+        out.extend(
+            self.commands
+                .iter()
+                .map(|c| c.name.clone())
+                .filter(|n| n.starts_with(prefix)),
+        );
+        out
     }
 
     fn save_prefs(&self) {
@@ -146,17 +251,22 @@ impl App {
             return;
         }
 
+        // The keymap first: its chords for the actions the interface knows.
+        if let Some(chord) = chord_of(&key)
+            && let Some(action) = self
+                .keymap
+                .actions(chord)
+                .into_iter()
+                .find(|a| ACTIONS.contains(a))
+            && self.run(action, h)
+        {
+            return;
+        }
+
         match key.code {
             KeyCode::Enter if alt => self.composer.newline(),
             KeyCode::Char('j') if ctrl => self.composer.newline(),
             KeyCode::Enter => self.submit(h),
-            KeyCode::Esc => {
-                if self.state.busy {
-                    h.send(Op::Interrupt);
-                } else {
-                    self.composer.clear();
-                }
-            }
             KeyCode::Char('c') if ctrl => {
                 if self.state.busy {
                     h.send(Op::Interrupt);
@@ -173,22 +283,12 @@ impl App {
                     self.composer.delete();
                 }
             }
-            KeyCode::Char('t') if ctrl => {
-                self.state.toggle_thinking();
-                self.prefs.show_thinking = self.state.show_thinking;
-                self.save_prefs();
-            }
-            KeyCode::Char('o') if ctrl => self.state.toggle_last_tool(),
             KeyCode::Char('l') if ctrl => self.cache.clear(),
             KeyCode::Char('a') if ctrl => self.composer.home(),
             KeyCode::Char('e') if ctrl => self.composer.end(),
             KeyCode::Char('w') if ctrl => self.composer.delete_word(),
             KeyCode::Char('u') if ctrl => self.composer.delete_to_start(),
             KeyCode::Backspace if alt => self.composer.delete_word(),
-            KeyCode::BackTab => {
-                let next = self.state.mode.next(self.auto_allowed);
-                h.send(Op::SetMode { mode: next });
-            }
             KeyCode::F(1) => self.modal = Some(Modal::Help),
             KeyCode::Char('?') if self.composer.is_empty() => self.modal = Some(Modal::Help),
             KeyCode::Char(c) if !ctrl => {
@@ -216,7 +316,6 @@ impl App {
             KeyCode::Left => self.composer.left(),
             KeyCode::Right => self.composer.right(),
             KeyCode::Home => self.composer.home(),
-            KeyCode::End if self.composer.is_empty() => self.scroll = 0,
             KeyCode::End => self.composer.end(),
             KeyCode::Up if ctrl => self.scroll += 3,
             KeyCode::Down if ctrl => self.scroll = self.scroll.saturating_sub(3),
@@ -238,12 +337,11 @@ impl App {
                 // Complete a slash command.
                 let t = self.composer.text();
                 if t.starts_with('/') && !t.contains(' ') {
-                    let c = slash::completions(&t);
+                    let c = self.completions(&t);
                     if c.len() == 1 {
-                        self.composer.set_text(&format!("{} ", c[0].0));
+                        self.composer.set_text(&format!("{} ", c[0]));
                     } else if !c.is_empty() {
-                        let names: Vec<&str> = c.iter().map(|x| x.0).collect();
-                        self.state.note(Level::Info, names.join("  "));
+                        self.state.note(Level::Info, c.join("  "));
                     }
                 }
             }
@@ -265,6 +363,19 @@ impl App {
             self.state.pending.pop_front();
             return;
         }
+        // A user command sends its text; a built-in of the same name wins.
+        if !slash::is_builtin(&text)
+            && let Some(expanded) = commands::expand(&self.commands, &text)
+        {
+            if self.state.busy {
+                self.state.note(
+                    Level::Info,
+                    "queued: it will be sent when the current turn finishes",
+                );
+            }
+            h.send(Op::UserMessage { text: expanded });
+            return;
+        }
         match slash::parse(&text) {
             Some(UiCommand::Op(op)) => h.send(op),
             Some(UiCommand::Help) => self.modal = Some(Modal::Help),
@@ -276,7 +387,12 @@ impl App {
             }
             Some(UiCommand::SwitchUi) => {
                 if self.gui_available {
-                    self.exit = Some(TuiExit::SwitchToGui);
+                    // `/app` hands the session to the app; `/gui` and `/tui` switch views.
+                    self.exit = Some(if slash::is_hand_off(&text) {
+                        TuiExit::HandOffToApp
+                    } else {
+                        TuiExit::SwitchToGui
+                    });
                 } else {
                     self.state.note(
                         Level::Info,
