@@ -804,6 +804,7 @@ The main window shows one route at a time.
 | `onboarding(step)` | The whole window. No sidebar. | First launch without a config; "Run setup again" in Settings › Advanced. | Finishing, or "Skip for now". |
 | `workspace` | Sidebar + header + chat area + inspector. The chat area shows the selected session, or an empty state (6.12). | Default. Clicking a session. Esc from another route. | n/a |
 | `models(view)` | Sidebar stays; the page replaces header, chat area and inspector. `view` is `installed`, `catalog`, `downloads` or `running`. | "Local models" in the sidebar foot; the model row above it (opens `running`); a download row (opens `downloads`); Mod+Shift+M; the palette. | Clicking a session; Esc. |
+| `usage` | Sidebar stays; the page replaces header, chat area and inspector (6.13). | "Usage" in the sidebar foot; Mod+Shift+U; the palette; View › Usage (macOS); "Open in Usage" in the inspector; `/usage`. | Clicking a session; Esc. |
 | `settings(section)` | egui: the whole window, with its own navigation. macOS: the native Settings window; the main window is unaffected. | "Settings" in the sidebar foot; Mod+,; the palette; links such as "Open Providers". | "Back to sessions"; Esc. |
 
 Routes are plain state: `Route` in `low_view::app` and in the Swift `AppModel`. Changing
@@ -1477,8 +1478,12 @@ and "stops". The spinner is 14, in `accent`. Times count from `phase_since`; the
 changes once a second.
 
 **Right side.** For a local model with known speeds: "read 118 tok/s · wrote 12.4 tok/s".
-For a cloud model with a cost: the session's cost, "$0.042". Then the meter. Speeds and
-cost are `text_muted`, tabular, and are the first thing dropped when space is short.
+For a metered model: the session's cost, "$0.042", with " +" when some of its requests
+have no price ("$0.042 +"), or "no price" when none had one. For a ChatGPT plan: "ChatGPT
+plan". A host that does not send `Status.billing`: the cost when there is one, as before.
+Then the meter. Speeds and cost are `text_muted`, tabular, and are the first thing dropped
+when space is short. The words are `low_view::usage::session_cost` and its Swift mirror,
+checked against `tests/fixtures/ui/usage-format.json`.
 
 **Context meter.** A button, 20 high, side padding 6, radius `r.xs`:
 
@@ -1859,6 +1864,7 @@ The `workspace` route: sidebar, header, chat area, inspector (4.1).
 |        Ready · 7.9 of 10.6…|
 |        granite-4.2-8b  62% |  download row, 2 pt bar
 | (chip) Local models        |  navigation rows 28
+| (usage) Usage  Mod+Shift+U |
 | (set)  Settings      Mod+, |
 +----------------------------+
 ```
@@ -1897,8 +1903,8 @@ A small `filter` icon button at the field's right opens a menu: "Group by projec
 - **Download rows**, one per active download, two at most, then "1 more download": the
   model's name and "62 % · 4 min" in `small` `text_muted`, and a thin progress bar. Each
   opens the model manager on Downloads.
-- **Navigation rows**: "Local models" (`chip`) and "Settings" (`settings`, with its
-  keycap). The row of the open route is selected.
+- **Navigation rows**: "Local models" (`chip`), "Usage" (`usage`, with its keycap; 6.13)
+  and "Settings" (`settings`, with its keycap). The row of the open route is selected.
 
 **States of the whole sidebar.**
 
@@ -2062,9 +2068,14 @@ Pins
 - Disclosure "Server log" (local models): the last 50 lines in `code_small` `text_muted`
   on a `surface` card at most 240 high, and a ghost button "Open the log file".
 - Card "This session": rows of label and value: turns; requests; tokens read, with how
-  many came from cache; tokens written; time spent reading, writing and in tools; cost
-  (cloud); started; folder; session id (mono, with a small `copy` button). A ghost button
-  "Copy resume command".
+  many came from cache and how many were written to it ("48.9K · 48K from cache · 0.9K
+  written to cache"); tokens written; reasoning tokens, when above 0; time spent reading,
+  writing and in tools; cost, in the words of 7.9 by who pays (`Status.billing`: "$0.042",
+  "$0.042 · 3 requests have no price", "No price for this model", "Included in your
+  ChatGPT plan", "Local"); price ("$4 in / $20 out per million tokens · as of 29 Nov
+  2026", when `Status.price` is there); started; folder; session id (mono, with a small
+  `copy` button). Ghost buttons "Copy resume command" and "Open in Usage" (this session's
+  drill-down, 6.13).
 
 ### 6.2 Terminal view
 
@@ -2838,6 +2849,7 @@ buttons.
 | Model manager, Installed | No models | `chip` | No local models yet | Pick one from the catalog. LOW chooses the file that fits this computer. | Browse the catalog (primary) · Add a .gguf file… |
 | Model manager, Downloads | None | `download` | No downloads | Models you download from the catalog appear here. | n/a |
 | Model manager, Running | None | `chip` | No model is running | A local model starts when a session needs it. | Show installed models |
+| Usage | No usage yet | `usage` | No usage yet | The tokens and cost of every request appear here. | n/a |
 | Palette | No result | n/a | n/a | Nothing matches 'xyz' | n/a |
 
 **A new session.** Centred in the transcript, in a block 520 wide:
@@ -2858,6 +2870,128 @@ buttons.
 
 After onboarding was skipped: a neutral app banner, "No model is set up.", with "Set up a
 model".
+
+### 6.13 Usage
+
+The tokens and cost of every model request, kept on this computer (docs/usage.md). The
+host answers from its usage history (bridge-protocol.md 7.7); the page never asks a
+provider.
+
+**Route.** `usage`, a peer of `models`: the sidebar stays and the page takes the rest.
+
+- Reached by the navigation row "Usage" (`usage` icon) in the sidebar foot, between
+  "Local models" and "Settings"; by Mod+Shift+U (`app.usage`); by the palette; by "Open in
+  Usage" in the inspector (this session's drill-down); and by `/usage` in the composer
+  (`session.send` answers `{"action":"usage","arg":"week"}`; `session` opens this
+  session's drill-down).
+- Left by clicking a session, or Esc.
+- macOS: the same page in the main window, and View › Usage.
+
+```
++----------+----------------------------------------------------------------------+
+| SIDEBAR  | [=] Usage                              [Today|7 days|30 days|Year|All] |  44
+|          +----------------------------------------------------------------------+
+|          |  Cost          Tokens read        Tokens written    Requests    Time   |  column 880
+|          |  $7.41         4.1M               88.4K             412         1 h 25 |
+|          |  estimate      3.9M from cache    21K reasoning     3 retried          |
+|          |  ChatGPT plan: about $0.548 at API prices                              |
+|          |  (chip)  Local · 1.9M read, 88K written                                |
+|          |  (cloud) Included in your ChatGPT plan · 620K read, 41K written        |
+|          |          See your limits                                               |
+|          |  (info)  12 requests have no price · 120K tokens       [Add a price…]  |
+|          |                                                                        |
+|          |  [Cost|Tokens]                                             $1.92 max   |
+|          |   ▂ ▅ █ ▃ ▁ ▆ ▄                                                        |  chart 120 [96]
+|          |  23 Nov                                                        29 Nov  |
+|          |                                                                        |
+|          |  [All projects v][All models v][All providers v][All kinds v]          |
+|          |                              [ ] Current prices   (refresh)  [Export…] |
+|          |  [Model|Project|Provider|Day|Session]                                  |
+|          |  Name                     Requests    Read   Written    Time     Cost  |  rows 32
+|          |  (cloud) claude-opus-5-5       289    3.2M     61K     58 min   $7.41  |
+|          |  (cloud) gpt-6.2-sol            64    620K     41K     19 min   Plan · ~$0.548 |
+|          |  (chip)  bonsai-2.5-27b         47    1.9M     88K      8 min   Local  |
+|          |  (cloud) gpt-x                  12    120K      4K      2 min   no price |
+|          |  Costs are estimates from list prices as of 29 Nov 2026. …  [Prices…]  |
++----------+----------------------------------------------------------------------+
+```
+
+- **Page head**: the sidebar toggle, "Usage" in `subheading`, and a segmented control for
+  the range (Today, 7 days, 30 days, Year, All; radio group "Range").
+- **Totals card**: five cells (Cost, Tokens read, Tokens written, Requests, Time), the
+  value in `title` and its note in `small` `text_muted`, tabular.
+  - Cost is what is billed: metered requests at their price. Under it, when a ChatGPT plan
+    was used: "ChatGPT plan: about $0.548 at API prices", never added to the cost.
+  - Under the cells, one line per class that has usage: Local, the plan, and no price.
+    The plan line ends with the link "See your limits" (`CHATGPT_USAGE_URL`).
+  - "Add a price…" opens a popover with the `[[prices]]` snippet for the first unpriced
+    model, with "Copy" and "Open config.toml".
+- **Chart**: bars per day up to 92 days, per ISO week up to two years, then per month.
+  - Cost: one `accent` bar per bucket.
+  - Tokens: three stacked segments 1 pt apart, with the memory-fit bar's legend (5.10):
+    cached read in `tool`, fresh input in `accent`, written in `user`. In `mono` the order
+    and the legend carry the meaning.
+  - No grid. One max label at top right, and the first and last dates below.
+  - Clicking a bar narrows the range to it. One focus stop: Left and Right move, Enter
+    narrows.
+  - Its accessible name is a sentence: "Cost per day, 23 to 29 Nov. Highest $0.534 on Wed
+    25 Nov". The table carries the numbers.
+- **Filters**: four pickers (5.5); the toggle "Current prices" (the Cost column shows the
+  figure at today's prices with the recorded one beside it in `text_muted`); `refresh`;
+  "Export…" (a save dialog, then `usage.export`, CSV or JSON).
+- **Table**: a segmented control for the grouping (radio group "Group by").
+  - Columns are tabular and right-aligned. A header click sorts.
+  - The Cost cell uses the words of 7.9: "$7.41", "no price", "Local", and for the plan
+    "Plan · ~$0.548" (or "ChatGPT plan" without an API price).
+  - A quiet chip "Approximate" marks rows that hold `approx` records. Tooltip: "From
+    sessions saved before LOW kept each request. Totals per turn; the day is the
+    session's."
+  - "not reported" replaces tokens where every record is `partial`.
+  - Windowed; 200 rows, then "Show more".
+  - A Model, Project or Provider row sets that filter. A Day row sets the range. A Session
+    row opens the drill-down.
+- **Session drill-down**, in place:
+  - A back row "‹ Usage"; the title, project, models and the session's totals; "Open
+    session" (disabled with a tooltip when its log is gone); "Copy resume command".
+  - One row per request: time, kind chip (Turn 6, Sub-agent, Compaction, Pre-warm),
+    served model, read (fresh · cached · written to cache), written (reasoning), took (and
+    time to first token), retries, cost.
+  - 100 a page, with "Show earlier".
+- **Foot**: "Costs are estimates from list prices as of 29 Nov 2026. Your provider's
+  invoice is what you pay. Usage is kept on this computer." Then "Prices…" and "Open
+  folder".
+- **Prices…** lists the resolved table (yours, fetched, LOW's, each with its date and
+  page) and the problems of your rows. Its head says "Prices as of 29 Nov 2026 (shipped
+  with LOW)" or "(updated 16 Dec 2026)", and past 180 days adds "They may have changed."
+  "Check for latest prices" asks LOW's own price table once (`usage.update_prices`) and
+  says what changed: "3 prices changed, 2 added." While the build has no prices address it
+  is disabled, with "Price updates are not set up in this build."
+
+**States:**
+
+| State | Shown |
+|---|---|
+| Loading | After 150 ms, skeleton rows; "Loading" in low-memory mode |
+| Empty | The `usage` icon, "No usage yet", "The tokens and cost of every request appear here." |
+| Importing | A neutral banner with a thin progress bar and Cancel: "Reading 212 older sessions · 64 %. Totals grow until it ends." (the `usage_import` job, started the first time the page opens) |
+| Failed | "Could not read the usage history." and "Try again" |
+
+**Narrow windows.** Columns go in this order: Time, Requests, then Read and Written merge
+into "Tokens".
+
+**Cheap by rule (section 10):**
+
+- The page asks once when it opens, and again on a change of range, filter or grouping, on
+  `refresh`, when the import job ends, and when a session's status leaves "running" while
+  the page is the route (at most once every 5 seconds).
+- No timers, no animation, no polling.
+- The chart is at most 276 flat rectangles with whole-point heights. Its geometry is cached
+  by data version, width, metric and theme. The tooltip repaints only when the hovered bar
+  changes. egui: `painter.rect_filled`; SwiftUI: one `Canvas`, no Swift Charts, no implicit
+  animation.
+
+The data, the words and the outline are fixed by `tests/fixtures/ui/usage-summary.json`,
+`usage-format.json` and `outline-usage.txt`; the mockup is `mockups/usage.html`.
 
 ## 7. Interaction
 
@@ -2886,6 +3020,7 @@ program sees them.
 | `session.next_attention` Next session that needs you | ⇧⌘A | Ctrl+Shift+A | G |
 | `sidebar.search` Search sessions | ⇧⌘F | Ctrl+Shift+F | G |
 | `app.models` Model manager | ⇧⌘M | Ctrl+Shift+M | G |
+| `app.usage` Usage | ⇧⌘U | Ctrl+Shift+U | G |
 | `app.settings` Settings | ⌘, | Ctrl+, | G |
 | `app.shortcuts` List of shortcuts (opens Settings › Keybindings) | ⌘/ | Ctrl+/ | G |
 | `app.pane_next`, `app.pane_prev` Next, previous pane | F6, ⇧F6 | F6, Shift+F6 | G |
@@ -3081,7 +3216,13 @@ The numbers are in `[limits]` of the token file.
 - Elapsed time: m:ss ("0:42", "12:05"). Estimates: "about 31 s", "about 2.5 min", "about
   1 h 10 min"; never a false precision.
 - Relative time: now, 2m, 18m, 2h, 1d, 3d, then a date.
-- Money: "$0.042" below one dollar, "$1.37" above.
+- Money: "$0.042" below one dollar, "$1.37" above. A cost is an estimate from list prices,
+  always in USD.
+- Who pays: a metered model's cost; "no price" for a metered request without one (the
+  inspector: "No price for this model", or "$0.042 · 3 requests have no price"); "Included
+  in your ChatGPT plan · about $0.548 at API prices" for a ChatGPT plan ("Plan · ~$0.548"
+  in a table cell, "ChatGPT plan" without an API price); "Local" for a model on this
+  computer or a local server. The plan's API price is never added to a cost.
 - Percentages are whole numbers.
 
 ## 8. Accessibility
@@ -3364,8 +3505,8 @@ other applications may become slow."
 
 `--self-test` on both apps (12.4) reports, and fails on: frames or host updates in two
 idle seconds, for each of: the workspace with the composer focused, the terminal view,
-the model manager with a paused download, the settings page, and the workspace while a
-background session runs a scripted turn (allowed: state changes only); redraws per second
+the model manager with a paused download, the settings page, the Usage page, and the
+workspace while a background session runs a scripted turn (allowed: state changes only); redraws per second
 during a scripted stream (at most 30) and a scripted read (at most 4); the number of
 shadows drawn in low-memory mode (0); memory with one session; time to the first frame.
 
@@ -3423,6 +3564,7 @@ hold no logic: every decision named below as a "pure function" lives in the mode
 | Onboarding (6.3) | `Onboarding/OnboardingView.swift`, `StepperView.swift`, `WelcomeStep.swift`, `ModelStep.swift`, `LocalPath.swift`, `CloudPath.swift`, `ServerPath.swift`, `ProjectStep.swift` | `jobs.*` (probe, list models, validate key, pull), `keys.set`, `settings.set`, `projects.add` |
 | Settings (6.4) | `Settings/SettingsView.swift`, `SettingsNav.swift`, and one file per section: `General`, `Appearance` (with `ThemeCard.swift`), `Providers`, `LocalModels`, `Permissions`, `Keybindings`, `Context`, `Projects`, `Advanced`, `About` | `settings.get`, `settings.set`, `keys.*`, `rules.check`, `Hello.keymap`, `projects.*` |
 | Model manager (6.5) | `Models/ModelsPage.swift`, `MachineCard.swift`, `InstalledView.swift`, `ModelCard.swift`, `CatalogView.swift`, `CatalogFiles.swift`, `DownloadsView.swift`, `DownloadRow.swift`, `RunningView.swift`, `AddModelDialogs.swift` | `models.overview`, `jobs.*`, `job.event` |
+| Usage (6.13) | `Usage/UsageView.swift` and the page's parts under `LowUI/Usage/`; the model in `LowModels/Usage/` | `usage.summary`, `usage.records`, `usage.export`, `usage.prices`, `usage.update_prices`, the `usage_import` job |
 | Palette and switcher (6.6) | `Palette/PaletteView.swift`, `SessionSwitcher.swift` | `PaletteModel` |
 | Menu bar (9.2) | `LowApp/AppCommands.swift` | `Keymap` |
 | Notifications (6.7) | `LowApp/Notifier.swift` | `NotificationPolicy`, `app.event` |
@@ -3455,6 +3597,7 @@ code for markdown, tool cells and diff lines is the starting point for `session/
 | Onboarding (6.3) | `ui/pages/onboarding/mod.rs`, `welcome.rs`, `model.rs`, `project.rs` | `OnboardingState`, jobs |
 | Settings (6.4) | `ui/pages/settings/mod.rs` and one file per section: `general.rs`, `appearance.rs`, `providers.rs`, `local.rs`, `permissions.rs`, `keybindings.rs`, `context.rs`, `projects.rs`, `advanced.rs`, `about.rs` | `SettingsDraft`, `Config`, secrets status |
 | Model manager (6.5) | `ui/pages/models/mod.rs`, `installed.rs`, `catalog.rs`, `downloads.rs`, `running.rs` | `ModelsState`, jobs |
+| Usage (6.13) | `ui/pages/usage/**`, `ui/widgets/bars.rs`, `fx_usage.rs` | `low_view::app::usage::UsageModel`, `low_view::usage`, `Host::usage_*` |
 | Palette and switcher (6.6) | `ui/palette.rs`, `ui/switcher.rs` | `PaletteState` |
 | Notifications (6.7) | `effects.rs` (existing plan) | `Effect::Notify` |
 
