@@ -1088,3 +1088,36 @@ fn notices_and_errors_are_drawn_as_5_19_says() {
             .is_some()
     );
 }
+
+/// A user message shows Copy and "Rewind to here" under the pointer; rewinding asks first,
+/// in the rewind dialog, which asks the engine what would change.
+#[test]
+fn rewind_to_here_opens_the_rewind_dialog() {
+    let rec = Recorder::default();
+    let mut h = recorded(false, &rec);
+    h.state_mut().apply(&user(7, "Fix the flaky parser test"));
+    h.state_mut().apply(&answer(8, "Done."));
+    h.run_ok();
+    assert!(
+        h.query_by_label("Rewind to here").is_none(),
+        "only under the pointer"
+    );
+    let bubble = h
+        .query_all_by_value("Fix the flaky parser test")
+        .find(|n| n.accesskit_node().role() == Role::Label)
+        .expect("the bubble's text")
+        .rect();
+    h.hover_at(bubble.center());
+    h.run_ok();
+    assert!(h.query_by_label("Copy message").is_some());
+    h.get_by_label("Rewind to here").click();
+    h.run_ok();
+    assert!(h.query_by_label("Rewind to this message?").is_some());
+    assert!(
+        rec.0
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|o| matches!(o, Op::RewindPreview { to } if *to == ItemId(7)))
+    );
+}

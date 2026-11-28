@@ -13,25 +13,26 @@
 //! those parts lives behind the three seams named above, each called from one place. The
 //! interim header ([`SessionUi::header_area`]) and side panel
 //! ([`SessionUi::inspector_area`]) stay until the shell (E2) and the inspector (E5) take
-//! their places, and the rewind confirmation ([`SessionUi::rewind_dialog`]) until E5's
-//! dialog does.
+//! their places; the rewind dialog ([`SessionUi::rewind_dialog`], the inspector's) is
+//! shown from here until the shell shows it.
 //!
 //! Plain egui: it runs inside the app's window, and without any window in tests. It sends
 //! [`Op`]s through an [`OpSink`] (an engine handle in the app, a recorder in tests) and draws
 //! only when events arrive or, during a turn, as often as the status line's spinner steps.
 
+use crate::ui::inspector::{InspectorAction, RewindDialog, rewind};
 use crate::ui::session::composer;
 use crate::ui::session::transcript::{self, Action, Settings, Transcript};
 use crate::ui::theme::{self, Look, color};
-use crate::ui::widgets::{Dialog, DialogAction, DialogOutcome, Spinner};
+use crate::ui::widgets::Spinner;
 use egui::{RichText, Stroke};
 use low_core::engine::EngineHandle;
 use low_types::{
-    Decision, Event, ItemId, Level, Op, Pending, PermissionMode, PreviewKind, ReasoningLevel,
-    RequestId, Snapshot, TodoStatus,
+    Decision, Event, Level, Op, Pending, PermissionMode, PreviewKind, ReasoningLevel, RequestId,
+    Snapshot, TodoStatus,
 };
 use low_view::slash::{self, UiCommand};
-use low_view::{AppState, CellKind, Phase, Theme, UiPrefs};
+use low_view::{AppState, Phase, Theme, UiPrefs};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -83,8 +84,8 @@ pub struct SessionUi {
     embedded: bool,
     transcript: Transcript,
     settings: Settings,
-    /// "Rewind to here" was used on this message: the confirmation is open.
-    rewinding: Option<ItemId>,
+    /// The rewind dialog, opened by "Rewind to here".
+    rewind: RewindDialog,
     /// Move focus to the composer on the next frame (a suggestion was put in it).
     focus_composer: bool,
 }
@@ -133,7 +134,7 @@ impl SessionUi {
             embedded: false,
             transcript: Transcript::new(),
             settings: Settings::default(),
-            rewinding: None,
+            rewind: RewindDialog::default(),
             focus_composer: false,
         }
     }
@@ -383,7 +384,11 @@ impl SessionUi {
                 self.focus_composer = true;
             }
             Action::Op(op) => self.sink.send(op),
-            Action::Rewind(item) => self.rewinding = Some(item),
+            Action::Rewind(item) => {
+                if let Some(c) = self.state.cells.iter().find(|c| c.item == Some(item)) {
+                    self.rewind.open(item, &c.text);
+                }
+            }
             Action::ToggleThinking => self.toggle_thinking(),
             Action::OpenFile(path) => {
                 if self.state.changes.iter().any(|c| c.path == path) {
@@ -768,50 +773,25 @@ impl SessionUi {
             });
     }
 
-    /// The interim rewind confirmation for "Rewind to here" (ui-spec.md 6.10). The
-    /// inspector package's dialog (`ui/inspector/rewind.rs`, E5) takes its place.
+    /// The rewind dialog of "Rewind to here" (ui-spec.md 6.10): the inspector package's
+    /// (`ui/inspector/rewind.rs`). Once the shell keeps an `InspectorUi` per session and
+    /// calls `rewind::show` itself, the transcript's `Action::Rewind` goes to
+    /// `InspectorUi::open_rewind` there and this seam goes.
     fn rewind_dialog(&mut self, ctx: &egui::Context) {
-        let Some(item) = self.rewinding else {
-            return;
-        };
-        let text = self
-            .state
-            .cells
-            .iter()
-            .find(|c| c.kind == CellKind::User && c.item == Some(item))
-            .map(|c| c.text.lines().next().unwrap_or("").to_string());
-        let Some(first_line) = text else {
-            self.rewinding = None;
-            return;
-        };
-        let outcome = Dialog::new("rewind", "Rewind to this message?")
-            .text(format!(
-                "\u{201c}{first_line}\u{201d}\n\nMessages after this one leave the conversation, and the files LOW changed since go back. This cannot be undone."
-            ))
-            .destructive()
-            .action(DialogAction::cancel("Cancel"))
-            .action(DialogAction::main("Rewind"))
-            .show(ctx, |_| {});
-        match outcome {
-            Some(DialogOutcome::Action(1)) => {
-                self.sink.send(Op::Rewind {
-                    to: item,
-                    conversation: true,
-                    files: true,
-                });
-                if self.input.trim().is_empty()
-                    && let Some(c) = self.state.cells.iter().find(|c| c.item == Some(item))
-                {
-                    self.input = c.text.clone();
+        let mut out = Vec::new();
+        rewind::show(ctx, &self.state, &mut self.rewind, &mut out);
+        for a in out {
+            match a {
+                InspectorAction::Op(op) => self.sink.send(op),
+                // The message goes back into an empty composer; a draft is kept (the toast
+                // that offers the old message is the shell's).
+                InspectorAction::OldMessage(text) if self.input.trim().is_empty() => {
+                    self.input = text;
+                    self.focus_composer = true;
                 }
-                self.rewinding = None;
-                Dialog::reset(ctx, "rewind");
+                _ => {}
             }
-            Some(_) => {
-                self.rewinding = None;
-                Dialog::reset(ctx, "rewind");
-            }
-            None => {}
+            ctx.request_repaint();
         }
     }
 }
