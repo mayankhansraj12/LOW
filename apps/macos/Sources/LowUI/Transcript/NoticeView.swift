@@ -12,6 +12,22 @@ struct NoticeView: View {
     @Environment(\.look) private var look
 
     var body: some View {
+        switch SignIn.usageNotice(cell.text) {
+        case .limit?:
+            UsageLimitCard { [model] in model.openUsage() }
+        case .mention?:
+            VStack(alignment: .leading, spacing: Tokens.Space.sp6) {
+                notice
+                LowButton(SignIn.manageUsage, size: .small, icon: .external) {
+                    model.openUsage()
+                }
+            }
+        case nil:
+            notice
+        }
+    }
+
+    private var notice: some View {
         Group {
             switch cell.level {
             case .error:
@@ -63,6 +79,40 @@ struct NoticeView: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .textSelection(.enabled)
+    }
+}
+
+/// A ChatGPT plan's usage limit (OpenAI's UI guidelines, plan 3.7), as the compact card:
+/// a "ChatGPT" header keeps the identity visible, then "Usage limit reached", the line
+/// that sends the user to ChatGPT settings, and "Manage usage" as the primary and only
+/// action (LOW sells no credits).
+struct UsageLimitCard: View {
+    let open: () -> Void
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Card(padded: true) {
+            VStack(alignment: .leading, spacing: Tokens.Space.sp8) {
+                Text("ChatGPT")
+                    .lowFont(.micro)
+                    .foregroundStyle(look.color(.textMuted))
+                VStack(alignment: .leading, spacing: Tokens.Space.sp2) {
+                    Text(SignIn.limitTitle)
+                        .lowFont(.uiStrong)
+                        .foregroundStyle(look.color(.text))
+                    Text(SignIn.limitBody)
+                        .lowFont(.ui)
+                        .foregroundStyle(look.color(.textMuted))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                LowButton(SignIn.manageUsage, variant: .primary, size: .small, icon: .external) {
+                    open()
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(SignIn.limitTitle))
     }
 }
 

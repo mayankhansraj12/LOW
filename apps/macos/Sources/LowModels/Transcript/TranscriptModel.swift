@@ -436,6 +436,11 @@ import Observation
         env.clipboard.copy(text)
     }
 
+    /// "Manage usage" on a notice about ChatGPT plan usage: its settings in the browser.
+    public func openUsage() {
+        env.urls.open(SignIn.usageURL)
+    }
+
     /// "Copy reply": the markdown of the assistant cells of the turn whose reply ends at
     /// `index`.
     public func copyReply(endingAt index: Int) async {

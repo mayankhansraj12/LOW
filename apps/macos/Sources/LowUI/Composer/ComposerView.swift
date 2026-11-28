@@ -57,6 +57,10 @@ public struct ComposerView: View {
                 ModePicker(model: model)
                 ModelPicker(model: model)
                 if model.effortChoices != nil { EffortPicker(model: model) }
+                if model.usesChatGPTPlan {
+                    ChatGPTPlanBadge { [model] in model.openUsage() }
+                        .padding(.leading, Tokens.Space.sp6)
+                }
                 Spacer(minLength: Tokens.Space.sp8)
                 SendStopButtons(
                     controls: controls, send: { [model] in model.submit() },

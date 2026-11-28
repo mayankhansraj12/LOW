@@ -25,7 +25,7 @@ struct TranscriptViewTests {
         let long = (1...14).map { "line \($0)" }.joined(separator: "\n")
         session.reset(
             SessionState(
-                id: "s", cwd: "/p", totalCells: 12,
+                id: "s", cwd: "/p", totalCells: 14,
                 cells: [
                     Cell(index: 0, version: 1, kind: .user, text: long, item: 1),
                     Cell(
@@ -52,6 +52,13 @@ struct TranscriptViewTests {
                     Cell(
                         index: 11, version: 1, kind: .tool, title: "bash sleep 9", text: "zz",
                         streaming: true),
+                    Cell(
+                        index: 12, version: 1, kind: .notice, level: .error,
+                        text: "Usage limit reached. Review your plan or app limit in ChatGPT "
+                            + "settings: https://chatgpt.com/settings/usage"),
+                    Cell(
+                        index: 13, version: 1, kind: .notice, level: .warn,
+                        text: "Manage usage at https://chatgpt.com/settings/usage"),
                 ],
                 status: Status(busy: true, model: "local/m")))
         session.transcript.toggle(group: 2)

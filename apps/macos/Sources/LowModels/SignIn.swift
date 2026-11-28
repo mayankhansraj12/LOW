@@ -30,8 +30,79 @@ public enum SignIn {
         "Eligible AI requests in LOW use your ChatGPT plan. You can manage usage in ChatGPT "
         + "settings."
 
+    public static let firstTimeButton = "Got it"
+
+    /// Beside the model picker while the session's model uses the plan.
+    public static let badge = "Using ChatGPT plan"
+    public static let manageUsage = "Manage usage"
+
+    /// The usage-limit card (OpenAI's UI guidelines): Manage usage is its only action, as
+    /// LOW sells no credits.
+    public static let limitTitle = "Usage limit reached"
+    public static let limitBody = "Review your plan or app limit in ChatGPT settings."
+
+    /// "Add another ChatGPT account".
+    public static let addAccount = "Add another ChatGPT account"
+    public static let addAccountHelp =
+        "A name for the account in config.toml, such as chatgpt-work. Requests use the account "
+        + "of the model you choose; LOW never switches accounts by itself."
+
     /// Where plan usage is reviewed.
     public static let usageURL = URL(string: "https://chatgpt.com/settings/usage")!
+
+    /// What a notice says about plan usage, from its text: the host words a usage limit as
+    /// "Usage limit reached. Review your plan or app limit in ChatGPT settings: <url>", and
+    /// any notice that names the usage page gets "Manage usage".
+    public enum UsageNotice: Hashable, Sendable {
+        case limit
+        case mention
+    }
+
+    public static func usageNotice(_ text: String) -> UsageNotice? {
+        guard text.contains(usageURL.absoluteString) else { return nil }
+        return text.hasPrefix(limitTitle) ? .limit : .mention
+    }
+
+    /// Whether the model's provider (`chatgpt/<slug>`, or a slot of that type) is a
+    /// ChatGPT account the host lists: its requests use the plan.
+    public static func usesPlan(_ model: String, accounts: Set<String>) -> Bool {
+        guard let slash = model.firstIndex(of: "/") else { return false }
+        return accounts.contains(String(model[..<slash]))
+    }
+
+    /// The accounts whose models use the plan: those signed in with plan use allowed.
+    public static func planAccounts(_ keys: [KeyStatus]) -> Set<String> {
+        Set(keys.filter { isReady($0.account) }.map(\.provider))
+    }
+
+    /// The first-time sheet is shown once per account on this Mac, besides the host's own
+    /// `first_time`: returns whether to show it now, and remembers that it was.
+    @MainActor public static func welcomeOnce(_ result: SignInResult, defaults: any Defaults)
+        -> Bool
+    {
+        guard result.firstTime else { return false }
+        let who = "\(result.provider) \(name(result.account) ?? "")"
+        var shown = defaults.value([String].self, forKey: welcomedKey) ?? []
+        guard !shown.contains(who) else { return false }
+        shown.append(who)
+        defaults.setValue(shown, forKey: welcomedKey)
+        return true
+    }
+
+    static let welcomedKey = "chatgpt.welcomed"
+
+    /// A name for another ChatGPT account: letters, digits, `-` and `_`, not taken.
+    public static func checkName(_ name: String, taken: Set<String>) -> String? {
+        let name = name.trimmingCharacters(in: .whitespaces)
+        if name.isEmpty { return "Type a name." }
+        let allowed = name.unicodeScalars.allSatisfy {
+            ($0.isASCII && ($0.properties.isAlphabetic || $0.properties.numericType != nil))
+                || $0 == "-" || $0 == "_"
+        }
+        if !allowed { return "Use letters, digits, - and _ only." }
+        if taken.contains(name) { return "\(name) is taken already." }
+        return nil
+    }
 
     /// What to call an account: its label, else its email.
     public static func name(_ account: Account) -> String? {

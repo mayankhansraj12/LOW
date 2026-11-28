@@ -61,6 +61,9 @@ import Observation
     public private(set) var cwd = ""
     /// The models installed on this computer, for the model picker.
     public private(set) var localModels: [ComposerLocalModel] = []
+    /// The ChatGPT accounts whose models use the plan (`keys.status`), read with the
+    /// models when the session's model may be one of theirs.
+    public private(set) var planAccounts: Set<String> = []
     /// The completion popup, while it is open.
     public private(set) var completion: ComposerCompletion?
     /// A mode asked for and not yet confirmed by the host, so Shift+Tab pressed twice
@@ -689,10 +692,30 @@ import Observation
         }
     }
 
-    /// Fill the model picker's "On this computer" group.
+    /// Fill the model picker's "On this computer" group, and learn whether the model uses
+    /// a ChatGPT plan.
     public func loadModels() async {
+        if ComposerModel.mayUsePlan(model), let keys = try? await client.keyStatus() {
+            planAccounts = SignIn.planAccounts(keys)
+        }
         guard let overview = try? await client.modelsOverview() else { return }
         localModels = ComposerLocalModel.of(overview)
+    }
+
+    /// The model is not one of the providers that take a key or run locally, so it may be
+    /// a ChatGPT account's.
+    nonisolated static func mayUsePlan(_ model: String) -> Bool {
+        guard let slash = model.firstIndex(of: "/") else { return false }
+        let provider = model[..<slash]
+        return !["anthropic", "openai", "openrouter", "ollama", "local"].contains(provider)
+    }
+
+    /// "Using ChatGPT plan · Manage usage" shows beside the model picker.
+    public var usesChatGPTPlan: Bool { SignIn.usesPlan(model, accounts: planAccounts) }
+
+    /// "Manage usage": ChatGPT's usage settings in the browser.
+    public func openUsage() {
+        env.urls.open(SignIn.usageURL)
     }
 
     /// Another model in the model picker: the app reopens this session with it, or starts
