@@ -257,7 +257,7 @@ import Observation
             // A new host: downloads that were running were cut off, and servers may be gone.
             Task {
                 if let list = try? await client.jobs() { replace(list) }
-                await refreshOverview()
+                await refreshOverviewIfLoaded()
             }
         default:
             break

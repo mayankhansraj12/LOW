@@ -206,7 +206,8 @@ import Observation
         set(\.busy, status.busy)
         set(\.lastTurn, status.lastTurn)
         set(\.modelName, status.model)
-        set(\.isLocal, status.server != nil)
+        // A local model that has not loaded yet has no server, and is still local.
+        set(\.isLocal, status.server != nil || ModelRef(status.model)?.provider == "local")
         let tps = status.server != nil && status.meter.readTps > 0 ? status.meter.readTps : nil
         set(\.readTps, tps)
         set(\.contextWindow, status.meter.window)
