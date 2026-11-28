@@ -15,12 +15,12 @@ struct EarlierButton: View {
     }
 
     /// "Show 100 earlier messages".
-    static func title(_ count: Int) -> String {
+    nonisolated static func title(_ count: Int) -> String {
         "Show \(TranscriptFormat.count(count)) earlier " + (count == 1 ? "message" : "messages")
     }
 
     /// "1,240 in all".
-    static func total(_ total: Int) -> String {
+    nonisolated static func total(_ total: Int) -> String {
         "\(TranscriptFormat.count(total)) in all"
     }
 
