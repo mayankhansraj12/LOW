@@ -45,7 +45,7 @@ public struct MarkdownCode: Hashable {
     public var lang: String
     /// The code as typed, for Copy.
     public var source: String
-    /// The code in `code` type, coloured by syntax class when it may be.
+    /// The code in `code` type, coloured by syntax class when it may be, comments italic.
     public var text: AttributedString
     public var lines: Int
     /// Its syntax classes are drawn (5.22: a complete block of at most 400 lines, not in
@@ -269,7 +269,9 @@ public struct MarkdownRenderer {
         var text = AttributedString()
         for span in block.spans {
             var part = AttributedString(span.t)
-            part.font = look.font(.code)
+            // Comments are italic (3.3).
+            let comment = colored && span.c == .comment
+            part.font = comment ? look.font(.code).italic() : look.font(.code)
             part.foregroundColor = look.color(colored ? MarkdownRenderer.role(span.c) : .code)
             text += part
         }
@@ -277,7 +279,8 @@ public struct MarkdownRenderer {
             block: index, lang: lang, source: source, text: text, lines: lines, colored: colored)
     }
 
-    /// The colour role of a syntax class (`[syntax]`, 3.3); plain code is `code`.
+    /// The colour role of a syntax class (`[syntax]`, 3.3); plain code is `code`. The host
+    /// classes code with `low_view::highlight`; the app has no lexer of its own.
     public static func role(_ tok: Tok?) -> ColorRole {
         guard let tok, tok != .unknown, let name = Tokens.syntax[tok.rawValue],
             let role = ColorRole(rawValue: name)

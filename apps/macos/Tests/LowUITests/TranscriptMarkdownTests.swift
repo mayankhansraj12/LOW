@@ -110,7 +110,12 @@ struct TranscriptMarkdownTests {
         #expect(colours["7"] == look.color(.warning))
         #expect(colours[")?;"] == look.color(.textMuted))
         #expect(colours[" (rest, n): (&"] == look.color(.code))
-        #expect(runs(code.text).allSatisfy { $0.font == look.font(.code) })
+        #expect(
+            runs(code.text).allSatisfy {
+                $0.font == look.font(.code)
+                    || ($0.color == look.color(.thinking)
+                        && $0.font == look.font(.code).italic())
+            })
 
         // The quote: italic text_muted; its bold word in text_strong.
         let quoteRuns = runs(quote)
