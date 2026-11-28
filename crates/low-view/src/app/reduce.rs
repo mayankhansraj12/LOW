@@ -138,7 +138,10 @@ fn host(m: &mut AppModel, e: AppEvent) -> Vec<Effect> {
             if m.clock.unix > 0 {
                 m.activity.insert(id.clone(), m.clock.unix);
             }
-            notify::status(m, &id, previous, status, detail.as_deref())
+            let mut fx = notify::status(m, &id, previous, status, detail.as_deref());
+            // A run that ended changes the Usage page's figures.
+            fx.extend(super::usage::status_changed(m, previous, status));
+            fx
         }
         AppEvent::Titled { id, title } => {
             for list in m.sessions.values_mut() {
@@ -193,6 +196,10 @@ fn host(m: &mut AppModel, e: AppEvent) -> Vec<Effect> {
 }
 
 fn job_event(m: &mut AppModel, id: JobId, event: JobEvent) -> Vec<Effect> {
+    // The Usage screen's import of older sessions.
+    if let Some(fx) = super::usage::job_event(m, id, &event) {
+        return fx;
+    }
     let event = match super::settings::job_event(m, id, event) {
         Ok(fx) => return fx,
         Err(event) => event,
