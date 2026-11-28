@@ -786,6 +786,61 @@ fn the_status_line_follows_5_18_for_each_phase() {
     assert_eq!(status(&h), "Loading bonsai-2.5-27b · needs 7.9 of 10.6 GB");
 }
 
+/// A compaction says "Compacting" over the phase its summary is in, with the clock as
+/// its value, and its clock ticks (ui-spec.md 5.18, 12.7).
+#[test]
+fn a_compaction_says_compacting_with_its_clock() {
+    let mut h = harness(Session::new(snapshot(false)));
+    h.run();
+    let apply = |h: &mut Harness<'_, Session>, e: Event| {
+        h.state_mut().state.apply(&e);
+        h.run_steps(2);
+    };
+    apply(&mut h, Event::TurnStarted { turn: 1 });
+    apply(
+        &mut h,
+        Event::CompactionStarted(low_types::Compaction {
+            tokens: 40_000,
+            in_turn: true,
+        }),
+    );
+    assert_eq!(status_name(&h), "Compacting");
+    assert_eq!(status(&h), "Compacting · 0:00", "the clock is the value");
+    assert!(h.query_by_label("Working").is_some(), "the spinner turns");
+    let delay = root_repaint_delay(&h);
+    assert!(
+        delay <= Duration::from_secs(1),
+        "the clock asks for a frame within a second: {delay:?}"
+    );
+    // The summary is read and written under it: still Compacting.
+    apply(
+        &mut h,
+        Event::ReadProgress(ReadProgressInfo {
+            processed: 4100,
+            total: 8100,
+            cached: 0,
+            tok_per_s: 128.0,
+        }),
+    );
+    assert_eq!(status_name(&h), "Compacting");
+    apply(
+        &mut h,
+        Event::BlockStart {
+            index: 0,
+            kind: BlockKind::Text,
+        },
+    );
+    assert_eq!(status(&h), "Compacting · 0:00");
+    apply(
+        &mut h,
+        Event::CompactionFinished {
+            ok: true,
+            stats: None,
+        },
+    );
+    assert_eq!(status(&h), "Waiting for the model · 0:00");
+}
+
 fn context(used: u32) -> ContextMeter {
     ContextMeter {
         window: 64_000,

@@ -314,17 +314,23 @@ pub enum Activity<'a> {
     /// A tool waits for the user's decision, and meanwhile the model serves the session
     /// it was lent to (ui-spec.md 6.8).
     ApprovalLent,
+    /// The model sums up the conversation for a new epoch, whatever phase that is in.
+    Compacting,
 }
 
 impl<'a> Activity<'a> {
-    /// What a session's state says it is doing: a local model that loads first. It cannot
-    /// know how fast a reply is written; callers that know use that variant.
+    /// What a session's state says it is doing: a local model that loads first, then a
+    /// compaction over whatever phase it is in. It cannot know how fast a reply is
+    /// written; callers that know use that variant.
     pub fn of(state: &'a AppState) -> Activity<'a> {
         if let Some(l) = &state.loading {
             return Self::Loading {
                 model: &l.model,
                 needs: l.needed_mib.zip(l.budget_mib),
             };
+        }
+        if state.compaction.is_some() {
+            return Self::Compacting;
         }
         match &state.phase {
             Phase::Idle => state.last_turn.as_ref().map_or(Self::Fresh, Self::Done),
@@ -490,6 +496,7 @@ pub fn status_line(activity: Activity<'_>, elapsed_secs: f64) -> StatusLine {
             " · the model is serving another session".into(),
             false,
         ),
+        Activity::Compacting => line(spin, "Compacting".into(), clock, true),
     }
 }
 
@@ -1039,7 +1046,7 @@ mod tests {
         use LineGlyph::*;
         // Activity, seconds in it, glyph, text, the muted part, stops.
         type Row<'a> = (Activity<'a>, f64, Option<LineGlyph>, &'a str, &'a str, bool);
-        let rows: [Row; 14] = [
+        let rows: [Row; 15] = [
             (
                 Activity::Fresh,
                 0.0,
@@ -1163,6 +1170,14 @@ mod tests {
                 " · the model is serving another session",
                 false,
             ),
+            (
+                Activity::Compacting,
+                5.0,
+                Some(Spinner),
+                "Compacting",
+                " · 0:05",
+                true,
+            ),
         ];
         for (activity, secs, glyph, text, detail, stops) in rows {
             let line = status_line(activity, secs);
@@ -1200,13 +1215,10 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_activity_follows_the_session_state() {
-        use low_types::{
-            AskRequest, BlockKind, Event, ModelRef, PermissionMode, RequestId, SessionId,
-            SessionInfo, SessionStats, Snapshot, StopReason,
-        };
-        let mut s = AppState::new(
+    /// A fresh session's state on a local model.
+    fn session_state() -> AppState {
+        use low_types::{ModelRef, PermissionMode, SessionId, SessionInfo, SessionStats, Snapshot};
+        AppState::new(
             &Snapshot {
                 session: SessionInfo {
                     id: SessionId("s".into()),
@@ -1236,7 +1248,53 @@ mod tests {
                 price: None,
             },
             false,
+        )
+    }
+
+    #[test]
+    fn a_compaction_shows_over_the_phase_and_under_a_loading_model() {
+        use low_types::{Compaction, Event, ServerEvent};
+        let mut s = session_state();
+        s.apply(&Event::TurnStarted { turn: 1 });
+        s.apply(&Event::CompactionStarted(Compaction {
+            tokens: 40_000,
+            in_turn: true,
+        }));
+        assert_eq!(Activity::of(&s), Activity::Compacting);
+        // The summary is read and written under it: still Compacting.
+        s.apply(&Event::ReadProgress(ReadProgressInfo {
+            processed: 10,
+            total: 20,
+            cached: 0,
+            tok_per_s: 5.0,
+        }));
+        assert!(s.reading.is_some());
+        assert_eq!(Activity::of(&s), Activity::Compacting);
+        let line = status_line(Activity::of(&s), 5.0);
+        assert_eq!(line.spoken(), "Compacting · 0:05");
+        assert!(line.stops);
+        // A local model that loads comes before it.
+        s.apply(&Event::Server(ServerEvent::Loading { model: "m".into() }));
+        assert_eq!(
+            Activity::of(&s),
+            Activity::Loading {
+                model: "m",
+                needs: None
+            }
         );
+        s.apply(&Event::Server(ServerEvent::Ready { ctx: 8192, port: 1 }));
+        assert_eq!(Activity::of(&s), Activity::Compacting);
+        s.apply(&Event::CompactionFinished {
+            ok: true,
+            stats: None,
+        });
+        assert_eq!(Activity::of(&s), Activity::Waiting);
+    }
+
+    #[test]
+    fn the_activity_follows_the_session_state() {
+        use low_types::{AskRequest, BlockKind, Event, RequestId, StopReason};
+        let mut s = session_state();
         assert_eq!(Activity::of(&s), Activity::Fresh);
         s.apply(&Event::TurnStarted { turn: 1 });
         assert_eq!(Activity::of(&s), Activity::Waiting);

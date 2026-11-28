@@ -63,6 +63,7 @@ fn ticks(activity: Activity<'_>) -> bool {
             | Activity::Thinking
             | Activity::Writing(_)
             | Activity::Tool(_)
+            | Activity::Compacting
     )
 }
 
