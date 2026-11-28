@@ -2430,8 +2430,8 @@ A secondary button: "Open the model manager".
 **Permissions.**
 
 - "Default mode": three radio cards (Plan, Ask, Accept edits) with the descriptions of the
-  mode picker (5.17). Under them: "Auto mode exists only when LOW is started with
-  `--dangerously-auto`." Stored as `permissions.default_mode`.
+  mode picker (5.17). Under them: "Auto mode is offered when the sandbox is on and its
+  check passes; otherwise only when LOW is started with `--dangerously-auto`." Stored as `permissions.default_mode`.
 - "Rules": three cards, "Allow", "Ask first", "Deny". Each lists its rules as rows 32
   high, the rule in `code_small`, a small `trash` icon button at the right; the last row
   is a field (mono, placeholder `bash(cargo test*)`) and an "Add" button. A rule that does

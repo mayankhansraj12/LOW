@@ -289,8 +289,8 @@ pub const RULES_HELP: &str =
 pub const RULE_PLACEHOLDER: &str = "bash(cargo test*)";
 
 /// The line under the default mode's cards.
-pub const AUTO_MODE_NOTE: &str =
-    "Auto mode exists only when LOW is started with --dangerously-auto.";
+pub const AUTO_MODE_NOTE: &str = "Auto mode is offered when the sandbox is on and its check \
+passes; otherwise only when LOW is started with --dangerously-auto.";
 
 /// The detail of "Run commands in the OS sandbox".
 pub const SANDBOX_HELP: &str = "Commands can write only to the project, LOW's session and \
