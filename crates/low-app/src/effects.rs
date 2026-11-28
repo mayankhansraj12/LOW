@@ -6,7 +6,11 @@
 use crate::bus::{Bus, Inbound, OpenedView};
 use crate::setup::Setup;
 use low_core::host::Host;
+use low_core::settings::{self, KeyOrigin};
 use low_types::{JobSpec, OpenSession, ProjectId, SessionId};
+use low_view::app::settings::{
+    Facts, KeyFrom, KeyRow, Loaded, SettingsEffect, SettingsJob, SettingsOutcome,
+};
 use low_view::app::{AppAction, Effect, HostChange, JobPurpose, Notification, Outcome};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
@@ -24,7 +28,7 @@ pub trait Picker: Send + Sync {
     fn pick_folder(&self) -> Option<PathBuf>;
     /// A `.gguf` model file.
     fn pick_model_file(&self) -> Option<PathBuf>;
-    /// A program: llama-server, for onboarding's "Locate…".
+    /// A program: llama-server, for onboarding's and Settings' "Locate…".
     fn pick_program(&self) -> Option<PathBuf> {
         None
     }
@@ -283,6 +287,7 @@ impl Executor {
             Effect::SaveState => {}
             // The shell takes these before they get here (`Shell::request`).
             Effect::Request(_) => {}
+            Effect::Settings(e) => return self.settings(e, ctx),
         }
         None
     }
@@ -303,6 +308,105 @@ impl Executor {
                 default_model: cfg.default_model.clone(),
                 models_dir: low_core::config::Paths::pretty(&paths.models_dir()),
             }));
+        });
+    }
+
+    /// Settings' effects (ui-spec.md 6.4). Writes go one at a time, in order, with the
+    /// other config writes; what is known at once (a rule's check, a chosen file, a job's
+    /// id) is returned.
+    fn settings(&self, e: SettingsEffect, ctx: &egui::Context) -> Option<Outcome> {
+        use SettingsEffect as E;
+        let now = |o: SettingsOutcome| Some(Outcome::Settings(o));
+        match e {
+            E::Load => self.blocking(|h, s| {
+                Outcome::Settings(SettingsOutcome::Loaded(Box::new(settings_load(h, s))))
+            }),
+            E::LoadKeys => self.blocking(|h, s| {
+                Outcome::Settings(SettingsOutcome::Keys(key_rows(&h.config(), s.keys())))
+            }),
+            e @ (E::Set { .. }
+            | E::Prefs { .. }
+            | E::SaveKey { .. }
+            | E::RemoveKey(_)
+            | E::SaveServer { .. }) => {
+                let _ = self.writes.send(Effect::Settings(e));
+            }
+            E::TestKey(provider) => self.blocking(move |h, s| {
+                // Reading the key may wait on the keychain; the key goes to the job only.
+                let cfg = h.config();
+                let kind = settings::provider_kind(&cfg, &provider);
+                let env = cfg
+                    .providers
+                    .get(&provider)
+                    .and_then(|p| p.api_key_env.clone());
+                let job = SettingsJob::KeyTest(provider.clone());
+                match s.keys().lookup(&provider, kind, env.as_deref()) {
+                    Some((key, _)) => Outcome::Settings(SettingsOutcome::JobStarted {
+                        id: h.start_job(JobSpec::ValidateKey {
+                            provider,
+                            key: key.expose().to_string(),
+                        }),
+                        job,
+                    }),
+                    None => Outcome::Settings(SettingsOutcome::JobFailed {
+                        job,
+                        error: "No key is saved for this provider.".into(),
+                    }),
+                }
+            }),
+            E::ListModels(provider) => {
+                let id = self.host.start_job(JobSpec::ListModels {
+                    provider: provider.clone(),
+                });
+                return now(SettingsOutcome::JobStarted {
+                    id,
+                    job: SettingsJob::ServerList(provider),
+                });
+            }
+            E::CheckRule { list, rule } => return now(check_rule(list, rule)),
+            E::PickFolder => {
+                return now(SettingsOutcome::FolderPicked(self.picker.pick_folder()));
+            }
+            E::PickProgram => {
+                return now(SettingsOutcome::ProgramPicked(self.picker.pick_program()));
+            }
+            E::AddProject => {
+                if let Some(path) = self.picker.pick_folder() {
+                    self.quietly(move |h, _| {
+                        h.add_project(&path).err().map(|e| {
+                            Outcome::Settings(SettingsOutcome::ProjectFailed(format!(
+                                "Could not add {}: {e}",
+                                path.display()
+                            )))
+                        })
+                    });
+                }
+            }
+            E::UpdateProject { id, flags } => self.quietly(move |h, _| {
+                h.set_project_flags(&id, flags).err().map(|e| {
+                    Outcome::Settings(SettingsOutcome::ProjectFailed(format!(
+                        "Could not change the project: {e}"
+                    )))
+                })
+            }),
+            E::RemoveProject(id) => self.quietly(move |h, _| {
+                h.remove_project(&id);
+                None
+            }),
+            E::Reveal(path) => {
+                ctx.open_url(egui::OpenUrl::new_tab(format!("file://{}", path.display())));
+            }
+        }
+        None
+    }
+
+    /// [`Self::blocking`] for work that reports only when it fails.
+    fn quietly(&self, f: impl FnOnce(&Host, &Setup) -> Option<Outcome> + Send + 'static) {
+        let (host, setup, bus) = (self.host.clone(), self.setup.clone(), self.bus.clone());
+        self.rt.spawn_blocking(move || {
+            if let Some(o) = f(&host, &setup) {
+                bus.action(AppAction::Done(o));
+            }
         });
     }
 
@@ -389,6 +493,206 @@ fn write(setup: &Setup, host: &Host, e: Effect) -> Option<Outcome> {
             model,
             tokens,
         } => Outcome::ProviderAdded(reload(setup.set_model_window(&provider, &model, tokens))),
+        Effect::Settings(e) => Outcome::Settings(settings_write(setup, host, e)?),
+        _ => return None,
+    })
+}
+
+// ---------------------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------------------
+
+/// A rule as the engine reads it; answered at once.
+pub fn check_rule(list: String, rule: String) -> SettingsOutcome {
+    let result = settings::rule_check(&rule);
+    SettingsOutcome::RuleChecked { list, rule, result }
+}
+
+/// Where each provider's key comes from, never the key.
+fn key_rows(cfg: &low_core::config::Config, keys: &low_core::secrets::Keys) -> Vec<KeyRow> {
+    settings::key_status(cfg, keys)
+        .into_iter()
+        .map(|k| KeyRow {
+            provider: k.provider,
+            from: match k.origin {
+                KeyOrigin::Env(var) => KeyFrom::Env(var),
+                KeyOrigin::Keychain => KeyFrom::Keychain,
+                KeyOrigin::File => KeyFrom::File,
+                KeyOrigin::Missing => KeyFrom::Missing,
+            },
+        })
+        .collect()
+}
+
+fn env_set(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|v| !v.is_empty())
+}
+
+/// A program on the `PATH`.
+fn on_path(name: &str) -> Option<PathBuf> {
+    let exe = if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    };
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|d| d.join(&exe))
+        .find(|p| p.is_file())
+}
+
+/// Everything the Settings pages show: config.toml, the keys, the themes, and what is
+/// known of this computer.
+pub fn settings_load(host: &Host, setup: &Setup) -> Loaded {
+    use low_core::config::Paths;
+    let paths = host.paths();
+    let (cfg, error) = settings::get(paths);
+    let themes_dir = paths.themes_dir();
+    let themes: Vec<low_view::Theme> = low_view::theme::names(&themes_dir)
+        .iter()
+        .filter_map(|n| low_view::theme::find(&themes_dir, n).ok())
+        .collect();
+    let prefs_file = paths.state.join("ui.toml");
+    let prefs = low_view::UiPrefs::load(&prefs_file);
+    let no_color = env_set("NO_COLOR");
+    let chosen = prefs.theme.clone().unwrap_or_else(|| cfg.ui.theme.clone());
+    let theme = if no_color {
+        "mono".to_string()
+    } else {
+        low_view::theme::find(&themes_dir, &chosen)
+            .map(|t| t.name)
+            .unwrap_or_else(|_| "low-dark".into())
+    };
+    let show_thinking = if prefs_file.exists() {
+        prefs.show_thinking
+    } else {
+        cfg.ui.show_thinking
+    };
+    let configured: Vec<&std::path::Path> =
+        cfg.local.server_binary.as_deref().into_iter().collect();
+    let facts = Facts {
+        no_color,
+        hf_token: env_set("HF_TOKEN"),
+        low_command: on_path("low").map(|p| Paths::pretty(&p)),
+        server_binary: low_local::binary::discover(&configured).map(|p| Paths::pretty(&p)),
+        total_ram_mib: total_ram_mib(),
+        config_file: paths.config_file().display().to_string(),
+        themes_dir: themes_dir.display().to_string(),
+        sessions_dir: paths.sessions_dir().display().to_string(),
+        logs_dir: paths.logs_dir().display().to_string(),
+        models_dir: paths.models_dir().display().to_string(),
+        credentials_file: "credentials.toml".into(),
+        version: env!("CARGO_PKG_VERSION").into(),
+        missing: host
+            .projects()
+            .into_iter()
+            .filter(|p| !p.path.is_dir())
+            .map(|p| p.id)
+            .collect(),
+    };
+    Loaded {
+        config: serde_json::to_value(&cfg).unwrap_or_default(),
+        error,
+        keys: key_rows(&cfg, setup.keys()),
+        themes,
+        theme,
+        show_thinking,
+        facts,
+    }
+}
+
+/// The computer's memory in MiB, for `low_memory = "auto"` (ui-spec.md 10.3).
+#[cfg(feature = "native")]
+pub fn total_ram_mib() -> Option<u64> {
+    use sysinfo::{MemoryRefreshKind, RefreshKind, System};
+    static TOTAL: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    *TOTAL.get_or_init(|| {
+        let ram = RefreshKind::nothing().with_memory(MemoryRefreshKind::nothing().with_ram());
+        System::new_with_specifics(ram)
+            .ok()
+            .map(|sys| sys.total_memory() / (1024 * 1024))
+            .filter(|&mib| mib > 0)
+    })
+}
+
+/// Unknown without the window's dependencies, so `auto` leaves low-memory mode off.
+#[cfg(not(feature = "native"))]
+pub fn total_ram_mib() -> Option<u64> {
+    None
+}
+
+/// Settings' writes, on the writes thread. The host re-reads config.toml after each.
+fn settings_write(setup: &Setup, host: &Host, e: SettingsEffect) -> Option<SettingsOutcome> {
+    use SettingsEffect as E;
+    let paths = host.paths();
+    let reload =
+        |r: Result<(), String>| r.and_then(|()| host.reload_config().map_err(|e| e.to_string()));
+    Some(match e {
+        E::Set { key, value } => {
+            let result = match settings::toml_value(&value, false) {
+                Some(v) => settings::set(paths, &key, v).map_err(|e| e.to_string()),
+                None => Err(format!("{key} cannot be taken out of config.toml here.")),
+            };
+            SettingsOutcome::Saved {
+                key,
+                value,
+                result: reload(result),
+            }
+        }
+        E::Prefs {
+            theme,
+            show_thinking,
+        } => {
+            let file = paths.state.join("ui.toml");
+            let themes_dir = paths.themes_dir();
+            let result = theme
+                .map(|n| low_view::theme::find(&themes_dir, &n).map(|t| t.name))
+                .transpose()
+                .and_then(|theme| {
+                    let shown = host.config().ui.show_thinking;
+                    low_view::UiPrefs::change(&file, shown, theme, show_thinking)
+                        .map_err(|e| format!("Cannot write {}: {e}", file.display()))
+                });
+            SettingsOutcome::Prefs(result)
+        }
+        E::SaveKey { provider, key } => {
+            let result =
+                settings::check_provider(&provider).and_then(|()| setup.store_key(&provider, &key));
+            SettingsOutcome::KeySaved { provider, result }
+        }
+        E::RemoveKey(provider) => {
+            let result = settings::check_provider(&provider).and_then(|()| {
+                setup
+                    .keys()
+                    .remove(&provider)
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            });
+            SettingsOutcome::KeyRemoved { provider, result }
+        }
+        E::SaveServer {
+            name,
+            address,
+            key,
+            new,
+        } => {
+            let result = if new {
+                setup.add_provider(&name, &address, key.as_ref())
+            } else {
+                settings::set(
+                    paths,
+                    &format!("providers.{name}.base_url"),
+                    toml::Value::String(address),
+                )
+                .map_err(|e| e.to_string())
+                .and_then(|()| match &key {
+                    Some(k) => setup.store_key(&name, k),
+                    None => Ok(()),
+                })
+            };
+            let result =
+                reload(result).map(|()| serde_json::to_value(host.config()).unwrap_or_default());
+            SettingsOutcome::ServerSaved { name, result }
+        }
         _ => return None,
     })
 }

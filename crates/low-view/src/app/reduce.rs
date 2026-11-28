@@ -149,6 +149,10 @@ fn host(m: &mut AppModel, e: AppEvent) -> Vec<Effect> {
 }
 
 fn job_event(m: &mut AppModel, id: JobId, event: JobEvent) -> Vec<Effect> {
+    let event = match super::settings::job_event(m, id, event) {
+        Ok(fx) => return fx,
+        Err(event) => event,
+    };
     // Every pull has a row in the model manager, whichever page started it; a model it
     // added changes the overview.
     let mut fx = Vec::new();
@@ -561,6 +565,7 @@ pub(super) fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
         UiAction::Invoke(a) => overlays::invoke(m, a),
         UiAction::WindowFocus(focused) => notify::focus(m, focused),
         UiAction::Models(a) => models(m, a),
+        UiAction::Settings(a) => super::settings::reduce(m, a),
     }
 }
 
@@ -961,6 +966,7 @@ fn done(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
             m.models.files.insert(key, list);
             Vec::new()
         }
+        Outcome::Settings(o) => super::settings::done(m, o),
     }
 }
 

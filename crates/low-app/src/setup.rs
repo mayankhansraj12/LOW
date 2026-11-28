@@ -58,6 +58,11 @@ impl Setup {
         self
     }
 
+    /// The keys, with the same keychain as the host's jobs (Settings › Providers).
+    pub fn keys(&self) -> &Keys {
+        &self.keys
+    }
+
     /// llama-server is here (or, with `None`, nowhere) instead of where it is found.
     pub fn with_server(mut self, server: Option<PathBuf>) -> Self {
         self.server = Some(server);

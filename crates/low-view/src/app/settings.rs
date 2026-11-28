@@ -1,0 +1,3208 @@
+//! Settings (ui-spec.md 6.4): every row of every section as data, the page's state, and
+//! how each change is written.
+//!
+//! [`ROWS`] holds the rows of 6.4 with their labels, controls and where each value is kept;
+//! the pages draw from it and search reads its words. [`Settings`] is the state the route
+//! keeps in the [`AppModel`]: the section, the search, the configuration as the controls
+//! show it (every change applied at once), the drafts of fields, errors per row and the
+//! writes on the way. Every change is written at once, in place, keeping the user's
+//! comments; a write that fails puts the reason in the banner and the control returns to
+//! the value last accepted.
+//!
+//! The keyboard map of Keybindings is [`shortcuts`]: a small table of 7.1 until the shared
+//! keymap module exists, after which its names, defaults and conflicts come from there.
+
+use super::action::{ApiKey, Effect};
+use super::model::{AppModel, Route};
+use super::onboarding::Step;
+use crate::Theme;
+use low_types::{JobEvent, JobId, KeyCheck, KeyCheckResult, ModelList, ProjectFlags, ProjectId};
+use serde_json::{Map, Value};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::PathBuf;
+
+// ---------------------------------------------------------------------------------------
+// Sections and rows
+// ---------------------------------------------------------------------------------------
+
+/// The sections of Settings, in the navigation's order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Section {
+    #[default]
+    General,
+    Appearance,
+    Providers,
+    LocalModels,
+    Permissions,
+    Keybindings,
+    Context,
+    Projects,
+    Advanced,
+    About,
+}
+
+impl Section {
+    pub const ALL: [Section; 10] = [
+        Section::General,
+        Section::Appearance,
+        Section::Providers,
+        Section::LocalModels,
+        Section::Permissions,
+        Section::Keybindings,
+        Section::Context,
+        Section::Projects,
+        Section::Advanced,
+        Section::About,
+    ];
+
+    /// The navigation row's label and the page's title.
+    pub fn title(self) -> &'static str {
+        match self {
+            Section::General => "General",
+            Section::Appearance => "Appearance",
+            Section::Providers => "Providers",
+            Section::LocalModels => "Local models",
+            Section::Permissions => "Permissions",
+            Section::Keybindings => "Keybindings",
+            Section::Context => "Context",
+            Section::Projects => "Projects",
+            Section::Advanced => "Advanced",
+            Section::About => "About",
+        }
+    }
+
+    /// The navigation row's icon, by its name in the token file.
+    pub fn icon(self) -> &'static str {
+        match self {
+            Section::General => "settings",
+            Section::Appearance => "contrast",
+            Section::Providers => "key",
+            Section::LocalModels => "chip",
+            Section::Permissions => "shield",
+            Section::Keybindings => "keyboard",
+            Section::Context => "context",
+            Section::Projects => "folder",
+            Section::Advanced => "terminal",
+            Section::About => "info",
+        }
+    }
+
+    /// The lines under the page's title. 6.4 words them for Providers only (its mockup).
+    pub fn intro(self) -> Option<&'static str> {
+        match self {
+            Section::Providers => Some(
+                "Where models come from. Keys are kept in the system keychain or read from \
+                 your environment, never from config.toml.",
+            ),
+            _ => None,
+        }
+    }
+}
+
+/// A value in the rows table: what a choice or a toggle stores.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum V {
+    Str(&'static str),
+    Int(i64),
+    Bool(bool),
+    /// Left out of config.toml (the schema's default).
+    Null,
+}
+
+impl V {
+    pub fn json(self) -> Value {
+        match self {
+            V::Str(s) => Value::String(s.into()),
+            V::Int(i) => Value::from(i),
+            V::Bool(b) => Value::Bool(b),
+            V::Null => Value::Null,
+        }
+    }
+}
+
+/// One choice of a segmented control, picker or group of radio cards.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Choice {
+    pub value: V,
+    pub label: &'static str,
+    /// A radio card's description.
+    pub detail: Option<&'static str>,
+}
+
+const fn c(value: V, label: &'static str) -> Choice {
+    Choice {
+        value,
+        label,
+        detail: None,
+    }
+}
+
+/// The control a row has.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Control {
+    /// A toggle storing `on` or `off`.
+    Toggle {
+        on: V,
+        off: V,
+    },
+    Segmented(&'static [Choice]),
+    /// An outlined picker.
+    Picker(&'static [Choice]),
+    RadioCards(&'static [Choice]),
+    /// A number field with its unit and range.
+    Number {
+        unit: &'static str,
+        min: i64,
+        max: i64,
+    },
+    /// "Automatic" or "Fixed", and with Fixed a number field (`local.port`).
+    Port,
+    /// The grid of theme cards.
+    Themes,
+    /// A picker of the themes.
+    ThemePicker,
+    /// A picker of the models known.
+    Models,
+    /// A list of permission rules, each checked by the engine's parser before it is added.
+    Rules,
+    /// A list of folders, added with the folder chooser.
+    Folders,
+    /// A list of names typed into a field.
+    Names,
+    /// A path shown read-only, with "Locate…".
+    Path,
+    /// Shown, not changed.
+    Fact,
+    /// Buttons only.
+    Actions,
+}
+
+/// Where a row's value is kept.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Store {
+    /// A key of config.toml by its dotted path.
+    Config(&'static str),
+    /// `ui.toml`'s `theme`.
+    PrefsTheme,
+    /// `ui.toml`'s `show_thinking`.
+    PrefsShowThinking,
+    /// Nothing is kept ("n/a" in 6.4).
+    None,
+    /// 6.4 names a place config.toml does not have, so the row cannot be changed.
+    Unavailable(&'static str),
+}
+
+/// One row of a Settings page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Row {
+    /// The config key for rows that store one, else a name of its own.
+    pub id: &'static str,
+    pub section: Section,
+    /// The `subheading` title of the group of cards the row starts or sits in.
+    pub group: Option<&'static str>,
+    pub label: &'static str,
+    /// The description under the label, or the help line under the control.
+    pub detail: Option<&'static str>,
+    pub control: Control,
+    pub store: Store,
+}
+
+impl Row {
+    /// The config.toml key, for rows kept there.
+    pub fn key(&self) -> Option<&'static str> {
+        match self.store {
+            Store::Config(k) => Some(k),
+            _ => None,
+        }
+    }
+
+    pub fn choices(&self) -> &'static [Choice] {
+        match self.control {
+            Control::Segmented(c) | Control::Picker(c) | Control::RadioCards(c) => c,
+            _ => &[],
+        }
+    }
+
+    /// The words search looks at.
+    pub fn words(&self) -> String {
+        match self.detail {
+            Some(d) => format!("{} {d}", self.label),
+            None => self.label.to_string(),
+        }
+    }
+}
+
+const BOOL: Control = Control::Toggle {
+    on: V::Bool(true),
+    off: V::Bool(false),
+};
+
+const fn row(
+    id: &'static str,
+    section: Section,
+    label: &'static str,
+    control: Control,
+    store: Store,
+) -> Row {
+    Row {
+        id,
+        section,
+        group: None,
+        label,
+        detail: None,
+        control,
+        store,
+    }
+}
+
+const fn with_detail(mut r: Row, detail: &'static str) -> Row {
+    r.detail = Some(detail);
+    r
+}
+
+const fn in_group(mut r: Row, group: &'static str) -> Row {
+    r.group = Some(group);
+    r
+}
+
+/// The sentence under "Default view" (6.2: the terminal view's limits).
+pub const TERMINAL_LIMITS: &str = "Screen readers get the terminal view as one block of text \
+     and are not told about changes; the rich view is the accessible one. Input methods, wide \
+     characters and selection work but are simpler than in a terminal emulator.";
+
+/// What low-memory mode turns off (10.3).
+pub const LOW_MEMORY_EFFECT: &str = "Low-memory mode leaves room for a local model: the app \
+     keeps fewer messages of each session and fewer sessions ready, draws less often, and \
+     turns off code colours, shadows and animations.";
+
+/// The line under "Check for updates".
+pub const UPDATES_HELP: &str = "LOW makes no network requests of its own unless you turn this on.";
+
+/// The line above the rule cards.
+pub const RULES_HELP: &str =
+    "A rule is tool(pattern). * matches anything. Deny wins over ask, and ask wins over allow.";
+
+/// The placeholder of a rule card's field.
+pub const RULE_PLACEHOLDER: &str = "bash(cargo test*)";
+
+/// The line under the default mode's cards.
+pub const AUTO_MODE_NOTE: &str =
+    "Auto mode exists only when LOW is started with --dangerously-auto.";
+
+/// "Always protected".
+pub const PROTECTED: &str = "~/.ssh, ~/.aws, ~/.gnupg, the keychain and similar stores cannot \
+     be read or written, whatever the rules say. A .env file always asks unless a rule names it.";
+
+/// The help of "Longest tool result, local models".
+pub const READ_SECS_HELP: &str = "Output is cut to what the model reads in this time, between \
+     600 and 4,000 tokens. The rest is saved to a file the model can page through.";
+
+/// The line at the foot of Providers.
+pub const SAVED_IN_PLACE: &str = "Saved to config.toml in place; your comments are kept.";
+
+/// The licence line of About.
+pub const LICENSE: &str = "MIT or Apache-2.0";
+
+/// The privacy line of About.
+pub const PRIVACY: &str = "No telemetry. Requests go only to the providers you set up, and to \
+     Hugging Face when you download a model.";
+
+/// The effort levels of 5.17, and "Default": left out of config.toml.
+pub const EFFORTS: &[Choice] = &[
+    c(V::Null, "Default"),
+    c(V::Str("off"), "Off"),
+    c(V::Str("low"), "Low"),
+    c(V::Str("medium"), "Medium"),
+    c(V::Str("high"), "High"),
+    c(V::Str("xhigh"), "Extra high"),
+    c(V::Str("max"), "Max"),
+];
+
+/// The default modes with the descriptions of the mode picker (5.17).
+pub const MODES: &[Choice] = &[
+    Choice {
+        value: V::Str("plan"),
+        label: "Plan",
+        detail: Some("Read-only. LOW proposes, you decide."),
+    },
+    Choice {
+        value: V::Str("ask"),
+        label: "Ask",
+        detail: Some("Edits and commands ask first."),
+    },
+    Choice {
+        value: V::Str("accept-edits"),
+        label: "Accept edits",
+        detail: Some("Edits inside the project run. Commands still ask."),
+    },
+];
+
+const PERCENT: Control = Control::Number {
+    unit: "%",
+    min: 0,
+    max: 100,
+};
+const TOKENS: Control = Control::Number {
+    unit: "tokens",
+    min: 0,
+    max: u32::MAX as i64,
+};
+
+use Section as S;
+
+/// Every row of 6.4 that is not listed by the host (providers, projects) or the keyboard
+/// map (shortcuts), in page order.
+pub static ROWS: &[Row] = &[
+    // General
+    with_detail(
+        row(
+            "app.default_view",
+            S::General,
+            "Default view",
+            Control::Segmented(&[c(V::Str("rich"), "Rich"), c(V::Str("terminal"), "Terminal")]),
+            Store::Config("app.default_view"),
+        ),
+        TERMINAL_LIMITS,
+    ),
+    row(
+        "app.on_start",
+        S::General,
+        "When LOW starts",
+        Control::Picker(&[
+            c(V::Str("reopen"), "Reopen the last sessions"),
+            c(V::Str("new"), "Start with a new session"),
+        ]),
+        Store::Config("app.on_start"),
+    ),
+    row(
+        "app.send_key",
+        S::General,
+        "Send with",
+        Control::Segmented(&[
+            c(V::Str("enter"), "Enter"),
+            c(V::Str("mod_enter"), "Mod+Enter"),
+        ]),
+        Store::Config("app.send_key"),
+    ),
+    row(
+        "app.notify.finished",
+        S::General,
+        "Notify when a session finishes",
+        BOOL,
+        Store::Config("app.notify.finished"),
+    ),
+    row(
+        "app.notify.needs_user",
+        S::General,
+        "Notify when a session needs approval or asks",
+        BOOL,
+        Store::Config("app.notify.needs_user"),
+    ),
+    row(
+        "app.notify.failed",
+        S::General,
+        "Notify when a session fails",
+        BOOL,
+        Store::Config("app.notify.failed"),
+    ),
+    row(
+        "app.notify.downloads",
+        S::General,
+        "Notify when a download finishes",
+        BOOL,
+        Store::Config("app.notify.downloads"),
+    ),
+    row(
+        "app.notify.background_only",
+        S::General,
+        "Only when LOW is in the background",
+        BOOL,
+        Store::Config("app.notify.background_only"),
+    ),
+    row(
+        "app.notify.sound",
+        S::General,
+        "Play a sound",
+        BOOL,
+        Store::Config("app.notify.sound"),
+    ),
+    row(
+        "general.low_command",
+        S::General,
+        "The low command",
+        Control::Fact,
+        Store::None,
+    ),
+    with_detail(
+        row(
+            "app.check_updates",
+            S::General,
+            "Check for updates",
+            Control::Picker(&[c(V::Str("never"), "Never"), c(V::Str("weekly"), "Weekly")]),
+            Store::Unavailable("[app] check_updates"),
+        ),
+        UPDATES_HELP,
+    ),
+    // Appearance
+    row(
+        "theme",
+        S::Appearance,
+        "Theme",
+        Control::Themes,
+        Store::PrefsTheme,
+    ),
+    row(
+        "ui.follow_system",
+        S::Appearance,
+        "Follow the system's light or dark setting",
+        BOOL,
+        Store::Config("ui.follow_system"),
+    ),
+    row(
+        "ui.theme_light",
+        S::Appearance,
+        "Light theme",
+        Control::ThemePicker,
+        Store::Config("ui.theme_light"),
+    ),
+    row(
+        "ui.theme_dark",
+        S::Appearance,
+        "Dark theme",
+        Control::ThemePicker,
+        Store::Config("ui.theme_dark"),
+    ),
+    row(
+        "app.density",
+        S::Appearance,
+        "Density",
+        Control::Segmented(&[
+            c(V::Str("comfortable"), "Comfortable"),
+            c(V::Str("compact"), "Compact"),
+        ]),
+        Store::Config("app.density"),
+    ),
+    row(
+        "app.text_scale",
+        S::Appearance,
+        "Text size",
+        Control::Segmented(&[
+            c(V::Int(85), "85 %"),
+            c(V::Int(92), "92 %"),
+            c(V::Int(100), "100 %"),
+            c(V::Int(110), "110 %"),
+            c(V::Int(125), "125 %"),
+            c(V::Int(150), "150 %"),
+        ]),
+        Store::Config("app.text_scale"),
+    ),
+    with_detail(
+        row(
+            "app.wide_transcript",
+            S::Appearance,
+            "Wide transcript",
+            BOOL,
+            Store::Config("app.wide_transcript"),
+        ),
+        "A transcript column 960 points wide instead of 760.",
+    ),
+    row(
+        "show_thinking",
+        S::Appearance,
+        "Show reasoning",
+        BOOL,
+        Store::PrefsShowThinking,
+    ),
+    row(
+        "app.tool_steps",
+        S::Appearance,
+        "Tool steps",
+        Control::Picker(&[
+            c(V::Str("grouped"), "Grouped"),
+            c(V::Str("each"), "Each on its own row"),
+            c(V::Str("open"), "Open"),
+        ]),
+        Store::Config("app.tool_steps"),
+    ),
+    row(
+        "app.wrap_code",
+        S::Appearance,
+        "Wrap code",
+        BOOL,
+        Store::Config("app.wrap_code"),
+    ),
+    row(
+        "app.reduce_motion",
+        S::Appearance,
+        "Reduce motion",
+        BOOL,
+        Store::Config("app.reduce_motion"),
+    ),
+    with_detail(
+        row(
+            "app.low_memory",
+            S::Appearance,
+            "Low-memory mode",
+            Control::Picker(&[
+                c(V::Str("auto"), "Automatic"),
+                c(V::Str("on"), "On"),
+                c(V::Str("off"), "Off"),
+            ]),
+            Store::Config("app.low_memory"),
+        ),
+        LOW_MEMORY_EFFECT,
+    ),
+    // Providers
+    in_group(
+        with_detail(
+            row(
+                "default_model",
+                S::Providers,
+                "Default model",
+                Control::Models,
+                Store::Config("default_model"),
+            ),
+            "Used for new sessions",
+        ),
+        "Defaults",
+    ),
+    in_group(
+        with_detail(
+            row(
+                "default_effort",
+                S::Providers,
+                "Default effort",
+                Control::Picker(EFFORTS),
+                Store::Config("default_effort"),
+            ),
+            "How hard the model thinks, when it can be set",
+        ),
+        "Defaults",
+    ),
+    // Local models
+    row(
+        "local.server_binary",
+        S::LocalModels,
+        "llama-server program",
+        Control::Path,
+        Store::Config("local.server_binary"),
+    ),
+    row(
+        "local.keep_alive",
+        S::LocalModels,
+        "Keep models loaded",
+        Control::Picker(&[
+            c(V::Str("session"), "Until LOW quits"),
+            c(V::Str("always"), "Always"),
+        ]),
+        Store::Config("local.keep_alive"),
+    ),
+    row(
+        "local.port",
+        S::LocalModels,
+        "Port",
+        Control::Port,
+        Store::Config("local.port"),
+    ),
+    row(
+        "local.gpu_headroom_mib",
+        S::LocalModels,
+        "Memory kept free for the system",
+        Control::Number {
+            unit: "MiB",
+            min: 0,
+            max: u32::MAX as i64,
+        },
+        Store::Config("local.gpu_headroom_mib"),
+    ),
+    row(
+        "local.models_folder",
+        S::LocalModels,
+        "Models folder",
+        Control::Actions,
+        Store::None,
+    ),
+    row(
+        "local.hf_token",
+        S::LocalModels,
+        "Hugging Face token",
+        Control::Fact,
+        Store::None,
+    ),
+    // Permissions
+    in_group(
+        with_detail(
+            row(
+                "permissions.default_mode",
+                S::Permissions,
+                "Default mode",
+                Control::RadioCards(MODES),
+                Store::Config("permissions.default_mode"),
+            ),
+            AUTO_MODE_NOTE,
+        ),
+        "Default mode",
+    ),
+    in_group(
+        row(
+            "permissions.allow",
+            S::Permissions,
+            "Allow",
+            Control::Rules,
+            Store::Config("permissions.allow"),
+        ),
+        "Rules",
+    ),
+    in_group(
+        row(
+            "permissions.ask",
+            S::Permissions,
+            "Ask first",
+            Control::Rules,
+            Store::Config("permissions.ask"),
+        ),
+        "Rules",
+    ),
+    in_group(
+        row(
+            "permissions.deny",
+            S::Permissions,
+            "Deny",
+            Control::Rules,
+            Store::Config("permissions.deny"),
+        ),
+        "Rules",
+    ),
+    in_group(
+        row(
+            "permissions.add_dirs",
+            S::Permissions,
+            "Folders LOW may also write to",
+            Control::Folders,
+            Store::Config("permissions.add_dirs"),
+        ),
+        "Folders LOW may also write to",
+    ),
+    in_group(
+        with_detail(
+            row(
+                "permissions.protected",
+                S::Permissions,
+                "Always protected",
+                Control::Fact,
+                Store::None,
+            ),
+            PROTECTED,
+        ),
+        "Always protected",
+    ),
+    // Context
+    with_detail(
+        row(
+            "context.auto_compact",
+            S::Context,
+            "Compact automatically",
+            BOOL,
+            Store::Config("context.auto_compact"),
+        ),
+        "Off: LOW only suggests it.",
+    ),
+    row(
+        "context.warn_pct",
+        S::Context,
+        "Warn at",
+        PERCENT,
+        Store::Config("context.warn_pct"),
+    ),
+    row(
+        "context.compact_pct_local",
+        S::Context,
+        "Compact at, local models",
+        PERCENT,
+        Store::Config("context.compact_pct_local"),
+    ),
+    row(
+        "context.compact_pct_cloud",
+        S::Context,
+        "Compact at, cloud models",
+        PERCENT,
+        Store::Config("context.compact_pct_cloud"),
+    ),
+    with_detail(
+        row(
+            "context.max_read_secs_per_result",
+            S::Context,
+            "Longest tool result, local models",
+            Control::Number {
+                unit: "s",
+                min: 0,
+                max: u32::MAX as i64,
+            },
+            Store::Config("context.max_read_secs_per_result"),
+        ),
+        READ_SECS_HELP,
+    ),
+    row(
+        "context.cloud_result_cap",
+        S::Context,
+        "Longest tool result, cloud models",
+        TOKENS,
+        Store::Config("context.cloud_result_cap"),
+    ),
+    row(
+        "context.cloud_max_tokens",
+        S::Context,
+        "Largest window for cloud models",
+        TOKENS,
+        Store::Config("context.cloud_max_tokens"),
+    ),
+    row(
+        "memory.files",
+        S::Context,
+        "Memory files",
+        Control::Names,
+        Store::Config("memory.files"),
+    ),
+    row(
+        "memory.budget_local",
+        S::Context,
+        "Memory budget, local",
+        TOKENS,
+        Store::Config("memory.budget_local"),
+    ),
+    row(
+        "memory.budget_cloud",
+        S::Context,
+        "Memory budget, cloud",
+        TOKENS,
+        Store::Config("memory.budget_cloud"),
+    ),
+    // Advanced
+    with_detail(
+        row(
+            "advanced.renderer",
+            S::Advanced,
+            "Renderer",
+            Control::Picker(&[
+                c(V::Str("auto"), "Automatic"),
+                c(V::Str("opengl"), "OpenGL"),
+                c(V::Str("wgpu"), "wgpu"),
+            ]),
+            Store::Unavailable("the renderer"),
+        ),
+        "Takes effect when LOW restarts.",
+    ),
+    row(
+        "advanced.files",
+        S::Advanced,
+        "Files",
+        Control::Actions,
+        Store::None,
+    ),
+    row(
+        "advanced.engine",
+        S::Advanced,
+        "Engine",
+        Control::Actions,
+        Store::None,
+    ),
+    row(
+        "anthropic.fallbacks",
+        S::Advanced,
+        "Fall back to another Claude model after a refusal",
+        Control::Toggle {
+            on: V::Str("default"),
+            off: V::Str("off"),
+        },
+        Store::Config("anthropic.fallbacks"),
+    ),
+    row(
+        "advanced.diagnostics",
+        S::Advanced,
+        "Diagnostics",
+        Control::Actions,
+        Store::None,
+    ),
+    row(
+        "advanced.setup",
+        S::Advanced,
+        "Setup",
+        Control::Actions,
+        Store::None,
+    ),
+    // About
+    row(
+        "about.version",
+        S::About,
+        "Version",
+        Control::Fact,
+        Store::None,
+    ),
+    row(
+        "about.license",
+        S::About,
+        LICENSE,
+        Control::Fact,
+        Store::None,
+    ),
+    row(
+        "about.links",
+        S::About,
+        "Documentation, Source, Report a problem",
+        Control::Actions,
+        Store::None,
+    ),
+    row(
+        "about.privacy",
+        S::About,
+        PRIVACY,
+        Control::Fact,
+        Store::None,
+    ),
+    row(
+        "about.licences",
+        S::About,
+        "Licences of bundled components",
+        Control::Fact,
+        Store::None,
+    ),
+];
+
+/// A row of [`ROWS`] by its id.
+pub fn row_by_id(id: &str) -> Option<&'static Row> {
+    ROWS.iter().find(|r| r.id == id)
+}
+
+/// The rows of one section, in page order.
+pub fn rows_in(section: Section) -> impl Iterator<Item = &'static Row> {
+    ROWS.iter().filter(move |r| r.section == section)
+}
+
+/// Why a row cannot be changed, when it cannot.
+pub fn unavailable_reason(row: &Row) -> Option<String> {
+    match row.store {
+        Store::Unavailable(name) => Some(format!(
+            "{name} is not in config.toml yet, so this cannot be changed here."
+        )),
+        _ => None,
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Search
+// ---------------------------------------------------------------------------------------
+
+/// Words of letters and digits, in lower case.
+fn words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// Whether every word of `query` starts a word of `text`, ignoring case: "mem" finds
+/// "Low-memory mode" and "text size" finds "Text size". An empty query matches nothing.
+pub fn matches(text: &str, query: &str) -> bool {
+    let terms = words(query);
+    if terms.is_empty() {
+        return false;
+    }
+    let words = words(text);
+    terms
+        .iter()
+        .all(|t| words.iter().any(|w| w.starts_with(t.as_str())))
+}
+
+/// What the search matches: the rows that take the `accent_soft` layer, and the sections
+/// that keep their colour while every other one is `text_disabled`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SearchResult {
+    /// A query stands.
+    pub active: bool,
+    pub rows: BTreeSet<String>,
+    pub sections: BTreeSet<Section>,
+}
+
+impl SearchResult {
+    pub fn dimmed(&self, section: Section) -> bool {
+        self.active && !self.sections.contains(&section)
+    }
+
+    pub fn highlighted(&self, row: &str) -> bool {
+        self.active && self.rows.contains(row)
+    }
+}
+
+/// A row the palette opens: its section, and the row to highlight (6.6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    pub section: Section,
+    pub row: Option<String>,
+}
+
+// ---------------------------------------------------------------------------------------
+// The keyboard map (7.1)
+// ---------------------------------------------------------------------------------------
+
+/// The groups of the keyboard map, in its order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ShortcutGroup {
+    General,
+    Session,
+    Composer,
+    Approvals,
+}
+
+impl ShortcutGroup {
+    pub const ALL: [ShortcutGroup; 4] = [
+        ShortcutGroup::General,
+        ShortcutGroup::Session,
+        ShortcutGroup::Composer,
+        ShortcutGroup::Approvals,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            ShortcutGroup::General => "General",
+            ShortcutGroup::Session => "Session",
+            ShortcutGroup::Composer => "Composer",
+            ShortcutGroup::Approvals => "Approvals",
+        }
+    }
+
+    /// The keys of the group that have no action name, as 7.1 states them.
+    pub fn note(self) -> Option<&'static str> {
+        match self {
+            ShortcutGroup::Composer => Some(
+                "Enter sends; Shift+Enter, Alt+Enter or Ctrl+J adds a line; Up in an empty box \
+                 recalls; Tab accepts a completion.",
+            ),
+            _ => None,
+        }
+    }
+}
+
+/// An action of the keyboard map, by its name in `[keys]`, with its default chords on
+/// macOS and elsewhere (modifiers `ctrl`, `alt`, `shift`, `cmd` in that order, then the key).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shortcut {
+    pub action: &'static str,
+    pub title: &'static str,
+    pub group: ShortcutGroup,
+    pub mac: &'static [&'static str],
+    pub other: &'static [&'static str],
+    /// A family of chords (Mod+1 … Mod+9), shown without a capture field.
+    pub family: bool,
+}
+
+const fn sc(
+    action: &'static str,
+    title: &'static str,
+    group: ShortcutGroup,
+    mac: &'static [&'static str],
+    other: &'static [&'static str],
+) -> Shortcut {
+    Shortcut {
+        action,
+        title,
+        group,
+        mac,
+        other,
+        family: false,
+    }
+}
+
+/// Which defaults apply.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Platform {
+    Mac,
+    #[default]
+    Other,
+}
+
+impl Platform {
+    /// The platform this was built for.
+    pub fn current() -> Platform {
+        if cfg!(target_os = "macos") {
+            Platform::Mac
+        } else {
+            Platform::Other
+        }
+    }
+}
+
+impl Shortcut {
+    pub fn defaults(&self, platform: Platform) -> &'static [&'static str] {
+        match platform {
+            Platform::Mac => self.mac,
+            Platform::Other => self.other,
+        }
+    }
+}
+
+use ShortcutGroup as G;
+
+/// The named actions of 7.1 with their defaults. This is the seam to the shared keymap
+/// module (`low_view::keymap`): once it exists, names, defaults and conflicts come from it.
+pub static SHORTCUTS: &[Shortcut] = &[
+    sc(
+        "app.palette",
+        "Command palette",
+        G::General,
+        &["cmd+k", "shift+cmd+p"],
+        &["ctrl+k", "ctrl+shift+p"],
+    ),
+    sc(
+        "session.new",
+        "New session",
+        G::General,
+        &["cmd+n"],
+        &["ctrl+n"],
+    ),
+    sc(
+        "session.new_in",
+        "New session in a chosen project",
+        G::General,
+        &["shift+cmd+n"],
+        &["ctrl+shift+n"],
+    ),
+    sc(
+        "view.terminal",
+        "Rich or terminal view",
+        G::General,
+        &["f2"],
+        &["f2"],
+    ),
+    sc(
+        "view.sidebar",
+        "Show or hide the sidebar",
+        G::General,
+        &["cmd+b"],
+        &["ctrl+b"],
+    ),
+    sc(
+        "view.inspector",
+        "Show or hide the inspector",
+        G::General,
+        &["alt+cmd+b"],
+        &["ctrl+shift+b"],
+    ),
+    sc(
+        "inspector.changes",
+        "Open the Changes tab",
+        G::General,
+        &["shift+cmd+d"],
+        &["ctrl+shift+d"],
+    ),
+    sc(
+        "session.switcher",
+        "Most recent sessions",
+        G::General,
+        &["ctrl+tab", "ctrl+shift+tab"],
+        &["ctrl+tab", "ctrl+shift+tab"],
+    ),
+    Shortcut {
+        action: "session.goto_n",
+        title: "Session 1 to 9 in the sidebar",
+        group: G::General,
+        mac: &[
+            "cmd+1", "cmd+2", "cmd+3", "cmd+4", "cmd+5", "cmd+6", "cmd+7", "cmd+8", "cmd+9",
+        ],
+        other: &[
+            "ctrl+1", "ctrl+2", "ctrl+3", "ctrl+4", "ctrl+5", "ctrl+6", "ctrl+7", "ctrl+8",
+            "ctrl+9",
+        ],
+        family: true,
+    },
+    sc(
+        "session.prev",
+        "Session above",
+        G::General,
+        &["shift+cmd+["],
+        &["ctrl+pageup"],
+    ),
+    sc(
+        "session.next",
+        "Session below",
+        G::General,
+        &["shift+cmd+]"],
+        &["ctrl+pagedown"],
+    ),
+    sc(
+        "session.next_attention",
+        "Next session that needs you",
+        G::General,
+        &["shift+cmd+a"],
+        &["ctrl+shift+a"],
+    ),
+    sc(
+        "sidebar.search",
+        "Search sessions",
+        G::General,
+        &["shift+cmd+f"],
+        &["ctrl+shift+f"],
+    ),
+    sc(
+        "app.models",
+        "Model manager",
+        G::General,
+        &["shift+cmd+m"],
+        &["ctrl+shift+m"],
+    ),
+    sc(
+        "app.settings",
+        "Settings",
+        G::General,
+        &["cmd+,"],
+        &["ctrl+,"],
+    ),
+    sc(
+        "app.shortcuts",
+        "List of shortcuts",
+        G::General,
+        &["cmd+/"],
+        &["ctrl+/"],
+    ),
+    sc("app.pane_next", "Next pane", G::General, &["f6"], &["f6"]),
+    sc(
+        "app.pane_prev",
+        "Previous pane",
+        G::General,
+        &["shift+f6"],
+        &["shift+f6"],
+    ),
+    sc(
+        "app.zoom_in",
+        "Text size: larger",
+        G::General,
+        &["cmd+="],
+        &["ctrl+="],
+    ),
+    sc(
+        "app.zoom_out",
+        "Text size: smaller",
+        G::General,
+        &["cmd+-"],
+        &["ctrl+-"],
+    ),
+    sc(
+        "app.zoom_reset",
+        "Text size: reset",
+        G::General,
+        &["cmd+0"],
+        &["ctrl+0"],
+    ),
+    sc("app.quit", "Quit", G::General, &["cmd+q"], &["ctrl+q"]),
+    sc(
+        "composer.focus",
+        "Go to the composer",
+        G::Session,
+        &["cmd+l"],
+        &["ctrl+l"],
+    ),
+    sc("turn.stop", "Stop the turn", G::Session, &["esc"], &["esc"]),
+    sc(
+        "mode.cycle",
+        "Next permission mode",
+        G::Session,
+        &["shift+tab"],
+        &["shift+tab"],
+    ),
+    sc(
+        "reasoning.toggle",
+        "Show or hide reasoning",
+        G::Session,
+        &["ctrl+t"],
+        &["ctrl+t"],
+    ),
+    sc(
+        "tool.toggle_last",
+        "Open or close the last tool",
+        G::Session,
+        &["ctrl+o"],
+        &["ctrl+o"],
+    ),
+    sc(
+        "transcript.latest",
+        "Jump to latest",
+        G::Session,
+        &["end", "cmd+down"],
+        &["end", "ctrl+end"],
+    ),
+    sc(
+        "transcript.prev_user",
+        "Previous message of yours",
+        G::Session,
+        &["alt+up"],
+        &["alt+up"],
+    ),
+    sc(
+        "transcript.next_user",
+        "Next message of yours",
+        G::Session,
+        &["alt+down"],
+        &["alt+down"],
+    ),
+    sc(
+        "reply.copy",
+        "Copy the last reply",
+        G::Session,
+        &["shift+cmd+c"],
+        &["ctrl+shift+c"],
+    ),
+    sc(
+        "approval.allow_once",
+        "Allow once",
+        G::Approvals,
+        &["cmd+enter"],
+        &["ctrl+enter"],
+    ),
+    sc(
+        "approval.allow_always",
+        "Always allow",
+        G::Approvals,
+        &["shift+cmd+enter"],
+        &["ctrl+shift+enter"],
+    ),
+    sc(
+        "approval.deny",
+        "Deny",
+        G::Approvals,
+        &["shift+cmd+backspace"],
+        &["ctrl+shift+backspace"],
+    ),
+];
+
+/// An action of [`SHORTCUTS`] by its name.
+pub fn shortcut(action: &str) -> Option<&'static Shortcut> {
+    SHORTCUTS.iter().find(|s| s.action == action)
+}
+
+/// The one spelling of a chord: the modifiers `ctrl`, `alt`, `shift`, `cmd` in that order,
+/// then the key, all in lower case; `None` when a part is not a modifier or a key.
+pub fn normalize_chord(chord: &str) -> Option<String> {
+    let lower = chord.trim().to_lowercase();
+    let mut parts: Vec<&str> = lower.split('+').collect();
+    // "ctrl++": the key is the plus key.
+    let key = if parts.len() >= 2 && parts[parts.len() - 1].is_empty() {
+        parts.truncate(parts.len() - 2);
+        "+".to_string()
+    } else {
+        parts.pop()?.to_string()
+    };
+    let key = match key.as_str() {
+        "return" => "enter".to_string(),
+        "escape" => "esc".to_string(),
+        "" => return None,
+        _ => key,
+    };
+    let mut mods = [false; 4];
+    for p in parts {
+        match p {
+            "ctrl" | "control" => mods[0] = true,
+            "alt" | "opt" | "option" => mods[1] = true,
+            "shift" => mods[2] = true,
+            "cmd" | "command" | "super" | "meta" => mods[3] = true,
+            _ => return None,
+        }
+    }
+    let names = ["ctrl", "alt", "shift", "cmd"];
+    let mut out: Vec<&str> = names
+        .iter()
+        .zip(mods)
+        .filter(|(_, on)| *on)
+        .map(|(n, _)| *n)
+        .collect();
+    out.push(&key);
+    Some(out.join("+"))
+}
+
+/// A chord taken that another action uses: the field shows the error state, "Used by
+/// {title}", with "Replace".
+#[derive(Clone, Debug, PartialEq)]
+pub struct Conflict {
+    pub action: String,
+    pub chord: String,
+    pub used_by: &'static Shortcut,
+}
+
+/// Settings › Keybindings: the chords changed from the defaults and the conflict waiting.
+///
+/// config.toml has no `[keys]` table yet, so changes last until LOW quits.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Keybindings {
+    pub platform: Platform,
+    /// The search field of the page.
+    pub query: String,
+    /// Each changed action's chords, the first the one its capture field shows.
+    pub changed: BTreeMap<String, Vec<String>>,
+    pub conflict: Option<Conflict>,
+}
+
+impl Keybindings {
+    /// The chords of an action in effect.
+    pub fn chords(&self, action: &str) -> Vec<String> {
+        if let Some(c) = self.changed.get(action) {
+            return c.clone();
+        }
+        shortcut(action)
+            .map(|s| {
+                s.defaults(self.platform)
+                    .iter()
+                    .map(|c| c.to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The chord a capture field shows: the one in conflict while it waits, else the first
+    /// in effect.
+    pub fn shown(&self, action: &str) -> Option<String> {
+        if let Some(c) = &self.conflict
+            && c.action == action
+        {
+            return Some(c.chord.clone());
+        }
+        self.chords(action).into_iter().next()
+    }
+
+    /// The action other than `action` that uses `chord`.
+    pub fn used_by(&self, chord: &str, action: &str) -> Option<&'static Shortcut> {
+        let chord = normalize_chord(chord)?;
+        SHORTCUTS
+            .iter()
+            .find(|s| s.action != action && self.chords(s.action).contains(&chord))
+    }
+
+    /// The row differs from the default and has a Reset button.
+    pub fn is_changed(&self, action: &str) -> bool {
+        self.changed.contains_key(action)
+            || self.conflict.as_ref().is_some_and(|c| c.action == action)
+    }
+
+    /// The shortcuts of a group that the page's search matches, in the order of 7.1.
+    pub fn visible(&self, group: ShortcutGroup) -> Vec<&'static Shortcut> {
+        SHORTCUTS
+            .iter()
+            .filter(|s| s.group == group)
+            .filter(|s| {
+                self.query.trim().is_empty() || {
+                    let text = format!(
+                        "{} {} {}",
+                        s.title,
+                        s.action,
+                        self.chords(s.action).join(" ")
+                    );
+                    matches(&text, &self.query)
+                }
+            })
+            .collect()
+    }
+
+    /// A chord the capture field took for `action`; `None` when Backspace cleared it. A
+    /// chord another action uses waits as a conflict; any other takes effect at once.
+    fn capture(&mut self, action: &str, chord: Option<String>) {
+        let Some(chord) = chord else {
+            self.conflict = None;
+            let mut chords = self.chords(action);
+            if !chords.is_empty() {
+                chords.remove(0);
+            }
+            self.set(action, chords);
+            return;
+        };
+        let Some(chord) = normalize_chord(&chord) else {
+            return;
+        };
+        if let Some(other) = self.used_by(&chord, action) {
+            self.conflict = Some(Conflict {
+                action: action.to_string(),
+                chord,
+                used_by: other,
+            });
+            return;
+        }
+        self.conflict = None;
+        self.take(action, chord);
+    }
+
+    /// "Replace": the action in conflict takes the chord, and the other loses it.
+    fn replace(&mut self) {
+        let Some(c) = self.conflict.take() else {
+            return;
+        };
+        let mut other = self.chords(c.used_by.action);
+        other.retain(|x| *x != c.chord);
+        self.set(c.used_by.action, other);
+        self.take(&c.action, c.chord);
+    }
+
+    fn reset(&mut self, action: &str) {
+        if self.conflict.as_ref().is_some_and(|c| c.action == action) {
+            self.conflict = None;
+        }
+        self.changed.remove(action);
+    }
+
+    fn take(&mut self, action: &str, chord: String) {
+        let mut chords = self.chords(action);
+        chords.retain(|c| *c != chord);
+        if chords.is_empty() {
+            chords.push(chord);
+        } else {
+            chords[0] = chord;
+        }
+        self.set(action, chords);
+    }
+
+    fn set(&mut self, action: &str, chords: Vec<String>) {
+        let defaults: Vec<String> = shortcut(action)
+            .map(|s| {
+                s.defaults(self.platform)
+                    .iter()
+                    .map(|c| c.to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if chords == defaults {
+            self.changed.remove(action);
+        } else {
+            self.changed.insert(action.to_string(), chords);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// What the pages show
+// ---------------------------------------------------------------------------------------
+
+/// Where a provider's key comes from. The key itself never reaches the model.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeyFrom {
+    /// The environment variable named.
+    Env(String),
+    Keychain,
+    /// `credentials.toml`.
+    File,
+    Missing,
+}
+
+/// One provider that takes a key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyRow {
+    pub provider: String,
+    pub from: KeyFrom,
+}
+
+/// The last check of a key this run.
+#[derive(Clone, Debug, PartialEq)]
+pub enum KeyTest {
+    Testing,
+    Done { check: KeyCheck, message: String },
+    Failed(String),
+}
+
+/// What Ollama or a custom server answered.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Server {
+    Probing,
+    Reachable {
+        models: Vec<String>,
+        address: Option<String>,
+    },
+    Unreachable(String),
+}
+
+/// A provider's row on the Providers page.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ProviderRow {
+    Keyed {
+        id: String,
+        from: KeyFrom,
+    },
+    /// Ollama, found running.
+    LocalServer {
+        address: String,
+        models: usize,
+    },
+    Custom {
+        id: String,
+        address: String,
+        /// `None` while it has not answered yet.
+        reachable: Option<bool>,
+    },
+}
+
+impl ProviderRow {
+    pub fn id(&self) -> &str {
+        match self {
+            ProviderRow::Keyed { id, .. } | ProviderRow::Custom { id, .. } => id,
+            ProviderRow::LocalServer { .. } => "ollama",
+        }
+    }
+
+    /// The name shown.
+    pub fn name(&self) -> String {
+        provider_name(self.id())
+    }
+}
+
+/// A provider as people know it.
+pub fn provider_name(id: &str) -> String {
+    match id {
+        "anthropic" => "Anthropic".into(),
+        "openai" => "OpenAI".into(),
+        "openrouter" => "OpenRouter".into(),
+        "ollama" => "Ollama".into(),
+        other => other.into(),
+    }
+}
+
+/// The open row that takes a new key.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct KeyEdit {
+    pub provider: String,
+    /// Typed, never logged or shown back; dropped when saved or cancelled.
+    pub draft: ApiKey,
+    pub saving: bool,
+    pub error: Option<String>,
+}
+
+/// The open "Add an OpenAI-compatible server" row, or a server being edited.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ServerDraft {
+    pub name: String,
+    pub address: String,
+    pub key: ApiKey,
+    pub new: bool,
+    pub saving: bool,
+    pub error: Option<String>,
+}
+
+/// What Settings reads from the computer besides config.toml.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Facts {
+    /// `NO_COLOR` is set: the mono theme is used.
+    pub no_color: bool,
+    /// `HF_TOKEN` is set in the environment.
+    pub hf_token: bool,
+    /// Where the `low` command is, when it is on the `PATH`.
+    pub low_command: Option<String>,
+    /// The llama-server LOW would start.
+    pub server_binary: Option<String>,
+    pub total_ram_mib: Option<u64>,
+    pub config_file: String,
+    pub themes_dir: String,
+    pub sessions_dir: String,
+    pub logs_dir: String,
+    pub models_dir: String,
+    pub credentials_file: String,
+    pub version: String,
+    /// Projects whose folder is gone.
+    pub missing: BTreeSet<ProjectId>,
+}
+
+/// What a load reads.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Loaded {
+    /// config.toml as the engine reads it, defaults filled in, as JSON.
+    pub config: Value,
+    /// Why config.toml does not parse.
+    pub error: Option<String>,
+    pub keys: Vec<KeyRow>,
+    /// The built-in themes, then the custom ones.
+    pub themes: Vec<Theme>,
+    /// The theme in effect.
+    pub theme: String,
+    pub show_thinking: bool,
+    pub facts: Facts,
+}
+
+/// A dialog that asks before a change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Confirm {
+    Trust(ProjectId),
+    RemoveProject(ProjectId),
+    ResetShortcuts,
+}
+
+/// The fields of the pages, other than the key.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Draft {
+    /// A rule card's field, by its list's key (`permissions.allow`).
+    Rule(String),
+    MemoryFile,
+    ServerName,
+    ServerAddress,
+    /// A project's new name.
+    Rename,
+}
+
+/// A job Settings started.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SettingsJob {
+    KeyTest(String),
+    ServerList(String),
+}
+
+/// The state of the Settings route.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Settings {
+    pub section: Section,
+    /// The search field's text.
+    pub query: String,
+    /// A row the palette opened: highlighted until the section or the query changes.
+    pub revealed: Option<String>,
+    pub loaded: bool,
+    /// config.toml with every change made here applied: what the controls show.
+    pub config: Value,
+    /// Why config.toml does not parse, when it does not.
+    pub parse_error: Option<String>,
+    /// The last write that failed, for the banner at the top of the content.
+    pub error: Option<String>,
+    pub keys: Vec<KeyRow>,
+    pub themes: Vec<Theme>,
+    /// The theme in effect.
+    pub theme: String,
+    pub show_thinking: bool,
+    pub facts: Facts,
+    /// Errors per row, by the row's id or list key (a rule that does not parse).
+    pub row_errors: BTreeMap<String, String>,
+    pub drafts: BTreeMap<Draft, String>,
+    /// "Fixed" was chosen for the port and none is typed yet.
+    pub port_fixed: bool,
+    pub key_edit: Option<KeyEdit>,
+    pub key_tests: BTreeMap<String, KeyTest>,
+    /// Models a key check listed, by provider.
+    pub cloud_models: BTreeMap<String, Vec<String>>,
+    pub servers: BTreeMap<String, Server>,
+    pub server_draft: Option<ServerDraft>,
+    pub keybindings: Keybindings,
+    /// The project being renamed.
+    pub renaming: Option<ProjectId>,
+    pub confirm: Option<Confirm>,
+    /// What the server accepted for each key written since the last load.
+    confirmed: BTreeMap<String, Value>,
+    /// Writes on the way, per key.
+    pending: BTreeMap<String, usize>,
+    /// The theme and `show_thinking` before a `ui.toml` write, to put back if it fails.
+    prefs_before: Option<(String, bool)>,
+    jobs: HashMap<JobId, SettingsJob>,
+    probed: bool,
+}
+
+/// The value at a dotted path of a JSON object.
+pub fn lookup<'a>(config: &'a Value, key: &str) -> Option<&'a Value> {
+    let mut at = config;
+    for part in key.split('.') {
+        at = at.get(part)?;
+    }
+    (!at.is_null()).then_some(at)
+}
+
+fn put(config: &mut Value, key: &str, value: Value) {
+    if !config.is_object() {
+        *config = Value::Object(Map::new());
+    }
+    let mut at = config;
+    let parts: Vec<&str> = key.split('.').collect();
+    for (i, part) in parts.iter().enumerate() {
+        let Value::Object(map) = at else { return };
+        if i + 1 == parts.len() {
+            map.insert(part.to_string(), value);
+            return;
+        }
+        at = map
+            .entry(part.to_string())
+            .or_insert_with(|| Value::Object(Map::new()));
+        if !at.is_object() {
+            *at = Value::Object(Map::new());
+        }
+    }
+}
+
+impl Settings {
+    /// The value of a config.toml key, with the changes made here.
+    pub fn value(&self, key: &str) -> Option<&Value> {
+        lookup(&self.config, key)
+    }
+
+    pub fn bool(&self, key: &str) -> bool {
+        self.value(key).and_then(Value::as_bool).unwrap_or(false)
+    }
+
+    pub fn str(&self, key: &str) -> Option<&str> {
+        self.value(key).and_then(Value::as_str)
+    }
+
+    pub fn int(&self, key: &str) -> Option<i64> {
+        self.value(key)
+            .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f.round() as i64)))
+    }
+
+    pub fn list(&self, key: &str) -> Vec<String> {
+        self.value(key)
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn draft(&self, field: &Draft) -> &str {
+        self.drafts.get(field).map(String::as_str).unwrap_or("")
+    }
+
+    /// What a row's control shows.
+    pub fn current(&self, row: &Row) -> Option<Value> {
+        match row.store {
+            Store::Config(key) => self.value(key).cloned(),
+            Store::PrefsTheme => Some(Value::String(self.theme.clone())),
+            Store::PrefsShowThinking => Some(Value::Bool(self.show_thinking)),
+            Store::None | Store::Unavailable(_) => None,
+        }
+    }
+
+    /// The index of a row's current choice.
+    pub fn choice_index(&self, row: &Row) -> Option<usize> {
+        let current = self.current(row).unwrap_or(Value::Null);
+        row.choices().iter().position(|c| c.value.json() == current)
+    }
+
+    /// Whether a row's toggle is on.
+    pub fn is_on(&self, row: &Row) -> bool {
+        match row.control {
+            Control::Toggle { on, .. } => self.current(row) == Some(on.json()),
+            _ => false,
+        }
+    }
+
+    /// Why a choice cannot be made: config.toml can be given a value but a key cannot be
+    /// taken out of it here, so "Default" (effort) cannot be chosen again once a level is
+    /// set.
+    pub fn choice_reason(&self, row: &Row, choice: &Choice) -> Option<String> {
+        let key = row.key()?;
+        (choice.value == V::Null && self.value(key).is_some()).then(|| {
+            format!(
+                "Take {key} out of config.toml to go back to {}.",
+                choice.label
+            )
+        })
+    }
+
+    /// Local models › Port is "Fixed": a port is set, or Fixed was chosen.
+    pub fn port_is_fixed(&self) -> bool {
+        self.port_fixed || self.int("local.port").is_some()
+    }
+
+    /// Why "Automatic" cannot be chosen for the port: one is set, and it cannot be taken out
+    /// of config.toml here.
+    pub fn port_automatic_reason(&self) -> Option<&'static str> {
+        self.int("local.port")
+            .map(|_| "Take local.port out of config.toml to go back to Automatic.")
+    }
+
+    /// The servers in `[providers]` that are not built in, by id.
+    pub fn custom_servers(&self) -> Vec<String> {
+        let Some(Value::Object(providers)) = self.value("providers") else {
+            return Vec::new();
+        };
+        providers
+            .iter()
+            .filter(|(_, p)| {
+                matches!(
+                    p.get("type").and_then(Value::as_str),
+                    Some("openai-compatible" | "llama-server")
+                )
+            })
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    /// The Providers card: those that take a key, Ollama when it answered, then the
+    /// custom servers.
+    pub fn providers(&self) -> Vec<ProviderRow> {
+        let custom = self.custom_servers();
+        let mut rows: Vec<ProviderRow> = self
+            .keys
+            .iter()
+            .filter(|k| !custom.contains(&k.provider))
+            .map(|k| ProviderRow::Keyed {
+                id: k.provider.clone(),
+                from: k.from.clone(),
+            })
+            .collect();
+        if let Some(Server::Reachable { models, address }) = self.servers.get("ollama") {
+            let url = address
+                .clone()
+                .or_else(|| self.str("providers.ollama.base_url").map(str::to_string));
+            rows.push(ProviderRow::LocalServer {
+                address: url.map_or_else(|| OLLAMA_ADDRESS.to_string(), |u| host_and_port(&u)),
+                models: models.len(),
+            });
+        }
+        for id in custom {
+            let address = self
+                .str(&format!("providers.{id}.base_url"))
+                .unwrap_or("")
+                .to_string();
+            let reachable = match self.servers.get(&id) {
+                Some(Server::Reachable { .. }) => Some(true),
+                Some(Server::Unreachable(_)) => Some(false),
+                _ => None,
+            };
+            rows.push(ProviderRow::Custom {
+                id,
+                address,
+                reachable,
+            });
+        }
+        rows
+    }
+
+    /// The status line of a provider's row (6.4's table).
+    pub fn status_line(&self, row: &ProviderRow) -> String {
+        let tested = match self.key_tests.get(row.id()) {
+            Some(KeyTest::Done {
+                check: KeyCheck::Works,
+                ..
+            }) => " · last tested today",
+            _ => "",
+        };
+        match row {
+            ProviderRow::Keyed { from, .. } => match from {
+                KeyFrom::Keychain => format!("Key in the keychain{tested}"),
+                KeyFrom::File => format!("Key in credentials.toml{tested}"),
+                KeyFrom::Env(var) => format!("Key from {var} in your environment"),
+                KeyFrom::Missing => "No key".into(),
+            },
+            ProviderRow::LocalServer { address, models } => format!(
+                "{address} · running · {models} {}",
+                if *models == 1 { "model" } else { "models" }
+            ),
+            ProviderRow::Custom {
+                address, reachable, ..
+            } => match reachable {
+                Some(false) => format!("{address} · not reachable"),
+                _ => address.clone(),
+            },
+        }
+    }
+
+    /// The "Default model" picker's choices: the local models in config.toml, the models
+    /// key checks listed, and those of the servers. The current default comes first when no
+    /// group has it.
+    pub fn model_choices(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut add = |m: String| {
+            if !out.contains(&m) {
+                out.push(m);
+            }
+        };
+        if let Some(Value::Array(models)) = self.value("local.models") {
+            for m in models {
+                if let Some(id) = m.get("id").and_then(Value::as_str) {
+                    add(format!("local/{id}"));
+                }
+            }
+        }
+        for (provider, models) in &self.cloud_models {
+            for m in models {
+                add(format!("{provider}/{m}"));
+            }
+        }
+        for (provider, server) in &self.servers {
+            if let Server::Reachable { models, .. } = server {
+                for m in models {
+                    add(format!("{provider}/{m}"));
+                }
+            }
+        }
+        if let Some(current) = self.str("default_model")
+            && !out.iter().any(|m| m == current)
+        {
+            out.insert(0, current.to_string());
+        }
+        out
+    }
+
+    /// Every row search looks at: the table's, the providers', the shortcuts' and the
+    /// projects'.
+    pub fn search_rows(&self, projects: &[low_types::Project]) -> Vec<(String, Section, String)> {
+        let mut rows: Vec<(String, Section, String)> = ROWS
+            .iter()
+            .map(|r| (r.id.to_string(), r.section, r.words()))
+            .collect();
+        rows.extend(
+            self.providers()
+                .iter()
+                .map(|p| (format!("provider.{}", p.id()), Section::Providers, p.name())),
+        );
+        rows.extend(SHORTCUTS.iter().map(|s| {
+            (
+                format!("shortcut.{}", s.action),
+                Section::Keybindings,
+                s.title.to_string(),
+            )
+        }));
+        rows.extend(projects.iter().map(|p| {
+            (
+                format!("project.{}", p.id.0),
+                Section::Projects,
+                p.name.clone(),
+            )
+        }));
+        rows
+    }
+
+    /// What the search field matches now.
+    pub fn search(&self, projects: &[low_types::Project]) -> SearchResult {
+        if words(&self.query).is_empty() {
+            return SearchResult::default();
+        }
+        let mut r = SearchResult {
+            active: true,
+            ..SearchResult::default()
+        };
+        for s in Section::ALL {
+            if matches(s.title(), &self.query) {
+                r.sections.insert(s);
+            }
+        }
+        for (id, section, words) in self.search_rows(projects) {
+            if matches(&words, &self.query) {
+                r.rows.insert(id);
+                r.sections.insert(section);
+            }
+        }
+        r
+    }
+
+    /// Whether a row takes the highlight: it matches the search, or the palette opened it.
+    pub fn highlighted(&self, search: &SearchResult, row: &str) -> bool {
+        search.highlighted(row) || self.revealed.as_deref() == Some(row)
+    }
+
+    /// The writes on the way.
+    pub fn pending(&self) -> usize {
+        self.pending.values().sum()
+    }
+
+    /// Change a key here, remembering the value to go back to if the write fails.
+    fn change(&mut self, key: &str, value: Value) {
+        if !self.confirmed.contains_key(key) {
+            let before = self.value(key).cloned().unwrap_or(Value::Null);
+            self.confirmed.insert(key.to_string(), before);
+        }
+        put(&mut self.config, key, value);
+        *self.pending.entry(key.to_string()).or_default() += 1;
+        self.error = None;
+    }
+}
+
+/// Where Ollama answers unless its provider says otherwise.
+pub const OLLAMA_ADDRESS: &str = "127.0.0.1:11434";
+
+/// `http://127.0.0.1:11434/v1` as a row shows it: `127.0.0.1:11434`.
+pub fn host_and_port(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    rest.split('/').next().unwrap_or(rest).to_string()
+}
+
+// ---------------------------------------------------------------------------------------
+// Actions, effects and outcomes
+// ---------------------------------------------------------------------------------------
+
+/// What the user did in Settings.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SettingsAction {
+    /// Settings opened: read everything, and show a section (with a row highlighted, from
+    /// the palette).
+    Open(Option<Target>),
+    /// "Back to sessions", or Esc.
+    Back,
+    Section(Section),
+    Search(String),
+    /// Set a key of config.toml.
+    Set {
+        key: String,
+        value: Value,
+    },
+    /// Appearance › Theme.
+    Theme(String),
+    /// Appearance › Show reasoning.
+    ShowThinking(bool),
+    DismissError,
+    /// A field's text changed.
+    Draft(Draft, String),
+    // Providers
+    /// "Add key", "Replace": open the row for a new key.
+    EditKey(String),
+    KeyDraft(ApiKey),
+    CancelKey,
+    /// "Save and test".
+    SaveKey,
+    TestKey(String),
+    RemoveKey(String),
+    /// Ask Ollama and the custom servers for their models (once, when Providers shows).
+    Probe,
+    /// "Refresh", "Retry".
+    ListModels(String),
+    AddServer,
+    EditServer(String),
+    ServerKey(ApiKey),
+    SaveServer,
+    CancelServer,
+    // Lists
+    AddRule(String),
+    RemoveRule {
+        list: String,
+        rule: String,
+    },
+    AddFolder,
+    RemoveFolder(String),
+    AddMemoryFile,
+    RemoveMemoryFile(String),
+    /// Local models › Port: "Automatic" or "Fixed".
+    PortFixed(bool),
+    /// "Locate…" the llama-server program.
+    LocateServer,
+    // Keybindings
+    ShortcutSearch(String),
+    /// The capture field took a chord (`None`: Backspace cleared it).
+    Capture {
+        action: String,
+        chord: Option<String>,
+    },
+    /// "Replace" on a conflict.
+    ReplaceShortcut,
+    ResetShortcut(String),
+    /// "Reset all…": asks first.
+    ResetAllShortcuts,
+    // Projects
+    Trusted(ProjectId, bool),
+    Pinned(ProjectId, bool),
+    Rename(ProjectId),
+    FinishRename,
+    CancelRename,
+    RemoveProject(ProjectId),
+    AddProject,
+    /// Show a file or folder in the file manager.
+    Reveal(PathBuf),
+    /// The dialog's confirming button.
+    Confirm,
+    /// The dialog's cancel button.
+    CancelConfirm,
+    /// Advanced › Setup, "Run setup again": onboarding at Welcome.
+    RunSetupAgain,
+}
+
+/// Work Settings asks of the frontend.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SettingsEffect {
+    /// Read config.toml, the keys, the themes and the facts; answered with `Loaded`.
+    Load,
+    /// Read where each provider's key comes from; answered with `Keys`.
+    LoadKeys,
+    /// Write a key of config.toml in place and reload the host's configuration.
+    Set {
+        key: String,
+        value: Value,
+    },
+    /// Write `ui.toml`.
+    Prefs {
+        theme: Option<String>,
+        show_thinking: Option<bool>,
+    },
+    SaveKey {
+        provider: String,
+        key: ApiKey,
+    },
+    RemoveKey(String),
+    /// Check the key the host finds for a provider (a host job).
+    TestKey(String),
+    /// Ask a provider for its models (a host job).
+    ListModels(String),
+    /// `[providers.<name>]` with `type` (when new) and `base_url`, and its key if typed.
+    SaveServer {
+        name: String,
+        address: String,
+        key: Option<ApiKey>,
+        new: bool,
+    },
+    /// Read a permission rule as the engine does; answered at once.
+    CheckRule {
+        list: String,
+        rule: String,
+    },
+    /// The folder chooser, for `permissions.add_dirs`.
+    PickFolder,
+    /// The file chooser, for the llama-server program.
+    PickProgram,
+    /// The folder chooser, then add the folder as a project.
+    AddProject,
+    UpdateProject {
+        id: ProjectId,
+        flags: ProjectFlags,
+    },
+    RemoveProject(ProjectId),
+    Reveal(PathBuf),
+}
+
+/// What came of a [`SettingsEffect`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum SettingsOutcome {
+    Loaded(Box<Loaded>),
+    /// A config.toml write.
+    Saved {
+        key: String,
+        value: Value,
+        result: Result<(), String>,
+    },
+    /// A `ui.toml` write.
+    Prefs(Result<(), String>),
+    KeySaved {
+        provider: String,
+        result: Result<(), String>,
+    },
+    KeyRemoved {
+        provider: String,
+        result: Result<(), String>,
+    },
+    /// The keys as they are now.
+    Keys(Vec<KeyRow>),
+    JobStarted {
+        id: JobId,
+        job: SettingsJob,
+    },
+    JobFailed {
+        job: SettingsJob,
+        error: String,
+    },
+    /// The server's table was written; `config` is config.toml as it is now.
+    ServerSaved {
+        name: String,
+        result: Result<Value, String>,
+    },
+    RuleChecked {
+        list: String,
+        rule: String,
+        result: Result<(), String>,
+    },
+    FolderPicked(Option<PathBuf>),
+    ProgramPicked(Option<PathBuf>),
+    /// A project change or removal failed.
+    ProjectFailed(String),
+}
+
+fn fx(e: SettingsEffect) -> Vec<Effect> {
+    vec![Effect::Settings(e)]
+}
+
+/// Leaving Settings: a key typed and not saved is dropped, not kept in memory.
+fn drop_drafts(s: &mut Settings) {
+    s.key_edit = None;
+    s.server_draft = None;
+    s.renaming = None;
+    s.confirm = None;
+}
+
+/// Apply a Settings action.
+pub(crate) fn reduce(m: &mut AppModel, a: SettingsAction) -> Vec<Effect> {
+    use SettingsAction as A;
+    let s = &mut m.settings;
+    match a {
+        A::Open(target) => {
+            s.query.clear();
+            s.revealed = None;
+            s.probed = false;
+            if let Some(t) = target {
+                s.section = t.section;
+                s.revealed = t.row;
+            }
+            s.keybindings.platform = Platform::current();
+            let mut out = fx(SettingsEffect::Load);
+            if s.section == Section::Providers {
+                out.extend(probe(s));
+            }
+            out
+        }
+        A::Back => {
+            drop_drafts(s);
+            m.route = Route::Workspace;
+            Vec::new()
+        }
+        A::Section(section) => {
+            if section != s.section {
+                s.revealed = None;
+            }
+            s.section = section;
+            if section == Section::Providers {
+                probe(s)
+            } else {
+                Vec::new()
+            }
+        }
+        A::Search(q) => {
+            if q != s.query {
+                s.revealed = None;
+            }
+            s.query = q;
+            Vec::new()
+        }
+        A::Set { key, value } => set(m, key, value),
+        A::Theme(name) => {
+            if name == s.theme {
+                return Vec::new();
+            }
+            s.prefs_before
+                .get_or_insert((s.theme.clone(), s.show_thinking));
+            s.theme = name.clone();
+            s.error = None;
+            fx(SettingsEffect::Prefs {
+                theme: Some(name),
+                show_thinking: None,
+            })
+        }
+        A::ShowThinking(on) => {
+            s.prefs_before
+                .get_or_insert((s.theme.clone(), s.show_thinking));
+            s.show_thinking = on;
+            s.error = None;
+            fx(SettingsEffect::Prefs {
+                theme: None,
+                show_thinking: Some(on),
+            })
+        }
+        A::DismissError => {
+            s.error = None;
+            Vec::new()
+        }
+        A::Draft(field, text) => {
+            if let Draft::Rule(list) = &field {
+                s.row_errors.remove(list);
+            }
+            if matches!(field, Draft::ServerName | Draft::ServerAddress)
+                && let Some(d) = &mut s.server_draft
+            {
+                match field {
+                    Draft::ServerName => d.name = text,
+                    _ => d.address = text,
+                }
+                d.error = None;
+                return Vec::new();
+            }
+            s.drafts.insert(field, text);
+            Vec::new()
+        }
+        A::EditKey(provider) => {
+            s.key_edit = Some(KeyEdit {
+                provider,
+                ..KeyEdit::default()
+            });
+            Vec::new()
+        }
+        A::KeyDraft(key) => {
+            if let Some(e) = &mut s.key_edit {
+                e.draft = key;
+                e.error = None;
+            }
+            Vec::new()
+        }
+        A::CancelKey => {
+            s.key_edit = None;
+            Vec::new()
+        }
+        A::SaveKey => {
+            let Some(e) = &mut s.key_edit else {
+                return Vec::new();
+            };
+            if e.draft.is_blank() || e.saving {
+                return Vec::new();
+            }
+            e.saving = true;
+            e.error = None;
+            fx(SettingsEffect::SaveKey {
+                provider: e.provider.clone(),
+                key: ApiKey::new(e.draft.trimmed()),
+            })
+        }
+        A::TestKey(provider) => {
+            s.key_tests.insert(provider.clone(), KeyTest::Testing);
+            fx(SettingsEffect::TestKey(provider))
+        }
+        A::RemoveKey(provider) => {
+            s.error = None;
+            fx(SettingsEffect::RemoveKey(provider))
+        }
+        A::Probe => probe(s),
+        A::ListModels(provider) => {
+            s.servers.insert(provider.clone(), Server::Probing);
+            fx(SettingsEffect::ListModels(provider))
+        }
+        A::AddServer => {
+            s.server_draft = Some(ServerDraft {
+                new: true,
+                ..ServerDraft::default()
+            });
+            Vec::new()
+        }
+        A::EditServer(id) => {
+            let address = s
+                .str(&format!("providers.{id}.base_url"))
+                .unwrap_or("")
+                .to_string();
+            s.server_draft = Some(ServerDraft {
+                name: id,
+                address,
+                ..ServerDraft::default()
+            });
+            Vec::new()
+        }
+        A::ServerKey(key) => {
+            if let Some(d) = &mut s.server_draft {
+                d.key = key;
+            }
+            Vec::new()
+        }
+        A::SaveServer => {
+            let Some(d) = &mut s.server_draft else {
+                return Vec::new();
+            };
+            let (name, address) = (d.name.trim().to_string(), d.address.trim().to_string());
+            if name.is_empty() || address.is_empty() || d.saving {
+                return Vec::new();
+            }
+            d.saving = true;
+            d.error = None;
+            let key = (!d.key.is_blank()).then(|| ApiKey::new(d.key.trimmed()));
+            fx(SettingsEffect::SaveServer {
+                name,
+                address,
+                key,
+                new: d.new,
+            })
+        }
+        A::CancelServer => {
+            s.server_draft = None;
+            Vec::new()
+        }
+        A::AddRule(list) => {
+            let rule = s.draft(&Draft::Rule(list.clone())).trim().to_string();
+            if rule.is_empty() {
+                return Vec::new();
+            }
+            fx(SettingsEffect::CheckRule { list, rule })
+        }
+        A::RemoveRule { list, rule } => {
+            let rules: Vec<String> = s.list(&list).into_iter().filter(|r| *r != rule).collect();
+            set(m, list, Value::from(rules))
+        }
+        A::AddFolder => fx(SettingsEffect::PickFolder),
+        A::RemoveFolder(path) => {
+            let dirs: Vec<String> = s
+                .list("permissions.add_dirs")
+                .into_iter()
+                .filter(|d| *d != path)
+                .collect();
+            set(m, "permissions.add_dirs".into(), Value::from(dirs))
+        }
+        A::AddMemoryFile => {
+            let name = s.draft(&Draft::MemoryFile).trim().to_string();
+            if name.is_empty() {
+                return Vec::new();
+            }
+            s.drafts.remove(&Draft::MemoryFile);
+            let mut files = s.list("memory.files");
+            if files.contains(&name) {
+                return Vec::new();
+            }
+            files.push(name);
+            set(m, "memory.files".into(), Value::from(files))
+        }
+        A::RemoveMemoryFile(name) => {
+            let files: Vec<String> = s
+                .list("memory.files")
+                .into_iter()
+                .filter(|f| *f != name)
+                .collect();
+            set(m, "memory.files".into(), Value::from(files))
+        }
+        A::PortFixed(fixed) => {
+            s.port_fixed = fixed && s.int("local.port").is_none();
+            Vec::new()
+        }
+        A::LocateServer => fx(SettingsEffect::PickProgram),
+        A::ShortcutSearch(q) => {
+            s.keybindings.query = q;
+            Vec::new()
+        }
+        A::Capture { action, chord } => {
+            s.keybindings.capture(&action, chord);
+            Vec::new()
+        }
+        A::ReplaceShortcut => {
+            s.keybindings.replace();
+            Vec::new()
+        }
+        A::ResetShortcut(action) => {
+            s.keybindings.reset(&action);
+            Vec::new()
+        }
+        A::ResetAllShortcuts => {
+            s.confirm = Some(Confirm::ResetShortcuts);
+            Vec::new()
+        }
+        A::Trusted(id, on) => {
+            if on {
+                s.confirm = Some(Confirm::Trust(id));
+                Vec::new()
+            } else {
+                update_project(
+                    m,
+                    id,
+                    ProjectFlags {
+                        trusted: Some(false),
+                        ..ProjectFlags::default()
+                    },
+                )
+            }
+        }
+        A::Pinned(id, on) => update_project(
+            m,
+            id,
+            ProjectFlags {
+                pinned: Some(on),
+                ..ProjectFlags::default()
+            },
+        ),
+        A::Rename(id) => {
+            let name = m.project(&id).map(|p| p.name.clone()).unwrap_or_default();
+            let s = &mut m.settings;
+            s.drafts.insert(Draft::Rename, name);
+            s.renaming = Some(id);
+            Vec::new()
+        }
+        A::FinishRename => {
+            let Some(id) = s.renaming.take() else {
+                return Vec::new();
+            };
+            let name = s
+                .drafts
+                .remove(&Draft::Rename)
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            if m.project(&id).is_some_and(|p| p.name == name) {
+                return Vec::new();
+            }
+            update_project(
+                m,
+                id,
+                ProjectFlags {
+                    name: Some(name),
+                    ..ProjectFlags::default()
+                },
+            )
+        }
+        A::CancelRename => {
+            s.renaming = None;
+            s.drafts.remove(&Draft::Rename);
+            Vec::new()
+        }
+        A::RemoveProject(id) => {
+            s.confirm = Some(Confirm::RemoveProject(id));
+            Vec::new()
+        }
+        A::AddProject => fx(SettingsEffect::AddProject),
+        A::Reveal(path) => fx(SettingsEffect::Reveal(path)),
+        A::Confirm => match s.confirm.take() {
+            Some(Confirm::Trust(id)) => update_project(
+                m,
+                id,
+                ProjectFlags {
+                    trusted: Some(true),
+                    ..ProjectFlags::default()
+                },
+            ),
+            Some(Confirm::RemoveProject(id)) => {
+                m.projects.retain(|p| p.id != id);
+                fx(SettingsEffect::RemoveProject(id))
+            }
+            Some(Confirm::ResetShortcuts) => {
+                s.keybindings.changed.clear();
+                s.keybindings.conflict = None;
+                Vec::new()
+            }
+            None => Vec::new(),
+        },
+        A::CancelConfirm => {
+            s.confirm = None;
+            Vec::new()
+        }
+        A::RunSetupAgain => {
+            drop_drafts(s);
+            m.route = Route::Onboarding(Step::Welcome);
+            Vec::new()
+        }
+    }
+}
+
+/// Ask Ollama and the custom servers for their models, once per opening.
+fn probe(s: &mut Settings) -> Vec<Effect> {
+    if s.probed || !s.loaded {
+        return Vec::new();
+    }
+    s.probed = true;
+    let mut out = Vec::new();
+    for id in std::iter::once("ollama".to_string()).chain(s.custom_servers()) {
+        s.servers.insert(id.clone(), Server::Probing);
+        out.push(Effect::Settings(SettingsEffect::ListModels(id)));
+    }
+    out
+}
+
+fn set(m: &mut AppModel, key: String, value: Value) -> Vec<Effect> {
+    let s = &mut m.settings;
+    if key == "local.port" && !value.is_null() {
+        s.port_fixed = false;
+    }
+    s.change(&key, value.clone());
+    fx(SettingsEffect::Set { key, value })
+}
+
+/// Change a project: shown at once; the host's re-list puts it right if it fails.
+fn update_project(m: &mut AppModel, id: ProjectId, flags: ProjectFlags) -> Vec<Effect> {
+    if let Some(p) = m.projects.iter_mut().find(|p| p.id == id) {
+        if let Some(n) = flags.name.as_ref().filter(|n| !n.is_empty()) {
+            p.name = n.clone();
+        }
+        if let Some(on) = flags.pinned {
+            p.pinned = on;
+        }
+        if let Some(on) = flags.trusted {
+            p.trusted = on;
+        }
+    }
+    m.settings.error = None;
+    fx(SettingsEffect::UpdateProject { id, flags })
+}
+
+/// Apply what came of a Settings effect.
+pub(crate) fn done(m: &mut AppModel, o: SettingsOutcome) -> Vec<Effect> {
+    use SettingsOutcome as O;
+    let s = &mut m.settings;
+    match o {
+        O::Loaded(l) => {
+            let Loaded {
+                config,
+                error,
+                keys,
+                themes,
+                theme,
+                show_thinking,
+                facts,
+            } = *l;
+            s.config = config;
+            s.parse_error = error;
+            s.keys = keys;
+            s.themes = themes;
+            s.theme = theme;
+            s.show_thinking = show_thinking;
+            s.facts = facts;
+            s.confirmed.clear();
+            s.pending.clear();
+            s.port_fixed = false;
+            s.loaded = true;
+            if s.section == Section::Providers {
+                return probe(s);
+            }
+            Vec::new()
+        }
+        O::Saved { key, value, result } => {
+            let left = s.pending.get(&key).copied().unwrap_or(1).saturating_sub(1);
+            if left == 0 {
+                s.pending.remove(&key);
+            } else {
+                s.pending.insert(key.clone(), left);
+            }
+            match result {
+                Ok(()) => {
+                    if key == "default_model" && value.is_string() {
+                        m.has_model = true;
+                    }
+                    m.settings.confirmed.insert(key, value);
+                }
+                Err(e) => {
+                    let before = s.confirmed.get(&key).cloned().unwrap_or(Value::Null);
+                    put(&mut s.config, &key, before);
+                    s.error = Some(e);
+                }
+            }
+            Vec::new()
+        }
+        O::Prefs(result) => {
+            let before = s.prefs_before.take();
+            if let Err(e) = result {
+                if let Some((theme, show)) = before {
+                    s.theme = theme;
+                    s.show_thinking = show;
+                }
+                s.error = Some(e);
+            }
+            Vec::new()
+        }
+        O::KeySaved { provider, result } => match result {
+            Ok(()) => {
+                if let Some(e) = &mut s.key_edit {
+                    e.draft = ApiKey::default();
+                    e.saving = false;
+                }
+                s.key_tests.insert(provider.clone(), KeyTest::Testing);
+                vec![
+                    Effect::Settings(SettingsEffect::LoadKeys),
+                    Effect::Settings(SettingsEffect::TestKey(provider)),
+                ]
+            }
+            Err(error) => {
+                if let Some(e) = &mut s.key_edit {
+                    e.saving = false;
+                    e.error = Some(error);
+                }
+                Vec::new()
+            }
+        },
+        O::KeyRemoved { provider, result } => {
+            match result {
+                Ok(()) => {
+                    s.key_tests.remove(&provider);
+                }
+                Err(e) => s.error = Some(e),
+            }
+            fx(SettingsEffect::LoadKeys)
+        }
+        O::Keys(keys) => {
+            s.keys = keys;
+            Vec::new()
+        }
+        O::JobStarted { id, job } => {
+            s.jobs.insert(id, job);
+            match m.early.remove(&id) {
+                Some(event) => job_event(m, id, event).unwrap_or_default(),
+                None => Vec::new(),
+            }
+        }
+        O::JobFailed { job, error } => {
+            match job {
+                SettingsJob::KeyTest(p) => {
+                    s.key_tests.insert(p, KeyTest::Failed(error));
+                }
+                SettingsJob::ServerList(p) => {
+                    s.servers.insert(p, Server::Unreachable(error));
+                }
+            }
+            Vec::new()
+        }
+        O::ServerSaved { name, result } => match result {
+            Ok(config) => {
+                s.server_draft = None;
+                if let Some(p) = lookup(&config, "providers") {
+                    put(&mut s.config, "providers", p.clone());
+                }
+                s.servers.insert(name.clone(), Server::Probing);
+                vec![
+                    Effect::Settings(SettingsEffect::LoadKeys),
+                    Effect::Settings(SettingsEffect::ListModels(name)),
+                ]
+            }
+            Err(e) => {
+                if let Some(d) = &mut s.server_draft {
+                    d.saving = false;
+                    d.key = ApiKey::default();
+                    d.error = Some(e);
+                }
+                Vec::new()
+            }
+        },
+        O::RuleChecked { list, rule, result } => match result {
+            Err(e) => {
+                s.row_errors.insert(list, e);
+                Vec::new()
+            }
+            Ok(()) => {
+                s.row_errors.remove(&list);
+                s.drafts.remove(&Draft::Rule(list.clone()));
+                let mut rules = s.list(&list);
+                if rules.contains(&rule) {
+                    return Vec::new();
+                }
+                rules.push(rule);
+                set(m, list, Value::from(rules))
+            }
+        },
+        O::FolderPicked(path) => {
+            let Some(path) = path else {
+                return Vec::new();
+            };
+            let path = path.display().to_string();
+            let mut dirs = s.list("permissions.add_dirs");
+            if dirs.contains(&path) {
+                return Vec::new();
+            }
+            dirs.push(path);
+            set(m, "permissions.add_dirs".into(), Value::from(dirs))
+        }
+        O::ProgramPicked(path) => match path {
+            Some(p) => set(
+                m,
+                "local.server_binary".into(),
+                Value::String(p.display().to_string()),
+            ),
+            None => Vec::new(),
+        },
+        O::ProjectFailed(e) => {
+            s.error = Some(e);
+            vec![Effect::LoadProjects]
+        }
+    }
+}
+
+/// A job event for a job Settings started; the event back when it is not one of them.
+pub(crate) fn job_event(
+    m: &mut AppModel,
+    id: JobId,
+    event: JobEvent,
+) -> Result<Vec<Effect>, JobEvent> {
+    let s = &mut m.settings;
+    let Some(job) = s.jobs.get(&id).cloned() else {
+        return Err(event);
+    };
+    let JobEvent::Finished { ok, message, data } = event else {
+        return Ok(Vec::new());
+    };
+    s.jobs.remove(&id);
+    match job {
+        SettingsJob::KeyTest(provider) => {
+            let result = data.and_then(|d| serde_json::from_value::<KeyCheckResult>(d).ok());
+            let test = match result {
+                Some(r) => {
+                    if !r.models.is_empty() {
+                        s.cloud_models.insert(provider.clone(), r.models);
+                    }
+                    if r.check == KeyCheck::Works
+                        && s.key_edit.as_ref().is_some_and(|e| e.provider == provider)
+                    {
+                        s.key_edit = None;
+                    }
+                    KeyTest::Done {
+                        check: r.check,
+                        message,
+                    }
+                }
+                None => KeyTest::Failed(message),
+            };
+            s.key_tests.insert(provider, test);
+        }
+        SettingsJob::ServerList(provider) => {
+            let list = data.and_then(|d| serde_json::from_value::<ModelList>(d).ok());
+            let server = match list {
+                Some(l) if ok => Server::Reachable {
+                    models: l.models.into_iter().map(|m| m.id).collect(),
+                    address: l.base_url,
+                },
+                _ => Server::Unreachable(message),
+            };
+            s.servers.insert(provider, server);
+        }
+    }
+    Ok(Vec::new())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::{AppAction, Outcome, UiAction};
+    use serde_json::json;
+
+    fn act(m: &mut AppModel, a: SettingsAction) -> Vec<Effect> {
+        m.apply(AppAction::Ui(UiAction::Settings(a)))
+    }
+
+    fn out(m: &mut AppModel, o: SettingsOutcome) -> Vec<Effect> {
+        m.apply(AppAction::Done(Outcome::Settings(o)))
+    }
+
+    fn loaded() -> AppModel {
+        let mut m = AppModel::new(true);
+        act(&mut m, SettingsAction::Open(None));
+        out(
+            &mut m,
+            SettingsOutcome::Loaded(Box::new(Loaded {
+                config: json!({
+                    "app": {"density": "comfortable", "notify": {"sound": false}},
+                    "context": {"warn_pct": 70},
+                    "permissions": {"allow": ["read"]},
+                    "providers": {"lab": {"type": "openai-compatible", "base_url": "http://x:1/v1"}},
+                }),
+                theme: "low-dark".into(),
+                ..Loaded::default()
+            })),
+        );
+        m
+    }
+
+    #[test]
+    fn every_row_is_in_the_table_once_with_its_key() {
+        let mut ids = BTreeSet::new();
+        for r in ROWS {
+            assert!(ids.insert(r.id), "{} twice", r.id);
+            if let Some(k) = r.key() {
+                assert_eq!(r.id, k, "a stored row is named by its key");
+            }
+        }
+        for s in Section::ALL {
+            if !matches!(s, Section::Keybindings | Section::Projects) {
+                assert!(rows_in(s).next().is_some(), "{s:?} has rows");
+            }
+        }
+        assert_eq!(row_by_id("app.text_scale").unwrap().choices().len(), 6);
+    }
+
+    #[test]
+    fn opening_loads_and_shows_the_target_row() {
+        let mut m = AppModel::new(true);
+        let fx = act(
+            &mut m,
+            SettingsAction::Open(Some(Target {
+                section: Section::Context,
+                row: Some("context.warn_pct".into()),
+            })),
+        );
+        assert_eq!(fx, [Effect::Settings(SettingsEffect::Load)]);
+        assert_eq!(m.settings.section, Section::Context);
+        let search = m.settings.search(&[]);
+        assert!(m.settings.highlighted(&search, "context.warn_pct"));
+        act(&mut m, SettingsAction::Section(Section::General));
+        assert!(!m.settings.highlighted(&search, "context.warn_pct"));
+    }
+
+    #[test]
+    fn a_change_shows_at_once_and_goes_back_when_the_write_fails() {
+        let mut m = loaded();
+        let fx = act(
+            &mut m,
+            SettingsAction::Set {
+                key: "app.density".into(),
+                value: json!("compact"),
+            },
+        );
+        assert_eq!(
+            fx,
+            [Effect::Settings(SettingsEffect::Set {
+                key: "app.density".into(),
+                value: json!("compact")
+            })]
+        );
+        assert_eq!(m.settings.str("app.density"), Some("compact"));
+        assert_eq!(m.settings.pending(), 1);
+        out(
+            &mut m,
+            SettingsOutcome::Saved {
+                key: "app.density".into(),
+                value: json!("compact"),
+                result: Err("cannot write config.toml".into()),
+            },
+        );
+        assert_eq!(m.settings.str("app.density"), Some("comfortable"));
+        assert_eq!(
+            m.settings.error.as_deref(),
+            Some("cannot write config.toml")
+        );
+        assert_eq!(m.settings.pending(), 0);
+        // A new key is created where there was none.
+        act(
+            &mut m,
+            SettingsAction::Set {
+                key: "app.notify.finished".into(),
+                value: json!(false),
+            },
+        );
+        assert_eq!(m.settings.value("app.notify.finished"), Some(&json!(false)));
+        assert!(m.settings.error.is_none());
+    }
+
+    #[test]
+    fn a_rule_is_added_only_once_it_parses() {
+        let mut m = loaded();
+        let list = "permissions.allow".to_string();
+        act(
+            &mut m,
+            SettingsAction::Draft(Draft::Rule(list.clone()), "bash(cargo test".into()),
+        );
+        let fx = act(&mut m, SettingsAction::AddRule(list.clone()));
+        assert_eq!(
+            fx,
+            [Effect::Settings(SettingsEffect::CheckRule {
+                list: list.clone(),
+                rule: "bash(cargo test".into()
+            })]
+        );
+        out(
+            &mut m,
+            SettingsOutcome::RuleChecked {
+                list: list.clone(),
+                rule: "bash(cargo test".into(),
+                result: Err("missing `)`".into()),
+            },
+        );
+        assert_eq!(
+            m.settings.row_errors.get(&list).map(String::as_str),
+            Some("missing `)`")
+        );
+        assert_eq!(
+            m.settings.draft(&Draft::Rule(list.clone())),
+            "bash(cargo test"
+        );
+        let fx = out(
+            &mut m,
+            SettingsOutcome::RuleChecked {
+                list: list.clone(),
+                rule: "bash(cargo test*)".into(),
+                result: Ok(()),
+            },
+        );
+        assert_eq!(
+            fx,
+            [Effect::Settings(SettingsEffect::Set {
+                key: list.clone(),
+                value: json!(["read", "bash(cargo test*)"])
+            })]
+        );
+        assert!(m.settings.row_errors.is_empty());
+        let fx = act(
+            &mut m,
+            SettingsAction::RemoveRule {
+                list: list.clone(),
+                rule: "read".into(),
+            },
+        );
+        assert_eq!(
+            fx,
+            [Effect::Settings(SettingsEffect::Set {
+                key: list,
+                value: json!(["bash(cargo test*)"])
+            })]
+        );
+    }
+
+    #[test]
+    fn search_dims_sections_and_highlights_rows() {
+        let mut m = loaded();
+        act(&mut m, SettingsAction::Search("text size".into()));
+        let r = m.settings.search(&[]);
+        assert!(r.active);
+        assert!(r.highlighted("app.text_scale"));
+        assert!(!r.highlighted("app.density"));
+        assert!(!r.dimmed(Section::Appearance));
+        assert!(r.dimmed(Section::General));
+        act(&mut m, SettingsAction::Search("mem".into()));
+        let r = m.settings.search(&[]);
+        assert!(r.highlighted("app.low_memory") && r.highlighted("memory.files"));
+        assert!(!r.dimmed(Section::Context));
+        act(&mut m, SettingsAction::Search("sidebar".into()));
+        let r = m.settings.search(&[]);
+        assert!(r.highlighted("shortcut.view.sidebar"));
+        assert!(!r.dimmed(Section::Keybindings));
+        act(&mut m, SettingsAction::Search("  ".into()));
+        let r = m.settings.search(&[]);
+        assert!(!r.active && !r.dimmed(Section::General));
+    }
+
+    #[test]
+    fn a_shortcut_in_use_is_a_conflict_until_replaced() {
+        let mut m = loaded();
+        m.settings.keybindings.platform = Platform::Other;
+        let capture = |m: &mut AppModel, chord: &str| {
+            act(
+                m,
+                SettingsAction::Capture {
+                    action: "app.palette".into(),
+                    chord: Some(chord.into()),
+                },
+            )
+        };
+        capture(&mut m, "Shift+Ctrl+B");
+        let kb = &m.settings.keybindings;
+        let c = kb.conflict.as_ref().expect("a conflict");
+        assert_eq!(c.chord, "ctrl+shift+b");
+        assert_eq!(c.used_by.title, "Show or hide the inspector");
+        assert_eq!(kb.shown("app.palette").as_deref(), Some("ctrl+shift+b"));
+        assert!(kb.is_changed("app.palette"));
+        act(&mut m, SettingsAction::ReplaceShortcut);
+        let kb = &m.settings.keybindings;
+        assert!(kb.conflict.is_none());
+        assert_eq!(kb.chords("app.palette"), ["ctrl+shift+b", "ctrl+shift+p"]);
+        assert!(kb.chords("view.inspector").is_empty());
+        act(&mut m, SettingsAction::ResetShortcut("app.palette".into()));
+        assert_eq!(
+            m.settings.keybindings.chords("app.palette"),
+            ["ctrl+k", "ctrl+shift+p"]
+        );
+        capture(&mut m, "ctrl+j");
+        assert_eq!(
+            m.settings.keybindings.chords("app.palette"),
+            ["ctrl+j", "ctrl+shift+p"]
+        );
+        act(&mut m, SettingsAction::ResetAllShortcuts);
+        act(&mut m, SettingsAction::Confirm);
+        assert!(m.settings.keybindings.changed.is_empty());
+        assert_eq!(normalize_chord("Cmd++").as_deref(), Some("cmd++"));
+        assert_eq!(normalize_chord("hyper+k"), None);
+    }
+
+    #[test]
+    fn a_theme_shows_at_once_and_goes_back_when_ui_toml_cannot_be_written() {
+        let mut m = loaded();
+        let fx = act(&mut m, SettingsAction::Theme("low-light".into()));
+        assert_eq!(
+            fx,
+            [Effect::Settings(SettingsEffect::Prefs {
+                theme: Some("low-light".into()),
+                show_thinking: None
+            })]
+        );
+        assert_eq!(m.settings.theme, "low-light");
+        out(&mut m, SettingsOutcome::Prefs(Err("read-only".into())));
+        assert_eq!(m.settings.theme, "low-dark");
+        assert_eq!(m.settings.error.as_deref(), Some("read-only"));
+    }
+
+    #[test]
+    fn keys_are_saved_then_tested_and_the_row_closes_when_the_key_works() {
+        let mut m = loaded();
+        act(&mut m, SettingsAction::EditKey("openai".into()));
+        act(&mut m, SettingsAction::KeyDraft(ApiKey::new(" sk-1 \n")));
+        let fx = act(&mut m, SettingsAction::SaveKey);
+        assert_eq!(
+            fx,
+            [Effect::Settings(SettingsEffect::SaveKey {
+                provider: "openai".into(),
+                key: ApiKey::new("sk-1")
+            })]
+        );
+        assert!(!format!("{:?}", m.settings).contains("sk-1"));
+        let fx = out(
+            &mut m,
+            SettingsOutcome::KeySaved {
+                provider: "openai".into(),
+                result: Ok(()),
+            },
+        );
+        assert_eq!(
+            fx,
+            [
+                Effect::Settings(SettingsEffect::LoadKeys),
+                Effect::Settings(SettingsEffect::TestKey("openai".into()))
+            ]
+        );
+        out(
+            &mut m,
+            SettingsOutcome::JobStarted {
+                id: JobId(4),
+                job: SettingsJob::KeyTest("openai".into()),
+            },
+        );
+        m.apply(AppAction::Host(low_types::AppEvent::Job {
+            id: JobId(4),
+            event: JobEvent::Finished {
+                ok: true,
+                message: "The key works".into(),
+                data: Some(json!({"provider": "openai", "check": "works", "models": ["gpt-x"]})),
+            },
+        }));
+        assert!(m.settings.key_edit.is_none());
+        assert_eq!(m.settings.cloud_models["openai"], ["gpt-x"]);
+        assert!(
+            m.settings
+                .model_choices()
+                .contains(&"openai/gpt-x".to_string())
+        );
+    }
+
+    #[test]
+    fn providers_list_keyed_then_running_then_custom_servers() {
+        let mut m = loaded();
+        m.settings.keys = vec![
+            KeyRow {
+                provider: "anthropic".into(),
+                from: KeyFrom::Keychain,
+            },
+            KeyRow {
+                provider: "lab".into(),
+                from: KeyFrom::Missing,
+            },
+        ];
+        let fx = act(&mut m, SettingsAction::Section(Section::Providers));
+        assert_eq!(
+            fx,
+            [
+                Effect::Settings(SettingsEffect::ListModels("ollama".into())),
+                Effect::Settings(SettingsEffect::ListModels("lab".into())),
+            ]
+        );
+        m.settings.servers.insert(
+            "ollama".into(),
+            Server::Reachable {
+                models: vec!["a".into(), "b".into()],
+                address: Some("http://127.0.0.1:11434/v1".into()),
+            },
+        );
+        m.settings
+            .servers
+            .insert("lab".into(), Server::Unreachable("refused".into()));
+        let rows = m.settings.providers();
+        let lines: Vec<String> = rows.iter().map(|r| m.settings.status_line(r)).collect();
+        assert_eq!(
+            lines,
+            [
+                "Key in the keychain",
+                "127.0.0.1:11434 · running · 2 models",
+                "http://x:1/v1 · not reachable"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_port_and_default_effort_cannot_go_back_to_their_defaults_here() {
+        let mut m = loaded();
+        assert!(!m.settings.port_is_fixed());
+        act(&mut m, SettingsAction::PortFixed(true));
+        assert!(m.settings.port_is_fixed());
+        act(
+            &mut m,
+            SettingsAction::Set {
+                key: "local.port".into(),
+                value: json!(8080),
+            },
+        );
+        assert!(m.settings.port_automatic_reason().is_some());
+        let effort = row_by_id("default_effort").unwrap();
+        assert_eq!(m.settings.choice_reason(effort, &EFFORTS[0]), None);
+        m.settings.config["default_effort"] = json!("high");
+        assert!(m.settings.choice_reason(effort, &EFFORTS[0]).is_some());
+    }
+
+    #[test]
+    fn leaving_drops_a_typed_key_and_run_setup_again_opens_onboarding() {
+        let mut m = loaded();
+        act(&mut m, SettingsAction::EditKey("openai".into()));
+        act(&mut m, SettingsAction::KeyDraft(ApiKey::new("sk-2")));
+        act(&mut m, SettingsAction::Back);
+        assert!(m.settings.key_edit.is_none());
+        assert_eq!(m.route, Route::Workspace);
+        act(&mut m, SettingsAction::RunSetupAgain);
+        assert_eq!(m.route, Route::Onboarding(Step::Welcome));
+    }
+}

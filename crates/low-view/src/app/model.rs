@@ -7,6 +7,7 @@ use super::notify::NotifyState;
 use super::onboarding::{JobPurpose, Onboarding, Step};
 use super::overlays::{PaletteState, RECENT_KEPT, SwitcherState};
 use super::rows::{self, RowState};
+use super::settings::Settings;
 use crate::keymap::Keymap;
 use crate::state::AppState;
 use crate::tokens::Tokens;
@@ -248,6 +249,8 @@ pub struct AppModel {
     pub onboarding: Onboarding,
     /// The model manager and the sidebar foot.
     pub models: ModelsState,
+    /// The Settings route's state.
+    pub settings: Settings,
     pub layout: Layout,
     /// How each session is shown, when not in [`Self::default_view`].
     pub views: HashMap<SessionId, ViewMode>,
@@ -305,6 +308,7 @@ impl AppModel {
             hovered_toast: None,
             onboarding: Onboarding::default(),
             models: ModelsState::default(),
+            settings: Settings::default(),
             layout: Layout::default(),
             views: HashMap::new(),
             default_view: ViewMode::Rich,

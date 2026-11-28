@@ -17,6 +17,7 @@ mod onboarding;
 mod overlays;
 mod reduce;
 mod rows;
+pub mod settings;
 
 pub use action::{ApiKey, AppAction, Effect, HostChange, Notification, Outcome, Request, UiAction};
 pub use layout::{

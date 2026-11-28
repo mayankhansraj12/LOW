@@ -5,6 +5,7 @@ use super::model::{EngineState, ModelsView, SessionFacts, SettingsSection};
 use super::models::ModelsAction;
 use super::onboarding::{CloudProvider, JobPurpose, LocalInfo, OnboardingAction};
 use super::overlays::{PaletteAction, SwitcherAction};
+use super::settings::{SettingsAction, SettingsEffect, SettingsOutcome};
 use crate::keymap::Action;
 use low_types::overview::{ModelsOverview, RepoFiles};
 use low_types::{
@@ -154,6 +155,7 @@ pub enum UiAction {
     WindowFocus(bool),
     /// The model manager and the sidebar foot.
     Models(ModelsAction),
+    Settings(SettingsAction),
 }
 
 /// Something the user asked for that the frontend does, because the model does not hold
@@ -275,6 +277,7 @@ pub enum Outcome {
         key: String,
         result: Result<RepoFiles, String>,
     },
+    Settings(SettingsOutcome),
 }
 
 /// What the operating system is told about a session (ui-spec.md 6.7): a notification to
@@ -395,4 +398,5 @@ pub enum Effect {
     OpenLogs,
     /// What the frontend does for the model (see [`Request`]).
     Request(Request),
+    Settings(SettingsEffect),
 }

@@ -30,7 +30,9 @@ egui = { version = "0.37", default-features = false, features = ["default_fonts"
 ratatui = { version = "0.30", default-features = false }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "sync", "time"] }
 anyhow.workspace = true
-# `[app]` values the palette writes (text size, density).
+# Settings: config values as JSON in the model.
+serde_json.workspace = true
+# `[app]` values the palette and Settings write (text size, density).
 toml.workspace = true
 sysinfo = { workspace = true, optional = true }
 # The folder picker. Default features talk to the XDG desktop portal on Linux (no GTK).
