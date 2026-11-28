@@ -17,6 +17,19 @@ public struct OpenRef: Codable, Hashable, Sendable {
     }
 }
 
+/// What the Session menu asks the session on screen to show (9.2); the composer and the
+/// inspector show it.
+public enum SessionRequest: String, Hashable, Sendable {
+    /// The composer's model picker.
+    case chooseModel
+    /// The composer's effort picker.
+    case chooseEffort
+    /// The Context tab's "Compact…" popover.
+    case compact
+    /// The rewind dialog for the last user message (6.10).
+    case rewindLastTurn
+}
+
 /// The regions F6 moves through, in their order (7.2).
 public enum Pane: String, CaseIterable, Hashable, Sendable {
     case sidebar
@@ -254,6 +267,11 @@ public struct WindowState: Codable, Hashable, Sendable {
     public private(set) var focusRequest: (pane: Pane, serial: Int)?
     /// The width the window should grow to (the inspector opened in a narrow window).
     public private(set) var growRequest: (width: Double, serial: Int)?
+    /// Something the menus ask of the session on screen that another package shows: a
+    /// picker of the composer, a popover or dialog of the inspector. The serial changes
+    /// with every request; the package that shows it reads this from the environment.
+    public private(set) var sessionRequest:
+        (request: SessionRequest, session: SessionID, serial: Int)?
 
     /// What the shell measured; read once, for the panes' first width.
     @ObservationIgnored public private(set) var sidebarWidth: Double
@@ -416,6 +434,12 @@ public struct WindowState: Codable, Hashable, Sendable {
     public func requestFocus(_ pane: Pane) {
         serial += 1
         focusRequest = (pane, serial)
+    }
+
+    /// Session › Model…, Effort…, Compact…, Rewind Last Turn… (9.2).
+    public func request(_ request: SessionRequest, for session: SessionID) {
+        serial += 1
+        sessionRequest = (request, session, serial)
     }
 
     // MARK: Sessions

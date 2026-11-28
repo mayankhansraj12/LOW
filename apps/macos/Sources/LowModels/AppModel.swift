@@ -529,9 +529,10 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         confirmation = .removeProject(project, name: p.name)
     }
 
-    /// The dialog's action button.
-    public func confirm() async {
-        guard let confirmation else { return }
+    /// The dialog's action button: the question asked, or the one the dialog showed (which
+    /// may have been dismissed by the time its button runs).
+    public func confirm(_ asked: Confirmation? = nil) async {
+        guard let confirmation = asked ?? confirmation else { return }
         self.confirmation = nil
         switch confirmation {
         case .archiveWorking(let id):
