@@ -808,6 +808,40 @@ impl Host {
         self.inner.jobs.discard(id)
     }
 
+    /// Start a configured local model's llama-server as `low local run` does, or adopt the
+    /// one already running. A server this starts stops at [`Host::shutdown`], like those
+    /// sessions start.
+    pub async fn run_local(&self, id: &str) -> Result<(), crate::local::LocalSetupError> {
+        use crate::local;
+        let cfg = self.config();
+        let model = local::resolve_model(&cfg, id)?;
+        let prepared = local::prepare(&cfg, model, &local::FitOverrides::default()).await?;
+        let (rec, started) =
+            local::start(&self.inner.paths, &prepared, cfg.local.port, &|_| {}).await?;
+        if started {
+            self.inner
+                .owned_servers
+                .lock()
+                .unwrap()
+                .insert(rec.model_id);
+        }
+        Ok(())
+    }
+
+    /// Stop a local model's llama-server as `low local stop` does; `false` when it was not
+    /// running.
+    pub async fn stop_local(&self, id: &str) -> anyhow::Result<bool> {
+        let stopped = crate::local::manager(&self.inner.paths).stop(id).await?;
+        self.inner.owned_servers.lock().unwrap().remove(id);
+        Ok(stopped)
+    }
+
+    /// The GPU budget fits are judged with (`HostConfig::machine`); `None` when this
+    /// machine is probed.
+    pub fn machine(&self) -> Option<Machine> {
+        self.inner.jobs.env().machine.clone()
+    }
+
     /// What a model repo offers and how each file would run here, to choose from before
     /// starting a [`JobSpec::Pull`] with that file.
     pub async fn plan_pull(&self, spec: &str) -> anyhow::Result<PullPlan> {
