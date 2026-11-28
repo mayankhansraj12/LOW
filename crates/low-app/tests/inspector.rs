@@ -895,3 +895,65 @@ fn every_tab_goes_idle() {
         assert_eq!(root_repaint_delay(&h), Duration::MAX, "{tab:?}");
     }
 }
+
+/// The Model tab's Stop: at once when no other session uses the model, else it asks first
+/// (plan 1.2's words); either way it asks the shell to stop it.
+#[test]
+fn stop_model_stops_the_server_and_asks_first_when_sessions_use_it() {
+    use low_app::ui::inspector::model::note_users;
+    use low_app::ui::inspector::{ServerInfo, ServerState};
+    let build = |users: usize| {
+        let fx = Fx {
+            state: AppState::new(&snapshot(Vec::new()), false),
+            tab: InspectorTab::Model,
+            ui: InspectorUi::default(),
+            out: Vec::new(),
+        };
+        Harness::builder()
+            .with_size(vec2(400.0, 900.0))
+            .with_max_steps(24)
+            .with_context_setup(|ctx| theme::apply(ctx, Look::new(&low_view::theme::low_dark())))
+            .build_ui_state(
+                move |ui, f: &mut Fx| {
+                    let mut input = InspectorInput::new(&f.state, f.tab);
+                    input.server = Some(ServerInfo {
+                        state: ServerState::Ready,
+                        port: 41231,
+                        ctx: 32768,
+                    });
+                    note_users(ui.ctx(), users);
+                    let mut out = Vec::new();
+                    inspector(ui, &input, &mut f.ui, &mut out);
+                    f.out.extend(out);
+                },
+                fx,
+            )
+    };
+    let stops = |h: &Harness<'_, Fx>| {
+        h.state()
+            .out
+            .iter()
+            .filter(|a| matches!(a, InspectorAction::StopModel(m) if m == "local/granite-4.2-3b"))
+            .count()
+    };
+    let mut h = build(0);
+    h.run();
+    h.get_by_role_and_label(Role::Button, names::STOP_MODEL)
+        .click();
+    h.run();
+    assert_eq!(stops(&h), 1);
+
+    let mut h = build(2);
+    h.run();
+    h.get_by_role_and_label(Role::Button, names::STOP_MODEL)
+        .click();
+    h.run();
+    assert_eq!(stops(&h), 0, "it asks first");
+    assert!(
+        h.query_by_label_contains("2 sessions use this model.")
+            .is_some()
+    );
+    h.get_by_role_and_label(Role::Button, "Stop").click();
+    h.run();
+    assert_eq!(stops(&h), 1);
+}

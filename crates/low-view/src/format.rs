@@ -1100,6 +1100,27 @@ mod tests {
         assert_eq!(Activity::of(&s), Activity::Fresh);
         s.apply(&Event::TurnStarted { turn: 1 });
         assert_eq!(Activity::of(&s), Activity::Waiting);
+        // The local model loads first: the line says so, with its memory once known.
+        use low_types::ServerEvent;
+        s.apply(&Event::Server(ServerEvent::Loading { model: "m".into() }));
+        assert_eq!(
+            Activity::of(&s),
+            Activity::Loading {
+                model: "m",
+                needs: None
+            }
+        );
+        s.apply(&Event::Server(ServerEvent::Projection {
+            needed_mib: 8090,
+            free_mib: 10_854,
+        }));
+        let line = status_line(Activity::of(&s), 0.0);
+        assert_eq!(
+            (line.text.as_str(), line.detail.as_str()),
+            ("Loading m", " · needs 7.9 of 10.6 GB")
+        );
+        s.apply(&Event::Server(ServerEvent::Ready { ctx: 8192, port: 1 }));
+        assert_eq!(Activity::of(&s), Activity::Waiting);
         let progress = ReadProgressInfo {
             processed: 10,
             total: 20,
