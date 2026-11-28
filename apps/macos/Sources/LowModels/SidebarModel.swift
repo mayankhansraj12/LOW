@@ -334,10 +334,20 @@ public enum SidebarContent: Hashable, Sendable {
             state: state,
             line2: RowText.secondLine(
                 state: state, detail: row.detail, model: row.model, turns: row.turns),
-            detail: row.detail.flatMap { $0.isEmpty ? nil : $0 },
+            detail: SidebarModel.carriesDetail(state)
+                ? row.detail.flatMap { $0.isEmpty ? nil : $0 } : nil,
             time: RowText.relative(now: now, then: row.updated, utcOffset: utcOffset),
             isUnread: row.status == .finished, isDisabled: missing.contains(project.id),
             isPlaceholder: false, isArchived: archived, isWorking: row.status.isActive)
+    }
+
+    /// The states whose second line carries the host's detail (5.13); with the engine
+    /// down, a detail is out of date.
+    nonisolated static func carriesDetail(_ state: RowState) -> Bool {
+        switch state {
+        case .running, .needsApproval, .failed, .finished: true
+        case .idle, .starting, .asked, .queued, .disconnected: false
+        }
     }
 
     private func placeholderItem(_ p: Placeholder, project: Project, now: Int, utcOffset: Int)
@@ -352,16 +362,11 @@ public enum SidebarContent: Hashable, Sendable {
             isWorking: true)
     }
 
-    /// Whether a title matches a search: its letters, in order, ignoring case. (The shared
-    /// fuzzy scorer of the palette replaces this when it lands; the sidebar only filters.)
+    /// Whether a title matches a search, by the shared fuzzy scorer (6.1.1). The rows keep
+    /// their order: the sidebar filters, it does not rank.
     public nonisolated static func matches(_ query: String, _ title: String) -> Bool {
         let shown = title.isEmpty ? "New session" : title
-        var rest = Substring(shown.lowercased())
-        for c in query.lowercased() where !c.isWhitespace {
-            guard let at = rest.firstIndex(of: c) else { return false }
-            rest = rest[rest.index(after: at)...]
-        }
-        return true
+        return Fuzzy.match(query.trimmingCharacters(in: .whitespaces), in: shown) != nil
     }
 
     // MARK: Changing what is shown
