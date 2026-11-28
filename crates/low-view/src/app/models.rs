@@ -97,6 +97,9 @@ pub enum ModelsAction {
     AddFile,
     /// "Start a session" on a finished download: a new session with `local/<id>`.
     StartSession(String),
+    /// Bench in a model manager: measure the local model `id` (`granite` or
+    /// `local/granite`) and write its speeds to config.toml, as a host job.
+    Bench(String),
 }
 
 /// The state of a download, as its row shows it (6.5, Downloads).
@@ -455,13 +458,10 @@ pub struct ModelsState {
 }
 
 impl ModelsAction {
-    /// Bench in a model manager: measure the local model `id` (`granite` or
-    /// `local/granite`) and write its speeds to config.toml. It runs as a host job; the
-    /// reducer starts it as it starts a download again.
+    /// Bench in a model manager: [`ModelsAction::Bench`]. It runs as a host job, which
+    /// the reducer starts as it starts a download again.
     pub fn bench(id: &str) -> ModelsAction {
-        ModelsAction::Retry(JobSpec::Bench {
-            model: ModelsState::local_id(id).to_string(),
-        })
+        ModelsAction::Bench(id.to_string())
     }
 }
 

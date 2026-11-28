@@ -174,6 +174,8 @@ impl AppModel {
                 .collect(),
             keymap: &self.keymap,
             commands: COMMANDS,
+            // Seam S3: X-EGUI gives the palette the session on screen's own commands.
+            user_commands: Vec::new(),
             models: offer.models.iter().map(String::as_str).collect(),
             themes,
             auto_allowed: offer.auto_allowed,
@@ -312,6 +314,7 @@ pub(crate) fn run(m: &mut AppModel, target: Target) -> Vec<Effect> {
         Target::Choice(Choice::Theme(name)) => request(Request::Theme(name)),
         Target::Choice(Choice::TextSize(percent)) => request(Request::TextSize(percent)),
         Target::Command(name) => slash(m, name.to_string()),
+        Target::UserCommand(name) => slash(m, name),
         // Settings has no way yet to highlight a row: the section opens.
         Target::Setting(s) => reduce::ui(m, UiAction::OpenSettings(settings_section(s.section))),
         Target::Action(a) => invoke(m, a),

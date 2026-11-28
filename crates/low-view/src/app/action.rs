@@ -169,6 +169,13 @@ pub enum UiAction {
     Settings(SettingsAction),
     /// The trust dialog of a folder opened for the first time.
     Trust(TrustAction),
+    /// "Insert the old message", the button of the toast a rewind shows when the
+    /// composer kept a draft (ui-spec.md 6.10): the rewound message goes into the
+    /// session's composer beside the draft.
+    InsertOldMessage {
+        session: SessionId,
+        text: String,
+    },
 }
 
 /// Something the user asked for that the frontend does, because the model does not hold

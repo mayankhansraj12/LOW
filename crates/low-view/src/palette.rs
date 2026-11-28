@@ -253,6 +253,9 @@ pub enum Target {
     Choice(Choice),
     /// A slash command, run in the session on screen.
     Command(&'static str),
+    /// One of the user's own commands (`<config>/commands`, a trusted folder's
+    /// `.low/commands`), by its name with the slash, run in the session on screen.
+    UserCommand(String),
     /// Start a session in the project.
     Project(ProjectId),
     /// Open the setting's section with its row highlighted.
@@ -407,6 +410,9 @@ pub struct Sources<'a> {
     pub keymap: &'a Keymap,
     /// `(name, arguments, description)`: `slash::COMMANDS`.
     pub commands: &'a [(&'static str, &'static str, &'static str)],
+    /// `(name, description)`: the session on screen's own commands, listed after
+    /// `commands`; a name the built-in ones have is left out.
+    pub user_commands: Vec<(&'a str, &'a str)>,
     /// The models "Change model" offers; without any it is left out.
     pub models: Vec<&'a str>,
     /// The themes "Switch theme" offers.
@@ -803,11 +809,25 @@ fn command_row(name: &'static str, about: &'static str) -> Row {
 
 /// The slash commands (`# note` is not one), matched by their names.
 fn commands(src: &Sources<'_>) -> Vec<Row> {
-    src.commands
+    let builtin = src
+        .commands
         .iter()
-        .filter(|(name, _, _)| name.starts_with('/'))
+        .filter(|(name, _, _)| name.starts_with('/'));
+    let mut rows: Vec<Row> = builtin
+        .clone()
         .map(|&(name, _, about)| command_row(name, about))
-        .collect()
+        .collect();
+    for &(name, about) in &src.user_commands {
+        if !name.starts_with('/') || builtin.clone().any(|(n, _, _)| *n == name) {
+            continue;
+        }
+        rows.push(Row {
+            subtitle: (!about.is_empty()).then(|| about.to_string()),
+            mono: true,
+            ..row(Target::UserCommand(name.to_string()), name, "terminal")
+        });
+    }
+    rows
 }
 
 /// After a leading `/`, the rest of the query matched against the names without their
@@ -956,6 +976,7 @@ mod tests {
         recent: Vec<SessionId>,
         keymap: Keymap,
         models: Vec<String>,
+        user_commands: Vec<(&'static str, &'static str)>,
         themes: Vec<String>,
     }
 
@@ -1018,6 +1039,7 @@ mod tests {
                 "anthropic/claude-opus-5-5".into(),
             ],
             themes: vec!["low-dark".into(), "low-light".into()],
+            user_commands: Vec::new(),
         }
     }
 
@@ -1055,6 +1077,7 @@ mod tests {
                     .collect(),
                 keymap: &self.keymap,
                 commands: COMMANDS,
+                user_commands: self.user_commands.clone(),
                 models: self.models.iter().map(String::as_str).collect(),
                 themes: self.themes.iter().map(String::as_str).collect(),
                 auto_allowed: false,
@@ -1214,6 +1237,22 @@ mod tests {
             )]
         );
         assert_eq!(all.row(0).unwrap().matched, [0]);
+    }
+
+    #[test]
+    fn the_users_own_commands_follow_the_built_in_ones() {
+        let mut f = fixture();
+        f.user_commands = vec![("/review", "Review the diff"), ("/compact", "Mine")];
+        let src = f.sources(Some("s1"));
+        let r = results(&src, "/rev", None);
+        assert_eq!(r.outline(), [(Group::Commands, vec!["/review"])]);
+        let row = r.row(0).unwrap();
+        assert_eq!(row.target, Target::UserCommand("/review".into()));
+        assert_eq!(row.subtitle.as_deref(), Some("Review the diff"));
+        // A built-in name is not offered twice.
+        let r = results(&src, "/compact", None);
+        assert_eq!(r.row(0).unwrap().target, Target::Command("/compact"));
+        assert!(r.rows().all(|row| row.subtitle.as_deref() != Some("Mine")));
     }
 
     #[test]

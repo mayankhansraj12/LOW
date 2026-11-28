@@ -1,6 +1,6 @@
 //! [`reduce`]: the only place the app model changes.
 
-use super::action::{AppAction, Effect, HostChange, Outcome, UiAction};
+use super::action::{AppAction, Effect, HostChange, Outcome, Request, UiAction};
 use super::layout::{InspectorTab, WindowSize, clamp_width};
 use super::model::{AfterAdd, AppModel, Clock, EngineState, OpenRow, Route, Starting, ToastAction};
 use super::models::{FileList, LOOKUP, ModelsAction, PullEnd, ServerOp};
@@ -603,6 +603,9 @@ pub(super) fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
             m.plan_welcome = false;
             Vec::new()
         }
+        UiAction::InsertOldMessage { session, text } => {
+            vec![Effect::Request(Request::Draft { session, text })]
+        }
     }
 }
 
@@ -674,6 +677,12 @@ fn models(m: &mut AppModel, a: ModelsAction) -> Vec<Effect> {
             }
         },
         ModelsAction::Resume(spec) | ModelsAction::Retry(spec) => start_pull(m, spec),
+        ModelsAction::Bench(id) => start_pull(
+            m,
+            JobSpec::Bench {
+                model: super::models::ModelsState::local_id(&id).to_string(),
+            },
+        ),
         ModelsAction::Remove(spec) => {
             if s.download(&spec).is_some_and(|d| d.is_active()) {
                 return Vec::new();
@@ -1923,5 +1932,41 @@ mod tests {
         assert_eq!(toast.text, "Added gamma");
         let fx = ui(&mut m, UiAction::ToastAction(toast.id));
         assert_eq!(fx, [Effect::Open(new_req("g"))]);
+    }
+
+    #[test]
+    fn the_old_message_goes_into_the_composer_and_a_config_problem_is_kept() {
+        let mut m = workspace();
+        let fx = ui(
+            &mut m,
+            UiAction::InsertOldMessage {
+                session: SessionId("a1".into()),
+                text: "fix the parser".into(),
+            },
+        );
+        assert_eq!(
+            fx,
+            [Effect::Request(Request::Draft {
+                session: SessionId("a1".into()),
+                text: "fix the parser".into(),
+            })]
+        );
+        let problem = low_types::ConfigProblem {
+            file: "~/.config/low/config.toml".into(),
+            line: Some(14),
+            message: "expected a string".into(),
+        };
+        reduce(
+            &mut m,
+            AppAction::Host(AppEvent::ConfigProblem {
+                problem: Some(problem.clone()),
+            }),
+        );
+        assert_eq!(m.config_problem, Some(problem));
+        reduce(
+            &mut m,
+            AppAction::Host(AppEvent::ConfigProblem { problem: None }),
+        );
+        assert_eq!(m.config_problem, None);
     }
 }
