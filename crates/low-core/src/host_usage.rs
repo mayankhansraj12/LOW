@@ -72,15 +72,26 @@ impl Host {
             let cannot = |e: std::io::Error| {
                 std::io::Error::new(e.kind(), format!("cannot write {}: {e}", p.path))
             };
-            let file = std::fs::File::create(&p.path).map_err(cannot)?;
-            let mut out = std::io::BufWriter::new(file);
-            let rows = store.export(&p.query, p.what, p.format, &mut out, &book, &today);
-            let rows = rows.map_err(|e| match e.kind() {
-                std::io::ErrorKind::InvalidInput => e,
-                _ => cannot(e),
+            // Written beside the target and renamed at the end, so a bad query or a failed
+            // write leaves no file behind and never cuts an existing one.
+            let part = format!("{}.part", p.path);
+            let write = || -> std::io::Result<(u64, u64)> {
+                let file = std::fs::File::create(&part).map_err(cannot)?;
+                let mut out = std::io::BufWriter::new(file);
+                let rows = store.export(&p.query, p.what, p.format, &mut out, &book, &today);
+                let rows = rows.map_err(|e| match e.kind() {
+                    std::io::ErrorKind::InvalidInput => e,
+                    _ => cannot(e),
+                })?;
+                let file = out.into_inner().map_err(|e| cannot(e.into_error()))?;
+                let bytes = file.metadata()?.len();
+                drop(file);
+                std::fs::rename(&part, &p.path).map_err(cannot)?;
+                Ok((rows, bytes))
+            };
+            let (rows, bytes) = write().inspect_err(|_| {
+                let _ = std::fs::remove_file(&part);
             })?;
-            let file = out.into_inner().map_err(|e| cannot(e.into_error()))?;
-            let bytes = file.metadata()?.len();
             Ok(UsageExported {
                 path: p.path,
                 rows,

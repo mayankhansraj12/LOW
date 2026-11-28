@@ -645,6 +645,16 @@ async fn a_mock_session_s_requests_are_its_usage() {
     let text = std::fs::read_to_string(&path).unwrap();
     assert_eq!(x["bytes"].as_u64(), Some(text.len() as u64));
     assert_eq!(text.lines().count() as u32, 1 + stats.requests);
+    // A bad query leaves the file it would have replaced as it was, and nothing beside it.
+    let (kind, _) = c
+        .fails(
+            "usage.export",
+            json!({"query": {"from": "2026-02-30", "group": "model"}, "what": "rows", "format": "csv", "path": path}),
+        )
+        .await;
+    assert_eq!(kind, "bad_params");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    assert!(!home.root.join("usage.csv.part").exists());
     c.shutdown().await;
 }
 
