@@ -964,7 +964,8 @@ pub struct Conflict {
 
 /// Settings › Keybindings: the page's search and the chord waiting on a conflict. The
 /// chords themselves are the app's [`Keymap`] (`AppModel::keymap`), so a change applies at
-/// once. config.toml has no `[keys]` table yet, so changes last until LOW quits.
+/// once, and each change is written to `[keys]` in config.toml
+/// ([`SettingsEffect::SetKeys`]), which every frontend reads.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Keybindings {
     /// The search field of the page.
@@ -1007,12 +1008,12 @@ impl Keybindings {
 
 /// A chord the capture field took for `action`; `None` when Backspace cleared it. A chord
 /// another action uses waits as a conflict; any other takes effect at once.
-fn capture(m: &mut AppModel, action: Action, chord: Option<Chord>) {
+fn capture(m: &mut AppModel, action: Action, chord: Option<Chord>) -> Vec<Effect> {
     let Some(chord) = chord else {
         m.settings.keybindings.conflict = None;
         let rest = m.keymap.chords(action).iter().skip(1).copied().collect();
         m.keymap.set(action, rest);
-        return;
+        return keys_changed(m, &[action]);
     };
     if let Some(used_by) = m.keymap.conflict(action, chord) {
         m.settings.keybindings.conflict = Some(Conflict {
@@ -1020,16 +1021,17 @@ fn capture(m: &mut AppModel, action: Action, chord: Option<Chord>) {
             chord,
             used_by,
         });
-        return;
+        return Vec::new();
     }
     m.settings.keybindings.conflict = None;
     take(&mut m.keymap, action, chord);
+    keys_changed(m, &[action])
 }
 
 /// "Replace": the action in conflict takes the chord, and the other loses it.
-fn replace(m: &mut AppModel) {
+fn replace(m: &mut AppModel) -> Vec<Effect> {
     let Some(c) = m.settings.keybindings.conflict.take() else {
-        return;
+        return Vec::new();
     };
     let other: Vec<Chord> = m
         .keymap
@@ -1040,6 +1042,29 @@ fn replace(m: &mut AppModel) {
         .collect();
     m.keymap.set(c.used_by, other);
     take(&mut m.keymap, c.action, c.chord);
+    keys_changed(m, &[c.used_by, c.action])
+}
+
+/// The chords of `actions` changed in the app's keymap: write each to `[keys]` (or take
+/// it out, back on its default). Settings keeps `[keys]` as the keymap now has it, and the
+/// table as it was, to put the keymap back if a write fails.
+fn keys_changed(m: &mut AppModel, actions: &[Action]) -> Vec<Effect> {
+    let table = keys_table(&m.keymap);
+    actions
+        .iter()
+        .map(|&a| {
+            m.settings.change("keys", table.clone());
+            Effect::Settings(SettingsEffect::SetKeys {
+                action: a.name().to_string(),
+                chords: m.keymap.entry(a),
+            })
+        })
+        .collect()
+}
+
+/// `[keys]` for a keymap: the actions off their defaults, by name.
+fn keys_table(keymap: &Keymap) -> Value {
+    serde_json::to_value(keymap.overrides()).unwrap_or_default()
 }
 
 /// Make `chord` the first of `action`'s chords.
@@ -1415,17 +1440,10 @@ impl Settings {
         }
     }
 
-    /// Why a choice cannot be made: config.toml can be given a value but a key cannot be
-    /// taken out of it here, so "Default" (effort) cannot be chosen again once a level is
-    /// set.
-    pub fn choice_reason(&self, row: &Row, choice: &Choice) -> Option<String> {
-        let key = row.key()?;
-        (choice.value == V::Null && self.value(key).is_some()).then(|| {
-            format!(
-                "Take {key} out of config.toml to go back to {}.",
-                choice.label
-            )
-        })
+    /// Why a choice cannot be made. Every choice can be made: "Default" (effort) takes
+    /// the key out of config.toml ([`SettingsEffect::Unset`]).
+    pub fn choice_reason(&self, _row: &Row, _choice: &Choice) -> Option<String> {
+        None
     }
 
     /// Local models › Port is "Fixed": a port is set, or Fixed was chosen.
@@ -1433,11 +1451,10 @@ impl Settings {
         self.port_fixed || self.int("local.port").is_some()
     }
 
-    /// Why "Automatic" cannot be chosen for the port: one is set, and it cannot be taken out
-    /// of config.toml here.
+    /// Why "Automatic" cannot be chosen for the port: it always can, `local.port` leaving
+    /// config.toml.
     pub fn port_automatic_reason(&self) -> Option<&'static str> {
-        self.int("local.port")
-            .map(|_| "Take local.port out of config.toml to go back to Automatic.")
+        None
     }
 
     /// The servers in `[providers]` that are not built in, by id.
@@ -2320,6 +2337,10 @@ pub(crate) fn reduce(m: &mut AppModel, a: SettingsAction) -> Vec<Effect> {
         }
         A::PortFixed(fixed) => {
             s.port_fixed = fixed && s.int("local.port").is_none();
+            if !fixed && s.int("local.port").is_some() {
+                // "Automatic": the port leaves config.toml.
+                return set(m, "local.port".into(), Value::Null);
+            }
             Vec::new()
         }
         A::LocateServer => fx(SettingsEffect::PickProgram),
@@ -2327,20 +2348,14 @@ pub(crate) fn reduce(m: &mut AppModel, a: SettingsAction) -> Vec<Effect> {
             s.keybindings.query = q;
             Vec::new()
         }
-        A::Capture { action, chord } => {
-            capture(m, action, chord);
-            Vec::new()
-        }
-        A::ReplaceShortcut => {
-            replace(m);
-            Vec::new()
-        }
+        A::Capture { action, chord } => capture(m, action, chord),
+        A::ReplaceShortcut => replace(m),
         A::ResetShortcut(action) => {
             if s.keybindings.conflict.is_some_and(|c| c.action == action) {
                 s.keybindings.conflict = None;
             }
             m.keymap.reset(action);
-            Vec::new()
+            keys_changed(m, &[action])
         }
         A::ResetAllShortcuts => {
             s.confirm = Some(Confirm::ResetShortcuts);
@@ -2425,7 +2440,9 @@ pub(crate) fn reduce(m: &mut AppModel, a: SettingsAction) -> Vec<Effect> {
             Some(Confirm::ResetShortcuts) => {
                 s.keybindings.conflict = None;
                 m.keymap = Keymap::new(m.keymap.platform());
-                Vec::new()
+                // `[keys]` goes whole: every action is on its default again.
+                s.change("keys", Value::Object(Default::default()));
+                fx(SettingsEffect::Unset("keys".into()))
             }
             None => Vec::new(),
         },
@@ -2538,6 +2555,10 @@ fn set(m: &mut AppModel, key: String, value: Value) -> Vec<Effect> {
         s.port_fixed = false;
     }
     s.change(&key, value.clone());
+    if value.is_null() {
+        // "Default", "Automatic": the key leaves config.toml, comments kept.
+        return fx(SettingsEffect::Unset(key));
+    }
     fx(SettingsEffect::Set { key, value })
 }
 
@@ -2604,6 +2625,11 @@ pub(crate) fn done(m: &mut AppModel, o: SettingsOutcome) -> Vec<Effect> {
             s.pending.clear();
             s.port_fixed = false;
             s.loaded = true;
+            // `[keys]` as the file has it now, which another frontend may have changed.
+            if let Some(keys) = s.config.get("keys") {
+                m.keymap = Keymap::from_json(m.keymap.platform(), keys);
+            }
+            let s = &mut m.settings;
             if s.section == Section::Providers {
                 return probe(s);
             }
@@ -2661,6 +2687,11 @@ pub(crate) fn done(m: &mut AppModel, o: SettingsOutcome) -> Vec<Effect> {
                 }
                 Err(e) => {
                     let before = s.confirmed.get(&key).cloned().unwrap_or(Value::Null);
+                    // `[keys]` was not written: the keymap goes back to what the file has.
+                    if key == "keys" {
+                        m.keymap = Keymap::from_json(m.keymap.platform(), &before);
+                    }
+                    let s = &mut m.settings;
                     put(&mut s.config, &key, before);
                     // A new account's failure is said in its own row.
                     if !m
@@ -3333,7 +3364,7 @@ mod tests {
     }
 
     #[test]
-    fn the_port_and_default_effort_cannot_go_back_to_their_defaults_here() {
+    fn the_port_and_default_effort_go_back_to_their_defaults_by_leaving_the_file() {
         let mut m = loaded();
         assert!(!m.settings.port_is_fixed());
         act(&mut m, SettingsAction::PortFixed(true));
@@ -3345,11 +3376,102 @@ mod tests {
                 value: json!(8080),
             },
         );
-        assert!(m.settings.port_automatic_reason().is_some());
+        assert_eq!(m.settings.port_automatic_reason(), None);
+        let fx = act(&mut m, SettingsAction::PortFixed(false));
+        assert_eq!(
+            fx,
+            [Effect::Settings(SettingsEffect::Unset("local.port".into()))]
+        );
+        assert!(!m.settings.port_is_fixed());
         let effort = row_by_id("default_effort").unwrap();
-        assert_eq!(m.settings.choice_reason(effort, &EFFORTS[0]), None);
         m.settings.config["default_effort"] = json!("high");
-        assert!(m.settings.choice_reason(effort, &EFFORTS[0]).is_some());
+        assert_eq!(m.settings.choice_reason(effort, &EFFORTS[0]), None);
+        let fx = act(
+            &mut m,
+            SettingsAction::Set {
+                key: "default_effort".into(),
+                value: Value::Null,
+            },
+        );
+        assert_eq!(
+            fx,
+            [Effect::Settings(SettingsEffect::Unset(
+                "default_effort".into()
+            ))]
+        );
+        assert_eq!(m.settings.value("default_effort"), None);
+    }
+
+    #[test]
+    fn a_changed_shortcut_is_written_to_the_keys_table() {
+        let mut m = loaded();
+        m.keymap = Keymap::new(crate::keymap::Platform::Other);
+        let chord = |c: &str| Chord::parse(c).unwrap();
+        let set_keys = |action: &str, chords: Option<Vec<&str>>| {
+            Effect::Settings(SettingsEffect::SetKeys {
+                action: action.into(),
+                chords: chords.map(|c| c.into_iter().map(String::from).collect()),
+            })
+        };
+        let fx = act(
+            &mut m,
+            SettingsAction::Capture {
+                action: Action::Models,
+                chord: Some(chord("ctrl+alt+m")),
+            },
+        );
+        assert_eq!(fx, [set_keys("app.models", Some(vec!["ctrl+alt+m"]))]);
+        assert_eq!(
+            m.settings.value("keys"),
+            Some(&json!({"app.models": ["ctrl+alt+m"]}))
+        );
+        // A conflict writes nothing until "Replace", which writes both actions.
+        let fx = act(
+            &mut m,
+            SettingsAction::Capture {
+                action: Action::ViewTerminal,
+                chord: Some(chord("ctrl+b")),
+            },
+        );
+        assert!(fx.is_empty());
+        let fx = act(&mut m, SettingsAction::ReplaceShortcut);
+        assert_eq!(
+            fx,
+            [
+                set_keys("view.sidebar", Some(vec![])),
+                set_keys("view.terminal", Some(vec!["ctrl+b"])),
+            ]
+        );
+        // Back to the default: the entry leaves `[keys]`.
+        let fx = act(&mut m, SettingsAction::ResetShortcut(Action::Models));
+        assert_eq!(fx, [set_keys("app.models", None)]);
+        // A write that fails puts the keymap back as the file has it.
+        let before = m.settings.confirmed["keys"].clone();
+        out(
+            &mut m,
+            SettingsOutcome::Saved {
+                key: "keys".into(),
+                value: json!({}),
+                result: Err("cannot write".into()),
+            },
+        );
+        assert_eq!(m.keymap, Keymap::from_json(m.keymap.platform(), &before));
+        assert_eq!(m.settings.error.as_deref(), Some("cannot write"));
+        // "Reset all…" takes the table out whole.
+        act(&mut m, SettingsAction::ResetAllShortcuts);
+        let fx = act(&mut m, SettingsAction::Confirm);
+        assert_eq!(fx, [Effect::Settings(SettingsEffect::Unset("keys".into()))]);
+        // The keymap follows `[keys]` whenever Settings reads config.toml.
+        out(
+            &mut m,
+            SettingsOutcome::Loaded(Box::new(Loaded {
+                config: json!({"keys": {"app.palette": "ctrl+j", "turn.stop": []}}),
+                ..Loaded::default()
+            })),
+        );
+        assert_eq!(m.keymap.chord(Action::Palette), Some(chord("ctrl+j")));
+        assert_eq!(m.keymap.chord(Action::StopTurn), None);
+        assert!(m.keymap.is_default(Action::Models));
     }
 
     #[test]
