@@ -694,6 +694,11 @@ impl Ctx {
                     "session.op: use session.close to stop a session",
                 ));
             }
+            Op::Prewarm => {
+                return Reply::err(RpcError::bad_params(
+                    "session.op: the host pre-warms a session's model by itself",
+                ));
+            }
             Op::Approval { request, decision } => {
                 let allowed = !matches!(decision, Decision::Deny { .. });
                 self.views.decided(&p.id, *request, allowed);

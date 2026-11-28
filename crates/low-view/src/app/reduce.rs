@@ -59,6 +59,7 @@ pub fn reduce(m: &mut AppModel, action: AppAction) -> Vec<Effect> {
             }
             Vec::new()
         }
+        AppAction::External(request) => super::external::reduce(m, request),
         AppAction::Engine(state) => {
             let was_down = m.engine.is_down();
             m.engine = state;
@@ -161,6 +162,12 @@ fn host(m: &mut AppModel, e: AppEvent) -> Vec<Effect> {
         AppEvent::Job { id, event } => job_event(m, id, event),
         AppEvent::Server { model, state } => super::models::server_event(m, model, state),
         AppEvent::ModelsChanged => vec![Effect::LoadModelRows],
+        AppEvent::Queue {
+            model,
+            holder,
+            waiting,
+        } => super::models::queue_event(m, model, holder, waiting),
+        AppEvent::External(request) => super::external::reduce(m, request),
     }
 }
 
@@ -585,6 +592,7 @@ pub(super) fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
         UiAction::WindowFocus(focused) => notify::focus(m, focused),
         UiAction::Models(a) => models(m, a),
         UiAction::Settings(a) => super::settings::reduce(m, a),
+        UiAction::Trust(a) => super::trust::reduce(m, a),
         UiAction::OpenUrl(url) => vec![Effect::OpenUrl(url)],
         UiAction::DismissPlanWelcome => {
             m.plan_welcome = false;
@@ -1021,6 +1029,7 @@ mod tests {
             last_opened: 0,
             pinned: false,
             trusted: false,
+            trust_pending: false,
         }
     }
     fn meta(id: &str, title: &str) -> SessionMeta {

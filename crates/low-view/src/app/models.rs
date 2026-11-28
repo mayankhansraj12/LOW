@@ -981,6 +981,18 @@ pub(crate) fn server_event(m: &mut AppModel, model: String, state: LocalState) -
     }
 }
 
+/// Who holds a local model and who waits for it (`AppEvent::Queue`), for the rows, the
+/// status line and the Running view. Seam S2: GATE keeps it; until then it changes
+/// nothing (the host sends no such event yet).
+pub(crate) fn queue_event(
+    _m: &mut AppModel,
+    _model: String,
+    _holder: Option<low_types::SessionId>,
+    _waiting: Vec<low_types::SessionId>,
+) -> Vec<Effect> {
+    Vec::new()
+}
+
 /// A stopped model's meta line: "would use 3.1 of 10.6 GB at 64K context".
 pub fn would_use(m: &InstalledModel) -> Option<String> {
     let p = m.plan.as_ref()?;

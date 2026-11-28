@@ -283,6 +283,8 @@ pub struct AppModel {
     pub notify: NotifyState,
     /// "You're using your ChatGPT plan" is shown: the first sign-in that allows plan use.
     pub plan_welcome: bool,
+    /// The trust dialog of a folder opened for the first time, and the open it holds.
+    pub trust: super::trust::TrustState,
     next_toast: u64,
 }
 
@@ -330,6 +332,7 @@ impl AppModel {
             recent: Vec::new(),
             notify: NotifyState::default(),
             plan_welcome: false,
+            trust: Default::default(),
             next_toast: 1,
         }
     }

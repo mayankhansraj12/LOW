@@ -782,7 +782,8 @@ impl Engine {
             Op::FileDiff { path } => self.file_diff(&path),
             Op::RewindPreview { to } => self.rewind_preview(to),
             Op::Unqueue { id } => self.unqueue(id),
-            Op::Interrupt | Op::Approval { .. } | Op::AskAnswer { .. } => {}
+            // A pre-warm while a turn runs is pointless: the turn reads the prefix itself.
+            Op::Interrupt | Op::Approval { .. } | Op::AskAnswer { .. } | Op::Prewarm => {}
             other => {
                 let message = matches!(other, Op::UserMessage { .. });
                 self.queued.push_back((QueueId(self.next_queued), other));
@@ -901,6 +902,9 @@ impl Engine {
             Op::FileDiff { path } => self.file_diff(&path),
             Op::RewindPreview { to } => self.rewind_preview(to),
             Op::Unqueue { id } => self.unqueue(id),
+            // Seam S2: GATE reads the system prompt and tools into the server's cache, once
+            // per epoch. Until then it does nothing.
+            Op::Prewarm => {}
             Op::Suspend => self.emit(Event::Suspended),
             Op::Shutdown => self.shutdown = true,
             Op::Interrupt | Op::Approval { .. } | Op::AskAnswer { .. } => {}

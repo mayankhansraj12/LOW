@@ -597,6 +597,7 @@ impl StatusTokens {
             SessionStatus::Asked => &self.asked,
             SessionStatus::Failed => &self.failed,
             SessionStatus::Finished => &self.finished,
+            SessionStatus::Queued => &self.queued,
         }
     }
 }

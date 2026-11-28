@@ -930,6 +930,7 @@ fn start_a_session_opens_one_with_the_downloaded_model() {
         last_opened: 0,
         pinned: false,
         trusted: true,
+        trust_pending: false,
     });
     let mut h = harness(Page::new(m));
     tab(&mut h, ModelsTab::Catalog);

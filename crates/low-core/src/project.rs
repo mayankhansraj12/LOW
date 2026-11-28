@@ -94,6 +94,7 @@ impl Projects {
             last_opened: now_secs(),
             pinned: false,
             trusted: false,
+            trust_pending: false,
         };
         self.list.push(p.clone());
         Ok(p)
@@ -167,6 +168,7 @@ impl Projects {
                 path,
                 pinned: false,
                 trusted: false,
+                trust_pending: false,
             });
             added += 1;
         }

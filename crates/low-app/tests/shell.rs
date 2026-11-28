@@ -540,6 +540,7 @@ fn project(id: &str, name: &str) -> Project {
         last_opened: 0,
         pinned: false,
         trusted: false,
+        trust_pending: false,
     }
 }
 

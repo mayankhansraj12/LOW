@@ -10,6 +10,7 @@
 
 mod action;
 pub mod chatgpt;
+mod external;
 mod layout;
 mod model;
 mod models;
@@ -19,6 +20,7 @@ mod overlays;
 mod reduce;
 mod rows;
 pub mod settings;
+pub mod trust;
 
 pub use action::{ApiKey, AppAction, Effect, HostChange, Notification, Outcome, Request, UiAction};
 pub use layout::{

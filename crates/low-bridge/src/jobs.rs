@@ -504,6 +504,9 @@ fn core_spec(ctx: &Ctx, spec: &JobSpec) -> Result<low_types::JobSpec, RpcError> 
         JobSpec::SignOut { provider } => low_types::JobSpec::SignOut {
             provider: provider.clone(),
         },
+        JobSpec::Bench { model } => low_types::JobSpec::Bench {
+            model: model.clone(),
+        },
     })
 }
 
@@ -543,6 +546,9 @@ fn wire_spec(spec: &low_types::JobSpec) -> JobSpec {
         },
         low_types::JobSpec::SignOut { provider } => JobSpec::SignOut {
             provider: provider.clone(),
+        },
+        low_types::JobSpec::Bench { model } => JobSpec::Bench {
+            model: model.clone(),
         },
     }
 }
@@ -618,6 +624,14 @@ fn wire_result(spec: &JobSpec, data: Value) -> Option<JobResult> {
                 provider: r.provider,
                 revoked: r.revoked,
                 account: wire_account(&r.account),
+            })
+        }
+        JobSpec::Bench { .. } => {
+            let r: low_types::BenchResult = serde_json::from_value(data).ok()?;
+            JobResult::Bench(wire::BenchResult {
+                model: r.model,
+                read_tps: r.read_tps,
+                gen_tps: r.gen_tps,
             })
         }
     })

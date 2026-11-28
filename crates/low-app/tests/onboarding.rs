@@ -753,6 +753,7 @@ fn the_project_step_lists_folders_from_the_terminal() {
         last_opened: now - 2 * 86_400,
         pinned: false,
         trusted: false,
+        trust_pending: false,
     });
     let mut h = page(m);
     assert!(has_text(&h, "Found from the terminal"));

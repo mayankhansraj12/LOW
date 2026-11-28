@@ -426,6 +426,7 @@ fn fixture(platform: Platform) -> AppModel {
         last_opened: 0,
         pinned: false,
         trusted: false,
+        trust_pending: false,
     }])));
     let list = (1..=9)
         .map(|i| SessionMeta {

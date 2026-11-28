@@ -333,6 +333,10 @@ impl Jobs {
                         .await
                 }
                 JobSpec::SignOut { provider } => jobs.run_sign_out(provider, &cfg, &cancel).await,
+                // Seam S2: GATE measures the model (`crate::bench`). Until then it fails.
+                JobSpec::Bench { model } => {
+                    Outcome::failed(format!("This LOW cannot measure {model} yet."))
+                }
             };
             after(out.config_changed);
             jobs.state.lock().unwrap().running.remove(&id);

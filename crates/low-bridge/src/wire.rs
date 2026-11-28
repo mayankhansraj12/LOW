@@ -1209,6 +1209,9 @@ pub enum JobSpec {
     },
     /// Sign out of an account-based provider: revoke its tokens, then forget them.
     SignOut { provider: String },
+    /// Measure a local model's speeds (`model`: its id in config.toml) and write them to
+    /// config.toml. It waits for the model like a session's turn.
+    Bench { model: String },
 }
 
 fn is_false(b: &bool) -> bool {
@@ -1263,6 +1266,16 @@ pub enum JobResult {
     ListModels(ModelList),
     SignIn(SignInResult),
     SignOut(SignOutResult),
+    Bench(BenchResult),
+}
+
+/// What a `bench` job measured, in tokens a second, as written to config.toml.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BenchResult {
+    /// The local model id.
+    pub model: String,
+    pub read_tps: f32,
+    pub gen_tps: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

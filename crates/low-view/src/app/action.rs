@@ -6,11 +6,12 @@ use super::models::ModelsAction;
 use super::onboarding::{CloudProvider, JobPurpose, LocalInfo, OnboardingAction};
 use super::overlays::{PaletteAction, SwitcherAction};
 use super::settings::{SettingsAction, SettingsEffect, SettingsOutcome};
+use super::trust::TrustAction;
 use crate::keymap::Action;
 use low_types::overview::{ModelsOverview, RepoFiles};
 use low_types::{
-    AppEvent, JobId, JobSpec, ModelRow, OpenSession, Project, ProjectFlags, ProjectId, SessionId,
-    SessionMeta, UnfinishedJob,
+    AppEvent, ExternalRequest, JobId, JobSpec, ModelRow, OpenSession, Project, ProjectFlags,
+    ProjectId, SessionId, SessionMeta, UnfinishedJob,
 };
 use std::fmt;
 use std::path::PathBuf;
@@ -65,6 +66,9 @@ pub enum AppAction {
     SessionModel { id: SessionId, model: String },
     /// LOW's engine stopped, is being restarted, or runs again.
     Engine(EngineState),
+    /// Another LOW process asked this app to open a folder or a session, or to come to the
+    /// front (`low app`, `/app`), through the app's socket.
+    External(ExternalRequest),
 }
 
 /// What the user did.
@@ -163,6 +167,8 @@ pub enum UiAction {
     /// The model manager and the sidebar foot.
     Models(ModelsAction),
     Settings(SettingsAction),
+    /// The trust dialog of a folder opened for the first time.
+    Trust(TrustAction),
 }
 
 /// Something the user asked for that the frontend does, because the model does not hold

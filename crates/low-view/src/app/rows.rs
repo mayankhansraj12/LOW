@@ -14,8 +14,7 @@ pub enum RowState {
     Asked,
     Failed,
     Finished,
-    /// Waiting for a local model another session holds. The host has no such status yet
-    /// (ui-spec.md 11.4, D2), so such a session shows as running until it does.
+    /// Waiting for a local model another session holds (ui-spec.md 11.4, D2).
     Queued,
     /// LOW's engine is down.
     Disconnected,
@@ -48,6 +47,7 @@ impl RowState {
             SessionStatus::Asked => Self::Asked,
             SessionStatus::Failed => Self::Failed,
             SessionStatus::Finished => Self::Finished,
+            SessionStatus::Queued => Self::Queued,
         }
     }
 

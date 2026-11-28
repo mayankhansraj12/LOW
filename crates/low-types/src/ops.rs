@@ -208,6 +208,11 @@ pub enum Op {
     RewindPreview {
         to: ItemId,
     },
+    /// Read the system prompt and the tools into the local server's cache while the user
+    /// types, so the first message starts sooner. Sent by the host when a session comes on
+    /// screen and its model is ready and free; it never starts a server. At most once per
+    /// context epoch; ignored while a turn runs.
+    Prewarm,
     /// Flush and stop at the next safe point (used for the TUI <-> GUI handover).
     Suspend,
     Shutdown,

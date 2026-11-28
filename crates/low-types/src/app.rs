@@ -28,6 +28,15 @@ pub struct Project {
     pub pinned: bool,
     #[serde(default)]
     pub trusted: bool,
+    /// The folder is undecided (no answer in `trust.toml`) and has something to trust: a
+    /// `.low/settings.toml` or a `.low/commands` folder. The apps ask before its first
+    /// session opens. Left out when false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub trust_pending: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// Changes to a [`Project`]'s name and flags; fields left out stay as they are.
@@ -75,6 +84,8 @@ pub enum SessionStatus {
     Failed,
     /// A turn finished while the session was not on screen (cleared when viewed).
     Finished,
+    /// Waiting for a local model another session's turn holds ([`AppEvent::Queue`]).
+    Queued,
 }
 
 impl SessionStatus {
@@ -85,7 +96,7 @@ impl SessionStatus {
     pub fn is_active(self) -> bool {
         matches!(
             self,
-            Self::Starting | Self::Running | Self::NeedsApproval | Self::Asked
+            Self::Starting | Self::Running | Self::NeedsApproval | Self::Asked | Self::Queued
         )
     }
 }
@@ -165,6 +176,10 @@ pub enum JobSpec {
     /// Sign out of an account-based provider: revoke its tokens, then forget them.
     /// Finishes with [`SignOutResult`].
     SignOut { provider: String },
+    /// Measure a local model's prompt-reading and generation speeds (`model` is its id in
+    /// config.toml), holding the model like a session's turn, and write them to its
+    /// `[[local.models]]` entry. Finishes with [`BenchResult`].
+    Bench { model: String },
 }
 
 impl JobSpec {
@@ -180,6 +195,7 @@ impl JobSpec {
             Self::ListModels { provider } => format!("List {provider} models"),
             Self::SignIn { .. } => "Sign in to ChatGPT".into(),
             Self::SignOut { .. } => "Sign out of ChatGPT".into(),
+            Self::Bench { model } => format!("Benchmark {model}"),
         }
     }
 }
@@ -215,6 +231,7 @@ impl std::fmt::Debug for JobSpec {
                 .debug_struct("SignOut")
                 .field("provider", provider)
                 .finish(),
+            Self::Bench { model } => f.debug_struct("Bench").field("model", model).finish(),
         }
     }
 }
@@ -364,6 +381,16 @@ pub struct SignOutResult {
     pub account: AccountInfo,
 }
 
+/// The result of a [`JobSpec::Bench`] job: the speeds written to config.toml, in tokens a
+/// second.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BenchResult {
+    /// The local model id.
+    pub model: String,
+    pub read_tps: f32,
+    pub gen_tps: f32,
+}
+
 /// A download that stopped before it finished (cancelled, failed, or cut off when the
 /// app quit). Starting its spec again resumes it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -438,6 +465,57 @@ pub enum AppEvent {
     /// went with its sign-in, or a provider's key appeared or went. Ask for them again
     /// (`Host::model_rows`, `models.list`).
     ModelsChanged,
+    /// Who has a local model now and who waits for it: `holder` is the session whose turn
+    /// holds it, `waiting` the sessions queued behind it, first in line first. Sent when
+    /// either changes; `model` is the local id.
+    Queue {
+        model: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        holder: Option<SessionId>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        waiting: Vec<SessionId>,
+    },
+    /// A request from outside the app: `low app PATH`, `low app --resume ID` or `/app` in a
+    /// terminal, arriving on the app's socket.
+    External(ExternalRequest),
+}
+
+/// What another LOW process asks a running app to do (`low app`, `/app`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ExternalRequest {
+    /// Open a folder (adding it as a project), a saved session, or both, and bring the
+    /// window to the front. `owned_server`: the local model id of a llama-server the
+    /// sender started and hands over, so the app adopts it instead of starting another.
+    Open {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<PathBuf>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<SessionId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        owned_server: Option<String>,
+    },
+    /// Bring the window to the front.
+    Focus,
+}
+
+/// `[keys]` in config.toml: an action's chords, as one (`"cmd+shift+p"`), several
+/// (`["cmd+k", "cmd+shift+p"]`) or none (`[]`, unbound).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum KeyChords {
+    One(String),
+    Many(Vec<String>),
+}
+
+impl KeyChords {
+    /// The chords as written, first the one keycaps show.
+    pub fn chords(&self) -> Vec<String> {
+        match self {
+            Self::One(c) => vec![c.clone()],
+            Self::Many(cs) => cs.clone(),
+        }
+    }
 }
 
 /// What a local model's llama-server is doing, as the host's local models hub knows it.
@@ -640,6 +718,70 @@ mod tests {
         assert_eq!(local.source, ModelRowSource::Local);
         assert_eq!(local.state, Some(LocalState::Stopped));
         assert_eq!(local.fit, Some(crate::overview::Fit::Fits));
+    }
+
+    #[test]
+    fn wave_two_types_round_trip() {
+        let q = AppEvent::Queue {
+            model: "granite-4.2-3b".into(),
+            holder: Some(SessionId("s1".into())),
+            waiting: vec![SessionId("s2".into())],
+        };
+        let s = serde_json::to_string(&q).unwrap();
+        assert_eq!(
+            s,
+            r#"{"type":"queue","data":{"model":"granite-4.2-3b","holder":"s1","waiting":["s2"]}}"#
+        );
+        assert_eq!(serde_json::from_str::<AppEvent>(&s).unwrap(), q);
+        let free: AppEvent =
+            serde_json::from_str(r#"{"type":"queue","data":{"model":"m"}}"#).unwrap();
+        assert_eq!(
+            free,
+            AppEvent::Queue {
+                model: "m".into(),
+                holder: None,
+                waiting: vec![]
+            }
+        );
+        assert!(SessionStatus::Queued.is_active());
+        assert_eq!(
+            serde_json::to_string(&SessionStatus::Queued).unwrap(),
+            r#""queued""#
+        );
+
+        let open = ExternalRequest::Open {
+            project: Some("/work/app".into()),
+            session: None,
+            owned_server: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&open).unwrap(),
+            r#"{"kind":"open","project":"/work/app"}"#
+        );
+        let e = AppEvent::External(ExternalRequest::Focus);
+        let s = serde_json::to_string(&e).unwrap();
+        assert_eq!(s, r#"{"type":"external","data":{"kind":"focus"}}"#);
+        assert_eq!(serde_json::from_str::<AppEvent>(&s).unwrap(), e);
+
+        let bench = JobSpec::Bench {
+            model: "granite-4.2-3b".into(),
+        };
+        assert_eq!(bench.title(), "Benchmark granite-4.2-3b");
+        let s = serde_json::to_string(&bench).unwrap();
+        assert_eq!(s, r#"{"kind":"bench","model":"granite-4.2-3b"}"#);
+        assert_eq!(serde_json::from_str::<JobSpec>(&s).unwrap(), bench);
+
+        let p: Project = serde_json::from_str(
+            r#"{"id":"p","path":"/p","name":"p","last_opened":0,"trusted":false}"#,
+        )
+        .unwrap();
+        assert!(!p.trust_pending);
+        assert!(!serde_json::to_string(&p).unwrap().contains("trust_pending"));
+
+        let keys: std::collections::BTreeMap<String, KeyChords> =
+            serde_json::from_str(r#"{"app.palette":"cmd+shift+p","turn.stop":[]}"#).unwrap();
+        assert_eq!(keys["app.palette"].chords(), ["cmd+shift+p"]);
+        assert!(keys["turn.stop"].chords().is_empty());
     }
 
     #[test]

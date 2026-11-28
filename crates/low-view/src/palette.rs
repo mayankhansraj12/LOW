@@ -449,6 +449,7 @@ pub fn state_word(status: SessionStatus) -> &'static str {
         SessionStatus::Asked => "Asked a question",
         SessionStatus::Failed => "Failed",
         SessionStatus::Finished => "Finished",
+        SessionStatus::Queued => "Queued",
     }
 }
 

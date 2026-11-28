@@ -2259,6 +2259,7 @@ mod tests {
             last_opened: 0,
             pinned: false,
             trusted: false,
+            trust_pending: false,
         }
     }
     const GB: u64 = 1_000_000_000;

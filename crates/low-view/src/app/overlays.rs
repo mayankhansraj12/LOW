@@ -490,6 +490,7 @@ pub(crate) mod fixture {
             last_opened: 0,
             pinned: false,
             trusted: false,
+            trust_pending: false,
         }
     }
 

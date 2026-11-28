@@ -114,6 +114,7 @@ impl From<SessionStatus> for SessionState {
             SessionStatus::Asked => SessionState::Asked,
             SessionStatus::Failed => SessionState::Failed,
             SessionStatus::Finished => SessionState::Finished,
+            SessionStatus::Queued => SessionState::Queued,
         }
     }
 }
