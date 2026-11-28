@@ -544,6 +544,12 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         } catch {
             toast(error)
         }
+        seedNotifications()
+    }
+
+    /// The Dock badge from the listing, before any status event (6.7).
+    private func seedNotifications() {
+        notifications.seed(sidebar.allSessions.map { ($0.id, $0.status, $0.title) })
     }
 
     public func refreshSessions(_ project: ProjectID) async {

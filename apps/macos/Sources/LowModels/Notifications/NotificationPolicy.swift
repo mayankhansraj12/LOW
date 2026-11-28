@@ -194,6 +194,17 @@ public struct NoteSubject: Hashable, Sendable {
         }
     }
 
+    /// The sessions as a listing has them (`sessions.list`), before any status event: the
+    /// Dock badge counts those that wait from the start (6.7). Nothing is posted, and a
+    /// status an event already said is kept.
+    public func seed(_ rows: [(id: SessionID, status: SessionStatus, title: String)]) {
+        for row in rows where statuses[row.id] == nil {
+            statuses[row.id] = row.status
+            if titles[row.id] == nil, !row.title.isEmpty { titles[row.id] = row.title }
+        }
+        recount()
+    }
+
     // MARK: - Private
 
     private func changed(_ id: SessionID, to status: SessionStatus, detail: String?) {

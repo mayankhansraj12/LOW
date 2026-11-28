@@ -253,6 +253,18 @@ struct NotificationPolicyTests {
         #expect(policy.waiting.isEmpty)
     }
 
+    @Test("the Dock badge starts from the listing; a seeded state posts nothing")
+    func badgeFromListing() {
+        let (policy, notifier) = policy(front: false)
+        policy.seed([("s1", .needsApproval, "One"), ("s2", .idle, "Two"), ("s3", .asked, "")])
+        #expect(notifier.badges == [2])
+        #expect(notifier.posted.isEmpty)
+        // An event's state is newer than a later listing's.
+        policy.apply(status("s1", .running))
+        policy.seed([("s1", .needsApproval, "One")])
+        #expect(notifier.badges == [2, 1])
+    }
+
     @Test("downloads: ready and failed, once each; cancelled and key checks make none")
     func downloads() throws {
         let (policy, notifier) = policy(front: false)
