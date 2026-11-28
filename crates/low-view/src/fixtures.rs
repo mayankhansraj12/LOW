@@ -868,6 +868,125 @@ mod tests {
         );
     }
 
+    /// `tests/fixtures/ui/settings-rows.json`: every row of the Settings pages
+    /// (`low_view::app::settings::ROWS`), for the macOS app's own list to be checked
+    /// against (ui-spec.md 12.7). `LOW_BLESS=1` writes the file.
+    #[test]
+    fn settings_rows_json_is_the_settings_rows() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/ui/settings-rows.json");
+        let want = settings_rows_json();
+        if std::env::var_os("LOW_BLESS").is_some() {
+            std::fs::write(&path, &want).unwrap();
+        }
+        let have = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(
+            have == want,
+            "settings-rows.json is not low_view::app::settings::ROWS; run \
+             LOW_BLESS=1 cargo test -p low-view --features fixtures settings_rows_json"
+        );
+    }
+
+    fn settings_rows_json() -> String {
+        use crate::app::settings::Section as S;
+        use crate::app::settings::{Control, ROWS, Store};
+        // Rows only the egui app shows; their store is the egui app's own business.
+        const EGUI_ONLY: &[&str] = &["advanced.renderer"];
+        let section = |s: S| match s {
+            S::General => "general",
+            S::Appearance => "appearance",
+            S::Providers => "providers",
+            S::LocalModels => "local_models",
+            S::Permissions => "permissions",
+            S::Mcp => "mcp",
+            S::Keybindings => "keybindings",
+            S::Context => "context",
+            S::Projects => "projects",
+            S::Advanced => "advanced",
+            S::About => "about",
+        };
+        let choices = |cs: &[crate::app::settings::Choice]| -> Vec<Value> {
+            cs.iter()
+                .map(|c| {
+                    let mut o = json!({"value": c.value.json(), "label": c.label});
+                    if let Some(d) = c.detail {
+                        o["detail"] = json!(d);
+                    }
+                    o
+                })
+                .collect()
+        };
+        let control = |c: Control| match c {
+            Control::Toggle { on, off } => {
+                json!({"kind": "toggle", "on": on.json(), "off": off.json()})
+            }
+            Control::Segmented(cs) => json!({"kind": "segmented", "choices": choices(cs)}),
+            Control::Picker(cs) => json!({"kind": "picker", "choices": choices(cs)}),
+            Control::RadioCards(cs) => json!({"kind": "radio_cards", "choices": choices(cs)}),
+            Control::Number { unit, min, max } => {
+                json!({"kind": "number", "unit": unit, "min": min, "max": max})
+            }
+            Control::Port => json!({"kind": "port"}),
+            Control::Themes => json!({"kind": "themes"}),
+            Control::ThemePicker => json!({"kind": "theme_picker"}),
+            Control::Models => json!({"kind": "models"}),
+            Control::Rules => json!({"kind": "rules"}),
+            Control::Folders => json!({"kind": "folders"}),
+            Control::Names => json!({"kind": "names"}),
+            Control::Path => json!({"kind": "path"}),
+            Control::Fact => json!({"kind": "fact"}),
+            Control::Actions => json!({"kind": "actions"}),
+        };
+        let store = |s: Store| match s {
+            Store::Config(k) => json!({"config": k}),
+            Store::PrefsTheme => json!("prefs_theme"),
+            Store::PrefsShowThinking => json!("prefs_show_thinking"),
+            Store::None => json!("none"),
+            Store::Unavailable(what) => json!({"unavailable": what}),
+        };
+        let rows: Vec<Value> = ROWS
+            .iter()
+            .map(|r| {
+                let mut o = json!({
+                    "id": r.id,
+                    "section": section(r.section),
+                    "label": r.label,
+                    "control": control(r.control),
+                });
+                if let Some(g) = r.group {
+                    o["group"] = json!(g);
+                }
+                if let Some(d) = r.detail {
+                    o["detail"] = json!(d);
+                }
+                if EGUI_ONLY.contains(&r.id) {
+                    o["egui_only"] = json!(true);
+                } else {
+                    o["store"] = store(r.store);
+                }
+                o
+            })
+            .collect();
+        let composites: Vec<Value> = crate::palette::SETTING_COMPOSITES
+            .iter()
+            .map(|(s, ids)| {
+                let at = S::ALL
+                    .into_iter()
+                    .find(|x| x.title() == s.section.title())
+                    .expect("the same sections");
+                json!({"section": section(at), "label": s.label, "rows": ids})
+            })
+            .collect();
+        let doc = json!({
+            "about": "Every row of the Settings pages that the host does not list (providers, projects, MCP servers) and that is not a shortcut, in page order, as low_view::app::settings::ROWS has them (ui-spec.md 6.4 and 12.7). The macOS app's SettingsCatalog is checked against it; choice labels may differ where 12.4 allows (keys drawn as symbols). egui_only rows have no store here. composites: the palette's settings that are several rows. Written by low_view's settings_rows_json test (LOW_BLESS=1).",
+            "rows": rows,
+            "composites": composites,
+        });
+        let mut s = serde_json::to_string_pretty(&doc).unwrap();
+        s.push('\n');
+        s
+    }
+
     fn palette_json() -> String {
         let mut st = screen(Screen::Palette);
         let mut queries = Vec::new();

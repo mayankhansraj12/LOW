@@ -1,0 +1,924 @@
+{
+  "about": "Every row of the Settings pages that the host does not list (providers, projects, MCP servers) and that is not a shortcut, in page order, as low_view::app::settings::ROWS has them (ui-spec.md 6.4 and 12.7). The macOS app's SettingsCatalog is checked against it; choice labels may differ where 12.4 allows (keys drawn as symbols). egui_only rows have no store here. composites: the palette's settings that are several rows. Written by low_view's settings_rows_json test (LOW_BLESS=1).",
+  "composites": [
+    {
+      "label": "Notify when a session finishes / needs approval or asks / fails / a download finishes",
+      "rows": [
+        "app.notify.finished",
+        "app.notify.needs_user",
+        "app.notify.failed",
+        "app.notify.downloads"
+      ],
+      "section": "general"
+    },
+    {
+      "label": "Rules",
+      "rows": [
+        "permissions.allow",
+        "permissions.ask",
+        "permissions.deny"
+      ],
+      "section": "permissions"
+    },
+    {
+      "label": "Memory budget, local / cloud",
+      "rows": [
+        "memory.budget_local",
+        "memory.budget_cloud"
+      ],
+      "section": "context"
+    }
+  ],
+  "rows": [
+    {
+      "control": {
+        "choices": [
+          {
+            "label": "Rich",
+            "value": "rich"
+          },
+          {
+            "label": "Terminal",
+            "value": "terminal"
+          }
+        ],
+        "kind": "segmented"
+      },
+      "detail": "Screen readers get the terminal view as one block of text and are not told about changes; the rich view is the accessible one. Input methods, wide characters and selection work but are simpler than in a terminal emulator.",
+      "id": "app.default_view",
+      "label": "Default view",
+      "section": "general",
+      "store": {
+        "config": "app.default_view"
+      }
+    },
+    {
+      "control": {
+        "choices": [
+          {
+            "label": "Reopen the last sessions",
+            "value": "reopen"
+          },
+          {
+            "label": "Start with a new session",
+            "value": "new"
+          }
+        ],
+        "kind": "picker"
+      },
+      "id": "app.on_start",
+      "label": "When LOW starts",
+      "section": "general",
+      "store": {
+        "config": "app.on_start"
+      }
+    },
+    {
+      "control": {
+        "choices": [
+          {
+            "label": "Enter",
+            "value": "enter"
+          },
+          {
+            "label": "Mod+Enter",
+            "value": "mod_enter"
+          }
+        ],
+        "kind": "segmented"
+      },
+      "id": "app.send_key",
+      "label": "Send with",
+      "section": "general",
+      "store": {
+        "config": "app.send_key"
+      }
+    },
+    {
+      "control": {
+        "kind": "toggle",
+        "off": false,
+        "on": true
+      },
+      "id": "app.notify.finished",
+      "label": "Notify when a session finishes",
+      "section": "general",
+      "store": {
+        "config": "app.notify.finished"
+      }
+    },
+    {
+      "control": {
+        "kind": "toggle",
+        "off": false,
+        "on": true
+      },
+      "id": "app.notify.needs_user",
+      "label": "Notify when a session needs approval or asks",
+      "section": "general",
+      "store": {
+        "config": "app.notify.needs_user"
+      }
+    },
+    {
+      "control": {
+        "kind": "toggle",
+        "off": false,
+        "on": true
+      },
+      "id": "app.notify.failed",
+      "label": "Notify when a session fails",
+      "section": "general",
+      "store": {
+        "config": "app.notify.failed"
+      }
+    },
+    {
+      "control": {
+        "kind": "toggle",
+        "off": false,
+        "on": true
+      },
+      "id": "app.notify.downloads",
+      "label": "Notify when a download finishes",
+      "section": "general",
+      "store": {
+        "config": "app.notify.downloads"
+      }
+    },
+    {
+      "control": {
+        "kind": "toggle",
+        "off": false,
+        "on": true
+      },
+      "id": "app.notify.background_only",
+      "label": "Only when LOW is in the background",
+      "section": "general",
+      "store": {
+        "config": "app.notify.background_only"
+      }
+    },
+    {
+      "control": {
+        "kind": "toggle",
+        "off": false,
+        "on": true
+      },
+      "id": "app.notify.sound",
+      "label": "Play a sound",
+      "section": "general",
+      "store": {
+        "config": "app.notify.sound"
+      }
+    },
+    {
+      "control": {
+        "kind": "fact"
+      },
+      "id": "general.low_command",
+      "label": "The low command",
+      "section": "general",
+      "store": "none"
+    },
+    {
+      "control": {
+        "kind": "actions"
+      },
+      "detail": "LOW asks its releases page only when you click.",
+      "id": "app.check_updates",
+      "label": "Check for updates",
+      "section": "general",
+      "store": "none"
+    },
+    {
+      "control": {
+        "kind": "themes"
+      },
+      "id": "theme",
+      "label": "Theme",
+      "section": "appearance",
+      "store": "prefs_theme"
+    },
+    {
+      "control": {
+        "kind": "toggle",
+        "off": false,
+        "on": true
+      },
+      "id": "ui.follow_system",
+      "label": "Follow the system's light or dark setting",
+      "section": "appearance",
+      "store": {
+        "config": "ui.follow_system"
+      }
+    },
+    {
+      "control": {
+        "kind": "theme_picker"
+      },
+      "id": "ui.theme_light",
+      "label": "Light theme",
+      "section": "appearance",
+      "store": {
+        "config": "ui.theme_light"
+      }
+    },
+    {
+      "control": {
+        "kind": "theme_picker"
+      },
+      "id": "ui.theme_dark",
+      "label": "Dark theme",
+      "section": "appearance",
+      "store": {
+        "config": "ui.theme_dark"
+      }
+    },
+    {
+      "control": {
+        "choices": [
+          {
+            "label": "Comfortable",
+            "value": "comfortable"
+          },
+          {
+            "label": "Compact",
+            "value": "compact"
+          }
+        ],
+        "kind": "segmented"
+      },
+      "id": "app.density",
+      "label": "Density",
+      "section": "appearance",
+      "store": {
+        "config": "app.density"
+      }
+    },
+    {
+      "control": {
+        "choices": [
+          {
+            "label": "85 %",
+            "value": 85
+          },
+          {
+            "label": "92 %",
+            "value": 92
+          },
+          {
+            "label": "100 %",
+            "value": 100
+          },
+          {
+            "label": "110 %",
+            "value": 110
+          },
+          {
+            "label": "125 %",
+            "value": 125
+          },
+          {
+            "label": "150 %",
+            "value": 150
+          }
+        ],
+        "kind": "segmented"
+      },
+      "id": "app.text_scale",
+      "label": "Text size",
+      "section": "appearance",
+      "store": {
+        "config": "app.text_scale"
+      }
+    },
+    {
+      "control": {
+        "kind": "toggle",
+        "off": false,
+        "on": true
+      },
+      "detail": "A transcript column 960 points wide instead of 760.",
+      "id": "app.wide_transcript",
+      "label": "Wide transcript",
+      "section": "appearance",
+      "store": {
+        "config": "app.wide_transcript"
+      }
+    },
+    {
+      "control": {
+        "kind": "toggle",
+        "off": false,
+        "on": true
+      },
+      "id": "show_thinking",
+      "label": "Show reasoning",
+      "section": "appearance",
+      "store": "prefs_show_thinking"
+    },
+    {
+      "control": {
+        "choices": [
+          {
+            "label": "Grouped",
+            "value": "grouped"
+          },
+          {
+            "label": "Each on its own row",
+            "value": "each"
+          },
+          {
+            "label": "Open",
+            "value": "open"
+          }
+        ],
+        "kind": "picker"
+      },
+      "id": "app.tool_steps",
+      "label": "Tool steps",
+      "section": "appearance",
+      "store": {
+        "config": "app.tool_steps"
+      }
+    },
+    {
+      "control": {
+        "kind": "toggle",
+        "off": false,
+        "on": true
+      },
+      "id": "app.wrap_code",
+      "label": "Wrap code",
+      "section": "appearance",
+      "store": {
+        "config": "app.wrap_code"
+      }
+    },
+    {
+      "control": {
+        "kind": "toggle",
+        "off": false,
+        "on": true
+      },
+      "id": "app.reduce_motion",
+      "label": "Reduce motion",
+      "section": "appearance",
+      "store": {
+        "config": "app.reduce_motion"
+      }
+    },
+    {
+      "control": {
+        "choices": [
+          {
+            "label": "Automatic",
+            "value": "auto"
+          },
+          {
+            "label": "On",
+            "value": "on"
+          },
+          {
+            "label": "Off",
+            "value": "off"
+          }
+        ],
+        "kind": "picker"
+      },
+      "detail": "Low-memory mode leaves room for a local model: the app keeps fewer messages of each session and fewer sessions ready, draws less often, and turns off code colours, shadows and animations.",
+      "id": "app.low_memory",
+      "label": "Low-memory mode",
+      "section": "appearance",
+      "store": {
+        "config": "app.low_memory"
+      }
+    },
+    {
+      "control": {
+        "kind": "models"
+      },
+      "detail": "Used for new sessions",
+      "group": "Defaults",
+      "id": "default_model",
+      "label": "Default model",
+      "section": "providers",
+      "store": {
+        "config": "default_model"
+      }
+    },
+    {
+      "control": {
+        "choices": [
+          {
+            "label": "Default",
+            "value": null
+          },
+          {
+            "label": "Off",
+            "value": "off"
+          },
+          {
+            "label": "Low",
+            "value": "low"
+          },
+          {
+            "label": "Medium",
+            "value": "medium"
+          },
+          {
+            "label": "High",
+            "value": "high"
+          },
+          {
+            "label": "Extra high",
+            "value": "xhigh"
+          },
+          {
+            "label": "Max",
+            "value": "max"
+          }
+        ],
+        "kind": "picker"
+      },
+      "detail": "How hard the model thinks, when it can be set",
+      "group": "Defaults",
+      "id": "default_effort",
+      "label": "Default effort",
+      "section": "providers",
+      "store": {
+        "config": "default_effort"
+      }
+    },
+    {
+      "control": {
+        "kind": "path"
+      },
+      "id": "local.server_binary",
+      "label": "llama-server program",
+      "section": "local_models",
+      "store": {
+        "config": "local.server_binary"
+      }
+    },
+    {
+      "control": {
+        "choices": [
+          {
+            "label": "Until LOW quits",
+            "value": "session"
+          },
+          {
+            "label": "Always",
+            "value": "always"
+          }
+        ],
+        "kind": "picker"
+      },
+      "id": "local.keep_alive",
+      "label": "Keep models loaded",
+      "section": "local_models",
+      "store": {
+        "config": "local.keep_alive"
+      }
+    },
+    {
+      "control": {
+        "kind": "port"
+      },
+      "id": "local.port",
+      "label": "Port",
+      "section": "local_models",
+      "store": {
+        "config": "local.port"
+      }
+    },
+    {
+      "control": {
+        "kind": "number",
+        "max": 4294967295,
+        "min": 0,
+        "unit": "MiB"
+      },
+      "id": "local.gpu_headroom_mib",
+      "label": "Memory kept free for the system",
+      "section": "local_models",
+      "store": {
+        "config": "local.gpu_headroom_mib"
+      }
+    },
+    {
+      "control": {
+        "kind": "actions"
+      },
+      "id": "local.models_folder",
+      "label": "Models folder",
+      "section": "local_models",
+      "store": "none"
+    },
+    {
+      "control": {
+        "kind": "fact"
+      },
+      "id": "local.hf_token",
+      "label": "Hugging Face token",
+      "section": "local_models",
+      "store": "none"
+    },
+    {
+      "control": {
+        "choices": [
+          {
+            "detail": "Read-only. LOW proposes, you decide.",
+            "label": "Plan",
+            "value": "plan"
+          },
+          {
+            "detail": "Edits and commands ask first.",
+            "label": "Ask",
+            "value": "ask"
+          },
+          {
+            "detail": "Edits inside the project run. Commands still ask.",
+            "label": "Accept edits",
+            "value": "accept-edits"
+          }
+        ],
+        "kind": "radio_cards"
+      },
+      "detail": "Auto mode is offered when the sandbox is on and its check passes; otherwise only when LOW is started with --dangerously-auto.",
+      "group": "Default mode",
+      "id": "permissions.default_mode",
+      "label": "Default mode",
+      "section": "permissions",
+      "store": {
+        "config": "permissions.default_mode"
+      }
+    },
+    {
+      "control": {
+        "kind": "toggle",
+        "off": false,
+        "on": true
+      },
+      "detail": "Commands can write only to the project, LOW's session and temporary folders and the folders below.",
+      "group": "Sandbox",
+      "id": "sandbox.enabled",
+      "label": "Run commands in the OS sandbox",
+      "section": "permissions",
+      "store": {
+        "config": "sandbox.enabled"
+      }
+    },
+    {
+      "control": {
+        "kind": "toggle",
+        "off": false,
+        "on": true
+      },
+      "group": "Sandbox",
+      "id": "sandbox.network",
+      "label": "Let sandboxed commands use the network",
+      "section": "permissions",
+      "store": {
+        "config": "sandbox.network"
+      }
+    },
+    {
+      "control": {
+        "kind": "fact"
+      },
+      "detail": "A change applies to sessions opened afterwards.",
+      "group": "Sandbox",
+      "id": "sandbox.status",
+      "label": "Sandbox status",
+      "section": "permissions",
+      "store": "none"
+    },
+    {
+      "control": {
+        "kind": "rules"
+      },
+      "group": "Rules",
+      "id": "permissions.allow",
+      "label": "Allow",
+      "section": "permissions",
+      "store": {
+        "config": "permissions.allow"
+      }
+    },
+    {
+      "control": {
+        "kind": "rules"
+      },
+      "group": "Rules",
+      "id": "permissions.ask",
+      "label": "Ask first",
+      "section": "permissions",
+      "store": {
+        "config": "permissions.ask"
+      }
+    },
+    {
+      "control": {
+        "kind": "rules"
+      },
+      "group": "Rules",
+      "id": "permissions.deny",
+      "label": "Deny",
+      "section": "permissions",
+      "store": {
+        "config": "permissions.deny"
+      }
+    },
+    {
+      "control": {
+        "kind": "folders"
+      },
+      "group": "Folders LOW may also write to",
+      "id": "permissions.add_dirs",
+      "label": "Folders LOW may also write to",
+      "section": "permissions",
+      "store": {
+        "config": "permissions.add_dirs"
+      }
+    },
+    {
+      "control": {
+        "kind": "fact"
+      },
+      "detail": "~/.ssh, ~/.aws, ~/.gnupg, the keychain and similar stores cannot be read or written, whatever the rules say. A .env file always asks unless a rule names it.",
+      "group": "Always protected",
+      "id": "permissions.protected",
+      "label": "Always protected",
+      "section": "permissions",
+      "store": "none"
+    },
+    {
+      "control": {
+        "kind": "toggle",
+        "off": false,
+        "on": true
+      },
+      "detail": "Off: LOW only suggests it.",
+      "id": "context.auto_compact",
+      "label": "Compact automatically",
+      "section": "context",
+      "store": {
+        "config": "context.auto_compact"
+      }
+    },
+    {
+      "control": {
+        "kind": "number",
+        "max": 100,
+        "min": 0,
+        "unit": "%"
+      },
+      "id": "context.warn_pct",
+      "label": "Warn at",
+      "section": "context",
+      "store": {
+        "config": "context.warn_pct"
+      }
+    },
+    {
+      "control": {
+        "kind": "number",
+        "max": 100,
+        "min": 0,
+        "unit": "%"
+      },
+      "id": "context.compact_pct_local",
+      "label": "Compact at, local models",
+      "section": "context",
+      "store": {
+        "config": "context.compact_pct_local"
+      }
+    },
+    {
+      "control": {
+        "kind": "number",
+        "max": 100,
+        "min": 0,
+        "unit": "%"
+      },
+      "id": "context.compact_pct_cloud",
+      "label": "Compact at, cloud models",
+      "section": "context",
+      "store": {
+        "config": "context.compact_pct_cloud"
+      }
+    },
+    {
+      "control": {
+        "kind": "number",
+        "max": 4294967295,
+        "min": 0,
+        "unit": "s"
+      },
+      "detail": "Output is cut to what the model reads in this time, between 600 and 4,000 tokens. The rest is saved to a file the model can page through.",
+      "id": "context.max_read_secs_per_result",
+      "label": "Longest tool result, local models",
+      "section": "context",
+      "store": {
+        "config": "context.max_read_secs_per_result"
+      }
+    },
+    {
+      "control": {
+        "kind": "number",
+        "max": 4294967295,
+        "min": 0,
+        "unit": "tokens"
+      },
+      "id": "context.cloud_result_cap",
+      "label": "Longest tool result, cloud models",
+      "section": "context",
+      "store": {
+        "config": "context.cloud_result_cap"
+      }
+    },
+    {
+      "control": {
+        "kind": "number",
+        "max": 4294967295,
+        "min": 0,
+        "unit": "tokens"
+      },
+      "id": "context.cloud_max_tokens",
+      "label": "Largest window for cloud models",
+      "section": "context",
+      "store": {
+        "config": "context.cloud_max_tokens"
+      }
+    },
+    {
+      "control": {
+        "kind": "names"
+      },
+      "id": "memory.files",
+      "label": "Memory files",
+      "section": "context",
+      "store": {
+        "config": "memory.files"
+      }
+    },
+    {
+      "control": {
+        "kind": "number",
+        "max": 4294967295,
+        "min": 0,
+        "unit": "tokens"
+      },
+      "id": "memory.budget_local",
+      "label": "Memory budget, local",
+      "section": "context",
+      "store": {
+        "config": "memory.budget_local"
+      }
+    },
+    {
+      "control": {
+        "kind": "number",
+        "max": 4294967295,
+        "min": 0,
+        "unit": "tokens"
+      },
+      "id": "memory.budget_cloud",
+      "label": "Memory budget, cloud",
+      "section": "context",
+      "store": {
+        "config": "memory.budget_cloud"
+      }
+    },
+    {
+      "control": {
+        "choices": [
+          {
+            "label": "Automatic",
+            "value": "auto"
+          },
+          {
+            "label": "OpenGL",
+            "value": "opengl"
+          },
+          {
+            "label": "wgpu",
+            "value": "wgpu"
+          }
+        ],
+        "kind": "picker"
+      },
+      "detail": "Takes effect when LOW restarts.",
+      "egui_only": true,
+      "id": "advanced.renderer",
+      "label": "Renderer",
+      "section": "advanced"
+    },
+    {
+      "control": {
+        "kind": "actions"
+      },
+      "id": "advanced.files",
+      "label": "Files",
+      "section": "advanced",
+      "store": "none"
+    },
+    {
+      "control": {
+        "kind": "actions"
+      },
+      "id": "advanced.engine",
+      "label": "Engine",
+      "section": "advanced",
+      "store": "none"
+    },
+    {
+      "control": {
+        "kind": "toggle",
+        "off": "off",
+        "on": "default"
+      },
+      "id": "anthropic.fallbacks",
+      "label": "Fall back to another Claude model after a refusal",
+      "section": "advanced",
+      "store": {
+        "config": "anthropic.fallbacks"
+      }
+    },
+    {
+      "control": {
+        "kind": "actions"
+      },
+      "id": "advanced.diagnostics",
+      "label": "Diagnostics",
+      "section": "advanced",
+      "store": "none"
+    },
+    {
+      "control": {
+        "kind": "actions"
+      },
+      "id": "advanced.setup",
+      "label": "Setup",
+      "section": "advanced",
+      "store": "none"
+    },
+    {
+      "control": {
+        "kind": "fact"
+      },
+      "id": "about.version",
+      "label": "Version",
+      "section": "about",
+      "store": "none"
+    },
+    {
+      "control": {
+        "kind": "actions"
+      },
+      "id": "about.updates",
+      "label": "Check for updates",
+      "section": "about",
+      "store": "none"
+    },
+    {
+      "control": {
+        "kind": "fact"
+      },
+      "id": "about.license",
+      "label": "MIT or Apache-2.0",
+      "section": "about",
+      "store": "none"
+    },
+    {
+      "control": {
+        "kind": "actions"
+      },
+      "id": "about.links",
+      "label": "Documentation, Source, Report a problem",
+      "section": "about",
+      "store": "none"
+    },
+    {
+      "control": {
+        "kind": "fact"
+      },
+      "id": "about.privacy",
+      "label": "No telemetry. Requests go only to the providers you set up, and to Hugging Face when you download a model.",
+      "section": "about",
+      "store": "none"
+    },
+    {
+      "control": {
+        "kind": "fact"
+      },
+      "id": "about.licences",
+      "label": "Licences of bundled components",
+      "section": "about",
+      "store": "none"
+    }
+  ]
+}

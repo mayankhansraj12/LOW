@@ -162,6 +162,31 @@ pub const SETTINGS: &[SettingLabel] = &[
     setting(Section::Advanced, "Setup"),
 ];
 
+/// The settings of [`SETTINGS`] that 6.4 writes as one line but the Settings pages show as
+/// several rows (`low_view::app::settings::ROWS`): the label, and the ids of its rows.
+pub const SETTING_COMPOSITES: &[(SettingLabel, &[&str])] = &[
+    (
+        setting(
+            Section::General,
+            "Notify when a session finishes / needs approval or asks / fails / a download finishes",
+        ),
+        &[
+            "app.notify.finished",
+            "app.notify.needs_user",
+            "app.notify.failed",
+            "app.notify.downloads",
+        ],
+    ),
+    (
+        setting(Section::Permissions, "Rules"),
+        &["permissions.allow", "permissions.ask", "permissions.deny"],
+    ),
+    (
+        setting(Section::Context, "Memory budget, local / cloud"),
+        &["memory.budget_local", "memory.budget_cloud"],
+    ),
+];
+
 // ---------------------------------------------------------------------------------------
 // What a row does
 
@@ -957,6 +982,40 @@ mod tests {
     use super::*;
     use crate::keymap::Platform;
     use crate::slash::COMMANDS;
+
+    /// The palette's settings and the Settings pages' rows cannot drift apart: every
+    /// setting the palette finds is a row of `ROWS` in the same section, or one of the
+    /// composites, whose rows all exist there.
+    #[test]
+    fn every_palette_setting_is_a_settings_row_or_a_listed_composite() {
+        use crate::app::settings::ROWS;
+        let row = |section: Section, label: &str| {
+            ROWS.iter()
+                .find(|r| r.label == label && r.section.title() == section.title())
+        };
+        for s in SETTINGS {
+            let composite = SETTING_COMPOSITES.iter().find(|(c, _)| c == s);
+            match composite {
+                Some((_, ids)) => {
+                    assert!(row(s.section, s.label).is_none(), "{}: also a row", s.label);
+                    for id in *ids {
+                        let r = ROWS.iter().find(|r| r.id == *id);
+                        let r = r.unwrap_or_else(|| panic!("{}: no row {id}", s.label));
+                        assert_eq!(r.section.title(), s.section.title(), "{id}");
+                    }
+                }
+                None => assert!(
+                    row(s.section, s.label).is_some(),
+                    "{} ({}) is in the palette but no Settings row has it",
+                    s.label,
+                    s.section.title()
+                ),
+            }
+        }
+        for (c, _) in SETTING_COMPOSITES {
+            assert!(SETTINGS.contains(c), "{}: not a palette setting", c.label);
+        }
+    }
 
     fn sid(s: &str) -> SessionId {
         SessionId(s.into())
