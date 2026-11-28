@@ -140,6 +140,11 @@ pub enum Command {
     },
     ContextReport,
     Stats,
+    /// `/usage`: tokens and cost over `range` (`day`, `week`, `month`, `all`, `session`),
+    /// answered by [`Event::Report`] titled `Usage`.
+    Usage {
+        range: String,
+    },
     /// The composer's `!command`: run it the way the model's `bash` tool runs, with the same
     /// permission check (so `ask` mode asks first), shown as a tool call. With
     /// `add_to_context` its output goes to the model with the next message; without, only
@@ -553,6 +558,12 @@ pub struct Snapshot {
     /// frontends then use what the host told them at start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_allowed: Option<bool>,
+    /// Who pays for the session's model, and how; `None` from an engine that does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub billing: Option<crate::Billing>,
+    /// The price its requests are costed at, when one applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price: Option<crate::Rate>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -606,6 +617,12 @@ pub enum Event {
         usage: Usage,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         timings: Option<Timings>,
+        /// What the request cost, priced by the engine that ran it (a sub-agent's own).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cost_usd: Option<f64>,
+        /// A metered request that had no price. Left out when false.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unpriced: bool,
     },
     Context(ContextMeter),
     Todos {
@@ -808,6 +825,8 @@ mod tests {
             problem: None,
             place: None,
             auto_allowed: None,
+            billing: None,
+            price: None,
         };
         // Written the way an older version wrote it: no `changes` key at all.
         let old = serde_json::to_string(&snap).unwrap();
@@ -849,6 +868,8 @@ mod tests {
             problem: None,
             place: None,
             auto_allowed: None,
+            billing: None,
+            price: None,
         }
     }
 

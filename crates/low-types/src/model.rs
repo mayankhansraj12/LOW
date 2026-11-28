@@ -159,28 +159,6 @@ pub struct Sampling {
     pub presence_penalty: Option<f32>,
 }
 
-/// USD per million tokens.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Pricing {
-    pub input: f64,
-    pub output: f64,
-    #[serde(default)]
-    pub cache_read: f64,
-    #[serde(default)]
-    pub cache_write: f64,
-}
-
-impl Pricing {
-    /// Cost of one request in USD.
-    pub fn cost(&self, u: &crate::Usage) -> f64 {
-        (u.input as f64 * self.input
-            + u.cache_read as f64 * self.cache_read
-            + u.cache_write as f64 * self.cache_write
-            + u.output as f64 * self.output)
-            / 1_000_000.0
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Capabilities {
     #[serde(default = "yes")]
@@ -228,8 +206,6 @@ pub struct ModelInfo {
     pub max_output: u32,
     #[serde(default)]
     pub caps: Capabilities,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pricing: Option<Pricing>,
 }
 
 impl ModelInfo {
@@ -241,7 +217,6 @@ impl ModelInfo {
             context_window,
             max_output: (context_window / 4).clamp(1024, 32_768),
             caps: Capabilities::default(),
-            pricing: None,
         }
     }
 }

@@ -5,21 +5,25 @@
 //! This crate does no IO.
 
 pub mod app;
+pub mod history;
 pub mod ids;
 pub mod message;
 pub mod model;
 pub mod ops;
 pub mod overview;
+pub mod price;
 pub mod problem;
 pub mod stream;
 pub mod tool;
 pub mod usage;
 
 pub use app::*;
+pub use history::*;
 pub use ids::*;
 pub use message::*;
 pub use model::*;
 pub use ops::*;
+pub use price::*;
 pub use problem::*;
 pub use stream::*;
 pub use tool::*;

@@ -57,6 +57,11 @@ pub enum StreamEvent {
     Started {
         model: String,
     },
+    /// What the provider has counted of the prompt so far (Anthropic's `message_start`), so
+    /// an interrupted request still records it; `Finished.usage` replaces it.
+    PromptUsage {
+        usage: Usage,
+    },
     ReadProgress {
         processed: u32,
         total: u32,

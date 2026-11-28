@@ -184,6 +184,10 @@ pub enum JobSpec {
     /// config.toml), holding the model like a session's turn, and write them to its
     /// `[[local.models]]` entry. Finishes with [`BenchResult`].
     Bench { model: String },
+    /// Read the usage of sessions saved before LOW kept each request into the usage
+    /// history, once; reports `Progress` in logs read. Finishes with
+    /// [`crate::UsageImportResult`].
+    UsageImport,
 }
 
 impl JobSpec {
@@ -200,6 +204,7 @@ impl JobSpec {
             Self::SignIn { .. } => "Sign in to ChatGPT".into(),
             Self::SignOut { .. } => "Sign out of ChatGPT".into(),
             Self::Bench { model } => format!("Benchmark {model}"),
+            Self::UsageImport => "Read older sessions' usage".into(),
         }
     }
 }
@@ -236,6 +241,7 @@ impl std::fmt::Debug for JobSpec {
                 .field("provider", provider)
                 .finish(),
             Self::Bench { model } => f.debug_struct("Bench").field("model", model).finish(),
+            Self::UsageImport => f.write_str("UsageImport"),
         }
     }
 }
