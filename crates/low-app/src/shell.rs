@@ -118,6 +118,8 @@ pub struct Shell {
     started: bool,
     /// The window title last set.
     title: String,
+    /// The theme of Settings › Appearance last followed.
+    followed_theme: String,
 }
 
 impl Shell {
@@ -151,6 +153,7 @@ impl Shell {
             queued,
             started: false,
             title: String::new(),
+            followed_theme: String::new(),
         }
     }
 
@@ -284,6 +287,7 @@ impl Shell {
             // Draw the result (a different session, a new page) right away.
             ctx.request_repaint();
         }
+        self.follow_settings_theme(&ctx);
         self.sync_terminals(&ctx);
         self.update_visibility();
         if let Some(t) = self.model.next_expiry() {
@@ -741,18 +745,47 @@ impl Shell {
 
     /// Use a theme everywhere and keep it in `ui.toml`.
     fn use_theme(&mut self, name: &str, ctx: &egui::Context) {
+        if self.show_theme(name, ctx) {
+            self.options.prefs.theme = Some(name.to_string());
+            self.options.prefs.save(&self.options.prefs_file);
+        }
+    }
+
+    /// Show a theme everywhere, in the sessions open and those opened later; `false`
+    /// when it cannot be read (a notice says why).
+    fn show_theme(&mut self, name: &str, ctx: &egui::Context) -> bool {
         match low_view::theme::load(&self.options.themes_dir, name) {
             Ok(theme) => {
                 for v in self.views.values_mut() {
                     v.ui.use_theme(theme.clone());
                 }
                 self.theme = theme;
-                self.options.prefs.theme = Some(name.to_string());
-                self.options.prefs.save(&self.options.prefs_file);
                 theme::apply(ctx, self.look());
                 self.cache.clear();
+                true
             }
-            Err(e) => self.notice(&format!("Could not use the theme {name}: {e}"), ctx),
+            Err(e) => {
+                self.notice(&format!("Could not use the theme {name}: {e}"), ctx);
+                false
+            }
+        }
+    }
+
+    /// The theme chosen in Settings › Appearance (which writes `ui.toml` itself) is the
+    /// shell's: the sessions open now and those opened later take it.
+    fn follow_settings_theme(&mut self, ctx: &egui::Context) {
+        let wanted = &self.model.settings.theme;
+        if wanted.is_empty() || *wanted == self.followed_theme {
+            return;
+        }
+        let wanted = wanted.clone();
+        // What Settings read first is what the shell started on (or overrides, as
+        // NO_COLOR does): only a choice made since is followed.
+        let first = self.followed_theme.is_empty();
+        self.followed_theme = wanted.clone();
+        if !first && wanted != self.theme.name {
+            self.show_theme(&wanted, ctx);
+            ctx.request_repaint();
         }
     }
 

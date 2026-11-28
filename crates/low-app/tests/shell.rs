@@ -698,6 +698,40 @@ fn low_memory_mode_is_told_once() {
     assert!(next.tell_low_memory().is_empty(), "not again");
 }
 
+/// A theme chosen in Settings is the one sessions opened afterwards show.
+#[test]
+fn a_theme_chosen_in_settings_reaches_new_sessions() {
+    use low_view::app::{Route, SettingsSection};
+    let mut env = Env::new("theme", vec![vec![MockReply::text("hi")]]);
+    config::edit::set_string(&env.paths, None, "default_model", "mock/demo").unwrap();
+    let p = env.folder("lit");
+    env.host.add_project(&p).unwrap();
+    let pid = project_id(&env.host, &p);
+    let mut shell = env.shell(AppModel::new(true), p.clone(), None);
+    shell.dispatch(AppAction::Ui(UiAction::OpenSettings(
+        SettingsSection::Appearance,
+    )));
+    let mut h = harness(shell);
+    wait(&mut h, "Settings", |h| h.state().model().settings.loaded);
+    h.get_by_role_and_label(Role::RadioButton, "low-light")
+        .click();
+    wait(&mut h, "the theme", |h| {
+        h.state().model().settings.theme == "low-light"
+    });
+    h.state_mut().dispatch(AppAction::Ui(UiAction::LeaveRoute));
+    h.run();
+    assert_eq!(h.state().model().route, Route::Workspace);
+    h.state_mut()
+        .dispatch(AppAction::Ui(UiAction::NewSession(Some(pid))));
+    wait(&mut h, "the session", |h| {
+        h.query_by_label("Send").is_some()
+    });
+    assert_eq!(
+        h.state_mut().active_view().unwrap().theme().name,
+        "low-light"
+    );
+}
+
 // ---------------------------------------------------------------------------------------
 // The frame drawn straight from model fixtures (the E2 checks of ui-spec.md 12.4).
 
