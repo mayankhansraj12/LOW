@@ -46,7 +46,9 @@ struct SubAgentTests {
             tokens: 900, elapsedMs: 32000)
         let step = task(streaming: false, summary: summary)
         #expect(step.state(nil) == .done)
-        #expect(ToolDetails.text(step, state: .done, elapsedSecs: 0) == "12 steps · 48K tokens · 32.0 s")
+        #expect(
+            ToolDetails.text(step, state: .done, elapsedSecs: 0)
+                == "12 steps · 48K tokens · 32.0 s")
         let stopped = ToolSummary(ok: false, title: "task x", detail: "interrupted")
         #expect(task(streaming: false, summary: stopped).state(nil) == .stopped)
         // Other rows keep their tokens.
