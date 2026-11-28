@@ -3,9 +3,8 @@
 //! `cargo run -p low-bridge --features fixtures --example ui_fixtures -- --check`), and
 //! every line reads as the protocol's types.
 //!
-//! Needs the `fixtures` feature: `cargo test -p low-bridge --features fixtures --test
-//! ui_fixtures`. Without it the file is empty.
-#![cfg(feature = "fixtures")]
+//! `low_view::fixtures` comes from the dev-dependency, so a plain `cargo test -p
+//! low-bridge` runs it.
 
 #[path = "../examples/ui_fixtures.rs"]
 mod ui_fixtures;

@@ -39,5 +39,7 @@ required-features = ["fixtures"]
 [dev-dependencies]
 # `low_core::auth::fake`, standing in for OpenAI in the sign-in test.
 low-core = { workspace = true, features = ["testkit"] }
+# `low_view::fixtures` for the golden test of the mockup screens (tests/ui_fixtures.rs).
+low-view = { workspace = true, features = ["fixtures"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
 fastrand.workspace = true
