@@ -259,6 +259,18 @@ fn normalise(v: &mut Value) {
         Value::Object(o) => {
             // Proposed, not in the fixtures yet.
             o.remove("palette");
+            // `app.diagnostics`: the report describes the machine the tests run on; its
+            // section headings are what is compared.
+            if let Some(Value::String(text)) = o.get_mut("text")
+                && text.starts_with("low ")
+                && text.contains("\nSystem\n")
+            {
+                *text = text
+                    .lines()
+                    .filter(|l| !l.starts_with("  "))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+            }
             let job = ["id", "spec", "title", "state"]
                 .iter()
                 .all(|k| o.contains_key(*k));

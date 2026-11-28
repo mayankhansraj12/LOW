@@ -73,7 +73,7 @@ struct IntegrationTests {
         #expect(!recorder.events.contains { $0.isDisconnection })
     }
 
-    @Test("config.reload, a local model's context, a server model's window, a moved project")
+    @Test("config.reload, a local and a server model's settings, diagnostics, a moved project")
     func repairs() async throws {
         let binary = try #require(Integration.binary)
         let home = try temporaryDirectory("home")
@@ -119,6 +119,12 @@ struct IntegrationTests {
         try await host.setModelWindow(provider: "lab", model: "qwen", tokens: 32768)
         text = try String(contentsOf: config, encoding: .utf8)
         #expect(text.contains("models = [{ context_window = 32768, id = \"qwen\" }]"))
+        // The mock host looks for no llama-server; without `[providers]` no server is asked.
+        try Data(entry.utf8).write(to: config)
+        #expect(try await host.reloadConfig() == nil)
+        let report = try await host.diagnostics()
+        #expect(report.hasPrefix("low "))
+        #expect(report.contains("llama-server  not found"))
 
         let project = try await host.addProject(path: folder.path)
         try FileManager.default.moveItem(at: folder, to: moved)

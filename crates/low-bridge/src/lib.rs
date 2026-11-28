@@ -28,6 +28,7 @@
 pub mod wire;
 
 mod changes;
+mod diagnostics;
 mod dispatch;
 mod jobs;
 mod local_ops;

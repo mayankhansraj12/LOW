@@ -374,6 +374,14 @@ public enum RPC {
         public static let name = "app.check_updates"
     }
 
+    /// 90 s: what `low doctor` prints; it may run llama-server and ask each server.
+    public enum AppDiagnostics: RPCMethod {
+        public typealias Params = Empty
+        public typealias Result = Diagnostics
+        public static let name = "app.diagnostics"
+        public static var timeout: Duration { .seconds(90) }
+    }
+
     /// Totals, rows and the chart's series of the usage history.
     public enum UsageSummary: RPCMethod {
         public typealias Params = UsageQuery
@@ -427,7 +435,7 @@ public enum RPC {
         ThemesGet.self, KeysStatus.self, KeysSet.self, KeysRemove.self, KeymapSet.self,
         RulesCheck.self,
         McpList.self, McpRefresh.self, McpSetKey.self, McpRemoveKey.self,
-        SandboxStatus.self, SandboxCheck.self, AppCheckUpdates.self,
+        SandboxStatus.self, SandboxCheck.self, AppCheckUpdates.self, AppDiagnostics.self,
         UsageSummary.self, UsageRecords.self, UsageExport.self, UsagePrices.self,
         UsageUpdatePrices.self,
     ]

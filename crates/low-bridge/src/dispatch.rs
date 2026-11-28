@@ -21,6 +21,7 @@
 //! | `mcp` | W5 MCP | `mcp.list`, `mcp.refresh`, `mcp.set_key`, `mcp.remove_key` |
 //! | `sandbox` | W5 SANDBOX | `sandbox.status`, `sandbox.check` |
 //! | `update` | W5 HOOKS | `app.check_updates` |
+//! | `diagnostics` | W5.5 | `app.diagnostics` |
 //!
 //! Returning `None` means "not implemented": the client gets `unsupported`. Otherwise the
 //! [`Reply`] carries the result or the error; [`Reply::then`] runs right after the reply
@@ -50,7 +51,10 @@ use crate::wire::{
     Notification, OpParams, PROTOCOL, ProjectList, Request, RpcError, SendAction, SendParams,
     SendResult, SessionList, SessionOpened, SessionRow, SessionsQuery,
 };
-use crate::{BridgeConfig, changes, jobs, local_ops, mcp, sandbox, settings, term, update, usage};
+use crate::{
+    BridgeConfig, changes, diagnostics, jobs, local_ops, mcp, sandbox, settings, term, update,
+    usage,
+};
 use low_core::host::{Host, HostError};
 use low_core::models::Machine;
 use low_core::secrets::{self, Keys};
@@ -232,6 +236,11 @@ impl Ctx {
     // -----------------------------------------------------------------------------------
     // For modules
     // -----------------------------------------------------------------------------------
+
+    /// The host runs the mock model (`low host --stdio --mock`): no llama-server is run.
+    pub fn mocked(&self) -> bool {
+        self.mock.is_some()
+    }
 
     /// State a module keeps for the life of the host, made on first use.
     #[allow(dead_code)]
@@ -946,6 +955,7 @@ pub(crate) async fn dispatch(ctx: &Arc<Ctx>, req: Request) -> Reply {
         }
         R::SandboxStatus(_) | R::SandboxCheck(_) => routed(sandbox::handle(ctx, &req).await, &req),
         R::AppCheckUpdates(_) => routed(update::handle(ctx, &req).await, &req),
+        R::AppDiagnostics(_) => routed(diagnostics::handle(ctx, &req).await, &req),
         R::UsageSummary(_)
         | R::UsageRecords(_)
         | R::UsageExport(_)

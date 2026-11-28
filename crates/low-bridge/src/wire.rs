@@ -404,6 +404,9 @@ methods! {
     /// Ask LOW's releases page for the latest version: one request, only when asked.
     /// `latest` and `url` are left out while LOW has no releases address.
     "app.check_updates" => AppCheckUpdates(Empty) -> UpdateInfo;
+    /// What `low doctor` prints, for Settings › Advanced's "Copy diagnostics" (up to 90 s:
+    /// it may run llama-server and ask each configured server for its models).
+    "app.diagnostics" => AppDiagnostics(Empty) -> Diagnostics;
 
     /// Totals, rows and the chart's series of the usage history for a range.
     "usage.summary" => UsageSummary(UsageQuery) -> UsageSummary;
@@ -1649,6 +1652,12 @@ pub struct SettingSet {
     /// `.low/settings.local.toml`, so no config.toml entry shadows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<low_types::ProjectId>,
+}
+
+/// The answer to `app.diagnostics`: `low doctor`'s report. Keys are never in it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Diagnostics {
+    pub text: String,
 }
 
 /// The answer to `config.reload`.

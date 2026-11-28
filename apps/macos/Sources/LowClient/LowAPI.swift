@@ -313,6 +313,12 @@ extension LowClient {
         try await call(RPC.AppCheckUpdates.self)
     }
 
+    /// What `low doctor` prints, for "Copy diagnostics" (up to 90 s). `unsupported` from an
+    /// older host.
+    public func diagnostics() async throws -> String {
+        try await call(RPC.AppDiagnostics.self).text
+    }
+
     // MARK: Usage history
 
     public func usageSummary(_ query: UsageQuery) async throws -> UsageSummary {

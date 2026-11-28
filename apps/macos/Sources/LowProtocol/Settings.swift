@@ -473,3 +473,14 @@ public struct UpdateInfo: Codable, Hashable, Sendable {
         self.url = url
     }
 }
+
+// MARK: Diagnostics (`app.diagnostics`)
+
+/// What `low doctor` prints, for "Copy diagnostics". Keys are never in it.
+public struct Diagnostics: Codable, Hashable, Sendable {
+    public var text: String
+
+    public init(text: String) {
+        self.text = text
+    }
+}

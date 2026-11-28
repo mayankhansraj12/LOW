@@ -71,8 +71,13 @@ pub async fn report(paths: &Paths, cfg: &Config) -> String {
     report_with(paths, cfg, binary::discover(&candidates)).await
 }
 
-/// [`report`], with llama-server at `server` (`None`: not found).
-async fn report_with(paths: &Paths, cfg: &Config, server: Option<std::path::PathBuf>) -> String {
+/// [`report`], with llama-server at `server` (`None`: not found, and none is run). The
+/// bridge's mock host passes `None`, so its tests run no llama-server.
+pub async fn report_with(
+    paths: &Paths,
+    cfg: &Config,
+    server: Option<std::path::PathBuf>,
+) -> String {
     let mut out = format!("low {}\n", env!("CARGO_PKG_VERSION"));
     let o = &mut out;
 

@@ -219,6 +219,7 @@ Timeouts are 10 s unless noted. "Host" says which package implements the method 
 | `sandbox.status` | `{}` | `SandboxStatus` | W5 (seam; SANDBOX) |
 | `sandbox.check` (60 s) | `{}` | `SandboxStatus` | W5 (seam; SANDBOX) |
 | `app.check_updates` | `{}` | `{current, latest?, url?}` | W5 (seam; HOOKS) |
+| `app.diagnostics` (90 s) | `{}` | `{text}` | W5.5 |
 | `usage.summary` | `UsageQuery` | `UsageSummary` | Usage (STORE) |
 | `usage.records` | `{session?, from?, to?, project?, provider?, model?, kind?, before?, limit}` | `{records, more, next?, session?}` | Usage (STORE) |
 | `usage.export` (60 s) | `{query, what, format, path}` | `{path, rows, bytes}` | Usage (STORE) |
@@ -628,7 +629,7 @@ config.toml, where an entry of that name would be a user server that hides the p
 `enabled` is not one of the commands trust approves, so the toggle asks for no new trust.
 Turning a server off stops it. `bad_params` for a name neither has.
 
-### 7.6 MCP servers, the sandbox, updates (W5)
+### 7.6 MCP servers, the sandbox, updates, diagnostics (W5)
 
 **`mcp.list`** `{"project"?: ProjectId}` → `{"servers":[McpServer]}`: the servers
 config.toml names and, with `project`, the project's (section 12). Cheap: no server starts.
@@ -651,6 +652,14 @@ to 60 s); `app.event` `sandbox` carries the new status to every window first.
 one request to LOW's releases page, only when asked (About's "Check for updates"); nothing
 asks on its own. `latest` and `url` are left out while LOW has no releases address
 (`Hello.has_releases` says whether it has one); `io` when the request fails
+(`updates.jsonl`).
+
+**`app.diagnostics`** `{}` → `{"text":"low 0.1.0\n\nSystem\n…"}`: what `low doctor` prints,
+for Settings › Advanced's "Copy diagnostics" (W5.5): the version, the system, the paths,
+llama.cpp and the local models, the providers and the sign-ins. Keys are never in it. Only
+when asked: it may run llama-server and ask each configured server for its models, so it
+can take a while (timeout 90 s). The mock host (`--mock`) looks for no llama-server. An
+older host answers `unsupported`, and the button stays disabled with its reason
 (`updates.jsonl`).
 
 ### 7.7 Usage history
@@ -1484,7 +1493,7 @@ may come out of order (`errors.jsonl` shows it).
 | `errors.jsonl` | Every error kind (`locked` with its `data`), an unknown method, bad params, a protocol mismatch, `cancelled` at shutdown, out-of-order replies |
 | `mcp.jsonl` | `mcp.list` with a listed HTTP server (one tool rejected), a project server never listed, one turned off and one hidden by the user's; `mcp.refresh` of a legacy stdio server with `mcp_changed`; `mcp.set_key`, `mcp.remove_key`; the Enabled toggle by `settings.set` for a user server and, with `project`, a project's; `mcp.list` after; an unknown server. Replayed against the host by `crates/low-bridge/tests/mcp.rs`. |
 | `sandbox.jsonl` | `sandbox.status` and `sandbox.check` with the sandbox off, and the `sandbox` event |
-| `updates.jsonl` | `app.check_updates` without a releases address |
+| `updates.jsonl` | `app.check_updates` without a releases address; `app.diagnostics` (the golden test compares the report's section headings only, since the rest describes the machine) |
 | `usage.jsonl` | The usage history: `usage.summary` by model (a priced, a plan, a local and an unpriced row) and by day with `reprice`; `usage.records` for a session with a sub-agent, a compaction, a retry, a partial and an approximate record, over two pages; `usage.export` and an `io` failure; `usage.prices` with a user row and a problem; `usage.update_prices` answered `not_configured`, done, `offline` and `invalid`; a `usage_import` job from start to finish; `session.send` answering `usage`; a status with `billing` and `price`. Written by hand; `crates/low-bridge/tests/usage.rs` replays it against the host on a ledger seeded to match, with dates, times, cursors and figures normalised and no difference allowed. |
 
 Who reads them:
@@ -1595,6 +1604,7 @@ The JSON is the contract; the type names differ a little per language.
 | an MCP server, its tools | `McpServerInfo`, `McpToolInfo`, `McpState`, `McpScope`, `McpTransport`, `McpKeySource`, `McpProfile`, `McpCounts`, `McpPeer` (from `low_types`) | `McpServer`, `McpTool`, `McpState`, `McpScope`, `McpTransport`, `McpKeySource`, `McpProfile`, `McpCounts`, `McpPeer` |
 | the sandbox's status | `SandboxStatus`, `SandboxKind`, `SandboxState`, `ProbeResult` (from `low_types`) | `SandboxStatus`, `SandboxKind`, `SandboxState`, `SandboxProbe` |
 | `app.check_updates`' result | `UpdateInfo` (from `low_types`) | `UpdateInfo` |
+| `app.diagnostics`' result | `Diagnostics` | `Diagnostics` |
 | the usage history | `UsageRecord`, `UsageKind`, `Billing`, `Rate`, `RateTier`, `UsageQuery`, `UsageRange`, `UsageGroup`, `SeriesUnit`, `UsageSummary`, `UsageTotals`, `BillingTotals`, `UsageRow`, `UsagePoint`, `UsageRecordsQuery`, `UsagePage`, `UsageExportParams`, `UsageExported`, `ExportWhat`, `ExportFormat`, `UsageImportResult` (from `low_types`) | the same names |
 | the price book | `PriceList`, `PriceRow`, `PriceOrigin`, `PricesInfo`, `PricesUpdated` (from `low_types`) | the same names |
 | a pending entry | `PendingView::Approval { .. }` | `PendingView.approval(PendingView.Approval)` |
