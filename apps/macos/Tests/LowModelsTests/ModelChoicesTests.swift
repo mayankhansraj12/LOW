@@ -138,6 +138,25 @@ struct ModelChoicesTests {
         #expect(app.route == .models)
     }
 
+    @Test("a new default says so, and offers to move the session on screen to it")
+    func newDefault() async throws {
+        let (host, app) = try app()
+        await app.start()
+        await app.select(Self.session)
+        host.on(RPC.SessionOp.self) { _ in Empty() }
+        app.defaultModelChanged(to: "local/granite-4.2-3b")
+        #expect(app.toasts.last?.title == "granite-4.2-3b is the default for new sessions.")
+        #expect(app.toasts.last?.action == nil)
+        app.defaultModelChanged(to: "local/bonsai-2.5-27b")
+        let toast = try #require(app.toasts.last)
+        #expect(toast.action == .useModel(Self.session, "local/bonsai-2.5-27b"))
+        #expect(toast.action?.label == "Use in this session")
+        await app.perform(try #require(toast.action), from: toast.id)
+        let op = try #require(host.params(of: "session.op").last)
+        #expect(op["op"]?["type"] == "set_model")
+        #expect(op["op"]?["data"]?["model"] == ["provider": "local", "model": "bonsai-2.5-27b"])
+    }
+
     @Test("Stop asks first while a session uses the model; Run and Stop call the host")
     func runAndStop() async throws {
         let (host, app) = try app()

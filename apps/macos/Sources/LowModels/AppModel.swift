@@ -35,6 +35,8 @@ public struct Toast: Identifiable, Hashable, Sendable {
         /// "Insert the old message": a rewound message, into its session's composer, which
         /// held a draft (6.10).
         case insertMessage(SessionID, String)
+        /// "Use in this session": a model just made the default, for the session on screen.
+        case useModel(SessionID, String)
 
         /// The button's words.
         public var label: String {
@@ -44,6 +46,7 @@ public struct Toast: Identifiable, Hashable, Sendable {
             case .newSession: "New session"
             case .startSession: "Start a session"
             case .insertMessage: "Insert the old message"
+            case .useModel: "Use in this session"
             }
         }
     }
@@ -343,6 +346,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         notifications = NotificationPolicy(client: client, env: env)
         display = DisplayPrefs()
         models.onStop = { [weak self] local in await self?.requestStopModel(local) }
+        models.onDefaultChanged = { [weak self] model in self?.defaultModelChanged(to: model) }
         let window = window
         sessions.didMake = { [weak self] model in
             model.viewMode = window.view(for: model.id)
@@ -400,6 +404,9 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
 
     /// A row of config.toml changed in Settings: what the app keeps of it follows.
     private func settingChanged(_ key: String) {
+        if key == "default_model", settings.writeError == nil, let model = settings.string(key) {
+            defaultModelChanged(to: model)
+        }
         if key.hasPrefix("app.notify.") {
             notifications.prefs = NotifyPrefs(
                 Settings(file: "", exists: true, config: settings.config))
@@ -1164,7 +1171,25 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             openModels(on: .downloads)
         case .insertMessage(let id, let text):
             sessions.model(for: id)?.composer.insertText(text)
+        case .useModel(let id, let model):
+            if let ref = ModelRef(model) { await setModel(ref, for: id) }
         }
+    }
+
+    /// "Make default" or Settings › Default model: new sessions use `model`. The session on
+    /// screen keeps its own; when that is another, the toast offers to move it too (1.3).
+    public func defaultModelChanged(to model: String) {
+        var action: Toast.Action?
+        if let id = selection, let current = sessions.model(for: id)?.composer.model,
+            !current.isEmpty, current != model
+        {
+            action = .useModel(id, model)
+        }
+        toast(
+            Toast(
+                id: 0, kind: .success,
+                title: "\(ModelPlace.name(model)) is the default for new sessions.",
+                action: action))
     }
 
     /// The notification policy, with what it says while LOW is in front drawn as the

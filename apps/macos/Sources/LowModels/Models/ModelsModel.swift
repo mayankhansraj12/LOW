@@ -61,6 +61,8 @@ import Observation
     /// Set by the app: Stop asks first while sessions use the model (the app's dialog).
     /// Without it, Stop stops at once.
     @ObservationIgnored public var onStop: (@MainActor (String) async -> Void)?
+    /// Set by the app: "Make default" succeeded, with the model (`local/<id>`).
+    @ObservationIgnored public var onDefaultChanged: (@MainActor (String) -> Void)?
 
     /// With a `JobsModel` of its own, fed the events this part gets.
     public convenience init(client: any LowClient, env: AppEnvironment) {
@@ -271,6 +273,7 @@ import Observation
             jobs.defaultChanged(to: installed.model)
             jobs.modelChoices.refresh()
             ownProblem = nil
+            onDefaultChanged?(installed.model)
         } catch {
             ownProblem = "\(error)"
         }
