@@ -15,7 +15,9 @@
 use super::action::Effect;
 use super::model::{AppModel, ModelsView, OpenRow, Route};
 use crate::format;
-use low_types::overview::{CatalogEntry, Fit, InstalledModel, ModelsOverview, RepoFiles};
+use low_types::overview::{
+    CatalogEntry, Fit, InstalledModel, ModelsOverview, RepoFiles, RunningServer,
+};
 use low_types::{
     BenchResult, ContextMeter, JobEvent, JobId, JobSpec, LocalState, ModelRow, ModelRowSource,
     PulledModel, SessionId, SessionStatus, UnfinishedJob,
@@ -996,6 +998,25 @@ impl ModelsState {
             .map_or(0, |q| q.waiting.len())
     }
 
+    /// How many sessions other than `session` wait for a local model now: "1 other session
+    /// is waiting for this model" (6.1.5).
+    pub fn others_waiting_for(&self, id: &str, session: &SessionId) -> usize {
+        self.queues
+            .get(Self::local_id(id))
+            .map_or(0, |q| q.waiting.iter().filter(|w| *w != session).count())
+    }
+
+    /// The overview's running server of a local model (`granite` or `local/granite`), when
+    /// the overview was read and lists one (11.4 D8).
+    pub fn running_server(&self, id: &str) -> Option<&RunningServer> {
+        let id = Self::local_id(id);
+        self.overview
+            .as_ref()?
+            .running
+            .iter()
+            .find(|r| r.model == id)
+    }
+
     /// Whether a local model's Bench runs now (the button is disabled meanwhile).
     pub fn benching(&self, id: &str) -> bool {
         self.benches
@@ -1200,11 +1221,24 @@ pub(crate) fn server_event(m: &mut AppModel, model: String, state: LocalState) -
             true
         }
     };
-    if settled && matches!(m.route, Route::Models(_)) && s.overview.is_some() && !s.loading {
+    let manager = matches!(m.route, Route::Models(_)) && s.overview.is_some();
+    if settled && !s.loading && (manager || model_tab_shows(m, &model)) {
         vec![Effect::LoadModels]
     } else {
         Vec::new()
     }
+}
+
+/// Whether the inspector's Model tab is on screen for a session on this local model, so
+/// its memory comes from the overview's running server (6.1.5, 12.7): the overview is read
+/// when the tab is shown and on server events, never otherwise.
+pub fn model_tab_shows(m: &AppModel, model: &str) -> bool {
+    m.route == Route::Workspace
+        && m.inspector_shown() == Some(super::layout::InspectorTab::Model)
+        && m.active
+            .as_ref()
+            .and_then(|id| local_model_of(m, id))
+            .is_some_and(|id| id == ModelsState::local_id(model))
 }
 
 /// Who holds a local model and who waits for it (`AppEvent::Queue`), for the rows, the
@@ -1783,6 +1817,91 @@ mod tests {
             });
         }
         (m, a, b)
+    }
+
+    /// The inspector's Model tab of a session on a local model: the overview is read again
+    /// when its server settles only while the tab shows, never otherwise (6.1.5, 12.7).
+    #[test]
+    fn a_server_event_reads_the_overview_only_while_the_model_tab_shows() {
+        use crate::app::{AppAction, InspectorTab, Outcome, UiAction};
+        let (mut m, a, b) = queue_rig();
+        assert_eq!(m.route, Route::Workspace);
+        m.active = Some(a.clone());
+        let ready = || LocalState::Ready {
+            port: 51234,
+            ctx: 65_536,
+            owned: true,
+        };
+        // The inspector shows Changes: nothing is read.
+        m.apply(AppAction::Ui(UiAction::ShowInspector(
+            InspectorTab::Changes,
+        )));
+        assert!(!model_tab_shows(&m, "granite-4.2-3b"));
+        assert!(server(&mut m, "granite-4.2-3b", ready()).is_empty());
+        // The Model tab shows: a server that settles reads the overview.
+        m.apply(AppAction::Ui(UiAction::InspectorTab(InspectorTab::Model)));
+        assert!(model_tab_shows(&m, "granite-4.2-3b"));
+        assert_eq!(
+            server(&mut m, "granite-4.2-3b", ready()),
+            [Effect::LoadModels]
+        );
+        // Loading is no settled state; another model's server is not this tab's.
+        let loading = LocalState::Loading {
+            needed_mib: None,
+            budget_mib: None,
+        };
+        assert!(server(&mut m, "granite-4.2-3b", loading).is_empty());
+        assert!(server(&mut m, "bonsai-2-9b", ready()).is_empty());
+        assert_eq!(
+            server(&mut m, "granite-4.2-3b", LocalState::Stopped),
+            [Effect::LoadModels]
+        );
+        // While it is read, nothing more is asked.
+        m.apply(AppAction::Ui(UiAction::Models(ModelsAction::Load)));
+        assert!(server(&mut m, "granite-4.2-3b", ready()).is_empty());
+        m.apply(AppAction::Done(Outcome::Models {
+            overview: Ok(Box::new(bridge_overview())),
+            default_model: None,
+            models_dir: "~/models".into(),
+        }));
+        assert_eq!(
+            server(&mut m, "granite-4.2-3b", ready()),
+            [Effect::LoadModels]
+        );
+        // A session on a cloud model, or the pane closed: nothing.
+        m.open[1].model = "anthropic/claude-opus-5-5".into();
+        m.active = Some(b);
+        assert!(server(&mut m, "granite-4.2-3b", ready()).is_empty());
+        m.active = Some(a);
+        m.apply(AppAction::Ui(UiAction::ToggleInspector));
+        assert_eq!(m.inspector_shown(), None);
+        assert!(server(&mut m, "granite-4.2-3b", ready()).is_empty());
+    }
+
+    /// The overview's running server and who else waits for it, for the Model tab.
+    #[test]
+    fn the_running_server_and_the_others_waiting_come_from_the_overview_and_queue() {
+        let (mut m, a, b) = queue_rig();
+        assert!(m.models.running_server("granite-4.2-3b").is_none());
+        m.apply(crate::app::AppAction::Done(crate::app::Outcome::Models {
+            overview: Ok(Box::new(bridge_overview())),
+            default_model: None,
+            models_dir: "~/models".into(),
+        }));
+        let r = m.models.running_server("local/granite-4.2-3b").unwrap();
+        assert_eq!(r.port, 41231);
+        assert!(m.models.running_server("bonsai-2-9b").is_none());
+        m.models.queues.insert(
+            "granite-4.2-3b".into(),
+            ModelQueue {
+                holder: Some(a.clone()),
+                waiting: vec![b.clone()],
+                cached: Some(a.clone()),
+            },
+        );
+        assert_eq!(m.models.others_waiting_for("granite-4.2-3b", &a), 1);
+        assert_eq!(m.models.others_waiting_for("local/granite-4.2-3b", &b), 0);
+        assert_eq!(m.models.waiting_for("granite-4.2-3b"), 1);
     }
 
     fn meter(used: u32, secs: f32) -> ContextMeter {

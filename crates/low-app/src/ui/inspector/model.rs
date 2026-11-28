@@ -8,9 +8,9 @@
 //! `low_view::usage::session_cost`.
 //!
 //! `AppState` keeps neither the server nor the model overview: what the shell knows of
-//! them comes in [`InspectorInput`]. The overview's memory parts and session list per
-//! server are D8 of 11.4, not served in-process yet: [`ServerMemory`] is that seam, and
-//! without them the tab draws 11.4's fallback, "Total only; no session list".
+//! them comes in [`InspectorInput`]. The memory-fit bar, the KV cache type and who waits
+//! come from the running server of the session's model in `models.overview` (11.4 D8,
+//! 12.7) as a [`ServerMemory`]; without a running server there is no bar.
 
 use super::{InspectorAction, InspectorInput, fact, heading, text};
 use crate::ui::a11y::names;
@@ -76,19 +76,20 @@ impl From<&ServerStatus> for ServerInfo {
     }
 }
 
-/// THE D8 SEAM (ui-spec.md 11.4): what the model overview says about the memory of the
-/// local server behind the session. The overview is to give, per running server, the
-/// plan's parts (weights, KV cache, compute, budget), the sessions using it and who waits;
-/// in-process it does not yet. Until it does, the shell gives the total it knows and leaves
-/// `parts` and `waiting` out, and the tab shows 11.4's fallback: "Total only; no session
-/// list" ([`memory_view`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What the model overview says about the memory of the local server behind the session
+/// (ui-spec.md 11.4 D8): the plan's parts (weights, KV cache, compute, budget), its KV
+/// cache type and how many other sessions wait for the model. A shell that knows only the
+/// total leaves `parts` and `waiting` out, and the tab shows 11.4's fallback: "Total only;
+/// no session list" ([`memory_view`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ServerMemory {
     /// What the model takes, and the budget (memory free for models), in MiB.
     pub used_mib: u64,
     pub budget_mib: u64,
     /// D8: the plan's parts.
     pub parts: Option<MemoryParts>,
+    /// The KV cache type, `q8_0`.
+    pub kv: Option<String>,
     /// D8: how many other sessions wait for this model.
     pub waiting: Option<usize>,
 }
@@ -167,8 +168,9 @@ pub struct ModelFacts {
     pub name: String,
     pub provider: String,
     pub effort: String,
-    /// A local model: "port 51234 · 64K context", or the context alone without the
-    /// server. A cloud model: the window LOW uses, "200K context".
+    /// A local model: "port 51234 · 64K context", then "· q8_0 KV cache" when its KV
+    /// cache type is known, or the context alone without the server. A cloud model: the
+    /// window LOW uses, "200K context".
     pub detail: Option<String>,
     /// A local model's last speeds: "Reads 118 tok/s", "Writes 12.4 tok/s".
     pub speeds: Vec<String>,
@@ -181,7 +183,14 @@ pub struct ModelFacts {
 }
 
 impl ModelFacts {
-    pub fn of(state: &AppState, local: bool, server: Option<ServerInfo>) -> ModelFacts {
+    /// The facts of a session, with what the shell knows of its local server and of that
+    /// server's memory (`memory`, from the overview).
+    pub fn of(
+        state: &AppState,
+        local: bool,
+        server: Option<ServerInfo>,
+        memory: Option<&ServerMemory>,
+    ) -> ModelFacts {
         let (provider, name) = state
             .model
             .split_once('/')
@@ -200,11 +209,16 @@ impl ModelFacts {
             words.inspector
         };
         let (detail, speeds) = if local {
+            let kv = memory
+                .and_then(|m| m.kv.as_deref())
+                .filter(|k| !k.is_empty())
+                .map(|k| format!(" · {k} KV cache"));
             let detail = match server {
                 Some(sv) => Some(format!(
-                    "port {} · {} context",
+                    "port {} · {} context{}",
                     sv.port,
-                    format::tokens(sv.ctx)
+                    format::tokens(sv.ctx),
+                    kv.unwrap_or_default()
                 )),
                 None => context,
             };
@@ -264,7 +278,7 @@ pub(super) fn show(
     out: &mut Vec<InspectorAction>,
 ) {
     let state = input.state;
-    let facts = ModelFacts::of(state, input.local, input.server);
+    let facts = ModelFacts::of(state, input.local, input.server, input.memory.as_ref());
     scroll::show(ui, scroll::vertical("inspector-model"), |ui| {
         let t = look(ui).tokens();
         let pad = t.space.sp12;
@@ -497,6 +511,7 @@ mod tests {
             used_mib: 8090,
             budget_mib: 10_854,
             parts: None,
+            kv: None,
             waiting: None,
         };
         assert_eq!(

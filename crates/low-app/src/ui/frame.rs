@@ -26,7 +26,7 @@ use super::a11y::names;
 use super::banners::BannerAct;
 use super::icons::Icon;
 use super::inspector::{
-    self, InspectorAction, InspectorInput, InspectorUi, ServerInfo, ServerState,
+    self, InspectorAction, InspectorInput, InspectorUi, ServerInfo, ServerMemory, ServerState,
 };
 use super::problems::ProblemAction;
 use super::session::terminal;
@@ -672,6 +672,21 @@ fn server_info(model: &AppModel, state: &low_view::AppState) -> Option<ServerInf
     })
 }
 
+/// The memory of the local server behind a session, from the model overview's running
+/// server (11.4 D8, 12.7): the plan's parts, its KV cache type and how many other sessions
+/// wait for the model. `None` without a running server or its plan: no bar.
+fn server_memory(model: &AppModel, state: &low_view::AppState) -> Option<ServerMemory> {
+    let m = &model.models;
+    let plan = m.running_server(&state.model)?.memory.as_ref()?;
+    Some(ServerMemory {
+        used_mib: plan.used_mib(),
+        budget_mib: plan.budget_mib,
+        parts: Some(pages::models::parts(plan)),
+        kv: Some(plan.kv.clone()).filter(|k| !k.is_empty()),
+        waiting: Some(m.others_waiting_for(&state.model, &state.session.id)),
+    })
+}
+
 /// The inspector pane's contents: the session's inspector, or, while its view is not there
 /// yet (the session attaches), the tab bar alone.
 fn inspector_body(
@@ -687,6 +702,8 @@ fn inspector_body(
             input.server = server_info(model, &s.view.state);
             input.sessions = ModelsState::sessions_using(model, &s.view.state.model).len();
             input.server_log = s.server_log;
+            input.memory = server_memory(model, &s.view.state);
+            input.reads_overview = !model.models.loading;
         }
         inspector::inspector(ui, &input, s.inspector, s.actions);
         return;

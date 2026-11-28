@@ -36,7 +36,7 @@ use egui::{
 };
 use low_types::{ItemId, Op, TodoStatus};
 use low_view::AppState;
-use low_view::app::UiAction;
+use low_view::app::{ModelsAction, UiAction};
 
 /// `inspector.changes` (ui-spec.md 7.1): ⇧⌘D on macOS, Ctrl+Shift+D elsewhere. A global
 /// key: the shell takes it before any widget sees it, wherever the focus is.
@@ -103,9 +103,13 @@ pub struct InspectorInput<'a> {
     /// The local server behind the session, when the shell knows it (`Snapshot.server` and
     /// `Event::Server`, which `AppState` does not keep).
     pub server: Option<ServerInfo>,
-    /// What the model overview says about that server's memory: the D8 seam, see
-    /// [`ServerMemory`].
+    /// What the model overview's running server says about that server's memory (11.4
+    /// D8), see [`ServerMemory`]; `None`: no bar.
     pub memory: Option<ServerMemory>,
+    /// The model overview can be asked for now (it is not on its way): the Model tab asks
+    /// for it each time it is shown for a local model, as its memory comes from there
+    /// (12.7). After that, server events keep it fresh; nothing is read on a timer.
+    pub reads_overview: bool,
     /// The server's last log lines, when the shell keeps them.
     pub server_log: Option<&'a [String]>,
     /// Where a cloud model's key comes from, as Settings words it ("Key in the keychain").
@@ -125,6 +129,7 @@ impl<'a> InspectorInput<'a> {
             local: is_local(&state.model),
             server: None,
             memory: None,
+            reads_overview: false,
             server_log: None,
             key_source: None,
             sessions: 0,
@@ -177,6 +182,8 @@ pub struct InspectorUi {
     pub log_open: bool,
     /// The pass the pane was last drawn in.
     last_pass: Option<u64>,
+    /// The Model tab was the one drawn then.
+    model_drawn: bool,
 }
 
 impl InspectorUi {
@@ -203,13 +210,21 @@ pub fn inspector(
     out: &mut Vec<InspectorAction>,
 ) {
     let pass = ui.ctx().cumulative_pass_nr();
-    if st.last_pass.is_none_or(|p| p + 1 < pass) {
+    let away = st.last_pass.is_none_or(|p| p + 1 < pass);
+    if away {
         // The pane was away: nothing it had open is left floating.
         st.changes.came_back(ui.ctx());
     }
     st.last_pass = Some(pass);
     st.follow(input.state, out);
     let tab = tab_bar(ui, input, out);
+    // The Model tab comes on screen for a local model: its memory is read from the
+    // overview once, then follows server events.
+    let model_tab = tab == InspectorTab::Model;
+    if model_tab && (away || !st.model_drawn) && input.local && input.reads_overview {
+        out.push(InspectorAction::Ui(UiAction::Models(ModelsAction::Load)));
+    }
+    st.model_drawn = model_tab;
     Tabs::panel(ui, tab.name(), |ui| match tab {
         InspectorTab::Changes => changes::show(ui, input, &mut st.changes, out),
         InspectorTab::Plan => plan::show(ui, input),

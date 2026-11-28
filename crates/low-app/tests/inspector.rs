@@ -983,3 +983,196 @@ fn stop_model_stops_the_server_and_asks_first_when_sessions_use_it() {
     h.run();
     assert_eq!(stops(&h), 1);
 }
+
+// ---------------------------------------------------------------------------------------
+// The Model tab's memory, from the overview's running server (6.1.5, 12.7)
+
+/// The Model tab with what the shell knows of the session's server and its memory.
+struct ModelFx {
+    state: AppState,
+    tab: InspectorTab,
+    ui: InspectorUi,
+    out: Vec<InspectorAction>,
+    memory: Option<low_app::ui::inspector::ServerMemory>,
+    /// The overview can be asked for (it is not on its way).
+    reads: bool,
+    /// The inspector pane is drawn.
+    shown: bool,
+}
+
+fn model_harness(
+    memory: Option<low_app::ui::inspector::ServerMemory>,
+    reads: bool,
+) -> Harness<'static, ModelFx> {
+    model_harness_of(snapshot(Vec::new()), memory, reads)
+}
+
+fn model_harness_of(
+    snap: Snapshot,
+    memory: Option<low_app::ui::inspector::ServerMemory>,
+    reads: bool,
+) -> Harness<'static, ModelFx> {
+    use low_app::ui::inspector::{ServerInfo, ServerState};
+    let fx = ModelFx {
+        state: AppState::new(&snap, false),
+        tab: InspectorTab::Model,
+        ui: InspectorUi::default(),
+        out: Vec::new(),
+        memory,
+        reads,
+        shown: true,
+    };
+    Harness::builder()
+        .with_size(vec2(400.0, 900.0))
+        .with_max_steps(24)
+        .with_context_setup(|ctx| theme::apply(ctx, Look::new(&low_view::theme::low_dark())))
+        .build_ui_state(
+            |ui, f: &mut ModelFx| {
+                if !f.shown {
+                    return;
+                }
+                let mut input = InspectorInput::new(&f.state, f.tab);
+                input.server = Some(ServerInfo {
+                    state: ServerState::Ready,
+                    port: 51234,
+                    ctx: 64_000,
+                });
+                input.memory = f.memory.clone();
+                input.reads_overview = f.reads;
+                let mut out = Vec::new();
+                inspector(ui, &input, &mut f.ui, &mut out);
+                for a in &out {
+                    if let InspectorAction::Tab(t) = a {
+                        f.tab = *t;
+                    }
+                }
+                f.out.extend(out);
+            },
+            fx,
+        )
+}
+
+fn running_memory(waiting: usize) -> low_app::ui::inspector::ServerMemory {
+    low_app::ui::inspector::ServerMemory {
+        used_mib: 8090,
+        budget_mib: 10_854,
+        parts: Some(low_app::ui::widgets::MemoryParts {
+            weights: 5530,
+            kv_cache: 2150,
+            compute: 410,
+            budget: 10_854,
+        }),
+        kv: Some("q8_0".into()),
+        waiting: Some(waiting),
+    }
+}
+
+/// How many times the overview was asked for.
+fn overview_reads(out: &[InspectorAction]) -> usize {
+    out.iter()
+        .filter(|a| {
+            matches!(
+                a,
+                InspectorAction::Ui(low_view::app::UiAction::Models(
+                    low_view::app::ModelsAction::Load
+                ))
+            )
+        })
+        .count()
+}
+
+const WAITING: &str = "1 other session is waiting for this model";
+
+#[test]
+fn a_running_server_shows_its_memory_kv_cache_and_who_waits() {
+    let mut h = model_harness(Some(running_memory(0)), false);
+    h.run();
+    let bar = h.get_by_role_and_label(Role::Image, "Memory");
+    assert_eq!(
+        bar.value().as_deref(),
+        Some("7.9 of 10.6 gigabytes. Weights 5.4, KV cache 2.1, compute 0.4, free 2.7")
+    );
+    assert!(has_label_m(&h, "port 51234 · 64K context · q8_0 KV cache"));
+    assert!(!has_label_m(&h, WAITING), "nobody waits");
+
+    // One other session is queued for the model.
+    h.state_mut().memory = Some(running_memory(1));
+    h.run();
+    assert!(has_label_m(&h, WAITING));
+    let frames = h.run();
+    assert!(frames <= 2, "settled after {frames} frames");
+    assert_eq!(model_repaint_delay(&h), Duration::MAX, "nothing scheduled");
+}
+
+#[test]
+fn without_a_running_server_there_is_no_bar() {
+    let mut h = model_harness(None, false);
+    h.run();
+    assert!(h.query_by_role_and_label(Role::Image, "Memory").is_none());
+    assert!(!has_label_m(&h, "Memory"));
+    assert!(has_label_m(&h, "port 51234 · 64K context"));
+    assert!(!has_label_m(&h, WAITING));
+}
+
+/// The overview is asked for once when the Model tab comes on screen, never while it
+/// stays, and again when it comes back; never while it is on its way.
+#[test]
+fn the_model_tab_asks_for_the_overview_once_each_time_it_is_shown() {
+    let mut h = model_harness(None, true);
+    h.run();
+    assert_eq!(overview_reads(&h.state().out), 1, "on showing");
+    h.run();
+    h.run();
+    assert_eq!(overview_reads(&h.state().out), 1, "not while it stays");
+    assert_eq!(
+        model_repaint_delay(&h),
+        Duration::MAX,
+        "and nothing is scheduled"
+    );
+
+    // Another tab, then back.
+    click_m(&mut h, Role::Tab, names::CONTEXT);
+    assert_eq!(h.state().tab, InspectorTab::Context);
+    assert_eq!(overview_reads(&h.state().out), 1);
+    click_m(&mut h, Role::Tab, names::MODEL);
+    assert_eq!(overview_reads(&h.state().out), 2, "shown again");
+
+    // The pane goes away and comes back.
+    h.state_mut().shown = false;
+    h.run();
+    h.state_mut().shown = true;
+    h.run();
+    assert_eq!(overview_reads(&h.state().out), 3, "back on screen");
+
+    // While it is on its way, nothing more is asked.
+    h.state_mut().reads = false;
+    h.state_mut().shown = false;
+    h.run();
+    h.state_mut().shown = true;
+    h.run();
+    assert_eq!(overview_reads(&h.state().out), 3);
+
+    // A cloud model's tab asks for nothing.
+    let mut snap = snapshot(Vec::new());
+    snap.model = ModelRef::new("anthropic", "claude-opus-5-5");
+    let mut h = model_harness_of(snap, None, true);
+    h.run();
+    assert_eq!(overview_reads(&h.state().out), 0);
+}
+
+fn has_label_m(h: &Harness<'_, ModelFx>, label: &str) -> bool {
+    h.query_all_by_label(label).next().is_some()
+}
+
+fn click_m(h: &mut Harness<'_, ModelFx>, role: Role, label: &str) {
+    h.get_by_role_and_label(role, label).click();
+    h.run();
+}
+
+fn model_repaint_delay(h: &Harness<'_, ModelFx>) -> Duration {
+    h.output()
+        .viewport_output
+        .get(&egui::ViewportId::ROOT)
+        .map(|v| v.repaint_delay)
+        .unwrap_or(Duration::MAX)
+}

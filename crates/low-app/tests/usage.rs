@@ -770,7 +770,7 @@ fn the_status_line_and_the_inspector_say_who_pays() {
             line,
             "{billing:?}"
         );
-        let f = ModelFacts::of(&s, local, None);
+        let f = ModelFacts::of(&s, local, None, None);
         assert_eq!(f.cost.as_deref(), inspector, "{billing:?}");
         let price_row = f
             .session
@@ -794,7 +794,12 @@ fn the_status_line_and_the_inspector_say_who_pays() {
         reasoning: Some(120),
         cache_write_long: None,
     };
-    let f = ModelFacts::of(&state(st, Some(Billing::Metered), Some(rate)), false, None);
+    let f = ModelFacts::of(
+        &state(st, Some(Billing::Metered), Some(rate)),
+        false,
+        None,
+        None,
+    );
     let row = |l: &str| {
         f.session
             .iter()
