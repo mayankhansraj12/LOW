@@ -856,6 +856,112 @@ mod tests {
         assert_eq!(t.due(now), None);
     }
 
+    fn sign_in() -> JobSpec {
+        JobSpec::SignIn {
+            provider: "chatgpt".into(),
+            consent: false,
+            fresh: false,
+        }
+    }
+
+    #[test]
+    fn a_sign_in_sends_its_page_at_once_and_drops_it_at_the_end() {
+        let now = Instant::now();
+        let mut t = job(sign_in());
+        t.job.state = JobState::Running;
+        t.last_sent = Some(now);
+        let url = "http://127.0.0.1:49152/auth/start?a=Zk3vQ0pXr1cT9w";
+        t.apply(JobEvent::OpenUrl { url: url.into() });
+        assert_eq!(t.job.open_url.as_deref(), Some(url));
+        assert_eq!(t.job.note.as_deref(), Some(SIGN_IN_WAITING));
+        assert_eq!(t.due(now), Some(now), "the page goes out at once");
+        let (sent, last) = t.take(now);
+        assert_eq!((sent.open_url.as_deref(), last), (Some(url), false));
+
+        let data = serde_json::json!({
+            "provider": "chatgpt",
+            "account": {"state": "signed_in", "label": "ada@example.com",
+                        "email": "ada@example.com", "plan_usage": true},
+            "first_time": true,
+        });
+        t.apply(JobEvent::Finished {
+            ok: true,
+            message: "Signed in as ada@example.com".into(),
+            data: Some(data),
+        });
+        assert_eq!(t.job.state, JobState::Done);
+        assert_eq!((t.job.open_url.as_ref(), t.job.note.as_ref()), (None, None));
+        assert_eq!(
+            t.job.result,
+            Some(JobResult::SignIn(wire::SignInResult {
+                provider: "chatgpt".into(),
+                account: wire::Account {
+                    state: wire::SignInState::SignedIn,
+                    label: Some("ada@example.com".into()),
+                    email: Some("ada@example.com".into()),
+                    plan_usage: true,
+                },
+                first_time: true,
+            }))
+        );
+    }
+
+    #[test]
+    fn a_cancelled_or_declined_sign_in_says_why_and_keeps_no_page() {
+        let mut t = job(sign_in());
+        t.apply(JobEvent::OpenUrl {
+            url: "http://127.0.0.1:49152/auth/start?a=x".into(),
+        });
+        t.cancelled = true;
+        t.apply(JobEvent::Finished {
+            ok: false,
+            message: "Sign-in was cancelled.".into(),
+            data: None,
+        });
+        assert_eq!(t.job.state, JobState::Cancelled);
+        assert_eq!(t.job.message.as_deref(), Some("Cancelled."));
+        assert!(t.job.open_url.is_none());
+
+        let declined = "You declined to connect LOW to your ChatGPT plan. Nothing was changed.";
+        let mut t = job(sign_in());
+        t.apply(JobEvent::OpenUrl {
+            url: "http://127.0.0.1:49152/auth/start?a=x".into(),
+        });
+        t.apply(JobEvent::Finished {
+            ok: false,
+            message: declined.into(),
+            data: None,
+        });
+        assert_eq!(t.job.state, JobState::Failed);
+        assert_eq!(t.job.message.as_deref(), Some(declined));
+        assert!(t.job.open_url.is_none() && t.job.result.is_none());
+
+        let mut t = job(JobSpec::SignOut {
+            provider: "chatgpt".into(),
+        });
+        let data = serde_json::json!({
+            "provider": "chatgpt", "revoked": false,
+            "account": {"state": "signed_out", "email": "ada@example.com"},
+        });
+        t.apply(JobEvent::Finished {
+            ok: true,
+            message: "Signed out of ChatGPT".into(),
+            data: Some(data),
+        });
+        assert!(matches!(
+            t.job.result,
+            Some(JobResult::SignOut(wire::SignOutResult {
+                revoked: false,
+                account: wire::Account {
+                    state: wire::SignInState::SignedOut,
+                    plan_usage: false,
+                    ..
+                },
+                ..
+            }))
+        ));
+    }
+
     #[test]
     fn progress_waits_for_its_interval_but_a_new_state_does_not() {
         let now = Instant::now();
