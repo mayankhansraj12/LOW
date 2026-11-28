@@ -53,6 +53,8 @@ import Observation
 
     /// The MCP servers page's model, once the page has made one: `mcp_changed` reaches it.
     @ObservationIgnored public internal(set) var mcp: McpModel?
+    /// The Permissions page's sandbox status, kept to hear another window's check.
+    @ObservationIgnored public internal(set) var sandbox: SandboxModel?
     /// The project of the session on screen (the app sets it): the MCP page lists its
     /// servers too, as the egui page does.
     @ObservationIgnored public var activeProject: @MainActor () -> ProjectID? = { nil }
@@ -268,6 +270,9 @@ import Observation
         case .app(.mcpChanged):
             // The MCP page lists again, when it has listed before.
             if let mcp { Task { await mcp.apply(event) } }
+        case .app(.sandbox(let status)):
+            // A check from any window (or the host's own at start) updates the page.
+            sandbox?.apply(status)
         case .disconnected:
             engineRunning = false
         case .reconnected:

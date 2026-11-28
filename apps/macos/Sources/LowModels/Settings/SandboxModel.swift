@@ -23,6 +23,7 @@ import LowProtocol
     /// On the client Settings uses, starting from `hello`'s status.
     public convenience init(settings: SettingsModel) {
         self.init(client: settings.client, status: settings.env.info.hello?.sandbox)
+        settings.sandbox = self
     }
 
     /// Read the status (`sandbox.status`); it runs nothing.

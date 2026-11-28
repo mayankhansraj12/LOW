@@ -50,4 +50,13 @@ struct SandboxModelTests {
         #expect(model.status == Self.verified && !model.checking)
         #expect(SandboxModel.line(SandboxStatus(enabled: false)) == "Off")
     }
+
+    @Test("a sandbox event reaching Settings updates the Permissions page's status")
+    func eventReachesThePage() {
+        let host = FakeHost()
+        let settings = SettingsModel(client: host, env: .testing())
+        let page = SandboxModel(settings: settings)
+        settings.apply(.app(.sandbox(Self.failed)))
+        #expect(page.status == Self.failed)
+    }
 }
