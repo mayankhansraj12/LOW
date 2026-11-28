@@ -1,0 +1,277 @@
+import AppKit
+import LowClient
+import LowModels
+import LowProtocol
+import SwiftUI
+import Testing
+
+@testable import LowUI
+
+/// The model manager and the sidebar foot (package M8; ui-spec 12.4, E8/M8).
+@MainActor
+@Suite("The model manager and the sidebar foot")
+struct ModelsViewTests {
+    /// The download conversation played by a `FakeHost`, the manager loaded from it.
+    private func manager() async throws -> (FakeHost, ModelsModel) {
+        let host = FakeHost()
+        FixturePlayer.install(try Fixture.named("jobs_pull"), on: host)
+        let env = AppEnvironment.testing()
+        env.info.update(
+            try await host.hello(client: ClientInfo(name: "LOW.app", version: "0.1.0")))
+        let models = ModelsModel(client: host, env: env)
+        host.start { events in
+            for event in events { models.apply(event) }
+        }
+        try await models.load()
+        return (host, models)
+    }
+
+    /// The outline of a view, one element per line.
+    private func outline(_ models: ModelsModel, _ tab: ModelsModel.Tab) -> [String] {
+        models.tab = tab
+        return ModelsOutline.page(models).map(\.description)
+    }
+
+    private func head(_ selected: String) -> [String] {
+        let radios = ["Installed", "Catalog", "Downloads", "Running"].map { label in
+            label == selected ? "radio | \(label) | checked" : "radio | \(label)"
+        }
+        return ["heading | Local models", "radio group | Local models view | \(selected)"] + radios
+    }
+
+    private let machine = [
+        "group | This computer | 8.0 GB memory · Apple M2 · 4.3 GB usable for models · llama.cpp found",
+        "button | Check again",
+    ]
+    private let files = "text | Files are kept in /Users/demo/.local/share/low/models."
+    private let failed = [
+        "row | qwen3.5-4b | No model repo `ggml-org/Qwen3.5-4B-GGUF` with revision `main`.",
+        "button | Retry",
+    ]
+    private let paused = [
+        "row | ibm-granite/granite-4.2-8b-GGUF:Q4_K_M | 2 %, Paused at 105 MB of 4.9 GB",
+        "progress indicator | Downloading ibm-granite/granite-4.2-8b-GGUF:Q4_K_M | 2 percent",
+        "button | Resume",
+        "button | Cancel",
+    ]
+    private let running =
+        "group | granite-4.2-3b | Running, granite-4.2-3b-Q4_K_M.gguf · 2.0 GB on disk · port 41231 · 32K context"
+
+    @Test("the overview fixture yields the expected outline of the four views")
+    func outlines() async throws {
+        let (host, models) = try await manager()
+
+        // First run: nothing installed, two downloads kept from before.
+        #expect(
+            outline(models, .installed)
+                == head("Installed") + machine + [
+                    "group | No local models yet | Pick one from the catalog. LOW chooses the file that fits this computer.",
+                    "button | Browse the catalog",
+                    files,
+                ])
+        #expect(
+            outline(models, .catalog)
+                == head("Catalog") + machine + [
+                    "row | IBM Granite 4.2 3B | dense 3B, thinking on request, Apache-2.0, from 1.5 GB, Fits",
+                    "button | Download",
+                    "row | PrismML Ternary Bonsai 2 9B | 9B with ternary weights, hybrid attention, Apache-2.0, from 2.0 GB, Fits",
+                    "button | Download",
+                    "row | Qwen3.5 4B | 4B, hybrid attention, Apache-2.0, from 3.0 GB, Tight",
+                    "button | Download",
+                    "text | 10 larger models are hidden: they need more memory than this computer has.",
+                    "button | Show",
+                    files,
+                ])
+        #expect(outline(models, .downloads) == head("Downloads") + machine + failed + paused)
+        #expect(
+            outline(models, .running)
+                == head("Running") + machine + [
+                    "group | No model is running | A local model starts when a session needs it.",
+                    "button | Show installed models",
+                ])
+
+        // The smallest model downloaded: it is installed and its server runs.
+        await models.download("granite-4.2-3b")
+        await host.settle()
+        await models.jobs.settle()
+        #expect(
+            outline(models, .installed)
+                == head("Installed") + machine + [running, "button | Details", files])
+        #expect(
+            outline(models, .catalog).prefix(head("Catalog").count + machine.count + 2)
+                == ArraySlice(
+                    head("Catalog") + machine + [
+                        "row | IBM Granite 4.2 3B | dense 3B, thinking on request, Apache-2.0, from 1.5 GB, Fits, Installed",
+                        "row | PrismML Ternary Bonsai 2 9B | 9B with ternary weights, hybrid attention, Apache-2.0, from 2.0 GB, Fits",
+                    ]))
+        let finished =
+            "row | granite-4.2-3b-Q4_K_M.gguf | Finished · 2.0 GB · added as local/granite-4.2-3b"
+        #expect(
+            outline(models, .downloads)
+                == head("Downloads") + machine + failed + paused + [
+                    finished, "button | Clear finished",
+                ])
+        #expect(outline(models, .running) == head("Running") + machine + [running])
+
+        // With a way to start a session, a finished download offers one.
+        models.tab = .downloads
+        let withSession = ModelsOutline.page(models, canStartSession: true).map(\.description)
+        #expect(withSession.contains("button | Start a session"))
+    }
+
+    @Test("fit-bar segment widths equal round(part / budget * width)")
+    func segmentWidths() throws {
+        let parts = ModelsModel.MemoryParts(
+            weightsMib: 5530, kvCacheMib: 2150, computeMib: 410, budgetMib: 10_854)
+        let plan = MemoryPlan(parts)
+        #expect(
+            plan == MemoryPlan(weightsMb: 5530, kvCacheMb: 2150, computeMb: 410, budgetMb: 10_854))
+        for width in [100.0, 420, 640, 832] {
+            let want = [5530.0, 2150, 410].map { CGFloat(($0 / 10_854 * width).rounded()) }
+            #expect(FitBar.segmentWidths(plan, width: CGFloat(width)) == want, "\(width)")
+        }
+        // A card with the plan's parts draws the bar, and names it.
+        let card = ModelsModel.Card(
+            id: "bonsai-2.5-27b", model: "local/bonsai-2.5-27b", state: .running,
+            isDefault: true, fit: .fits, file: "Ternary-Bonsai-2.5-27B-Q2_0.gguf", path: nil,
+            facts: "7.7 GB on disk · port 51234 · 64K context", server: nil, actions: [.details],
+            memory: parts)
+        #expect(
+            ModelsOutline.card(card).map(\.description) == [
+                "group | bonsai-2.5-27b | Running, Default, Ternary-Bonsai-2.5-27B-Q2_0.gguf · 7.7 GB on disk · port 51234 · 64K context",
+                "image | Memory | 7.9 of 10.6 gigabytes. Weights 5.4, KV cache 2.1, compute 0.4, free 2.7",
+                "button | Details",
+            ])
+        var stopped = card
+        stopped.state = .stopped
+        stopped.memory = nil
+        let bare = try #require(
+            renderedSize(ModelCard(card: stopped, isBusy: false) { _ in }.frame(width: 832), Look())
+        )
+        let full = try #require(
+            renderedSize(ModelCard(card: card, isBusy: false) { _ in }.frame(width: 832), Look()))
+        stopped.memory = parts
+        let thin = try #require(
+            renderedSize(ModelCard(card: stopped, isBusy: false) { _ in }.frame(width: 832), Look())
+        )
+        #expect(full.height > thin.height && thin.height > bare.height)
+    }
+
+    @Test("verdicts map to the three chips, and unknown to a quiet one")
+    func verdicts() async throws {
+        let cases: [(Fit, FitVerdict, String, ChipVariant, ChipMark?)] = [
+            (.fits, .fits, "Fits", .ok, .glyph(.check)),
+            (.tight, .tight, "Tight", .warn, .icon(.alert)),
+            (.noFit, .tooBig, "Too big", .err, .glyph(.cross)),
+            (.unknown, .unknown, "Unknown", .quiet, nil),
+        ]
+        for (fit, verdict, word, variant, mark) in cases {
+            #expect(FitVerdict(fit) == verdict)
+            #expect(verdict.word == word && verdict.variant == variant && verdict.mark == mark)
+        }
+        #expect([A11y.fits, A11y.tight, A11y.tooBig] == ["Fits", "Tight", "Too big"])
+        let (_, models) = try await manager()
+        let words = models.overview?.catalog.map { FitVerdict($0.fit).word } ?? []
+        #expect(words.filter { $0 == "Fits" }.count == 2)
+        #expect(words.filter { $0 == "Tight" }.count == 1)
+        #expect(words.filter { $0 == "Too big" }.count == 10)
+    }
+
+    @Test("every view and every download state renders, in every palette")
+    func renders() async throws {
+        let (host, models) = try await manager()
+        await models.download("granite-4.2-3b")
+        await host.settle()
+        await models.jobs.settle()
+        for name in Palette.builtinNames {
+            let look = try #require(Look(theme: name))
+            for tab in ModelsModel.Tab.allCases {
+                models.tab = tab
+                let column = ModelsColumn(model: models, onStartSession: { _ in })
+                    .frame(width: Tokens.Layout.pageColumn)
+                    .background(look.color(.background))
+                    .look(look)
+                let renderer = ImageRenderer(content: column)
+                renderer.scale = 1
+                let image = try #require(renderer.cgImage, "\(name) \(tab)")
+                #expect(image.height > 100, "\(name) \(tab)")
+                #expect(colors(NSBitmapImageRep(cgImage: image)) > 3, "\(name) \(tab)")
+            }
+        }
+        // Each state of 6.5 has its row.
+        let states = Set(models.downloads.map(\.state))
+        #expect(states == [.failed, .paused, .finished])
+        for download in models.downloads {
+            #expect(
+                renders(
+                    DownloadRow(download: download, isBusy: false, canStartSession: true) { _ in }))
+        }
+        #expect(renders(ModelsHead(model: models)))
+        _ = hosted(ModelsView(model: models))
+        models.showTooBig = true
+        #expect(renders(CatalogView(model: models)))
+    }
+
+    @Test("given the shell's sidebar state, the head starts with the sidebar toggle")
+    func sidebarToggle() async throws {
+        let (_, models) = try await manager()
+        let toggle = "toggle button | Sidebar | pressed"
+        #expect(outline(models, .installed).first == "heading | Local models")
+        #expect(
+            ModelsOutline.page(models, sidebar: true).map(\.description).prefix(2)
+                == [toggle, "heading | Local models"])
+        #expect(
+            ModelsOutline.head(models, sidebar: false).first?.description
+                == "toggle button | Sidebar")
+        var open = true
+        let binding = Binding(get: { open }, set: { open = $0 })
+        #expect(renders(ModelsHead(model: models, sidebar: binding)))
+        _ = hosted(ModelsView(model: models, sidebar: binding))
+    }
+
+    @Test("the page lays out in a window while loading and after a failure")
+    func loadingAndFailure() async {
+        let host = FakeHost()
+        let models = ModelsModel(client: host, env: .testing())
+        #expect(ModelsOutline.page(models).map(\.description) == head("Installed"))
+        await models.loadIfNeeded()
+        let lines = ModelsOutline.page(models).map(\.description)
+        #expect(
+            lines.prefix(8)
+                == ArraySlice(
+                    head("Installed") + [
+                        "alert | FakeHost has no reply for `jobs.list`", "button | Close",
+                    ]))
+        _ = hosted(ModelsView(model: models))
+    }
+
+    private func renders(_ view: some View) -> Bool {
+        let renderer = ImageRenderer(content: view.look(Look()))
+        renderer.scale = 1
+        return renderer.cgImage.map { $0.width > 0 && $0.height > 0 } ?? false
+    }
+
+    private func hosted(_ view: some View) -> NSView {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720), styleMask: [.titled],
+            backing: .buffered, defer: true)
+        let host = NSHostingView(rootView: view.look(Look()))
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        return host
+    }
+
+    /// Distinct colours on a grid of samples, up to 64.
+    private func colors(_ rep: NSBitmapImageRep) -> Int {
+        var seen = Set<[Int]>()
+        for x in stride(from: 0, to: rep.pixelsWide, by: 5) {
+            for y in stride(from: 0, to: rep.pixelsHigh, by: 5) {
+                var samples = [Int](repeating: 0, count: max(4, rep.samplesPerPixel))
+                rep.getPixel(&samples, atX: x, y: y)
+                seen.insert(Array(samples.prefix(3)))
+                if seen.count > 64 { return seen.count }
+            }
+        }
+        return seen.count
+    }
+}
