@@ -86,11 +86,11 @@ fn reply(i: u64) -> String {
          enough to need it.\n\n- the first point, with *emphasis*\n- the second point, \
          which runs a little longer than the first\n"
     );
-    if i % 3 == 0 {
+    if i.is_multiple_of(3) {
         s += "\n```rust\nfn parse(input: &str) -> Result<Ast, Error> {\n    let mut p = \
               Parser::new(input);\n    p.expr(0)\n}\n```\n";
     }
-    if i % 5 == 0 {
+    if i.is_multiple_of(5) {
         s += "\n## A heading\n\nA second paragraph, to end on.";
     }
     s
