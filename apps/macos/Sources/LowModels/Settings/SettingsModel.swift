@@ -513,6 +513,68 @@ import Observation
         revealed = row
     }
 
+    // MARK: - Updates
+
+    /// The line under General's "Check for updates" (decision O11: there is no schedule).
+    public static let updatesHelp = "LOW asks its releases page only when you click."
+    /// Why "Check now" and "Check for updates" are disabled while LOW has no releases
+    /// address, as About's links say.
+    public static let updatesReason = "LOW has no public address yet."
+    /// The button of a check that found a newer version.
+    public static let openRelease = "Open the release page"
+    /// LOW has a releases page: true once low-core's `update::RELEASES_API` is set (the
+    /// host's `app.check_updates` asks nobody until then).
+    public static let releasesKnown = false
+
+    /// "Check for updates" can ask the releases page (tests set it).
+    public var hasReleases = SettingsModel.releasesKnown
+    /// A check runs.
+    public private(set) var checkingUpdates = false
+    /// What the last check found.
+    public private(set) var updates: SettingsUpdateCheck?
+
+    /// Why the update buttons are disabled, when they are.
+    public var updatesDisabledReason: String? {
+        hasReleases ? nil : Self.updatesReason
+    }
+
+    /// About's "Check for updates" and General's "Check now": one request to the releases
+    /// page per click, none while one runs and none without an address.
+    public func checkUpdates() async {
+        guard hasReleases, !checkingUpdates else { return }
+        checkingUpdates = true
+        defer { checkingUpdates = false }
+        do {
+            updates = .found(try await client.checkUpdates())
+        } catch {
+            updates = .failed(Self.message(error))
+        }
+    }
+
+    /// The line under the button after a check, and the release page to offer when a newer
+    /// version exists. The host's `latest` is the newer of this version and the release's,
+    /// so `latest == current` means nothing newer.
+    public var updatesLine: (text: String, page: URL?)? {
+        if checkingUpdates { return ("Checking…", nil) }
+        switch updates {
+        case nil:
+            return nil
+        case .found(let info):
+            guard let latest = info.latest else { return nil }
+            if latest != info.current {
+                return ("LOW \(latest) is available.", info.url.flatMap(URL.init(string:)))
+            }
+            return ("LOW \(info.current) is the latest version.", nil)
+        case .failed(let message):
+            return ("Could not check: \(message)", nil)
+        }
+    }
+
+    /// "Open the release page".
+    public func openReleasePage() {
+        if let page = updatesLine?.page { env.urls.open(page) }
+    }
+
     // MARK: - Facts
 
     /// `NO_COLOR` is set: the mono theme is used.
@@ -639,4 +701,11 @@ import Observation
         if let error = error as? LowError { return error.description }
         return error.localizedDescription
     }
+}
+
+/// What a check for updates found.
+public enum SettingsUpdateCheck: Hashable, Sendable {
+    case found(UpdateInfo)
+    /// The host's words for why it could not check.
+    case failed(String)
 }

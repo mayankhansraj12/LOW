@@ -69,24 +69,50 @@ private struct LowCommandRow: View {
     }
 }
 
-/// "Check for updates": `[app] check_updates` is not in config.toml yet, so its picker and
-/// "Check now" are disabled and say why.
+/// "Check for updates": "Check now" asks the releases page once per click (there is no
+/// schedule, decision O11), and the line under it says what was found. Disabled, with the
+/// reason, while LOW has no releases address.
 private struct UpdatesRow: View {
     let model: SettingsModel
 
     var body: some View {
-        if let row = SettingsCatalog.row("app.check_updates") {
-            let reason = model.unavailableReason(row)
-            SettingsRow(row.label, detail: row.detail) {
-                HStack(spacing: Tokens.Space.sp8) {
-                    ChoicePicker(model: model, row: row, choices: row.choices)
-                    LowButton("Check now") {}
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsRow("Check for updates", detail: SettingsModel.updatesHelp) {
+                LowButton("Check now", isLoading: model.checkingUpdates) {
+                    Task { await model.checkUpdates() }
                 }
                 .fixedSize()
-                .disabled(reason != nil, reason: reason)
+                .disabled(
+                    model.updatesDisabledReason != nil, reason: model.updatesDisabledReason)
             }
-            .settingsHighlight(model.isHighlighted(row.id))
-            .id(row.id)
+            UpdateResult(model: model)
+        }
+        .settingsHighlight(model.isHighlighted("app.check_updates"))
+        .id("app.check_updates")
+    }
+}
+
+/// What the last check for updates found (General and About), with "Open the release page"
+/// when a newer version exists.
+struct UpdateResult: View {
+    let model: SettingsModel
+    @Environment(\.look) private var look
+
+    var body: some View {
+        if let line = model.updatesLine {
+            HStack(spacing: Tokens.Space.sp8) {
+                Text(line.text)
+                    .lowFont(.ui)
+                    .foregroundStyle(look.color(.textMuted))
+                    .fixedSize(horizontal: false, vertical: true)
+                if line.page != nil {
+                    LowButton(SettingsModel.openRelease, variant: .ghost, icon: .external) {
+                        model.openReleasePage()
+                    }
+                }
+            }
+            .padding(.horizontal, Tokens.Space.sp12)
+            .padding(.bottom, Tokens.Space.sp8)
         }
     }
 }

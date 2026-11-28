@@ -2,8 +2,8 @@ import LowModels
 import LowProtocol
 import SwiftUI
 
-/// Settings › About (6.4): the mark and LOW, the version, the licence, the links, the
-/// privacy line, and the licences of bundled components.
+/// Settings › About (6.4): the mark and LOW, the version, "Check for updates" with what it
+/// found, the licence, the links, the privacy line, and the licences of bundled components.
 struct AboutPage: View {
     let model: SettingsModel
     @State private var licencesOpen = false
@@ -30,6 +30,17 @@ struct AboutPage: View {
                     .settingsHighlight(model.isHighlighted("about.version"))
                     .id("about.version")
             }
+            VStack(alignment: .leading, spacing: Tokens.Space.sp8) {
+                LowButton("Check for updates", icon: .refresh, isLoading: model.checkingUpdates) {
+                    Task { await model.checkUpdates() }
+                }
+                .fixedSize()
+                .disabled(
+                    model.updatesDisabledReason != nil, reason: model.updatesDisabledReason)
+                UpdateResult(model: model)
+            }
+            .settingsHighlight(model.isHighlighted("about.updates"))
+            .id("about.updates")
             Chip(SettingsCatalog.license, variant: .quiet)
                 .settingsHighlight(model.isHighlighted("about.license"))
                 .id("about.license")
