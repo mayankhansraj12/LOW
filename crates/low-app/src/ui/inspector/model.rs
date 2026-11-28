@@ -24,22 +24,6 @@ use low_view::AppState;
 use low_view::app::{ModelsState, UiAction};
 use low_view::format;
 
-/// Where the shell puts how many open sessions use the model on screen, for Stop's
-/// question (`InspectorInput` has no field for it yet).
-fn users_id() -> egui::Id {
-    egui::Id::unique("low-inspector-model-users")
-}
-
-/// Tell the Model tab how many open sessions use the session's model (this one
-/// included): Stop asks first when any does. Call before the inspector draws.
-pub fn note_users(ctx: &egui::Context, sessions: usize) {
-    ctx.data_mut(|d| d.insert_temp(users_id(), sessions));
-}
-
-fn users(ctx: &egui::Context) -> usize {
-    ctx.data(|d| d.get_temp(users_id())).unwrap_or(0)
-}
-
 /// The server log shows its last 50 lines, at most 240 high (6.1.5).
 const LOG_LINES: usize = 50;
 const LOG_MAX_H: f32 = 240.0;
@@ -350,7 +334,7 @@ fn model_card(
                 if live {
                     let resp = ui.add(Button::new(names::STOP_MODEL).small().ghost());
                     let model = input.state.model.clone();
-                    match ModelsState::stop_question(users(ui.ctx())) {
+                    match ModelsState::stop_question(input.sessions) {
                         None if resp.clicked() => out.push(InspectorAction::StopModel(model)),
                         None => {}
                         // Sessions use it: asks first.

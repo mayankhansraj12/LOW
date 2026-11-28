@@ -900,7 +900,6 @@ fn every_tab_goes_idle() {
 /// (plan 1.2's words); either way it asks the shell to stop it.
 #[test]
 fn stop_model_stops_the_server_and_asks_first_when_sessions_use_it() {
-    use low_app::ui::inspector::model::note_users;
     use low_app::ui::inspector::{ServerInfo, ServerState};
     let build = |users: usize| {
         let fx = Fx {
@@ -921,7 +920,7 @@ fn stop_model_stops_the_server_and_asks_first_when_sessions_use_it() {
                         port: 41231,
                         ctx: 32768,
                     });
-                    note_users(ui.ctx(), users);
+                    input.sessions = users;
                     let mut out = Vec::new();
                     inspector(ui, &input, &mut f.ui, &mut out);
                     f.out.extend(out);

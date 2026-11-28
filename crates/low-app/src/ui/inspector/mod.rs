@@ -110,6 +110,9 @@ pub struct InspectorInput<'a> {
     pub server_log: Option<&'a [String]>,
     /// Where a cloud model's key comes from, as Settings words it ("Key in the keychain").
     pub key_source: Option<&'a str>,
+    /// How many open sessions use the session's model, this one included: the Model tab's
+    /// Stop asks first when any does.
+    pub sessions: usize,
 }
 
 impl<'a> InspectorInput<'a> {
@@ -124,6 +127,7 @@ impl<'a> InspectorInput<'a> {
             memory: None,
             server_log: None,
             key_source: None,
+            sessions: 0,
         }
     }
 }

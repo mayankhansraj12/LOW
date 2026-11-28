@@ -431,8 +431,7 @@ fn inspector_body(
             InspectorInput::new(&s.view.state, inspector_tab(model.layout.inspector.tab));
         if input.local {
             input.server = server_info(model, &s.view.state);
-            let users = ModelsState::sessions_using(model, &s.view.state.model).len();
-            inspector::model::note_users(ui.ctx(), users);
+            input.sessions = ModelsState::sessions_using(model, &s.view.state.model).len();
         }
         inspector::inspector(ui, &input, s.inspector, s.actions);
         return;
