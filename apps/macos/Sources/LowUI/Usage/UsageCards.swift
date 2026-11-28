@@ -33,7 +33,10 @@ struct UsageTotalsCard: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(Text(cell.label))
-                        .accessibilityValue(Text([cell.value, cell.note].filter { !$0.isEmpty }.joined(separator: ", ")))
+                        .accessibilityValue(
+                            Text(
+                                [cell.value, cell.note].filter { !$0.isEmpty }.joined(
+                                    separator: ", ")))
                     }
                 }
                 if let plan = model.planAtAPI {
@@ -193,7 +196,9 @@ struct UsageChart: View {
         }
         .frame(height: CGFloat(height))
         .frame(maxWidth: .infinity)
-        .onGeometryChange(for: Int.self) { Int($0.size.width.rounded(.down)) } action: {
+        .onGeometryChange(for: Int.self) {
+            Int($0.size.width.rounded(.down))
+        } action: {
             width = $0
         }
         .contentShape(Rectangle())

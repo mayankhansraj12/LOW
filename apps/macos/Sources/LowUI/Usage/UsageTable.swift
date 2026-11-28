@@ -7,23 +7,18 @@ struct UsageFilters: View {
     let model: UsageModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.sp8) {
-            HStack(spacing: Tokens.Space.sp8) {
-                ForEach(UsageModel.Filter.allCases, id: \.self) { f in
-                    LowPicker(
-                        model.pickerLabel(f), name: model.pickerLabel(f), kind: .outlined,
-                        menu: menu(f))
-                }
-                Spacer(minLength: 0)
+        HStack(spacing: Tokens.Space.sp8) {
+            ForEach(UsageModel.Filter.allCases, id: \.self) { f in
+                LowPicker(
+                    model.pickerLabel(f), name: model.pickerLabel(f), kind: .inline,
+                    menu: menu(f))
             }
-            HStack(spacing: Tokens.Space.sp8) {
-                Spacer(minLength: 0)
-                LowToggle(
-                    UsageWords.currentPrices,
-                    isOn: Binding(get: { model.reprice }, set: { model.setReprice($0) }))
-                IconButton(.refresh, name: UsageWords.refresh) { model.refresh() }
-                LowButton(UsageWords.export, size: .small) { UsageExport.run(model) }
-            }
+            Spacer(minLength: Tokens.Space.sp8)
+            LowToggle(
+                UsageWords.currentPrices,
+                isOn: Binding(get: { model.reprice }, set: { model.setReprice($0) }))
+            IconButton(.refresh, name: UsageWords.refresh) { model.refresh() }
+            LowButton(UsageWords.export, size: .small) { UsageExport.run(model) }
         }
     }
 
@@ -86,13 +81,19 @@ struct UsageTable: View {
                 .accessibilityLabel(UsageOutline.table)
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.width
+        } action: {
+            width = $0
+        }
     }
 
     private func head(_ c: Columns) -> some View {
         HStack(spacing: Tokens.Space.sp12) {
             sortButton("Name", .name).frame(maxWidth: .infinity, alignment: .leading)
-            if c.requests { sortButton("Requests", .requests).frame(width: 72, alignment: .trailing) }
+            if c.requests {
+                sortButton("Requests", .requests).frame(width: 72, alignment: .trailing)
+            }
             if c.merged {
                 sortButton("Tokens", .read).frame(width: 96, alignment: .trailing)
             } else {
@@ -161,8 +162,12 @@ struct UsageRowView: View {
                             ? UsageWords.notReported
                             : UsageWords.tokens(UsageWords.read(t.usage) + t.usage.output), 96)
                 } else {
-                    number(unreported ? UsageWords.notReported : UsageWords.tokens(UsageWords.read(t.usage)), 64)
-                    number(unreported ? UsageWords.notReported : UsageWords.tokens(t.usage.output), 64)
+                    number(
+                        unreported
+                            ? UsageWords.notReported : UsageWords.tokens(UsageWords.read(t.usage)),
+                        64)
+                    number(
+                        unreported ? UsageWords.notReported : UsageWords.tokens(t.usage.output), 64)
                 }
                 if columns.time { number(UsageWords.time(ms: t.wallMs), 72) }
                 HStack(spacing: Tokens.Space.sp4) {
@@ -189,7 +194,8 @@ struct UsageRowView: View {
         .accessibilityValue(
             Text(
                 "\(UsageWords.count(t.requests)) requests, \(UsageWords.tokens(UsageWords.read(t.usage))) read, "
-                    + "\(UsageWords.tokens(t.usage.output)) written, \(cost.long)"))
+                    + "\(UsageWords.tokens(t.usage.output)) written, \(cost.long)")
+        )
         .accessibilityAddTraits(.isButton)
     }
 
@@ -287,7 +293,10 @@ struct UsageDrillDown: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Text(UsageRequestWords.read(r)).frame(width: 150, alignment: .trailing)
+            if r.approx {
+                Chip(UsageWords.approximate, variant: .quiet).help(UsageWords.approximateTip)
+            }
+            Text(UsageRequestWords.read(r)).frame(width: 180, alignment: .trailing)
             Text(UsageRequestWords.written(r)).frame(width: 110, alignment: .trailing)
             Text(UsageRequestWords.took(r)).frame(width: 140, alignment: .trailing)
             Text(r.retries > 0 ? "\(r.retries) retried" : "").frame(width: 56, alignment: .trailing)
@@ -349,7 +358,8 @@ struct UsagePricesSheet: View {
     private func priceRow(_ row: PriceRow) -> some View {
         VStack(alignment: .leading, spacing: Tokens.Space.sp2) {
             HStack(spacing: Tokens.Space.sp6) {
-                Text("\(row.provider)/\(row.model)").lowFont(.small).foregroundStyle(look.color(.text))
+                Text("\(row.provider)/\(row.model)").lowFont(.small).foregroundStyle(
+                    look.color(.text))
                 Chip(UsageWords.origin(row.origin), variant: .quiet)
                 Spacer(minLength: 0)
                 Text(UsageWords.price(row.rate))

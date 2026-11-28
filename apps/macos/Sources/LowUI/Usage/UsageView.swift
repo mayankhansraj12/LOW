@@ -164,16 +164,18 @@ struct UsagePage: View {
             if case .failed(let why) = model.phase {
                 Banner(
                     "\(UsageWords.failed) \(why)", kind: .error,
-                    actions: [BannerAction(UsageWords.tryAgain) { model.refresh() }])
-                    .clipShape(
-                        RoundedRectangle(cornerRadius: Tokens.Radius.md, style: .continuous))
+                    actions: [BannerAction(UsageWords.tryAgain) { model.refresh() }]
+                )
+                .clipShape(
+                    RoundedRectangle(cornerRadius: Tokens.Radius.md, style: .continuous))
             }
             if let notice = model.notice {
                 Banner(
                     notice.text, kind: notice.isError ? .error : .neutral,
-                    onClose: { model.dismissNotice() })
-                    .clipShape(
-                        RoundedRectangle(cornerRadius: Tokens.Radius.md, style: .continuous))
+                    onClose: { model.dismissNotice() }
+                )
+                .clipShape(
+                    RoundedRectangle(cornerRadius: Tokens.Radius.md, style: .continuous))
             }
             UsageTotalsCard(model: model)
             UsageChartCard(model: model)
