@@ -1148,7 +1148,10 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             case .reconnected:
                 host = .connecting
                 Task { await reconnect() }
-            case .session, .term, .termExit, .job:
+            case .termExit(let exit):
+                // The session store shows the rich view again; the window remembers it.
+                window.setView(.rich, for: exit.id)
+            case .session, .term, .job:
                 break
             }
             if case .app(.status(let id, let status, _)) = event, before?.status != status {

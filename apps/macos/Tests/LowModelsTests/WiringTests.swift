@@ -65,7 +65,8 @@ struct WiringTests {
     /// The app on the shell's host, with `s1` attached to `state`.
     private func app(
         _ state: SessionState? = nil, hello: Hello = .shellTest(),
-        config: JSONValue? = nil, notifier: FakeNotifier? = nil
+        config: JSONValue? = nil, notifier: FakeNotifier? = nil,
+        defaults: MemoryDefaults = MemoryDefaults()
     ) async throws -> (ScriptedHost, AppModel, SessionModel) {
         let host = ScriptedHost(
             projects: [project("api", "api-server")],
@@ -79,6 +80,7 @@ struct WiringTests {
         }
         var env = AppEnvironment.testing(now: Date(timeIntervalSince1970: TimeInterval(shellNow)))
         if let notifier { env.notifier = notifier }
+        env.defaults = defaults
         let app = AppModel(client: host.fake, env: env)
         await app.start()
         await app.select(id)
@@ -388,5 +390,19 @@ struct WiringTests {
         await app.settings.change("app.text_scale", to: 92)
         await app.settings.change("app.density", to: "compact")
         #expect(app.display == DisplayPrefs(textScale: 0.92, compact: true))
+    }
+
+    // MARK: 7. The terminal view's end
+
+    @Test("when the terminal view ends, the window remembers the rich view")
+    func terminalExit() async throws {
+        let defaults = MemoryDefaults()
+        let (_, app, model) = try await app(defaults: defaults)
+        app.setView(.terminal, for: id)
+        #expect(WindowModel(defaults: defaults).view(for: id) == .terminal)
+        app.apply([.termExit(TermExit(id: id, reason: .gui))])
+        #expect(model.viewMode == .rich)
+        #expect(app.window.view(for: id) == .rich)
+        #expect(WindowModel(defaults: defaults).view(for: id) == .rich)
     }
 }
