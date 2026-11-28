@@ -7,6 +7,29 @@ All notable changes to LOW are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **The LOW app**, built to one UI design (`docs/design/ui-spec.md`) in two builds: a
+  native SwiftUI app for macOS 14+ (`LOW.app`, with `low host --stdio` as its helper)
+  and `low-app` (egui) for Windows, Linux and macOS 11–13.
+  - A window of many sessions: projects and sessions in a sidebar with their state
+    (working, needs approval, asked, finished, failed), search, rename, archive, pins,
+    and notifications for sessions in the background.
+  - The chat view: messages, reasoning, grouped tool steps, code blocks, diffs with
+    line numbers, file chips, and approval, plan and question cards in the conversation.
+  - The composer: `/` commands and `@` file completion, mode, model and effort pickers,
+    queued messages that can be taken back, and a plan strip; a status line with a live
+    context meter.
+  - The inspector: changed files with diffs, review marks and revert; the plan; the
+    context window by category; the model and its server; rewind with a preview of the
+    files it restores.
+  - The local model manager: installed models, a catalog with a memory-fit bar for this
+    machine, downloads that pause and resume, and the servers running now.
+  - Onboarding (local model, API key, or a server you run), every setting of the app,
+    the command palette, the session switcher and an editable keymap.
+  - The terminal view: a session's chat area can show LOW's terminal interface instead.
+- The host protocol (`docs/bridge-protocol.md`) between the Mac app and its helper, with
+  shared fixtures that both sides test against.
+- Release archives ship `low-app` beside `low`; a universal, notarisable disk image for
+  the Mac app.
 - Cargo workspace with `low-types`, `low-providers`, `low-local`, `low-core` and the `low` binary.
 - OpenAI-compatible streaming adapter with llama-server support (reasoning text, timings,
   prompt-reading progress, exact token counting via `/apply-template` + `/tokenize`).
@@ -34,8 +57,8 @@ All notable changes to LOW are documented here. The format follows
 - Claude through the Anthropic API (version 2026-10-21): adaptive thinking with effort,
   prompt caching, eager tool-input streaming, server-side refusal fallbacks, cost tracking;
   keys from env or `low auth set` (private `credentials.toml`).
-- GUI (egui, optional `gui` feature) sharing the engine, view-model and themes with the TUI;
-  live switching between the two without losing the session.
+- A first single-window GUI (egui, the `gui` feature of `low`) sharing the engine,
+  view-model and themes with the TUI, switching live between the two.
 - Terminal UI with four built-in themes, markdown rendering, approval dialogs, live reading
   progress, context meter and slash commands; UI preferences persist in `<state>/ui.toml`.
 - `low local pull`: Hugging Face downloads that read the remote GGUF header first, show how
@@ -46,8 +69,9 @@ All notable changes to LOW are documented here. The format follows
   calls) and the models already on disk.
 - `low setup`: a guided first run for local models, Claude, OpenAI, OpenRouter, Ollama and
   other OpenAI-compatible servers; offered automatically the first time `low` starts.
-- Release workflow: macOS, Linux (glibc and static musl) and Windows archives, with and
-  without the GUI, plus `SHA256SUMS`, as a draft release on each tag.
+- Release workflow: macOS, Linux (glibc and static musl) and Windows archives, with the
+  app (`low-…`) and terminal-only (`low-lite-…`), plus `SHA256SUMS`, as a draft release
+  on each tag.
 - Documentation: local models, the context system, configuration, themes, architecture.
 - API keys are saved in the OS keychain (macOS Keychain, Windows Credential Manager, the
   Secret Service on Linux), with `credentials.toml` as the fallback; `low auth status`

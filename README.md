@@ -1,146 +1,118 @@
 # LOW
 
-**A lean AI agent harness that runs well on low-end machines.**
+**An AI coding-agent app that runs well on low-end machines.**
 
-LOW is a terminal-first coding and chat assistant, in the same family as Claude Code,
-OpenCode and Codex CLI, built for computers that are not workstations: old laptops,
-8–16 GB of RAM, weak or integrated GPUs. It runs local GGUF models through
-[llama.cpp](https://github.com/ggml-org/llama.cpp) and cloud models through
-OpenAI-compatible, Anthropic and OpenAI APIs, with a terminal UI and a GUI you can
-switch between.
+LOW is a desktop app for working with AI coding agents, in the same family as Claude Code,
+Codex and OpenCode, built for computers that are not workstations: old laptops, 8–16 GB
+of RAM, weak or integrated GPUs. It runs local GGUF models through
+[llama.cpp](https://github.com/ggml-org/llama.cpp), and cloud models through the
+Anthropic, OpenAI and OpenAI-compatible APIs. Several sessions run side by side, each in
+its own project, and any of them can be shown as LOW's terminal interface instead of the
+chat view.
 
-> **Status: early development (v0.1 in progress).** The pieces marked ✅ below work today;
-> the rest is being built in the open. Expect breaking changes until v0.1.0.
+> **Status: early development, no release yet.** Everything below builds from source
+> today. Expect breaking changes until v0.1.0.
 
-## Why LOW
+## The app
 
-On a low-end machine the slow part of an AI agent is not writing; it is **reading**.
-A local 27B model may write at 12 tokens/s but read only ~120 tokens/s, so every file
-the agent opens costs seconds, and rewriting the conversation can cost minutes.
-LOW is designed around that:
+- **One window, many sessions.** A sidebar of projects and their sessions, each with its
+  state at a glance: working, needs your approval, asked a question, finished, failed.
+  LOW tells you when a session in the background needs you.
+- **A chat view made for agents.** Messages, reasoning, tool steps grouped and folded,
+  code and diffs with line numbers, file chips, and approvals as cards in the
+  conversation, answered with a click or a key.
+- **An optional terminal view.** Switch a session to Terminal (F2) and its chat area
+  becomes LOW's own terminal interface, live, mid-turn. The sidebar, header and inspector
+  stay where they are.
+- **An inspector beside the chat.** Every file the agent changed with its diff, review
+  marks and one-click revert; the plan; the context window and what fills it; the model
+  and its server. Rewind a conversation to any of your messages, files included.
+- **A local model manager.** LOW reads your machine, shows how each model would fit in
+  its memory (weights, KV cache, compute), downloads the file that suits it from Hugging
+  Face with resume and checksums, and starts and stops llama-server for you.
+- **Command palette and keys.** Cmd+K (Ctrl+K on Windows and Linux) for everything;
+  every shortcut can be changed.
+- **Onboarding that ends in a working session.** Pick a local model, an API key or a
+  server you already run; LOW tests it before you start.
+- **Themes.** Dark, light, high-contrast and mono built in, and your own as a small TOML
+  file, shared with the terminal interface.
 
-- **Append-only context.** Requests only ever grow at the end, so the local KV cache is
-  reused and old tokens are never read twice. (The same rule keeps Anthropic's
-  newest models happy, since they reject edited history.)
-- **Budgets sized to your hardware.** Tool output is capped by how long it takes *your*
-  model to read it; the rest is spilled to a file the model can page through.
-- **Priced rewrites.** Compaction tells you what it will cost ("about 40 s to re-read")
-  before it happens.
-- **Automatic memory fit.** LOW reads a GGUF's metadata and picks context size, KV cache
-  type and batch settings that fit your RAM/VRAM, then double-checks against the
-  server's own projection before loading.
+There are two builds of the same design:
 
-## Features
-
-| Area | Status |
+| | |
 |---|---|
-| OpenAI-compatible streaming (llama-server, Ollama, LM Studio, OpenRouter, Groq, OpenAI) | ✅ |
-| llama-server extras: reasoning text, timings, live prompt-reading progress, exact token counts | ✅ |
-| `low doctor`: hardware, GPU budget, llama-server capabilities, providers | ✅ |
-| `low -p`: one-shot prompts with `text`, `json` and `stream-json` output | ✅ |
-| `low setup`: guided first run for local models, Claude, OpenAI, OpenRouter, Ollama or any OpenAI-compatible server | ✅ |
-| Local model manager: GGUF reader, memory-fit calculator, llama-server lifecycle (`low local inspect/plan/run/stop/ps/ls`) | ✅ |
-| Hugging Face downloads that pick the right file for your machine, resume, and verify checksums (`low local pull`, `low local catalog`) | ✅ |
-| Agent loop with tools (read, write, edit, glob, grep, bash, todo, fetch, ask) and permissions | ✅ |
-| Context system: append-only epochs, reading-speed budgets, spill files, ranged reads, memory files, compaction, `/context` | ✅ |
-| Context extras: pins kept across compaction, `@file` mentions, `# note` to remember in `LOW.md` | ✅ |
-| Terminal UI (ratatui) with themes, approvals, slash commands, live context meter | ✅ |
-| GUI (egui) with the same themes; `/gui` and **Terminal ↩** switch live, keeping the session | ✅ (build with `--features gui`) |
-| Claude via the Anthropic API: adaptive thinking, effort, prompt caching, refusal fallbacks, cost | ✅ |
-| Sessions: `low -c`, `--resume`, `/rewind` with file restore, `low export` | ✅ |
-| Release builds for macOS, Linux and Windows (GUI and terminal-only) with checksums | 🚧 (workflow ready, first release pending) |
-| MCP client, hooks, sub-agents, OS sandboxes, OpenAI Responses API, prompt pre-warming | planned (v0.2) |
+| **macOS 14 and later** | A native SwiftUI app, `LOW.app` ([docs/mac-app.md](docs/mac-app.md)) |
+| **Windows, Linux, macOS 11–13** | `low-app`, written in Rust with egui |
 
-## Using it
+Both talk to the same engine, so sessions, settings and models are shared, and the
+`low` command works alongside them.
 
-```sh
-low setup                # first run: choose a local model or a cloud provider
-low                      # interactive terminal UI in the current project
-low -p "fix the failing test" --mode accept-edits     # one-shot, with tools
-low -p "summarise README.md" --mode plan --output-format json
-```
+## Why it is fast on slow hardware
 
-Permission modes: `plan` (read-only), `ask` (default: edits and commands ask first),
-`accept-edits`, and `auto` (needs `--dangerously-auto`). Allow specific commands with
-`--allow 'bash(cargo test*)'` or in `[permissions]` in the config.
+On a low-end machine the slow part of an agent is not writing; it is **reading**. A local
+27B model may write at 12 tokens/s but read only about 120 tokens/s, so every file the
+agent opens costs seconds, and re-reading the conversation can cost minutes. LOW is built
+around that:
 
-In the TUI: **Enter** sends, **Alt+Enter** adds a line, **Esc** stops, **Shift+Tab** cycles
-the mode, **Ctrl+T** shows reasoning, **Ctrl+O** expands tool output, **/** opens commands
-(`/context`, `/compact`, `/effort`, `/theme`, `/stats`, `/help`, …).
-
-Project instructions go in `LOW.md` (or `AGENTS.md`) at the repository root; a global one
-lives in `~/.config/low/LOW.md`.
+- **Append-only context.** Requests only ever grow at the end, so the model's KV cache is
+  reused and old tokens are never read twice.
+- **Budgets sized to your hardware.** Tool output is capped by how long it takes *your*
+  model to read it; the rest is saved to a file the model can page through.
+- **Priced compaction.** LOW tells you what a summary will cost ("about 40 s to re-read")
+  before it happens.
+- **Automatic memory fit.** LOW reads a GGUF's metadata and picks the context size, KV
+  cache type and batch settings that fit your RAM and VRAM.
+- **A light app.** The window draws nothing while nothing changes, and streams at most 30
+  frames a second; measurements are in [docs/app-perf.md](docs/app-perf.md).
 
 ## Accounts and providers
 
-- **Local models:** any GGUF that your llama.cpp build can run (upstream or a fork).
-- **Claude:** with an Anthropic API key (`ANTHROPIC_API_KEY`, or `low auth set anthropic`),
-  then `low --model claude` (Claude Opus 5.5) or `--model anthropic/claude-sonnet-5-5`.
-  Anthropic does not allow third-party apps to offer claude.ai (Pro/Max) login, so LOW
-  does not.
-- **OpenAI and OpenRouter:** with an API key (`OPENAI_API_KEY` / `OPENROUTER_API_KEY`, or
-  `low auth set`). Sign-in with a ChatGPT plan is planned only through OpenAI's
-  documented flow for open-source apps.
-- **Ollama, LM Studio, vLLM, a remote llama-server:** anything OpenAI-compatible, through
-  `low setup` or a `[providers.<name>]` section.
+- **Local models:** any GGUF your llama.cpp build can run, upstream or a fork.
+- **Claude:** with an Anthropic API key. Anthropic does not allow third-party apps to
+  offer claude.ai (Pro/Max) sign-in, so LOW does not.
+- **OpenAI and OpenRouter:** with an API key. Sign-in with a ChatGPT plan is planned only
+  through OpenAI's documented flow for open-source apps.
+- **Ollama, LM Studio, vLLM, a remote llama-server:** anything OpenAI-compatible.
 - LOW never reuses another app's credentials or pretends to be another client.
 
 ## Install
 
-From the first tagged version on, each release has archives for macOS (Apple Silicon and
-Intel), Linux (x86_64, arm64, and a static x86_64 build) and Windows: `low-…` includes the
-graphical interface, `low-lite-…` is terminal-only. Check them against `SHA256SUMS`. On
-macOS, clear the download quarantine first: `xattr -d com.apple.quarantine ./low`.
+There is no release yet. When there is, each one will have a disk image for macOS 14+,
+archives with `low-app` and `low` for Windows, Linux and older macOS, and terminal-only
+`low-lite` archives, all listed in `SHA256SUMS`.
 
-Until then, build from source:
+Until then, build from source with Rust from [rustup.rs](https://rustup.rs) (the
+repository pins its toolchain):
 
 ```sh
-# Rust via rustup (https://rustup.rs); the repo pins the toolchain it needs.
 git clone <this repository> low && cd low
-cargo build --release                  # terminal interface
-cargo build --release --features gui   # terminal + graphical interface
-./target/release/low setup
+
+cargo run --release -p low-app          # the desktop app (Windows, Linux, any macOS)
+cargo xtask bundle-mac --release        # dist/LOW.app, the native Mac app (needs Xcode)
+cargo build --release -p low            # the low command and terminal interface only
 ```
 
-On Linux the GUI build needs `libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev`.
-Local models also need llama.cpp's `llama-server` (`brew install llama.cpp`,
-`winget install llama.cpp`, or a release from the llama.cpp repository).
+On Linux the desktop app needs `libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+libx11-dev`. Local models need llama.cpp's `llama-server` (`brew install llama.cpp`,
+`winget install llama.cpp`, or a release from the llama.cpp repository); LOW never
+downloads programs on its own.
 
-## Quick start
+## The `low` command
+
+Everything the app does is also available in a terminal:
 
 ```sh
-low setup
+low setup                # first run: choose a local model or a cloud provider
+low                      # the terminal interface in the current project
+low -p "fix the failing test" --mode accept-edits       # one-shot, with tools
+low local catalog        # suggested models that fit this machine
+low local pull granite-4.2-8b                            # download the right file
 ```
 
-It looks at your machine, suggests models that fit, downloads the one you pick (or saves
-your API key) and writes the config. Then just run `low`.
-
-Getting local models by hand:
-
-```sh
-low local catalog                  # suggested models: official, ungated, tool calling
-low local pull bonsai-2.5-27b      # picks the file that suits this machine
-low local pull owner/Model-GGUF    # or any GGUF repo on Hugging Face
-low -m local/<id>                  # pull prints the id
-```
-
-Or point LOW at a server you already run (llama-server, or anything OpenAI-compatible):
-
-```sh
-llama-server -m model.gguf --jinja -c 32768 -np 1 &
-low -p "Explain what a hash map is in two sentences." --base-url http://127.0.0.1:8080/v1
-low -p "Summarise this" --base-url http://127.0.0.1:8080/v1 < notes.txt
-low -p "hi" --base-url http://127.0.0.1:8080/v1 --output-format json
-```
-
-For a GGUF you already have, LOW reads it, fits context and KV cache to your GPU, starts
-llama-server in the background and reuses it on later runs:
-
-```sh
-low local inspect ./model.gguf      # what it needs in memory
-low local plan ./model.gguf         # what LOW would run on this machine
-low local run ./model.gguf          # start it (stop with: low local stop --all)
-```
+Permission modes: `plan` (read-only), `ask` (the default: edits and commands ask first),
+`accept-edits`, and `auto`. Allow commands with `--allow 'bash(cargo test*)'` or in
+`[permissions]`. Project instructions go in `LOW.md` (or `AGENTS.md`) at the root of the
+repository.
 
 ## Documentation
 
@@ -148,15 +120,15 @@ low local run ./model.gguf          # start it (stop with: low local stop --all)
 - [The context system](docs/context.md): why LOW stays fast on slow hardware
 - [Configuration](docs/config.md): every setting
 - [Themes](docs/themes.md): built-in themes and writing your own
-- [Architecture](docs/architecture.md): for contributors
+- [The Mac app](docs/mac-app.md) and [app performance](docs/app-perf.md)
+- [Architecture](docs/architecture.md), the [host protocol](docs/bridge-protocol.md) and
+  the [UI design](docs/design/ui-spec.md): for contributors
 
 ## Privacy
 
-No telemetry, ever. Requests go only to the providers you configure, plus Hugging Face
-when you download a model. API keys come from environment variables, the system keychain
-(macOS Keychain, Windows Credential Manager, or the Secret Service on Linux) or a
-credentials file readable only by you, never from `config.toml`, and they are never
-logged. `HF_TOKEN` is sent to huggingface.co only.
+No telemetry, ever. Requests go only to the providers you set up, plus Hugging Face when
+you download a model. API keys live in environment variables, the system keychain or a
+credentials file readable only by you, never in `config.toml`, and are never logged.
 
 ## Contributing
 
@@ -164,4 +136,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY
 
 ## License
 
-Dual-licensed under either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
+Dual-licensed under either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your
+option.
