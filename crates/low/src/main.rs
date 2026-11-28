@@ -29,8 +29,9 @@ fn main() -> ExitCode {
     if matches!(cli.command, Some(Cmd::Host { .. })) {
         // stdout belongs to the protocol; the app reads the log from stderr.
         host_cmd::init_logging();
-        // Before the runtime's threads start.
-        host_cmd::adopt_login_path();
+        // The Mac app starts the host with a desktop PATH; MCP servers and hooks need
+        // `npx` and the like. Before the runtime's threads start.
+        low_core::login_path::adopt();
     } else {
         init_logging(&paths);
     }

@@ -21,6 +21,7 @@ pub mod local;
 pub mod local_gate;
 pub mod local_hub;
 pub mod local_provider;
+pub mod login_path;
 pub mod mcp;
 pub mod memory;
 pub mod models;

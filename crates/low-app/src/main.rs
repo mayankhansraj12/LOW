@@ -9,6 +9,9 @@ fn main() -> ExitCode {
         return code;
     }
     let started = std::time::Instant::now();
+    // Opened from the desktop, the app gets a minimal PATH: take the login shell's, so MCP
+    // servers, hooks and tools find `npx` and the like. Before any thread starts.
+    low_core::login_path::adopt();
     let args = std::env::args().skip(1).collect();
     match low_app::native::main(args, started) {
         Ok(code) => code,
