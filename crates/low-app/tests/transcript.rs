@@ -1207,6 +1207,47 @@ fn rewind_to_here_asks_for_the_rewind_dialog() {
     assert!(rec.0.lock().unwrap().is_empty(), "nothing was sent yet");
 }
 
+/// A problem with an error block ends the transcript with it: the words, the log in a
+/// disclosure and the buttons, which the view hands to the shell (ui-spec.md 6.11).
+#[test]
+fn a_load_failure_ends_the_transcript_with_its_error_block() {
+    use low_app::ui::problems::ProblemAction;
+    let rec = Recorder::default();
+    let mut h = recorded(false, &rec);
+    h.state_mut().apply(&user(7, "Fix the flaky parser test"));
+    h.state_mut().apply(&Event::Problem(Some(
+        low_types::SessionProblem::LoadFailed {
+            model: "bonsai-2.5-27b".into(),
+            log_tail: vec!["error: out of memory".into()],
+        },
+    )));
+    h.run_ok();
+    assert!(
+        h.query_all_by_value("bonsai-2.5-27b could not be loaded.")
+            .next()
+            .is_some()
+    );
+    assert!(h.query_by_label("Server log").is_some());
+    assert!(
+        h.query_by_label("Use another model").is_some(),
+        "the block's third button"
+    );
+    h.get_by_label("Try again").click();
+    h.run_ok();
+    assert_eq!(
+        h.state_mut().take_requests(),
+        [SessionRequest::Problem(ProblemAction::RunModel(
+            "bonsai-2.5-27b".into()
+        ))]
+    );
+    h.state_mut().apply(&Event::Problem(None));
+    h.run_ok();
+    assert!(
+        h.query_by_label("Try again").is_none(),
+        "gone with the problem"
+    );
+}
+
 // ---------------------------------------------------------------------------------------
 // Jump to latest (7.6, 5.25)
 

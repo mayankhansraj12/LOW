@@ -836,8 +836,11 @@ fn the_shell_shows_the_no_model_banner_or_the_download_it_waits_for() {
     ob(&mut m, OnboardingAction::Skip);
     let b = banners::app_banner(&m).expect("the no-model banner");
     assert_eq!(b.text, NO_MODEL);
-    assert_eq!(b.buttons, [(SET_UP_MODEL, UiAction::SetUpModel)]);
-    assert!(banners::session_banner(&m).is_none());
+    assert_eq!(
+        b.buttons,
+        [(SET_UP_MODEL, banners::BannerAct::Ui(UiAction::SetUpModel))]
+    );
+    assert!(banners::session_banner(&m, None).is_none());
     // "Start" while the chosen model downloads: the session banner says so instead.
     let mut m = local_page(Some(local_info(true, true)));
     ob(&mut m, OnboardingAction::Continue);
@@ -863,7 +866,7 @@ fn the_shell_shows_the_no_model_banner_or_the_download_it_waits_for() {
     assert_eq!(m.route, Route::Workspace);
     assert!(banners::app_banner(&m).is_none());
     assert_eq!(
-        banners::session_banner(&m).map(|b| b.text).as_deref(),
+        banners::session_banner(&m, None).map(|b| b.text).as_deref(),
         Some("granite-4.2-8b is downloading (62 %). Your first message is sent when it is ready.")
     );
 }

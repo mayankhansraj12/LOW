@@ -438,7 +438,7 @@ impl Transcript {
         self.session_keys(&ctx, state, &mut out);
         self.observe(state, now);
 
-        if state.cells.is_empty() && state.pending.is_empty() {
+        if state.cells.is_empty() && state.pending.is_empty() && !problem_block(state) {
             self.follow = Follow::new();
             let project = new_session::project_name(&state.session.cwd);
             let model = new_session::model_line(&state.model, &state.meter);
@@ -476,7 +476,8 @@ impl Transcript {
         self.detect_content(state);
         let n = self.rows.len();
         let view_h = area.height();
-        let has_pending = !state.pending.is_empty() && pending.is_some();
+        // The last block: the card that waits for the user, and a problem's error block.
+        let has_pending = (!state.pending.is_empty() || problem_block(state)) && pending.is_some();
         let pending_key = pending_key(state, width, self.look_rev);
         let pending_h = match self.pending_h {
             Some((k, h)) if Some(k) == pending_key => h,
@@ -1574,10 +1575,22 @@ fn pending_id(state: &AppState) -> Option<u64> {
 }
 
 fn pending_key(state: &AppState, width: f32, look_rev: u64) -> Option<u64> {
-    let id = pending_id(state)?;
+    let id = pending_id(state);
+    let problem = problem_block(state).then(|| format!("{:?}", state.problem));
+    if id.is_none() && problem.is_none() {
+        return None;
+    }
     let mut h = DefaultHasher::new();
-    (id, state.pending.len(), width.to_bits(), look_rev).hash(&mut h);
+    (id, problem, state.pending.len(), width.to_bits(), look_rev).hash(&mut h);
     Some(h.finish())
+}
+
+/// The session's problem has an error block at the end of the transcript (6.11).
+fn problem_block(state: &AppState) -> bool {
+    state
+        .problem
+        .as_ref()
+        .is_some_and(|p| crate::ui::problems::block(p).is_some())
 }
 
 /// A local model's reading speed, when known: the groups' "51 s to read".

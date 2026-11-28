@@ -182,6 +182,13 @@ pub enum UiAction {
         session: SessionId,
         text: String,
     },
+    /// "Reload" on the banner of a config.toml that does not read: read it again.
+    ReloadConfig,
+    /// Put `text` on the clipboard and say so in a toast (`said`): "How to install".
+    Copy {
+        text: String,
+        said: String,
+    },
 }
 
 /// Something the user asked for that the frontend does, because the model does not hold
@@ -410,6 +417,9 @@ pub enum Effect {
         key: String,
         spec: String,
     },
+    /// Read config.toml again (`Host::reload_config`); the host says whether it reads
+    /// with `AppEvent::ConfigProblem`.
+    ReloadConfig,
     /// Write `app.toml` (the frontend limits this to once a second).
     SaveState,
     Notify(Notification),

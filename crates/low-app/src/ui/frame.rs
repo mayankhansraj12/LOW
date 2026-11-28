@@ -23,10 +23,12 @@
 //! workspace; only then does it reach the session (4.3, 7.1).
 
 use super::a11y::names;
+use super::banners::BannerAct;
 use super::icons::Icon;
 use super::inspector::{
     self, InspectorAction, InspectorInput, InspectorUi, ServerInfo, ServerState,
 };
+use super::problems::ProblemAction;
 use super::session::terminal;
 use super::theme::look;
 use super::widgets::{
@@ -250,7 +252,9 @@ pub fn frame(
     match model.route {
         Route::Onboarding(_) => pages::onboarding::screen(ui, model, cache, &mut out),
         Route::Settings(_) => {
-            banners::app(ui, model, cache, &mut out);
+            let mut acts = Vec::new();
+            banners::app(ui, model, cache, &mut acts);
+            banner_acts(model, cache, None, acts, &mut out);
             pages::settings::settings_page(ui, model, cache, &mut out);
             escape(&ctx, model, false, &mut out);
         }
@@ -290,7 +294,9 @@ fn workspace(
     let ctx = ui.ctx().clone();
     let look = look(ui);
     let c = look.colors();
-    banners::app(ui, model, cache, out);
+    let mut acts = Vec::new();
+    banners::app(ui, model, cache, &mut acts);
+    banner_acts(model, cache, session.as_mut(), acts, out);
     let area = ui.available_rect_before_wrap();
     let width = ctx.content_rect().width();
     let shown = model.layout.panes(width);
@@ -335,7 +341,10 @@ fn workspace(
     out.append(&mut inner);
     drawers(&ctx, model, cache, area, shown, session.as_mut(), out);
     escape(&ctx, model, search_had_focus, out);
-    banners::session(ui, model, cache, out);
+    let mut acts = Vec::new();
+    let state = session.as_ref().map(|s| &s.view.state);
+    banners::session(ui, model, cache, state, &mut acts);
+    banner_acts(model, cache, session.as_mut(), acts, out);
     chat_area(ui, model, cache, session.as_mut(), out);
     if let Some(rect) = inspector {
         ui.scope_builder(
@@ -347,6 +356,76 @@ fn workspace(
     }
     let pane_shown = shown.inspector != PaneShown::Closed;
     session_dialogs(&ctx, session.as_mut(), pane_shown);
+}
+
+/// Carry out what a banner's buttons asked for.
+fn banner_acts(
+    model: &AppModel,
+    cache: &mut UiCache,
+    mut session: Option<&mut OnScreen<'_>>,
+    acts: Vec<BannerAct>,
+    out: &mut Vec<UiAction>,
+) {
+    for a in acts {
+        match a {
+            BannerAct::Ui(a) => out.push(a),
+            BannerAct::Problem(p) => problem_action(model, cache, session.as_deref_mut(), p, out),
+        }
+    }
+}
+
+/// Carry out a button of a problem's banner or error block (ui-spec.md 6.11).
+pub fn problem_action(
+    model: &AppModel,
+    cache: &mut UiCache,
+    session: Option<&mut OnScreen<'_>>,
+    a: ProblemAction,
+    out: &mut Vec<UiAction>,
+) {
+    use low_view::app::{ModelsAction, OnboardingAction, PaletteAction};
+    use low_view::palette::Step;
+    match a {
+        ProblemAction::RunModel(id) => out.push(UiAction::Models(ModelsAction::Run(id))),
+        ProblemAction::OpenModels => out.push(UiAction::OpenModels(ModelsView::Installed)),
+        ProblemAction::OpenCatalog => out.push(UiAction::OpenModels(ModelsView::Catalog)),
+        ProblemAction::ChooseModel => {
+            out.push(UiAction::Palette(PaletteAction::Open(Some(Step::Model))))
+        }
+        ProblemAction::ContinueTurn => {
+            if let Some(s) = session {
+                s.view.send_user_text("continue");
+            }
+        }
+        ProblemAction::OpenProviders => {
+            out.push(UiAction::OpenSettings(SettingsSection::Providers))
+        }
+        ProblemAction::HowToInstall => out.push(UiAction::Copy {
+            text: low_core::setup::install_command().to_string(),
+            said: "Copied the install command".into(),
+        }),
+        ProblemAction::LocateServer => {
+            out.push(UiAction::Onboarding(OnboardingAction::LocateServer))
+        }
+        ProblemAction::Compact => {
+            if let Some(s) = session {
+                s.actions.push(InspectorAction::Op(low_types::Op::Command {
+                    command: low_types::Command::Compact,
+                }));
+            }
+        }
+        ProblemAction::RemoveProject => {
+            if let Some(row) = model.active_row() {
+                ask(cache, Ask::RemoveProject(row.project.clone()));
+            }
+        }
+        ProblemAction::OpenConfig => {
+            if let Some(p) = &model.config_problem {
+                let path = super::problems::config_path(p);
+                out.push(UiAction::OpenUrl(format!("file://{}", path.display())));
+            }
+        }
+        ProblemAction::ReloadConfig => out.push(UiAction::ReloadConfig),
+    }
 }
 
 /// What the session's inspector does while its pane is closed: it follows the session, and
@@ -549,8 +628,8 @@ fn chat_area(
                         s.view.set_models(choices);
                         // Queued for its local model, or what its cache costs.
                         let queue = low_view::app::queue_note(model, &id);
-                        let cache = low_view::app::cache_note(model, &id, &s.view.state.meter);
-                        s.view.set_queue(queue, cache);
+                        let note = low_view::app::cache_note(model, &id, &s.view.state.meter);
+                        s.view.set_queue(queue, note);
                         s.view.show(ui);
                         for r in s.view.take_requests() {
                             match r {
@@ -560,6 +639,9 @@ fn chat_area(
                                 // One rewind dialog per session: its inspector's.
                                 SessionRequest::Rewind { to, text } => {
                                     s.inspector.open_rewind(to, &text)
+                                }
+                                SessionRequest::Problem(a) => {
+                                    problem_action(model, cache, Some(&mut *s), a, out)
                                 }
                             }
                         }

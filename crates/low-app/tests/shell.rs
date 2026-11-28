@@ -539,6 +539,90 @@ fn a_rewind_over_a_draft_offers_the_old_message() {
     assert_eq!(draft(&h), "half typed Now add a test ");
 }
 
+/// A session's problem shows as its banner, whose buttons do what they say; config.toml
+/// that does not read shows as the error app banner (ui-spec.md 6.11).
+#[test]
+fn problems_show_their_banners_and_buttons() {
+    use low_types::{Event, SessionProblem};
+    use low_view::app::{Route, SettingsSection};
+    let mut env = Env::new("problems", vec![vec![MockReply::text("hi")]]);
+    config::edit::set_string(&env.paths, None, "default_model", "mock/demo").unwrap();
+    let p = env.folder("troubled");
+    env.host.add_project(&p).unwrap();
+    let pid = project_id(&env.host, &p);
+    let mut shell = env.shell(AppModel::new(true), p.clone(), None);
+    shell.dispatch(AppAction::Ui(UiAction::NewSession(Some(pid))));
+    let mut h = harness(shell);
+    wait(&mut h, "the session", |h| {
+        h.query_by_label("Send").is_some()
+    });
+    let problem = |h: &mut Harness<'_, Shell>, p: Option<SessionProblem>| {
+        h.state_mut()
+            .active_view()
+            .unwrap()
+            .apply(&Event::Problem(p));
+        h.run();
+        h.run();
+    };
+    problem(
+        &mut h,
+        Some(SessionProblem::KeyRejected {
+            provider: "anthropic".into(),
+            status: Some(401),
+        }),
+    );
+    assert!(has_text(&h, "Anthropic rejected the key (401)."));
+    h.get_by_role_and_label(Role::Button, "Open Providers")
+        .click();
+    h.run();
+    assert_eq!(
+        h.state().model().route,
+        Route::Settings(SettingsSection::Providers)
+    );
+    h.state_mut().dispatch(AppAction::Ui(UiAction::LeaveRoute));
+    h.run();
+
+    // The folder is gone: the composer cannot send, and the project can be removed.
+    problem(
+        &mut h,
+        Some(SessionProblem::FolderMissing {
+            path: "/nowhere/api".into(),
+        }),
+    );
+    assert!(has_text(&h, "The folder /nowhere/api was not found."));
+    assert!(
+        h.get_by_role(Role::MultilineTextInput)
+            .accesskit_node()
+            .is_disabled()
+    );
+    h.get_by_role_and_label(Role::Button, "Remove the project")
+        .click();
+    h.run();
+    assert!(has_text(&h, "from LOW?"), "asked first");
+    h.get_by_role_and_label(Role::Button, "Cancel").click();
+    h.run();
+    problem(&mut h, None);
+    assert!(!has_text(&h, "was not found"));
+
+    // config.toml does not read: the host says so after a reload.
+    let good = std::fs::read_to_string(env.paths.config_file()).unwrap();
+    std::fs::write(env.paths.config_file(), format!("{good}\nwrap_code = [\n")).unwrap();
+    assert!(env.host.reload_config().is_err());
+    wait(&mut h, "the config banner", |h| {
+        has_text(h, "config.toml has an error")
+    });
+    assert!(
+        h.query_by_role_and_label(Role::Button, "Open config.toml")
+            .is_some()
+    );
+    // Fixed, "Reload" reads it again and the banner goes.
+    std::fs::write(env.paths.config_file(), good).unwrap();
+    h.get_by_role_and_label(Role::Button, "Reload").click();
+    wait(&mut h, "the banner to go", |h| {
+        h.state().model().config_problem.is_none()
+    });
+}
+
 #[test]
 fn open_sessions_and_the_layout_survive_a_restart() {
     let mut env = Env::new(

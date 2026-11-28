@@ -611,6 +611,11 @@ pub(super) fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
         UiAction::InsertOldMessage { session, text } => {
             vec![Effect::Request(Request::Draft { session, text })]
         }
+        UiAction::ReloadConfig => vec![Effect::ReloadConfig],
+        UiAction::Copy { text, said } => {
+            m.toast(Level::Info, said);
+            vec![Effect::Copy(text)]
+        }
     }
 }
 

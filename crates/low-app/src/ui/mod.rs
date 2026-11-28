@@ -23,6 +23,7 @@ pub mod inspector;
 pub mod pages;
 pub mod palette;
 pub mod panes;
+pub mod problems;
 pub mod session;
 pub mod sidebar;
 pub mod sidebar_foot;

@@ -133,6 +133,8 @@ impl Shell {
         let platform = low_view::keymap::Platform::current();
         model.keymap =
             low_view::keymap::Keymap::from_config(platform, &exec.host().config().keys).0;
+        // config.toml did not read at start: the banner says so from the first frame.
+        model.config_problem = exec.host().config_problem();
         let queued = model.start(saved);
         Self {
             model,
@@ -356,10 +358,10 @@ impl Shell {
             },
         };
         let level = low_types::Level::Info;
-        if let Some(t) = self.model.toast_with(level, shown, Some(action)) {
-            if let Some(toast) = self.model.toasts.iter_mut().find(|x| x.id == t) {
-                toast.title = Some(DRAFT_KEPT.into());
-            }
+        if let Some(t) = self.model.toast_with(level, shown, Some(action))
+            && let Some(toast) = self.model.toasts.iter_mut().find(|x| x.id == t)
+        {
+            toast.title = Some(DRAFT_KEPT.into());
         }
     }
 

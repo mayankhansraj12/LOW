@@ -17,6 +17,7 @@
 //! [`Op`]s through an [`OpSink`] (an engine handle in the app, a recorder in tests) and draws
 //! only when events arrive or, during a turn, as often as the status line's spinner steps.
 
+use crate::ui::problems::{self, ProblemAction};
 use crate::ui::session::approval::{self, CardAction, CardProps};
 use crate::ui::session::completion::{CommandItem, ProjectFiles};
 use crate::ui::session::composer::{self, ComposerProps, DockAction};
@@ -95,6 +96,8 @@ pub struct SessionUi {
     commands: Vec<UserCommand>,
     /// The same, as `/` completion offers them.
     command_items: Vec<CommandItem>,
+    /// The server log of the problem's error block is open.
+    log_open: bool,
 }
 
 /// What the session view asks of the shell around it.
@@ -105,6 +108,8 @@ pub enum SessionRequest {
     /// "Rewind to here" or `/rewind [n]`: the rewind dialog (ui-spec.md 6.10) of the
     /// session's inspector, on this user message and its text.
     Rewind { to: low_types::ItemId, text: String },
+    /// A button of the problem's error block at the end of the transcript (6.11).
+    Problem(ProblemAction),
 }
 
 /// Give a drop-down an accessible name (screen readers, and the UI tests find it by name).
@@ -144,6 +149,7 @@ impl SessionUi {
             requests: Vec::new(),
             commands: Vec::new(),
             command_items: Vec::new(),
+            log_open: false,
         }
     }
 
@@ -398,19 +404,29 @@ impl SessionUi {
             settings,
             input,
             sink,
+            log_open,
             ..
         } = self;
         let mut cards = Vec::new();
+        let mut problem = None;
         let height = ui.available_height();
         let mut card = |ui: &mut egui::Ui| {
             let id = composer::text_id(&state.session.id.0);
             let mut props = CardProps::new(state, id, !input.trim().is_empty());
             props.transcript_height = height;
             approval::approval_block(ui, &props, &**sink, &mut cards);
+            // What keeps the session from going on, as an error block (ui-spec.md 6.11).
+            if let Some(b) = state.problem.as_ref().and_then(problems::block) {
+                problem = problems::draw_block(ui, &b, log_open);
+            }
         };
         let actions = transcript.show(ui, state, *settings, Some(&mut card));
         for CardAction::Answered(id) in cards {
             self.answered(id);
+        }
+        if let Some(a) = problem {
+            self.requests.push(SessionRequest::Problem(a));
+            ui.ctx().request_repaint();
         }
         for a in actions {
             self.act(ui.ctx(), a);
@@ -485,6 +501,13 @@ impl SessionUi {
         props.chat_height = ctx.content_rect().height();
         props.files = files.as_deref().map(Vec::as_slice);
         props.commands = &self.command_items;
+        // The project's folder is gone: nothing can be sent (6.11).
+        let missing = self
+            .state
+            .problem
+            .as_ref()
+            .and_then(problems::disables_composer);
+        props.disabled = missing.as_deref();
         props.plan = self.plan;
         props.activity = self.queue.as_ref().map(|q| q.activity(&self.state.meter));
         props.note = self.cache_note.as_deref();

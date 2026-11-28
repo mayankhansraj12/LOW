@@ -295,6 +295,11 @@ impl Executor {
             // start again; there is nothing to do until one exists.
             Effect::RestartEngine => {}
             Effect::SaveState => {}
+            // Whether it reads again, the host says (`AppEvent::ConfigProblem`); on the
+            // writes thread, after any write still waiting.
+            Effect::ReloadConfig => {
+                let _ = self.writes.send(Effect::ReloadConfig);
+            }
             // The shell takes these before they get here (`Shell::request`).
             Effect::Request(_) => {}
             Effect::Settings(e) => return self.settings(e, ctx),
@@ -547,6 +552,10 @@ fn write(setup: &Setup, host: &Host, e: Effect) -> Option<Outcome> {
             tokens,
         } => Outcome::ProviderAdded(reload(setup.set_model_window(&provider, &model, tokens))),
         Effect::Settings(e) => Outcome::Settings(settings_write(setup, host, e)?),
+        Effect::ReloadConfig => {
+            let _ = host.reload_config();
+            return None;
+        }
         _ => return None,
     })
 }

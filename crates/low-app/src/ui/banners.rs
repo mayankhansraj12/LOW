@@ -4,15 +4,39 @@
 //! shown: an error outranks a warning, which outranks a neutral banner; the rest wait.
 
 use super::UiCache;
+use super::problems::{self, ProblemAction, ProblemBanner};
 use super::widgets::{Banner, BannerKind};
+use low_view::AppState;
 use low_view::app::{AppModel, EngineState, NO_MODEL, Route, SET_UP_MODEL, UiAction};
+
+/// What a banner's button does: an action for the reducer, or a problem's button, which
+/// the frame carries out (some need the session on screen).
+#[derive(Clone, Debug, PartialEq)]
+pub enum BannerAct {
+    Ui(UiAction),
+    Problem(ProblemAction),
+}
 
 /// A banner and what its buttons do.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BannerSpec {
     pub kind: BannerKind,
     pub text: String,
-    pub buttons: Vec<(&'static str, UiAction)>,
+    pub buttons: Vec<(&'static str, BannerAct)>,
+}
+
+impl From<ProblemBanner> for BannerSpec {
+    fn from(b: ProblemBanner) -> Self {
+        BannerSpec {
+            kind: b.kind,
+            text: b.text,
+            buttons: b
+                .buttons
+                .into_iter()
+                .map(|x| (x.label, BannerAct::Problem(x.action)))
+                .collect(),
+        }
+    }
 }
 
 fn rank(kind: BannerKind) -> u8 {
@@ -34,8 +58,8 @@ fn top(candidates: Vec<BannerSpec>) -> Option<BannerSpec> {
     best
 }
 
-/// The app banner, if any: the engine restarting (6.11), or no model set up after
-/// onboarding was skipped (6.12).
+/// The app banner, if any: the engine restarting or config.toml not reading (6.11), or no
+/// model set up after onboarding was skipped (6.12).
 pub fn app_banner(model: &AppModel) -> Option<BannerSpec> {
     if matches!(model.route, Route::Onboarding(_)) {
         return None;
@@ -48,23 +72,25 @@ pub fn app_banner(model: &AppModel) -> Option<BannerSpec> {
             buttons: Vec::new(),
         });
     }
+    if let Some(p) = &model.config_problem {
+        c.push(problems::config_banner(p).into());
+    }
     // While the first model downloads, the session banner says so instead.
     if !model.has_model && model.onboarding.download_banner().is_none() {
         c.push(BannerSpec {
             kind: BannerKind::Neutral,
             text: NO_MODEL.into(),
-            buttons: vec![(SET_UP_MODEL, UiAction::SetUpModel)],
+            buttons: vec![(SET_UP_MODEL, BannerAct::Ui(UiAction::SetUpModel))],
         });
     }
     top(c)
 }
 
 /// The banner of the session on screen, if any: the model the first session waits for
-/// still downloading (6.3). The conditions of 6.11 that name a session (a model that could
-/// not load, no connection, a rejected key, llama.cpp missing, a full context, a missing
-/// folder) need words from the session that the app does not receive yet, so none is
-/// shown until they arrive.
-pub fn session_banner(model: &AppModel) -> Option<BannerSpec> {
+/// still downloading (6.3), or what keeps the session from going on (6.11, from its
+/// `problem`: a model that could not load, no connection, a rejected key, llama.cpp
+/// missing, a full context, a missing folder).
+pub fn session_banner(model: &AppModel, state: Option<&AppState>) -> Option<BannerSpec> {
     let mut c = Vec::new();
     if let Some(text) = model.onboarding.download_banner() {
         c.push(BannerSpec {
@@ -73,10 +99,16 @@ pub fn session_banner(model: &AppModel) -> Option<BannerSpec> {
             buttons: Vec::new(),
         });
     }
+    if let Some(b) = state
+        .and_then(|s| s.problem.as_ref())
+        .and_then(problems::banner)
+    {
+        c.push(b.into());
+    }
     top(c)
 }
 
-fn draw(ui: &mut egui::Ui, spec: BannerSpec, out: &mut Vec<UiAction>) {
+fn draw(ui: &mut egui::Ui, spec: BannerSpec, out: &mut Vec<BannerAct>) {
     let mut clicked = vec![false; spec.buttons.len()];
     let mut banner = Banner::new(spec.kind, spec.text.as_str());
     for ((label, _), c) in spec.buttons.iter().zip(clicked.iter_mut()) {
@@ -91,15 +123,22 @@ fn draw(ui: &mut egui::Ui, spec: BannerSpec, out: &mut Vec<UiAction>) {
 }
 
 /// Draw the app banner at the top of `ui`, across the window.
-pub fn app(ui: &mut egui::Ui, model: &AppModel, _cache: &mut UiCache, out: &mut Vec<UiAction>) {
+pub fn app(ui: &mut egui::Ui, model: &AppModel, _cache: &mut UiCache, out: &mut Vec<BannerAct>) {
     if let Some(spec) = app_banner(model) {
         draw(ui, spec, out);
     }
 }
 
-/// Draw the session banner at the top of `ui`, across the chat area.
-pub fn session(ui: &mut egui::Ui, model: &AppModel, _cache: &mut UiCache, out: &mut Vec<UiAction>) {
-    if let Some(spec) = session_banner(model) {
+/// Draw the session banner at the top of `ui`, across the chat area; `state` is the
+/// session on screen's.
+pub fn session(
+    ui: &mut egui::Ui,
+    model: &AppModel,
+    _cache: &mut UiCache,
+    state: Option<&AppState>,
+    out: &mut Vec<BannerAct>,
+) {
+    if let Some(spec) = session_banner(model, state) {
         draw(ui, spec, out);
     }
 }
