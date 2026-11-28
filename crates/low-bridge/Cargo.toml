@@ -27,8 +27,6 @@ sysinfo.workspace = true
 toml.workspace = true
 tracing.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "io-util", "io-std", "macros", "time"] }
-# `@` completion walks the project the way the agent's own tools do (low-core uses it too).
-ignore = "0.4.35"
 
 [dev-dependencies]
 # `low_core::auth::fake`, standing in for OpenAI in the sign-in test.
