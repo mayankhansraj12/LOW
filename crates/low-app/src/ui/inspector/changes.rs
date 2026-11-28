@@ -86,6 +86,8 @@ pub struct ChangesUi {
     reverting: Vec<Reverting>,
     /// The "Revert all…" dialog is open.
     all_open: bool,
+    /// The files "Revert all" reverted so far, while some of its reverts are under way.
+    all_done: Vec<String>,
     /// The file the revert popover was opened for.
     prompt: Option<String>,
     /// The selection moved by keyboard: bring it into view.
@@ -110,6 +112,8 @@ struct Reverting {
     path: String,
     /// The transcript's length then: a notice after it may say it could not be done.
     cells: usize,
+    /// Sent by "Revert all": confirmed together, by one toast (ui-spec.md 12.5).
+    all: bool,
 }
 
 /// What the diff area shows.
@@ -151,13 +155,32 @@ impl ChangesUi {
         let row = |p: &str| state.changes.iter().find(|c| c.path == p);
         self.reviewed
             .retain(|p, v| row(p).is_some_and(|f| FileVersion::of(f) == *v));
+        let all_before = self.reverting.iter().any(|r| r.all);
+        let mut all_done = std::mem::take(&mut self.all_done);
         self.reverting.retain(|r| {
             if row(&r.path).is_none() {
-                out.push(InspectorAction::Toast(format!("Reverted {}", r.path)));
+                if r.all {
+                    all_done.push(r.path.clone());
+                } else {
+                    out.push(InspectorAction::Toast(format!("Reverted {}", r.path)));
+                }
                 return false;
             }
             !revert_failed(state, r)
         });
+        // "Revert all": one toast once none of its reverts is under way.
+        if all_before && !self.reverting.iter().any(|r| r.all) {
+            match all_done.as_slice() {
+                [] => {}
+                [one] => out.push(InspectorAction::Toast(format!("Reverted {one}"))),
+                many => out.push(InspectorAction::Toast(format!(
+                    "Reverted {} files",
+                    many.len()
+                ))),
+            }
+            all_done.clear();
+        }
+        self.all_done = all_done;
     }
 
     /// The pane was away (closed, or another route shown): its popover and dialog are gone.
@@ -170,6 +193,16 @@ impl ChangesUi {
 
     /// Send `Op::RevertFile` for a file, unless one is under way already.
     fn revert(&mut self, state: &AppState, path: &str, out: &mut Vec<InspectorAction>) {
+        self.revert_as(state, path, false, out);
+    }
+
+    fn revert_as(
+        &mut self,
+        state: &AppState,
+        path: &str,
+        all: bool,
+        out: &mut Vec<InspectorAction>,
+    ) {
         if self.is_reverting(path) {
             return;
         }
@@ -179,6 +212,7 @@ impl ChangesUi {
         self.reverting.push(Reverting {
             path: path.to_string(),
             cells: state.cells.len(),
+            all,
         });
     }
 
@@ -859,7 +893,7 @@ pub(super) fn revert_all(
         Some(DialogOutcome::Action(_)) => {
             st.all_open = false;
             for f in &state.changes {
-                st.revert(state, &f.path, out);
+                st.revert_as(state, &f.path, true, out);
             }
         }
         Some(DialogOutcome::Cancelled) => st.all_open = false,

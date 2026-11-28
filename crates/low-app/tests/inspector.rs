@@ -462,6 +462,21 @@ fn revert_all_asks_in_a_dialog_then_sends_one_revert_file_per_file() {
         h.query_by_role_and_label(Role::Dialog, "Revert 2 files?")
             .is_none()
     );
+    // One toast for them all, once both are done (ui-spec.md 12.5).
+    let toasts = |h: &Harness<'_, Fx>| -> Vec<String> {
+        h.state()
+            .out
+            .iter()
+            .filter_map(|a| match a {
+                InspectorAction::Toast(t) => Some(t.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    for path in ["src/lexer.rs", "tests/lexer_peek.rs"] {
+        apply(&mut h, Event::FileReverted { path: path.into() });
+    }
+    assert_eq!(toasts(&h), ["Reverted 2 files"]);
 }
 
 #[test]

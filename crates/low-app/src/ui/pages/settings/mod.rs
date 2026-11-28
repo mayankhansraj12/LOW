@@ -677,7 +677,7 @@ fn confirm_dialog(ctx: &egui::Context, p: &mut Page) {
     };
     let dialog = match confirm {
         Confirm::Trust(id) => Dialog::new("settings-trust", format!("Trust {}?", name(id)))
-            .text("Its own rules and commands will apply.")
+            .text("The project's own rules and commands will apply.")
             .action(DialogAction::cancel("Cancel"))
             .action(DialogAction::main("Trust")),
         Confirm::RemoveProject(id) => {
