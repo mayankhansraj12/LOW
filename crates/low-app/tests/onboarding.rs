@@ -25,8 +25,8 @@ use low_local::hf::Hub;
 use low_providers::mock::{MockProvider, MockReply};
 use low_types::{AppEvent, JobEvent, JobId, JobSpec, PermissionMode, ProviderKind};
 use low_view::app::{
-    AppAction, AppModel, Fit, JobPurpose, LocalInfo, OnboardingAction, Outcome, Route, SavedState,
-    Source, Step, Suggestion, UiAction,
+    AppAction, AppModel, CloudProvider, Fit, JobPurpose, LocalInfo, OnboardingAction, Outcome,
+    Route, SavedState, Source, Step, Suggestion, UiAction,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -849,5 +849,255 @@ fn the_shell_shows_the_no_model_banner_or_the_download_it_waits_for() {
     assert_eq!(
         banners::session_banner(&m).map(|b| b.text).as_deref(),
         Some("granite-4.2-8b is downloading (62 %). Your first message is sent when it is ready.")
+    );
+}
+
+// ---------------------------------------------------------------------------------------
+// The ChatGPT plan
+
+/// Pages the frames of `h` asked the system browser to open since the last call.
+fn opened_urls<S>(h: &Harness<'_, S>) -> Vec<String> {
+    h.output()
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            egui::OutputCommand::OpenUrl(u) => Some(u.url.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Draw frames one at a time until `ready`, keeping every page opened on the way.
+fn step_until(
+    h: &mut Harness<'_, Shell>,
+    what: &str,
+    opened: &mut Vec<String>,
+    ready: impl Fn(&Harness<'_, Shell>) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        h.step();
+        opened.extend(opened_urls(h));
+        if ready(h) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// "Continue with ChatGPT" runs a sign-in job through the real host: its page (an address
+/// on this computer) opens in the browser once, the page waits with Cancel and "Open the
+/// page again", and Cancel stops the job and says nothing.
+#[test]
+fn the_chatgpt_plan_signs_in_in_the_browser_and_can_be_cancelled() {
+    let mut env = Env::new("chatgpt");
+    let folder = env.folder("plan");
+    let shell = env.shell(folder);
+    let mut h = harness(shell);
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Get started").click();
+    wait(&mut h, "the model step", |h| {
+        route(h) == Route::Onboarding(Step::Models)
+    });
+    assert_eq!(
+        h.get_by_role_and_label(Role::RadioButton, "Cloud API key")
+            .accesskit_node()
+            .description()
+            .as_deref(),
+        Some("ChatGPT plan, or an API key: Claude, OpenAI, OpenRouter")
+    );
+    click_radio(&mut h, "Cloud API key");
+    assert!(checked(&h, Role::RadioButton, "ChatGPT plan"));
+    assert!(has_text(&h, "Use your ChatGPT plan"));
+    assert!(h.query_by_label("API key").is_none(), "no key to paste");
+    assert!(button_disabled(&h, "Continue"));
+    assert!(button_disabled(&h, "Model"), "nothing to choose yet");
+
+    let mut opened = Vec::new();
+    h.get_by_role_and_label(Role::Button, "Continue with ChatGPT")
+        .click();
+    step_until(&mut h, "the sign-in page", &mut opened, |h| {
+        h.state()
+            .model()
+            .onboarding
+            .cloud
+            .signing_in
+            .as_ref()
+            .is_some_and(|w| w.url.is_some())
+    });
+    for _ in 0..4 {
+        h.step();
+        opened.extend(opened_urls(&h));
+    }
+    assert_eq!(opened.len(), 1, "opened once: {opened:?}");
+    assert!(
+        opened[0].starts_with("http://127.0.0.1:") && opened[0].contains("/auth/start"),
+        "a page on this computer: {}",
+        opened[0]
+    );
+    assert!(has_text(&h, "Finish signing in in your browser."));
+    assert!(button_disabled(&h, "Continue"));
+    h.get_by_role_and_label(Role::Button, "Open the page again")
+        .click();
+    let mut again = Vec::new();
+    step_until(&mut h, "the page again", &mut again, |_| true);
+    h.step();
+    again.extend(opened_urls(&h));
+    assert_eq!(again, opened, "the same page");
+
+    h.get_by_role_and_label(Role::Button, "Cancel").click();
+    wait(&mut h, "the sign-in to stop", |h| {
+        h.state().model().onboarding.cloud.signing_in.is_none()
+    });
+    let c = &h.state().model().onboarding.cloud;
+    assert_eq!(c.plan_error, None, "Cancel says nothing");
+    assert!(c.account.is_none());
+    h.run();
+    assert!(
+        h.query_by_role_and_label(Role::Button, "Continue with ChatGPT")
+            .is_some()
+    );
+    assert!(!has_text(&h, "Finish signing in in your browser."));
+}
+
+fn account(plan: bool) -> low_types::AccountInfo {
+    low_types::AccountInfo {
+        state: low_types::SignInState::SignedIn,
+        label: Some("ada@example.com".into()),
+        email: Some("ada@example.com".into()),
+        plan_usage: plan,
+    }
+}
+
+/// The cloud path with a sign-in started as job 1 (its effects not run).
+fn plan_page() -> AppModel {
+    let mut m = AppModel::new(false);
+    ob(&mut m, OnboardingAction::Start);
+    ob(&mut m, OnboardingAction::Source(Source::Cloud));
+    ob(
+        &mut m,
+        OnboardingAction::SignIn {
+            consent: false,
+            fresh: false,
+        },
+    );
+    m.apply(AppAction::Done(Outcome::JobStarted {
+        id: JobId(1),
+        purpose: JobPurpose::SignIn(CloudProvider::ChatGpt),
+    }));
+    m
+}
+
+/// Signed in: the account, then the plan's models by their names; Continue saves the slug.
+#[test]
+fn the_chatgpt_plan_shows_the_account_then_its_models() {
+    let mut m = plan_page();
+    let result = serde_json::json!({"provider": "chatgpt", "first_time": true,
+        "account": {"state": "signed_in", "label": "ada@example.com",
+                    "email": "ada@example.com", "plan_usage": true}});
+    job(
+        &mut m,
+        JobEvent::Finished {
+            ok: true,
+            message: "Signed in as ada@example.com".into(),
+            data: Some(result),
+        },
+    );
+    assert!(m.plan_welcome);
+    let mut h = page(m);
+    assert!(has_text(&h, "Signed in as ada@example.com"));
+    assert!(button_disabled(&h, "Model"), "listing");
+    let m = &mut h.state_mut().model;
+    m.apply(AppAction::Done(Outcome::JobStarted {
+        id: JobId(2),
+        purpose: JobPurpose::CloudModels(CloudProvider::ChatGpt),
+    }));
+    m.apply(AppAction::Host(AppEvent::Job {
+        id: JobId(2),
+        event: JobEvent::Finished {
+            ok: true,
+            message: "2 models".into(),
+            data: Some(
+                serde_json::json!({"provider": "chatgpt", "default": 0, "models": [
+                {"id": "gpt-6.2-sol", "name": "GPT-6.2 Sol"},
+                {"id": "gpt-6.1-sol", "name": "GPT-6.1 Sol"}]}),
+            ),
+        },
+    }));
+    h.run();
+    assert_eq!(
+        h.get_by_role_and_label(Role::Button, "Model")
+            .accesskit_node()
+            .value()
+            .as_deref(),
+        Some("GPT-6.2 Sol"),
+        "the display name, first listed"
+    );
+    assert!(!button_disabled(&h, "Continue"));
+    assert!(
+        h.query_by_role_and_label(Role::Button, "Continue with ChatGPT")
+            .is_none()
+    );
+    h.get_by_role_and_label(Role::Button, "Continue").click();
+    h.run();
+    assert_eq!(
+        h.state().model.onboarding.chosen_model().as_deref(),
+        Some("chatgpt/gpt-6.2-sol")
+    );
+}
+
+/// A failed sign-in shows the host's sentence and "Register again"; plan use off offers
+/// "Enable ChatGPT plan usage".
+#[test]
+fn the_chatgpt_plan_shows_errors_and_asks_for_plan_use() {
+    let declined = "You declined to connect LOW to your ChatGPT plan. Nothing was changed.";
+    let mut m = plan_page();
+    job(
+        &mut m,
+        JobEvent::Finished {
+            ok: false,
+            message: declined.into(),
+            data: None,
+        },
+    );
+    let mut h = page(m);
+    assert!(has_text(&h, declined));
+    h.get_by_role_and_label(Role::Button, "Register again")
+        .click();
+    h.run();
+    assert!(
+        h.state()
+            .out
+            .contains(&UiAction::Onboarding(OnboardingAction::SignIn {
+                consent: false,
+                fresh: true
+            }))
+    );
+    // Plan use not allowed.
+    let mut m = plan_page();
+    m.onboarding.cloud.signing_in = None;
+    m.apply(AppAction::Done(Outcome::AccountFound {
+        provider: CloudProvider::ChatGpt,
+        account: Some(account(false)),
+    }));
+    let mut h = page(m);
+    assert!(has_text(
+        &h,
+        "Signed in as ada@example.com, but ChatGPT plan use isn't enabled for LOW. Enable it, \
+         or use an API key."
+    ));
+    assert!(button_disabled(&h, "Continue"));
+    h.get_by_role_and_label(Role::Button, "Enable ChatGPT plan usage")
+        .click();
+    h.run();
+    assert!(
+        h.state()
+            .out
+            .contains(&UiAction::Onboarding(OnboardingAction::SignIn {
+                consent: true,
+                fresh: false
+            }))
     );
 }

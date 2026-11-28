@@ -13,10 +13,11 @@ use low_app::effects::check_rule;
 use low_app::ui::UiCache;
 use low_app::ui::pages::settings::settings_page;
 use low_app::ui::theme::{self, Look};
+use low_types::{AccountInfo, AppEvent, JobEvent, JobId, SignInState};
 use low_view::Palette;
 use low_view::app::settings::{
-    Facts, KeyFrom, KeyRow, Loaded, ROWS, Section, SettingsAction, SettingsEffect, SettingsOutcome,
-    Store,
+    AccountRow, Facts, KeyFrom, KeyRow, Loaded, ROWS, Section, SettingsAction, SettingsEffect,
+    SettingsJob, SettingsOutcome, Store,
 };
 use low_view::app::{AppAction, AppModel, Effect, Outcome, Route, Step, UiAction};
 use low_view::keymap::{Action, Chord, Keymap, Platform};
@@ -32,6 +33,9 @@ struct Page {
     effects: Vec<Effect>,
     /// The next config write fails with this.
     fail: Option<String>,
+    /// The accounts `LoadAccounts` reads, and the id of the next job started.
+    accounts: Vec<AccountRow>,
+    next_job: u64,
 }
 
 impl Page {
@@ -65,12 +69,52 @@ impl Page {
                 SettingsEffect::PickProgram => Some(SettingsOutcome::ProgramPicked(Some(
                     PathBuf::from("/opt/llama/llama-server"),
                 ))),
+                SettingsEffect::LoadAccounts => {
+                    Some(SettingsOutcome::Accounts(self.accounts.clone()))
+                }
+                SettingsEffect::SignIn { provider, .. } => {
+                    Some(self.started(SettingsJob::SignIn(provider)))
+                }
+                SettingsEffect::SignOut(provider) => {
+                    Some(self.started(SettingsJob::SignOut(provider)))
+                }
+                SettingsEffect::PlanModels(provider) => {
+                    Some(self.started(SettingsJob::PlanModels(provider)))
+                }
                 _ => None,
             };
             if let Some(o) = o {
                 queue.extend(self.model.apply(AppAction::Done(Outcome::Settings(o))));
             }
         }
+    }
+
+    fn started(&mut self, job: SettingsJob) -> SettingsOutcome {
+        self.next_job += 1;
+        SettingsOutcome::JobStarted {
+            id: JobId(self.next_job),
+            job,
+        }
+    }
+
+    /// An event of the host's job `id`, and the effects it leads to.
+    fn job(&mut self, id: u64, event: JobEvent) {
+        let fx = self.model.apply(AppAction::Host(AppEvent::Job {
+            id: JobId(id),
+            event,
+        }));
+        self.run(fx);
+    }
+
+    /// The pages opened in the browser, in order.
+    fn opened(&self) -> Vec<String> {
+        self.effects
+            .iter()
+            .filter_map(|e| match e {
+                Effect::OpenUrl(u) => Some(u.clone()),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The writes to config.toml and ui.toml, in order.
@@ -164,6 +208,8 @@ fn harness_with(model: AppModel) -> Harness<'static, Page> {
                 cache: UiCache::default(),
                 effects: Vec::new(),
                 fail: None,
+                accounts: Vec::new(),
+                next_job: 40,
             },
         )
 }
@@ -1004,4 +1050,287 @@ fn the_settings_route_draws_the_page_and_esc_leaves() {
     h.key_press(Key::Escape);
     h.run();
     assert_eq!(h.state().model.route, Route::Workspace);
+}
+
+// ---------------------------------------------------------------------------------------
+// ChatGPT accounts (Providers)
+
+const START: &str = "http://127.0.0.1:49153/auth/start?a=Qm8sLx2nVd0aYe";
+
+fn ada(state: SignInState, plan: bool) -> AccountInfo {
+    AccountInfo {
+        state,
+        label: Some("ada@example.com".into()),
+        email: Some("ada@example.com".into()),
+        plan_usage: plan,
+    }
+}
+
+fn finished(ok: bool, message: &str, data: Value) -> JobEvent {
+    JobEvent::Finished {
+        ok,
+        message: message.into(),
+        data: (!data.is_null()).then_some(data),
+    }
+}
+
+fn button_enabled<S>(h: &Harness<'_, S>, label: &str) -> bool {
+    !h.get_by_role_and_label(Role::Button, label)
+        .accesskit_node()
+        .is_disabled()
+}
+
+/// From "Use your ChatGPT plan" to signed in, then signed out with OpenAI not confirming,
+/// and "Register again": the page opens once per job, and no token is ever shown.
+#[test]
+fn a_chatgpt_account_signs_in_and_out_from_providers() {
+    let mut h = harness();
+    go(&mut h, Section::Providers);
+    assert!(h.query_by_label("Use your ChatGPT plan").is_some());
+    assert!(
+        h.query_by_label(
+            "Complete eligible AI requests in LOW with usage included in your ChatGPT plan \
+             or credits balance. LOW is free and adds no charge."
+        )
+        .is_some()
+    );
+    assert!(
+        h.query_by_role_and_label(Role::Button, "Sign out")
+            .is_none()
+    );
+    h.get_by_role_and_label(Role::Button, "Continue with ChatGPT")
+        .click();
+    h.run();
+    assert!(
+        h.state()
+            .effects
+            .contains(&Effect::Settings(SettingsEffect::SignIn {
+                provider: "chatgpt".into(),
+                consent: false,
+                fresh: false,
+            }))
+    );
+    assert!(
+        h.query_by_label("Finish signing in in your browser.")
+            .is_some()
+    );
+    assert!(!button_enabled(&h, "Open the page again"), "no page yet");
+    assert!(button_enabled(&h, "Cancel"));
+    // The job's page opens in the browser, once.
+    h.state_mut()
+        .job(41, JobEvent::OpenUrl { url: START.into() });
+    h.state_mut()
+        .job(41, JobEvent::OpenUrl { url: START.into() });
+    h.run();
+    assert_eq!(h.state().opened(), [START]);
+    h.get_by_role_and_label(Role::Button, "Open the page again")
+        .click();
+    h.run();
+    assert_eq!(h.state().opened(), [START, START]);
+    // Signed in: the card gives way to the account's row.
+    h.state_mut().accounts = vec![AccountRow {
+        provider: "chatgpt".into(),
+        account: ada(SignInState::SignedIn, true),
+        stored: Some(KeyFrom::Keychain),
+    }];
+    let result = json!({"provider": "chatgpt", "first_time": true,
+        "account": {"state": "signed_in", "label": "ada@example.com",
+                    "email": "ada@example.com", "plan_usage": true}});
+    h.state_mut()
+        .job(41, finished(true, "Signed in as ada@example.com", result));
+    h.run();
+    assert!(h.state().model.plan_welcome, "the first time");
+    assert!(h.query_by_label("Use your ChatGPT plan").is_none());
+    assert!(h.query_by_label("Signed in as ada@example.com").is_some());
+    assert!(h.query_by_label("ChatGPT plan").is_some(), "its chip");
+    h.get_by_role_and_label(Role::Button, "Manage usage")
+        .click();
+    h.run();
+    assert_eq!(
+        h.state().opened().last().map(String::as_str),
+        Some(low_types::CHATGPT_USAGE_URL)
+    );
+    // Sign out: OpenAI does not confirm, so the row says so; the account stays listed.
+    h.get_by_role_and_label(Role::Button, "Sign out").click();
+    h.run();
+    assert!(h.query_by_label("Signing out").is_some());
+    let job = h.state().next_job;
+    h.state_mut().accounts[0].account = ada(SignInState::SignedOut, false);
+    h.state_mut().accounts[0].stored = None;
+    let result = json!({"provider": "chatgpt", "revoked": false,
+        "account": {"state": "signed_out", "label": "ada@example.com",
+                    "email": "ada@example.com", "plan_usage": false}});
+    h.state_mut()
+        .job(job, finished(true, "Signed out of ChatGPT", result));
+    h.run();
+    assert!(h.query_by_label("Not signed in").is_some());
+    assert!(
+        h.query_by_label(
+            "Signed out on this computer. OpenAI did not confirm it; you can disconnect LOW \
+             in ChatGPT settings."
+        )
+        .is_some()
+    );
+    h.get_by_role_and_label(Role::Button, "Register again")
+        .click();
+    h.run();
+    assert!(
+        h.state()
+            .effects
+            .contains(&Effect::Settings(SettingsEffect::SignIn {
+                provider: "chatgpt".into(),
+                consent: false,
+                fresh: true,
+            }))
+    );
+    // Nothing on the page looks like a token.
+    let labels: Vec<String> = h
+        .query_all_by(|n| n.label().is_some())
+        .filter_map(|n| n.accesskit_node().label())
+        .collect();
+    assert!(
+        labels
+            .iter()
+            .all(|l| !l.contains("auth/start") && !l.contains("Bearer"))
+    );
+}
+
+/// A sign-in that fails says why in the plan's words; Cancel says nothing.
+#[test]
+fn a_chatgpt_sign_in_that_fails_or_is_cancelled() {
+    let mut h = harness();
+    go(&mut h, Section::Providers);
+    h.get_by_role_and_label(Role::Button, "Continue with ChatGPT")
+        .click();
+    h.run();
+    h.state_mut()
+        .job(41, JobEvent::OpenUrl { url: START.into() });
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Cancel").click();
+    h.run();
+    assert!(
+        h.state().effects.contains(&Effect::CancelJob(JobId(41))),
+        "the job is cancelled"
+    );
+    h.state_mut()
+        .job(41, finished(false, "Cancelled.", Value::Null));
+    h.run();
+    assert!(h.query_by_label("Cancelled.").is_none());
+    assert!(
+        h.query_by_role_and_label(Role::Button, "Register again")
+            .is_none()
+    );
+    // Timed out: the sentence, and "Register again".
+    h.get_by_role_and_label(Role::Button, "Continue with ChatGPT")
+        .click();
+    h.run();
+    let timeout = "Sign-in timed out. Try again. If the browser showed an error from OpenAI, \
+                   choose Register again.";
+    h.state_mut().job(42, finished(false, timeout, Value::Null));
+    h.run();
+    assert!(h.query_by_label(timeout).is_some());
+    assert!(button_enabled(&h, "Register again"));
+}
+
+/// The states of an account's row: plan use off asks for consent, an expired sign-in asks
+/// to sign in again.
+#[test]
+fn chatgpt_rows_offer_what_their_state_needs() {
+    let mut m = model();
+    m.apply(AppAction::Done(Outcome::Settings(
+        SettingsOutcome::Accounts(vec![
+            AccountRow {
+                provider: "chatgpt".into(),
+                account: ada(SignInState::SignedIn, false),
+                stored: Some(KeyFrom::File),
+            },
+            AccountRow {
+                provider: "chatgpt-work".into(),
+                account: AccountInfo {
+                    label: Some("ada@work.example (chatgpt-work)".into()),
+                    ..ada(SignInState::Expired, false)
+                },
+                stored: None,
+            },
+        ]),
+    )));
+    let mut h = harness_with(m);
+    go(&mut h, Section::Providers);
+    assert!(
+        h.query_by_label(
+            "Signed in as ada@example.com, but ChatGPT plan use isn't enabled for LOW. Enable \
+             it, or use an API key."
+        )
+        .is_some()
+    );
+    assert!(
+        h.query_by_label("Your ChatGPT sign-in has expired or was disconnected. Sign in again.")
+            .is_some()
+    );
+    assert!(h.query_by_label("chatgpt-work").is_some());
+    assert!(h.query_by_label("Use your ChatGPT plan").is_none());
+    h.get_by_role_and_label(Role::Button, "Enable ChatGPT plan usage")
+        .click();
+    h.run();
+    assert!(
+        h.state()
+            .effects
+            .contains(&Effect::Settings(SettingsEffect::SignIn {
+                provider: "chatgpt".into(),
+                consent: true,
+                fresh: false,
+            }))
+    );
+    // The expired slot signs in again under its own id.
+    h.get_by_role_and_label(Role::Button, "Continue with ChatGPT")
+        .click();
+    h.run();
+    assert!(
+        h.state()
+            .effects
+            .contains(&Effect::Settings(SettingsEffect::SignIn {
+                provider: "chatgpt-work".into(),
+                consent: false,
+                fresh: false,
+            }))
+    );
+}
+
+/// "You're using your ChatGPT plan" over the app once, closed by "Got it".
+#[test]
+fn the_first_plan_sign_in_shows_the_welcome_once() {
+    let mut m = model();
+    m.route = Route::Workspace;
+    m.plan_welcome = true;
+    struct Shell {
+        model: AppModel,
+        cache: UiCache,
+    }
+    let mut h = Harness::builder()
+        .with_size(vec2(1200.0, 1600.0))
+        .with_max_steps(24)
+        .with_context_setup(|ctx| theme::apply(ctx, Look::new(&low_view::theme::low_dark())))
+        .build_ui_state(
+            |ui, s: &mut Shell| {
+                for a in low_app::ui::frame(ui, &s.model, &mut s.cache, None) {
+                    s.model.apply(AppAction::Ui(a));
+                }
+            },
+            Shell {
+                model: m,
+                cache: UiCache::default(),
+            },
+        );
+    assert!(h.query_by_label("You're using your ChatGPT plan").is_some());
+    assert!(
+        h.query_by_label(
+            "Eligible AI requests in LOW use your ChatGPT plan. You can manage usage in \
+             ChatGPT settings."
+        )
+        .is_some()
+    );
+    h.get_by_role_and_label(Role::Button, "Got it").click();
+    h.run();
+    assert!(!h.state().model.plan_welcome);
+    assert!(h.query_by_label("You're using your ChatGPT plan").is_none());
 }
