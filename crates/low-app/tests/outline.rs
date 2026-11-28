@@ -14,13 +14,15 @@ use egui::accesskit::Role;
 use egui::vec2;
 use egui_kittest::Harness;
 use egui_kittest::kittest::NodeT;
+use low_app::TerminalView;
+use low_app::term::TuiOptions;
 use low_app::ui::UiCache;
 use low_app::ui::frame::OnScreen;
 use low_app::ui::inspector::{InspectorAction, InspectorUi};
 use low_app::{GuiOptions, OpSink, SessionUi};
 use low_types::{ContextMeter, ModelRef, Op, PermissionMode, Snapshot};
 use low_view::AppState;
-use low_view::app::AppModel;
+use low_view::app::{AppAction, AppModel, PaletteAction, UiAction, ViewMode};
 use low_view::fixtures::{self, Screen};
 use low_view::outline::{self, Platform};
 
@@ -35,7 +37,7 @@ impl OpSink for Discard {
 struct App {
     model: AppModel,
     cache: UiCache,
-    session: Option<(SessionUi, InspectorUi)>,
+    session: Option<(SessionUi, InspectorUi, Option<TerminalView>)>,
     actions: Vec<InspectorAction>,
 }
 
@@ -81,17 +83,45 @@ fn session_ui(state: AppState) -> SessionUi {
     ui
 }
 
+fn terminal_view(state: AppState) -> TerminalView {
+    let dir = std::env::temp_dir().join(format!("low-app-outline-{}", std::process::id()));
+    TerminalView::from_state(
+        state,
+        TuiOptions {
+            theme: low_view::theme::low_dark(),
+            themes_dir: dir.join("themes"),
+            prefs: Default::default(),
+            prefs_file: dir.join("ui.toml"),
+            auto_allowed: false,
+            gui_available: true,
+        },
+        Box::new(Discard),
+    )
+}
+
 fn harness(screen: Screen) -> Harness<'static, App> {
     let st = fixtures::screen(screen);
+    // The terminal view, while the session shows in it (as the shell keeps one).
+    let terminal = st
+        .model
+        .active
+        .as_ref()
+        .is_some_and(|id| st.model.view(id) == ViewMode::Terminal);
     let app = App {
         model: st.model,
         cache: UiCache::default(),
-        session: st.session.map(|s| (session_ui(s), InspectorUi::default())),
+        session: st.session.map(|s| {
+            let term = terminal.then(|| terminal_view(s.clone()));
+            (session_ui(s), InspectorUi::default(), term)
+        }),
         actions: Vec::new(),
     };
     let mut h = Harness::builder()
-        // The mockups' window (ui-spec.md 4.4).
-        .with_size(vec2(1280.0, 800.0))
+        // The window the mockup draws.
+        .with_size({
+            let (w, h) = screen.size();
+            vec2(w, h)
+        })
         .with_max_steps(20)
         .build_ui_state(
             |ui, app: &mut App| {
@@ -101,9 +131,9 @@ fn harness(screen: Screen) -> Harness<'static, App> {
                     session,
                     actions,
                 } = app;
-                let on = session.as_mut().map(|(view, inspector)| OnScreen {
+                let on = session.as_mut().map(|(view, inspector, term)| OnScreen {
                     view,
-                    term: None,
+                    term: term.as_mut(),
                     inspector,
                     actions,
                     server_log: None,
@@ -167,33 +197,71 @@ fn name_of<'t>(n: &impl NodeT<'t>) -> String {
     name.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The fit chips (8.3): the one plain text the outlines list.
+const FIT_WORDS: [&str; 4] = ["Fits", "Tight", "Too big", "Unknown"];
+
+/// What an outline lists of a node, by the rules of the fixtures' header (ui-spec.md
+/// 12.4): the controls and the elements of 8.3, headings, and groups; plain text only for
+/// the fit chips. `None`: left out (its children may be listed in its place).
+fn listed<'t>(n: &impl NodeT<'t>) -> Option<(&'static str, String)> {
+    let a = n.accesskit_node();
+    let mut role = role_of(n)?;
+    let name = name_of(n);
+    if name.is_empty() {
+        return None;
+    }
+    match role {
+        "text" if !FIT_WORDS.contains(&name.as_str()) => return None,
+        // A read-only text field is a text area (the diff view).
+        "text-field" if a.is_read_only() => role = "text-area",
+        _ => {}
+    }
+    Some((role, name))
+}
+
+/// Whether what is inside an element is listed under it: lists, radio groups, tab lists,
+/// tab panels, groups and dialogs nest their content; the rest are read as one.
+fn nests(role: &str) -> bool {
+    matches!(
+        role,
+        "list" | "radio-group" | "tab-list" | "tab-panel" | "group" | "dialog"
+    )
+}
+
 fn walk<'t, N: NodeT<'t> + 't>(n: &N, depth: usize, out: &mut Vec<String>) {
     let a = n.accesskit_node();
     if a.is_hidden() {
         return;
     }
-    let name = name_of(n);
-    let shown = role_of(n).filter(|_| !name.is_empty());
-    let below = match shown {
-        Some(role) => {
+    let below = match listed(n) {
+        Some((role, name)) => {
             out.push(format!("{}{role} {name}", "  ".repeat(depth)));
+            if !nests(role) {
+                return;
+            }
             depth + 1
         }
         None => depth,
     };
-    // A text's words are its name: nothing inside it is read apart.
-    if shown == Some("text") {
-        return;
-    }
     for c in n.children() {
         walk(&c, below, out);
     }
 }
 
-/// The egui app's outline of what the harness shows.
+/// The first modal dialog under `n`, in tree order.
+fn dialog<'t, N: NodeT<'t> + 't>(n: &N) -> Option<N> {
+    n.children_recursive()
+        .find(|c| matches!(c.accesskit_node().role(), Role::Dialog | Role::AlertDialog))
+}
+
+/// The egui app's outline of what the harness shows: while a modal dialog is open, the
+/// dialog alone.
 fn egui_outline(h: &Harness<'static, App>) -> String {
     let mut out = Vec::new();
-    walk(&h.root(), 0, &mut out);
+    match dialog(&h.root()) {
+        Some(d) => walk(&d, 0, &mut out),
+        None => walk(&h.root(), 0, &mut out),
+    }
     out.join("\n")
 }
 
@@ -277,6 +345,65 @@ fn the_models_outline() {
 #[test]
 fn the_palette_outline() {
     check(Screen::Palette);
+}
+
+/// The palette's groups and rows, as the egui palette shows them on the palette screen for
+/// each query of `tests/fixtures/ui/palette.json` (ui-spec.md 12.4, E9): group heads and
+/// rows in order, each row's title and subtitle.
+#[test]
+fn the_palette_shows_what_palette_json_lists() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/ui/palette.json");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let mut h = harness(Screen::Palette);
+    for q in doc["queries"].as_array().unwrap() {
+        let query = q["query"].as_str().unwrap();
+        let fx = low_view::app::reduce(
+            &mut h.state_mut().model,
+            AppAction::Ui(UiAction::Palette(PaletteAction::Query(query.into()))),
+        );
+        assert!(fx.is_empty(), "{query:?}: {fx:?}");
+        h.run_ok();
+        let want: Vec<serde_json::Value> = q["groups"].as_array().unwrap().clone();
+        let got = palette_groups(&h);
+        assert_eq!(
+            serde_json::Value::Array(got.clone()),
+            serde_json::Value::Array(want),
+            "{query:?}: the egui palette shows {got:#?}"
+        );
+    }
+}
+
+/// The groups of the palette's Results list: a heading starts one, its items are its rows.
+fn palette_groups(h: &Harness<'static, App>) -> Vec<serde_json::Value> {
+    use egui_kittest::kittest::Queryable;
+    let results = h.get_by_role_and_label(Role::ListBox, "Results");
+    let mut groups: Vec<serde_json::Value> = Vec::new();
+    for n in results.children_recursive() {
+        let a = n.accesskit_node();
+        match a.role() {
+            Role::Heading => groups.push(serde_json::json!({
+                "group": a.label().unwrap_or_default(),
+                "rows": [],
+            })),
+            Role::ListItem | Role::ListBoxOption => {
+                let mut row = serde_json::json!({"title": a.label().unwrap_or_default()});
+                if let Some(s) = a
+                    .description()
+                    .or_else(|| a.value())
+                    .filter(|s| !s.is_empty())
+                {
+                    row["subtitle"] = s.into();
+                }
+                if let Some(g) = groups.last_mut() {
+                    g["rows"].as_array_mut().unwrap().push(row);
+                }
+            }
+            _ => {}
+        }
+    }
+    groups
 }
 
 #[test]
