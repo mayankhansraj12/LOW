@@ -193,16 +193,18 @@ fn model() -> AppModel {
         Box::new(loaded),
     ))));
     // The models to choose, as the host lists them for this configuration.
-    m.apply(AppAction::Done(Outcome::ModelRows(vec![low_types::ModelRow {
-        id: "local/qwen3.5-4b".into(),
-        name: "qwen3.5-4b".into(),
-        provider: "local".into(),
-        group: "Local models".into(),
-        source: low_types::ModelRowSource::Local,
-        state: None,
-        fit: None,
-        read_tps: None,
-    }])));
+    m.apply(AppAction::Done(Outcome::ModelRows(vec![
+        low_types::ModelRow {
+            id: "local/qwen3.5-4b".into(),
+            name: "qwen3.5-4b".into(),
+            provider: "local".into(),
+            group: "Local models".into(),
+            source: low_types::ModelRowSource::Local,
+            state: None,
+            fit: None,
+            read_tps: None,
+        },
+    ])));
     m.keymap = Keymap::new(Platform::Other);
     m
 }
