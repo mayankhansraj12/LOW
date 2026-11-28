@@ -426,6 +426,21 @@ impl SessionOptions {
     }
 }
 
+/// The config of a session in the folder `cwd`, and whether the folder is trusted: `cfg`
+/// (LOW's defaults and config.toml) with the folder's `.low/settings.toml` and
+/// `.low/settings.local.toml` laid on it, when the folder is trusted. `trusted: None` asks
+/// `trust.toml`, so the terminal and the app agree. A trusted folder whose settings do not
+/// parse is an error naming the file.
+pub fn session_config(
+    cfg: &Config,
+    paths: &Paths,
+    cwd: &std::path::Path,
+    trusted: Option<bool>,
+) -> anyhow::Result<(Config, bool)> {
+    let trusted = trusted.unwrap_or_else(|| crate::project::Projects::load(paths).trusted(cwd));
+    Ok((crate::config::project::layered(cfg, cwd, trusted)?, trusted))
+}
+
 pub fn engine_config(
     opts: &SessionOptions,
     cfg: &Config,
@@ -433,17 +448,14 @@ pub fn engine_config(
     target: &Target,
     resume: Option<crate::session::LoadedSession>,
 ) -> anyhow::Result<EngineConfig> {
-    let mut config = cfg.clone();
-    let trusted = opts
-        .trusted
-        .unwrap_or_else(|| crate::project::Projects::load(paths).trusted(&opts.cwd));
-    if trusted {
-        let rules = crate::config::project::load(&opts.cwd)?.permissions;
-        config.permissions.allow.extend(rules.allow);
-        config.permissions.ask.extend(rules.ask);
-        config.permissions.deny.extend(rules.deny);
+    let (mut config, trusted) = session_config(cfg, paths, &opts.cwd, opts.trusted)?;
+    // The command line comes last: its rules add to the others, and its mode and effort
+    // win over every file's.
+    for rule in &opts.allow {
+        if !config.permissions.allow.contains(rule) {
+            config.permissions.allow.push(rule.clone());
+        }
     }
-    config.permissions.allow.extend(opts.allow.iter().cloned());
     let mode = opts.mode.unwrap_or(config.permissions.default_mode);
     if mode == PermissionMode::Auto && !opts.auto_allowed {
         bail!("auto mode needs --dangerously-auto (LOW has no OS sandbox yet)");
@@ -461,7 +473,7 @@ pub fn engine_config(
         max_output: opts.max_output,
         thinking: target.thinking.clone(),
         sampling: target.sampling.clone(),
-        reasoning: opts.reasoning.or(cfg.default_effort),
+        reasoning: opts.reasoning.or(config.default_effort),
         mode,
         auto_allowed: opts.auto_allowed,
         trusted,
@@ -645,7 +657,7 @@ mod tests {
             )
         );
 
-        // Not told (the terminal): the project list decides, and a folder not in it is not
+        // Not told (the terminal): `trust.toml` decides, and an undecided folder is not
         // trusted.
         let opts = SessionOptions::new(dir.clone());
         assert!(!build(&opts).unwrap().trusted);
@@ -673,6 +685,79 @@ mod tests {
         projects.update(&p.id, &trust(false)).unwrap();
         projects.save().unwrap();
         assert_eq!(rules(&build(&opts).unwrap()), mine, "not read at all");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn five_layers_from_defaults_to_flags() {
+        let home = std::env::temp_dir().join(format!("low-wiring-layers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let dir = home.join("proj");
+        std::fs::create_dir_all(dir.join(".low")).unwrap();
+        std::fs::write(
+            dir.join(".low/settings.toml"),
+            "default_effort = \"medium\"\n[permissions]\nallow = [\"bash(make*)\"]\ndefault_mode = \"accept-edits\"\n[context]\nwarn_pct = 60\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(".low/settings.local.toml"),
+            "default_effort = \"high\"\n[permissions]\ndeny = [\"bash(make install*)\"]\n",
+        )
+        .unwrap();
+        let h = home.clone();
+        let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+        let mut cfg = Config {
+            default_effort: Some(ReasoningLevel::Low),
+            ..Default::default()
+        };
+        cfg.permissions.allow.push("bash(cargo test*)".into());
+        cfg.context.warn_pct = 50;
+        cfg.context.compact_pct_cloud = 75;
+        let mut opts = SessionOptions::new(dir.clone());
+        opts.trusted = Some(true);
+        let ec = engine_config(&opts, &cfg, &paths, &mock_target(), None).unwrap();
+        let p = &ec.config.permissions;
+        assert_eq!(p.allow, ["bash(cargo test*)", "bash(make*)"]);
+        assert_eq!(p.deny, ["bash(make install*)"]);
+        assert_eq!(ec.mode, PermissionMode::AcceptEdits, "the project's");
+        assert_eq!(
+            ec.reasoning,
+            Some(ReasoningLevel::High),
+            "local over project"
+        );
+        assert_eq!(ec.config.context.warn_pct, 60, "project over user");
+        assert_eq!(ec.config.context.compact_pct_cloud, 75, "user over default");
+        assert_eq!(ec.config.context.compact_pct_local, 90, "the default");
+
+        // Flags win over every file.
+        opts.reasoning = Some(ReasoningLevel::Off);
+        opts.mode = Some(PermissionMode::Plan);
+        opts.allow = vec!["bash(ls*)".into(), "bash(make*)".into()];
+        let ec = engine_config(&opts, &cfg, &paths, &mock_target(), None).unwrap();
+        assert_eq!(ec.reasoning, Some(ReasoningLevel::Off));
+        assert_eq!(ec.mode, PermissionMode::Plan);
+        assert_eq!(
+            ec.config.permissions.allow,
+            ["bash(cargo test*)", "bash(make*)", "bash(ls*)"]
+        );
+        // Rules add up, and deny still wins over allow whatever layer each came from: the
+        // local file's deny beats the project's and the flags' allow.
+        use crate::permissions::{Permissions, Verdict};
+        let perms = Permissions::new(&ec.config.permissions, PermissionMode::Ask, &dir, false);
+        let bash = |c: &str| perms.check(&crate::tools::Bash, &serde_json::json!({"command": c}));
+        assert_eq!(bash("make test"), Verdict::Allow);
+        assert_eq!(bash("cargo test -q"), Verdict::Allow);
+        assert!(matches!(bash("make install"), Verdict::Deny { .. }));
+
+        // Untrusted: neither project file counts.
+        opts.trusted = Some(false);
+        opts.reasoning = None;
+        opts.mode = None;
+        let ec = engine_config(&opts, &cfg, &paths, &mock_target(), None).unwrap();
+        assert_eq!(ec.reasoning, Some(ReasoningLevel::Low));
+        assert_eq!(ec.mode, PermissionMode::Ask);
+        assert!(ec.config.permissions.deny.is_empty());
+        assert_eq!(ec.config.context.warn_pct, 50);
         let _ = std::fs::remove_dir_all(&home);
     }
 }
