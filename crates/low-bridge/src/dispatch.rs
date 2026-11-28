@@ -931,7 +931,7 @@ pub(crate) async fn dispatch(ctx: &Arc<Ctx>, req: Request) -> Reply {
 /// A project's files are walked again after this long.
 const FILES_TTL: Duration = Duration::from_secs(10);
 /// At most this many paths are kept per project.
-const MAX_FILES: usize = 50_000;
+const MAX_FILES: usize = low_core::files::MAX_FILES;
 
 /// A project's paths (folders end in `/`) and whether each is a folder, sorted.
 type Files = Arc<Vec<(String, bool)>>;
@@ -965,34 +965,10 @@ impl FileCache {
 /// The project's files and folders, relative, with `/` and a trailing `/` on folders,
 /// sorted; ignored and hidden files left out, as the agent's own tools see the project.
 fn walk(root: &Path) -> Vec<(String, bool)> {
-    let mut out = Vec::new();
-    let walker = ignore::WalkBuilder::new(root)
-        .hidden(true)
-        .git_ignore(true)
-        .git_global(true)
-        .git_exclude(true)
-        .parents(true)
-        .follow_links(false)
-        .build();
-    for entry in walker.flatten() {
-        if entry.depth() == 0 {
-            continue;
-        }
-        let Ok(rel) = entry.path().strip_prefix(root) else {
-            continue;
-        };
-        let dir = entry.file_type().is_some_and(|t| t.is_dir());
-        let mut path = rel.to_string_lossy().replace('\\', "/");
-        if dir {
-            path.push('/');
-        }
-        out.push((path, dir));
-        if out.len() >= MAX_FILES {
-            break;
-        }
-    }
-    out.sort();
-    out
+    low_core::files::project_files(root, MAX_FILES)
+        .into_iter()
+        .map(|f| (f.path, f.dir))
+        .collect()
 }
 
 fn subsequence(needle: &str, hay: &str) -> bool {

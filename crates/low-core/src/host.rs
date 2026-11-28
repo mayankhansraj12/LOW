@@ -43,6 +43,8 @@ use tokio::sync::{mpsc, oneshot};
 pub const HIBERNATE_AFTER: Duration = Duration::from_secs(10 * 60);
 /// [`HIBERNATE_AFTER`] in low-memory mode.
 pub const HIBERNATE_AFTER_LOW_MEMORY: Duration = Duration::from_secs(3 * 60);
+/// `server.log` sends at most this many lines of a server's log.
+pub const SERVER_LOG_MAX: usize = 500;
 
 /// Builds the model for a session instead of the normal resolution (tests, self-test).
 pub type TargetFactory = Arc<dyn Fn(&ModelRequest) -> anyhow::Result<Target> + Send + Sync>;
@@ -1517,6 +1519,33 @@ impl Host {
     /// Forget an unfinished download and delete its partial files.
     pub fn discard_job(&self, id: JobId) -> bool {
         self.inner.jobs.discard(id)
+    }
+
+    /// Remove a local model (`models.delete`): its entry leaves config.toml, and its file
+    /// is deleted too when `delete_file`. Refused while its server runs or an open session
+    /// uses it.
+    ///
+    /// Seam S3: refuses every model until DATA builds it.
+    pub async fn delete_model(&self, id: &str, delete_file: bool) -> anyhow::Result<()> {
+        let _ = delete_file;
+        anyhow::bail!("{id} cannot be removed here yet")
+    }
+
+    /// The last `lines` lines of a local model's server log (`server.log`), at most
+    /// [`SERVER_LOG_MAX`], oldest first; empty when it has none.
+    ///
+    /// Seam S3: always empty until DATA builds it.
+    pub fn server_log(&self, model: &str, lines: usize) -> Vec<String> {
+        let _ = (model, lines);
+        Vec::new()
+    }
+
+    /// Why config.toml did not read, when it did not, so LOW runs on defaults; what the
+    /// last [`AppEvent::ConfigProblem`] said.
+    ///
+    /// Seam S3: always `None` until DATA builds it.
+    pub fn config_problem(&self) -> Option<low_types::ConfigProblem> {
+        None
     }
 
     /// Start a configured local model's llama-server (Run), or adopt the one already
