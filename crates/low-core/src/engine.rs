@@ -481,6 +481,66 @@ struct Engine {
     usage: Arc<dyn crate::usage::UsageSink>,
     /// The number of the session's last recorded request.
     usage_seq: u32,
+    /// The request `stream_once` last gave up on after it had started: what the provider
+    /// had counted by then, for its caller to record as `partial`.
+    cut: Option<Streamed>,
+}
+
+/// `/stats`: the session's totals, and who pays for them in the words of ui-spec 7.9.
+/// Cache writes and reasoning show only when there were some; a local model's line says
+/// no money.
+fn stats_report(s: &SessionStats, billing: low_types::Billing) -> String {
+    use low_types::Billing;
+    let u = &s.usage;
+    let mut prompt = format!("{} cached", u.cache_read);
+    if u.cache_write > 0 {
+        prompt.push_str(&format!(", {} cache-written", u.cache_write));
+    }
+    let mut output = u.output.to_string();
+    if let Some(r) = u.reasoning.filter(|&r| r > 0) {
+        output.push_str(&format!(" ({r} reasoning)"));
+    }
+    let mut body = format!(
+        "turns {} · requests {} · prompt tokens {} ({prompt}) · output tokens {output}\nreading {:.1}s · writing {:.1}s · tools {:.1}s",
+        s.turns,
+        s.requests,
+        u.prompt_total(),
+        s.read_ms / 1000.0,
+        s.gen_ms / 1000.0,
+        s.tool_ms as f64 / 1000.0
+    );
+    if let Some(r) = s.last_read_tps {
+        body.push_str(&format!("\nlast reading speed {r:.0} tok/s"));
+    }
+    if let Some(g) = s.last_gen_tps {
+        body.push_str(&format!(" · writing speed {g:.1} tok/s"));
+    }
+    let unpriced = match s.unpriced {
+        1 => "1 request has no price".to_string(),
+        n => format!("{n} requests have no price"),
+    };
+    let pays = match billing {
+        Billing::Local => None,
+        Billing::Plan => Some("Included in your ChatGPT plan".to_string()),
+        Billing::Metered if s.requests == 0 => None,
+        Billing::Metered if s.unpriced == 0 => Some(format!("cost {}", money(s.cost_usd))),
+        Billing::Metered if s.unpriced >= s.requests => Some("no price".to_string()),
+        Billing::Metered => Some(format!("cost {} · {unpriced}", money(s.cost_usd))),
+    };
+    if let Some(p) = pays {
+        body.push('\n');
+        body.push_str(&p);
+    }
+    body
+}
+
+/// Money in the words of ui-spec 7.9: `$0.042` below one dollar, `$1.37` from one.
+fn money(usd: f64) -> String {
+    if usd < 0.9995 {
+        format!("${usd:.3}")
+    } else {
+        format!("${usd:.2}")
+    }
 }
 
 /// The built-ins a sub-agent never gets, whatever `[agents] tools` says: it cannot edit,
@@ -705,6 +765,7 @@ impl Engine {
             rate,
             usage,
             usage_seq: 0,
+            cut: None,
         };
         engine.restore_saved();
         engine.problem = engine
@@ -1571,27 +1632,7 @@ impl Engine {
                 });
             }
             Command::Stats => {
-                let s = &self.stats;
-                let mut body = format!(
-                    "turns {} · requests {} · prompt tokens {} ({} cached) · output tokens {}\nreading {:.1}s · writing {:.1}s · tools {:.1}s",
-                    s.turns,
-                    s.requests,
-                    s.usage.prompt_total(),
-                    s.usage.cache_read,
-                    s.usage.output,
-                    s.read_ms / 1000.0,
-                    s.gen_ms / 1000.0,
-                    s.tool_ms as f64 / 1000.0
-                );
-                if let Some(r) = s.last_read_tps {
-                    body.push_str(&format!("\nlast reading speed {r:.0} tok/s"));
-                }
-                if let Some(g) = s.last_gen_tps {
-                    body.push_str(&format!(" · writing speed {g:.1} tok/s"));
-                }
-                if s.cost_usd > 0.0 {
-                    body.push_str(&format!("\ncost ${:.4}", s.cost_usd));
-                }
+                let body = stats_report(&self.stats, self.billing);
                 self.emit(Event::Report {
                     title: "Stats".into(),
                     body,
@@ -1996,33 +2037,20 @@ impl Engine {
         let mut msgs = req.messages.to_vec();
         msgs.push(Message::user_text(COMPACT_INSTRUCTION));
         req.messages = Arc::from(msgs);
+        let (stats, number) = turn.unzip();
         let streamed = match self.stream_once(req, cancel).await {
             Ok(s) => s,
-            Err(TurnEnd::Interrupted { .. }) => return Err("interrupted".into()),
-            Err(TurnEnd::Overflow(m)) | Err(TurnEnd::Error(m)) => return Err(m),
-            Err(TurnEnd::Shutdown) => return Err("shutting down".into()),
-        };
-        let r = self.record_request(
-            UsageKind::Compaction,
-            turn.as_ref().map(|t| t.1),
-            &streamed,
-            false,
-        );
-        match turn {
-            Some((t, _)) => {
-                t.usage.add(&r.usage);
-                t.requests += 1;
-                if let Some(c) = r.cost_usd {
-                    *t.cost_usd.get_or_insert(0.0) += c;
-                }
-                t.unpriced += u32::from(r.unpriced());
-                if let Some(tm) = &streamed.timings {
-                    t.read_ms += tm.prompt_ms;
-                    t.gen_ms += tm.predicted_ms;
-                }
+            Err(end) => {
+                self.count_cut(UsageKind::Compaction, number, stats);
+                return Err(match end {
+                    TurnEnd::Interrupted { .. } => "interrupted".into(),
+                    TurnEnd::Overflow(m) | TurnEnd::Error(m) => m,
+                    TurnEnd::Shutdown => "shutting down".into(),
+                });
             }
-            None => self.stats.absorb_request(&r),
-        }
+        };
+        let r = self.record_request(UsageKind::Compaction, number, &streamed, false);
+        self.count(stats, &r, streamed.timings.as_ref());
         let summary = streamed.message.text();
         if summary.trim().len() < 40 {
             return Err("the model returned an empty summary".into());
@@ -2063,6 +2091,7 @@ impl Engine {
         cancel: &CancellationToken,
     ) -> Result<Streamed, TurnEnd> {
         req.cache_key = Some(low_providers::cache_key(&self.info.id.0));
+        self.cut = None;
         let mut attempt = 0u32;
         let first_attempt = Instant::now();
         let mut this_attempt: Instant;
@@ -2122,6 +2151,9 @@ impl Engine {
         // The request counts in the totals of whoever records it (`absorb`,
         // `absorb_request`), never here: that counted every turn's requests twice.
         let mut served: Option<String> = None;
+        // What the provider has counted so far: a request cut off from here on is still
+        // recorded, with this (`self.cut`).
+        let mut counted = Usage::default();
         let mut ttft_ms: Option<u64> = None;
         let mut blocks: BTreeMap<u32, ContentBlock> = BTreeMap::new();
         // A compaction's summary is not an answer: its text stays here, and only its progress
@@ -2141,12 +2173,28 @@ impl Engine {
                 ms.push(t.elapsed().as_millis() as u64);
             }
         };
+        // The request as far as it got, when it is cut off before its end.
+        macro_rules! cut {
+            () => {
+                Streamed {
+                    message: Message::new(Role::Assistant, Vec::new()),
+                    stop: StopReason::Interrupted,
+                    usage: std::mem::take(&mut counted),
+                    timings: None,
+                    reasoning_ms: std::mem::take(&mut reasoning_ms),
+                    served: served.take(),
+                    retries: attempt,
+                    wall_ms: first_attempt.elapsed().as_millis() as u64,
+                    ttft_ms,
+                }
+            };
+        }
         loop {
             tokio::select! {
                 ev = stream.next() => match ev {
                     Some(Ok(ev)) => match ev {
                         StreamEvent::Started { model } => served = Some(model),
-                        StreamEvent::PromptUsage { .. } => {}
+                        StreamEvent::PromptUsage { usage } => counted = usage,
                         StreamEvent::ReadProgress { processed, total, cached, ms } => {
                             let tok_per_s = if ms > 0.0 { processed.saturating_sub(cached) as f32 / (ms as f32 / 1000.0) } else { 0.0 };
                             let info = ReadProgressInfo { processed, total, cached, tok_per_s };
@@ -2196,27 +2244,32 @@ impl Engine {
                             });
                         }
                     },
-                    Some(Err(ProviderError::Cancelled)) => {
-                        self.live = None;
-                        return Err(TurnEnd::Interrupted { partial: live.text });
-                    }
-                    Some(Err(ProviderError::ContextOverflow(m))) => {
-                        self.live = None;
-                        return Err(TurnEnd::Overflow(m));
-                    }
                     Some(Err(e)) => {
                         self.live = None;
-                        self.provider_failed(&e);
-                        return Err(TurnEnd::Error(e.to_string()));
+                        self.cut = Some(cut!());
+                        return Err(match e {
+                            ProviderError::Cancelled => TurnEnd::Interrupted { partial: std::mem::take(&mut live.text) },
+                            ProviderError::ContextOverflow(m) => TurnEnd::Overflow(m),
+                            e => {
+                                self.provider_failed(&e);
+                                TurnEnd::Error(e.to_string())
+                            }
+                        });
                     }
                     None => {
                         self.live = None;
+                        self.cut = Some(cut!());
                         return Err(TurnEnd::Error("the stream ended unexpectedly".into()));
                     }
                 },
                 op = self.ops.recv() => match op {
                     Some(Op::Interrupt) => cancel.cancel(),
-                    Some(Op::Shutdown) | None => { cancel.cancel(); self.shutdown = true; return Err(TurnEnd::Shutdown); }
+                    Some(Op::Shutdown) | None => {
+                        cancel.cancel();
+                        self.shutdown = true;
+                        self.cut = Some(cut!());
+                        return Err(TurnEnd::Shutdown);
+                    }
                     Some(other) => self.defer(other),
                 },
                 Some(tx) = self.attach_rx.recv() => self.handle_attach(tx),
@@ -2239,7 +2292,8 @@ impl Engine {
     ) -> low_types::UsageRecord {
         use low_types::Billing;
         let parent = self.extras.child.as_ref().map(|c| c.parent.clone());
-        let kind = if parent.is_some() {
+        // A pre-warm is no step of the parent's, and joins no one's totals.
+        let kind = if parent.is_some() && kind != UsageKind::Prewarm {
             UsageKind::SubAgent
         } else {
             kind
@@ -2302,6 +2356,48 @@ impl Engine {
         r
     }
 
+    /// Count a recorded request in the totals it joins: the running turn's `stats`, told to
+    /// frontends (and a sub-agent's parent) as [`Event::Usage`]; outside a turn, the
+    /// session's. Every request of a turn is told, its compactions' included, so a parent's
+    /// turn sums exactly its sub-agent's records.
+    fn count(
+        &mut self,
+        stats: Option<&mut TurnStats>,
+        r: &low_types::UsageRecord,
+        timings: Option<&Timings>,
+    ) {
+        let Some(t) = stats else {
+            self.stats.absorb_request(r);
+            return;
+        };
+        t.usage.add(&r.usage);
+        t.requests += r.requests;
+        if let Some(c) = r.cost_usd {
+            *t.cost_usd.get_or_insert(0.0) += c;
+        }
+        t.unpriced += u32::from(r.unpriced());
+        if let Some(tm) = timings {
+            t.read_ms += tm.prompt_ms;
+            t.gen_ms += tm.predicted_ms;
+        }
+        self.emit(Event::Usage {
+            usage: r.usage.clone(),
+            timings: timings.cloned(),
+            cost_usd: r.cost_usd,
+            unpriced: r.unpriced(),
+        });
+    }
+
+    /// Record and count the request `stream_once` gave up on after it started, if it did:
+    /// `partial`, with what the provider had counted. A request that never started is not
+    /// billed and writes nothing.
+    fn count_cut(&mut self, kind: UsageKind, turn: Option<u32>, stats: Option<&mut TurnStats>) {
+        if let Some(s) = self.cut.take() {
+            let r = self.record_request(kind, turn, &s, true);
+            self.count(stats, &r, None);
+        }
+    }
+
     /// One model step: ready the model, then send it the conversation. Returns the answer
     /// and how many items the request held.
     async fn model_step(
@@ -2323,9 +2419,9 @@ impl Engine {
 
     /// `Op::Prewarm`: read the system prompt and the tools into the local server's cache
     /// while the user types, once per epoch, and only while no other session uses the
-    /// model ([`ModelSource::hold_for_prewarm`]); it never starts a server. Nothing is shown
-    /// or logged. Ops that arrive meanwhile wait for it, except an interrupt or a shutdown,
-    /// which stop it.
+    /// model ([`ModelSource::hold_for_prewarm`]); it never starts a server. Nothing is
+    /// shown: the request is recorded as a `prewarm` and joins no totals. Ops that arrive
+    /// meanwhile wait for it, except an interrupt or a shutdown, which stop it.
     async fn prewarm(&mut self) {
         if !self.cfg.kind.is_local() {
             return;
@@ -2365,19 +2461,51 @@ impl Engine {
         let cancel = CancellationToken::new();
         let provider = self.cfg.provider.clone();
         let c = cancel.clone();
+        // Only what the request was and what it read are kept: the model that answered and
+        // its usage. `None`: it never started.
         let run = async move {
-            if let Ok(mut s) = provider.stream(req, c).await {
-                while let Some(ev) = s.next().await {
-                    if ev.is_err() {
-                        break;
+            let begun = Instant::now();
+            let mut s = provider.stream(req, c).await.ok()?;
+            let mut done = Streamed {
+                message: Message::new(Role::Assistant, Vec::new()),
+                stop: StopReason::Interrupted,
+                usage: Usage::default(),
+                timings: None,
+                reasoning_ms: Vec::new(),
+                served: None,
+                retries: 0,
+                wall_ms: 0,
+                ttft_ms: None,
+            };
+            let mut finished = false;
+            while let Some(ev) = s.next().await {
+                match ev {
+                    Ok(StreamEvent::Started { model }) => done.served = Some(model),
+                    Ok(StreamEvent::PromptUsage { usage }) => done.usage = usage,
+                    Ok(StreamEvent::BlockStart { .. }) => {
+                        done.ttft_ms
+                            .get_or_insert(begun.elapsed().as_millis() as u64);
                     }
+                    Ok(StreamEvent::Finished {
+                        stop,
+                        usage,
+                        timings,
+                        ..
+                    }) => {
+                        (done.stop, done.usage, done.timings) = (stop, usage, timings);
+                        finished = true;
+                    }
+                    Ok(_) => {}
+                    Err(_) => break,
                 }
             }
+            done.wall_ms = begun.elapsed().as_millis() as u64;
+            Some((done, finished))
         };
         tokio::pin!(run);
-        loop {
+        let ran = loop {
             tokio::select! {
-                _ = &mut run => break,
+                r = &mut run => break r,
                 op = self.ops.recv() => match op {
                     Some(Op::Interrupt) => cancel.cancel(),
                     Some(Op::Shutdown) | None => {
@@ -2389,6 +2517,9 @@ impl Engine {
                 Some(tx) = self.attach_rx.recv() => self.handle_attach(tx),
                 ev = next_local(&mut self.extras.local_events) => self.local_event(ev),
             }
+        };
+        if let Some((s, finished)) = ran {
+            self.record_request(UsageKind::Prewarm, None, &s, !finished);
         }
         source.prewarmed(&model);
     }
@@ -2855,6 +2986,9 @@ impl Engine {
                 Some(end) => Err(end),
                 None => self.model_step(&cancel).await,
             };
+            if stepped.is_err() {
+                self.count_cut(UsageKind::Turn, Some(turn), Some(&mut stats));
+            }
             let (streamed, included) = match stepped {
                 Ok(s) => s,
                 Err(TurnEnd::Interrupted { partial }) => {
@@ -2905,28 +3039,16 @@ impl Engine {
             };
 
             self.ctx.observe_usage(&streamed.usage, included);
-            stats.usage.add(&streamed.usage);
-            let cost = self.rate.as_ref().and_then(|p| p.cost(&streamed.usage));
-            let unpriced = self.billing == low_types::Billing::Metered && cost.is_none();
-            if let Some(c) = cost {
-                *stats.cost_usd.get_or_insert(0.0) += c;
-            }
-            stats.unpriced += u32::from(unpriced);
-            stats.requests += 1;
-            if let Some(t) = &streamed.timings {
-                stats.read_ms += t.prompt_ms;
-                stats.gen_ms += t.predicted_ms;
-                if let Some(tps) = t.read_tps().filter(|_| t.prompt_n >= 256) {
-                    self.ctx.set_read_tps(tps);
-                }
+            // Priced by the model that answered; in a sub-agent, a `sub_agent` record its
+            // parent's turn counts through the `Event::Usage` this tells.
+            let r = self.record_request(UsageKind::Turn, Some(turn), &streamed, false);
+            self.count(Some(&mut stats), &r, streamed.timings.as_ref());
+            if let Some(t) = &streamed.timings
+                && let Some(tps) = t.read_tps().filter(|_| t.prompt_n >= 256)
+            {
+                self.ctx.set_read_tps(tps);
             }
             stats.timings = streamed.timings.clone();
-            self.emit(Event::Usage {
-                usage: streamed.usage.clone(),
-                timings: streamed.timings.clone(),
-                cost_usd: cost,
-                unpriced,
-            });
 
             let has_tools = streamed.message.has_tool_uses();
             let empty = streamed.message.content.is_empty();
@@ -3633,6 +3755,8 @@ impl Engine {
         let mut wrote: Vec<String> = Vec::new();
         let mut prompt_tokens: u64 = 0;
         let mut steps: u32 = 0;
+        // The child sums its conversation up: the request it makes is no step.
+        let mut summing = false;
         let mut ended: Option<StopReason> = None;
         let mut gone = false;
 
@@ -3682,8 +3806,10 @@ impl Engine {
                                 chunk: format!("  failed: {detail}\n"),
                             });
                         }
+                        Event::CompactionStarted(_) => summing = true,
+                        Event::CompactionFinished { .. } => summing = false,
                         Event::Usage { usage, timings, cost_usd, unpriced } => {
-                            steps += 1;
+                            steps += u32::from(!summing);
                             prompt_tokens += usage.prompt_total();
                             stats.usage.add(&usage);
                             stats.requests += 1;
@@ -8679,13 +8805,21 @@ mod tests {
         let loaded = crate::session::load(&session_log(&paths, &dir, &snap)).unwrap();
         assert_eq!((loaded.stats.turns, loaded.stats.requests), (2, 4));
         assert_eq!(loaded.stats.usage, live.stats.usage);
-        assert_eq!(loaded.usage_seq, 1);
+        assert_eq!(loaded.usage_seq, 4);
 
-        // The `/compact` is the one request recorded so far (turn requests: RECORD lane).
+        // One record per request: the three of the turns, then the `/compact`.
         let records = sink.records();
-        assert_eq!(records.len(), 1, "{records:?}");
-        let r = &records[0];
-        assert_eq!((r.kind, r.turn, r.seq), (UsageKind::Compaction, None, 1));
+        let seen: Vec<_> = records.iter().map(|r| (r.kind, r.turn, r.seq)).collect();
+        assert_eq!(
+            seen,
+            [
+                (UsageKind::Turn, Some(1), 1),
+                (UsageKind::Turn, Some(1), 2),
+                (UsageKind::Turn, Some(2), 3),
+                (UsageKind::Compaction, None, 4),
+            ]
+        );
+        let r = &records[3];
         assert_eq!(r.session.as_ref(), Some(&snap.session.id));
         assert_eq!(r.billing, low_types::Billing::Local);
         assert_eq!(r.served, None, "the mock answers as the model asked for");
@@ -8730,8 +8864,8 @@ mod tests {
         let stats = finished_stats(&second);
         assert_eq!(stats.requests, 2, "the summary and the answer");
         let records = sink.records();
-        assert_eq!(records.len(), 1, "{records:?}");
-        let summary = &records[0];
+        assert_eq!(records.len(), 3, "{records:?}");
+        let summary = &records[1];
         assert_eq!(summary.kind, UsageKind::Compaction);
         assert_eq!(summary.turn, Some(2), "the turn it ran in");
         let answer_input = stats.usage.input - summary.usage.input;
@@ -8756,7 +8890,7 @@ mod tests {
         assert_eq!(loaded.stats.requests, 4);
         assert_eq!(loaded.stats.usage, live.stats.usage);
         assert!((loaded.stats.cost_usd - live.stats.cost_usd).abs() < 1e-12);
-        assert_eq!(loaded.usage_seq, 2);
+        assert_eq!(loaded.usage_seq, 4);
         let resumed = spawn(EngineConfig {
             resume: Some(loaded),
             ..config(
