@@ -277,7 +277,7 @@ impl Jobs {
     }
 
     /// Start `spec`; `after(config_changed)` runs once it is done, before `Finished` is
-    /// sent. A download already running for the same spec is returned instead.
+    /// sent. A download or a bench already running for the same spec is returned instead.
     pub fn start(
         self: &Arc<Self>,
         spec: JobSpec,
@@ -287,7 +287,7 @@ impl Jobs {
         let cancel = CancellationToken::new();
         let id = {
             let mut st = self.state.lock().unwrap();
-            if matches!(spec, JobSpec::Pull { .. })
+            if matches!(spec, JobSpec::Pull { .. } | JobSpec::Bench { .. })
                 && let Some((id, _)) = st.running.iter().find(|(_, r)| r.spec == spec)
             {
                 return *id;

@@ -118,7 +118,8 @@ pub async fn run(cmd: LocalCmd, paths: &Paths, cfg: &Config) -> anyhow::Result<E
         }
         LocalCmd::List => list_models(paths, cfg),
         LocalCmd::Catalog => catalog_cmd(cfg).await,
-        // Seam S2: GATE measures the model (`low_core::bench`); until then this fails.
+        // Uses the model's server when it runs (another LOW's too), else starts one for the
+        // measurement and stops it after.
         LocalCmd::Bench { model } => {
             let cancel = low_providers::CancellationToken::new();
             let r = low_core::bench::run(paths, cfg, &model, &cancel).await?;
