@@ -10,8 +10,8 @@
 //! layers, and deny still wins over ask, and ask over allow. Any other value is taken from
 //! the highest layer that sets it.
 //!
-//! A project file holds only what belongs to a session: `default_effort`, `[permissions]`,
-//! `[context]`, `[memory]` and `[anthropic]`. Anything else is an error that names it and
+//! A project file holds only what belongs to a session: `default_model`, `default_effort`,
+//! `[permissions]`, `[context]`, `[memory]` and `[anthropic]`. Anything else is an error that names it and
 //! the file, so a typo is not silently ignored.
 
 use super::{Config, ConfigError, edit};
@@ -30,11 +30,11 @@ pub fn local_file(dir: &Path) -> PathBuf {
 }
 
 /// Top-level values a project file may set.
-const VALUES: &[&str] = &["default_effort"];
+const VALUES: &[&str] = &["default_model", "default_effort"];
 /// Tables a project file may hold.
 const TABLES: &[&str] = &["permissions", "context", "memory", "anthropic"];
 /// What config.toml holds that is the user's or the computer's, not a project's.
-const CONFIG_ONLY: &[&str] = &["default_model", "ui", "app", "providers", "local", "keys"];
+const CONFIG_ONLY: &[&str] = &["ui", "app", "providers", "local", "keys"];
 /// Lists in `[permissions]` that add up across layers.
 const RULE_LISTS: &[&str] = &["allow", "ask", "deny", "add_dirs"];
 
@@ -67,8 +67,8 @@ fn bad(path: &Path, message: String) -> ConfigError {
 /// set, and every value must have the type config.toml gives it.
 pub fn parse_layer(text: &str, path: &Path) -> Result<Layer, ConfigError> {
     let table: toml::Table = toml::from_str(text).map_err(|e| bad(path, e.to_string()))?;
-    let allowed = "a project's settings hold only default_effort, [permissions], [context], \
-                   [memory] and [anthropic]";
+    let allowed = "a project's settings hold only default_model, default_effort, \
+                   [permissions], [context], [memory] and [anthropic]";
     for (key, value) in &table {
         let known = TABLES.contains(&key.as_str()) || VALUES.contains(&key.as_str());
         if !known {
@@ -178,6 +178,14 @@ pub fn apply(cfg: &Config, layers: &[Layer]) -> Result<Config, ConfigError> {
                 ("context", Some(t)) => out.context = section(&out.context, t, &[], file)?,
                 ("memory", Some(t)) => out.memory = section(&out.memory, t, &[], file)?,
                 ("anthropic", Some(t)) => out.anthropic = section(&out.anthropic, t, &[], file)?,
+                ("default_model", None) => {
+                    out.default_model = Some(
+                        value
+                            .clone()
+                            .try_into()
+                            .map_err(|e| bad(file, format!("{e}")))?,
+                    )
+                }
                 ("default_effort", None) => {
                     out.default_effort = Some(
                         value
@@ -279,15 +287,40 @@ mod tests {
     }
 
     #[test]
+    fn a_project_may_name_its_own_default_model() {
+        let d = dir("model");
+        let mut cfg = Config::default();
+        cfg.default_model = Some("anthropic/claude-opus-5-5".into());
+        std::fs::write(
+            settings_file(&d),
+            "default_model = \"local/granite-4.2-3b\"\n",
+        )
+        .unwrap();
+        let out = layered(&cfg, &d, true).unwrap();
+        assert_eq!(out.default_model.as_deref(), Some("local/granite-4.2-3b"));
+        std::fs::write(local_file(&d), "default_model = \"openai/gpt-6.2\"\n").unwrap();
+        let out = layered(&cfg, &d, true).unwrap();
+        assert_eq!(
+            out.default_model.as_deref(),
+            Some("openai/gpt-6.2"),
+            "local wins"
+        );
+        let out = layered(&cfg, &d, false).unwrap();
+        assert_eq!(
+            out.default_model, cfg.default_model,
+            "untrusted: config.toml's"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn unknown_tables_and_wrong_types_name_the_file() {
         let d = dir("errors");
         let cfg = Config::default();
         for (text, says) in [
             ("[ui]\ntheme = \"x\"\n", "[ui] belongs in config.toml"),
-            (
-                "default_model = \"local/x\"\n",
-                "`default_model` belongs in config.toml",
-            ),
+            ("[local]\nport = 1\n", "[local] belongs in config.toml"),
+            ("default_model = 3\n", "default_model"),
             ("[permisions]\nallow = []\n", "unknown table [permisions]"),
             ("colour = \"red\"\n", "unknown setting `colour`"),
             ("permissions = 1\n", "must be a table"),
