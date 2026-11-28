@@ -2,28 +2,106 @@ import LowModels
 import LowProtocol
 import SwiftUI
 
-/// Model, mode, phase and the context meter in one line. (Package S4 adds the meter
-/// capsule, its popover, speeds and the elapsed time, shown only while busy.)
+/// The chat status line (ui-spec 5.18): one line under the composer, `status_line` high, as
+/// wide as the column, side padding 6, `small` type, and 8 below it. At the left what the
+/// session is doing; at the right its speeds or cost, and the context meter.
 public struct StatusBarView: View {
     let model: StatusModel
+    @Environment(\.look) private var look
 
     public init(model: StatusModel) {
         self.model = model
     }
 
     public var body: some View {
-        if let status = model.status {
-            HStack(spacing: 12) {
-                Text(status.model)
-                Text(status.mode.rawValue)
-                Text(status.busy ? status.phaseLabel ?? status.phase.rawValue : "ready")
-                Spacer()
-                Text("\(status.meter.used) of \(status.meter.window) tokens")
+        if model.status != nil {
+            DockColumn {
+                HStack(spacing: Tokens.Space.sp8) {
+                    StatusLineView(model: model)
+                        .layoutPriority(1)
+                    Spacer(minLength: Tokens.Space.sp8)
+                    if let rates = model.rates {
+                        // Speeds and cost are the first thing dropped when space is short.
+                        Text(rates)
+                            .lowFont(.small, tabular: true)
+                            .foregroundStyle(look.color(.textMuted))
+                            .lineLimit(1)
+                            .fixedSize()
+                            .layoutPriority(-1)
+                    }
+                    ContextMeterView(model: model)
+                }
+                .padding(.horizontal, Tokens.Space.sp6)
+                .frame(height: look.size.statusLine)
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 6)
+            .padding(.bottom, Tokens.Space.sp8)
+        }
+    }
+}
+
+/// The left side of the status line. Its time counts from `phase_since`; a timeline
+/// redraws it once a second, and exists only while the line shows a time.
+struct StatusLineView: View {
+    let model: StatusModel
+    @Environment(\.look) private var look
+
+    var body: some View {
+        if let hint = model.hint {
+            Text(hint)
+                .lowFont(.small)
+                .foregroundStyle(look.color(.textMuted))
+                .lineLimit(1)
+                .accessibility(A11yDescriptor(.status, A11y.text(hint)), grouping: .combine)
+        } else if model.ticks {
+            TimelineView(.periodic(from: model.phaseSince, by: 1)) { context in
+                StatusLineText(line: model.line(at: context.date))
+            }
+        } else {
+            StatusLineText(line: model.line(at: Date()))
+        }
+    }
+}
+
+/// A status line's glyph, text and muted detail, and "Esc stops" while the turn can be
+/// stopped.
+struct StatusLineText: View {
+    let line: ChatStatusLine?
+    @Environment(\.look) private var look
+
+    var body: some View {
+        if let line {
+            HStack(spacing: Tokens.Space.sp6) {
+                glyph(line.glyph)
+                (Text(line.text).foregroundStyle(look.color(.text))
+                    + Text(line.detail).foregroundStyle(look.color(.textMuted)))
+                    .lowFont(.small, tabular: true)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if line.stops {
+                    HStack(spacing: Tokens.Space.sp4) {
+                        Keycap(.stopTurn)
+                        Text("stops").lowFont(.small).foregroundStyle(look.color(.textMuted))
+                    }
+                    .fixedSize()
+                }
+            }
+            .accessibility(A11yDescriptor(.status, A11y.text(line.spoken)), grouping: .combine)
+        }
+    }
+
+    /// The spinner, 14, in `accent`: 8 steps a second, 4 while a local model reads.
+    @ViewBuilder private func glyph(_ glyph: ChatStatusGlyph?) -> some View {
+        switch glyph {
+        case .spinner?:
+            Spinner(.statusLine, isAnimating: true)
+        case .spinnerReading?:
+            Spinner(.statusLine, isAnimating: true, isReading: true)
+        case .approval?:
+            LowGlyph(.diamondFilled).foregroundStyle(look.color(.warning))
+        case .question?:
+            LowGlyph(.diamondDot).foregroundStyle(look.color(.warning))
+        case nil:
+            EmptyView()
         }
     }
 }
