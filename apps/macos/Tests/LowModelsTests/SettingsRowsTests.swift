@@ -202,11 +202,6 @@ struct SettingsRowsTests {
 
     @Test("rows whose place the host does not have send nothing and say why")
     func unavailable() async throws {
-        let (host, model) = try await SettingsFixture.playing()
-        let row = try #require(SettingsCatalog.row("app.check_updates"))
-        #expect(model.unavailableReason(row)?.contains("check_updates") == true)
-        await model.change(row, to: "weekly")
-        #expect(host.calls.isEmpty)
         let renderer = try #require(SettingsCatalog.row("advanced.renderer"))
         #expect(renderer.eguiOnly)
         #expect(!SettingsCatalog.rows(in: .advanced).contains(renderer))

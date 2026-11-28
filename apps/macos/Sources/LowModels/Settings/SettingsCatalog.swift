@@ -265,9 +265,8 @@ public enum SettingsCatalog {
             store: .none),
         SettingRow(
             "app.check_updates", .general, label: "Check for updates",
-            detail: "LOW makes no network requests of its own unless you turn this on.",
-            control: .picker([SettingChoice("never", "Never"), SettingChoice("weekly", "Weekly")]),
-            store: .unavailable("[app] check_updates")),
+            detail: "LOW asks its releases page only when you click.", control: .actions,
+            store: .none),
     ]
 
     // MARK: - Appearance
