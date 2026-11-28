@@ -201,7 +201,14 @@ impl Shell {
         if !self.started {
             self.started = true;
             self.bus.waker().set(&ctx);
-            theme::apply(&ctx, self.look());
+            let look = self.look();
+            let low_memory = look.low_memory;
+            theme::apply(&ctx, look);
+            if low_memory {
+                // Told once, ever (ui-spec.md 10.3).
+                let fx = self.model.tell_low_memory();
+                self.queued.extend(fx);
+            }
         }
         let queued = std::mem::take(&mut self.queued);
         self.run(queued, &ctx);
@@ -378,14 +385,26 @@ impl Shell {
         self.run(fx, ctx);
     }
 
+    /// How often streamed text is drawn at most: 30 a second, 20 in low-memory mode.
+    fn stream_fps(&self) -> u32 {
+        let t = low_view::tokens::Tokens::get();
+        if self.look().low_memory {
+            t.low_memory.stream_fps
+        } else {
+            t.motion.stream_fps
+        }
+    }
+
     /// config.toml changed: the look of `[app]` and `[low_memory]`, and the transcripts'
     /// settings, follow.
     fn config_changed(&mut self, ctx: &egui::Context) {
+        let fps = self.stream_fps();
         let settings = transcript_settings(&self.exec.host().config().app);
         for v in self.views.values_mut() {
             v.ui.set_transcript_settings(settings);
-            // `[keys]` may have changed too.
+            // `[keys]` and low-memory mode may have changed too.
             v.ui.set_keymap(self.model.keymap.clone());
+            v.feed.set_stream_fps(fps);
         }
         theme::apply(ctx, self.look());
         self.cache.clear();
@@ -506,6 +525,7 @@ impl Shell {
             ctx,
         );
         let feed = Feed::start(self.exec.runtime(), self.bus.waker().clone(), events);
+        feed.set_stream_fps(self.stream_fps());
         self.views.insert(
             id,
             View {

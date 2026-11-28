@@ -672,6 +672,32 @@ fn open_sessions_and_the_layout_survive_a_restart() {
     assert!(!next.layout.sidebar.visible);
 }
 
+/// Low-memory mode on: a neutral toast says so once, ever (ui-spec.md 10.3); streamed text
+/// is then drawn 20 times a second.
+#[test]
+fn low_memory_mode_is_told_once() {
+    let mut env = Env::new("lowmem", Vec::new());
+    std::fs::create_dir_all(&env.paths.config).unwrap();
+    std::fs::write(env.paths.config_file(), "[app]\nlow_memory = \"on\"\n").unwrap();
+    env.host.reload_config().unwrap();
+    let p = env.folder("small");
+    let state_file = low_app::persist::path(&env.paths);
+    let shell = env.shell(AppModel::new(true), p, Some(state_file.clone()));
+    let mut h = harness(shell);
+    h.run();
+    assert!(has_text(
+        &h,
+        "Low-memory mode is on to leave room for the model."
+    ));
+    h.state_mut().finish();
+    drop(h);
+    let saved = low_app::persist::load(&state_file);
+    assert!(saved.low_memory_told);
+    let mut next = AppModel::new(true);
+    next.start(&saved);
+    assert!(next.tell_low_memory().is_empty(), "not again");
+}
+
 // ---------------------------------------------------------------------------------------
 // The frame drawn straight from model fixtures (the E2 checks of ui-spec.md 12.4).
 

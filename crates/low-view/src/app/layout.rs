@@ -246,6 +246,9 @@ pub struct SavedState {
     pub recent: Vec<SessionId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowSize>,
+    /// The user was told low-memory mode is on (ui-spec.md 10.3): they are told once.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub low_memory_told: bool,
     pub sidebar: SidebarState,
     pub inspector: InspectorState,
     /// How each open session was shown, when not in the rich view.
@@ -262,6 +265,7 @@ impl Default for SavedState {
             collapsed: Vec::new(),
             recent: Vec::new(),
             window: None,
+            low_memory_told: false,
             sidebar: SidebarState::default(),
             inspector: InspectorState::default(),
             views: BTreeMap::new(),
@@ -299,6 +303,7 @@ mod tests {
                 width: 1200.0,
                 height: 800.0,
             }),
+            low_memory_told: true,
             sidebar: SidebarState {
                 width: 300.0,
                 visible: false,

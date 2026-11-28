@@ -1945,6 +1945,31 @@ mod tests {
     }
 
     #[test]
+    fn low_memory_mode_is_told_once_ever() {
+        let mut m = workspace();
+        assert_eq!(m.tell_low_memory(), [Effect::SaveState]);
+        assert_eq!(
+            m.toasts.back().map(|t| t.text.as_str()),
+            Some(super::super::model::LOW_MEMORY_ON)
+        );
+        assert!(m.tell_low_memory().is_empty(), "once");
+        // And after a restart.
+        let saved = m.saved();
+        assert!(saved.low_memory_told);
+        let text = toml::to_string(&saved).unwrap();
+        let back: SavedState = toml::from_str(&text).unwrap();
+        let mut again = AppModel::new(true);
+        again.start(&back);
+        assert!(again.tell_low_memory().is_empty());
+        assert!(
+            !toml::to_string(&AppModel::new(true).saved())
+                .unwrap()
+                .contains("low_memory_told"),
+            "left out until told"
+        );
+    }
+
+    #[test]
     fn the_old_message_goes_into_the_composer_and_a_config_problem_is_kept() {
         let mut m = workspace();
         let fx = ui(

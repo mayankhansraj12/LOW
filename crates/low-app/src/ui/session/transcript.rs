@@ -333,7 +333,7 @@ struct Cx<'a> {
 pub struct Transcript {
     follow: Follow,
     rows: Vec<RowInfo>,
-    rows_key: Option<(u64, Option<u64>, ToolSteps, bool, usize)>,
+    rows_key: Option<(u64, Option<u64>, ToolSteps, bool, usize, usize)>,
     heights: Vec<Option<Height>>,
     cache: HashMap<usize, Cached>,
     blocks: Blocks,
@@ -357,6 +357,13 @@ pub struct Transcript {
     frame: u64,
     /// The previous (false) or next (true) message of the user's was asked for.
     to_user: Option<bool>,
+    /// The first cell shown: the window holds the last 200 cells (100 in low-memory mode)
+    /// and the pages loaded with "Show 100 earlier messages" (ui-spec.md 6.1.3, 10.3).
+    shown_from: usize,
+    /// Cells loaded beyond the window with "Show earlier".
+    extra: usize,
+    /// "Show earlier" adds this many.
+    page: usize,
 }
 
 impl Default for Transcript {
@@ -367,6 +374,8 @@ impl Default for Transcript {
 
 /// A waiting card's height before it is first measured.
 const PENDING_ESTIMATE: f32 = 160.0;
+/// The row of "Show 100 earlier messages".
+const EARLIER_H: f32 = 32.0;
 
 impl Transcript {
     pub fn new() -> Transcript {
@@ -390,7 +399,20 @@ impl Transcript {
             stats: FrameStats::default(),
             frame: 0,
             to_user: None,
+            shown_from: 0,
+            extra: 0,
+            page: 0,
         }
+    }
+
+    /// How many cells come before the first one shown.
+    pub fn hidden(&self) -> usize {
+        self.rows.first().map_or(0, |r| r.first)
+    }
+
+    /// Show `cells` more of the earlier cells, as "Show 100 earlier messages" shows a page.
+    pub fn show_earlier(&mut self, cells: usize) {
+        self.extra += cells;
     }
 
     pub fn follow(&self) -> &Follow {
@@ -473,6 +495,20 @@ impl Transcript {
             width,
             compact,
             env: env.finish(),
+        };
+        // The window of cells shown: it moves on with new cells while the view follows them,
+        // and never hides what is being read.
+        let (window, page) = if look.low_memory {
+            (t.low_memory.transcript_window, t.low_memory.transcript_page)
+        } else {
+            (t.limits.transcript_window, t.limits.transcript_page)
+        };
+        self.page = page;
+        let want = state.cells.len().saturating_sub(window + self.extra);
+        self.shown_from = if self.follow.following() {
+            want
+        } else {
+            self.shown_from.min(want)
         };
         self.sync_rows(state, settings.tool_steps);
         self.detect_content(state);
@@ -722,6 +758,7 @@ impl Transcript {
             steps,
             state.busy,
             state.cells.len(),
+            self.shown_from,
         );
         if self.rows_key == Some(key) {
             return;
@@ -737,8 +774,14 @@ impl Transcript {
             ToolSteps::Grouped => group::rows(cells, state.pending.front()),
             _ => (0..cells.len()).map(Row::Cell).collect(),
         };
+        let from = self.shown_from;
         let mut rows: Vec<RowInfo> = grouped
             .into_iter()
+            // The rows of the window: a group that reaches into it is shown whole.
+            .filter(|row| match row {
+                Row::Cell(i) => *i >= from,
+                Row::Group(g) => g.cells.end > from,
+            })
             .map(|row| {
                 let (first, end) = match &row {
                     Row::Cell(i) => (*i, *i + 1),
@@ -886,6 +929,9 @@ impl Transcript {
     ) -> (Vec<f32>, f32, Option<f32>) {
         let pad = look.tokens().space.sp16;
         let mut y = pad;
+        if self.hidden() > 0 {
+            y += EARLIER_H + look.size.block_gap;
+        }
         let mut pos = Vec::with_capacity(self.rows.len());
         for (k, r) in self.rows.iter().enumerate() {
             y += self.gap(k, look);
@@ -1271,6 +1317,22 @@ impl Transcript {
         );
         self.list_id = Some(list.unique_id());
         let _ = vp.left();
+        let hidden = self.hidden();
+        if hidden > 0 {
+            let pad = cx.look.tokens().space.sp16;
+            let rect =
+                Rect::from_min_size(pos2(plan.col_left, top + pad), vec2(cx.width, EARLIER_H));
+            if earlier(
+                &mut list,
+                rect,
+                cx.look,
+                hidden.min(self.page),
+                cx.state.cells.len(),
+            ) {
+                self.show_earlier(self.page);
+                ui.ctx().request_repaint();
+            }
+        }
         let n = self.rows.len();
         let lo = vp.top();
         let hi = vp.bottom();
@@ -1429,7 +1491,13 @@ impl Transcript {
                             *e = (words, now);
                         } else {
                             // No sooner than streamed text is drawn anyway.
-                            let frame = 1.0 / f64::from(Tokens::get().motion.stream_fps.max(1));
+                            let t = Tokens::get();
+                            let fps = if look.low_memory {
+                                t.low_memory.stream_fps
+                            } else {
+                                t.motion.stream_fps
+                            };
+                            let frame = 1.0 / f64::from(fps.max(1));
                             ui.ctx().request_repaint_after_secs(due.max(frame) as f32);
                         }
                     }
@@ -1564,6 +1632,39 @@ fn anchor_at(rows: &[RowInfo], pos: &[f32], offset: f32) -> Anchor {
         cell: rows[k].first,
         offset: offset - pos[k],
     }
+}
+
+/// The button that shows a page of earlier cells: "Show 100 earlier messages".
+pub fn earlier_title(count: usize) -> String {
+    let n = low_view::format::count(count as u64);
+    if count == 1 {
+        format!("Show {n} earlier message")
+    } else {
+        format!("Show {n} earlier messages")
+    }
+}
+
+/// "Earlier messages" (ui-spec.md 5.19): a centred ghost button, "Show 100 earlier
+/// messages", and "1,240 in all" in `small` `text_muted`. Returns whether it was clicked.
+fn earlier(ui: &mut Ui, rect: Rect, look: &Look, count: usize, total: usize) -> bool {
+    use crate::ui::theme::{Fit, Type};
+    let c = look.colors();
+    let title = earlier_title(count);
+    let all = format!("{} in all", low_view::format::count(total as u64));
+    let mut child = ui.new_child(
+        UiBuilder::new()
+            .max_rect(rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    let button = crate::ui::widgets::Button::new(title).ghost().small();
+    let g = look.layout(ui.ctx(), &all, Type::Small, c.text_muted, Fit::Extend);
+    let gap = look.tokens().space.sp8;
+    let w = button.width(&child) + gap + g.size().x;
+    child.add_space(((rect.width() - w) / 2.0).max(0.0));
+    let clicked = child.add(button).clicked();
+    child.add_space(gap);
+    child.add(egui::Label::new(g).selectable(false));
+    clicked
 }
 
 fn pending_id(state: &AppState) -> Option<u64> {

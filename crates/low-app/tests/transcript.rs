@@ -915,6 +915,48 @@ fn big(cells: usize, rec: &Recorder) -> Harness<'static, SessionUi> {
     h
 }
 
+/// The window of cells (ui-spec.md 6.1.3, 10.3): the last 200, or 100 in low-memory mode,
+/// then a page more (100, or 50) for each click on "Show earlier", the view staying on
+/// what it showed.
+#[test]
+fn the_transcript_holds_a_window_of_cells_and_shows_earlier_pages() {
+    let rec = Recorder::default();
+    let mut h = big(260, &rec);
+    h.run_ok();
+    assert_eq!(h.state().transcript().hidden(), 60);
+    h.get_by_role_and_label(Role::List, "Conversation").focus();
+    h.run_ok();
+    h.key_press(Key::Home);
+    h.run_ok();
+    h.get_by_label("Show 60 earlier messages").click();
+    h.run_ok();
+    assert_eq!(h.state().transcript().hidden(), 0);
+    assert!(h.query_by_label("Show 60 earlier messages").is_none());
+    assert!(
+        !h.state().transcript().follow().following(),
+        "the view stays where it was"
+    );
+
+    // Low-memory mode: 100 cells, 50 more a page.
+    let dir = tmp("low-memory");
+    let mut ui = SessionUi::new(&snapshot(false), Box::new(rec.clone()), options(&dir));
+    ui.set_embedded(true);
+    let look = low_app::ui::theme::Look::new(&low_view::theme::low_dark()).with_low_memory(true);
+    let mut h = Harness::builder()
+        .with_size(vec2(1000.0, 760.0))
+        .with_max_steps(40)
+        .with_context_setup(move |ctx| low_app::ui::theme::apply(ctx, look))
+        .build_ui_state(|ui, s: &mut SessionUi| s.show(ui), ui);
+    for i in 0..130 {
+        h.state_mut().apply(&user(2 * i, &format!("Question {i}")));
+        h.state_mut().apply(&answer(2 * i + 1, "An answer."));
+    }
+    h.run_ok();
+    assert_eq!(h.state().transcript().hidden(), 160);
+    assert!(h.query_by_label("Show 50 earlier messages").is_some());
+    assert!(h.query_by_label("260 in all").is_some());
+}
+
 fn assert_within_view_and_overscan(h: &Harness<'_, SessionUi>) {
     let s = h.state().transcript().stats();
     let lo = s.offset - s.view;
@@ -933,6 +975,14 @@ fn with_10000_cells_only_the_rows_near_the_view_are_laid_out() {
     let rec = Recorder::default();
     let mut h = big(10_000, &rec);
     assert_eq!(h.state().state.cells.len(), 10_000);
+    h.run_ok();
+    // The window holds the last 200 cells (ui-spec.md 6.1.3), the rest a click away.
+    assert_eq!(h.state().transcript().stats().rows, 200);
+    assert_eq!(h.state().transcript().hidden(), 9_800);
+    assert!(h.query_by_label("Show 100 earlier messages").is_some());
+    assert!(h.query_by_label("10,000 in all").is_some());
+    // Every page loaded: the rows near the view only are laid out.
+    h.state_mut().show_earlier(10_000);
     h.run_ok();
     let s = h.state().transcript().stats().clone();
     assert_eq!(s.rows, 10_000);

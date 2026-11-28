@@ -297,6 +297,12 @@ impl SessionUi {
         &self.transcript
     }
 
+    /// Show `cells` more of the session's earlier cells than the transcript's window
+    /// holds (a page is what "Show 100 earlier messages" adds).
+    pub fn show_earlier(&mut self, cells: usize) {
+        self.transcript.show_earlier(cells);
+    }
+
     /// The composer's draft.
     pub fn draft(&self) -> &str {
         &self.input

@@ -10,7 +10,7 @@
 use low_core::engine::EngineHandle;
 use low_types::{AppEvent, Event, OpenSession, ProjectId, SessionId, Snapshot};
 use low_view::app::AppAction;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -166,6 +166,8 @@ pub struct Feed {
     queue: Mutex<Vec<Event>>,
     visible: AtomicBool,
     frames: Mutex<Frames>,
+    /// Streamed text's frame in microseconds; 0: [`STREAM_FRAME`].
+    stream_frame_us: AtomicU64,
 }
 
 /// When the window last took the events (a frame), and the frame asked for since.
@@ -198,6 +200,21 @@ impl Feed {
         feed
     }
 
+    /// Draw streamed text at most `fps` times a second: 30, or 20 in low-memory mode
+    /// (ui-spec.md 10.3).
+    pub fn set_stream_fps(&self, fps: u32) {
+        let us = 1_000_000 / u64::from(fps.max(1)) + 1;
+        self.stream_frame_us.store(us, Ordering::Relaxed);
+    }
+
+    /// How often streamed text is drawn at most.
+    pub fn stream_frame(&self) -> Duration {
+        match self.stream_frame_us.load(Ordering::Relaxed) {
+            0 => STREAM_FRAME,
+            us => Duration::from_micros(us),
+        }
+    }
+
     /// Queue an event; returns when the window should draw (`None`: not on screen, or a
     /// frame is asked for already).
     pub fn push(&self, ev: Event) -> Option<Duration> {
@@ -205,7 +222,7 @@ impl Feed {
     }
 
     /// [`Feed::push`] at a given time. Anything but streamed text is drawn at once.
-    /// Streamed text is drawn no sooner than [`STREAM_FRAME`] after the last frame
+    /// Streamed text is drawn no sooner than [`Feed::stream_frame`] after the last frame
     /// (ui-spec.md 7.6), counted from that frame rather than from the text, and one request
     /// covers all the text that arrives before the frame it asked for.
     pub fn push_at(&self, ev: Event, now: Instant) -> Option<Duration> {
@@ -217,10 +234,11 @@ impl Feed {
         if !delta {
             return Some(Duration::ZERO);
         }
+        let frame = self.stream_frame();
         let mut f = self.frames.lock().unwrap();
         let due = match f.taken {
-            Some(t) => (t + STREAM_FRAME).max(now),
-            None => now + STREAM_FRAME,
+            Some(t) => (t + frame).max(now),
+            None => now + frame,
         };
         if f.asked.is_some_and(|a| a <= due) {
             return None;
@@ -333,5 +351,17 @@ mod tests {
             per_second >= 25.0,
             "and the text keeps coming: {per_second}"
         );
+    }
+
+    #[test]
+    fn low_memory_mode_draws_streamed_text_20_times_a_second() {
+        let f = Feed::default();
+        f.set_visible(true);
+        f.set_stream_fps(20);
+        assert_eq!(f.stream_frame(), Duration::from_micros(50_001));
+        let t0 = Instant::now();
+        f.take_at(t0);
+        let due = f.push_at(text(0, "a"), t0).unwrap();
+        assert_eq!(due, Duration::from_micros(50_001));
     }
 }

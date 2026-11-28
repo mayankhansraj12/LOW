@@ -220,6 +220,10 @@ impl SessionEntry {
     }
 }
 
+/// The toast that says low-memory mode is on (ui-spec.md 10.3).
+pub const LOW_MEMORY_ON: &str =
+    "Low-memory mode is on to leave room for the model. Change it in Settings.";
+
 #[derive(Debug)]
 pub struct AppModel {
     pub route: Route,
@@ -261,6 +265,8 @@ pub struct AppModel {
     /// The open sessions' own commands, `(name, description)`, which the palette lists
     /// for the session on screen.
     pub user_commands: HashMap<SessionId, Vec<(String, String)>>,
+    /// The user was told that low-memory mode is on (once, ever).
+    pub low_memory_told: bool,
     /// config.toml does not read and LOW runs on defaults: the error app banner
     /// (ui-spec.md 6.11), from `AppEvent::ConfigProblem`.
     pub config_problem: Option<low_types::ConfigProblem>,
@@ -326,6 +332,7 @@ impl AppModel {
             user_commands: HashMap::new(),
             engine: EngineState::Running,
             config_problem: None,
+            low_memory_told: false,
             has_model,
             new_session_model: None,
             now: 0.0,
@@ -349,6 +356,7 @@ impl AppModel {
     /// session that was on screen last time (the other open ones are resumed when shown).
     pub fn start(&mut self, saved: &SavedState) -> Vec<Effect> {
         self.layout.window = saved.window;
+        self.low_memory_told = saved.low_memory_told;
         self.layout.sidebar = saved.sidebar;
         self.layout.inspector = saved.inspector;
         self.collapsed.extend(saved.collapsed.iter().cloned());
@@ -388,6 +396,7 @@ impl AppModel {
             collapsed: self.collapsed.iter().cloned().collect(),
             recent: self.recent.clone(),
             window: self.layout.window,
+            low_memory_told: self.low_memory_told,
             sidebar: self.layout.sidebar,
             inspector: self.layout.inspector,
             views: self
@@ -595,6 +604,16 @@ impl AppModel {
 
     pub(crate) fn toast(&mut self, level: Level, text: impl Into<String>) -> Option<u64> {
         self.toast_with(level, text, None)
+    }
+
+    /// Low-memory mode is on (ui-spec.md 10.3): the user is told once, by a neutral toast.
+    pub fn tell_low_memory(&mut self) -> Vec<Effect> {
+        if self.low_memory_told {
+            return Vec::new();
+        }
+        self.low_memory_told = true;
+        self.toast(Level::Info, LOW_MEMORY_ON);
+        vec![Effect::SaveState]
     }
 
     /// A toast with a button, e.g. "Undo".
