@@ -68,7 +68,10 @@ private func app(_ client: any LowClient, now date: Date) async -> AppModel {
 
 /// The sidebar's top, list role and foot, around the rows between.
 private func sidebar(_ rows: [String], newSession: String = "button | New session") -> [String] {
-    [newSession, "text field | Search sessions", "button with menu | Filter", "list | Sessions"]
+    [
+        newSession, "text field | Search sessions",
+        "button with menu | Filter sessions | Grouped by project", "list | Sessions",
+    ]
         + rows + [localModel, "button | Local models", "button | Settings"]
 }
 

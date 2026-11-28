@@ -41,7 +41,7 @@ enum WorkspaceOutline {
         var out = [
             SidebarTop.newSessionDescriptor(keymap, enabled: connected),
             SearchField.descriptor(A11y.searchSessions, value: model.sidebar.search),
-            IconButton.descriptor(name: SidebarTop.filterName, hasMenu: true),
+            SidebarTop.filterDescriptor(model.sidebar),
             SidebarList.descriptor,
         ]
         let content = model.sidebar.content(

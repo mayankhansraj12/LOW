@@ -85,6 +85,22 @@ struct WindowHooks: NSViewRepresentable {
             on(NSApplication.didResignActiveNotification, nil) { [weak self] in
                 self?.model.appActiveChanged(false)
             }
+            // The pane grips' names, whenever a split view in this window lays out.
+            observers.append(
+                center.addObserver(
+                    forName: NSSplitView.didResizeSubviewsNotification, object: nil, queue: .main
+                ) { [weak window] note in
+                    let view = ObjectIdentifier.init(note.object as AnyObject)
+                    MainActor.assumeIsolated {
+                        guard let window, let root = window.contentView,
+                            PaneGrips.splitViews(in: root).contains(where: {
+                                ObjectIdentifier($0) == view
+                            })
+                        else { return }
+                        PaneGrips.name(in: root)
+                    }
+                })
+            if let root = window.contentView { PaneGrips.name(in: root) }
             model.windowFocusChanged(window.isKeyWindow)
             model.appActiveChanged(NSApp.isActive)
             occlusionChanged()

@@ -20,6 +20,8 @@ public struct IconButton: View {
     let size: IconButtonSize
     let isOn: Binding<Bool>?
     let menu: [MenuEntry]?
+    /// What assistive technology reads as its value: the filter's choices in effect.
+    var value = ""
     let action: () -> Void
     @State private var menuOpen = false
     @Environment(\.look) private var look
@@ -54,10 +56,11 @@ public struct IconButton: View {
         self.action = {}
     }
 
-    /// An icon button that opens a menu ("More actions").
+    /// An icon button that opens a menu ("More actions"); `value` is what assistive
+    /// technology reads besides the name ("Grouped by project, archived shown").
     public init(
         _ icon: Icon, name: String, shortcut: KeyAction? = nil,
-        size: IconButtonSize = .regular, menu: [MenuEntry]
+        size: IconButtonSize = .regular, value: String = "", menu: [MenuEntry]
     ) {
         self.icon = icon
         self.name = name
@@ -65,6 +68,7 @@ public struct IconButton: View {
         self.size = size
         self.isOn = nil
         self.menu = menu
+        self.value = value
         self.action = {}
     }
 
@@ -96,12 +100,13 @@ public struct IconButton: View {
     /// button with a menu is a button with a menu.
     public nonisolated static func descriptor(
         name: String, isOn: Bool? = nil, hasMenu: Bool = false, shortcut: KeyChord? = nil,
-        isEnabled: Bool = true
+        isEnabled: Bool = true, value: String = ""
     ) -> A11yDescriptor {
         var state: A11yState = isEnabled ? [] : .disabled
         if isOn == true { state.insert(.pressed) }
         let role: A11yRole = isOn != nil ? .toggleButton : hasMenu ? .menuButton : .button
-        return A11yDescriptor(role, name, state: state, shortcut: shortcut?.display)
+        return A11yDescriptor(
+            role, name, value: value, state: state, shortcut: shortcut?.display)
     }
 
     public var body: some View {
@@ -121,7 +126,7 @@ public struct IconButton: View {
         .accessibility(
             IconButton.descriptor(
                 name: name, isOn: isOn?.wrappedValue, hasMenu: menu != nil, shortcut: chord,
-                isEnabled: isEnabled))
+                isEnabled: isEnabled, value: value))
     }
 
     private func activate() {

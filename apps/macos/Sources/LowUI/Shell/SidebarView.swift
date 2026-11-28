@@ -44,8 +44,17 @@ struct SidebarTop: View {
     @Environment(\.look) private var look
     @Environment(\.keymap) private var keymap
 
-    /// The filter button's name. (8.3 names no such element; this is its icon's word.)
-    static let filterName = "Filter"
+    /// The filter button's value (8.3): the choices in effect, "Grouped by project,
+    /// archived shown".
+    @MainActor static func filterValue(_ sidebar: SidebarModel) -> String {
+        let grouping = sidebar.grouping == .byProject ? "Grouped by project" : "Most recent first"
+        return sidebar.showArchived ? grouping + ", archived shown" : grouping
+    }
+
+    /// Role, name and value of the filter button (8.3).
+    @MainActor static func filterDescriptor(_ sidebar: SidebarModel) -> A11yDescriptor {
+        IconButton.descriptor(name: A11y.filterSessions, hasMenu: true, value: filterValue(sidebar))
+    }
 
     /// Role, name and state of "New session" (8.3): disabled while the engine is down.
     static func newSessionDescriptor(_ keymap: Keymap, enabled: Bool) -> A11yDescriptor {
@@ -80,7 +89,9 @@ struct SidebarTop: View {
             HStack(spacing: Tokens.Space.sp4) {
                 SearchField(A11y.searchSessions, text: $sidebar.search)
                     .focused($searchFocused)
-                IconButton(.filter, name: SidebarTop.filterName, size: .small, menu: filterEntries)
+                IconButton(
+                    .filter, name: A11y.filterSessions, size: .small,
+                    value: SidebarTop.filterValue(model.sidebar), menu: filterEntries)
             }
         }
         .padding([.horizontal, .top], Tokens.Space.sp8)
