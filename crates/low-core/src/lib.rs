@@ -40,4 +40,5 @@ mod testserver;
 pub mod tools;
 pub mod trust;
 pub mod update;
+pub mod usage;
 pub mod wiring;
