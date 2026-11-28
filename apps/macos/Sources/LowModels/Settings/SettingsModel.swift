@@ -70,6 +70,8 @@ import Observation
     public internal(set) var keyTests: [String: SettingsKeyTest] = [:]
     /// Models a key check listed, by provider, for the default model picker.
     public internal(set) var cloudModels: [String: [String]] = [:]
+    /// Each account row's sign-in or sign-out under way, or how the last one ended.
+    public internal(set) var signIns: [String: SettingsSignIn] = [:]
     /// Ollama and the custom servers, asked for their models.
     public internal(set) var servers: [String: SettingsServerProbe] = [:]
     /// The open "Add an OpenAI-compatible server" row, or a server being edited.
@@ -103,12 +105,18 @@ import Observation
     /// Jobs this window started, and events of key checks and model lists that came before
     /// their `jobs.start` returned.
     @ObservationIgnored private var jobs: [JobID: JobPurpose] = [:]
-    @ObservationIgnored private var early: [JobID: Job] = [:]
+    @ObservationIgnored private var early: [JobID: [Job]] = [:]
     @ObservationIgnored var probed = false
+    /// Sign-in jobs whose page was opened already: once per job.
+    @ObservationIgnored var openedPages: Set<JobID> = []
+    /// `keys.status` read again after a sign-in or sign-out.
+    @ObservationIgnored var accountRefresh: Task<Void, Never>?
 
     enum JobPurpose {
         case keyTest(String)
         case serverList(String)
+        case signIn(String)
+        case signOut(String)
     }
 
     public init(client: any LowClient, env: AppEnvironment) {
@@ -399,7 +407,9 @@ import Observation
         var rows = SettingsCatalog.rows.filter { !$0.eguiOnly }.map {
             (id: $0.id, section: $0.section, words: $0.words)
         }
-        rows += providers.map { (id: "provider.\($0.id)", section: .providers, words: $0.name) }
+        rows += (accounts + providers).map {
+            (id: "provider.\($0.id)", section: .providers, words: $0.name)
+        }
         rows += keybindings.shortcuts.map {
             (id: "shortcut.\($0.action)", section: .keybindings, words: $0.title)
         }
@@ -528,23 +538,28 @@ import Observation
     func start(_ spec: JobSpec, for purpose: JobPurpose) async throws {
         let job = try await client.startJob(spec)
         jobs[job.id] = purpose
-        follow(early.removeValue(forKey: job.id) ?? job)
+        // Every event that came first, in order: a sign-in's page must be seen even when
+        // the job ended before its start returned.
+        for event in early.removeValue(forKey: job.id) ?? [job] { follow(event) }
     }
 
     private func follow(_ job: Job) {
         switch jobs[job.id] {
         case .keyTest(let provider): followKeyTest(job, provider)
         case .serverList(let provider): followServerList(job, provider)
+        case .signIn(let provider): followSignIn(job, provider)
+        case .signOut(let provider): followSignOut(job, provider)
         case nil: break
         }
     }
 
-    /// Keep an event of a key check or a model list that may be this window's, until its
-    /// `jobs.start` returns; only the last few.
+    /// Keep an event of a key check, a model list or a sign-in that may be this window's,
+    /// until its `jobs.start` returns; only the last few jobs, and a few events of each.
     private func keepEarly(_ job: Job) {
         switch job.spec {
-        case .validateKey, .listModels:
-            early[job.id] = job
+        case .validateKey, .listModels, .signIn, .signOut:
+            early[job.id, default: []].append(job)
+            if let kept = early[job.id], kept.count > 8 { early[job.id] = Array(kept.suffix(8)) }
             if early.count > 16, let oldest = early.keys.min() { early[oldest] = nil }
         default:
             break

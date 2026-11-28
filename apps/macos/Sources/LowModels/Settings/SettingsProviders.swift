@@ -4,14 +4,17 @@ import LowProtocol
 
 // Settings › Providers (ui-spec 6.4 and mockups/settings-providers.html): a row per provider
 // with where its key comes from, the open row that takes a new key, Ollama when it runs,
-// the custom servers, and the default model and effort.
+// the custom servers, and the default model and effort. Above them, "Use your ChatGPT
+// plan": a row per ChatGPT account with who is signed in, and Sign in, Sign out and
+// Register again.
 
 extension SettingsModel {
     /// The Providers card, in the mockup's order: the providers that take a key, Ollama when
     /// it answered, then the custom servers.
     public var providers: [SettingsProvider] {
         let custom = Set(customServerIDs)
-        var rows = keys.filter { !custom.contains($0.provider) }.map { status in
+        var rows = keys.filter { !custom.contains($0.provider) && $0.account == nil }.map {
+            status in
             SettingsProvider(
                 id: status.provider, name: SettingsProvider.displayName(status.provider),
                 kind: .keyed(status.source, variable: status.env))
@@ -41,6 +44,25 @@ extension SettingsModel {
         return rows
     }
 
+    /// The "Use your ChatGPT plan" card: the built-in `chatgpt` (not signed in until the
+    /// host lists it), then every other ChatGPT account the host lists.
+    public var accounts: [SettingsProvider] {
+        var rows = keys.compactMap { status -> SettingsProvider? in
+            guard let account = status.account else { return nil }
+            return SettingsProvider(
+                id: status.provider, name: SettingsProvider.displayName(status.provider),
+                kind: .account(account, stored: status.source))
+        }
+        if !rows.contains(where: { $0.id == SignIn.provider }) {
+            rows.insert(
+                SettingsProvider(
+                    id: SignIn.provider, name: SettingsProvider.displayName(SignIn.provider),
+                    kind: .account(Account(state: .none), stored: .missing)),
+                at: 0)
+        }
+        return rows
+    }
+
     /// Where Ollama answers unless its provider says otherwise (docs/config.md).
     static let ollamaAddress = "127.0.0.1:11434"
 
@@ -64,6 +86,131 @@ extension SettingsModel {
             return "\(address) · running · \(models) \(models == 1 ? "model" : "models")"
         case .customServer(let address, let reachable):
             return reachable == false ? "\(address) · not reachable" : address
+        case .account(let account, _):
+            switch signIns[provider.id] {
+            case .waiting: return SignIn.waiting
+            case .signingOut: return "Signing out"
+            case .unconfirmed:
+                return "Signed out on this computer. OpenAI did not confirm it; you can "
+                    + "disconnect LOW in ChatGPT settings."
+            case .failed, nil: return SignIn.status(account)
+            }
+        }
+    }
+
+    // MARK: Accounts
+
+    /// The account row's sign-in error, in the host's words.
+    public func signInError(_ provider: String) -> String? {
+        if case .failed(let message) = signIns[provider] { return message }
+        return nil
+    }
+
+    /// A sign-in or sign-out of this account is under way.
+    public func isSigningIn(_ provider: String) -> Bool {
+        switch signIns[provider] {
+        case .waiting, .signingOut: true
+        default: false
+        }
+    }
+
+    /// "Continue with ChatGPT": start a `sign_in` job; its page opens in the browser once
+    /// the host gives it. "Enable ChatGPT plan usage" passes `consent`, "Register again"
+    /// `fresh`.
+    public func signIn(_ provider: String, consent: Bool = false, fresh: Bool = false) async {
+        guard !isSigningIn(provider) else { return }
+        signIns[provider] = .waiting(nil, page: nil)
+        do {
+            try await start(
+                .signIn(provider: provider, consent: consent, fresh: fresh), for: .signIn(provider))
+        } catch {
+            signIns[provider] = .failed(Self.message(error))
+        }
+    }
+
+    /// "Cancel" while the browser is open: the host closes its listener.
+    public func cancelSignIn(_ provider: String) async {
+        guard case .waiting(let id?, _) = signIns[provider] else { return }
+        do {
+            try await client.cancelJob(id)
+        } catch {
+            signIns[provider] = .failed(Self.message(error))
+        }
+    }
+
+    /// "Open the page again", in case the browser window was closed.
+    public func reopenSignInPage(_ provider: String) {
+        if case .waiting(_, let page?) = signIns[provider] { env.urls.open(page) }
+    }
+
+    /// "Sign out": the host revokes the tokens, then forgets them; the registration stays.
+    public func signOut(_ provider: String) async {
+        guard !isSigningIn(provider) else { return }
+        signIns[provider] = .signingOut
+        do {
+            try await start(.signOut(provider: provider), for: .signOut(provider))
+        } catch {
+            signIns[provider] = .failed(Self.message(error))
+        }
+    }
+
+    func followSignIn(_ job: Job, _ provider: String) {
+        switch job.state {
+        case .queued, .running, .unknown:
+            let page = SignIn.page(job.openUrl)
+            if let page, !openedPages.contains(job.id) {
+                openedPages.insert(job.id)
+                env.urls.open(page)
+            }
+            var known: URL?
+            if case .waiting(_, let before) = signIns[provider] { known = before }
+            signIns[provider] = .waiting(job.id, page: page ?? known)
+        case .done:
+            if case .signIn(let result) = job.result, !SignIn.isReady(result.account),
+                result.account.state == .signedIn
+            {
+                signIns[provider] = .failed(SignIn.planUseOff(result.account))
+            } else {
+                signIns[provider] = nil
+            }
+            refreshKeysLater()
+        case .failed:
+            signIns[provider] = .failed(job.message ?? job.title)
+        case .cancelled:
+            signIns[provider] = nil
+        }
+    }
+
+    /// Read `keys.status` again after an account changed; `settle()` waits for it.
+    private func refreshKeysLater() {
+        let before = accountRefresh
+        accountRefresh = Task { [weak self] in
+            await before?.value
+            await self?.refreshKeys()
+        }
+    }
+
+    /// Wait until the account rows read after a sign-in or sign-out have come.
+    public func settle() async {
+        while let task = accountRefresh {
+            await task.value
+            if accountRefresh == task { accountRefresh = nil }
+        }
+    }
+
+    func followSignOut(_ job: Job, _ provider: String) {
+        switch job.state {
+        case .queued, .running, .unknown:
+            signIns[provider] = .signingOut
+        case .done:
+            if case .signOut(let result) = job.result, !result.revoked {
+                signIns[provider] = .unconfirmed
+            } else {
+                signIns[provider] = nil
+            }
+            refreshKeysLater()
+        case .failed, .cancelled:
+            signIns[provider] = .failed(job.message ?? job.title)
         }
     }
 

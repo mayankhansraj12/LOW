@@ -61,6 +61,18 @@ public enum SettingsKeyTest: Hashable, Sendable {
     case failed(message: String?)
 }
 
+/// A sign-in or sign-out of an account row (`sign_in` and `sign_out` jobs).
+public enum SettingsSignIn: Hashable, Sendable {
+    /// Waiting for the browser: the job once `jobs.start` answered, and the page the
+    /// browser was sent to once the host gave it.
+    case waiting(JobID?, page: URL?)
+    case signingOut
+    /// Why it failed, in the host's words.
+    case failed(String)
+    /// Signed out, but the provider did not confirm it.
+    case unconfirmed
+}
+
 /// A local or custom server, asked for its models (`jobs.start` with `list_models`).
 public enum SettingsServerProbe: Hashable, Sendable {
     case probing
@@ -77,6 +89,9 @@ public struct SettingsProvider: Identifiable, Hashable, Sendable {
         case localServer(address: String, models: Int)
         /// A server in `[providers]`, at its address.
         case customServer(address: String, reachable: Bool?)
+        /// A provider that signs in (ChatGPT): who is signed in, and where the host keeps
+        /// its tokens (`missing` when there are none). Never a token.
+        case account(Account, stored: KeySource)
     }
 
     /// The provider's id in config.toml.
@@ -97,6 +112,7 @@ public struct SettingsProvider: Identifiable, Hashable, Sendable {
         case "openai": "OpenAI"
         case "openrouter": "OpenRouter"
         case "ollama": "Ollama"
+        case "chatgpt": "ChatGPT"
         default: id
         }
     }

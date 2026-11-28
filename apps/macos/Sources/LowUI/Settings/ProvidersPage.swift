@@ -2,8 +2,9 @@ import LowModels
 import LowProtocol
 import SwiftUI
 
-/// Settings › Providers (6.4, mockups/settings-providers.html): a card with a row per
-/// provider, "Add an OpenAI-compatible server", the defaults, and where they are saved.
+/// Settings › Providers (6.4, mockups/settings-providers.html): "Use your ChatGPT plan" with
+/// a row per ChatGPT account, a card with a row per provider that takes a key, "Add an
+/// OpenAI-compatible server", the defaults, and where they are saved.
 struct ProvidersPage: View {
     @Bindable var model: SettingsModel
     @Environment(\.look) private var look
@@ -12,6 +13,7 @@ struct ProvidersPage: View {
     static let savedNote = "Saved to config.toml in place; your comments are kept."
 
     var body: some View {
+        AccountsCard(model: model)
         Card {
             let providers = model.providers
             ForEach(Array(providers.enumerated()), id: \.element.id) { i, provider in
@@ -143,6 +145,8 @@ private struct ProviderRow: View {
                 }
                 LowButton("Remove", variant: .danger, size: .small) {}
                     .disabled(true, reason: SettingsModel.serverRemovalReason)
+            case .account:
+                EmptyView()
             }
         }
         .fixedSize()
@@ -152,6 +156,123 @@ private struct ProviderRow: View {
         LowButton("Test", size: .small, isLoading: model.keyTests[provider.id] == .testing) {
             Task { await model.testKey(provider.id) }
         }
+    }
+}
+
+/// "Use your ChatGPT plan" (OpenAI's UI guidelines, plan 3.7): the card's title and body,
+/// then a row per ChatGPT account.
+private struct AccountsCard: View {
+    let model: SettingsModel
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Card {
+            VStack(alignment: .leading, spacing: Tokens.Space.sp4) {
+                Text(SignIn.cardTitle).lowFont(.uiMedium).foregroundStyle(look.color(.text))
+                Text(SignIn.cardBody)
+                    .lowFont(.small)
+                    .foregroundStyle(look.color(.textMuted))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, Tokens.Space.sp8)
+            .padding(.horizontal, Tokens.Space.sp12)
+            ForEach(model.accounts) { provider in
+                CardDivider()
+                AccountRow(model: model, provider: provider)
+            }
+        }
+    }
+}
+
+/// A ChatGPT account: who is signed in (never a token), and "Continue with ChatGPT" (text
+/// only until the approved mark exists), "Sign out", "Enable ChatGPT plan usage" and
+/// "Register again"; while the browser is open, Cancel and "Open the page again".
+private struct AccountRow: View {
+    let model: SettingsModel
+    let provider: SettingsProvider
+    @Environment(\.look) private var look
+
+    var body: some View {
+        HStack(spacing: Tokens.Space.sp16) {
+            VStack(alignment: .leading, spacing: Tokens.Space.sp2) {
+                Text(provider.name).lowFont(.uiMedium).foregroundStyle(look.color(.text))
+                status
+                if let error = model.signInError(provider.id) {
+                    HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.sp6) {
+                        LowIcon(.error, size: .small)
+                        Text(error).lowFont(.small).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .foregroundStyle(look.color(.error))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            actions
+        }
+        .padding(.vertical, Tokens.Space.sp8)
+        .padding(.horizontal, Tokens.Space.sp12)
+        .frame(minHeight: look.scaled(SettingsMetrics.providerRow))
+        .settingsHighlight(model.isHighlighted("provider.\(provider.id)"))
+        .id("provider.\(provider.id)")
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(provider.name))
+    }
+
+    private var account: Account? {
+        if case .account(let account, _) = provider.kind { return account }
+        return nil
+    }
+
+    @ViewBuilder private var status: some View {
+        HStack(spacing: Tokens.Space.sp6) {
+            if model.isSigningIn(provider.id) {
+                LowGlyph(.spinner)
+            } else if SignIn.isReady(account) {
+                LowGlyph(.check).foregroundStyle(look.color(.success))
+            }
+            Text(model.statusLine(provider)).lowFont(.small)
+        }
+        .foregroundStyle(look.color(.textMuted))
+    }
+
+    @ViewBuilder private var actions: some View {
+        let id = provider.id
+        HStack(spacing: Tokens.Space.sp8) {
+            if case .waiting = model.signIns[id] {
+                LowButton(SignIn.openAgain, variant: .ghost, size: .small) {
+                    model.reopenSignInPage(id)
+                }
+                LowButton("Cancel", size: .small) { Task { await model.cancelSignIn(id) } }
+            } else {
+                let busy = model.isSigningIn(id)
+                switch account?.state {
+                case .signedIn?:
+                    if !SignIn.isReady(account) {
+                        LowButton(SignIn.enablePlanUse, variant: .primary, size: .small) {
+                            Task { await model.signIn(id, consent: true) }
+                        }
+                        .disabled(busy)
+                    }
+                    LowButton(SignIn.signOut, size: .small, isLoading: busy) {
+                        Task { await model.signOut(id) }
+                    }
+                    .disabled(busy)
+                default:
+                    LowButton(SignIn.button, variant: .primary, size: .small) {
+                        Task { await model.signIn(id) }
+                    }
+                    .disabled(busy)
+                }
+                // After a failure too: a timed-out sign-in says to choose it.
+                if account?.state != SignInState.none || model.signInError(id) != nil {
+                    LowButton(SignIn.registerAgain, variant: .ghost, size: .small) {
+                        Task { await model.signIn(id, fresh: true) }
+                    }
+                    .disabled(busy)
+                }
+            }
+        }
+        .fixedSize()
     }
 }
 
