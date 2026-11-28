@@ -139,8 +139,15 @@ pub enum Cmd {
     Doctor,
     /// Open the terminal interface.
     Tui,
-    /// Open the graphical interface.
-    Gui,
+    /// Open the app: the one running, or start it. `--resume ID` opens a saved session.
+    #[command(visible_alias = "gui")]
+    App {
+        /// A folder to open in the app (default: none, or the session's).
+        path: Option<std::path::PathBuf>,
+        /// Print which app would be used, and how, without starting it.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Store or check API keys, or sign in with ChatGPT (kept out of config.toml).
     Auth {
         #[command(subcommand)]
@@ -240,6 +247,11 @@ pub enum LocalCmd {
     /// List configured and downloaded models.
     #[command(visible_alias = "ls")]
     List,
+    /// Measure a model's prompt-reading and generation speeds and save them in config.toml.
+    Bench {
+        /// Configured model id.
+        model: String,
+    },
     /// Suggested models to download, and whether each fits this machine.
     Catalog,
 }

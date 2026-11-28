@@ -10,6 +10,7 @@ mod local_cmd;
 mod print;
 mod sessions_cmd;
 mod setup;
+mod trust_prompt;
 
 use clap::Parser;
 use cli::{Cli, Cmd};
@@ -54,7 +55,7 @@ fn main() -> ExitCode {
         };
     }
     let interactive_cmd =
-        cli.print.is_none() && matches!(cli.command, None | Some(Cmd::Tui) | Some(Cmd::Gui));
+        cli.print.is_none() && matches!(cli.command, None | Some(Cmd::Tui) | Some(Cmd::App { .. }));
     if interactive_cmd {
         return match interactive::run(&rt, cli, paths) {
             Ok(code) => code,
@@ -104,7 +105,7 @@ async fn run(mut cli: Cli, paths: Paths) -> anyhow::Result<ExitCode> {
     match cli.command {
         Some(Cmd::Setup) => setup::run(&paths).await,
         Some(Cmd::Doctor) => doctor::run(&paths, &cfg).await,
-        Some(Cmd::Tui) | Some(Cmd::Gui) | Some(Cmd::Host { .. }) | None => {
+        Some(Cmd::Tui) | Some(Cmd::App { .. }) | Some(Cmd::Host { .. }) | None => {
             unreachable!("handled in main")
         }
         Some(Cmd::Auth { cmd }) => auth_cmd::run(cmd, &paths, &cfg).await,

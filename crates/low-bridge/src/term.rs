@@ -200,7 +200,7 @@ fn close(ctx: &Ctx, id: &SessionId) -> Reply {
 /// `quit` for `/quit`, Ctrl+D and Ctrl+C on an empty prompt.
 fn exit_line(id: &SessionId, exit: TuiExit) -> String {
     let reason = match exit {
-        TuiExit::SwitchToGui => "gui",
+        TuiExit::SwitchToGui | TuiExit::HandOffToApp => "gui",
         TuiExit::Quit => "quit",
     };
     let params = serde_json::json!({"id": id, "reason": reason});

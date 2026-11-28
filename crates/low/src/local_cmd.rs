@@ -118,6 +118,16 @@ pub async fn run(cmd: LocalCmd, paths: &Paths, cfg: &Config) -> anyhow::Result<E
         }
         LocalCmd::List => list_models(paths, cfg),
         LocalCmd::Catalog => catalog_cmd(cfg).await,
+        // Seam S2: GATE measures the model (`low_core::bench`); until then this fails.
+        LocalCmd::Bench { model } => {
+            let cancel = low_providers::CancellationToken::new();
+            let r = low_core::bench::run(paths, cfg, &model, &cancel).await?;
+            println!(
+                "{}: reads {:.0} tokens/s, writes {:.1} tokens/s",
+                r.model, r.read_tps, r.gen_tps
+            );
+            Ok(ExitCode::SUCCESS)
+        }
         LocalCmd::Ps => {
             let list = local::manager(paths).list();
             if list.is_empty() {

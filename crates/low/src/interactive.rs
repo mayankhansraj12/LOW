@@ -54,7 +54,8 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
         cli.model = Some(r.model.clone());
     }
     let mut which = match cli.command {
-        Some(Cmd::Gui) => Which::Gui,
+        // Seam S2: LAUNCH makes `low app` reach the app; until then it is `low gui`.
+        Some(Cmd::App { .. }) => Which::Gui,
         Some(Cmd::Tui) => Which::Tui,
         _ if cfg.ui.frontend == Frontend::Gui => Which::Gui,
         _ => Which::Tui,
@@ -69,6 +70,10 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
         anyhow::bail!(
             "this build of low has no graphical interface (rebuild with `--features gui`)"
         );
+    }
+    if terminal {
+        // Before the interface starts: a folder with its own settings or commands asks first.
+        crate::trust_prompt::ask(&paths, &std::env::current_dir()?)?;
     }
 
     let target = rt.block_on(low_core::wiring::resolve(
@@ -108,7 +113,7 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
                 };
                 match rt.block_on(low_tui::run_with_plans(handle.clone(), opts, plans.clone())) {
                     Ok(TuiExit::Quit) => break Ok(()),
-                    Ok(TuiExit::SwitchToGui) => which = Which::Gui,
+                    Ok(TuiExit::SwitchToGui | TuiExit::HandOffToApp) => which = Which::Gui,
                     Err(e) => break Err(e),
                 }
             }

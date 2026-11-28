@@ -68,6 +68,9 @@ pub struct PlanAccount {
 pub enum TuiExit {
     Quit,
     SwitchToGui,
+    /// `/app`: hand the session to the app, which resumes it (seam S2: LAUNCH; the
+    /// interface does not end this way yet).
+    HandOffToApp,
 }
 
 /// One session's terminal interface, with no terminal attached.
