@@ -41,6 +41,7 @@ mod settings;
 mod stdio;
 mod term;
 mod update;
+mod usage;
 
 pub use mock::MockScript;
 pub use stdio::{serve, serve_stdio};

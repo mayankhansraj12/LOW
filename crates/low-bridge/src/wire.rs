@@ -15,11 +15,12 @@
 //!   few places (`OpenSession::New::model`, `Op::SetReasoning::level`).
 
 use low_types::{
-    AppEvent, Attachment, ConfigProblem, ContextMeter, ExternalRequest, ItemId, Level,
-    McpServerInfo, Op, OpenSession, PermissionMode, Pin, PreviewKind, Project, ProjectId,
-    QueuedMessage, ReadProgressInfo, ReasoningControl, ReasoningLevel, RequestId, SandboxStatus,
-    ServerStatus, SessionId, SessionMeta, SessionProblem, SessionStats, SessionStatus, Todo,
-    ToolKind, ToolSummary, TurnStats, UpdateInfo, UsageImportResult,
+    AppEvent, Attachment, Billing, ConfigProblem, ContextMeter, ExternalRequest, ItemId, Level,
+    McpServerInfo, Op, OpenSession, PermissionMode, Pin, PreviewKind, PriceList, PricesUpdated,
+    Project, ProjectId, QueuedMessage, Rate, ReadProgressInfo, ReasoningControl, ReasoningLevel,
+    RequestId, SandboxStatus, ServerStatus, SessionId, SessionMeta, SessionProblem, SessionStats,
+    SessionStatus, Todo, ToolKind, ToolSummary, TurnStats, UpdateInfo, UsageExportParams,
+    UsageExported, UsageImportResult, UsagePage, UsageQuery, UsageRecordsQuery, UsageSummary,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -168,6 +169,14 @@ pub enum ErrorKind {
     Cancelled,
     /// This host does not implement the method or the option yet.
     Unsupported,
+    /// A request LOW made for the user (`usage.update_prices`) did not get through: no
+    /// network, a timeout, a server error.
+    Offline,
+    /// The build lacks what the method needs (`usage.update_prices`: a prices address).
+    NotConfigured,
+    /// What came back could not be used (`usage.update_prices`: not a valid price table);
+    /// nothing was changed.
+    Invalid,
 }
 
 impl ErrorKind {
@@ -395,6 +404,18 @@ methods! {
     /// Ask LOW's releases page for the latest version: one request, only when asked.
     /// `latest` and `url` are left out while LOW has no releases address.
     "app.check_updates" => AppCheckUpdates(Empty) -> UpdateInfo;
+
+    /// Totals, rows and the chart's series of the usage history for a range.
+    "usage.summary" => UsageSummary(UsageQuery) -> UsageSummary;
+    /// A page of usage records, newest first: one session's requests for its drill-down.
+    "usage.records" => UsageRecords(UsageRecordsQuery) -> UsagePage;
+    /// Write a summary's rows or its records to a file as CSV or JSON (up to 60 s).
+    "usage.export" => UsageExport(UsageExportParams) -> UsageExported;
+    /// Every price row in lookup order, with what is wrong with the user's rows.
+    "usage.prices" => UsagePrices(Empty) -> PriceList;
+    /// Fetch LOW's latest price table: one request, only when asked. `not_configured`
+    /// while LOW has no prices address.
+    "usage.update_prices" => UsageUpdatePrices(Empty) -> PricesUpdated;
 }
 
 /// `{}`: a method without params, or with nothing to return.
@@ -718,6 +739,9 @@ pub enum SendAction {
     Quit,
     /// `/tui` or `/gui`: switch between the rich and the terminal view.
     SwitchUi,
+    /// `/usage`: open the Usage screen; `arg` is the range (`day`, `week`, `month`,
+    /// `all`) or `session` (this session's drill-down).
+    Usage,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1040,6 +1064,13 @@ pub struct Status {
     /// runs with `--dangerously-auto`). Left out when not known: `Hello.auto_allowed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_allowed: Option<bool>,
+    /// Who pays for the session's model: `metered`, `plan` or `local`. Left out by an
+    /// engine that does not say: show cost as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub billing: Option<Billing>,
+    /// The price its requests are costed at, when one applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price: Option<Rate>,
 }
 
 /// A local model loading for a session ("Loading granite-4.2-3b · needs 2.9 of 4.4 GB").

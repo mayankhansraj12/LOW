@@ -50,7 +50,7 @@ use crate::wire::{
     Notification, OpParams, PROTOCOL, ProjectList, Request, RpcError, SendAction, SendParams,
     SendResult, SessionList, SessionOpened, SessionRow, SessionsQuery,
 };
-use crate::{BridgeConfig, changes, jobs, local_ops, mcp, sandbox, settings, term, update};
+use crate::{BridgeConfig, changes, jobs, local_ops, mcp, sandbox, settings, term, update, usage};
 use low_core::host::{Host, HostError};
 use low_core::models::Machine;
 use low_core::secrets::{self, Keys};
@@ -945,6 +945,11 @@ pub(crate) async fn dispatch(ctx: &Arc<Ctx>, req: Request) -> Reply {
         }
         R::SandboxStatus(_) | R::SandboxCheck(_) => routed(sandbox::handle(ctx, &req).await, &req),
         R::AppCheckUpdates(_) => routed(update::handle(ctx, &req).await, &req),
+        R::UsageSummary(_)
+        | R::UsageRecords(_)
+        | R::UsageExport(_)
+        | R::UsagePrices(_)
+        | R::UsageUpdatePrices(_) => routed(usage::handle(ctx, &req).await, &req),
     }
 }
 
