@@ -52,6 +52,13 @@ pub fn reduce(m: &mut AppModel, action: AppAction) -> Vec<Effect> {
             }
             Vec::new()
         }
+        AppAction::SessionModel { id, model } => {
+            // What Stop counts and "Use in this session" checks follow the switch.
+            if let Some(row) = m.open.iter_mut().find(|o| o.id == id) {
+                row.model = model;
+            }
+            Vec::new()
+        }
         AppAction::Engine(state) => {
             let was_down = m.engine.is_down();
             m.engine = state;
@@ -1561,6 +1568,36 @@ mod tests {
         assert_eq!(m.window_title(), "LOW");
         status(&mut m, "b1", SessionStatus::Asked, None);
         assert_eq!(m.window_title(), "(1) LOW");
+    }
+
+    #[test]
+    fn an_open_session_follows_its_switch_of_model() {
+        let mut m = workspace();
+        open(&mut m, "a", "a1");
+        assert_eq!(m.open_row(&sid("a1")).unwrap().model, "mock/demo");
+        let fx = reduce(
+            &mut m,
+            AppAction::SessionModel {
+                id: sid("a1"),
+                model: "local/granite-4.2-3b".into(),
+            },
+        );
+        assert!(fx.is_empty());
+        assert_eq!(
+            m.open_row(&sid("a1")).unwrap().model,
+            "local/granite-4.2-3b"
+        );
+        let using = crate::app::ModelsState::sessions_using(&m, "granite-4.2-3b");
+        assert_eq!(using.len(), 1, "Stop counts it");
+        // A session that is not open is not added.
+        reduce(
+            &mut m,
+            AppAction::SessionModel {
+                id: sid("zz"),
+                model: "local/granite-4.2-3b".into(),
+            },
+        );
+        assert!(m.open_row(&sid("zz")).is_none());
     }
 
     /// 4.4 and 4.5: the inspector's toggle, the changes chip, and opening once by itself.

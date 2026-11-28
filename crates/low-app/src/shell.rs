@@ -380,13 +380,15 @@ impl Shell {
                 });
             }
         }
-        // A session switched models in place: the plan badge follows.
+        // A session switched models in place: the plan badge, and the open row's model
+        // (Stop's counts, "Use in this session"), follow.
         for (id, model) in switched {
             let plan = self.on_plan(&model);
             if let Some(v) = self.views.get_mut(&id) {
                 v.ui.set_plan(plan);
-                v.plan_for = model;
+                v.plan_for = model.clone();
             }
+            self.apply(AppAction::SessionModel { id, model }, ctx);
         }
         for e in titled {
             self.apply(AppAction::Host(e), ctx);
@@ -529,19 +531,8 @@ impl Shell {
     /// What the palette or a key asked of the frontend (`Request`).
     fn request(&mut self, r: Request, ctx: &egui::Context) {
         match r {
-            // "Use in this session" (the toast after "Make default"): switch in place.
-            // `/model` is not a command of the composer's yet, so it is read here.
-            Request::Slash { session, line } if line.starts_with("/model ") => {
-                let model = line["/model ".len()..].trim();
-                match model.parse::<low_types::ModelRef>() {
-                    Ok(model) => {
-                        if let Some(v) = self.views.get(&session) {
-                            v.engine.send(low_types::Op::SetModel { model });
-                        }
-                    }
-                    Err(e) => self.notice(&e, ctx),
-                }
-            }
+            // A command the session takes at once, such as `/model <id>` ("Use in this
+            // session" in the toast after "Make default" switches in place).
             Request::Slash { session, line } => match slash::parse(&line) {
                 Some(UiCommand::Op(op)) => {
                     if let Some(v) = self.views.get(&session) {

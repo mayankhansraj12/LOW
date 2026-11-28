@@ -60,6 +60,9 @@ pub enum AppAction {
     Clock { unix: i64, utc_offset: i32 },
     /// What an open session's own state says changed (its changed files, its to-dos).
     SessionFacts { id: SessionId, facts: SessionFacts },
+    /// An open session moved to another model in place (its `ModelChanged`):
+    /// `provider/model`.
+    SessionModel { id: SessionId, model: String },
     /// LOW's engine stopped, is being restarted, or runs again.
     Engine(EngineState),
 }
