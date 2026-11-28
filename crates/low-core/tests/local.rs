@@ -1,0 +1,650 @@
+//! The host and its local models hub: a local model's server starts on the first turn
+//! that needs it (never on open, resume or listing), is shared by the sessions that use it,
+//! and stops on Stop, after its last session closed, when idle and at shutdown.
+//!
+//! The starter is a fake that counts starts and "runs" a small HTTP server answering as
+//! llama-server would; it writes the server record a real start writes, so the model
+//! overview sees the server too. No llama-server runs.
+
+use low_core::config::{Config, Paths};
+use low_core::host::{Host, HostConfig};
+use low_core::local::{self, LocalSetupError, LocalTarget};
+use low_core::local_hub::{HubTimes, LoadProgress, LocalState, Starter};
+use low_core::secrets::MemoryKeyStore;
+use low_local::server::ServerRecord;
+use low_providers::CancellationToken;
+use low_types::overview::MemoryPlan;
+use low_types::{AppEvent, ModelRef, Op, OpenSession, ServerEvent, SessionId, SessionStatus};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::mpsc;
+
+/// How long a test waits for any one thing.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// A server that answers as llama-server does: every chat request with "hello", after
+/// `delay` milliseconds.
+async fn fake_llama(delay: Arc<AtomicU64>) -> u16 {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = l.accept().await else {
+                return;
+            };
+            let delay = delay.clone();
+            tokio::spawn(async move {
+                let mut req = Vec::new();
+                let mut buf = [0u8; 8192];
+                let head_end = loop {
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    req.extend_from_slice(&buf[..n]);
+                    if let Some(i) = req.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break i + 4;
+                    }
+                };
+                let head = String::from_utf8_lossy(&req[..head_end]).to_ascii_lowercase();
+                let len: usize = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(0);
+                while req.len() < head_end + len {
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    req.extend_from_slice(&buf[..n]);
+                }
+                let (kind, body) = if head.contains("/chat/completions") {
+                    tokio::time::sleep(Duration::from_millis(delay.load(Ordering::SeqCst))).await;
+                    let chunks = [
+                        r#"{"choices":[{"index":0,"delta":{"content":"hello"},"finish_reason":null}]}"#,
+                        r#"{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"timings":{"cache_n":0,"prompt_n":10,"prompt_ms":5.0,"predicted_n":1,"predicted_ms":5.0}}"#,
+                        "[DONE]",
+                    ];
+                    let body: String = chunks.iter().map(|c| format!("data: {c}\n\n")).collect();
+                    ("text/event-stream", body)
+                } else {
+                    (
+                        "application/json",
+                        r#"{"default_generation_settings":{"n_ctx":4096}}"#.to_string(),
+                    )
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            });
+        }
+    });
+    port
+}
+
+/// Starts "servers" on the fake llama-server, counting what it is asked.
+struct Fake {
+    paths: Paths,
+    port: u16,
+    starts: AtomicUsize,
+    stops: AtomicUsize,
+    cancelled: AtomicUsize,
+    /// How long a start takes.
+    load: Mutex<Duration>,
+    /// Starts fail with this.
+    fail: Mutex<Option<String>>,
+}
+
+impl Fake {
+    fn record_path(&self, model: &str) -> PathBuf {
+        self.paths.servers_dir().join(format!("{model}.json"))
+    }
+
+    fn starts(&self) -> usize {
+        self.starts.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait::async_trait]
+impl Starter for Fake {
+    async fn ensure(
+        &self,
+        cfg: &Config,
+        model: &str,
+        progress: &dyn LoadProgress,
+        cancel: &CancellationToken,
+    ) -> Result<LocalTarget, LocalSetupError> {
+        self.starts.fetch_add(1, Ordering::SeqCst);
+        local::resolve_model(cfg, model)?;
+        progress.plan(MemoryPlan {
+            weights_mib: 1940,
+            kv_mib: 576,
+            compute_mib: 433,
+            budget_mib: 4437,
+            ctx: 4096,
+            kv: "f16".into(),
+        });
+        progress.event(ServerEvent::Loading {
+            model: model.into(),
+        });
+        progress.event(ServerEvent::Projection {
+            needed_mib: 2949,
+            free_mib: 5461,
+        });
+        let load = *self.load.lock().unwrap();
+        tokio::select! {
+            _ = tokio::time::sleep(load) => {}
+            _ = cancel.cancelled() => {
+                self.cancelled.fetch_add(1, Ordering::SeqCst);
+                return Err(LocalSetupError::Cancelled);
+            }
+        }
+        if let Some(m) = self.fail.lock().unwrap().clone() {
+            progress.event(ServerEvent::Exited { code: Some(1) });
+            return Err(LocalSetupError::Msg(m));
+        }
+        let rec = ServerRecord {
+            model_id: model.into(),
+            pid: std::process::id(),
+            port: self.port,
+            api_key: "key".into(),
+            base_url: format!("http://127.0.0.1:{}/v1", self.port),
+            model_path: "/models/tiny.gguf".into(),
+            spec_hash: "fake".into(),
+            log: self.paths.logs_dir().join("fake.log"),
+            started_unix: 1,
+            n_ctx: Some(4096),
+        };
+        std::fs::create_dir_all(self.paths.servers_dir()).unwrap();
+        std::fs::write(
+            self.record_path(model),
+            serde_json::to_string(&rec).unwrap(),
+        )
+        .unwrap();
+        Ok(local::target_of(cfg, rec, true, None))
+    }
+
+    async fn stop(&self, model: &str) -> Result<bool, LocalSetupError> {
+        let was = std::fs::remove_file(self.record_path(model)).is_ok();
+        if was {
+            self.stops.fetch_add(1, Ordering::SeqCst);
+        }
+        Ok(was)
+    }
+
+    fn list(&self) -> Vec<ServerRecord> {
+        local::manager(&self.paths).list()
+    }
+
+    fn alive(&self, record: &ServerRecord) -> bool {
+        self.record_path(&record.model_id).is_file()
+    }
+}
+
+struct Rig {
+    home: PathBuf,
+    host: Host,
+    rx: mpsc::UnboundedReceiver<AppEvent>,
+    fake: Arc<Fake>,
+    project: low_types::ProjectId,
+    /// The fake server's answer delay, in milliseconds.
+    delay: Arc<AtomicU64>,
+    /// Every event `wait_for` went past, in order.
+    seen: Vec<AppEvent>,
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.home);
+    }
+}
+
+async fn rig(tag: &str, extra_config: &str, times: HubTimes) -> Rig {
+    let home = std::env::temp_dir().join(format!("low-local-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(home.join("config")).unwrap();
+    std::fs::write(
+        home.join("config/config.toml"),
+        format!(
+            "default_model = \"local/tiny\"\n{extra_config}\n\
+             [[local.models]]\nid = \"tiny\"\npath = \"/models/tiny.gguf\"\nread_tps = 400.0\n\n\
+             [[local.models]]\nid = \"other\"\npath = \"/models/other.gguf\"\n"
+        ),
+    )
+    .unwrap();
+    let h = home.clone();
+    let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+    let delay = Arc::new(AtomicU64::new(0));
+    let port = fake_llama(delay.clone()).await;
+    let fake = Arc::new(Fake {
+        paths: paths.clone(),
+        port,
+        starts: AtomicUsize::new(0),
+        stops: AtomicUsize::new(0),
+        cancelled: AtomicUsize::new(0),
+        load: Mutex::new(Duration::from_millis(50)),
+        fail: Mutex::new(None),
+    });
+    let mut cfg = HostConfig::new(paths);
+    cfg.key_store = Some(Arc::new(MemoryKeyStore::new()));
+    cfg.starter = Some(fake.clone());
+    cfg.hub_times = Some(times);
+    let (host, rx) = Host::start(cfg);
+    let dir = home.join("proj");
+    std::fs::create_dir_all(&dir).unwrap();
+    let project = host.add_project(&dir).unwrap().id;
+    Rig {
+        home,
+        host,
+        rx,
+        fake,
+        project,
+        delay,
+        seen: Vec::new(),
+    }
+}
+
+fn quick() -> HubTimes {
+    HubTimes {
+        grace: Duration::from_secs(30),
+        idle: Some(Duration::from_secs(600)),
+    }
+}
+
+impl Rig {
+    async fn open(&self, model: Option<&str>) -> low_core::host::SessionHandle {
+        self.host
+            .open(OpenSession::New {
+                project: self.project.clone(),
+                model: model.map(str::to_string),
+            })
+            .await
+            .unwrap()
+    }
+
+    async fn wait_for(&mut self, mut f: impl FnMut(&AppEvent) -> bool) -> AppEvent {
+        let seen = &mut self.seen;
+        let rx = &mut self.rx;
+        tokio::time::timeout(PATIENCE, async {
+            loop {
+                let e = rx.recv().await.expect("the host stopped");
+                seen.push(e.clone());
+                if f(&e) {
+                    return e;
+                }
+            }
+        })
+        .await
+        .expect("timed out")
+    }
+
+    /// Send a message and wait until its turn ends; the statuses' words on the way.
+    async fn turn(&mut self, id: &SessionId, text: &str) -> (SessionStatus, Option<String>) {
+        self.host
+            .engine(id)
+            .unwrap()
+            .send(Op::UserMessage { text: text.into() });
+        let id = id.clone();
+        match self
+            .wait_for(|e| {
+                matches!(e, AppEvent::Status { id: i, status, .. }
+                    if *i == id && matches!(status, SessionStatus::Finished | SessionStatus::Failed))
+            })
+            .await
+        {
+            AppEvent::Status { status, detail, .. } => (status, detail),
+            _ => unreachable!(),
+        }
+    }
+
+    fn state(&self, model: &str) -> LocalState {
+        self.host.local_hub().state(model)
+    }
+
+    /// The server states the host announced, in order, from what is queued now.
+    fn servers_said(&mut self) -> Vec<(String, LocalState)> {
+        let mut all = std::mem::take(&mut self.seen);
+        while let Ok(e) = self.rx.try_recv() {
+            all.push(e);
+        }
+        let mut out = Vec::new();
+        for e in all {
+            if let AppEvent::Server { model, state } = e {
+                out.push((model, state));
+            }
+        }
+        out
+    }
+}
+
+async fn eventually(what: &str, mut f: impl FnMut() -> bool) {
+    let until = tokio::time::Instant::now() + PATIENCE;
+    while !f() {
+        assert!(tokio::time::Instant::now() < until, "timed out: {what}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opening_and_resuming_start_no_server_and_the_first_turn_starts_it_once() {
+    let mut r = rig("open", "", quick()).await;
+    let s = r.open(None).await;
+    assert_eq!(s.model, "local/tiny");
+    let s2 = r.open(Some("local/tiny")).await;
+    assert_eq!(r.fake.starts(), 0, "opening starts nothing");
+    let rows = r.host.model_rows();
+    let tiny = rows.iter().find(|m| m.id == "local/tiny").unwrap();
+    assert_eq!(tiny.state, Some(LocalState::Stopped));
+    assert_eq!(tiny.read_tps, Some(400.0));
+    assert_eq!(r.fake.starts(), 0, "listing starts nothing");
+    let snap = s.engine.attach().await.unwrap().0;
+    assert!(snap.server.is_none(), "no server until it is needed");
+
+    let (status, _) = r.turn(&s.id, "hi").await;
+    assert_eq!(status, SessionStatus::Finished);
+    assert_eq!(r.fake.starts(), 1);
+    let said = r.servers_said();
+    let states: Vec<&LocalState> = said.iter().map(|(_, s)| s).collect();
+    assert!(
+        matches!(
+            states.as_slice(),
+            [
+                LocalState::Loading { .. },
+                ..,
+                LocalState::Ready {
+                    owned: true,
+                    ctx: 4096,
+                    ..
+                }
+            ]
+        ),
+        "{said:?}"
+    );
+    assert!(said.iter().all(|(m, _)| m == "tiny"));
+    let (status, _) = r.turn(&s2.id, "and you").await;
+    assert_eq!(status, SessionStatus::Finished);
+    assert_eq!(r.fake.starts(), 1, "the other session uses the same server");
+    let usage = r.host.local_hub().usage("tiny");
+    assert_eq!(usage.sessions, [s.id.clone(), s2.id.clone()]);
+
+    // Stopped, then the session closed and resumed: no start until its next turn.
+    assert!(r.host.stop_local("tiny").await.unwrap());
+    assert_eq!(r.state("tiny"), LocalState::Stopped);
+    r.host.close(&s.id);
+    let back = r
+        .host
+        .open(OpenSession::Resume {
+            project: r.project.clone(),
+            id: s.id.clone(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(back.id, s.id);
+    assert_eq!(r.fake.starts(), 1, "resuming starts nothing");
+    let (status, _) = r.turn(&s.id, "again").await;
+    assert_eq!(status, SessionStatus::Finished);
+    assert_eq!(r.fake.starts(), 2, "stopped, then a turn: started again");
+    r.host.shutdown().await;
+    assert_eq!(
+        r.state("tiny"),
+        LocalState::Stopped,
+        "an owned server stops at shutdown"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_sessions_that_send_at_once_share_one_load() {
+    let mut r = rig("share", "", quick()).await;
+    *r.fake.load.lock().unwrap() = Duration::from_millis(400);
+    let a = r.open(None).await;
+    let b = r.open(None).await;
+    a.engine.send(Op::UserMessage { text: "one".into() });
+    b.engine.send(Op::UserMessage { text: "two".into() });
+    let mut done = 0;
+    while done < 2 {
+        if let AppEvent::Status { status, .. } = r
+            .wait_for(|e| {
+                matches!(
+                    e,
+                    AppEvent::Status {
+                        status: SessionStatus::Finished,
+                        ..
+                    }
+                )
+            })
+            .await
+        {
+            assert_eq!(status, SessionStatus::Finished);
+            done += 1;
+        }
+    }
+    assert_eq!(r.fake.starts(), 1);
+    r.host.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_load_ends_the_turn_with_the_hubs_message() {
+    let mut r = rig("fail", "", quick()).await;
+    *r.fake.fail.lock().unwrap() = Some("llama-server exited before it was ready (code 1)".into());
+    let s = r.open(None).await;
+    let (status, detail) = r.turn(&s.id, "hi").await;
+    assert_eq!(status, SessionStatus::Failed);
+    assert!(
+        detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("exited before it was ready"),
+        "{detail:?}"
+    );
+    assert!(matches!(r.state("tiny"), LocalState::Failed { .. }));
+    // The next turn tries again.
+    *r.fake.fail.lock().unwrap() = None;
+    let (status, _) = r.turn(&s.id, "again").await;
+    assert_eq!(status, SessionStatus::Finished);
+    assert_eq!(r.fake.starts(), 2);
+    r.host.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn run_returns_once_the_load_started_and_stop_cancels_a_load() {
+    let mut r = rig("run", "", quick()).await;
+    *r.fake.load.lock().unwrap() = Duration::from_secs(30);
+    r.host.run_local("tiny").await.unwrap();
+    assert!(matches!(r.state("tiny"), LocalState::Loading { .. }));
+    assert!(
+        r.host.run_local("nonesuch").await.is_err(),
+        "not in config.toml"
+    );
+    r.wait_for(|e| {
+        matches!(
+            e,
+            AppEvent::Server {
+                state: LocalState::Loading {
+                    needed_mib: Some(2949),
+                    budget_mib: Some(4437)
+                },
+                ..
+            }
+        )
+    })
+    .await;
+    let started = tokio::time::Instant::now();
+    assert!(
+        r.host.stop_local("tiny").await.unwrap(),
+        "a load was stopped"
+    );
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(r.fake.cancelled.load(Ordering::SeqCst), 1);
+    assert_eq!(r.state("tiny"), LocalState::Stopped);
+    r.wait_for(|e| {
+        matches!(
+            e,
+            AppEvent::Server {
+                state: LocalState::Stopped,
+                ..
+            }
+        )
+    })
+    .await;
+    assert!(!r.host.stop_local("tiny").await.unwrap(), "not running");
+
+    *r.fake.load.lock().unwrap() = Duration::from_millis(10);
+    r.host.run_local("tiny").await.unwrap();
+    r.wait_for(|e| {
+        matches!(
+            e,
+            AppEvent::Server {
+                state: LocalState::Ready { .. },
+                ..
+            }
+        )
+    })
+    .await;
+    assert_eq!(r.fake.starts(), 2);
+    r.host.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn closing_the_last_session_stops_the_server_after_the_grace_period() {
+    let times = HubTimes {
+        grace: Duration::from_millis(400),
+        idle: Some(Duration::from_secs(600)),
+    };
+    let mut r = rig("grace", "", times).await;
+    let s = r.open(None).await;
+    r.turn(&s.id, "hi").await;
+    assert!(matches!(r.state("tiny"), LocalState::Ready { .. }));
+
+    // Re-opened within the grace period: it stays.
+    r.host.close(&s.id);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let again = r.open(None).await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(
+        matches!(r.state("tiny"), LocalState::Ready { .. }),
+        "retained again"
+    );
+
+    r.host.close(&again.id);
+    eventually("the server stops", || {
+        r.state("tiny") == LocalState::Stopped
+    })
+    .await;
+    assert_eq!(r.fake.stops.load(Ordering::SeqCst), 1);
+    r.host.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_idle_server_stops_but_not_during_a_turn() {
+    let times = HubTimes {
+        grace: Duration::from_secs(30),
+        idle: Some(Duration::from_millis(400)),
+    };
+    let mut r = rig("idle", "", times).await;
+    let s = r.open(None).await;
+    // The answer takes longer than the idle time: the turn holds the model.
+    r.delay.store(900, Ordering::SeqCst);
+    let (status, _) = r.turn(&s.id, "hi").await;
+    assert_eq!(status, SessionStatus::Finished);
+    assert!(
+        matches!(r.state("tiny"), LocalState::Ready { .. }),
+        "not during the turn"
+    );
+    assert_eq!(r.fake.stops.load(Ordering::SeqCst), 0);
+    eventually("the idle server stops", || {
+        r.state("tiny") == LocalState::Stopped
+    })
+    .await;
+    // The session is still open, and its next turn loads the model again.
+    r.delay.store(0, Ordering::SeqCst);
+    let (status, _) = r.turn(&s.id, "again").await;
+    assert_eq!(status, SessionStatus::Finished);
+    assert_eq!(r.fake.starts(), 2);
+    r.host.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn keep_alive_always_is_left_alone() {
+    let times = HubTimes {
+        grace: Duration::from_millis(100),
+        idle: Some(Duration::from_millis(100)),
+    };
+    let mut r = rig("always", "[local]\nkeep_alive = \"always\"\n", times).await;
+    let s = r.open(None).await;
+    r.turn(&s.id, "hi").await;
+    r.host.close(&s.id);
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(matches!(r.state("tiny"), LocalState::Ready { .. }));
+    r.host.shutdown().await;
+    assert!(
+        matches!(r.state("tiny"), LocalState::Ready { .. }),
+        "left running"
+    );
+    assert_eq!(r.fake.stops.load(Ordering::SeqCst), 0);
+    // Stop still works.
+    assert!(r.host.stop_local("tiny").await.unwrap());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn switching_frees_the_old_model_and_loads_the_new_one_on_the_next_turn() {
+    let mut r = rig("switch", "", quick()).await;
+    let s = r.open(None).await;
+    r.turn(&s.id, "hi").await;
+    assert!(matches!(r.state("tiny"), LocalState::Ready { .. }));
+    s.engine.send(Op::SetModel {
+        model: ModelRef::new("local", "other"),
+    });
+    eventually("the old model is stopped", || {
+        r.state("tiny") == LocalState::Stopped
+    })
+    .await;
+    assert_eq!(
+        r.state("other"),
+        LocalState::Stopped,
+        "it loads on the next turn"
+    );
+    assert_eq!(
+        r.host.local_hub().users("other"),
+        std::slice::from_ref(&s.id)
+    );
+    assert!(r.host.local_hub().users("tiny").is_empty());
+    let (status, _) = r.turn(&s.id, "and now").await;
+    assert_eq!(status, SessionStatus::Finished);
+    assert!(matches!(r.state("other"), LocalState::Ready { .. }));
+    assert_eq!(r.fake.starts(), 2);
+    r.host.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_overview_says_who_uses_a_running_server() {
+    let mut r = rig("overview", "", quick()).await;
+    let s = r.open(None).await;
+    r.turn(&s.id, "hi").await;
+    let machine = low_core::models::Machine {
+        free_mib: 5461,
+        about: "test".into(),
+    };
+    let devices = low_core::models::Devices::default();
+    let o = r
+        .host
+        .models_overview(Some(&machine), &devices)
+        .await
+        .unwrap();
+    let running = o
+        .running
+        .iter()
+        .find(|x| x.model == "tiny")
+        .expect("running");
+    assert!(running.owned);
+    assert_eq!(running.sessions, std::slice::from_ref(&s.id));
+    assert_eq!(running.holder, None, "no turn now");
+    assert_eq!(running.memory.as_ref().map(|m| m.budget_mib), Some(4437));
+    r.host.shutdown().await;
+}

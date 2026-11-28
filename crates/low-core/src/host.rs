@@ -8,8 +8,10 @@
 //! lists; see [`crate::jobs`]) and reports them as [`AppEvent::Job`].
 
 use crate::config::{self, Config, Paths};
-use crate::engine::{self, EngineHandle};
+use crate::engine::{self, EngineHandle, Extras};
+use crate::host_models::{HostModels, ModelsEnv};
 use crate::jobs::{JobEnv, Jobs};
+use crate::local_hub::{HubTimes, LocalHub, LocalState, ManagerStarter, Starter};
 use crate::models::{self, Machine, PullPlan};
 use crate::project::Projects;
 use crate::secrets::{KeyStore, Keys};
@@ -24,6 +26,7 @@ use low_types::{
 };
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -45,6 +48,11 @@ pub struct HostConfig {
     pub key_store: Option<Arc<dyn KeyStore>>,
     /// The GPU budget for fit verdicts; `None` probes the machine.
     pub machine: Option<Machine>,
+    /// What starts local models' servers; `None` starts llama-server. With `targets`
+    /// given, the hub serves only the models this one [manages](Starter::manages).
+    pub starter: Option<Arc<dyn Starter>>,
+    /// How long the local models hub waits before it stops a server by itself (tests).
+    pub hub_times: Option<HubTimes>,
 }
 
 impl HostConfig {
@@ -57,6 +65,8 @@ impl HostConfig {
             endpoints: Endpoints::default(),
             key_store: None,
             machine: None,
+            starter: None,
+            hub_times: None,
         }
     }
 }
@@ -134,19 +144,25 @@ struct Slot {
     status: SessionStatus,
     /// The words that go with `status` (see [`AppEvent::Status`]).
     detail: Option<String>,
+    /// Its model, as the local models hub sees it.
+    models: Arc<HostModels>,
 }
 
 struct Inner {
     paths: Paths,
     auto_allowed: bool,
     targets: Option<TargetFactory>,
-    config: Mutex<Config>,
+    config: Arc<Mutex<Config>>,
     projects: Mutex<Projects>,
     index: Mutex<SessionIndex>,
     archive: Mutex<Archive>,
     slots: Mutex<HashMap<SessionId, Slot>>,
-    /// Local servers started by sessions of this process; stopped at shutdown.
-    owned_servers: Mutex<BTreeSet<String>>,
+    /// Starts, stops and tracks the local models' servers.
+    hub: Arc<LocalHub>,
+    /// What each session's [`HostModels`] shares.
+    models_env: Arc<ModelsEnv>,
+    /// The hub's events are forwarded as [`AppEvent::Server`].
+    forwarding: AtomicBool,
     /// The ChatGPT plans' model lists, for the models to choose.
     models: Mutex<crate::host_models::ModelCache>,
     jobs: Arc<Jobs>,
@@ -374,24 +390,121 @@ impl Host {
             keys,
             machine: cfg.machine,
         };
+        let config = Arc::new(Mutex::new(config));
+        let source = config.clone();
+        let read: crate::local_hub::ConfigSource = Arc::new(move || source.lock().unwrap().clone());
+        let starter = cfg
+            .starter
+            .unwrap_or_else(|| Arc::new(ManagerStarter::new(cfg.paths.clone())));
+        let hub = LocalHub::with_times(
+            cfg.paths.clone(),
+            read.clone(),
+            starter,
+            cfg.hub_times.unwrap_or_default(),
+        );
+        // A server the process that re-executed this one started is ours to stop.
+        if let Ok(id) = std::env::var("LOW_OWNED_SERVER")
+            && !id.is_empty()
+        {
+            hub.adopt(&id);
+        }
+        let models_env = Arc::new(ModelsEnv {
+            hub: hub.clone(),
+            config: read,
+            paths: cfg.paths.clone(),
+            keys: env.keys.clone(),
+            chatgpt: env.endpoints.chatgpt.clone(),
+            targets: cfg.targets.clone(),
+        });
         let jobs = Jobs::new(cfg.paths.clone(), env, tx.clone());
         let host = Host {
             inner: Arc::new(Inner {
                 paths: cfg.paths,
                 auto_allowed: cfg.auto_allowed,
                 targets: cfg.targets,
-                config: Mutex::new(config),
+                config,
                 projects: Mutex::new(projects),
                 index: Mutex::new(index),
                 archive: Mutex::new(archive),
                 slots: Mutex::new(HashMap::new()),
-                owned_servers: Mutex::new(BTreeSet::new()),
+                hub,
+                models_env,
+                forwarding: AtomicBool::new(false),
                 models: Mutex::new(Default::default()),
                 jobs,
                 tx,
             }),
         };
+        host.forward_servers();
         (host, rx)
+    }
+
+    /// The local models hub: what starts, stops and tracks the local models' servers.
+    pub fn local_hub(&self) -> &Arc<LocalHub> {
+        &self.inner.hub
+    }
+
+    /// Forward the hub's events as [`AppEvent::Server`], once, from inside a tokio runtime:
+    /// each state change of a model's server, `loading` at most twice a second.
+    fn forward_servers(&self) {
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        if self.inner.forwarding.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let mut events = self.inner.hub.subscribe();
+        let hub = Arc::downgrade(&self.inner.hub);
+        let tx = self.inner.tx.clone();
+        rt.spawn(async move {
+            use tokio::sync::broadcast::error::RecvError;
+            use tokio::time::Instant;
+            const EVERY: Duration = Duration::from_millis(500);
+            // Per model: the state last sent and when, and whether a newer one waits.
+            let mut sent: HashMap<String, (LocalState, Instant)> = HashMap::new();
+            let mut waiting: BTreeSet<String> = BTreeSet::new();
+            loop {
+                let due = waiting
+                    .iter()
+                    .filter_map(|m| sent.get(m).map(|(_, at)| *at + EVERY))
+                    .min();
+                let model = tokio::select! {
+                    ev = events.recv() => match ev {
+                        Ok(ev) => ev.model,
+                        Err(RecvError::Lagged(_)) => continue,
+                        Err(RecvError::Closed) => return,
+                    },
+                    _ = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
+                        match waiting.iter().find(|m| sent.get(*m).is_some_and(|(_, at)| *at + EVERY <= Instant::now())) {
+                            Some(m) => m.clone(),
+                            None => continue,
+                        }
+                    }
+                };
+                let Some(hub) = hub.upgrade() else { return };
+                let state = hub.state(&model);
+                drop(hub);
+                let now = Instant::now();
+                match sent.get(&model) {
+                    Some((last, _)) if *last == state => {
+                        waiting.remove(&model);
+                        continue;
+                    }
+                    Some((LocalState::Loading { .. }, at))
+                        if matches!(state, LocalState::Loading { .. }) && now < *at + EVERY =>
+                    {
+                        waiting.insert(model);
+                        continue;
+                    }
+                    _ => {}
+                }
+                waiting.remove(&model);
+                sent.insert(model.clone(), (state.clone(), now));
+                if tx.send(AppEvent::Server { model, state }).is_err() {
+                    return;
+                }
+            }
+        });
     }
 
     fn emit(&self, e: AppEvent) {
@@ -678,25 +791,47 @@ impl Host {
             model,
             ..Default::default()
         };
-        let target = self
-            .target(&req_model, &cfg)
-            .await
-            .map_err(|e| HostError::Open(format!("{e:#}")))?;
-        if let Some(id) = &target.owned_server {
-            self.inner.owned_servers.lock().unwrap().insert(id.clone());
-        }
+        self.forward_servers();
+        let hub = &self.inner.hub;
+        let wanted = crate::host_models::requested(&cfg, &req_model)
+            .filter(|m| crate::host_models::lazy_local(&cfg, m));
+        // A local model's session opens without its server: it starts on the first turn.
+        let (target, local) = match (&self.inner.targets, &wanted) {
+            (None, Some(m)) => {
+                let (key, t) =
+                    crate::host_models::local_target(&cfg, &self.inner.paths, hub, &m.model)
+                        .map_err(|e| HostError::Open(format!("cannot open local model: {e}")))?;
+                (t, Some(key))
+            }
+            _ => {
+                let t = self
+                    .target(&req_model, &cfg)
+                    .await
+                    .map_err(|e| HostError::Open(format!("{e:#}")))?;
+                let key = wanted
+                    .filter(|m| self.inner.targets.is_some() && hub.manages(&m.model))
+                    .map(|m| m.model);
+                (t, key)
+            }
+        };
+        let models = Arc::new(HostModels::new(self.inner.models_env.clone(), local));
         let label = target.label.clone();
         let mut opts = SessionOptions::new(project.path.clone());
         opts.auto_allowed = self.inner.auto_allowed;
         opts.trusted = Some(project.trusted);
         let ec = wiring::engine_config(&opts, &cfg, &self.inner.paths, &target, resume)
             .map_err(|e| HostError::Open(format!("{e:#}")))?;
-        let engine = engine::spawn(ec);
+        let extras = Extras {
+            models: Some(models.clone()),
+            local_events: Some(hub.subscribe()),
+        };
+        let engine = engine::spawn_with(ec, extras);
         let (snapshot, rx) = engine
             .attach()
             .await
             .ok_or_else(|| HostError::Open("the session stopped while starting".into()))?;
         let id = snapshot.session.id.clone();
+        models.attach(id.clone());
         let status = if snapshot.busy {
             SessionStatus::Running
         } else {
@@ -709,6 +844,7 @@ impl Host {
                 engine: engine.clone(),
                 status,
                 detail: None,
+                models: models.clone(),
             },
         );
         let row = Row {
@@ -745,13 +881,29 @@ impl Host {
     ) {
         let host = self.clone();
         tokio::spawn(async move {
+            // The local model a turn (or a compaction outside one) holds, while it runs.
+            let mut holding: Option<String> = None;
             while let Some(ev) = rx.recv().await {
                 let finished = matches!(ev, Event::TurnFinished { .. });
+                let begins = matches!(&ev, Event::TurnStarted { .. })
+                    || matches!(&ev, Event::CompactionStarted(c) if !c.in_turn);
+                let ends =
+                    finished || (matches!(ev, Event::CompactionFinished { .. }) && !row.in_turn);
                 let changed = {
                     let mut slots = host.inner.slots.lock().unwrap();
                     let Some(slot) = slots.get_mut(&id) else {
                         break;
                     };
+                    if begins
+                        && holding.is_none()
+                        && let Some(m) = slot.models.local()
+                    {
+                        host.inner.hub.turn_began(&m, id.clone());
+                        holding = Some(m);
+                    }
+                    if ends && let Some(m) = holding.take() {
+                        host.inner.hub.turn_ended(&m, id.clone());
+                    }
                     let (status, detail) = row.next(&ev, slot.status, slot.detail.as_deref());
                     if status != slot.status || detail != slot.detail {
                         slot.status = status;
@@ -768,12 +920,15 @@ impl Host {
                         detail,
                     });
                 }
-                if finished {
-                    // Title and turn count changed on disk.
+                if finished || matches!(ev, Event::ModelChanged { .. }) {
+                    // Title and turn count changed on disk, or the model its row shows.
                     host.emit(AppEvent::SessionsChanged {
                         project: project.clone(),
                     });
                 }
+            }
+            if let Some(m) = holding {
+                host.inner.hub.turn_ended(&m, id.clone());
             }
         });
     }
@@ -781,6 +936,7 @@ impl Host {
     pub fn close(&self, id: &SessionId) {
         let slot = self.inner.slots.lock().unwrap().remove(id);
         if let Some(slot) = slot {
+            slot.models.detach();
             slot.engine.send(low_types::Op::Shutdown);
             self.emit(AppEvent::SessionClosed { id: id.clone() });
             self.emit(AppEvent::SessionsChanged {
@@ -828,32 +984,49 @@ impl Host {
         self.inner.jobs.discard(id)
     }
 
-    /// Start a configured local model's llama-server as `low local run` does, or adopt the
-    /// one already running. A server this starts stops at [`Host::shutdown`], like those
-    /// sessions start.
+    /// Start a configured local model's llama-server (Run), or adopt the one already
+    /// running, and return once the load has started: its progress follows as
+    /// [`AppEvent::Server`]. A server this starts is the hub's, stopped as the sessions'
+    /// are.
     pub async fn run_local(&self, id: &str) -> Result<(), crate::local::LocalSetupError> {
-        use crate::local;
         let cfg = self.config();
-        let model = local::resolve_model(&cfg, id)?;
-        let prepared = local::prepare(&cfg, model, &local::FitOverrides::default()).await?;
-        let (rec, started) =
-            local::start(&self.inner.paths, &prepared, cfg.local.port, &|_| {}).await?;
-        if started {
-            self.inner
-                .owned_servers
-                .lock()
-                .unwrap()
-                .insert(rec.model_id);
-        }
+        let model = crate::local::resolve_model(&cfg, id)?;
+        let key = if model.config.is_some() {
+            model.id
+        } else {
+            id.to_string()
+        };
+        self.forward_servers();
+        self.inner.hub.run(&key);
         Ok(())
     }
 
-    /// Stop a local model's llama-server as `low local stop` does; `false` when it was not
-    /// running.
+    /// Stop a local model's llama-server, or its load under way (Stop); `false` when it
+    /// was not running. A session answering then ends its turn ("The model was stopped.");
+    /// the others start it again on their next turn.
     pub async fn stop_local(&self, id: &str) -> anyhow::Result<bool> {
-        let stopped = crate::local::manager(&self.inner.paths).stop(id).await?;
-        self.inner.owned_servers.lock().unwrap().remove(id);
-        Ok(stopped)
+        self.forward_servers();
+        Ok(self.inner.hub.stop(id).await?)
+    }
+
+    /// The model overview (`models.overview`; see [`models::overview`]), with what the
+    /// hub knows of each running server: whether this host owns it, what it was started
+    /// with, the sessions that use it, the one whose turn has it and those waiting.
+    pub async fn models_overview(
+        &self,
+        machine: Option<&Machine>,
+        devices: &models::Devices,
+    ) -> Result<low_types::overview::ModelsOverview, models::OverviewError> {
+        let mut o = models::overview(&self.config(), &self.inner.paths, machine, devices).await?;
+        for r in &mut o.running {
+            let u = self.inner.hub.usage(&r.model);
+            r.owned |= u.owned;
+            r.memory = u.memory;
+            r.sessions = u.sessions;
+            r.holder = u.holder;
+            r.queued = u.queued;
+        }
+        Ok(o)
     }
 
     /// The models to choose, for the model pickers and the sidebar foot (`models.list`),
@@ -870,7 +1043,13 @@ impl Host {
         }
         let cfg = self.config();
         let keyed = crate::host_models::keyed(&cfg, &self.inner.jobs.env().keys);
-        crate::host_models::rows(&cfg, &cache.plans, &keyed)
+        crate::host_models::rows_with(
+            &cfg,
+            &self.inner.paths,
+            &self.inner.hub,
+            &cache.plans,
+            &keyed,
+        )
     }
 
     /// Read the ChatGPT plans' model lists again, in the background: the models of each
@@ -929,21 +1108,7 @@ impl Host {
         for id in self.open_sessions() {
             self.close(&id);
         }
-        let keep_alive = self.config().local.keep_alive;
-        let servers: Vec<String> = self
-            .inner
-            .owned_servers
-            .lock()
-            .unwrap()
-            .iter()
-            .cloned()
-            .collect();
-        if keep_alive == config::KeepAlive::Session {
-            let mgr = crate::local::manager(&self.inner.paths);
-            for s in servers {
-                let _ = mgr.stop(&s).await;
-            }
-        }
+        self.inner.hub.shutdown().await;
     }
 }
 

@@ -11,11 +11,22 @@
 //! `keys.status` does) and a [`ModelCache`] of the plans' lists, which need the network and
 //! are gathered in the background by [`gather`].
 
-use crate::config::{Config, ProviderType};
+use crate::auth::oauth::AuthEndpoints;
+use crate::config::{Config, Paths, ProviderType};
+use crate::engine::{ModelFacts, ModelSource, ModelSwap};
+use crate::host::TargetFactory;
+use crate::local_hub::{ConfigSource, LocalHub, LocalState, UserKey};
+use crate::local_provider::LocalProvider;
 use crate::secrets::{self, Keys};
 use crate::setup::Endpoints;
-use low_types::{ListedModel, ModelRow, ModelRowSource, SignInState};
+use crate::wiring::{self, ModelRequest, Target};
+use low_providers::CancellationToken;
+use low_types::{
+    ListedModel, ModelRef, ModelRow, ModelRowSource, ProviderKind, ServerEvent, ServerStatus,
+    SignInState,
+};
 use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// The models of one signed-in ChatGPT slot whose sign-in allows plan use.
 #[derive(Clone, Debug, PartialEq)]
@@ -153,10 +164,29 @@ pub fn keyed(cfg: &Config, keys: &Keys) -> BTreeSet<String> {
         .collect()
 }
 
+/// [`rows`], with each local model's server as `hub` knows it and the fit last planned for
+/// its file (see [`crate::models::cached_fit`]). Runs no program and reads no model file.
+pub fn rows_with(
+    cfg: &Config,
+    paths: &Paths,
+    hub: &LocalHub,
+    plans: &[PlanModels],
+    keyed: &BTreeSet<String>,
+) -> Vec<ModelRow> {
+    let mut out = rows(cfg, plans, keyed);
+    for r in out.iter_mut().filter(|r| r.source == ModelRowSource::Local) {
+        let id = r.id.strip_prefix("local/").unwrap_or(&r.id);
+        r.state = Some(hub.state(id));
+        r.fit = cfg
+            .local_model(id)
+            .and_then(|m| crate::models::cached_fit(paths, &m.path));
+    }
+    out
+}
+
 /// Every model the user can choose, grouped by source: local models, then each ChatGPT
 /// plan in `plans`, then the cloud providers in `keyed`, then servers. Local rows carry
-/// `read_tps` from config; their `state` and `fit` are the local models hub's to add
-/// (Wave 1).
+/// `read_tps` from config; [`rows_with`] adds their `state` and `fit`.
 pub fn rows(cfg: &Config, plans: &[PlanModels], keyed: &BTreeSet<String>) -> Vec<ModelRow> {
     let mut out = Vec::new();
     if !cfg.providers.contains_key("local") {
@@ -261,6 +291,271 @@ pub async fn gather(cfg: Config, keys: Keys, ep: Endpoints, old: &[PlanModels]) 
         refreshed: true,
         generation: 0,
         plans,
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// HostModels: the host's ModelSource
+// ---------------------------------------------------------------------------------------
+
+/// What every session's [`HostModels`] shares: the hub, and how the host builds targets.
+pub struct ModelsEnv {
+    pub hub: Arc<LocalHub>,
+    pub config: ConfigSource,
+    pub paths: Paths,
+    pub keys: Keys,
+    pub chatgpt: AuthEndpoints,
+    /// The host's `TargetFactory` (tests, the bridge's mock), used instead of resolving.
+    pub targets: Option<TargetFactory>,
+}
+
+/// Whether `model` is a local model the hub serves: `local/<id>`, with no
+/// `[providers.local]` that sends `local` elsewhere.
+pub fn lazy_local(cfg: &Config, model: &ModelRef) -> bool {
+    model.provider == "local" && !cfg.providers.contains_key("local")
+}
+
+/// The model `req` names, or `default_model`.
+pub fn requested(cfg: &Config, req: &ModelRequest) -> Option<ModelRef> {
+    if req.base_url.is_some() {
+        return None;
+    }
+    req.model
+        .as_ref()
+        .or(cfg.default_model.as_ref())
+        .and_then(|m| m.parse().ok())
+}
+
+/// The target of local model `name` from config alone: no server starts, no model file is
+/// read. The window is provisional ([`crate::local::provisional_window`]) until the
+/// session's first model step readies the server. Returns the hub's key for the model too.
+pub fn local_target(
+    cfg: &Config,
+    paths: &Paths,
+    hub: &Arc<LocalHub>,
+    name: &str,
+) -> Result<(String, Target), String> {
+    let m = crate::local::resolve_model(cfg, name).map_err(|e| e.to_string())?;
+    let id = if m.config.is_some() {
+        m.id.clone()
+    } else {
+        name.to_string()
+    };
+    let record = hub.record(&id);
+    let shape = crate::models::cached_shape(paths, &m.path);
+    let window = crate::local::provisional_window(cfg, paths, &id, record.as_ref());
+    let thinking = m
+        .config
+        .as_ref()
+        .and_then(|c| c.thinking.clone())
+        .or_else(|| shape.as_ref().and_then(crate::local::auto_thinking));
+    let read_tps = m.config.as_ref().and_then(|c| c.read_tps);
+    let recurrent = shape.as_ref().is_some_and(|s| s.is_recurrent());
+    let server = match hub.state(&id) {
+        LocalState::Ready { port, ctx, .. } => Some(ServerStatus {
+            model: id.clone(),
+            port,
+            ctx: if ctx > 0 { ctx } else { window },
+            ready: true,
+        }),
+        _ => None,
+    };
+    let target = Target {
+        provider: Arc::new(LocalProvider::new(hub.clone(), &id, read_tps, recurrent)),
+        model: id.clone(),
+        kind: ProviderKind::LlamaServer,
+        label: format!("local/{id}"),
+        thinking,
+        sampling: m
+            .config
+            .as_ref()
+            .map(|c| c.sampling.clone())
+            .unwrap_or_default(),
+        window: server.as_ref().map_or(window, |s| s.ctx),
+        read_tps,
+        server,
+        owned_server: None,
+        pricing: None,
+    };
+    Ok((id, target))
+}
+
+/// One open session's [`ModelSource`]: it readies a local model through the hub before
+/// each model step and moves the session to another model for `Op::SetModel`, holding
+/// the session's place among the users of its local model.
+pub struct HostModels {
+    env: Arc<ModelsEnv>,
+    /// The session, once it has its id.
+    user: OnceLock<UserKey>,
+    /// The hub's key of the session's local model, when it has one.
+    local: Mutex<Option<String>>,
+}
+
+impl HostModels {
+    pub fn new(env: Arc<ModelsEnv>, local: Option<String>) -> Self {
+        Self {
+            env,
+            user: OnceLock::new(),
+            local: Mutex::new(local),
+        }
+    }
+
+    /// The session is `user`: it uses its local model from now on.
+    pub fn attach(&self, user: UserKey) {
+        if self.user.set(user.clone()).is_ok()
+            && let Some(m) = self.local.lock().unwrap().as_deref()
+        {
+            self.env.hub.retain(m, user);
+        }
+    }
+
+    /// The session's local model now (the hub's key), if it has one.
+    pub fn local(&self) -> Option<String> {
+        self.local.lock().unwrap().clone()
+    }
+
+    /// The session closed: it no longer uses its model.
+    pub fn detach(&self) {
+        if let (Some(user), Some(m)) = (self.user.get(), self.local()) {
+            self.env.hub.release(&m, user.clone());
+        }
+    }
+
+    /// Whether the hub serves `model` for this host.
+    fn served(&self, model: &ModelRef) -> bool {
+        let cfg = (self.env.config)();
+        lazy_local(&cfg, model)
+            && (self.env.targets.is_none() || self.env.hub.manages(&model.model))
+    }
+
+    /// The hub's key for `model`, a local model the hub serves.
+    fn key_of(&self, model: &ModelRef) -> String {
+        match self.local() {
+            Some(k) if model.model == k => k,
+            _ => {
+                let cfg = (self.env.config)();
+                cfg.local_model(&model.model)
+                    .map_or_else(|| model.model.clone(), |m| m.id.clone())
+            }
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl ModelSource for HostModels {
+    async fn ready(
+        &self,
+        model: &ModelRef,
+        progress: &(dyn Fn(ServerEvent) + Send + Sync),
+        cancel: &CancellationToken,
+    ) -> Result<Option<ModelFacts>, String> {
+        if !self.served(model) {
+            return Ok(None);
+        }
+        let hub = &self.env.hub;
+        let key = self.key_of(model);
+        let mut events = hub.subscribe();
+        let wanted = key.clone();
+        let ensure = hub.ensure(&wanted, cancel);
+        tokio::pin!(ensure);
+        let target = loop {
+            tokio::select! {
+                r = &mut ensure => break r,
+                ev = events.recv() => match ev {
+                    Ok(ev) if ev.model == key => match ev.event {
+                        // What the server projects it needs, against the budget it was
+                        // planned with (in `free_mib`) when the hub knows it.
+                        ServerEvent::Projection { needed_mib, free_mib } => {
+                            let budget = match hub.state(&key) {
+                                LocalState::Loading { budget_mib: Some(b), .. } => b,
+                                _ => free_mib,
+                            };
+                            progress(ServerEvent::Projection { needed_mib, free_mib: budget });
+                        }
+                        e @ (ServerEvent::Loading { .. } | ServerEvent::Log { .. }) => progress(e),
+                        // The engine says these from the result.
+                        ServerEvent::Ready { .. } | ServerEvent::Exited { .. } => {}
+                    },
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(_) => {}
+                },
+            }
+        }
+        .map_err(|e| e.to_string())?;
+        let cfg = (self.env.config)();
+        let window = match target.record.n_ctx {
+            Some(n) if n > 0 => n,
+            _ => crate::local::provisional_window(&cfg, &self.env.paths, &key, None),
+        };
+        Ok(Some(ModelFacts {
+            window,
+            read_tps: target.read_tps,
+            server: ServerStatus {
+                model: key.clone(),
+                port: target.record.port,
+                ctx: window,
+                ready: true,
+            },
+            thinking: target.thinking,
+        }))
+    }
+
+    async fn switch(&self, from: &ModelRef, to: &ModelRef) -> Result<ModelSwap, String> {
+        let cfg = (self.env.config)();
+        let req = ModelRequest {
+            model: Some(to.to_string()),
+            ..Default::default()
+        };
+        let (key, target) = match &self.env.targets {
+            Some(f) => {
+                let t = f(&req).map_err(|e| format!("{e:#}"))?;
+                let key = self.served(to).then(|| self.key_of(to));
+                (key, t)
+            }
+            None if lazy_local(&cfg, to) => {
+                let (k, t) = local_target(&cfg, &self.env.paths, &self.env.hub, &to.model)?;
+                (Some(k), t)
+            }
+            None => {
+                let t = wiring::resolve_in(
+                    &req,
+                    &cfg,
+                    &self.env.paths,
+                    &|_| {},
+                    &self.env.keys,
+                    &self.env.chatgpt,
+                )
+                .await
+                .map_err(|e| format!("{e:#}"))?;
+                (None, t)
+            }
+        };
+        // The old model's memory is freed before the new one loads (on the next turn).
+        let old = self.local.lock().unwrap().take();
+        if let (Some(user), Some(old)) = (self.user.get(), old.as_deref())
+            && Some(old) != key.as_deref()
+        {
+            self.env.hub.release_now(old, user.clone());
+        }
+        let _ = from;
+        if let (Some(user), Some(k)) = (self.user.get(), key.as_deref()) {
+            self.env.hub.retain(k, user.clone());
+        }
+        *self.local.lock().unwrap() = key;
+        let model_ref = target.label.parse().unwrap_or_else(|_| to.clone());
+        Ok(ModelSwap {
+            provider: target.provider,
+            model: target.model,
+            model_ref,
+            kind: target.kind,
+            window: target.window,
+            thinking: target.thinking,
+            sampling: target.sampling,
+            read_tps: target.read_tps,
+            strict_history: target.kind == ProviderKind::Anthropic,
+            server: target.server,
+            pricing: target.pricing,
+        })
     }
 }
 
