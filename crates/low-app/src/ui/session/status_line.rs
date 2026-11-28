@@ -4,7 +4,8 @@
 //! Left: what the session is doing, from `low_view::format::status_line`: a glyph, the
 //! phase in `text`, then its details in `text_muted`; while a turn runs and does not wait
 //! for the user, the keycap Esc and "stops". Right: the speeds of a local model or the cost
-//! of a cloud one (dropped first when space is short), then the context meter.
+//! of a cloud one in the words of who pays (dropped first when space is short), then the
+//! context meter.
 //!
 //! Only the spinner of this line turns (3.8). Times count from `phase_since` and change
 //! once a second; while the session waits for the user nothing is scheduled.
@@ -17,8 +18,10 @@ use crate::ui::widgets::chip::{KEYCAP, keycaps_width};
 use crate::ui::widgets::{Keycap, Keys, Spinner};
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{Key, Rect, Response, Role, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2};
+use low_types::Billing;
 use low_view::AppState;
 use low_view::format::{self, Activity, LineGlyph, StatusLine};
+use low_view::usage;
 use std::time::Duration;
 
 /// What the status line draws from.
@@ -63,16 +66,22 @@ fn ticks(activity: Activity<'_>) -> bool {
     )
 }
 
-/// The right side's facts: a local model's speeds, else a cloud model's cost.
+/// The right side's facts: a local model's speeds, else who pays in the words of
+/// `low_view::usage::session_cost` ("$0.042", "$0.042 +", "no price", "ChatGPT plan"). A
+/// host that does not say who pays: the speeds of a local model, the cost of a cloud one.
 pub fn facts(state: &AppState, local: bool) -> Option<String> {
-    if local {
+    let speeds = match state.billing {
+        Some(b) => b == Billing::Local,
+        None => local,
+    };
+    if speeds {
         let t = state.last_timings.as_ref()?;
         let read = t.read_tps().map(|r| format!("read {}", format::speed(r)));
         let wrote = t.gen_tps().map(|g| format!("wrote {}", format::speed(g)));
         let parts: Vec<String> = [read, wrote].into_iter().flatten().collect();
         (!parts.is_empty()).then(|| parts.join(" · "))
     } else {
-        (state.stats.cost_usd > 0.0).then(|| format::money(state.stats.cost_usd))
+        usage::session_cost(&state.stats, state.billing, state.price.as_ref()).status
     }
 }
 

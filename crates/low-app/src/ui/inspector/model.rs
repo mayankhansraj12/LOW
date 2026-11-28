@@ -2,9 +2,10 @@
 //!
 //! A card "Model": the name, a quiet chip with the provider, the effort; for a local model
 //! its state, port and context, its memory, its speeds and the ways to the model manager;
-//! for a cloud model where its key comes from, the window LOW uses and the cost. Then
-//! "Server log" for a local model, and a card "This session". The words are the macOS
-//! app's (`ModelFacts.swift`).
+//! for a cloud model where its key comes from, the window LOW uses and who pays. Then
+//! "Server log" for a local model, and a card "This session" with "Open in Usage". The
+//! words are the macOS app's (`ModelFacts.swift`), and those of cost are
+//! `low_view::usage::session_cost`.
 //!
 //! `AppState` keeps neither the server nor the model overview: what the shell knows of
 //! them comes in [`InspectorInput`]. The overview's memory parts and session list per
@@ -21,8 +22,12 @@ use crate::ui::widgets::{
 use egui::{Align, Layout, Ui, vec2};
 use low_types::{ReasoningLevel, ServerStatus};
 use low_view::AppState;
+use low_view::app::usage::UsageAction;
 use low_view::app::{ModelsState, UiAction};
-use low_view::format;
+use low_view::{format, usage};
+
+/// The "This session" card's way to its drill-down on the Usage screen.
+pub const OPEN_IN_USAGE: &str = "Open in Usage";
 
 /// The server log shows its last 50 lines, at most 240 high (6.1.5).
 const LOG_LINES: usize = 50;
@@ -138,6 +143,23 @@ pub fn resume_command(state: &AppState) -> String {
     format!("low --resume {}", state.session.id)
 }
 
+/// "48.9K · 48K from cache · 900 written to cache": what the session read, how much of it
+/// came from the provider's cache, and what it wrote there.
+pub fn tokens_read(u: &low_types::Usage) -> String {
+    let mut s = format!(
+        "{} · {} from cache",
+        format::tokens(u.prompt_total()),
+        format::tokens(u.cache_read)
+    );
+    if u.cache_write > 0 {
+        s.push_str(&format!(
+            " · {} written to cache",
+            format::tokens(u.cache_write)
+        ));
+    }
+    s
+}
+
 /// What the Model tab says.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModelFacts {
@@ -150,7 +172,9 @@ pub struct ModelFacts {
     pub detail: Option<String>,
     /// A local model's last speeds: "Reads 118 tok/s", "Writes 12.4 tok/s".
     pub speeds: Vec<String>,
-    /// A cloud model: the session's cost.
+    /// Who pays and what it cost: "$0.042", "Included in your ChatGPT plan", "Local",
+    /// "No price for this model" (`low_view::usage::session_cost`); `None` for a local model
+    /// of a host that does not say.
     pub cost: Option<String>,
     /// The "This session" card.
     pub session: Vec<(&'static str, String)>,
@@ -167,7 +191,15 @@ impl ModelFacts {
         let s = &state.stats;
         let window = state.meter.window;
         let context = (window > 0).then(|| format!("{} context", format::tokens(window)));
-        let (detail, speeds, cost) = if local {
+        // Who pays, in the words of `low_view::usage::session_cost`; a local model of a host
+        // that does not say has no cost row, as before.
+        let words = usage::session_cost(s, state.billing, state.price.as_ref());
+        let cost = if local && state.billing.is_none() {
+            None
+        } else {
+            words.inspector
+        };
+        let (detail, speeds) = if local {
             let detail = match server {
                 Some(sv) => Some(format!(
                     "port {} · {} context",
@@ -183,29 +215,28 @@ impl ModelFacts {
             if let Some(g) = s.last_gen_tps {
                 speeds.push(format!("Writes {}", format::speed(g)));
             }
-            (detail, speeds, None)
+            (detail, speeds)
         } else {
-            (context, Vec::new(), Some(format::money(s.cost_usd)))
+            (context, Vec::new())
         };
         let ms = |v: f64| v.max(0.0).round() as u64;
         let mut session = vec![
             ("Turns", format::count(s.turns)),
             ("Requests", format::count(s.requests)),
-            (
-                "Tokens read",
-                format!(
-                    "{} · {} from cache",
-                    format::tokens(s.usage.prompt_total()),
-                    format::tokens(s.usage.cache_read)
-                ),
-            ),
+            ("Tokens read", tokens_read(&s.usage)),
             ("Tokens written", format::tokens(s.usage.output)),
             ("Time reading", format::took(ms(s.read_ms))),
             ("Time writing", format::took(ms(s.gen_ms))),
             ("Time in tools", format::took(s.tool_ms)),
         ];
+        if let Some(r) = s.usage.reasoning.filter(|r| *r > 0) {
+            session.insert(4, ("Reasoning tokens", format::tokens(r)));
+        }
         if let Some(c) = &cost {
             session.push(("Cost", c.clone()));
+        }
+        if let Some(p) = &state.price {
+            session.push(("Price", usage::rate_words(p)));
         }
         if !state.session.created.is_empty() {
             session.push(("Started", state.session.created.clone()));
@@ -435,14 +466,24 @@ fn session_card(ui: &mut Ui, state: &AppState, facts: &ModelFacts, out: &mut Vec
                 });
             },
         );
-        if ui
-            .add(Button::new("Copy resume command").small().ghost())
-            .clicked()
-        {
-            out.push(InspectorAction::Ui(UiAction::CopyResumeCommand(
-                state.session.id.clone(),
-            )));
-        }
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = t.space.sp8;
+            if ui
+                .add(Button::new("Copy resume command").small().ghost())
+                .clicked()
+            {
+                out.push(InspectorAction::Ui(UiAction::CopyResumeCommand(
+                    state.session.id.clone(),
+                )));
+            }
+            // This session's drill-down on the Usage screen (6.13).
+            if ui.add(Button::new(OPEN_IN_USAGE).small().ghost()).clicked() {
+                out.push(InspectorAction::Ui(UiAction::Usage(UsageAction::Open {
+                    range: None,
+                    session: Some(state.session.id.clone()),
+                })));
+            }
+        });
     });
 }
 
