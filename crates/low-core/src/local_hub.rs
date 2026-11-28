@@ -19,15 +19,21 @@
 //!
 //! Under `keep_alive = "always"` only Stop does. A server another process started is
 //! used as it is and stopped only by Stop.
+//!
+//! Each model also has a [`ModelGate`] ([`LocalHub::gate`]): the lease a session's turn
+//! holds so that two sessions never interleave their requests on one server. Its changes
+//! are broadcast by model id ([`LocalHub::subscribe_gates`]).
 
 use crate::config::{Config, KeepAlive, LowMemory, Paths};
 use crate::local::{self, LocalSetupError, LocalTarget};
+use crate::local_gate::{GateView, LEND_AFTER, ModelGate};
 use low_local::server::ServerRecord;
 use low_providers::CancellationToken;
 pub use low_types::LocalState;
 use low_types::overview::MemoryPlan;
 use low_types::{ServerEvent, SessionId};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use tokio::sync::{broadcast, watch};
@@ -131,6 +137,8 @@ pub struct HubTimes {
     pub grace: Duration,
     /// Without a turn in progress; `None` reads `[local] idle_minutes` (0: never).
     pub idle: Option<Duration>,
+    /// How long a turn may wait on its user before a queued session gets the model (20 s).
+    pub lend_after: Duration,
 }
 
 impl Default for HubTimes {
@@ -138,6 +146,7 @@ impl Default for HubTimes {
         Self {
             grace: Duration::from_secs(30),
             idle: None,
+            lend_after: LEND_AFTER,
         }
     }
 }
@@ -212,6 +221,12 @@ pub struct LocalHub {
     times: HubTimes,
     tx: broadcast::Sender<LocalEvent>,
     models: Mutex<HashMap<String, Entry>>,
+    /// One per model, made when first asked for.
+    gates: Mutex<HashMap<String, Arc<ModelGate>>>,
+    /// The model ids whose gate changed.
+    gate_tx: broadcast::Sender<String>,
+    /// Low-memory mode, as the host was started with it: servers stop sooner.
+    low_memory: AtomicBool,
     me: Weak<LocalHub>,
 }
 
@@ -274,6 +289,7 @@ impl LocalHub {
         times: HubTimes,
     ) -> Arc<Self> {
         let (tx, _) = broadcast::channel(256);
+        let (gate_tx, _) = broadcast::channel(256);
         Arc::new_cyclic(|me| Self {
             paths,
             config,
@@ -281,8 +297,47 @@ impl LocalHub {
             times,
             tx,
             models: Mutex::new(HashMap::new()),
+            gates: Mutex::new(HashMap::new()),
+            gate_tx,
+            low_memory: AtomicBool::new(false),
             me: me.clone(),
         })
+    }
+
+    /// Low-memory mode (`HostConfig::low_memory`): the default idle time of a server is
+    /// 5 minutes instead of 15, as with `[app] low_memory = "on"`.
+    pub fn set_low_memory(&self, on: bool) {
+        self.low_memory.store(on, Ordering::SeqCst);
+    }
+
+    /// The gate of `model`'s server: who has it for a turn and who waits.
+    pub fn gate(&self, model: &str) -> Arc<ModelGate> {
+        let mut gates = self.gates.lock().unwrap();
+        if let Some(g) = gates.get(model) {
+            return g.clone();
+        }
+        let tx = self.gate_tx.clone();
+        let m = model.to_string();
+        let g = Arc::new(ModelGate::with(self.times.lend_after, move || {
+            let _ = tx.send(m.clone());
+        }));
+        gates.insert(model.to_string(), g.clone());
+        g
+    }
+
+    /// Who has `model` and who waits for it, without making its gate.
+    pub fn gate_view(&self, model: &str) -> GateView {
+        self.gates
+            .lock()
+            .unwrap()
+            .get(model)
+            .map(|g| g.view())
+            .unwrap_or_default()
+    }
+
+    /// The ids of the models whose gate changed, from now on.
+    pub fn subscribe_gates(&self) -> broadcast::Receiver<String> {
+        self.gate_tx.subscribe()
     }
 
     /// Whether the hub serves `model` for a session a `TargetFactory` made (see
@@ -356,10 +411,11 @@ impl LocalHub {
         let Some(e) = models.get(model) else {
             return Usage::default();
         };
+        let gate = self.gate_view(model);
         Usage {
             sessions: e.users.clone(),
-            holder: e.turns.first().cloned(),
-            queued: e.turns.iter().skip(1).cloned().collect(),
+            holder: gate.holder,
+            queued: gate.waiting,
             memory: e.ready().then(|| e.memory.clone()).flatten(),
             owned: e.ready() && e.owned(),
         }
@@ -700,10 +756,11 @@ impl LocalHub {
         if cfg.local.keep_alive == KeepAlive::Always {
             return None;
         }
-        let minutes = match (cfg.local.idle_minutes, cfg.app.low_memory) {
+        let low = cfg.app.low_memory == LowMemory::On || self.low_memory.load(Ordering::SeqCst);
+        let minutes = match (cfg.local.idle_minutes, low) {
             (0, _) => return None,
             // The default is shorter in low-memory mode.
-            (15, LowMemory::On) => 5,
+            (15, true) => 5,
             (m, _) => m,
         };
         Some(Duration::from_secs(u64::from(minutes) * 60))

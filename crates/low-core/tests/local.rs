@@ -255,6 +255,7 @@ fn quick() -> HubTimes {
     HubTimes {
         grace: Duration::from_secs(30),
         idle: Some(Duration::from_secs(600)),
+        ..HubTimes::default()
     }
 }
 
@@ -549,6 +550,7 @@ async fn closing_the_last_session_stops_the_server_after_the_grace_period() {
     let times = HubTimes {
         grace: Duration::from_millis(400),
         idle: Some(Duration::from_secs(600)),
+        ..HubTimes::default()
     };
     let mut r = rig("grace", "", times).await;
     let s = r.open(None).await;
@@ -579,6 +581,7 @@ async fn an_idle_server_stops_but_not_during_a_turn() {
     let times = HubTimes {
         grace: Duration::from_secs(30),
         idle: Some(Duration::from_millis(400)),
+        ..HubTimes::default()
     };
     let mut r = rig("idle", "", times).await;
     let s = r.open(None).await;
@@ -608,6 +611,7 @@ async fn keep_alive_always_is_left_alone() {
     let times = HubTimes {
         grace: Duration::from_millis(100),
         idle: Some(Duration::from_millis(100)),
+        ..HubTimes::default()
     };
     let mut r = rig("always", "[local]\nkeep_alive = \"always\"\n", times).await;
     let s = r.open(None).await;
