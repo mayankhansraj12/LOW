@@ -63,8 +63,8 @@ jobs:
         shell: bash
         run: |
           if [ "${{ matrix.variant }}" = "app" ]; then
-            # `low` keeps its own window too, for `low gui` and `/gui` in the terminal.
-            cargo build --release --locked -p low -p low-app --features low/gui --target ${{ matrix.target }}
+            # `low` has no window of its own: `low app` and `/app` reach `low-app`.
+            cargo build --release --locked -p low -p low-app --target ${{ matrix.target }}
           else
             cargo build --release --locked -p low --target ${{ matrix.target }}
           fi
