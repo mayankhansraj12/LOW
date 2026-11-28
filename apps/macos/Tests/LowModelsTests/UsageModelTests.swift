@@ -62,7 +62,7 @@ struct UsageModelTests {
             ])
         #expect(
             model.cells.map { "\($0.label): \($0.value) (\($0.note))" } == [
-                "Cost: $2.44 (estimate)", "Tokens read: 5921K (3680K from cache)",
+                "Cost: $2.45 (estimate)", "Tokens read: 5921K (3680K from cache)",
                 "Tokens written: 185K (21K reasoning)", "Requests: 412 (3 retried)",
                 "Time: 1 h 25 min ()",
             ])
@@ -195,8 +195,8 @@ struct UsageModelTests {
         model.sort(by: .cost)
         #expect(model.rows.first?.label == "claude-opus-5-5")
         #expect(model.hiddenRows == 0 && model.visibleRows.count == 4)
-        // 2.445 is a hair below in binary, as in `low_view::format::money`.
-        #expect(model.cost(model.rows[0]).cell == "$2.44")
+        // From the mills, as `low_view::format::money` rounds: 2.445 is $2.45.
+        #expect(model.cost(model.rows[0]).cell == "$2.45")
     }
 
     @Test("Current prices shows today's figure with the recorded one beside it")
@@ -209,7 +209,7 @@ struct UsageModelTests {
         let first = model.cost(model.rows[0])
         #expect(first.cell == "$0.242 +" && first.recorded == "$0.237 +")
         #expect(model.cells[0].value == "$2.49")
-        #expect(model.cells[0].note == "estimate · $2.44 recorded")
+        #expect(model.cells[0].note == "estimate · $2.45 recorded")
     }
 
     @Test("the drill-down asks for the session's requests, a page of 100, then earlier ones")
