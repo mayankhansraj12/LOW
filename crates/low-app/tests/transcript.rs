@@ -414,6 +414,14 @@ fn a_chat_with_tools_and_approvals_has_the_expected_outline() {
     assert_eq!(bash.accesskit_node().data().is_expanded(), Some(true));
     let edit = h.get_by_role_and_label(Role::Button, "edit src/parse.rs");
     assert_eq!(edit.accesskit_node().data().is_expanded(), Some(false));
+    // Opened, the edit's card shows its diff in the diff view (5.23).
+    edit.click();
+    h.run_ok();
+    assert!(
+        h.query_by_label("Diff of src/parse.rs").is_some(),
+        "{:#?}",
+        outline(&h)
+    );
     // The mention is a file chip in the bubble.
     assert!(
         h.query_by_role_and_label(Role::Button, "src/parse.rs")
@@ -801,7 +809,13 @@ fn the_follow_rules_hold_for_scrolling_new_content_approvals_and_sending() {
             .is_some()
     );
 
-    // An approval that arrives does not scroll the view either; the pill reads so.
+    // While the user types, an approval that arrives does not scroll the view either; the
+    // pill reads so (7.6; with an empty composer the card takes the focus and shows, 5.21).
+    h.get_by_role(Role::MultilineTextInput).focus();
+    h.run_ok();
+    h.get_by_role(Role::MultilineTextInput).type_text("draft");
+    h.run_ok();
+    assert!((offset(&h) - before).abs() < 0.5);
     h.state_mut().apply(&Event::ApprovalRequested(approval(
         1,
         "e1",
@@ -823,13 +837,21 @@ fn the_follow_rules_hold_for_scrolling_new_content_approvals_and_sending() {
     assert!(h.query_by_label("Allow once").is_some());
     h.get_by_label("Allow once").click();
     h.run_ok();
+    // The engine answers: the card goes.
+    h.state_mut().apply(&Event::ApprovalDecided {
+        request: RequestId(1),
+        call: "e1".into(),
+        allowed: true,
+    });
+    h.run_ok();
+    assert!(h.query_by_label("Allow once").is_none());
 
     // Scrolled up, sending a message follows again.
     wheel(&mut h, 400.0);
     assert!(!h.state().transcript().follow().following());
     h.get_by_role(Role::MultilineTextInput).focus();
     h.run_ok();
-    h.get_by_role(Role::MultilineTextInput).type_text("go on");
+    h.get_by_role(Role::MultilineTextInput).type_text(" go on");
     h.run_ok();
     h.get_by_label("Send").click();
     h.run_ok();
@@ -845,7 +867,9 @@ fn the_follow_rules_hold_for_scrolling_new_content_approvals_and_sending() {
     wheel(&mut h, -400.0);
     assert!(h.state().transcript().follow().following());
 
-    // End jumps to the end, and Home to the top.
+    // With focus in the transcript, Home goes to the top and End to the end.
+    h.get_by_role_and_label(Role::List, "Conversation").focus();
+    h.run_ok();
     h.key_press(Key::Home);
     h.run_ok();
     assert!(offset(&h) < 1.0 && !h.state().transcript().follow().following());
@@ -853,10 +877,22 @@ fn the_follow_rules_hold_for_scrolling_new_content_approvals_and_sending() {
     h.run_ok();
     assert!(h.state().transcript().follow().following());
     assert!((offset(&h) - end_of(&h)).abs() < 1.0);
+
+    // With an empty composer, an approval that arrives takes the focus and shows (5.21).
+    wheel(&mut h, 400.0);
+    assert!(!h.state().transcript().follow().following());
+    h.state_mut().apply(&Event::ApprovalRequested(approval(
+        2,
+        "e2",
+        "edit src/lib.rs",
+    )));
+    h.run_ok();
+    assert!((offset(&h) - end_of(&h)).abs() < 1.0, "the card shows");
+    assert!(h.state().transcript().follow().following());
     let ops = rec.0.lock().unwrap();
     assert!(
         ops.iter()
-            .any(|o| matches!(o, Op::UserMessage { text } if text == "go on"))
+            .any(|o| matches!(o, Op::UserMessage { text } if text == "draft go on"))
     );
 }
 
@@ -901,7 +937,9 @@ fn with_10000_cells_only_the_rows_near_the_view_are_laid_out() {
     assert!(s.drawn < 30, "{} rows drawn", s.drawn);
     assert_within_view_and_overscan(&h);
 
-    // At the top, and in the middle after a few pages.
+    // At the top, and in the middle after a few pages, with focus in the transcript.
+    h.get_by_role_and_label(Role::List, "Conversation").focus();
+    h.run_ok();
     h.key_press(Key::Home);
     h.run_ok();
     assert!(offset(&h) < 1.0);

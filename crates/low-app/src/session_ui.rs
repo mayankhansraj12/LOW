@@ -3,39 +3,32 @@
 //!
 //! - The transcript ([`crate::ui::session::transcript`]) fills the chat area, with the card
 //!   that waits for the user as its last block ([`approval_block`]).
-//! - The dock below it holds, top to bottom, the composer area ([`SessionUi::composer_area`]:
-//!   queued messages, the plan strip and the composer), the chat status line
-//!   ([`SessionUi::status_area`]) and 8 of space. The "Jump to latest" pill floats 12 above
-//!   it.
+//! - The dock below it: queued messages, the plan strip, the composer and the status line
+//!   ([`SessionUi::composer_area`], `ui::session::composer::dock`). The "Jump to latest"
+//!   pill floats 12 above it.
 //!
-//! The composer, status and approvals package (E4) fills `ui/session/{composer,completion,
-//! pickers,plan_strip,queued,status_line,meter,approval}.rs`; until then the A1 drawing of
-//! those parts lives behind the three seams named above, each called from one place. The
-//! interim header ([`SessionUi::header_area`]) keeps the mode, effort and theme pickers
-//! until the composer's pickers (E4) take them. A window that shows only this session
-//! (`low gui`) also has a side panel ([`SessionUi::inspector_area`]); in the app the shell
-//! mounts the inspector. "Rewind to here" opens the inspector's rewind dialog from here
-//! ([`SessionUi::rewind_dialog`]) until the shell takes the request.
+//! The interim header ([`SessionUi::header_area`]) keeps the theme picker and, in a window
+//! that shows only this session (`low gui`), the mark, the folder and "Terminal ↩"; such a
+//! window also has a side panel ([`SessionUi::inspector_area`]). In the app the shell draws
+//! the header and mounts the inspector. "Rewind to here" opens the inspector's rewind
+//! dialog from here ([`SessionUi::rewind_dialog`]) until the shell takes the request.
 //!
 //! Plain egui: it runs inside the app's window, and without any window in tests. It sends
 //! [`Op`]s through an [`OpSink`] (an engine handle in the app, a recorder in tests) and draws
 //! only when events arrive or, during a turn, as often as the status line's spinner steps.
 
 use crate::ui::inspector::{InspectorAction, RewindDialog, rewind};
-use crate::ui::session::composer;
+use crate::ui::session::approval::{self, CardAction, CardProps};
+use crate::ui::session::completion::ProjectFiles;
+use crate::ui::session::composer::{self, ComposerProps, DockAction};
 use crate::ui::session::transcript::{self, Action, Settings, Transcript};
 use crate::ui::theme::{self, Look, color};
-use crate::ui::widgets::Spinner;
-use egui::{RichText, Stroke};
+use egui::RichText;
 use low_core::engine::EngineHandle;
-use low_types::{
-    Decision, Event, Level, Op, Pending, PermissionMode, PreviewKind, ReasoningLevel, RequestId,
-    Snapshot, TodoStatus,
-};
+use low_types::{Event, Level, Op, Pending, Snapshot, TodoStatus};
 use low_view::slash::{self, UiCommand};
-use low_view::{AppState, Phase, Theme, UiPrefs};
+use low_view::{AppState, Theme, UiPrefs};
 use std::path::PathBuf;
-use std::time::Duration;
 
 /// Where a session's operations go.
 pub trait OpSink: Send {
@@ -79,7 +72,9 @@ pub struct SessionUi {
     auto_allowed: bool,
     can_switch_to_tui: bool,
     side: bool,
-    feedback: String,
+    /// The project's files for `@` completion, walked when first asked for.
+    files: ProjectFiles,
+    want_files: bool,
     /// Inside the app shell, whose header names the project and session, and which applies
     /// the look.
     embedded: bool,
@@ -87,8 +82,6 @@ pub struct SessionUi {
     settings: Settings,
     /// The rewind dialog, opened by "Rewind to here".
     rewind: RewindDialog,
-    /// Move focus to the composer on the next frame (a suggestion was put in it).
-    focus_composer: bool,
 }
 
 /// Give a drop-down an accessible name (screen readers, and the UI tests find it by name).
@@ -98,21 +91,6 @@ fn name_combo(resp: &egui::Response, name: &str, value: &str) {
         info.current_text_value = Some(value.to_string());
         info
     });
-}
-
-fn fmt_k(n: u32) -> String {
-    if n >= 1000 {
-        format!("{:.1}K", n as f32 / 1000.0)
-    } else {
-        n.to_string()
-    }
-}
-
-/// What the user decided on the card that waits.
-enum Decided {
-    Approval(RequestId, Decision),
-    Answer(RequestId, String),
-    Stop,
 }
 
 impl SessionUi {
@@ -131,12 +109,12 @@ impl SessionUi {
             auto_allowed: opts.auto_allowed,
             can_switch_to_tui: opts.can_switch_to_tui,
             side: true,
-            feedback: String::new(),
+            files: ProjectFiles::new(&snapshot.session.cwd),
+            want_files: false,
             embedded: false,
             transcript: Transcript::new(),
             settings: Settings::default(),
             rewind: RewindDialog::default(),
-            focus_composer: false,
         }
     }
 
@@ -230,14 +208,7 @@ impl SessionUi {
         egui::Panel::bottom("dock")
             .frame(egui::Frame::NONE.fill(look.colors().background))
             .show_separator_line(false)
-            .show(ui, |ui| {
-                let col = column(ui, &look, self.settings.wide);
-                ui.scope_builder(egui::UiBuilder::new().max_rect(col), |ui| {
-                    self.composer_area(ui);
-                    self.status_area(ui);
-                    ui.add_space(look.tokens().space.sp8);
-                });
-            });
+            .show(ui, |ui| self.composer_area(ui));
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(look.colors().background))
             .show(ui, |ui| self.transcript_area(ui));
@@ -249,8 +220,7 @@ impl SessionUi {
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
-    fn submit(&mut self, ctx: &egui::Context) {
-        let text = std::mem::take(&mut self.input);
+    fn submit(&mut self, ctx: &egui::Context, text: String) {
         if text.trim().is_empty() {
             return;
         }
@@ -336,55 +306,43 @@ impl SessionUi {
             transcript,
             state,
             settings,
-            feedback,
+            input,
+            sink,
             ..
         } = self;
-        let mut decided = None;
+        let mut cards = Vec::new();
+        let height = ui.available_height();
         let mut card = |ui: &mut egui::Ui| {
-            if let Some(p) = state.pending.front() {
-                decided = approval_block(ui, p, feedback);
-            }
+            let id = composer::text_id(&state.session.id.0);
+            let mut props = CardProps::new(state, id, !input.trim().is_empty());
+            props.transcript_height = height;
+            approval::approval_block(ui, &props, &**sink, &mut cards);
         };
         let actions = transcript.show(ui, state, *settings, Some(&mut card));
-        if let Some(d) = decided {
-            self.decide(d);
+        for CardAction::Answered(id) in cards {
+            self.answered(id);
         }
         for a in actions {
             self.act(ui.ctx(), a);
         }
     }
 
-    fn decide(&mut self, d: Decided) {
-        match d {
-            Decided::Approval(request, decision) => {
-                self.sink.send(Op::Approval { request, decision });
-                self.state.pending.pop_front();
-                self.feedback.clear();
-            }
-            Decided::Answer(request, answer) => {
-                self.sink.send(Op::AskAnswer { request, answer });
-                self.state.pending.pop_front();
-            }
-            Decided::Stop => {
-                self.sink.send(Op::Interrupt);
-                self.state.pending.pop_front();
-            }
+    /// A question was answered: no event takes it out of `pending`.
+    fn answered(&mut self, id: low_types::RequestId) {
+        if matches!(self.state.pending.front(), Some(Pending::Ask(q)) if q.id == id) {
+            self.state.pending.pop_front();
         }
     }
 
     fn act(&mut self, ctx: &egui::Context, a: Action) {
         match a {
             Action::Compose(text) => {
+                let id = composer::text_id(&self.state.session.id.0);
                 self.input = text;
-                self.focus_composer = true;
+                composer::set_caret(ctx, id, self.input.chars().count());
+                ctx.memory_mut(|m| m.request_focus(id));
             }
-            Action::Mention(path) => {
-                if !self.input.is_empty() && !self.input.ends_with(char::is_whitespace) {
-                    self.input.push(' ');
-                }
-                self.input.push_str(&format!("@{path} "));
-                self.focus_composer = true;
-            }
+            Action::Mention(path) => self.mention(ctx, &format!("@{path} ")),
             Action::Op(op) => self.sink.send(op),
             Action::Rewind(item) => {
                 if let Some(c) = self.state.cells.iter().find(|c| c.item == Some(item)) {
@@ -416,156 +374,41 @@ impl SessionUi {
     }
 
     // -----------------------------------------------------------------------------------
-    // Seams for the composer, status and approvals package (E4)
+    // The dock
 
-    /// The composer area: queued messages, the plan strip and the composer (ui-spec.md
-    /// 5.17). E4's `ui/session/{composer,completion,pickers,plan_strip,queued}.rs` replace
-    /// this; it is the A1 composer meanwhile.
+    /// The dock: queued messages, the plan strip, the composer and the status line
+    /// (ui-spec.md 6.1.4, 5.17, 5.18), from `ui::session::composer`.
     fn composer_area(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        let asking = matches!(self.state.pending.front(), Some(Pending::Ask(_)));
-        let enter = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
-        ui.horizontal(|ui| {
-            let hint = if asking {
-                "Type your answer…"
-            } else {
-                "Ask LOW anything about this project…"
-            };
-            let edit = egui::TextEdit::multiline(&mut self.input)
-                .desired_rows(3)
-                .desired_width(ui.available_width() - 90.0)
-                .hint_text(hint)
-                .font(egui::TextStyle::Body);
-            let resp = ui.add(edit);
-            if std::mem::take(&mut self.focus_composer) {
-                resp.request_focus();
-            }
-            if enter && resp.has_focus() {
-                self.submit(&ctx);
-                resp.request_focus();
-            }
-            ui.vertical(|ui| {
-                if ui
-                    .add_enabled(!self.input.trim().is_empty(), egui::Button::new("Send"))
-                    .clicked()
-                {
-                    self.submit(&ctx);
-                }
-                if self.state.busy && ui.button("Stop").clicked() {
-                    self.sink.send(Op::Interrupt);
-                }
-            });
-        });
-    }
-
-    /// The chat status line (ui-spec.md 5.18). E4's `ui/session/{status_line,meter}.rs`
-    /// replace this; it is the A1 status line meanwhile.
-    fn status_area(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
-        let look = theme::look(ui);
-        let k = &look.palette.base;
-        let (muted, accent) = (color(k.text_muted), color(k.accent));
-        // Nothing moves while the session waits for an answer from the user.
-        let waiting = matches!(self.state.phase, Phase::Waiting);
-        if self.state.busy && !waiting {
-            // The elapsed-time label; slower while a local model reads (that can take minutes).
-            let ms = if matches!(self.state.phase, Phase::Reading) {
-                250
-            } else {
-                125
-            };
-            ctx.request_repaint_after(Duration::from_millis(ms));
-        }
-        let st = &self.state;
-        let secs = st.phase_since.elapsed().as_secs();
-        let activity = if !st.busy {
-            "Enter to send · Shift+Enter for a new line · / for commands".to_string()
+        let files = if self.want_files {
+            self.files.get(&ctx)
         } else {
-            match &st.phase {
-                Phase::Reading => match &st.reading {
-                    Some(r) if r.total > 0 => format!(
-                        "reading {}/{} tokens · {} cached · {:.0} t/s{}",
-                        fmt_k(r.processed),
-                        fmt_k(r.total),
-                        fmt_k(r.cached),
-                        r.tok_per_s,
-                        st.read_eta()
-                            .map(|e| format!(" · ~{e:.0}s left"))
-                            .unwrap_or_default()
-                    ),
-                    _ => format!("reading… {secs}s"),
-                },
-                Phase::Thinking => format!("thinking… {secs}s"),
-                Phase::Writing => format!("writing… {secs}s"),
-                Phase::Tool(t) => format!("running {t} · {secs}s"),
-                Phase::Waiting => "waiting for you".into(),
-                Phase::Idle => String::new(),
-            }
+            None
         };
-        ui.horizontal(|ui| {
-            if st.busy && !matches!(st.phase, Phase::Waiting) {
-                let reading = matches!(st.phase, Phase::Reading);
-                ui.add(Spinner::status_line().reading(reading));
+        let mut out = Vec::new();
+        let mut props = ComposerProps::new(&self.state);
+        props.auto_allowed = self.auto_allowed;
+        props.chat_height = ctx.content_rect().height();
+        props.files = files.as_deref().map(Vec::as_slice);
+        composer::dock(ui, &mut self.input, &props, &*self.sink, &mut out);
+        for a in out {
+            match a {
+                DockAction::Submit(text) => self.submit(&ctx, text),
+                DockAction::Answered(id) => self.answered(id),
+                DockAction::OpenPlan | DockAction::OpenContext => self.side = true,
+                DockAction::WantFiles => self.want_files = true,
+                // Changing the model is the shell's: it opens sessions.
+                DockAction::Model(_) => {}
             }
-            ui.label(RichText::new(activity).color(muted).size(12.0));
-        });
-        let m = &self.state.meter;
-        ui.horizontal(|ui| {
-            let frac = if m.window > 0 {
-                (m.used as f32 / m.window as f32).min(1.0)
-            } else {
-                0.0
-            };
-            let fill = if m.compact_at > 0 && m.used >= m.compact_at {
-                color(k.meter_crit)
-            } else if m.warn_at > 0 && m.used >= m.warn_at {
-                color(k.meter_warn)
-            } else {
-                color(k.meter_ok)
-            };
-            ui.add(
-                egui::ProgressBar::new(frac)
-                    .desired_width(160.0)
-                    .fill(fill)
-                    .text(format!(
-                        "ctx {}/{} {:.0}%",
-                        fmt_k(m.used),
-                        fmt_k(m.window),
-                        frac * 100.0
-                    )),
-            );
-            let mut parts = Vec::new();
-            if m.cached_prefix > 0 {
-                parts.push(format!("cached {}", fmt_k(m.cached_prefix)));
-            }
-            if let Some(t) = &self.state.last_timings {
-                if let Some(r) = t.read_tps() {
-                    parts.push(format!("read {r:.0} t/s"));
-                }
-                if let Some(g) = t.gen_tps() {
-                    parts.push(format!("gen {g:.1} t/s"));
-                }
-            }
-            if self.state.stats.cost_usd > 0.0 {
-                parts.push(format!("${:.3}", self.state.stats.cost_usd));
-            }
-            ui.label(RichText::new(parts.join(" · ")).color(muted).size(12.0));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    RichText::new(format!("mode {}", self.state.mode))
-                        .color(accent)
-                        .size(12.0),
-                );
-            });
-        });
+        }
     }
 
     // -----------------------------------------------------------------------------------
     // Interim parts outside the chat area
 
-    /// The interim top bar: the model and the mode, effort and theme pickers. In the app the
-    /// shell's header (E2) and the composer's pickers (E4) take its place; a window that
-    /// shows only this session (`low gui`) keeps its mark, folder and "Terminal ↩".
+    /// The interim top bar: the model and the theme picker, and in a window that shows only
+    /// this session (`low gui`) the mark, the folder and "Terminal ↩". The mode, model and
+    /// effort pickers are the composer's.
     fn header_area(&mut self, root: &mut egui::Ui) {
         let ctx = root.ctx().clone();
         let ctx = &ctx;
@@ -604,42 +447,6 @@ impl SessionUi {
                     name_combo(&r.response, "Theme", &theme);
                     if theme != self.theme.name {
                         self.set_theme(&theme);
-                    }
-                    let mut effort = self.state.reasoning;
-                    let label = effort
-                        .map(|e| e.to_string())
-                        .unwrap_or_else(|| "default".into());
-                    let r = egui::ComboBox::from_id_salt("effort")
-                        .selected_text(format!("effort: {label}"))
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut effort, None, "default");
-                            for l in ReasoningLevel::ALL {
-                                ui.selectable_value(&mut effort, Some(l), l.as_str());
-                            }
-                        });
-                    name_combo(&r.response, "Reasoning effort", &label);
-                    if effort != self.state.reasoning {
-                        self.sink.send(Op::SetReasoning { level: effort });
-                    }
-                    let mut mode = self.state.mode;
-                    let r = egui::ComboBox::from_id_salt("mode")
-                        .selected_text(format!("mode: {mode}"))
-                        .show_ui(ui, |ui| {
-                            let mut modes = vec![
-                                PermissionMode::Plan,
-                                PermissionMode::Ask,
-                                PermissionMode::AcceptEdits,
-                            ];
-                            if self.auto_allowed {
-                                modes.push(PermissionMode::Auto);
-                            }
-                            for m in modes {
-                                ui.selectable_value(&mut mode, m, m.as_str());
-                            }
-                        });
-                    name_combo(&r.response, "Permission mode", mode.as_str());
-                    if mode != self.state.mode {
-                        self.sink.send(Op::SetMode { mode });
                     }
                 });
             });
@@ -788,37 +595,14 @@ impl SessionUi {
                 InspectorAction::Op(op) => self.sink.send(op),
                 // The message goes back into an empty composer; a draft is kept (the toast
                 // that offers the old message is the shell's).
-                InspectorAction::OldMessage(text) if self.input.trim().is_empty() => {
-                    self.input = text;
-                    self.focus_composer = true;
+                InspectorAction::OldMessage(text) => {
+                    self.restore_message(ctx, &text);
                 }
                 _ => {}
             }
             ctx.request_repaint();
         }
     }
-}
-
-/// The transcript's column in the dock: as wide and as centred as the transcript's
-/// (ui-spec.md 4.4).
-fn column(ui: &egui::Ui, look: &Look, wide: bool) -> egui::Rect {
-    let t = look.tokens();
-    let area = ui.available_rect_before_wrap();
-    let pad = if area.width() < t.layout.column_pad_narrow_below {
-        t.layout.column_pad_min
-    } else {
-        t.layout.column_pad
-    };
-    let max = if wide {
-        t.layout.column_wide
-    } else {
-        t.layout.column
-    };
-    let w = max.min(area.width() - 2.0 * pad).max(1.0);
-    egui::Rect::from_min_size(
-        egui::pos2(area.center().x - w / 2.0, area.top()),
-        egui::vec2(w, area.height()),
-    )
 }
 
 /// A `file://` address for a path, relative to `cwd` unless absolute.
@@ -835,119 +619,6 @@ fn file_url(cwd: &str, path: &str) -> String {
     } else {
         format!("file:///{s}")
     }
-}
-
-/// The card that waits for the user, drawn as the transcript's last block (ui-spec.md
-/// 5.21). E4's `ui/session/approval.rs` replaces this; meanwhile it is the A1 approval and
-/// question drawing, in place in the transcript instead of in a window.
-fn approval_block(ui: &mut egui::Ui, pending: &Pending, feedback: &mut String) -> Option<Decided> {
-    let look = theme::look(ui);
-    let t = look.tokens();
-    let k = &look.palette.base;
-    let mut decided = None;
-    egui::Frame::new()
-        .fill(color(k.surface))
-        .stroke(Stroke::new(
-            t.stroke.hairline,
-            color(look.palette.border_strong),
-        ))
-        .corner_radius(theme::corner(t.radius.lg))
-        .inner_margin(egui::Margin::same(t.space.sp12 as i8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            match pending {
-                Pending::Approval(r) => {
-                    let is_plan = r.kind == low_types::ToolKind::Meta;
-                    let title = if is_plan {
-                        r.title.clone()
-                    } else {
-                        format!("Allow {}?", r.title)
-                    };
-                    ui.label(RichText::new(title).strong());
-                    for risk in &r.risk {
-                        ui.label(RichText::new(format!("! {risk}")).color(color(k.warning)));
-                    }
-                    if let Some(prev) = &r.preview {
-                        egui::ScrollArea::vertical()
-                            .id_salt("approval-preview")
-                            .max_height(360.0)
-                            .show(ui, |ui| {
-                                for l in prev.lines() {
-                                    let col = match r.preview_kind {
-                                        PreviewKind::Diff
-                                            if l.starts_with('+') && !l.starts_with("+++") =>
-                                        {
-                                            color(k.diff_add)
-                                        }
-                                        PreviewKind::Diff
-                                            if l.starts_with('-') && !l.starts_with("---") =>
-                                        {
-                                            color(k.diff_del)
-                                        }
-                                        PreviewKind::Command => color(k.code),
-                                        _ => color(k.text),
-                                    };
-                                    ui.label(RichText::new(l).monospace().color(col));
-                                }
-                            });
-                    }
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        let deny = |feedback: &String| Decision::Deny {
-                            feedback: (!feedback.trim().is_empty()).then(|| feedback.clone()),
-                        };
-                        if is_plan {
-                            if ui.button("Approve, allow edits").clicked() {
-                                decided = Some(Decided::Approval(r.id, Decision::AllowSession));
-                            }
-                            if ui.button("Approve, ask per edit").clicked() {
-                                decided = Some(Decided::Approval(r.id, Decision::AllowOnce));
-                            }
-                            if ui.button("Keep planning").clicked() {
-                                decided = Some(Decided::Approval(r.id, deny(feedback)));
-                            }
-                        } else {
-                            if ui.button("Allow once").clicked() {
-                                decided = Some(Decided::Approval(r.id, Decision::AllowOnce));
-                            }
-                            let always = r
-                                .suggested_rule
-                                .as_ref()
-                                .map(|x| format!("Always ({x})"))
-                                .unwrap_or_else(|| "Allow for this session".into());
-                            if ui.button(always).clicked() {
-                                decided = Some(Decided::Approval(r.id, Decision::AllowSession));
-                            }
-                            if ui.button("Deny").clicked() {
-                                decided = Some(Decided::Approval(r.id, deny(feedback)));
-                            }
-                        }
-                        if ui.button("Stop turn").clicked() {
-                            decided = Some(Decided::Stop);
-                        }
-                    });
-                    ui.add(
-                        egui::TextEdit::singleline(feedback)
-                            .hint_text("optional note for the model if you deny"),
-                    );
-                }
-                Pending::Ask(q) => {
-                    ui.label(RichText::new("LOW asks").strong());
-                    ui.label(&q.question);
-                    for o in &q.options {
-                        if ui.button(o).clicked() {
-                            decided = Some(Decided::Answer(q.id, o.clone()));
-                        }
-                    }
-                    ui.label(
-                        RichText::new("Or type an answer in the message box and press Enter.")
-                            .color(color(k.text_muted))
-                            .size(12.0),
-                    );
-                }
-            }
-        });
-    decided
 }
 
 /// The transcript's settings from `[app]`, for the shell to hand on.
