@@ -2,32 +2,123 @@ import LowModels
 import LowProtocol
 import SwiftUI
 
-/// The message field. (Package S4 replaces it with an `NSTextView`-based editor with
-/// completion, pickers and file drop.)
+/// The composer (ui-spec 5.17), in the transcript's column: messages waiting for the turn
+/// to end, the plan strip, and the box. The box holds the text (an `NSTextView`) and the
+/// control row: add, mode, model and effort, then Stop and Send. While a local model reads
+/// the prompt a thin progress line lies on its top edge; the completion popup opens above
+/// it.
 public struct ComposerView: View {
-    @Bindable var model: ComposerModel
+    let model: ComposerModel
+    @Environment(\.look) private var look
+    /// The inspector, shown by the session screen; the plan strip opens it.
+    @AppStorage("low.inspector.visible") private var showInspector = false
 
     public init(model: ComposerModel) {
         self.model = model
     }
 
     public var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField(
-                model.busy ? "Queue a message" : "Message", text: $model.draft, axis: .vertical
-            )
-            .textFieldStyle(.roundedBorder)
-            .lineLimit(1...8)
-            .onSubmit(send)
-            Button("Send", action: send)
-                .disabled(!model.canSend)
-                .keyboardShortcut(.return, modifiers: .command)
+        let controls = model.controls
+        DockColumn {
+            VStack(alignment: .leading, spacing: 0) {
+                if !model.queued.isEmpty {
+                    QueuedRows(rows: model.queued)
+                        .padding(.bottom, Tokens.Space.sp6)
+                }
+                if let strip = model.planStrip {
+                    PlanStrip(strip: strip) {
+                        showInspector = true
+                        model.openPlan()
+                    }
+                    .padding(.horizontal, Tokens.Space.sp12)
+                }
+                box(controls)
+            }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .task(id: model.model) { await model.loadModels() }
     }
 
-    private func send() {
-        Task { try? await model.send() }
+    /// 8 [6]: between the text and the control row, and around the row.
+    private var gap: CGFloat {
+        look.density == .compact ? Tokens.Space.sp6 : Tokens.Space.sp8
+    }
+
+    private func box(_ controls: ComposerControls) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.xl, style: .continuous)
+        return VStack(alignment: .leading, spacing: 0) {
+            ComposerTextView(
+                model: model, text: model.draft, revision: model.revision,
+                focusRequest: model.focusRequest, isEnabled: controls.enabled,
+                placeholder: controls.placeholder, look: look
+            )
+            .padding(.horizontal, 14)
+            .padding(.top, look.size.composerPad)
+            .padding(.bottom, gap)
+            HStack(spacing: Tokens.Space.sp2) {
+                AddButton(model: model)
+                ModePicker(model: model)
+                ModelPicker(model: model)
+                EffortPicker(model: model)
+                Spacer(minLength: Tokens.Space.sp8)
+                SendStopButtons(
+                    controls: controls, send: { [model] in model.submit() },
+                    stop: { [model] in model.stopTurn() })
+            }
+            .frame(height: look.size.control)
+            .padding(.horizontal, gap)
+            .padding(.bottom, gap)
+            .disabled(!controls.enabled)
+        }
+        // The 1 pt outline is outside the content: one line is 1 + 12 + 22 + 8 + 28 + 8 + 1.
+        .padding(Tokens.Stroke.hairline)
+        .background(shape.fill(look.color(.surface)))
+        .overlay {
+            shape.strokeBorder(
+                look.color(model.isFocused ? .borderStrong : .border),
+                lineWidth: Tokens.Stroke.hairline)
+        }
+        .overlay {
+            // Files dragged over the box: a 2 pt dashed `accent` line 4 inside its edge (7.4).
+            if model.dropCount > 0 {
+                RoundedRectangle(
+                    cornerRadius: Tokens.Radius.xl - Tokens.Space.sp4, style: .continuous
+                )
+                .strokeBorder(
+                    look.color(.accent),
+                    style: StrokeStyle(lineWidth: Tokens.Stroke.focus, dash: [6, 4])
+                )
+                .padding(Tokens.Space.sp4)
+                .allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment: .top) {
+            if let reading = model.reading {
+                ProgressBar(
+                    ChatStatusLine.of(.reading(reading), elapsed: 0).text,
+                    value: Double(reading.processed) / Double(reading.total), thin: true
+                )
+                .padding(.horizontal, Tokens.Space.sp12)
+                .offset(y: -Tokens.Stroke.hairline)
+                .allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment: .top) {
+            if let completion = model.completion, completion.isVisible {
+                // Anchored to the box's top edge and growing upwards, 6 above it.
+                Color.clear
+                    .frame(height: 0)
+                    .overlay(alignment: .bottomLeading) {
+                        CompletionPopup(
+                            completion: completion,
+                            select: { [model] in model.selectCompletion($0) },
+                            accept: { [model] in
+                                model.acceptCompletion($0)
+                                model.requestFocus()
+                            }
+                        )
+                        .padding(.bottom, Tokens.Space.sp6)
+                    }
+            }
+        }
     }
 }
