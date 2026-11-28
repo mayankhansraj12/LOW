@@ -1843,6 +1843,62 @@ mod tests {
         (status, Some(words.to_string()))
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_bench_job_writes_both_speeds_and_the_model_list_follows() {
+        use crate::bench::tests::{OnPort, fake_server};
+        use std::sync::atomic::AtomicUsize;
+        let home = std::env::temp_dir().join(format!("low-host-bench-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("config")).unwrap();
+        std::fs::write(
+            home.join("config/config.toml"),
+            "[[local.models]]\nid = \"tiny\"\npath = \"/models/tiny.gguf\"\n",
+        )
+        .unwrap();
+        let h = home.clone();
+        let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+        let hits = Arc::new(AtomicUsize::new(0));
+        let port = fake_server(hits.clone()).await;
+        let mut cfg = HostConfig::new(paths);
+        cfg.key_store = Some(Arc::new(crate::secrets::MemoryKeyStore::new()));
+        cfg.starter = Some(Arc::new(OnPort {
+            port,
+            starts: AtomicUsize::new(0),
+        }));
+        let (host, mut rx) = Host::start(cfg);
+        let job = host.start_job(JobSpec::Bench {
+            model: "tiny".into(),
+        });
+        let mut listed = false;
+        let e = wait_for(&mut rx, |e| {
+            listed |= matches!(e, AppEvent::ModelsChanged);
+            matches!(e, AppEvent::Job { id, event: low_types::JobEvent::Finished { .. } } if *id == job)
+        })
+        .await;
+        let AppEvent::Job {
+            event: low_types::JobEvent::Finished { ok, message, data },
+            ..
+        } = e
+        else {
+            unreachable!()
+        };
+        assert!(ok, "{message}");
+        assert_eq!(message, "Reads 400.0 tokens a second, writes 40.0");
+        let r: low_types::BenchResult = serde_json::from_value(data.unwrap()).unwrap();
+        assert_eq!((r.read_tps, r.gen_tps), (400.0, 40.0));
+        assert!(listed, "the model list is read again");
+        let m = host.config().local_model("tiny").cloned().unwrap();
+        assert_eq!((m.read_tps, m.gen_tps), (Some(400.0), Some(40.0)));
+        let row = host
+            .model_rows()
+            .into_iter()
+            .find(|r| r.id == "local/tiny")
+            .unwrap();
+        assert_eq!(row.read_tps, Some(400.0));
+        host.shutdown().await;
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     #[tokio::test]
     async fn low_memory_mode_hibernates_sooner() {
         let home = std::env::temp_dir().join(format!("low-host-lowmem-{}", std::process::id()));
