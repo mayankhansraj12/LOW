@@ -20,6 +20,13 @@ pub const STREAM_FRAME: Duration = Duration::from_micros(1_000_000 / 30 + 1);
 /// Background status changes are drawn at most this often.
 pub const STATUS_FRAME: Duration = Duration::from_millis(250);
 
+/// How far a local model has read the prompt is drawn at most this often: 4 times a
+/// second (`motion.spinner_fps_reading`, ui-spec.md 10.2).
+pub fn read_frame() -> Duration {
+    let fps = low_view::Tokens::get().motion.spinner_fps_reading.max(1);
+    Duration::from_micros(1_000_000 / u64::from(fps) + 1)
+}
+
 /// Asks the window for a frame; does nothing until the window exists.
 #[derive(Clone, Default)]
 pub struct Waker(Arc<OnceLock<egui::Context>>);
@@ -227,6 +234,7 @@ impl Feed {
     /// covers all the text that arrives before the frame it asked for.
     pub fn push_at(&self, ev: Event, now: Instant) -> Option<Duration> {
         let delta = is_delta(&ev);
+        let reading = matches!(ev, Event::ReadProgress(_));
         push_coalesced(&mut self.queue.lock().unwrap(), ev);
         if !self.visible.load(Ordering::Relaxed) {
             return None;
@@ -234,7 +242,12 @@ impl Feed {
         if !delta {
             return Some(Duration::ZERO);
         }
-        let frame = self.stream_frame();
+        // How far a model has read is drawn as often as the reading spinner steps.
+        let frame = if reading {
+            read_frame()
+        } else {
+            self.stream_frame()
+        };
         let mut f = self.frames.lock().unwrap();
         let due = match f.taken {
             Some(t) => (t + frame).max(now),
@@ -351,6 +364,38 @@ mod tests {
             per_second >= 25.0,
             "and the text keeps coming: {per_second}"
         );
+    }
+
+    /// Reading progress that arrives every 10 ms is drawn at most 4 times a second.
+    #[test]
+    fn reading_progress_asks_for_at_most_4_frames_a_second() {
+        let f = Feed::default();
+        f.set_visible(true);
+        let start = Instant::now();
+        let mut asked: Vec<Instant> = Vec::new();
+        let mut frames = 0u32;
+        f.take_at(start);
+        for t in 0..2000u64 {
+            let now = start + Duration::from_millis(t);
+            let read = Event::ReadProgress(low_types::ReadProgressInfo {
+                processed: t as u32,
+                total: 2000,
+                cached: 0,
+                tok_per_s: 100.0,
+            });
+            if t % 10 == 0
+                && let Some(d) = f.push_at(read, now)
+            {
+                asked.push(now + d);
+            }
+            if asked.iter().any(|a| *a <= now) {
+                asked.retain(|a| *a > now);
+                f.take_at(now);
+                frames += 1;
+            }
+        }
+        assert!(frames <= 8, "{frames} frames in 2 s");
+        assert!(frames >= 7, "and the progress keeps showing: {frames}");
     }
 
     #[test]
