@@ -346,6 +346,46 @@ pub fn available(themes_dir: &Path) -> Vec<String> {
     names
 }
 
+/// A name a custom theme file can have: no folders, nothing hidden.
+fn theme_file_name(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\'])
+}
+
+/// The themes Settings offers: the built-in ones first, then the custom ones by name. A
+/// file named like a built-in theme (or its alias) is never loaded, so it is not listed.
+pub fn names(themes_dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = BUILTIN.iter().map(|s| s.to_string()).collect();
+    let mut custom: Vec<String> = available(themes_dir)
+        .into_iter()
+        .filter(|n| builtin(n).is_none() && theme_file_name(n))
+        .collect();
+    custom.sort();
+    custom.dedup();
+    names.extend(custom);
+    names
+}
+
+/// A built-in theme or `<themes_dir>/<name>.toml`, chosen by name. Unlike [`load`],
+/// `NO_COLOR` does not turn it into `mono`: the app asked for this one.
+pub fn find(themes_dir: &Path, name: &str) -> Result<Theme, String> {
+    if let Some(t) = builtin(name) {
+        return Ok(t);
+    }
+    let unknown = || {
+        format!(
+            "unknown theme `{name}` (built-in: {}; custom themes go in {})",
+            BUILTIN.join(", "),
+            themes_dir.display()
+        )
+    };
+    if !theme_file_name(name) {
+        return Err(unknown());
+    }
+    let path = themes_dir.join(format!("{name}.toml"));
+    let text = std::fs::read_to_string(&path).map_err(|_| unknown())?;
+    parse(name, &text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

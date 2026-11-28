@@ -1,0 +1,451 @@
+//! Settings as the apps change them: the bridge's `settings.*`, `keys.status` and
+//! `rules.check` for the macOS app, and the egui app's Settings route, which runs in the
+//! same process as the engine.
+//!
+//! - [`get`] reads config.toml as the engine does, defaults filled in, and says why when it
+//!   does not parse.
+//! - [`locate`] checks a dotted key against the schema; [`set`] writes one in place through
+//!   [`config::edit`] (comments and layout kept, nothing written unless the result parses).
+//! - [`key_status`] says where each provider's key comes from, never what it is.
+//! - [`rule_check`] reads a permission rule as the engine would.
+
+use crate::config::{self, Config, ConfigError, Paths, ProviderType, edit};
+use crate::permissions::Rule;
+use crate::secrets::{self, Keys};
+use serde_json::Value;
+
+/// config.toml as the engine reads it, with defaults filled in, and why it does not parse
+/// (the defaults are returned then).
+pub fn get(paths: &Paths) -> (Config, Option<String>) {
+    match config::load_user(paths) {
+        Ok(c) => (c, None),
+        Err(e) => (Config::default(), Some(e.to_string())),
+    }
+}
+
+/// Where a dotted key lives in config.toml.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Setting {
+    /// The table (`permissions`, `app.notify`, `providers.lab`); `None` at the top level.
+    pub table: Option<String>,
+    pub key: String,
+    /// The schema holds a float here, so a whole number is written as one (`15.0`).
+    pub float: bool,
+}
+
+/// The fields of a `[providers.<id>]` table that take one value.
+const PROVIDER_FIELDS: [&str; 3] = ["type", "base_url", "api_key_env"];
+
+/// Check `key` against the schema: every key of the default configuration, a provider's
+/// fields, and its headers (`providers.lab.headers.x-team`).
+pub fn locate(key: &str) -> Result<Setting, String> {
+    let parts: Vec<&str> = key.split('.').collect();
+    let bare = |s: &&str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    };
+    let unknown = || {
+        format!("`{key}` is not a setting (the keys are those of config.toml, see docs/config.md)")
+    };
+    if !parts.iter().all(bare) {
+        return Err(unknown());
+    }
+    let leaf = match parts.as_slice() {
+        ["providers", _, field] if PROVIDER_FIELDS.contains(field) => Value::String(String::new()),
+        ["providers", _, "headers", _] => Value::String(String::new()),
+        ["providers", ..] => return Err(unknown()),
+        _ => {
+            let defaults = serde_json::to_value(Config::default()).expect("the config serialises");
+            let mut at = &defaults;
+            for p in &parts {
+                at = at.get(p).ok_or_else(unknown)?;
+            }
+            at.clone()
+        }
+    };
+    if let Value::Object(fields) = &leaf {
+        let example = fields
+            .keys()
+            .next()
+            .map_or(String::new(), |k| format!(", such as `{key}.{k}`"));
+        return Err(format!("`{key}` is a table: set one of its keys{example}"));
+    }
+    let (last, table) = parts.split_last().expect("split gives one part at least");
+    Ok(Setting {
+        table: (!table.is_empty()).then(|| table.join(".")),
+        key: last.to_string(),
+        float: leaf.is_f64(),
+    })
+}
+
+/// A JSON value as TOML: a string, a number, a boolean, or a list of them. With `float`, a
+/// whole number becomes a float.
+pub fn toml_value(v: &Value, float: bool) -> Option<toml::Value> {
+    let scalar = |v: &Value| -> Option<toml::Value> {
+        Some(match v {
+            Value::String(s) => toml::Value::String(s.clone()),
+            Value::Bool(b) => toml::Value::Boolean(*b),
+            Value::Number(n) => match n.as_i64() {
+                Some(i) if !float => toml::Value::Integer(i),
+                _ => toml::Value::Float(n.as_f64()?),
+            },
+            _ => return None,
+        })
+    };
+    match v {
+        Value::Array(items) => items
+            .iter()
+            .map(scalar)
+            .collect::<Option<Vec<_>>>()
+            .map(toml::Value::Array),
+        other => scalar(other),
+    }
+}
+
+/// Write `value` where `at` says, in place.
+pub fn write(paths: &Paths, at: &Setting, value: toml::Value) -> Result<(), ConfigError> {
+    edit::set_value(paths, at.table.as_deref(), &at.key, value)
+}
+
+/// Why [`set`] wrote nothing.
+#[derive(Debug, thiserror::Error)]
+pub enum SetError {
+    /// The key is not a setting, or names a table.
+    #[error("{0}")]
+    Key(String),
+    /// The file could not be read or written, or would not parse afterwards.
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+}
+
+/// Set one key of config.toml in place, keeping comments and layout. A whole number where
+/// the schema has a float is written as one. The caller reloads the host's configuration.
+pub fn set(paths: &Paths, key: &str, value: toml::Value) -> Result<(), SetError> {
+    let at = locate(key).map_err(SetError::Key)?;
+    let value = if at.float { floats(value) } else { value };
+    write(paths, &at, value)?;
+    Ok(())
+}
+
+fn floats(v: toml::Value) -> toml::Value {
+    match v {
+        toml::Value::Integer(i) => toml::Value::Float(i as f64),
+        toml::Value::Array(items) => toml::Value::Array(items.into_iter().map(floats).collect()),
+        other => other,
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Keys
+// ---------------------------------------------------------------------------------------
+
+/// Built-in providers that take a key, in the order [`key_status`] lists them.
+pub const KEYED: [&str; 3] = ["anthropic", "openai", "openrouter"];
+
+/// Where a provider's key comes from. The key itself is never kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeyOrigin {
+    /// The environment variable named.
+    Env(String),
+    Keychain,
+    /// `credentials.toml`.
+    File,
+    Missing,
+}
+
+/// A provider and where its key comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyState {
+    pub provider: String,
+    pub kind: ProviderType,
+    pub origin: KeyOrigin,
+}
+
+/// Letters, digits, `-` and `_`: a provider id as config.toml and the keychain file it.
+pub fn check_provider(id: &str) -> Result<(), String> {
+    let ok = !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "`{id}` is not a provider id (letters, digits, - and _)"
+        ))
+    }
+}
+
+/// Providers with a key in `credentials.toml`, by name.
+fn saved_in_file(paths: &Paths) -> Vec<String> {
+    let text = std::fs::read_to_string(paths.config.join("credentials.toml")).unwrap_or_default();
+    let table: toml::Table = toml::from_str(&text).unwrap_or_default();
+    let mut names: Vec<String> = table
+        .iter()
+        .filter(|(_, v)| {
+            v.get("api_key")
+                .and_then(toml::Value::as_str)
+                .is_some_and(|k| !k.trim().is_empty())
+        })
+        .map(|(k, _)| k.clone())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Where each provider's key comes from: the built-in providers that take a key, then
+/// those configured in `[providers]` (all but Ollama, which needs none), then any other
+/// with a key in `credentials.toml`.
+pub fn key_status(cfg: &Config, keys: &Keys) -> Vec<KeyState> {
+    let mut providers: Vec<(String, ProviderType, Option<String>)> = Vec::new();
+    for id in KEYED {
+        let (kind, env) = match cfg.providers.get(id) {
+            Some(pc) => (pc.kind, pc.api_key_env.clone()),
+            None => (
+                secrets::builtin_kind(id).expect("a built-in provider"),
+                None,
+            ),
+        };
+        providers.push((id.to_string(), kind, env));
+    }
+    for (id, pc) in &cfg.providers {
+        if !KEYED.contains(&id.as_str()) && pc.kind != ProviderType::Ollama {
+            providers.push((id.clone(), pc.kind, pc.api_key_env.clone()));
+        }
+    }
+    for id in saved_in_file(keys.paths()) {
+        if !providers.iter().any(|(p, ..)| *p == id) {
+            let kind = secrets::builtin_kind(&id).unwrap_or(ProviderType::OpenaiCompatible);
+            providers.push((id, kind, None));
+        }
+    }
+    providers
+        .into_iter()
+        .map(|(provider, kind, env)| {
+            // The key itself is dropped here; only where it was found is kept.
+            let origin = match keys.lookup(&provider, kind, env.as_deref()) {
+                Some((_, secrets::KeySource::Env(var))) => KeyOrigin::Env(var),
+                Some((_, secrets::KeySource::Keychain(_))) => KeyOrigin::Keychain,
+                Some((_, secrets::KeySource::File)) => KeyOrigin::File,
+                None => KeyOrigin::Missing,
+            };
+            KeyState {
+                provider,
+                kind,
+                origin,
+            }
+        })
+        .collect()
+}
+
+/// The kind of a provider: as `[providers]` configures it, else the built-in one.
+pub fn provider_kind(cfg: &Config, id: &str) -> ProviderType {
+    cfg.providers
+        .get(id)
+        .map(|p| p.kind)
+        .or_else(|| secrets::builtin_kind(id))
+        .unwrap_or(ProviderType::OpenaiCompatible)
+}
+
+// ---------------------------------------------------------------------------------------
+// Rules
+// ---------------------------------------------------------------------------------------
+
+/// What [`Rule::parse`] makes of a rule, with the reason when it refuses it. A rule that
+/// parses but names no tool would never match anything, so it fails too.
+pub fn rule_check(rule: &str) -> Result<(), String> {
+    let s = rule.trim();
+    let example = "a rule looks like `bash(cargo test*)`, `edit(src/**)` or `read`";
+    match Rule::parse(s) {
+        None if s.is_empty() => Err(format!("the rule is empty; {example}")),
+        // The parser refuses only an opening `(` without a `)` at the end.
+        None => Err(format!("missing `)` at the end of `{s}`")),
+        Some(r) if r.tool.is_empty() => Err(format!("`{s}` names no tool; {example}")),
+        Some(r) if r.tool.contains(char::is_whitespace) => {
+            Err(format!("`{}` is not a tool name; {example}", r.tool))
+        }
+        Some(_) => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::secrets::MemoryKeyStore;
+    use serde_json::json;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    fn temp_paths(tag: &str) -> (PathBuf, Paths) {
+        let home = std::env::temp_dir().join(format!("low-settings-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let h = home.clone();
+        let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+        (home, paths)
+    }
+
+    #[test]
+    fn settings_are_dotted_paths_the_schema_knows() {
+        let s = |key: &str| locate(key).map(|s| (s.table, s.key, s.float));
+        assert_eq!(
+            s("default_model"),
+            Ok((None, "default_model".into(), false))
+        );
+        assert_eq!(
+            s("app.notify.sound"),
+            Ok((Some("app.notify".into()), "sound".into(), false))
+        );
+        assert_eq!(
+            s("context.max_read_secs_per_result"),
+            Ok((
+                Some("context".into()),
+                "max_read_secs_per_result".into(),
+                true
+            ))
+        );
+        assert_eq!(
+            s("permissions.default_mode"),
+            Ok((Some("permissions".into()), "default_mode".into(), false))
+        );
+        assert_eq!(
+            s("providers.work-proxy.base_url"),
+            Ok((
+                Some("providers.work-proxy".into()),
+                "base_url".into(),
+                false
+            ))
+        );
+        assert_eq!(
+            s("providers.lab.headers.x-team"),
+            Ok((Some("providers.lab.headers".into()), "x-team".into(), false))
+        );
+        for bad in [
+            "",
+            "ui.",
+            "context.frobnicate",
+            "providers.lab.api_key",
+            "providers.lab",
+            "ui.theme.dark",
+            "default model",
+            "local.models.0.id",
+            "keys",
+        ] {
+            assert!(locate(bad).is_err(), "{bad}");
+        }
+        let e = locate("context").unwrap_err();
+        assert!(e.contains("is a table") && e.contains("context."), "{e}");
+    }
+
+    #[test]
+    fn set_writes_in_place_keeping_comments() {
+        let (home, paths) = temp_paths("set");
+        std::fs::create_dir_all(&paths.config).unwrap();
+        std::fs::write(
+            paths.config_file(),
+            "# mine\n[context]\nwarn_pct = 70 # keep\n",
+        )
+        .unwrap();
+        set(&paths, "context.warn_pct", toml::Value::Integer(65)).unwrap();
+        set(
+            &paths,
+            "context.max_read_secs_per_result",
+            toml::Value::Integer(20),
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(paths.config_file()).unwrap();
+        assert!(text.contains("# mine") && text.contains("# keep"), "{text}");
+        let (cfg, error) = get(&paths);
+        assert_eq!(error, None);
+        assert_eq!(cfg.context.warn_pct, 65);
+        assert_eq!(cfg.context.max_read_secs_per_result, 20.0);
+        assert!(matches!(
+            set(&paths, "context.nope", toml::Value::Integer(1)),
+            Err(SetError::Key(_))
+        ));
+        let e = set(&paths, "app.density", toml::Value::String("dense".into())).unwrap_err();
+        assert!(
+            matches!(e, SetError::Config(ConfigError::Parse { .. })),
+            "{e}"
+        );
+        assert_eq!(get(&paths).0.app.density, config::Density::Comfortable);
+        std::fs::write(paths.config_file(), "[app\n").unwrap();
+        assert!(get(&paths).1.is_some());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn values_become_toml() {
+        assert_eq!(
+            toml_value(&json!(75), false),
+            Some(toml::Value::Integer(75))
+        );
+        assert_eq!(toml_value(&json!(20), true), Some(toml::Value::Float(20.0)));
+        assert_eq!(
+            toml_value(&json!(12.5), false),
+            Some(toml::Value::Float(12.5))
+        );
+        assert_eq!(
+            toml_value(&json!(["read", true]), false),
+            Some(toml::Value::Array(vec![
+                toml::Value::String("read".into()),
+                toml::Value::Boolean(true)
+            ]))
+        );
+        for bad in [json!(null), json!({"a": 1}), json!([[1]]), json!([null])] {
+            assert_eq!(toml_value(&bad, false), None, "{bad}");
+        }
+        assert_eq!(
+            floats(toml::Value::Array(vec![toml::Value::Integer(1)])),
+            toml::Value::Array(vec![toml::Value::Float(1.0)])
+        );
+    }
+
+    #[test]
+    fn key_status_names_where_a_key_comes_from_never_the_key() {
+        let (home, paths) = temp_paths("keys");
+        let store = Arc::new(MemoryKeyStore::new());
+        let keys = Keys::with_store(&paths, Some(store.clone()))
+            .with_env(|k| (k == "OPENROUTER_API_KEY").then(|| "sk-or-secret".into()));
+        keys.save("anthropic", "sk-ant-secret").unwrap();
+        let cfg: Config = toml::from_str(
+            "[providers.lab]\ntype = \"openai-compatible\"\nbase_url = \"http://x/v1\"\n\
+             [providers.ollama]\ntype = \"ollama\"\n",
+        )
+        .unwrap();
+        let status = key_status(&cfg, &keys);
+        let origins: Vec<(&str, &KeyOrigin)> = status
+            .iter()
+            .map(|s| (s.provider.as_str(), &s.origin))
+            .collect();
+        assert_eq!(
+            origins,
+            [
+                ("anthropic", &KeyOrigin::Keychain),
+                ("openai", &KeyOrigin::Missing),
+                ("openrouter", &KeyOrigin::Env("OPENROUTER_API_KEY".into())),
+                ("lab", &KeyOrigin::Missing),
+            ]
+        );
+        assert!(!format!("{status:?}").contains("secret"));
+        assert_eq!(provider_kind(&cfg, "lab"), ProviderType::OpenaiCompatible);
+        assert_eq!(provider_kind(&cfg, "openai"), ProviderType::Openai);
+        assert!(check_provider("work-proxy").is_ok());
+        assert!(check_provider("a b").is_err());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn rules_are_checked_as_the_engine_reads_them() {
+        assert_eq!(rule_check("bash(cargo test*)"), Ok(()));
+        assert!(rule_check("read").is_ok() && rule_check("*").is_ok());
+        assert_eq!(
+            rule_check("bash(cargo test"),
+            Err("missing `)` at the end of `bash(cargo test`".into())
+        );
+        for bad in ["", "  ", "(src/**)", "cargo test*"] {
+            assert!(rule_check(bad).is_err(), "{bad}");
+        }
+    }
+}
