@@ -128,6 +128,63 @@ pub fn set(paths: &Paths, key: &str, value: toml::Value) -> Result<(), SetError>
     Ok(())
 }
 
+/// The settings of one `[[local.models]]` entry that the apps change, by key: its
+/// context (`ctx`: tokens, or `"auto"`) and its KV cache (`kv`: `f16`, `q8_0`, `q4_0`, ...),
+/// which the not-enough-memory remedies "Use a 32K context" and "Use a q8_0 KV cache" set.
+/// On the wire, `settings.set` with `key` `local.models.ctx` or `local.models.kv` and the
+/// entry's id as `model`.
+pub const LOCAL_MODEL_KEYS: [&str; 2] = ["ctx", "kv"];
+
+/// The key of [`LOCAL_MODEL_KEYS`] that a dotted key names: `ctx` for `local.models.ctx`.
+pub fn local_model_key(key: &str) -> Option<&'static str> {
+    let field = key.strip_prefix("local.models.")?;
+    LOCAL_MODEL_KEYS.into_iter().find(|k| *k == field)
+}
+
+/// Set one of [`LOCAL_MODEL_KEYS`] in the `[[local.models]]` entry whose id is `model`, in
+/// place, keeping comments and layout; `None` takes it out, so it has its default again
+/// (`ctx` back to `auto`). `ctx` takes a whole number from 512 to 1,048,576 or `"auto"`;
+/// `kv` a llama.cpp cache type, written in its usual spelling (`q8` as `q8_0`). The caller
+/// reloads the host's configuration; a running server keeps its settings until it starts
+/// again.
+pub fn set_local_model(
+    paths: &Paths,
+    model: &str,
+    key: &str,
+    value: Option<toml::Value>,
+) -> Result<(), SetError> {
+    let bad = |what: &str| SetError::Key(format!("{key} of a local model {what}"));
+    let value = match (key, value) {
+        (_, None) => None,
+        ("ctx", Some(toml::Value::Integer(n))) if (512..=1_048_576).contains(&n) => {
+            Some(toml::Value::Integer(n))
+        }
+        ("ctx", Some(toml::Value::String(s))) if s == "auto" => Some(toml::Value::String(s)),
+        ("ctx", Some(_)) => {
+            return Err(bad(
+                "is a number of tokens from 512 to 1048576, or \"auto\"",
+            ));
+        }
+        ("kv", Some(toml::Value::String(s))) => match low_local::shape::KvType::parse(&s) {
+            Some(kv) => Some(toml::Value::String(kv.as_str().to_string())),
+            None => return Err(bad("is a cache type: f16, q8_0, q4_0, ...")),
+        },
+        ("kv", Some(_)) => return Err(bad("is a cache type: f16, q8_0, q4_0, ...")),
+        _ => {
+            return Err(SetError::Key(format!(
+                "`{key}` is not a setting of a local model (they are {})",
+                LOCAL_MODEL_KEYS.join(", ")
+            )));
+        }
+    };
+    let (cfg, _) = get(paths);
+    if cfg.local_model(model).is_none() {
+        return Err(SetError::Key(format!("there is no local model {model}")));
+    }
+    config::edit_local::set_model_field(paths, model, key, value.as_ref())?;
+    Ok(())
+}
+
 /// Check `key` for [`unset`]: a key of the schema, a whole table of it (`context`), a
 /// custom server's table (`providers.lab`) or one of its headers, or `keys`.
 fn unset_target(key: &str) -> Result<(), String> {
@@ -408,6 +465,69 @@ mod tests {
             "{listed:?}"
         );
         assert!(!format!("{rows:?}").contains("secret"));
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn a_local_model_s_context_and_cache_are_set_for_the_memory_remedies() {
+        let (home, paths) = temp_paths("local-model");
+        std::fs::create_dir_all(&paths.config).unwrap();
+        let file = paths.config_file();
+        std::fs::write(
+            &file,
+            "# mine\n[[local.models]]\nid = \"bonsai\" # big\npath = \"/m/bonsai.gguf\"\n",
+        )
+        .unwrap();
+        assert_eq!(local_model_key("local.models.ctx"), Some("ctx"));
+        assert_eq!(local_model_key("local.models.kv"), Some("kv"));
+        assert_eq!(local_model_key("local.models.path"), None);
+        set_local_model(&paths, "bonsai", "ctx", Some(toml::Value::Integer(32_768))).unwrap();
+        // `q8` is written in its usual spelling.
+        set_local_model(
+            &paths,
+            "bonsai",
+            "kv",
+            Some(toml::Value::String("q8".into())),
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.starts_with("# mine\n"), "{text}");
+        assert!(text.contains("id = \"bonsai\" # big\n"), "{text}");
+        let m = get(&paths).0.local_model("bonsai").cloned().unwrap();
+        assert_eq!(
+            (m.ctx.fixed(), m.kv.as_deref()),
+            (Some(32_768), Some("q8_0"))
+        );
+        // Back to the defaults.
+        set_local_model(&paths, "bonsai", "ctx", None).unwrap();
+        set_local_model(&paths, "bonsai", "kv", None).unwrap();
+        let m = get(&paths).0.local_model("bonsai").cloned().unwrap();
+        assert_eq!((m.ctx.fixed(), m.kv), (None, None));
+        // What is refused writes nothing.
+        let before = std::fs::read_to_string(&file).unwrap();
+        for (model, key, value) in [
+            ("bonsai", "ctx", toml::Value::Integer(100)),
+            ("bonsai", "ctx", toml::Value::String("big".into())),
+            ("bonsai", "kv", toml::Value::String("q9".into())),
+            ("bonsai", "path", toml::Value::String("/x".into())),
+            ("granite", "ctx", toml::Value::Integer(8192)),
+        ] {
+            let e = set_local_model(&paths, model, key, Some(value)).unwrap_err();
+            assert!(matches!(e, SetError::Key(_)), "{e}");
+        }
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+        set_local_model(
+            &paths,
+            "bonsai",
+            "ctx",
+            Some(toml::Value::String("auto".into())),
+        )
+        .unwrap();
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("ctx = \"auto\"\n")
+        );
         let _ = std::fs::remove_dir_all(home);
     }
 

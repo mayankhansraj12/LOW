@@ -1,5 +1,6 @@
 //! Edits of `[[local.models]]` entries in config.toml, in place, keeping comments and
-//! layout: the speeds `low local bench` measured.
+//! layout: the speeds `low local bench` measured, and one entry's own settings (`ctx`,
+//! `kv`), which the not-enough-memory remedies change.
 
 use super::{ConfigError, Paths};
 use std::path::{Path, PathBuf};
@@ -40,6 +41,60 @@ pub fn set_speeds(
         return Err(ConfigError::Parse {
             path: shown,
             message: format!("the speeds of {model} could not be written"),
+        });
+    }
+    write_atomic(&file, &new).map_err(|source| ConfigError::Io {
+        path: file.display().to_string(),
+        source,
+    })
+}
+
+/// Set one key of the `[[local.models]]` entry whose `id` is `model` to `value` (a TOML
+/// value, written as TOML writes it), or take the key out (`None`) so it has its default
+/// again. Only that line changes (or is added at the end of the entry, or goes); the
+/// result must parse, with the value in place, before it replaces the file.
+pub fn set_model_field(
+    paths: &Paths,
+    model: &str,
+    key: &str,
+    value: Option<&toml::Value>,
+) -> Result<(), ConfigError> {
+    let file = real_target(&paths.config_file());
+    let shown = file.display().to_string();
+    let text = match std::fs::read_to_string(&file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(source) => {
+            return Err(ConfigError::Io {
+                path: shown,
+                source,
+            });
+        }
+    };
+    let line = value.map(|v| format!("{key} = {v}"));
+    let new = with_fields(&text, model, &[(key, line)]).ok_or_else(|| ConfigError::Parse {
+        path: shown.clone(),
+        message: format!("no [[local.models]] entry has id = \"{model}\""),
+    })?;
+    super::parse(&new, &file)?;
+    // The entry as the file has it now, to see the value landed in it.
+    let table: toml::Table = toml::from_str(&new).map_err(|e| ConfigError::Parse {
+        path: shown.clone(),
+        message: e.to_string(),
+    })?;
+    let written = table
+        .get("local")
+        .and_then(|l| l.get("models"))
+        .and_then(toml::Value::as_array)
+        .and_then(|ms| {
+            ms.iter()
+                .find(|m| m.get("id").and_then(toml::Value::as_str) == Some(model))
+        })
+        .map(|m| m.get(key));
+    if written != Some(value) {
+        return Err(ConfigError::Parse {
+            path: shown,
+            message: format!("the {key} of {model} could not be written"),
         });
     }
     write_atomic(&file, &new).map_err(|source| ConfigError::Io {
@@ -99,6 +154,21 @@ fn number(v: f32) -> String {
 
 /// `text` with the speeds set in the entry of `model`; `None` when there is none.
 fn with_speeds(text: &str, model: &str, read_tps: f32, gen_tps: f32) -> Option<String> {
+    let line = |key: &str, v: f32| Some(format!("{key} = {}", number(v)));
+    with_fields(
+        text,
+        model,
+        &[
+            ("read_tps", line("read_tps", read_tps)),
+            ("gen_tps", line("gen_tps", gen_tps)),
+        ],
+    )
+}
+
+/// `text` with each `(key, line)` applied to the entry of `model`: the key's line becomes
+/// `line` (its indent and comment kept), or `line` is added after the entry's last
+/// setting, or with `None` the key's line goes. `None` when there is no such entry.
+fn with_fields(text: &str, model: &str, fields: &[(&str, Option<String>)]) -> Option<String> {
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
     // Each `[[local.models]]` block: from its header to the next header.
     let mut start = None;
@@ -123,28 +193,32 @@ fn with_speeds(text: &str, model: &str, read_tps: f32, gen_tps: f32) -> Option<S
         found = Some((s, lines.len()));
     }
     let (s, mut e) = found?;
-    for (key, value) in [("read_tps", read_tps), ("gen_tps", gen_tps)] {
-        let line = format!("{key} = {}", number(value));
-        match (s..e).find(|&i| key_of(&lines[i]) == Some(key)) {
-            Some(i) => {
+    for (key, line) in fields {
+        let at = (s..e).find(|&i| key_of(&lines[i]) == Some(*key));
+        match (at, line) {
+            (Some(i), Some(line)) => {
                 let old = &lines[i];
                 let indent: String = old.chars().take_while(|c| c.is_whitespace()).collect();
-                let comment = old
-                    .split_once('#')
-                    .map(|(_, c)| format!(" #{c}"))
+                let comment = comment_of(old)
+                    .map(|c| format!(" #{c}"))
                     .unwrap_or_default();
                 lines[i] = format!("{indent}{line}{comment}");
             }
-            None => {
+            (Some(i), None) => {
+                lines.remove(i);
+                e -= 1;
+            }
+            (None, Some(line)) => {
                 // After the entry's last setting, before blank lines and comments that
                 // belong to what follows.
                 let at = (s..e)
                     .rev()
                     .find(|&i| !bare(&lines[i]).is_empty())
                     .map_or(s + 1, |i| i + 1);
-                lines.insert(at, line);
+                lines.insert(at, line.clone());
                 e += 1;
             }
+            (None, None) => {}
         }
     }
     let mut out = lines.join("\n");
@@ -152,6 +226,20 @@ fn with_speeds(text: &str, model: &str, read_tps: f32, gen_tps: f32) -> Option<S
         out.push('\n');
     }
     Some(out)
+}
+
+/// A line's comment, after a `#` that is not inside a quoted string.
+fn comment_of(line: &str) -> Option<&str> {
+    let mut quote = None;
+    for (i, c) in line.char_indices() {
+        match (quote, c) {
+            (None, '"' | '\'') => quote = Some(c),
+            (Some(q), c) if c == q => quote = None,
+            (None, '#') => return Some(&line[i + 1..]),
+            _ => {}
+        }
+    }
+    None
 }
 
 fn block_is(block: &[String], model: &str) -> bool {
@@ -205,6 +293,67 @@ port = 8080
         // The other entry and the comment before this one stay.
         assert!(out.contains("read_tps = 100.0 # guessed\n\n# A bigger one"));
         assert!(with_speeds(TEXT, "missing", 1.0, 1.0).is_none());
+    }
+
+    #[test]
+    fn an_entry_s_own_settings_are_set_and_taken_out_in_place() {
+        let text = TEXT.replace(
+            "path = \"/models/granite.gguf\"\n",
+            "path = \"/models/granite.gguf\"\nctx = \"auto\"  # let LOW choose\n",
+        );
+        let ctx = toml::Value::Integer(32_768);
+        let out = with_fields(&text, "granite", &[("ctx", Some(format!("ctx = {ctx}")))]).unwrap();
+        assert!(out.contains("ctx = 32768 # let LOW choose\n"), "{out}");
+        let kv = toml::Value::String("q8_0".into());
+        let out = with_fields(&out, "qwen", &[("kv", Some(format!("kv = {kv}")))]).unwrap();
+        assert!(
+            out.contains("path = \"/models/qwen.gguf\"\nkv = \"q8_0\"\n\n[local]"),
+            "{out}"
+        );
+        let cfg = crate::config::parse(&out, Path::new("config.toml")).unwrap();
+        assert_eq!(
+            cfg.local_model("granite").unwrap().ctx.fixed(),
+            Some(32_768)
+        );
+        assert_eq!(cfg.local_model("qwen").unwrap().kv.as_deref(), Some("q8_0"));
+        // Taken out, the line goes and the rest stays.
+        let back = with_fields(&out, "granite", &[("ctx", None)]).unwrap();
+        assert_eq!(back.lines().count(), out.lines().count() - 1);
+        assert!(back.contains("id = \"granite\"   # the small one"));
+        assert!(with_fields(&back, "granite", &[("ctx", None)]).is_some());
+        assert!(with_fields(&back, "missing", &[("ctx", None)]).is_none());
+    }
+
+    #[test]
+    fn set_model_field_writes_the_file_and_checks_it() {
+        let home = std::env::temp_dir().join(format!("low-edit-field-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let h = home.clone();
+        let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+        std::fs::create_dir_all(paths.config_file().parent().unwrap()).unwrap();
+        std::fs::write(paths.config_file(), TEXT).unwrap();
+        let ctx = toml::Value::Integer(32_768);
+        set_model_field(&paths, "qwen", "ctx", Some(&ctx)).unwrap();
+        let cfg = crate::config::load_user(&paths).unwrap();
+        assert_eq!(cfg.local_model("qwen").unwrap().ctx.fixed(), Some(32_768));
+        assert!(
+            std::fs::read_to_string(paths.config_file())
+                .unwrap()
+                .starts_with("# My models\n")
+        );
+        set_model_field(&paths, "qwen", "ctx", None).unwrap();
+        let cfg = crate::config::load_user(&paths).unwrap();
+        assert_eq!(cfg.local_model("qwen").unwrap().ctx.fixed(), None);
+        assert!(set_model_field(&paths, "missing", "ctx", Some(&ctx)).is_err());
+        // A value of the wrong type is refused, and the file stays as it was.
+        let before = std::fs::read_to_string(paths.config_file()).unwrap();
+        let bad = toml::Value::Boolean(true);
+        assert!(set_model_field(&paths, "qwen", "kv", Some(&bad)).is_err());
+        assert_eq!(
+            std::fs::read_to_string(paths.config_file()).unwrap(),
+            before
+        );
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
