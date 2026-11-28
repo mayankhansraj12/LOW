@@ -19,11 +19,6 @@ public struct RootView: View {
             switch model.route {
             case .onboarding:
                 OnboardingView(model: model.onboarding)
-                    .onExitCommand {
-                        // Esc leaves a route other than the workspace (7.1), once there is a
-                        // config to work with.
-                        if model.env.info.hello?.hasConfig == true { model.route = .workspace }
-                    }
             case .workspace, .models:
                 WorkspaceView(model: model)
             }

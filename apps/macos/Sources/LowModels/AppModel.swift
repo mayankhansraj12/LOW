@@ -130,6 +130,8 @@ public enum SessionBanner: Hashable, Sendable {
     case couldNotLoad(model: String)
     /// The session could not be opened; the host's words. Error.
     case openFailed(String)
+    /// The model onboarding chose is still downloading (6.3, "Finishing"). Neutral.
+    case downloading(name: String, percent: Int)
 }
 
 /// Why the selected session is not shown.
@@ -300,15 +302,18 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         display =
             env.defaults.value(DisplayPrefs.self, forKey: AppModel.displayKey) ?? DisplayPrefs()
         let window = window
-        sessions.didMake = { model in
+        sessions.didMake = { [weak self] model in
             model.viewMode = window.view(for: model.id)
             let draft = window.draft(for: model.id)
             if !draft.isEmpty { model.composer.draft = draft }
+            // The Model tab's "Open the model manager".
+            model.inspector.onOpenModels = { [weak self] in self?.openModels() }
         }
         sessions.willLeave = { model in
             window.setDraft(model.composer.draft, for: model.id)
             window.setView(model.viewMode, for: model.id)
         }
+        onboarding.handoff = { [weak self] in await self?.applyOnboardingHandoff($0) }
     }
 
     /// Every app-level part, in the order events reach them.
@@ -350,8 +355,10 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             let hello = try await client.hello(client: info)
             env.info.update(hello)
             host = .connected
+            // Onboarding opens once, after the first hello; a restarted engine says hello
+            // again without it.
+            if !everConnected && OnboardingModel.isNeeded(hello) { route = .onboarding }
             everConnected = true
-            if !hello.hasConfig { route = .onboarding }
             await refreshProjects()
             return true
         } catch {
@@ -834,10 +841,8 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             }
             return nil
         case .connected:
-            if let hello = env.info.hello, hello.hasConfig, hello.defaultModel == nil {
-                return .noModel
-            }
-            return nil
+            // After "Skip for now", until a model is set up (6.12).
+            return onboarding.banner == .noModel ? .noModel : nil
         }
     }
 
@@ -856,6 +861,9 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             let p = sidebar.project(project)
         {
             return .folderMissing(path: p.path)
+        }
+        if case .downloading(let name, let percent) = onboarding.banner {
+            return .downloading(name: name, percent: percent)
         }
         return nil
     }

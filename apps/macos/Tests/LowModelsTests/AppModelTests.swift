@@ -484,14 +484,21 @@ struct AppModelShellTests {
         #expect((app.env.clipboard as? MemoryClipboard)?.contents == "again\nlast words")
     }
 
-    @Test("no default model: a neutral banner; a missing folder: the session's banner")
+    @Test("no default model: onboarding, then after Skip a neutral banner; a missing folder")
     func banners() async throws {
         let host = ScriptedHost(
             projects: [project(api, "api")], sessions: [api: [session("s1", "One")]],
             hello: .shellTest(defaultModel: nil))
         let app = await app(host)
+        #expect(app.route == .onboarding)
+        #expect(app.appBanner == nil)
+        await app.onboarding.skip()
+        #expect(app.route == .workspace)
         #expect(app.appBanner == .noModel)
         #expect(app.sessionBanner(for: "s1") == nil)
+        // "Set up a model" goes back to the model step.
+        app.reopenOnboarding()
+        #expect(app.route == .onboarding && app.onboarding.step == .model)
 
         var env = AppEnvironment.testing(now: Date(timeIntervalSince1970: TimeInterval(shellNow)))
         env.defaults = MemoryDefaults()

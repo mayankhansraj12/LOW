@@ -20,7 +20,9 @@ struct BannerWords: Equatable {
                 text: "LOW's engine stopped. Restarting (attempt \(attempt) of \(limit)).",
                 kind: .error, actions: [])
         case .noModel:
-            BannerWords(text: "No model is set up.", kind: .neutral, actions: ["Set up a model"])
+            BannerWords(
+                text: OnboardingModel.Banner.noModel.text, kind: .neutral,
+                actions: OnboardingModel.Banner.noModel.action.map { [$0] } ?? [])
         }
     }
 
@@ -38,6 +40,9 @@ struct BannerWords: Equatable {
                 actions: ["Try again", "Open the model manager"])
         case .openFailed(let text):
             return BannerWords(text: text, kind: .error, actions: ["Try again"])
+        case .downloading(let name, let percent):
+            let banner = OnboardingModel.Banner.downloading(name: name, percent: percent)
+            return BannerWords(text: banner.text, kind: .neutral, actions: [])
         }
     }
 
@@ -96,6 +101,8 @@ struct SessionBannerView: View {
             ]
         case .openFailed:
             return [BannerAction(labels[0]) { Task { await model.retry() } }]
+        case .downloading:
+            return []
         }
     }
 }
