@@ -10,9 +10,10 @@ import LowProtocol
 /// Numbers, sizes, money and times as the apps print them (ui-spec 7.9), as
 /// `low_view::format` prints them.
 public enum StatusFormat {
-    /// Half up, to whole units; never below 0.
+    /// Half up, to whole units; 0 for negative and non-finite values.
     static func round(_ value: Double) -> Int {
-        Int((max(value, 0) + 0.5).rounded(.down))
+        guard value.isFinite, value > 0 else { return 0 }
+        return Int(min(value + 0.5, 9e15).rounded(.down))
     }
 
     /// Tenths as a number with one decimal (`12.5`); a decimal of 0 is dropped unless
@@ -91,7 +92,7 @@ public enum StatusFormat {
 
     /// Elapsed time on a clock, from whole seconds: `0:42`, `12:05`, `1:02:05`.
     public static func elapsed(_ secs: Double) -> String {
-        let s = Int(max(secs, 0).rounded(.down))
+        let s = secs.isFinite ? Int(min(max(secs, 0), 1e12).rounded(.down)) : 0
         if s < 3600 { return "\(s / 60):" + pad(s % 60, 2) }
         return "\(s / 3600):" + pad(s / 60 % 60, 2) + ":" + pad(s % 60, 2)
     }
@@ -106,7 +107,7 @@ public enum StatusFormat {
     }
 
     private static func estimateOf(_ secs: Double) -> Estimate {
-        let s = max(secs, 0)
+        let s = secs.isFinite ? max(secs, 0) : 0
         let whole = round(s)
         if whole < 60 { return .seconds(max(whole, 1)) }
         if whole < 600 { return .tenthsOfMinute(round(s / 6)) }

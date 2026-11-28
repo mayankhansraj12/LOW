@@ -1,19 +1,12 @@
 import Foundation
 import LowProtocol
 
-/// A `session.diff` answer as the diff view draws it (ui-spec 5.23): the file headers left
-/// out (the path is in the view's own header), notes such as "No newline at end of file"
-/// kept, a binary file told apart, and a long diff cut to its first 200 lines.
+/// A `session.diff` answer as the Changes tab's diff view draws it (ui-spec 5.23): the rows
+/// and numbers of the shared diff view (`DiffNumbering`), a binary file told apart, and a
+/// long diff cut to its first 200 lines.
 public struct DiffRows: Equatable, Sendable {
-    public enum Kind: Equatable, Sendable {
-        case context
-        case added
-        case removed
-        /// The whole `@@ … @@` header.
-        case hunk
-        /// A note in `text_muted` italic: "No newline at end of file".
-        case note
-    }
+    /// The kinds of the shared diff view's rows.
+    public typealias Kind = DiffRowKind
 
     public struct Row: Equatable, Sendable, Identifiable {
         /// The row's place in the whole diff, from 0.
@@ -67,28 +60,14 @@ public struct DiffRows: Equatable, Sendable {
         isBinary = lines.contains {
             $0.k == .meta && ($0.t.hasPrefix("Binary files ") || $0.t.hasPrefix("GIT binary patch"))
         }
-        var all: [Row] = []
-        if !isBinary {
-            for line in lines {
-                let kind: Kind
-                var text = line.t
-                switch line.k {
-                case .ctx, .unknown: kind = .context
-                case .add: kind = .added
-                case .del: kind = .removed
-                case .hunk: kind = .hunk
-                case .meta:
-                    if DiffRows.isFileHeader(line.t) { continue }
-                    kind = .note
-                    text = DiffRows.note(line.t)
-                }
-                let numbered = kind == .context || kind == .added || kind == .removed
-                all.append(
-                    Row(
-                        id: all.count, kind: kind, old: numbered ? line.o : nil,
-                        new: numbered ? line.n : nil, text: text))
+        // One numbering for every diff view (`DiffNumbering`): file headers left out,
+        // notes kept, lines the host left unnumbered numbered from their hunk.
+        let all =
+            isBinary
+            ? []
+            : DiffNumbering.rows(lines).map {
+                Row(id: $0.id, kind: $0.kind, old: $0.old, new: $0.new, text: $0.text)
             }
-        }
         total = all.count
         rows = !showAll && all.count > DiffRows.limit ? Array(all.prefix(DiffRows.head)) : all
     }
@@ -99,16 +78,4 @@ public struct DiffRows: Equatable, Sendable {
     /// The accessible value of the whole view: one line each, added and removed lines
     /// named.
     public var spoken: String { rows.map(\.spoken).joined(separator: "\n") }
-
-    /// The `---`, `+++`, `diff` and `index` lines of a file's header.
-    static func isFileHeader(_ text: String) -> Bool {
-        ["--- ", "+++ ", "diff ", "index "].contains { text.hasPrefix($0) }
-    }
-
-    /// A note without git's leading backslash: "No newline at end of file".
-    static func note(_ text: String) -> String {
-        var t = Substring(text)
-        if t.hasPrefix("\\") { t = t.dropFirst() }
-        return t.trimmingCharacters(in: .whitespaces)
-    }
 }
