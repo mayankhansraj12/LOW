@@ -765,8 +765,33 @@ fn settings_write(setup: &Setup, host: &Host, e: SettingsEffect) -> Option<Setti
                 reload(result).map(|()| serde_json::to_value(host.config()).unwrap_or_default());
             SettingsOutcome::ServerSaved { name, result }
         }
-        // Seam S2: KEYS writes `[keys]` and takes keys out; until then nothing changes.
-        E::Unset(_) | E::SetKeys { .. } => return None,
+        E::Unset(key) => {
+            let result = settings::unset(paths, &key).map_err(|e| e.to_string());
+            let result = reload(result);
+            // What is in effect now: the default, or for a table such as `keys`, itself.
+            let config = serde_json::to_value(host.config()).unwrap_or_default();
+            let value = key
+                .split('.')
+                .try_fold(&config, |v, part| v.get(part))
+                .cloned()
+                .unwrap_or_default();
+            SettingsOutcome::Saved { key, value, result }
+        }
+        E::SetKeys { action, chords } => {
+            let result = match low_view::keymap::Action::from_name(&action) {
+                None => Err(format!("No action is named {action}.")),
+                Some(_) => {
+                    settings::set_keys(paths, &action, chords.as_deref()).map_err(|e| e.to_string())
+                }
+            };
+            let result = reload(result);
+            let value = serde_json::to_value(&host.config().keys).unwrap_or_default();
+            SettingsOutcome::Saved {
+                key: "keys".into(),
+                value,
+                result,
+            }
+        }
         _ => return None,
     })
 }

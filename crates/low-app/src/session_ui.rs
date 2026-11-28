@@ -25,6 +25,7 @@ use crate::ui::session::pickers::{ModelAction, ModelChoice, Place};
 use crate::ui::session::transcript::{self, Action, Settings, Transcript};
 use crate::ui::theme::{self, Look, color};
 use egui::RichText;
+use low_core::commands::{self, UserCommand};
 use low_core::engine::EngineHandle;
 use low_types::{Event, Level, Op, Pending, Snapshot, TodoStatus};
 use low_view::slash::{self, UiCommand};
@@ -89,6 +90,8 @@ pub struct SessionUi {
     models: Vec<ModelChoice<'static>>,
     /// What the shell is asked to do, since it last took them.
     requests: Vec<SessionRequest>,
+    /// The user's own commands (`<config>/commands`, and the folder's when it is trusted).
+    commands: Vec<UserCommand>,
 }
 
 /// What the session view asks of the shell around it.
@@ -132,7 +135,22 @@ impl SessionUi {
             plan: false,
             models: Vec::new(),
             requests: Vec::new(),
+            commands: Vec::new(),
         }
+    }
+
+    /// The user's own commands this session can run (`low_core::commands::for_folder`):
+    /// `/name args` sends the command's text, and help lists them.
+    pub fn set_commands(&mut self, commands: Vec<UserCommand>) {
+        self.commands = commands
+            .into_iter()
+            .filter(|c| !slash::is_builtin(&c.name))
+            .collect();
+    }
+
+    /// The user's own commands, as [`set_commands`](Self::set_commands) gave them.
+    pub fn commands(&self) -> &[UserCommand] {
+        &self.commands
     }
 
     /// The models the model picker offers: every model of `models.list`, with what the
@@ -277,6 +295,14 @@ impl SessionUi {
                 answer: text.trim().to_string(),
             });
             self.state.pending.pop_front();
+            return;
+        }
+        // A user command sends its text; a built-in of the same name wins.
+        if !slash::is_builtin(&text)
+            && let Some(expanded) = commands::expand(&self.commands, &text)
+        {
+            self.transcript.jump();
+            self.sink.send(Op::UserMessage { text: expanded });
             return;
         }
         match slash::parse(&text) {
@@ -659,6 +685,16 @@ impl SessionUi {
                                         .size(12.0),
                                 );
                                 ui.label(RichText::new(*desc).color(muted).size(11.0));
+                            }
+                            for c in &self.commands {
+                                let args = c.argument_hint.as_deref().unwrap_or("");
+                                ui.label(
+                                    RichText::new(format!("{} {args}", c.name))
+                                        .monospace()
+                                        .size(12.0),
+                                );
+                                let about = c.description.as_deref().unwrap_or("your command");
+                                ui.label(RichText::new(about).color(muted).size(11.0));
                             }
                         });
                 });
