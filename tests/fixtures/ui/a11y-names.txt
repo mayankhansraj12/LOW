@@ -34,6 +34,7 @@ Model
 Reasoning effort
 Send
 Stop
+Take back
 Plan
 {its text}
 Context

@@ -62,6 +62,8 @@ pub mod names {
     pub const REASONING_EFFORT: &str = "Reasoning effort";
     pub const SEND: &str = "Send";
     pub const STOP: &str = "Stop";
+    /// A queued message's button that takes it back before it is sent.
+    pub const TAKE_BACK: &str = "Take back";
     /// The plan strip.
     pub const PLAN: &str = "Plan";
     /// The chat status line.
@@ -97,7 +99,7 @@ pub mod names {
     pub const TERMINAL_VIEW: &str = "Terminal view";
 
     /// Every name, in the order of `tests/fixtures/ui/a11y-names.txt`.
-    pub const ALL: [&str; 58] = [
+    pub const ALL: [&str; 59] = [
         NEW_SESSION,
         SEARCH_SESSIONS,
         SESSIONS,
@@ -134,6 +136,7 @@ pub mod names {
         REASONING_EFFORT,
         SEND,
         STOP,
+        TAKE_BACK,
         PLAN,
         STATUS_LINE,
         CONTEXT,

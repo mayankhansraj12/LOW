@@ -14,7 +14,7 @@ struct QueuedRows: View {
     @Environment(\.look) private var look
 
     /// The take-back button's name.
-    static let takeBackName = "Take back"
+    static let takeBackName = A11y.takeBack
 
     var body: some View {
         let shown = ComposerQueuedRow.shown(rows)

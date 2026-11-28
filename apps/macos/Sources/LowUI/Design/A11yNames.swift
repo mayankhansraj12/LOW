@@ -75,6 +75,8 @@ public enum A11y {
     public static let send = "Send"
     /// Stop.
     public static let stop = "Stop"
+    /// A queued message's button that takes it back before it is sent.
+    public static let takeBack = "Take back"
     /// Plan strip, and the inspector's Plan tab.
     public static let plan = "Plan"
     /// Chat status line, toast and banner: their own text.
@@ -127,7 +129,8 @@ public enum A11y {
         terminal,
         changes, moreActions, conversation, you, low, reasoning, toolTemplate, explored,
         approvalCardTemplate, allowOnce, alwaysAllow, deny, stopTurn, questionCardTemplate,
-        optionTemplate, message, add, permissionMode, model, reasoningEffort, send, stop, plan,
+        optionTemplate, message, add, permissionMode, model, reasoningEffort, send, stop, takeBack,
+        plan,
         textTemplate, context, jumpToLatest, approvalNeeded, questionWaiting, pathTemplate,
         revertThisFile, revertAll, markAsReviewed, diffTemplate, todoTemplate, memory,
         progressTemplate, working, fits, tight, tooBig, commandPalette, search, results,

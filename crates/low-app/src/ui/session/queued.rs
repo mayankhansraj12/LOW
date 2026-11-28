@@ -21,7 +21,7 @@ pub const ROW_H: f32 = 28.0;
 pub const MAX_ROWS: usize = 3;
 /// The name of a row's button that takes the message back. The specification gives the
 /// button (11.4 D9) but not its name.
-pub const TAKE_BACK: &str = "Take back";
+pub const TAKE_BACK: &str = crate::ui::a11y::names::TAKE_BACK;
 
 /// The first line of a message, as its row shows it.
 pub fn first_line(text: &str) -> &str {

@@ -3143,6 +3143,7 @@ Braces mark the parts that vary.
 | Composer text | multi-line text field | Message | |
 | Composer controls | button with menu | Add; Permission mode; Model; Reasoning effort | the current choice |
 | Send, Stop | button | Send; Stop | disabled when so |
+| A queued message's remove button | button | Take back | |
 | Plan strip | button | Plan | "3 of 5 done. Now: {step}" |
 | Chat status line | status | {its text} | |
 | Context meter | button | Context | "28 percent used, 18.2K of 64K tokens, re-reading takes about 2.5 minutes" |
