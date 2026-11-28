@@ -162,6 +162,8 @@ public enum SidebarContent: Hashable, Sendable {
             grouping = saved.grouping
             showArchived = saved.showArchived
         }
+        // The status line says whom a queued session waits behind, by title.
+        LocalQueues.of(env).title = { [weak self] id in self?.row(id)?.title }
     }
 
     private func save() {

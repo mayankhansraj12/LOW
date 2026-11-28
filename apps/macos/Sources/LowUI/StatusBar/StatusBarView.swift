@@ -100,6 +100,8 @@ struct StatusLineText: View {
             LowGlyph(.diamondFilled).foregroundStyle(look.color(.warning))
         case .question?:
             LowGlyph(.diamondDot).foregroundStyle(look.color(.warning))
+        case .clock?:
+            LowGlyph(.clock).foregroundStyle(look.color(.textMuted))
         case nil:
             EmptyView()
         }

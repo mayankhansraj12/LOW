@@ -30,6 +30,13 @@ public enum ChatActivity: Hashable, Sendable {
     case approval
     /// The model asked the user something.
     case question
+    /// The turn waits for a local model another session's turn has: behind that session's
+    /// title, and what reading this session's prompt again costs when the server's cache
+    /// holds another's (`LocalQueues`).
+    case queued(model: String, behind: String?, rereadTokens: Int?, rereadSecs: Double?)
+    /// A tool waits for the user's decision, and meanwhile the model serves the session it
+    /// was lent to (6.8).
+    case approvalLent
 
     /// What a session's status says it is doing. A local model loads while the status
     /// says so (`loading`, with what it needs of the memory LOW may use once the server
@@ -65,7 +72,7 @@ public enum ChatActivity: Hashable, Sendable {
     public var showsClock: Bool {
         switch self {
         case .waiting, .thinking, .writing, .tool, .approval: true
-        case .fresh, .done, .loading, .reading, .question: false
+        case .fresh, .done, .loading, .reading, .question, .queued, .approvalLent: false
         }
     }
 }
@@ -80,6 +87,8 @@ public enum ChatStatusGlyph: Hashable, Sendable {
     case approval
     /// `diamond_dot` in `warning`.
     case question
+    /// `clock` in `text_muted`: queued for a local model.
+    case clock
 }
 
 /// The left side of the chat status line (5.18).
@@ -161,6 +170,19 @@ public struct ChatStatusLine: Hashable, Sendable {
         case .question:
             return ChatStatusLine(
                 glyph: .question, text: "Waiting for your answer", detail: "", stops: false)
+        case .queued(let model, let behind, let tokens, let secs):
+            var detail = ""
+            if let behind { detail += " · behind \"\(behind)\"" }
+            if let tokens {
+                detail += " · will re-read \(StatusFormat.tokens(tokens)) tok"
+                if let secs, secs > 0 { detail += ", about " + StatusFormat.estimate(secs) }
+            }
+            return ChatStatusLine(
+                glyph: .clock, text: "Queued for \(model)", detail: detail, stops: true)
+        case .approvalLent:
+            return ChatStatusLine(
+                glyph: .approval, text: "Waiting for your approval",
+                detail: " · the model is serving another session", stops: false)
         }
     }
 }
@@ -344,9 +366,14 @@ public struct ContextSummary: Hashable, Sendable {
 
     public var busy: Bool { status?.busy ?? false }
 
-    /// What the session is doing.
+    /// What the session is doing: waiting in line for its local model, or with it lent to
+    /// another session while it waits for an approval, when `LocalQueues` says so.
     public var activity: ChatActivity? {
-        status.map { ChatActivity.of($0, pending: pending) }
+        guard let status else { return nil }
+        let own = ChatActivity.of(status, pending: pending)
+        let queued = LocalQueues.of(env).activity(
+            for: session, model: status.model, approval: own == .approval, meter: status.meter)
+        return queued ?? own
     }
 
     /// When the current phase began.
@@ -367,8 +394,13 @@ public struct ContextSummary: Hashable, Sendable {
     }
 
     /// What the composer has to say instead of the line's own text: "Enter saves this line
-    /// to LOW.md", "Drop to mention 2 files".
-    public var hint: String? { link.composer?.statusHint }
+    /// to LOW.md", "Drop to mention 2 files". Before sending, when the local model's cache
+    /// holds another session's prompt, what reading this one again costs.
+    public var hint: String? {
+        if let h = link.composer?.statusHint { return h }
+        guard let status, !status.busy else { return nil }
+        return LocalQueues.of(env).cacheNote(for: session, model: status.model, meter: status.meter)
+    }
 
     /// The model runs on this computer.
     public var isLocal: Bool {
