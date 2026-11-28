@@ -19,7 +19,7 @@ use low_core::config;
 use low_core::engine::EngineHandle;
 use low_core::host::Host;
 use low_types::{AppEvent, SessionId};
-use low_view::app::settings::SettingsOutcome;
+use low_view::app::settings::{self, SettingsAction, SettingsOutcome};
 use low_view::app::{
     AppAction, AppModel, Effect, ModelsAction, Outcome, Request, Route, SavedState, SessionFacts,
     ToastAction, UiAction, ViewMode, reduce,
@@ -752,7 +752,19 @@ impl Shell {
                     self.apply(AppAction::Ui(a), ctx);
                 }
             }
-            Request::CheckForUpdates => self.notice("LOW cannot check for updates yet.", ctx),
+            // The palette's "Check for updates": About, with the check under way.
+            Request::CheckForUpdates => {
+                let about = settings::Target {
+                    section: settings::Section::About,
+                    row: Some("about.updates".into()),
+                };
+                for a in [
+                    SettingsAction::Open(Some(about)),
+                    SettingsAction::CheckUpdates,
+                ] {
+                    self.apply(AppAction::Ui(UiAction::Settings(a)), ctx);
+                }
+            }
             Request::Action(a) => self.action(a, ctx),
         }
     }

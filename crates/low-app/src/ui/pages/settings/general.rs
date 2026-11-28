@@ -1,10 +1,10 @@
 //! Settings › General (ui-spec.md 6.4): the default view, what LOW does when it starts,
 //! the send key, notifications, the `low` command and update checks.
 
-use super::{Page, lit, row_button, rows_of, table_card, table_row};
+use super::{Page, lit, row_button, rows_of, table_card};
 use crate::ui::widgets::{Card, SettingsRow};
 use egui::Ui;
-use low_view::app::settings::{Section, row_by_id, unavailable_reason};
+use low_view::app::settings::{Section, SettingsAction, row_by_id, updates_reason};
 
 /// Why "Install…" cannot run.
 pub const INSTALL_REASON: &str = "Installing the command is not built into this app yet.";
@@ -41,13 +41,18 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
             });
         });
         Card::separator(ui);
-        let updates = row_by_id("app.check_updates").expect("a row");
-        table_row(ui, p, updates);
-        ui.horizontal(|ui| {
-            ui.add_space(12.0);
-            let reason = unavailable_reason(updates);
-            row_button(ui, "Check now", reason.as_deref());
+        lit(ui, p.lit("app.check_updates"), |ui| {
+            let row = row_by_id("app.check_updates").expect("a row");
+            let reason = updates_reason(p.s);
+            let mut desc = SettingsRow::new(row.label);
+            if let Some(help) = row.detail {
+                desc = desc.description(help);
+            }
+            let clicked = desc.show(ui, |ui| row_button(ui, "Check now", reason));
+            if clicked {
+                p.send(SettingsAction::CheckUpdates);
+            }
+            super::about::update_result(ui, p);
         });
-        ui.add_space(8.0);
     });
 }

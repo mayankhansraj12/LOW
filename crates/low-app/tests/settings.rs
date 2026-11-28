@@ -624,14 +624,9 @@ fn every_row_writes_its_key_and_value() {
 #[test]
 fn rows_config_toml_lacks_are_disabled() {
     let mut h = harness();
-    for (section, picker) in [
-        (Section::General, "Check for updates"),
-        (Section::Advanced, "Renderer"),
-    ] {
-        go(&mut h, section);
-        let node = h.get_by_role_and_label(Role::Button, picker);
-        assert!(node.accesskit_node().is_disabled(), "{picker}");
-    }
+    go(&mut h, Section::Advanced);
+    let node = h.get_by_role_and_label(Role::Button, "Renderer");
+    assert!(node.accesskit_node().is_disabled(), "Renderer");
     assert!(h.state().writes().is_empty());
 }
 

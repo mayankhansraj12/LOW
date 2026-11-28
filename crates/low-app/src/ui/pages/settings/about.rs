@@ -1,12 +1,16 @@
-//! Settings › About (ui-spec.md 6.4): the mark and LOW, the version, the licence, the
-//! links, the privacy line and the licences of bundled components.
+//! Settings › About (ui-spec.md 6.4): the mark and LOW, the version, "Check for updates"
+//! with what it found, the licence, the links, the privacy line and the licences of
+//! bundled components.
 
 use super::{Page, gap, lit};
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme::{Type, look};
 use crate::ui::widgets::{Button, Chip, Disclosure};
 use egui::{Sense, Ui, vec2};
-use low_view::app::settings::{LICENSE, PRIVACY};
+use low_view::app::UiAction;
+use low_view::app::settings::{
+    LICENSE, OPEN_RELEASE, PRIVACY, SettingsAction, updates_line, updates_reason,
+};
 
 /// The links, which have no address yet: Cargo.toml waits for the public repository.
 pub const LINKS: [&str; 3] = ["Documentation", "Source", "Report a problem"];
@@ -35,6 +39,19 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
             c.text_muted,
             w,
         );
+    });
+    ui.add_space(t.space.sp8);
+    lit(ui, p.lit("about.updates"), |ui| {
+        ui.horizontal(|ui| {
+            let mut b = Button::new("Check for updates").icon(Icon::Refresh);
+            if let Some(why) = updates_reason(p.s) {
+                b = b.disabled(why);
+            }
+            if ui.add(b).clicked() {
+                p.send(SettingsAction::CheckUpdates);
+            }
+        });
+        update_result(ui, p);
     });
     ui.add_space(t.space.sp8);
     lit(ui, p.lit("about.license"), |ui| {
@@ -70,4 +87,28 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
         });
         ui.data_mut(|d| d.insert_temp(id, open));
     });
+}
+
+/// What the last "Check for updates" found, under its button (About and General), with
+/// "Open the release page" when a newer version exists.
+pub fn update_result(ui: &mut Ui, p: &mut Page) {
+    let Some((line, page)) = updates_line(p.s) else {
+        return;
+    };
+    let look = look(ui);
+    let c = look.colors();
+    let t = look.tokens();
+    ui.horizontal(|ui| {
+        ui.add_space(t.space.sp12);
+        let w = (ui.available_width() - t.space.sp12).max(120.0);
+        super::text(ui, &line, Type::Ui, c.text_muted, w.min(360.0));
+        if let Some(url) = page
+            && ui
+                .add(Button::new(OPEN_RELEASE).ghost().icon(Icon::External))
+                .clicked()
+        {
+            p.out.push(UiAction::OpenUrl(url));
+        }
+    });
+    ui.add_space(t.space.sp8);
 }
