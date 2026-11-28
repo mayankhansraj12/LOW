@@ -554,6 +554,250 @@ pub fn downloads(paths: &Paths) -> Vec<(PathBuf, u64)> {
     found
 }
 
+// ---------------------------------------------------------------------------------------
+// Server logs, memory remedies and removing a model
+// ---------------------------------------------------------------------------------------
+
+/// The log llama-server writes for local model `id`, the latest one: `running` (the log of
+/// its server running now) when given, else the newest `server-<id>-<time>.log` in the
+/// logs folder.
+pub fn server_log_file(paths: &Paths, id: &str, running: Option<&Path>) -> Option<PathBuf> {
+    if let Some(p) = running.filter(|p| p.is_file()) {
+        return Some(p.to_path_buf());
+    }
+    let safe: String = id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "-_.".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let prefix = format!("server-{safe}-");
+    let rd = std::fs::read_dir(paths.logs_dir()).ok()?;
+    rd.flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let time: u64 = name
+                .strip_prefix(&prefix)?
+                .strip_suffix(".log")
+                .filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))?
+                .parse()
+                .ok()?;
+            Some((time, e.path()))
+        })
+        .max()
+        .map(|(_, p)| p)
+}
+
+/// The last `lines` lines of local model `id`'s server log (see [`server_log_file`]),
+/// oldest first, read from the end of the file; empty when it has no log.
+pub fn server_log(paths: &Paths, id: &str, running: Option<&Path>, lines: usize) -> Vec<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    const WINDOW: u64 = 256 * 1024;
+    if lines == 0 {
+        return Vec::new();
+    }
+    let Some(file) = server_log_file(paths, id, running) else {
+        return Vec::new();
+    };
+    let read = || -> std::io::Result<(String, bool)> {
+        let mut f = std::fs::File::open(&file)?;
+        let len = f.metadata()?.len();
+        f.seek(SeekFrom::Start(len.saturating_sub(WINDOW)))?;
+        let mut buf = Vec::new();
+        f.read_to_end(&mut buf)?;
+        Ok((String::from_utf8_lossy(&buf).into_owned(), len > WINDOW))
+    };
+    let Ok((text, cut)) = read() else {
+        return Vec::new();
+    };
+    let all: Vec<&str> = text.lines().collect();
+    // A window that starts inside the file may start inside a line.
+    let from = all.len().saturating_sub(lines).max(usize::from(cut));
+    all.get(from..)
+        .unwrap_or_default()
+        .iter()
+        .map(|l| l.to_string())
+        .collect()
+}
+
+/// "Not enough memory" for local model `id` with `free_mib` of memory to plan with: what it
+/// needs as configured and what is available (both in MiB), and what would make it fit,
+/// in the order to offer them: a smaller context, a quantised KV cache, a smaller file,
+/// closing other applications. `None` when the model or its header cannot be read.
+pub fn no_memory(
+    cfg: &Config,
+    paths: &Paths,
+    id: &str,
+    free_mib: u64,
+) -> Option<low_types::SessionProblem> {
+    use low_types::MemoryRemedy;
+    let resolved = local::resolve_model(cfg, id).ok()?;
+    let shape = shape(paths, &resolved.path)?;
+    let m = resolved.config.as_ref();
+    let prefs = low_local::fit::FitPrefs {
+        want_ctx: m.and_then(|c| c.ctx.fixed()),
+        kv: m.and_then(|c| c.kv.as_deref()).and_then(KvType::parse),
+        read_tps: m.and_then(|c| c.read_tps),
+        headroom_mib: cfg.local.gpu_headroom_mib,
+        flash_attn: true,
+    };
+    let plan = fit::plan(&shape, free_mib, &prefs);
+    let mb = |v: f64| v.max(0.0).round() as u64;
+    let budget = plan.budget_mib as f64;
+    let checkpoints = plan.ctx_checkpoints.unwrap_or(0);
+    let est = |ctx: u32, kv: KvType| {
+        fit::estimate(
+            &shape,
+            ctx,
+            kv,
+            kv,
+            plan.n_ubatch,
+            prefs.flash_attn,
+            checkpoints,
+        )
+        .gpu_mib
+    };
+    let mut remedies = Vec::new();
+    let smaller = [131_072, 65_536, 32_768, 16_384, 8_192, 4_096];
+    if let Some(ctx) = smaller
+        .into_iter()
+        .filter(|&c| c < plan.n_ctx)
+        .find(|&c| est(c, plan.ctk) <= budget)
+    {
+        remedies.push(MemoryRemedy::Context {
+            ctx,
+            needed_mb: mb(est(ctx, plan.ctk)),
+        });
+    }
+    if plan.ctk == KvType::F16
+        && let Some(kv) = [KvType::Q8_0, KvType::Q4_0]
+            .into_iter()
+            .find(|&k| est(plan.n_ctx, k) <= budget)
+    {
+        remedies.push(MemoryRemedy::KvCache {
+            kv: kv.as_str().to_string(),
+            needed_mb: mb(est(plan.n_ctx, kv)),
+        });
+    }
+    remedies.extend([MemoryRemedy::SmallerFile, MemoryRemedy::CloseApps]);
+    Some(low_types::SessionProblem::NoMemory {
+        model: resolved.id,
+        needed_mb: mb(plan.est.gpu_mib),
+        available_mb: plan.budget_mib,
+        remedies,
+    })
+}
+
+/// Take local model `id`'s `[[local.models]]` entry out of config.toml, keeping the rest
+/// of the file as it is (comments included), and return the entry as it was. The entry's
+/// own tables (`[local.models.sampling]` and the like) go with it. The result must parse
+/// and have one model less before it replaces the file.
+pub fn remove_local_model(
+    paths: &Paths,
+    id: &str,
+) -> Result<crate::config::LocalModel, ConfigError> {
+    let file = std::fs::canonicalize(paths.config_file()).unwrap_or_else(|_| paths.config_file());
+    let shown = file.display().to_string();
+    let text = std::fs::read_to_string(&file).map_err(|source| ConfigError::Io {
+        path: shown.clone(),
+        source,
+    })?;
+    let before = crate::config::parse(&text, &file)?;
+    let Some(entry) = before.local_model(id).cloned() else {
+        return Err(ConfigError::Parse {
+            path: shown,
+            message: format!("there is no local model {id}"),
+        });
+    };
+    let new = without_local_model(&text, id).ok_or_else(|| ConfigError::Parse {
+        path: shown.clone(),
+        message: format!("the entry of {id} is not a [[local.models]] table; remove it by hand"),
+    })?;
+    let after = crate::config::parse(&new, &file)?;
+    if after.local_model(id).is_some() || after.local.models.len() + 1 != before.local.models.len()
+    {
+        return Err(ConfigError::Parse {
+            path: shown,
+            message: format!("the entry of {id} could not be removed; remove it by hand"),
+        });
+    }
+    let tmp = file.with_extension("toml.tmp");
+    let write = || -> std::io::Result<()> {
+        std::fs::write(&tmp, &new)?;
+        if let Ok(meta) = std::fs::metadata(&file) {
+            let _ = std::fs::set_permissions(&tmp, meta.permissions());
+        }
+        std::fs::rename(&tmp, &file)
+    };
+    write().map_err(|source| ConfigError::Io {
+        path: shown,
+        source,
+    })?;
+    Ok(entry)
+}
+
+/// `text` without the `[[local.models]]` block whose `id` is `id`: from its header to the
+/// next table that is not one of its own. `None` when there is no such block.
+fn without_local_model(text: &str, id: &str) -> Option<String> {
+    let bare = |l: &str| l.split('#').next().unwrap_or(l).trim().to_string();
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let header = |l: &str| bare(l).starts_with('[');
+    let entry = |l: &str| bare(l).replace(' ', "") == "[[local.models]]";
+    let own = |l: &str| {
+        let b = bare(l).replace(' ', "");
+        b.starts_with("[local.models.") || b.starts_with("[[local.models.")
+    };
+    let wanted = |l: &str| {
+        let b = bare(l);
+        let Some((k, v)) = b.split_once('=') else {
+            return false;
+        };
+        k.trim() == "id" && v.trim().trim_matches(|c| c == '"' || c == '\'') == id
+    };
+    let mut i = 0;
+    while i < lines.len() {
+        if !entry(lines[i]) {
+            i += 1;
+            continue;
+        }
+        let mut end = i + 1;
+        while end < lines.len() && (!header(lines[end]) || own(lines[end])) {
+            end += 1;
+        }
+        // Its id is among its own keys, before any of its tables.
+        let keys_end = (i + 1..end).find(|&j| header(lines[j])).unwrap_or(end);
+        if lines[i + 1..keys_end].iter().any(|l| wanted(l)) {
+            let mut out: String = lines[..i].concat();
+            out.push_str(&lines[end..].concat());
+            return Some(out);
+        }
+        i = end;
+    }
+    None
+}
+
+/// Delete a model file, and the other parts of a split one.
+pub fn delete_model_file(path: &Path) -> std::io::Result<()> {
+    let name = path.to_string_lossy().into_owned();
+    match hf::split_part(&name) {
+        Some((prefix, _, count)) => {
+            for k in 1..=count {
+                let part = PathBuf::from(format!("{prefix}-{k:05}-of-{count:05}.gguf"));
+                match std::fs::remove_file(&part) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                    _ => {}
+                }
+            }
+            Ok(())
+        }
+        None => std::fs::remove_file(path),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
