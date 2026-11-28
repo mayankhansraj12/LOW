@@ -69,8 +69,13 @@ fn snapshot(busy: bool) -> Snapshot {
     }
 }
 
+/// A folder of its own for each caller (tests run at once), named `tag`.
 fn tmp(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("low-app-transcript-{tag}-{}", std::process::id()));
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let d = std::env::temp_dir()
+        .join(format!("low-app-transcript-{}-{n}", std::process::id()))
+        .join(tag);
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
@@ -285,7 +290,7 @@ impl Drop for Live {
         self.handle.send(Op::Shutdown);
         self.rt
             .block_on(async { tokio::time::sleep(Duration::from_millis(20)).await });
-        let _ = std::fs::remove_dir_all(&self.dir);
+        let _ = std::fs::remove_dir_all(self.dir.parent().unwrap_or(&self.dir));
     }
 }
 
@@ -300,11 +305,7 @@ fn a_chat_with_reasoning_and_code_has_the_expected_outline() {
     let mut h = live.view();
     h.run_ok();
     assert!(
-        h.query_by_label(&format!(
-            "What should we do in low-app-transcript-basic-{}?",
-            std::process::id()
-        ))
-        .is_some(),
+        h.query_by_label("What should we do in basic?").is_some(),
         "a new session shows the new-session state"
     );
     live.turn(&mut h, "Show me how to parse a number.");
