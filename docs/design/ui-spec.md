@@ -3763,8 +3763,8 @@ is the banner's sentence.
 **Status of 12.4.** The checks of W0 and of the E and M packages run in both apps' test
 suites. For X1, the shared parts are in place: the six screens' state and their bridge
 form (with the golden test), the six outlines and `palette.json`. Each app's outline tests
-against them, and the figures of 10.5 in `docs/app-perf.md`, come next (plan Wave 4,
-X-EGUI2 and X-MAC2; the figures are measured by the lead on a quiet machine).
+against them, and the figures of 10.5 are in `docs/app-perf.md`, measured by the lead at
+the end of Wave 4.
 
 ## 13. Open questions
 

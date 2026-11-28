@@ -3,28 +3,30 @@
 What the desktop app costs, measured with `low-app --self-test`: a real window running the
 app shell (sidebar, header, one session view) against a session host whose sessions talk
 to a scripted model, so no network and no model are needed. It opens a session, sends a
-message, waits for the reply, then counts what happens in two seconds of doing nothing.
-Run it yourself:
+message, watches the reply being read and streamed, counts what happens in two seconds of
+doing nothing, then holds each case asked for still (below). Run it yourself:
 
 ```sh
 cargo build --release -p low-app
-LOW_RENDERER=wgpu ./target/release/low-app --self-test
-LOW_RENDERER=glow ./target/release/low-app --self-test
+LOW_RENDERER=wgpu ./target/release/low-app --self-test --case all
+LOW_RENDERER=glow ./target/release/low-app --self-test --case all
 ```
 
-It prints one line of JSON:
+It prints one line of JSON: the fields of the report below (`ui` to `problem`), then
+egui's own:
 
 | Field | Meaning |
 |---|---|
 | `renderer` | `wgpu` (Metal, Vulkan, DX12) or `glow` (OpenGL) |
-| `first_frame_ms` | process start to the first frame drawn |
-| `rss_mb` | resident memory with one session open |
-| `idle_frames_2s` | frames drawn in two idle seconds with no input. Must be 0. |
+| `rss_mb` | resident memory with one session open (the same figure as `memory_mb`) |
+| `idle_frames_2s` | frames drawn in two idle seconds of the workspace after the first turn, with no input. Must be 0. |
 | `input_frames_2s` | frames caused by input in that time (moving the mouse over the window, and the few frames egui draws within 250 ms of it) |
-| `frame_ms_p95` | 95th-percentile time to build a frame |
 | `frames` | frames drawn during the whole test |
 | `sessions` | session views open at the end |
-| `idle_causes` | what requested the idle frames, if any (file:line) |
+| `shadows` | shadows the palette and a toast cast with the normal look: more than 0, or `low_memory_shadows` would count nothing |
+| `stream_frames` | frames drawn while the scripted reply streamed (`stream_redraws_per_s` is these a second) |
+| `read_frames` | frames drawn while the scripted prompt was read (`read_redraws_per_s` is these a second) |
+| `idle_causes` | what requested the idle frames of `idle_frames_2s`, if any (file:line) |
 
 ## The cases of ui-spec.md 10.5 (both apps)
 
@@ -66,7 +68,8 @@ against the case.
 | `background` | the workspace while a session in the background runs a scripted turn; its sidebar row's state changes may be drawn, nothing else |
 
 Around the cases it measures the redraws a second while a scripted reply streams and
-while a scripted prompt is read, the shadows drawn in low-memory mode, memory with one
+while a scripted prompt is read (from one step into each phase: a reading step, a
+streaming frame, so the frames that show the phase beginning are not counted), the shadows drawn in low-memory mode, memory with one
 session open, the time to the first frame and the frame build time.
 
 **The report** is one line of JSON. Fields an app does not measure yet are left out; an
@@ -100,23 +103,30 @@ the run fails.
 
 ### Figures for 10.5
 
-Measured by the lead, perf profile, on the reference Mac (Apple M5, 16 GB, macOS 27). A
-dash: not measured yet. The cases are being built in both apps in this wave; this table
-is filled in at the release check.
+Measured by the lead on 2026-11-28, on an Apple silicon laptop with 16 GB of memory and
+macOS 27: release builds (`cargo build --release -p low-app`; `cargo xtask bundle-mac
+--release --sign -`, on its bundled host), `--self-test --case all` three times each with
+a temporary `LOW_HOME` and `LOW_KEYCHAIN=off`, the median of the three. Every run of both
+apps reported `ok: true`. A dash: the app does not measure it yet.
 
 | Figure | Limit | egui (wgpu) | macOS |
 |---|---|---|---|
-| `workspace` idle | 0 | — | — |
-| `terminal` idle | 0 | — | — |
-| `models` idle | 0 | — | — |
-| `settings` idle | 0 | — | — |
-| `background` idle | 0 | — | — |
-| Stream redraws a second | at most 30 | — | — |
-| Read redraws a second | at most 4 | — | — |
-| Low-memory shadows | 0 | — | — |
-| Memory, one session | | — | — |
-| First frame | | — | — |
+| `workspace` idle | 0 | 0 | 0 |
+| `terminal` idle | 0 | 0 | 0 |
+| `models` idle | 0 | 0 | 0 |
+| `settings` idle | 0 | 0 | 0 |
+| `background` idle | 0 | 0 | 0 |
+| Stream redraws a second | at most 30 | 28.2 | — |
+| Read redraws a second | at most 4 | 4.0 | — |
+| Low-memory shadows | 0 | 0 | — |
+| Memory, one session | | 110.5 MB | 49.3 MB (the host 4.5 MB more) |
+| First frame | | 118 ms | 218 ms |
+| Frame build p95 in the self-test | | 2.05 ms | — |
 | Frame build p95 in a 10,000-cell session (`crates/low-app/tests/perf.rs`, perf profile) | 4 ms | — | n/a |
+
+The macOS runs also had 0 host updates in the idle window after the turn and in the
+terminal view, 23 to 28 main-thread wakeups and 4.8 to 7.1 ms of CPU in those two
+seconds, and a jump to the end that landed on it.
 
 Earlier figures, from the single-turn self-test before the cases existed: egui in the
 table below; the macOS bundle on the real host (lead, at the end of the M packages):

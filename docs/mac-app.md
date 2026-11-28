@@ -103,25 +103,36 @@ The app starts its helper from `Contents/Helpers/low`.
 
 ## The self-test
 
-`LOW --self-test` opens the window, runs one turn, then watches two idle seconds and
-prints one line of JSON. It exits 0 when nothing happened while idle and the answer
-arrived (at least two cells), 1 otherwise, with a `problem` field saying why.
+`LOW --self-test` opens the window, runs one turn, then watches two idle seconds, the
+terminal view and a jump from the top of a long transcript, runs the cases asked for with
+`--case` (those of [app-perf.md](app-perf.md#the-cases-of-ui-specmd-105-both-apps)), and
+prints one line of JSON. It exits 0 when nothing happened while idle, the answer arrived
+(at least two cells) and every case passed, 1 otherwise, with a `problem` field saying
+why.
 
 ```sh
-dist/LOW.app/Contents/MacOS/LOW --self-test --demo    # on FakeHost: no Rust, no files
-dist/LOW.app/Contents/MacOS/LOW --self-test           # on the bundled host (see below)
+dist/LOW.app/Contents/MacOS/LOW --self-test --demo --case all   # on FakeHost: no Rust, no files
+dist/LOW.app/Contents/MacOS/LOW --self-test --case all          # on the bundled host (see below)
 ```
+
+The line holds the fields both apps report (`ui`, `ok`, `first_frame_ms`, `memory_mb`,
+`cases` and `problem`, described in app-perf.md), then the Mac app's own:
 
 | Field | Meaning |
 |---|---|
-| `ui`, `host` | `swiftui`; `fake` (with `--demo`) or `real` |
+| `host` | `fake` (with `--demo`) or `real` |
 | `first_frame_ms` | process start to the first main-loop turn after the window's content appeared |
+| `memory_mb` | the app's physical footprint with one session open (the same figure as `footprint_mb`) |
 | `footprint_mb`, `host_footprint_mb` | physical footprint of the app and of the helper (Activity Monitor's Memory) |
-| `idle_updates_2s` | host event batches applied in the two idle seconds. Must be 0. |
+| `idle_updates_2s` | host event batches applied in the two idle seconds after the turn. Must be 0. |
+| `idle_events` | the kinds of those batches' events, if any |
 | `idle_wakeups_2s` | times the main thread woke up meanwhile (the sleep that ends the window counts once) |
 | `idle_input_events_2s` | input received meanwhile (moving the pointer over the window wakes the app) |
 | `idle_cpu_ms_2s`, `host_idle_cpu_ms_2s` | CPU time each process used in the idle seconds (`proc_pid_rusage`) |
-| `cells` | cells in the session at the end |
+| `cells` | cells in the session at the end; at least 2 |
+| `term_idle_updates_2s` | host event batches applied in two idle seconds with the session in the terminal view. Must be 0. |
+| `term_idle_events` | the kinds of those batches' events, if any |
+| `jump_distance`, `jump_pill` | "Jump to latest" from the top of 400 rows of mixed height: how far from the end the view landed (at most 1) and whether the pill stayed (it must not) |
 
 The host's fields are `null` with `--demo`. Against the real host the test makes its own
 `LOW_HOME` in the temporary folder (a config whose default model is the mock, a project
