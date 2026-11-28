@@ -53,6 +53,14 @@ public struct SessionScreen: View {
         }
         // On the screen, not in the inspector: a rewind can start with the inspector closed.
         .rewindDialog(model.inspector)
+        // The window's tab (⇧⌘D, opening by itself) and the inspector's (its tab bar) are
+        // one: each follows the other.
+        .onChange(of: window?.tab(for: model.id), initial: true) { _, tab in
+            if let tab, tab != model.inspector.tab { model.inspector.show(tab) }
+        }
+        .onChange(of: model.inspector.tab) { _, tab in
+            if let window, window.tab(for: model.id) != tab { window.setTab(tab, for: model.id) }
+        }
     }
 
     private var inspectorShown: Binding<Bool> {

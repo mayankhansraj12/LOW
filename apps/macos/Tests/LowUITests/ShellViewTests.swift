@@ -299,6 +299,38 @@ struct ShellViewTests {
         #expect(session.inspector.rewind?.message == "What does this project do?")
     }
 
+    @Test("the window's inspector tab and the inspector's own follow each other on screen")
+    func inspectorTabsFollow() async throws {
+        let fake = FakeHost()
+        FixturePlayer.install(try Fixture.named("chat_basic"), on: fake)
+        let app = await app(fake, now: Date(timeIntervalSince1970: 1_795_852_800))
+        let id: SessionID = "20261127-0915-k3f9aq"
+        await app.select(id)
+        let session = try #require(app.sessions.model(for: id))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
+            styleMask: [.titled, .resizable], backing: .buffered, defer: true)
+        window.contentView = NSHostingView(rootView: RootView(model: app))
+        func spin(until done: () -> Bool) {
+            for _ in 0..<100 where !done() {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+        }
+        app.toggleChanges()
+        spin { session.inspector.tab == .changes }
+        app.setInspectorTab(.plan)
+        spin { session.inspector.tab == .plan }
+        #expect(session.inspector.tab == .plan)
+        session.inspector.show(.context)
+        spin { app.window.tab(for: id) == .context }
+        #expect(app.window.tab(for: id) == .context)
+        // ⇧⌘D from another tab shows Changes rather than closing the inspector.
+        app.toggleChanges()
+        spin { session.inspector.tab == .changes }
+        #expect(app.window.inspectorOpen && session.inspector.tab == .changes)
+        window.contentView = nil
+    }
+
     @Test("Session › Effort… is off for a model without a reasoning control")
     func effortMenu() async throws {
         let api: ProjectID = "api"
