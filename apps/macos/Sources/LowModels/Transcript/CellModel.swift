@@ -4,24 +4,67 @@ import Observation
 
 /// One transcript cell. Each cell is its own observable object, so a streaming update
 /// re-evaluates only the row that changed. (Package S3.)
+///
+/// What grows while a cell streams (`text`, `blocks`) is always current here, but views
+/// learn of it through `displayVersion`, which `TranscriptModel` bumps at most
+/// `stream_fps` times a second. Everything else is observed directly and changes at once.
 @MainActor @Observable public final class CellModel: Identifiable {
     public let index: Int
-    public private(set) var version: Int
+    @ObservationIgnored public private(set) var version: Int
     public private(set) var kind: CellKind
     public private(set) var level: Level?
     public private(set) var title: String
-    public private(set) var text: String
-    public private(set) var textLen: Int
-    public private(set) var blocks: [Block]
+    /// Read `displayVersion` in a view before this, so the view redraws as it grows.
+    @ObservationIgnored public private(set) var text: String
+    @ObservationIgnored public private(set) var textLen: Int
+    /// Read `displayVersion` in a view before this, so the view redraws as it grows.
+    @ObservationIgnored public private(set) var blocks: [Block]
     public private(set) var streaming: Bool
     public private(set) var item: ItemID?
     public private(set) var summary: ToolSummary?
     /// How long it streamed, once it stopped ("thought for 4 s").
     public private(set) var elapsedMs: Int?
+    /// User cells: the files and lines its `@` mentions attached, drawn as file chips.
+    public private(set) var attachments: [Attachment]?
+
+    /// Bumped whenever the views should draw the cell again.
+    public private(set) var displayVersion = 0
+    /// The words of a reasoning cell as its row's label says them: they change at most 4
+    /// times a second while it streams (ui-spec 5.19).
+    public private(set) var shownWords = 0
+
+    // Presentation: what the user opened, kept while the session is in memory.
+
+    /// Open or closed by the user; nil while the cell follows its default (5.19, 5.20).
+    public var isOpen: Bool?
+    /// A long user message shows all its lines.
+    public var showsAllLines = false
+    /// The code blocks (by block index) that show all their lines.
+    public var expandedCode: Set<Int> = []
+    /// The full text from `session.cell_text` (tool output beyond the last 4096 bytes).
+    public private(set) var fullText: String?
+    public private(set) var fullTextState: FullTextState = .none
+    /// When the app first saw the cell streaming: a running tool's time counts from it.
+    public private(set) var startedAt: Date?
+
+    public enum FullTextState: Hashable, Sendable {
+        case none
+        case loading
+        case loaded
+        case failed(String)
+    }
+
+    @ObservationIgnored private var words = 0
+    @ObservationIgnored private var endsInWord = false
+    @ObservationIgnored private var wordsShownAt: Date?
+    /// `step`, until the title, streaming or summary change.
+    @ObservationIgnored private var cachedStep: ToolStep??
+    /// Changed since the last `publish`.
+    @ObservationIgnored private(set) var dirty = false
 
     public nonisolated var id: Int { index }
 
-    public init(_ cell: Cell) {
+    public init(_ cell: Cell, now: Date? = nil) {
         index = cell.index
         version = cell.version
         kind = cell.kind
@@ -34,6 +77,10 @@ import Observation
         item = cell.item
         summary = cell.summary
         elapsedMs = cell.elapsedMs
+        attachments = cell.attachments
+        if cell.streaming { startedAt = now }
+        recountWords()
+        shownWords = words
     }
 
     /// The cell as the wire has it.
@@ -41,30 +88,66 @@ import Observation
         Cell(
             index: index, version: version, kind: kind, level: level, title: title, text: text,
             textLen: textLen, blocks: blocks, streaming: streaming, item: item, summary: summary,
-            elapsedMs: elapsedMs)
+            elapsedMs: elapsedMs, attachments: attachments)
+    }
+
+    /// A user cell's message as its bubble shows it.
+    public var userText: UserText {
+        UserText(text, attachments: attachments)
     }
 
     /// The full text was cut on the host (tool output keeps only its tail).
     public var isCut: Bool { textLen > text.utf8.count }
 
-    public func put(_ cell: Cell) {
+    /// A tool cell's step: its verb, argument, streaming and summary.
+    public var step: ToolStep? {
+        if let cached = cachedStep { return cached }
+        let step: ToolStep? =
+            kind == .tool
+            ? ToolStep(
+                title: title.isEmpty ? (summary?.title ?? "") : title, streaming: streaming,
+                summary: summary) : nil
+        cachedStep = .some(step)
+        return step
+    }
+
+    /// The words of the text so far.
+    public var wordCount: Int { words }
+
+    public func put(_ cell: Cell, now: Date? = nil) {
         version = cell.version
-        kind = cell.kind
-        level = cell.level
-        title = cell.title
+        set(\.kind, cell.kind)
+        set(\.level, cell.level)
+        set(\.title, cell.title)
         text = cell.text
         textLen = cell.textLen
         blocks = cell.blocks
-        streaming = cell.streaming
-        item = cell.item
-        summary = cell.summary
-        elapsedMs = cell.elapsedMs
+        if cell.streaming && !streaming && startedAt == nil { startedAt = now }
+        set(\.streaming, cell.streaming)
+        set(\.item, cell.item)
+        set(\.summary, cell.summary)
+        set(\.elapsedMs, cell.elapsedMs)
+        set(\.attachments, cell.attachments)
+        if fullText != nil {
+            fullText = nil
+            fullTextState = .none
+        }
+        recountWords()
+        dirty = true
     }
 
     public func append(_ more: String, version: Int) {
         self.version = version
         textLen += more.utf8.count
-        text = kind == .tool ? Self.tail(text + more, maxBytes: toolTextTail) : text + more
+        if kind == .tool {
+            text = Self.tail(text + more, maxBytes: toolTextTail)
+        } else {
+            text += more
+            let counted = Self.countWords(more, continuing: endsInWord)
+            words += counted.words
+            endsInWord = counted.endsInWord
+        }
+        dirty = true
     }
 
     public func replaceBlocks(
@@ -72,15 +155,74 @@ import Observation
     ) {
         self.version = version
         self.textLen = textLen
-        self.streaming = streaming
+        set(\.streaming, streaming)
         blocks = Array(blocks.prefix(from)) + tail
+        dirty = true
     }
 
     public func meta(streaming: Bool, summary: ToolSummary?, elapsedMs: Int?, version: Int) {
         self.version = version
-        self.streaming = streaming
-        if let summary { self.summary = summary }
-        if let elapsedMs { self.elapsedMs = elapsedMs }
+        set(\.streaming, streaming)
+        if let summary { set(\.summary, summary) }
+        if let elapsedMs { set(\.elapsedMs, elapsedMs) }
+        dirty = true
+    }
+
+    /// Tell the views about what changed since the last time. A reasoning cell's word
+    /// count follows at most every 250 ms while it streams.
+    public func publish(now: Date) {
+        if dirty {
+            dirty = false
+            displayVersion &+= 1
+        }
+        guard kind == .thinking, shownWords != words else { return }
+        if !streaming || wordsShownAt.map({ now.timeIntervalSince($0) >= 0.25 }) ?? true {
+            shownWords = words
+            wordsShownAt = now
+        }
+    }
+
+    func loadingFullText() {
+        fullTextState = .loading
+    }
+
+    func loadedFullText(_ result: Result<String, any Error>) {
+        switch result {
+        case .success(let text):
+            fullText = text
+            fullTextState = .loaded
+        case .failure(let error):
+            fullTextState = .failed("\(error)")
+        }
+    }
+
+    /// Sets an observed property only when its value changes, so observers are not told
+    /// about writes that change nothing.
+    private func set<T: Equatable>(_ key: ReferenceWritableKeyPath<CellModel, T>, _ value: T) {
+        guard self[keyPath: key] != value else { return }
+        self[keyPath: key] = value
+        cachedStep = nil
+    }
+
+    private func recountWords() {
+        let counted = Self.countWords(text, continuing: false)
+        words = counted.words
+        endsInWord = counted.endsInWord
+    }
+
+    /// The words in `text`; `continuing`: the text before it ended inside a word, which a
+    /// first word without a space before it carries on.
+    static func countWords(_ text: some StringProtocol, continuing: Bool)
+        -> (words: Int, endsInWord: Bool)
+    {
+        var count = 0
+        var inWord = continuing
+        for ch in text.unicodeScalars {
+            let space = CharacterSet.whitespacesAndNewlines.contains(ch)
+            if !space && !inWord { count += 1 }
+            inWord = !space
+        }
+        return (count, inWord)
     }
 
     /// The last `maxBytes` bytes of `text`, cut forward to a character boundary: the rule

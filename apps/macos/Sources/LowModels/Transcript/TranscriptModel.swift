@@ -6,40 +6,185 @@ import Observation
 /// The cells the app holds: a contiguous run of indices ending at the newest cell, grown
 /// backwards by paging. `cells` changes only on append, truncate and paging; streaming
 /// changes one `CellModel`. (Package S3.)
+///
+/// It also holds what the transcript draws from them: the rows, with read-only tool steps
+/// folded (ui-spec 5.20); whether the view follows the end, and what the "Jump to latest"
+/// pill says (7.6, 5.25); which cards the user opened.
 @MainActor @Observable public final class TranscriptModel: SessionPart {
     public private(set) var cells: [CellModel] = []
     /// Cells in the whole session.
     public private(set) var totalCells = 0
-    public var showThinking: Bool
+    /// The rows the transcript draws, oldest first.
+    public private(set) var rows: [TranscriptRow] = []
+    /// Settings › Appearance › "Tool steps".
+    public var toolSteps: ToolStepsMode = .grouped {
+        didSet { if oldValue != toolSteps { regroup() } }
+    }
+    /// Approvals and questions waiting, oldest first.
+    public private(set) var pending: [PendingView] = []
+    /// Whether the view keeps the end in view.
+    public private(set) var follow = FollowState()
+    /// The session's state has arrived; until then the transcript shows skeletons.
+    public private(set) var isLoaded = false
+    /// "Show earlier" is on its way.
+    public private(set) var isLoadingEarlier = false
+    /// The project folder; relative paths are in it.
+    public private(set) var cwd = ""
+    /// Files the session changed: their chips open the diff.
+    public private(set) var changedPaths: [String] = []
+    /// A turn is running.
+    public private(set) var busy = false
+    /// The last finished turn, for the line under its reply.
+    public private(set) var lastTurn: TurnStats?
+    /// `provider/model`.
+    public private(set) var modelName = ""
+    /// The model runs on this computer.
+    public private(set) var isLocal = false
+    /// The local model's reading speed, when known.
+    public private(set) var readTps: Double?
+    /// The context window in tokens.
+    public private(set) var contextWindow = 0
+    /// The last cell of each finished turn's reply, which a "Copy reply" line follows.
+    public private(set) var replyEnds: Set<Int> = []
+    /// The reply of the latest finished turn, whose line also shows its cost.
+    public private(set) var latestReplyEnd: Int?
+    /// The newest user message held: reports before it are closed.
+    public private(set) var lastUserIndex: Int?
+    /// Groups of read-only steps the user opened, by their first cell.
+    public private(set) var openGroups: Set<Int> = []
+    /// Something for another part of the window to do (the rewind dialog, the inspector,
+    /// the composer).
+    public private(set) var request: TranscriptRequest?
+    /// Bumped when the view should scroll to the end (a message was sent).
+    public private(set) var endRequests = 0
+
+    /// "Show reasoning" (Ctrl+T): whether reasoning rows start open.
+    public var showThinking: Bool {
+        get { env.info.showThinking }
+        set { env.info.showThinking = newValue }
+    }
+
+    /// Redraws of streamed text a second (`stream_fps`, 20 in low-memory mode).
+    public var streamFps: Int {
+        get { throttle.fps }
+        set { throttle.fps = newValue }
+    }
+
+    /// Cells "Show earlier" asks for (`[limits] transcript_page`, 50 in low-memory mode).
+    public var pageSize: Int { env.info.lowMemory ? 50 : 100 }
 
     @ObservationIgnored private let session: SessionID
     @ObservationIgnored private let client: any LowClient
     @ObservationIgnored private let env: AppEnvironment
+    @ObservationIgnored private var throttle = StreamThrottle()
+    /// Cells whose growth waits for the next redraw.
+    @ObservationIgnored private var waiting: Set<Int> = []
+    @ObservationIgnored private var flush: Task<Void, Never>?
 
     public init(session: SessionID, client: any LowClient, env: AppEnvironment) {
         self.session = session
         self.client = client
         self.env = env
-        showThinking = env.info.showThinking
+        throttle.fps = env.info.lowMemory ? 20 : 30
     }
 
     /// The index of the first cell held (`totalCells` when none are).
     public var firstIndex: Int { cells.first?.index ?? totalCells }
     public var hasEarlier: Bool { firstIndex > 0 }
+    /// The first approval or question waiting.
+    public var firstPending: PendingView? { pending.first }
+    /// What the "Jump to latest" pill says; nil while the view follows.
+    public var pill: JumpPill? { follow.pill(firstPending: firstPending) }
 
     public func cell(at index: Int) -> CellModel? {
         let i = index - firstIndex
         return cells.indices.contains(i) ? cells[i] : nil
     }
 
+    /// The time on the clock the cells' times were read from (a running tool's start).
+    public func now() -> Date {
+        env.clock.now()
+    }
+
+    // MARK: State and updates
+
     public func reset(_ state: SessionState) {
+        let now = env.clock.now()
+        cancelWaiting()
         totalCells = state.totalCells
-        cells = state.cells.map(CellModel.init)
+        cells = state.cells.map { CellModel($0, now: now) }
+        cwd = state.cwd
+        set(\.pending, state.pending)
+        set(\.changedPaths, state.changes.map(\.path))
+        status(state.status)
+        if !isLoaded { isLoaded = true }
+        regroup()
     }
 
     public func apply(_ update: SessionUpdate) {
-        if let n = update.truncate { truncate(n) }
-        for patch in update.cells { apply(patch) }
+        let now = env.clock.now()
+        var structure = false
+        var content = false
+        var sent = false
+        if let n = update.truncate {
+            truncate(n)
+            structure = true
+        }
+        var grown: [CellModel] = []
+        var changed: [CellModel] = []
+        for patch in update.cells {
+            switch patch {
+            case .put(let cell):
+                if let model = self.cell(at: cell.index) {
+                    model.put(cell, now: now)
+                    changed.append(model)
+                    structure = true
+                } else if cell.index == firstIndex + cells.count {
+                    let model = CellModel(cell, now: now)
+                    cells.append(model)
+                    changed.append(model)
+                    structure = true
+                    content = true
+                    if cell.kind == .user { sent = true }
+                }
+                totalCells = max(totalCells, cell.index + 1)
+            case .append(let index, let version, let text):
+                guard let model = self.cell(at: index) else { continue }
+                model.append(text, version: version)
+                grown.append(model)
+                content = true
+            case .blocks(let index, let version, let from, let blocks, let textLen, let streaming):
+                guard let model = self.cell(at: index) else { continue }
+                let wasStreaming = model.streaming
+                model.replaceBlocks(
+                    from: from, with: blocks, textLen: textLen, streaming: streaming,
+                    version: version)
+                if wasStreaming == streaming { grown.append(model) } else { changed.append(model) }
+                content = true
+            case .meta(let index, let version, let streaming, let summary, let elapsedMs):
+                guard let model = self.cell(at: index) else { continue }
+                model.meta(
+                    streaming: streaming, summary: summary, elapsedMs: elapsedMs, version: version)
+                changed.append(model)
+                structure = true
+            case .unknown:
+                break
+            }
+        }
+        if let pending = update.pending, pending != self.pending {
+            self.pending = pending
+            structure = true
+        }
+        if let changes = update.changes { set(\.changedPaths, changes.map(\.path)) }
+        if let status = update.status {
+            let wasBusy = busy
+            self.status(status)
+            if wasBusy != busy { structure = true }
+        }
+        if sent { messageSent() }
+        if content { handle(.contentArrived) }
+        if structure { regroup() }
+        redraw(changed: changed, grown: grown, now: now)
     }
 
     private func truncate(_ n: Int) {
@@ -49,44 +194,326 @@ import Observation
             cells.removeLast(cells.count - (n - firstIndex))
         }
         totalCells = min(totalCells, n)
+        waiting = waiting.filter { $0 < n }
+        openGroups = openGroups.filter { $0 < n }
     }
 
-    private func apply(_ patch: CellPatch) {
-        switch patch {
-        case .put(let cell):
-            if let model = self.cell(at: cell.index) {
-                model.put(cell)
-            } else if cell.index == firstIndex + cells.count {
-                cells.append(CellModel(cell))
-            }
-            totalCells = max(totalCells, cell.index + 1)
-        case .append(let index, let version, let text):
-            cell(at: index)?.append(text, version: version)
-        case .blocks(let index, let version, let from, let blocks, let textLen, let streaming):
-            cell(at: index)?.replaceBlocks(
-                from: from, with: blocks, textLen: textLen, streaming: streaming,
-                version: version)
-        case .meta(let index, let version, let streaming, let summary, let elapsedMs):
-            cell(at: index)?.meta(
-                streaming: streaming, summary: summary, elapsedMs: elapsedMs, version: version)
-        case .unknown:
-            break
+    private func status(_ status: Status) {
+        set(\.busy, status.busy)
+        set(\.lastTurn, status.lastTurn)
+        set(\.modelName, status.model)
+        set(\.isLocal, status.server != nil)
+        let tps = status.server != nil && status.meter.readTps > 0 ? status.meter.readTps : nil
+        set(\.readTps, tps)
+        set(\.contextWindow, status.meter.window)
+    }
+
+    /// A message went out: the view follows again, and reports close (5.19).
+    private func messageSent() {
+        handle(.sent)
+        endRequests &+= 1
+        for cell in cells where cell.kind == .report && cell.isOpen != nil {
+            cell.isOpen = nil
         }
     }
 
+    // MARK: Redraws
+
+    /// Changed cells redraw at once, and text that grew with them; text that only grew
+    /// redraws at most `streamFps` times a second.
+    private func redraw(changed: [CellModel], grown: [CellModel], now: Date) {
+        for cell in grown { waiting.insert(cell.index) }
+        if !changed.isEmpty {
+            for cell in changed { cell.publish(now: now) }
+            drawWaiting(now)
+            return
+        }
+        guard !waiting.isEmpty else { return }
+        switch throttle.decide(now) {
+        case .now:
+            drawWaiting(now)
+        case .at(let date):
+            guard flush == nil else { return }
+            let delay = max(0, date.timeIntervalSince(now))
+            flush = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(delay))
+                guard let self, !Task.isCancelled else { return }
+                self.flush = nil
+                self.drawWaiting(self.env.clock.now())
+            }
+        }
+    }
+
+    private func drawWaiting(_ now: Date) {
+        let indices = waiting
+        waiting.removeAll()
+        for index in indices.sorted() { cell(at: index)?.publish(now: now) }
+        throttle.drew(now)
+    }
+
+    private func cancelWaiting() {
+        flush?.cancel()
+        flush = nil
+        waiting.removeAll()
+    }
+
+    // MARK: Rows
+
+    private func regroup() {
+        let steps = cells.map(\.step)
+        let rows = TranscriptGrouping.rows(
+            steps, first: firstIndex, firstPending: firstPending, mode: toolSteps)
+        set(\.rows, rows)
+        let kinds = cells.map(\.kind)
+        let ends = Self.replyEnds(kinds, first: firstIndex, finishedLast: !busy)
+        set(\.replyEnds, ends.all)
+        set(\.latestReplyEnd, ends.latest)
+        set(\.lastUserIndex, kinds.lastIndex(of: .user).map { firstIndex + $0 })
+    }
+
+    /// The last assistant cell of each finished turn. A turn runs from a user message to
+    /// the next; the newest one is finished once the session is not busy.
+    static func replyEnds(_ kinds: [CellKind], first: Int, finishedLast: Bool)
+        -> (all: Set<Int>, latest: Int?)
+    {
+        var all: Set<Int> = []
+        var lastAssistant: Int?
+        var latest: Int?
+        for (i, kind) in kinds.enumerated() {
+            switch kind {
+            case .user:
+                if let a = lastAssistant { all.insert(a) }
+                lastAssistant = nil
+            case .assistant:
+                lastAssistant = first + i
+            default:
+                break
+            }
+        }
+        if finishedLast, let a = lastAssistant {
+            all.insert(a)
+            latest = a
+        }
+        return (all, latest)
+    }
+
+    // MARK: Paging and full text
+
     /// "Show earlier": fetch up to `limit` cells before the first one held.
-    public func loadEarlier(limit: Int = 100) async throws {
-        guard hasEarlier else { return }
+    public func loadEarlier(limit: Int? = nil) async throws {
+        guard hasEarlier, !isLoadingEarlier else { return }
+        isLoadingEarlier = true
+        defer { isLoadingEarlier = false }
         let first = firstIndex
-        let older = try await client.cells(session, before: first, limit: limit)
+        let now = env.clock.now()
+        let older = try await client.cells(session, before: first, limit: limit ?? pageSize)
             .filter { $0.index < first }
             .sorted { $0.index < $1.index }
         guard first == firstIndex, !older.isEmpty else { return }
-        cells.insert(contentsOf: older.map(CellModel.init), at: 0)
+        cells.insert(contentsOf: older.map { CellModel($0, now: now) }, at: 0)
+        regroup()
     }
 
     /// The full text of a cell (tool output, an assistant's markdown).
     public func fullText(of index: Int) async throws -> String {
         try await client.cellText(session, index: index)
     }
+
+    /// Fetch a tool cell's whole output, once, when only its tail is here.
+    public func loadFullText(_ cell: CellModel) async {
+        guard cell.isCut, !cell.streaming else { return }
+        switch cell.fullTextState {
+        case .loading, .loaded: return
+        case .none, .failed: break
+        }
+        cell.loadingFullText()
+        do {
+            cell.loadedFullText(.success(try await fullText(of: cell.index)))
+        } catch {
+            cell.loadedFullText(.failure(error))
+        }
+    }
+
+    // MARK: Open and closed
+
+    /// The step and state of a tool cell.
+    public func toolState(_ cell: CellModel) -> ToolCallState? {
+        cell.step?.state(firstPending)
+    }
+
+    /// Whether a cell's card or disclosure is open: what the user chose, else its default.
+    /// Reasoning starts open with "Show reasoning"; a report is open until the next user
+    /// message; a tool card opens by itself while its tool prints output, and stays open
+    /// when it fails, except for `edit` and `write`; with "Tool steps: Open" every card
+    /// with output is open.
+    public func isOpen(_ cell: CellModel) -> Bool {
+        if let open = cell.isOpen { return open }
+        switch cell.kind {
+        case .thinking: return showThinking
+        case .report: return lastUserIndex.map { cell.index > $0 } ?? true
+        case .tool:
+            guard let step = cell.step, cell.textLen > 0 else { return false }
+            if toolSteps == .open { return true }
+            if step.staysClosed { return false }
+            switch step.state(firstPending) {
+            case .running, .failed: return true
+            case .waiting, .done, .denied, .stopped: return false
+            }
+        default: return false
+        }
+    }
+
+    /// The user opens or closes a cell's card. Opening a tool card whose output was cut
+    /// fetches all of it.
+    public func setOpen(_ cell: CellModel, _ open: Bool) {
+        cell.isOpen = open
+        if open, cell.kind == .tool, cell.isCut {
+            Task { await loadFullText(cell) }
+        }
+    }
+
+    public func toggle(_ cell: CellModel) {
+        setOpen(cell, !isOpen(cell))
+    }
+
+    public func isOpen(group first: Int) -> Bool {
+        openGroups.contains(first)
+    }
+
+    public func toggle(group first: Int) {
+        if openGroups.contains(first) {
+            openGroups.remove(first)
+        } else {
+            openGroups.insert(first)
+        }
+    }
+
+    /// Ctrl+T: show or hide reasoning, for every reasoning row.
+    public func toggleThinking() {
+        showThinking.toggle()
+        for cell in cells where cell.kind == .thinking && cell.isOpen != nil {
+            cell.isOpen = nil
+        }
+    }
+
+    /// Ctrl+O: open or close the most recent tool.
+    public func toggleLastTool() {
+        guard let cell = cells.last(where: { $0.kind == .tool }) else { return }
+        toggle(cell)
+    }
+
+    // MARK: Following
+
+    /// The user scrolled the transcript.
+    public func userScrolled(_ scroll: FollowState.Scroll, distanceFromEnd: Double) {
+        handle(.scrolled(scroll, distanceFromEnd: distanceFromEnd))
+    }
+
+    /// The pill, or the "Jump to latest" key: back to the end, following.
+    public func jumpToLatest() {
+        handle(.jumped)
+    }
+
+    /// The user sent a message (the transcript also notices the new message arriving).
+    public func didSend() {
+        handle(.sent)
+        endRequests &+= 1
+    }
+
+    private func handle(_ event: FollowState.Event) {
+        var next = follow
+        next.handle(event)
+        if next != follow { follow = next }
+    }
+
+    // MARK: Actions
+
+    public func copy(_ text: String) {
+        env.clipboard.copy(text)
+    }
+
+    /// "Copy reply": the markdown of the assistant cells of the turn whose reply ends at
+    /// `index`.
+    public func copyReply(endingAt index: Int) async {
+        var parts: [String] = []
+        var i = index
+        while let cell = cell(at: i), cell.kind != .user {
+            if cell.kind == .assistant {
+                let markdown = (try? await fullText(of: i)) ?? MarkdownText.plain(cell.blocks)
+                parts.append(markdown)
+            }
+            i -= 1
+        }
+        copy(parts.reversed().joined(separator: "\n\n"))
+    }
+
+    /// A link in a message.
+    public func open(_ url: URL) {
+        env.urls.open(url)
+    }
+
+    /// The file a chip names, relative to the project unless absolute.
+    public func url(of path: String) -> URL {
+        if path.hasPrefix("/") { return URL(fileURLWithPath: path) }
+        let base = URL(fileURLWithPath: cwd.isEmpty ? "/" : cwd, isDirectory: true)
+        return base.appendingPathComponent(path)
+    }
+
+    /// A file chip: the file's diff in the inspector when the session changed it, else the
+    /// file in the system's default application (5.22).
+    public func openFile(_ path: String) {
+        if changedPaths.contains(path) {
+            request = .showDiff(path: path)
+        } else {
+            env.urls.open(url(of: path))
+        }
+    }
+
+    /// "Show in the file manager": the folder the file is in.
+    public func showInFolder(_ path: String) {
+        env.urls.open(url(of: path).deletingLastPathComponent())
+    }
+
+    /// "Mention in the composer".
+    public func mention(_ path: String) {
+        request = .mention(path: path)
+    }
+
+    /// "Rewind to here": the rewind dialog for a user message (6.10).
+    public func rewind(to cell: CellModel) {
+        guard cell.kind == .user, let item = cell.item else { return }
+        let first = cell.userText.lines.first.map(String.init) ?? ""
+        request = .rewind(item: item, firstLine: first)
+    }
+
+    /// A new session's suggestion: into the composer, not sent (6.12).
+    public func suggest(_ text: String, plan: Bool = false) {
+        request = .compose(text: text, plan: plan)
+    }
+
+    /// Take the request, once.
+    @discardableResult
+    public func takeRequest() -> TranscriptRequest? {
+        defer { request = nil }
+        return request
+    }
+
+    /// Sets an observed property only when its value changes.
+    private func set<T: Equatable>(_ key: ReferenceWritableKeyPath<TranscriptModel, T>, _ value: T)
+    {
+        if self[keyPath: key] != value { self[keyPath: key] = value }
+    }
+}
+
+/// What the transcript asks another part of the window to do.
+public enum TranscriptRequest: Hashable, Sendable {
+    /// "Rewind to here": the rewind dialog for the message with this item (6.10).
+    case rewind(item: ItemID, firstLine: String)
+    /// A file chip of a file the session changed: its diff in the inspector (5.22).
+    case showDiff(path: String)
+    /// "Mention in the composer" (5.22).
+    case mention(path: String)
+    /// A new session's suggestion: this text in the composer, not sent; `plan` also
+    /// switches to Plan mode (6.12).
+    case compose(text: String, plan: Bool)
 }
