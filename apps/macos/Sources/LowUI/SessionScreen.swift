@@ -3,13 +3,17 @@ import LowProtocol
 import SwiftUI
 
 // Frozen after P0: how a session's panes fit together. Each pane package owns its view;
-// this file only places them. Change it through the lead.
+// this file only places them. Change it through the lead. The header lives in the shell
+// (`Shell/HeaderToolbar.swift`), and whether the inspector is open, and how wide, is the
+// window's (`WindowModel`, from the environment), so the pane rule of 4.5 can decide.
 
 /// One session: the transcript, pending approvals, the composer and the status bar, or the
 /// terminal view in their place; the inspector on the side.
 public struct SessionScreen: View {
     @Bindable var model: SessionModel
-    @AppStorage("low.inspector.visible") private var showInspector = false
+    @Environment(WindowModel.self) private var window: WindowModel?
+    /// Without a window model (previews, tests), the inspector's own state.
+    @State private var showInspector = false
 
     public init(model: SessionModel) {
         self.model = model
@@ -29,30 +33,27 @@ public struct SessionScreen: View {
                 TerminalView(model: model.terminal)
             }
         }
-        .navigationTitle(model.title ?? "LOW")
-        .inspector(isPresented: $showInspector) {
+        .inspector(isPresented: inspectorShown) {
             InspectorView(model: model.inspector)
-                .inspectorColumnWidth(min: 300, ideal: 360, max: 640)
+                // 300, 360 and 640 (4.4); the ideal is the width the window remembers.
+                .inspectorColumnWidth(
+                    min: Tokens.Layout.inspectorMin,
+                    ideal: window.map { CGFloat($0.inspectorWidth) }
+                        ?? Tokens.Layout.inspectorDefault,
+                    max: Tokens.Layout.inspectorMax
+                )
+                .onGeometryChange(for: Double.self) {
+                    Double($0.size.width)
+                } action: {
+                    window?.setInspectorWidth($0)
+                }
         }
         // On the screen, not in the inspector: a rewind can start with the inspector closed.
         .rewindDialog(model.inspector)
-        .toolbar {
-            ToolbarItem {
-                Picker("View", selection: $model.viewMode) {
-                    Text("Rich").tag(ViewMode.rich)
-                    Text("Terminal").tag(ViewMode.terminal)
-                }
-                .pickerStyle(.segmented)
-                .help("Show the session as the rich view or as the terminal interface")
-            }
-            ToolbarItem {
-                Button {
-                    showInspector.toggle()
-                } label: {
-                    Label("Inspector", systemImage: "sidebar.right")
-                }
-                .help("Show or hide the inspector")
-            }
-        }
+    }
+
+    private var inspectorShown: Binding<Bool> {
+        guard let window else { return $showInspector }
+        return Binding(get: { window.inspectorOpen }, set: { window.setInspector($0) })
     }
 }

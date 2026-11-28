@@ -2,7 +2,10 @@ import LowModels
 import LowProtocol
 import SwiftUI
 
-/// The main window: onboarding, the workspace (sidebar and session) or the model manager.
+/// The main window (4.2): onboarding over the whole window, or the workspace and the model
+/// manager in the shell (`Shell/Panes.swift`). It sets the look and the key map for
+/// everything inside, from `hello` and the user's text size and density, and the window's
+/// smallest size (640 x 400).
 public struct RootView: View {
     let model: AppModel
 
@@ -11,54 +14,23 @@ public struct RootView: View {
     }
 
     public var body: some View {
-        switch model.route {
-        case .onboarding:
-            OnboardingView(model: model.onboarding)
-        case .models:
-            ModelsView(model: model.models)
-        case .workspace:
-            NavigationSplitView {
-                SidebarView(model: model)
-                    .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 360)
-            } detail: {
-                if let id = model.selection, let session = model.sessions.model(for: id) {
-                    SessionScreen(model: session)
-                } else {
-                    ContentUnavailableView(
-                        "No session", systemImage: "bubble.left.and.text.bubble.right",
-                        description: Text("Choose a session in the sidebar."))
-                }
-            }
-            .overlay(alignment: .bottom) { ToastsView(model: model) }
-        }
-    }
-}
-
-/// Short messages at the bottom of the window.
-struct ToastsView: View {
-    let model: AppModel
-
-    var body: some View {
-        VStack(spacing: 6) {
-            ForEach(model.toasts) { toast in
-                HStack(spacing: 8) {
-                    Image(
-                        systemName: toast.level == .error
-                            ? "exclamationmark.triangle" : "info.circle")
-                    Text(toast.text).lineLimit(3)
-                    Button {
-                        model.dismissToast(toast.id)
-                    } label: {
-                        Image(systemName: "xmark")
+        let look = model.look
+        Group {
+            switch model.route {
+            case .onboarding:
+                OnboardingView(model: model.onboarding)
+                    .onExitCommand {
+                        // Esc leaves a route other than the workspace (7.1), once there is a
+                        // config to work with.
+                        if model.env.info.hello?.hasConfig == true { model.route = .workspace }
                     }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Dismiss")
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+            case .workspace, .models:
+                WorkspaceView(model: model)
             }
         }
-        .padding(12)
+        .frame(minWidth: PaneRule.windowMinWidth, minHeight: PaneRule.windowMinHeight)
+        .lowRoot(look)
+        .environment(\.keymap, model.keymap)
+        .preferredColorScheme(look.palette.dark ? .dark : .light)
     }
 }

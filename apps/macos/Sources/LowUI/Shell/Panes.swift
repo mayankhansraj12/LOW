@@ -1,0 +1,113 @@
+import LowModels
+import LowProtocol
+import SwiftUI
+
+/// The workspace route (6.1) and the model manager's (4.2) in one frame (9.2): a
+/// `NavigationSplitView` under the unified toolbar, the sidebar its first column at
+/// 216 to 420, the chat area its detail, and the inspector the trailing column that the
+/// session screen presents. Which side panes are open follows the rule of 4.5 through the
+/// window model, which every pane reads from the environment. Toasts, the palette's scrim
+/// and the confirmation dialogs sit over all of it.
+public struct WorkspaceView: View {
+    let model: AppModel
+    @Environment(\.look) private var look
+
+    public init(model: AppModel) {
+        self.model = model
+    }
+
+    public var body: some View {
+        let window = model.window
+        NavigationSplitView(
+            columnVisibility: Binding(
+                get: { window.sidebarOpen ? .all : .detailOnly },
+                set: { window.setSidebar($0 != .detailOnly) })
+        ) {
+            SidebarView(model: model)
+                .navigationSplitViewColumnWidth(
+                    min: PaneRule.sidebarMin, ideal: window.sidebarWidth, max: PaneRule.sidebarMax
+                )
+                .onGeometryChange(for: Double.self) {
+                    Double($0.size.width)
+                } action: {
+                    window.setSidebarWidth($0)
+                }
+        } detail: {
+            WorkspaceDetail(model: model)
+        }
+        .overlay { ToastsOverlay(model: model) }
+        .paletteOverlay(model) { _ in }
+        .confirmationDialog(
+            model.confirmation?.title ?? "",
+            isPresented: Binding(
+                get: { model.confirmation != nil },
+                set: { if !$0 { model.confirmation = nil } }),
+            titleVisibility: .visible, presenting: model.confirmation
+        ) { asked in
+            Button(asked.actionLabel, role: .destructive) {
+                Task { await model.confirm(asked) }
+            }
+            Button("Cancel", role: .cancel) { model.confirmation = nil }
+        } message: { asked in
+            Text(asked.message)
+        }
+        .onGeometryChange(for: Double.self) {
+            Double($0.size.width)
+        } action: {
+            model.windowResized(to: $0)
+        }
+        .background { WindowHooks(model: model, grow: window.growRequest) }
+        .environment(window)
+    }
+}
+
+/// The detail column: the app's banner, then the model manager's page, or the session's
+/// banner and the session screen, or what the chat area shows without a session.
+struct WorkspaceDetail: View {
+    let model: AppModel
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let model = model
+        VStack(spacing: 0) {
+            AppBannerView(model: model)
+            if model.route == .models {
+                ModelsView(model: model.models)
+                    .onExitCommand { model.back() }
+            } else {
+                switch model.chatArea {
+                case .session(let id):
+                    if let session = model.sessions.model(for: id) {
+                        SessionBannerView(model: model, session: id)
+                        SessionScreen(model: session)
+                            .id(id)
+                            .onChange(of: Activity(session), initial: true) { _, now in
+                                model.window.noteActivity(
+                                    session: id, changes: now.changes, plan: now.plan)
+                            }
+                    }
+                case .problem(let id, _):
+                    SessionBannerView(model: model, session: id)
+                    ChatAreaPlaceholder(model: model)
+                default:
+                    ChatAreaPlaceholder(model: model)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(look.color(.background))
+        .toolbar { WorkspaceToolbar(model: model) }
+        .toolbarBackground(look.color(.background), for: .windowToolbar)
+    }
+
+    /// What makes the inspector open by itself once (4.4).
+    private struct Activity: Equatable {
+        var changes: Bool
+        var plan: Bool
+
+        @MainActor init(_ session: SessionModel) {
+            changes = !session.inspector.changes.isEmpty
+            plan = !session.inspector.todos.isEmpty
+        }
+    }
+}
