@@ -201,6 +201,9 @@ struct Engine {
     /// messages among them are listed for frontends by their id.
     queued: VecDeque<(QueueId, Op)>,
     next_queued: u64,
+    /// A usage limit stopped the last turn: what is queued waits until the user sends
+    /// another message, so it does not run into the same limit at once.
+    held: bool,
     next_request: u64,
     stats: SessionStats,
     todos: Vec<Todo>,
@@ -366,6 +369,7 @@ impl Engine {
             attach_rx,
             queued: VecDeque::new(),
             next_queued: 1,
+            held: false,
             next_request: 1,
             stats: SessionStats::default(),
             todos: Vec::new(),
@@ -583,7 +587,12 @@ impl Engine {
 
     async fn run(mut self) {
         while !self.shutdown {
-            let op = match self.queued.pop_front() {
+            let next = if self.held {
+                None
+            } else {
+                self.queued.pop_front()
+            };
+            let op = match next {
                 Some((_, op)) => {
                     if let Op::UserMessage { .. } = op {
                         // Taken: it leaves the list as its turn starts.
@@ -603,6 +612,14 @@ impl Engine {
                     }
                 },
             };
+            if self.held && matches!(op, Op::UserMessage { .. }) {
+                // The user is back: what waited goes first, in order.
+                self.held = false;
+                if !self.queued.is_empty() {
+                    self.defer(op);
+                    continue;
+                }
+            }
             self.handle_op(op).await;
         }
     }
@@ -1590,6 +1607,16 @@ impl Engine {
                 }
                 Err(TurnEnd::Error(e)) => {
                     self.notice(Level::Error, e.clone());
+                    // The ChatGPT plan's usage limit: nothing queued is sent by itself.
+                    if e.contains(low_types::CHATGPT_USAGE_URL) {
+                        self.held = true;
+                        if !self.queued_messages().is_empty() {
+                            self.notice(
+                                Level::Info,
+                                "Your queued messages wait; send a message to continue.",
+                            );
+                        }
+                    }
                     reason = StopReason::Other { detail: e };
                     break;
                 }
@@ -3255,6 +3282,108 @@ mod tests {
         };
         assert!(at("first") < at("alpha-message") && at("alpha-message") < at("charlie-message"));
         assert!(!sent.contains("bravo-message"), "{sent}");
+    }
+
+    /// A provider whose `n`th request (from 1) fails with the ChatGPT plan's usage limit.
+    struct LimitAt {
+        inner: Arc<MockProvider>,
+        n: usize,
+        calls: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for LimitAt {
+        fn id(&self) -> &str {
+            "chatgpt"
+        }
+        fn kind(&self) -> ProviderKind {
+            ProviderKind::OpenAiResponses
+        }
+        async fn list_models(&self) -> Result<Vec<low_types::ModelInfo>, ProviderError> {
+            Ok(Vec::new())
+        }
+        async fn stream(
+            &self,
+            req: low_providers::ChatRequest,
+            cancel: low_providers::CancellationToken,
+        ) -> Result<low_providers::EventStream, ProviderError> {
+            let n = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            if n == self.n {
+                return Err(ProviderError::Other(format!(
+                    "Usage limit reached. Review your plan or app limit in ChatGPT settings: {}",
+                    low_types::CHATGPT_USAGE_URL
+                )));
+            }
+            self.inner.stream(req, cancel).await
+        }
+        fn cache_profile(&self) -> low_providers::CacheProfile {
+            self.inner.cache_profile()
+        }
+    }
+
+    #[tokio::test]
+    async fn after_a_usage_limit_queued_messages_wait_for_the_user() {
+        let dir = tmp("limit");
+        let mock = Arc::new(MockProvider::new([
+            MockReply::tool("q1", "ask", json!({ "question": "go on?" })),
+            MockReply::text("later done"),
+            MockReply::text("again done"),
+        ]));
+        let provider = Arc::new(LimitAt {
+            inner: mock.clone(),
+            n: 2,
+            calls: Default::default(),
+        });
+        let handle = spawn(config(provider.clone(), dir, false, PermissionMode::Ask));
+        let (_s, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage {
+            text: "first".into(),
+        });
+        let events = until(&mut rx, |e| matches!(e, Event::AskRequested(_))).await;
+        let Some(Event::AskRequested(a)) = events.last() else {
+            panic!()
+        };
+        handle.send(Op::UserMessage {
+            text: "later-message".into(),
+        });
+        until(
+            &mut rx,
+            |e| matches!(e, Event::Queued { messages } if !messages.is_empty()),
+        )
+        .await;
+        handle.send(Op::AskAnswer {
+            request: a.id,
+            answer: "yes".into(),
+        });
+        let events = until(&mut rx, |e| matches!(e, Event::TurnFinished { .. })).await;
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Event::Notice { text, .. } if text.contains("Usage limit"))),
+            "{events:?}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert_eq!(
+            provider.calls.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "nothing sent by itself"
+        );
+        assert_eq!(
+            handle.attach().await.unwrap().0.queued.len(),
+            1,
+            "the message still waits, and can be taken back"
+        );
+
+        // The user writes again: the waiting message goes first, then the new one.
+        handle.send(Op::UserMessage {
+            text: "again-message".into(),
+        });
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        run_until_finished(&mut rx, &handle, |_| None).await;
+        assert_eq!(provider.calls.load(std::sync::atomic::Ordering::SeqCst), 4);
+        let reqs = mock.requests.lock().unwrap();
+        let sent = serde_json::to_string(&*reqs.last().unwrap().messages).unwrap();
+        assert!(sent.find("later-message").unwrap() < sent.find("again-message").unwrap());
     }
 
     fn template_profile(levels: Vec<ReasoningLevel>, off: bool) -> ThinkingProfile {
