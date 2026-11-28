@@ -9,7 +9,7 @@
 //!
 //! It also keeps who has each local model and who waits for it ([`ModelQueue`], from
 //! `AppEvent::Queue`), for the rows, the status line ([`queue_note`]) and the composer's
-//! price of reading the conversation again ([`cache_note`]), and each Bench run
+//! price of reading the conversation again ([`cache_note`]), and each Benchmark run
 //! ([`BenchState`]; Bench starts a `JobSpec::Bench`, see [`ModelsAction::bench`]).
 
 use super::action::Effect;
@@ -972,26 +972,25 @@ impl ModelsState {
         d.job
     }
 
-    /// What a local model's Bench says beside its button: its speeds as measured now
-    /// ("read 412 tok/s · wrote 38.2 tok/s"), "Measuring…" while it runs, why it failed,
-    /// else the reading speed config.toml has from an earlier bench.
-    pub fn bench_note(&self, id: &str) -> Option<String> {
+    /// A local model's reading and writing speeds, as Bench measured them in this run,
+    /// else the reading speed config.toml has from an earlier one (tokens a second).
+    pub fn speeds(&self, id: &str) -> (Option<f32>, Option<f32>) {
         let id = Self::local_id(id);
-        match self.benches.get(id) {
-            Some(BenchState::Running { .. }) => Some("Measuring…".into()),
-            Some(BenchState::Done { read_tps, gen_tps }) => Some(format!(
-                "read {} · wrote {}",
-                format::speed(*read_tps),
-                format::speed(*gen_tps)
-            )),
-            Some(BenchState::Failed(why)) => Some(why.clone()),
-            None => {
-                let row = self.row(&format!("local/{id}"))?;
-                row.read_tps
-                    .filter(|t| *t > 0.0)
-                    .map(|t| format!("read {}", format::speed(t)))
-            }
+        if let Some(BenchState::Done { read_tps, gen_tps }) = self.benches.get(id) {
+            return (Some(*read_tps), Some(*gen_tps));
         }
+        let read = self
+            .row(&format!("local/{id}"))
+            .and_then(|r| r.read_tps)
+            .filter(|t| *t > 0.0);
+        (read, None)
+    }
+
+    /// How many sessions wait for a local model now.
+    pub fn waiting_for(&self, id: &str) -> usize {
+        self.queues
+            .get(Self::local_id(id))
+            .map_or(0, |q| q.waiting.len())
     }
 
     /// Whether a local model's Bench runs now (the button is disabled meanwhile).
@@ -1790,10 +1789,6 @@ mod tests {
                         }]
                     );
                     assert!(m.models.benching("granite-4.2-3b"));
-                    assert_eq!(
-                        m.models.bench_note("granite-4.2-3b").as_deref(),
-                        Some("Measuring…")
-                    );
                 }
                 (Some("h2c"), None) => {
                     let id = JobId(msg["result"]["job"]["id"].as_u64().unwrap());
@@ -1849,8 +1844,8 @@ mod tests {
             }
         );
         assert_eq!(
-            m.models.bench_note("local/granite-4.2-3b").as_deref(),
-            Some("read 413 tok/s · wrote 38 tok/s")
+            m.models.speeds("local/granite-4.2-3b"),
+            (Some(412.5), Some(38.2))
         );
         assert!(!m.models.benching("granite-4.2-3b"));
         let _ = a;
@@ -1927,10 +1922,7 @@ mod tests {
             ),
             Some(PullEnd::Failed("the server answered 500".into()))
         );
-        assert_eq!(
-            s.bench_note("granite").as_deref(),
-            Some("the server answered 500")
-        );
+        assert_eq!(s.speeds("granite"), (None, None));
         s.start_failed(&spec, "no host".into());
         assert_eq!(s.benches["granite"], BenchState::Failed("no host".into()));
     }

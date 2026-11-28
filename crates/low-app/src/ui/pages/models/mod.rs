@@ -332,12 +332,13 @@ pub(crate) fn model_card(
             if state == ModelState::Stopped {
                 ui.add(fit_chip(m.fit));
             }
-            // Buttons at the right, in reading order (6.5's table). Bench measures the
-            // model's speeds, waiting for a session's turn to end first.
+            // Buttons at the right, in reading order (6.5's table). Benchmark measures
+            // the model's speeds, waiting for a session's turn to end first; the button
+            // shows the spinner meanwhile.
             let benching = s.benching(&m.id);
             let bench = || {
                 (
-                    Button::new("Bench")
+                    Button::new("Benchmark")
                         .small()
                         .loading(benching)
                         .enabled(!benching)
@@ -414,10 +415,6 @@ pub(crate) fn model_card(
             (ModelState::Failed(e), _) => meta.push(e.clone()),
             _ => {}
         }
-        // Its speeds as Bench measured them, or that it measures now.
-        if let Some(b) = s.bench_note(&m.id) {
-            meta.push(b);
-        }
         text(ui, &meta.join(" · "), Type::Small, c.text_muted);
         // A stopped model's plan: the thin bar with what it would use (5.10).
         if state == ModelState::Stopped
@@ -425,21 +422,43 @@ pub(crate) fn model_card(
         {
             ui.add(FitBar::plan(parts(p), &w));
         }
-        if state == ModelState::Running && !users.is_empty() {
-            facts(ui, users.len());
+        let (reads, writes) = s.speeds(&m.id);
+        if state == ModelState::Running
+            && (!users.is_empty() || reads.is_some() || writes.is_some())
+        {
+            facts(ui, reads, writes, users.len(), s.waiting_for(&m.id));
         }
     });
 }
 
-/// A running model's facts under a line: the sessions that use it. Its reading and writing
-/// speeds are not measured yet.
-fn facts(ui: &mut Ui, sessions: usize) {
+/// A running model's facts under a line (6.5): its reading and writing speeds as
+/// Benchmark measured them, and the sessions that use it and wait for it.
+fn facts(ui: &mut Ui, reads: Option<f32>, writes: Option<f32>, sessions: usize, waiting: usize) {
     let look = look(ui);
     let c = look.colors();
     crate::ui::widgets::Card::separator(ui);
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 2.0;
-        text(ui, "Sessions", Type::Micro, c.text_muted);
-        text(ui, &sessions.to_string(), Type::UiMedium, c.text);
+    let mut shown: Vec<(&str, String)> = Vec::new();
+    if let Some(r) = reads {
+        shown.push(("Reads", format::speed(r)));
+    }
+    if let Some(w) = writes {
+        shown.push(("Writes", format::speed(w)));
+    }
+    if sessions > 0 {
+        let n = match waiting {
+            0 => sessions.to_string(),
+            w => format!("{sessions} · {w} waiting"),
+        };
+        shown.push(("Sessions", n));
+    }
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = look.tokens().space.sp24;
+        for (label, value) in shown {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                text(ui, label, Type::Micro, c.text_muted);
+                text(ui, &value, Type::UiMedium, c.text);
+            });
+        }
     });
 }

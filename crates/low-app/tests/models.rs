@@ -1258,15 +1258,15 @@ fn ready_again() -> low_types::LocalState {
 }
 
 #[test]
-fn bench_measures_a_model_and_shows_its_speeds() {
+fn benchmark_measures_a_model_and_shows_its_speeds() {
     let (_, running) = fixture();
     let mut h = harness(Page::new(loaded(running, Some("local/granite-4.2-3b"))));
     h.run();
     assert_outline(
         &h,
-        &["granite-4.2-3b", "Running", "Stop", "Bench", "Details"],
+        &["granite-4.2-3b", "Running", "Stop", "Benchmark", "Details"],
     );
-    click(&mut h, "Bench");
+    click(&mut h, "Benchmark");
     let spec = JobSpec::Bench {
         model: "granite-4.2-3b".into(),
     };
@@ -1277,12 +1277,8 @@ fn bench_measures_a_model_and_shows_its_speeds() {
             purpose: JobPurpose::Pull(spec.clone()),
         }]
     );
-    assert_outline(
-        &h,
-        &["granite-4.2-3b-Q4_K_M.gguf · 2.0 GB on disk · port 41231 · 32K context · Measuring…"],
-    );
-    // While it measures, Bench cannot be pressed again.
-    click(&mut h, "Bench");
+    // While it measures, Benchmark cannot be pressed again.
+    click(&mut h, "Benchmark");
     assert!(h.state().effects.is_empty(), "{:?}", h.state().effects);
     feed(
         &mut h,
@@ -1296,17 +1292,25 @@ fn bench_measures_a_model_and_shows_its_speeds() {
         5,
         JobEvent::Finished {
             ok: true,
-            message: "Reads 412.5 tokens a second, writes 38.2".into(),
+            message: "Reads 412.5 tokens a second, writes 18.4".into(),
             data: Some(serde_json::json!({
                 "model": "granite-4.2-3b", "read_tps": 412.5, "gen_tps": 18.4
             })),
         },
     );
+    tab(&mut h, ModelsTab::Running);
     assert_outline(
         &h,
         &[
-            "Bench",
-            "granite-4.2-3b-Q4_K_M.gguf · 2.0 GB on disk · port 41231 · 32K context · read 413 tok/s · wrote 18.4 tok/s",
+            "granite-4.2-3b",
+            "Benchmark",
+            "Reads",
+            "413 tok/s",
+            "Writes",
+            "18.4 tok/s",
         ],
     );
+    // Pressed again it measures again.
+    click(&mut h, "Benchmark");
+    assert_eq!(h.state().effects.len(), 1);
 }
