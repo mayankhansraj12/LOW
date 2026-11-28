@@ -1153,4 +1153,66 @@ mod usage_store {
         );
         assert_eq!(n, 100_000);
     }
+
+    /// The measured cost of recording one request as the engine does: one line appended to
+    /// the session log, one to the ledger, and the price journal's check that it already
+    /// has the price (`cargo test --release -p low-core --test usage_store -- --ignored
+    /// --nocapture timing`).
+    #[test]
+    #[ignore]
+    fn timing_of_recording_one_request() {
+        use low_core::session::{Record, SessionLog};
+        use std::time::{Duration, Instant};
+        const N: u32 = 20_000;
+        let h = Home::new("timing-record");
+        let sink = h.sink();
+        let id = "20261129-0915-k3f9aq";
+        let mut log = SessionLog::open(
+            &h.paths
+                .sessions_dir()
+                .join("api")
+                .join(format!("{id}.jsonl")),
+        )
+        .unwrap();
+        let rate = book()
+            .rows()
+            .into_iter()
+            .find(|r| r.model == "claude-opus-5-5")
+            .unwrap()
+            .rate;
+        let mut r = rec("2026-11-29", id, 1);
+        r.project = "/work/api-server".into();
+        let mut one = |r: &mut UsageRecord, log: &mut SessionLog, sink: &LedgerSink| {
+            r.seq += 1;
+            r.at_ms += 1;
+            sink.price(&r.provider, &r.model, &rate, None);
+            log.write(&Record::Usage { r: r.clone() });
+            sink.record(r);
+        };
+        // The first opens the ledger and reads the price journal.
+        let t = Instant::now();
+        one(&mut r, &mut log, &sink);
+        let first = t.elapsed();
+        let mut each = Vec::with_capacity(N as usize);
+        for _ in 0..N {
+            let t = Instant::now();
+            one(&mut r, &mut log, &sink);
+            each.push(t.elapsed());
+        }
+        each.sort();
+        let mean = each.iter().sum::<Duration>() / N;
+        let at = |q: f64| each[((f64::from(N) * q) as usize).min(each.len() - 1)];
+        let line = serde_json::to_string(&r).unwrap().len() + 1;
+        println!(
+            "recording one request ({line} bytes in the ledger, a few more in the session log): \
+             the first {first:?}; then, over {N}, mean {mean:?}, median {:?}, 99th \
+             percentile {:?}, slowest {:?}",
+            at(0.5),
+            at(0.99),
+            each[each.len() - 1]
+        );
+        let ledger = h.ledger("2026-11");
+        let (records, skipped) = usage::ledger::read_ledger(&ledger).unwrap();
+        assert_eq!((records.len() as u32, skipped), (N + 1, 0));
+    }
 }

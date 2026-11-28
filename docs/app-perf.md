@@ -179,3 +179,42 @@ Measured on an Apple silicon Mac running macOS 27.2.1, with Seatbelt:
 - **Per command:** about 4.5 ms more than unsandboxed. `bash -c true` takes 1.7 ms plain and 6.2 ms sandboxed.
 - **The check (probe battery):** about 1 s. It runs when the sandbox is on and nothing is cached, or when the cached answer is older than 7 days. The apps run it in the background at start, and the terminal interface runs it before its first session.
 - **A cached answer starts no process.** A counted test checks this.
+
+## Usage history
+
+Release build on the same Mac (Apple M5, 16 GB, macOS 27.2.1), 2026-11-29. The ledger is
+written as requests end and read only by the Usage screen, `low usage` and `/usage`
+(docs/usage.md).
+
+**Recording one request** is two appends of one line, with no fsync, no read, no lock
+between processes and no thread: its `usage` record to the session log, and the same
+record (about 365 bytes) to the month's ledger. The price journal is checked in memory and
+written only for a price it has not seen.
+
+| Case | Time |
+|---|---|
+| The first request of a process (opens the ledger, reads the price journal) | 0.18–0.20 ms |
+| Each one after (20,000 in a row) | 4.0 µs mean, 3.6 µs median, 7–8 µs at the 99th percentile |
+
+**Reading it back.** `usage.summary` by model on a ledger of 100,000 records over 365 days
+(34 MB of ledger). Cold is the first read of a process, which brings the month indexes up
+to date; warm is a later one; the new reader starts from the indexes already saved.
+
+| Case | Time |
+|---|---|
+| 30 days, cold | 24.7 ms |
+| The rest of the year, cold | 131.8 ms |
+| 30 days, warm | 1.3 ms |
+| A year, warm | 16.3 ms |
+| A year by session, warm | 18.5 ms |
+| A year, a new reader from the saved indexes | 58.8 ms |
+| Rebuild (`low usage rebuild`) | 140 ms |
+
+Rerun both (release, the timings only, which the usual test run skips):
+
+```sh
+cargo test --release -p low-core --test usage_store -- --ignored --nocapture timing
+```
+
+Run alone, with `--test-threads=1`, the recording figure is not disturbed by the
+summary's test running beside it.
