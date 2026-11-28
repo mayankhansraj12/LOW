@@ -1199,3 +1199,330 @@ fn rewind_to_here_opens_the_rewind_dialog() {
             .any(|o| matches!(o, Op::RewindPreview { to } if *to == ItemId(7)))
     );
 }
+
+// ---------------------------------------------------------------------------------------
+// Jump to latest (7.6, 5.25)
+
+/// A transcript of `pairs` questions and answers whose answers have a code block and a
+/// list, so their real heights differ from the estimates.
+fn long_chat(h: &mut Harness<'_, SessionUi>, pairs: u64) {
+    for i in 0..pairs {
+        h.state_mut().apply(&user(2 * i, &format!("question {i}")));
+        h.state_mut().apply(&answer(
+            2 * i + 1,
+            &format!(
+                "Answer {i}:\n\n- one point\n- another point\n\n```rust\nfn f{i}() {{\n    g();\n}}\n```\n\nAnd a closing line."
+            ),
+        ));
+    }
+}
+
+fn pill(h: &Harness<'_, SessionUi>) -> bool {
+    h.query_by_role_and_label(Role::Button, "Jump to latest")
+        .is_some()
+}
+
+#[test]
+fn at_the_end_a_transcript_that_gets_shorter_keeps_following() {
+    let rec = Recorder::default();
+    let mut h = recorded(true, &rec);
+    long_chat(&mut h, 20);
+    h.run_ok();
+    assert!(h.state().transcript().follow().following());
+
+    // An approval arrives and is answered: the card goes and the content gets shorter.
+    h.state_mut().apply(&Event::ApprovalRequested(approval(
+        1,
+        "e1",
+        "edit src/parse.rs",
+    )));
+    h.run_ok();
+    assert!(h.query_by_label("Allow once").is_some());
+    assert!(
+        h.state().transcript().follow().following(),
+        "the card that takes the focus is not a scroll up"
+    );
+    assert!((offset(&h) - end_of(&h)).abs() < 1.0);
+    h.state_mut().apply(&Event::ApprovalDecided {
+        request: RequestId(1),
+        call: "e1".into(),
+        allowed: true,
+    });
+    h.run_ok();
+    assert!(h.query_by_label("Allow once").is_none());
+    assert!(
+        h.state().transcript().follow().following(),
+        "an answered approval is not a scroll up"
+    );
+    assert!(!pill(&h), "no pill at the end");
+    assert!((offset(&h) - end_of(&h)).abs() < 1.0);
+
+    // Reasoning shown, then hidden (Ctrl+T): the content gets shorter again.
+    h.state_mut().apply(&user(500, "think about it"));
+    h.state_mut().apply(&Event::TurnStarted { turn: 2 });
+    h.state_mut().apply(&Event::BlockStart {
+        index: 0,
+        kind: BlockKind::Thinking,
+    });
+    let thought: String = (0..40)
+        .map(|i| format!("a line of thought {i}\n"))
+        .collect();
+    h.state_mut().apply(&Event::ThinkingDelta {
+        index: 0,
+        text: thought,
+    });
+    h.state_mut().apply(&Event::BlockStart {
+        index: 1,
+        kind: BlockKind::Text,
+    });
+    h.state_mut().apply(&Event::TextDelta {
+        index: 1,
+        text: "Done.".into(),
+    });
+    h.state_mut().apply(&Event::TurnFinished {
+        reason: StopReason::EndTurn,
+        stats: TurnStats::default(),
+    });
+    h.run_ok();
+    let shown = h.state().state.show_thinking;
+    h.key_press_modifiers(egui::Modifiers::CTRL, Key::T);
+    h.run_ok();
+    assert_ne!(h.state().state.show_thinking, shown);
+    if !shown {
+        // It was hidden: now shown, then hidden again.
+        h.key_press_modifiers(egui::Modifiers::CTRL, Key::T);
+        h.run_ok();
+    }
+    assert!(!h.state().state.show_thinking);
+    assert!(
+        h.state().transcript().follow().following(),
+        "folded reasoning is not a scroll up"
+    );
+    assert!(!pill(&h));
+    assert!((offset(&h) - end_of(&h)).abs() < 1.0);
+}
+
+#[test]
+fn end_from_the_top_lands_at_the_true_end_in_one_frame() {
+    let rec = Recorder::default();
+    let mut h = recorded(false, &rec);
+    long_chat(&mut h, 200);
+    h.run_ok();
+    h.get_by_role_and_label(Role::List, "Conversation").focus();
+    h.run_ok();
+    h.key_press(Key::Home);
+    h.run_ok();
+    assert!(offset(&h) < 1.0 && !h.state().transcript().follow().following());
+
+    // More arrives while the view is at the top: its rows are not laid out yet.
+    for i in 300..340 {
+        h.state_mut().apply(&user(2 * i, &format!("question {i}")));
+        h.state_mut().apply(&answer(
+            2 * i + 1,
+            &format!("Answer {i}:\n\n```\na\nb\nc\n```\n\n1. one\n2. two\n\n> quoted\n"),
+        ));
+    }
+    h.run_ok();
+    assert!(offset(&h) < 1.0);
+
+    // End: the bottom rows are laid out in the same frame, so its offset is final.
+    h.key_press(Key::End);
+    h.step();
+    let first = offset(&h);
+    assert!(h.state().transcript().follow().following());
+    assert!(
+        (first - end_of(&h)).abs() < 1.0,
+        "{first} of {}",
+        end_of(&h)
+    );
+    h.run_ok();
+    assert!(
+        (offset(&h) - first).abs() < 1.0,
+        "the frame after End moved the view: {first} -> {}",
+        offset(&h)
+    );
+    assert!((offset(&h) - end_of(&h)).abs() < 1.0);
+    assert!(!pill(&h));
+
+    // Ctrl+End (Cmd+Down on a Mac) does the same.
+    wheel(&mut h, 3000.0);
+    assert!(!h.state().transcript().follow().following());
+    if h.ctx.os() == egui::os::OperatingSystem::Mac {
+        h.key_press_modifiers(egui::Modifiers::COMMAND, Key::ArrowDown);
+    } else {
+        h.key_press_modifiers(egui::Modifiers::CTRL, Key::End);
+    }
+    h.run_ok();
+    assert!(h.state().transcript().follow().following());
+    assert!((offset(&h) - end_of(&h)).abs() < 1.0);
+    assert!(!pill(&h));
+}
+
+#[test]
+fn the_pill_lands_at_the_true_end_and_follows() {
+    let rec = Recorder::default();
+    let mut h = recorded(false, &rec);
+    long_chat(&mut h, 200);
+    h.run_ok();
+    h.get_by_role_and_label(Role::List, "Conversation").focus();
+    h.run_ok();
+    h.key_press(Key::Home);
+    h.run_ok();
+    assert!(pill(&h));
+    h.get_by_role_and_label(Role::Button, "Jump to latest")
+        .click();
+    h.run_ok();
+    assert!(h.state().transcript().follow().following());
+    assert!((offset(&h) - end_of(&h)).abs() < 1.0);
+    assert!(!pill(&h));
+    // New content keeps it at the end.
+    h.state_mut().apply(&user(1000, "more"));
+    h.state_mut().apply(&answer(1001, "And more."));
+    h.run_ok();
+    assert!(h.state().transcript().follow().following());
+    assert!((offset(&h) - end_of(&h)).abs() < 1.0);
+}
+
+/// A chat with a run of finished read-only steps in its middle: 15 pairs, the steps (cells
+/// 31..37), 15 pairs.
+fn chat_with_steps(rec: &Recorder) -> Harness<'static, SessionUi> {
+    let mut h = recorded(false, rec);
+    long_chat(&mut h, 15);
+    let s = h.state_mut();
+    s.apply(&user(30, "Look around"));
+    s.apply(&Event::TurnStarted { turn: 1 });
+    for (k, title) in [
+        "read src/a.rs",
+        "read src/b.rs",
+        "grep peek",
+        "read src/c.rs",
+        "read src/d.rs",
+        "read src/e.rs",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let call = format!("s{k}");
+        started(s, &call, title);
+        let out: String = (0..12).map(|l| format!("line {l} of {title}\n")).collect();
+        s.apply(&Event::ToolOutput {
+            call: call.clone().into(),
+            chunk: out,
+        });
+        finished(s, &call, title, true, 100);
+    }
+    s.apply(&Event::TurnFinished {
+        reason: StopReason::EndTurn,
+        stats: TurnStats::default(),
+    });
+    for i in 0..15 {
+        s.apply(&user(200 + 2 * i, &format!("later question {i}")));
+        s.apply(&answer(201 + 2 * i, "A later answer."));
+    }
+    let cells = &s.state.cells;
+    assert_eq!(cells[31].kind, low_view::CellKind::Tool);
+    assert_eq!(cells[36].kind, low_view::CellKind::Tool);
+    h
+}
+
+fn each_steps() -> low_app::ui::session::transcript::Settings {
+    low_app::ui::session::transcript::Settings {
+        tool_steps: low_core::config::ToolSteps::Each,
+        ..Default::default()
+    }
+}
+
+/// Scroll until the view's top is `y` (within a point).
+fn scroll_to(h: &mut Harness<'_, SessionUi>, y: f32) {
+    for _ in 0..6 {
+        let d = offset(h) - y;
+        if d.abs() < 1.0 {
+            return;
+        }
+        wheel(h, d);
+    }
+}
+
+fn laid(h: &Harness<'_, SessionUi>, cell: usize) -> Option<(f32, f32)> {
+    let s = h.state().transcript().stats();
+    s.laid_out
+        .iter()
+        .find(|(c, _, _)| *c == cell)
+        .map(|(_, t, b)| (*t, *b))
+}
+
+#[test]
+fn a_fold_below_the_view_moves_nothing() {
+    let rec = Recorder::default();
+    let mut h = chat_with_steps(&rec);
+    h.state_mut().set_transcript_settings(each_steps());
+    h.run_ok();
+    // The view on the first pairs, the steps below it.
+    h.get_by_role_and_label(Role::List, "Conversation").focus();
+    h.run_ok();
+    h.key_press(Key::Home);
+    h.run_ok();
+    scroll_to(&mut h, 200.0);
+    let before = offset(&h);
+    let view = h.state().transcript().stats().view;
+    assert!(
+        laid(&h, 31).is_none_or(|(top, _)| top > before + view),
+        "the steps are below the view"
+    );
+    let row = laid(&h, 4).expect("a row in view");
+    h.state_mut()
+        .set_transcript_settings(low_app::ui::session::transcript::Settings::default());
+    h.run_ok();
+    assert!(
+        (offset(&h) - before).abs() < 0.5,
+        "{before} -> {}",
+        offset(&h)
+    );
+    let now = laid(&h, 4).expect("still laid out");
+    assert!((now.0 - row.0).abs() < 0.5, "{row:?} -> {now:?}");
+    assert!(!h.state().transcript().follow().following());
+}
+
+#[test]
+fn a_fold_of_the_top_row_keeps_the_view_on_its_group() {
+    let rec = Recorder::default();
+    let mut h = chat_with_steps(&rec);
+    // Each step's card open with its output: taller than the group they fold into.
+    h.state_mut()
+        .set_transcript_settings(low_app::ui::session::transcript::Settings {
+            tool_steps: low_core::config::ToolSteps::Open,
+            ..Default::default()
+        });
+    h.run_ok();
+    h.get_by_role_and_label(Role::List, "Conversation").focus();
+    h.run_ok();
+    h.key_press(Key::Home);
+    h.run_ok();
+    // The view's top well into the fourth step's card.
+    for _ in 0..20 {
+        if let Some((top, _)) = laid(&h, 34) {
+            scroll_to(&mut h, top + 80.0);
+            break;
+        }
+        let y = offset(&h) + 600.0;
+        scroll_to(&mut h, y);
+    }
+    let (top, bottom) = laid(&h, 34).expect("the fourth step is laid out");
+    let off = offset(&h);
+    assert!(
+        top + 60.0 <= off && off <= bottom,
+        "{off} in {top}..{bottom}"
+    );
+
+    // The steps fold into one group: the view stays on it.
+    h.state_mut()
+        .set_transcript_settings(low_app::ui::session::transcript::Settings::default());
+    h.run_ok();
+    let (gtop, gbottom) = laid(&h, 31).expect("the group is laid out");
+    let off = offset(&h);
+    assert!(
+        gtop - 24.0 <= off && off <= gbottom,
+        "{off} is not on the group at {gtop}..{gbottom}"
+    );
+    assert!(!h.state().transcript().follow().following());
+}

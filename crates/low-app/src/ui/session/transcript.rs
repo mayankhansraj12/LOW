@@ -338,6 +338,8 @@ pub struct Transcript {
     cache: HashMap<usize, Cached>,
     blocks: Blocks,
     anchor: Anchor,
+    /// The rows were rebuilt: keep the anchor's offset within its row when next laid out.
+    refit_anchor: bool,
     /// The offset egui reported last frame.
     egui_offset: Option<f32>,
     /// Cells, the newest version and pending requests, as last seen.
@@ -374,6 +376,7 @@ impl Transcript {
             cache: HashMap::new(),
             blocks: Blocks::default(),
             anchor: Anchor::default(),
+            refit_anchor: false,
             egui_offset: None,
             stamp: (0, 0, 0),
             generation: 0,
@@ -495,6 +498,13 @@ impl Transcript {
                 self.heights[first] = Some(Height { h });
             }
         }
+        // End and Mod+Down (Ctrl+End) jump before the layout, so the rows at the end are
+        // laid out in this frame and the offset is the true end at once.
+        let focused = self.list_id.is_some_and(|l| ctx.memory(|m| m.has_focus(l)));
+        if self.jump_keys(&ctx, focused) {
+            self.follow.apply(FollowEvent::Jump);
+            ctx.request_repaint();
+        }
         let anchor_row = self.row_of(self.anchor.cell);
         if self.follow.following() {
             let mut covered = top_pad + pending_part;
@@ -508,6 +518,14 @@ impl Transcript {
             }
         } else if n > 0 {
             let a = anchor_row;
+            // After the rows were rebuilt, the anchor stays on its row, whatever the row's
+            // height is now: a row that folded keeps at least its last line in view. (The
+            // last row's may reach into the waiting card below it.)
+            if std::mem::take(&mut self.refit_anchor) && a + 1 < n {
+                let h = self.lay(a, &cx);
+                let keep = (h - look.size.tool_row).max(0.0);
+                self.anchor.offset = self.anchor.offset.min(keep);
+            }
             let mut y = -self.anchor.offset;
             let mut k = a;
             while k < n && y < view_h + over {
@@ -537,7 +555,6 @@ impl Transcript {
             (pos[anchor_row] + self.anchor.offset).clamp(0.0, max_off)
         };
         // Keys: moving between blocks, and scrolling.
-        let focused = self.list_id.is_some_and(|l| ctx.memory(|m| m.has_focus(l)));
         let mut want = self.focus_keys(&ctx, focused, state, &pos, target, view_h);
         if want.is_none() {
             want = self.scroll_keys(&ctx, focused, &pos, target, max_off, view_h);
@@ -560,14 +577,14 @@ impl Transcript {
             }
             ctx.request_repaint();
         }
-        let set = match self.egui_offset {
-            Some(o) => (target - o.clamp(0.0, max_off)).abs() > 0.5,
-            None => true,
-        };
-        let base = if set {
-            target
-        } else {
-            self.egui_offset.unwrap_or(target)
+        // Last frame's offset, clamped to this frame's content: egui clamps its own offset
+        // so at the end of this frame. Content that got shorter under a view at its end is
+        // then not a scroll up.
+        let prev = self.egui_offset.map(|o| o.clamp(0.0, max_off));
+        let set = prev.is_none_or(|o| (target - o).abs() > 0.5);
+        let base = match prev {
+            Some(o) if !set => o,
+            _ => target,
         };
 
         // The scroll area, and the rows in view.
@@ -616,10 +633,22 @@ impl Transcript {
         let clamped = output.state.clamped_offset().y;
         let by = now_off - base;
         if by.abs() > 0.5 {
-            self.follow.apply(FollowEvent::Scrolled {
-                by,
-                from_end: max_off - clamped,
-            });
+            let from_end = max_off - clamped;
+            // A widget that scrolled itself into view (the waiting card does when it takes
+            // the focus) is not the user: at the end, the view stays there and follows.
+            let user = ctx.input(|i| {
+                i.smooth_scroll_delta != egui::Vec2::ZERO
+                    || i.raw
+                        .events
+                        .iter()
+                        .any(|e| matches!(e, egui::Event::MouseWheel { .. }))
+                    || i.pointer.any_down()
+            }) || ctx.dragged_id().is_some()
+                || output.state.velocity() != egui::Vec2::ZERO;
+            let near = Tokens::get().limits.follow_threshold;
+            if user || !self.follow.following() || from_end > near {
+                self.follow.apply(FollowEvent::Scrolled { by, from_end });
+            }
             ctx.request_repaint();
         }
         if n > 0 {
@@ -695,6 +724,11 @@ impl Transcript {
             return;
         }
         self.rows_key = Some(key);
+        // The span of the row that holds the anchor, before the rebuild.
+        let anchored = (!self.rows.is_empty()).then(|| {
+            let r = &self.rows[self.row_of(self.anchor.cell)];
+            (r.first, r.end)
+        });
         let cells = &state.cells;
         let grouped = match steps {
             ToolSteps::Grouped => group::rows(cells, state.pending.front()),
@@ -751,6 +785,16 @@ impl Transcript {
         }
         self.rows = rows;
         self.heights.resize(cells.len(), None);
+        // When the row that holds the anchor changed (steps folded into a group, or a
+        // group came apart), the anchor names the first cell of the row that holds it now,
+        // and its offset is kept within that row when laid out.
+        if let Some(old) = anchored.filter(|_| !self.rows.is_empty()) {
+            let r = &self.rows[self.row_of(self.anchor.cell)];
+            if (r.first, r.end) != old && r.first <= self.anchor.cell {
+                self.anchor.cell = r.first;
+                self.refit_anchor = true;
+            }
+        }
     }
 
     /// New content and rewinds: the follow state machine hears of the first, and what
@@ -1132,9 +1176,27 @@ impl Transcript {
         }
     }
 
-    /// Page Up, Page Down, Home and End with focus in the transcript (or nowhere); End and
-    /// Mod+Down (Ctrl+End) also from anywhere but a text field; Alt+Up and Alt+Down to the
-    /// previous and next message of the user's. `Some(None)`: jump to the end.
+    /// "Jump to latest" from the keys: End with focus in the transcript (or nowhere), and
+    /// Mod+Down (Ctrl+End) from anywhere but a text field.
+    fn jump_keys(&mut self, ctx: &Context, focused: bool) -> bool {
+        if ctx.text_edit_focused() {
+            return false;
+        }
+        let free = focused || ctx.memory(|m| m.focused()).is_none();
+        let mac = ctx.os() == egui::os::OperatingSystem::Mac;
+        ctx.input_mut(|i| {
+            let latest = if mac {
+                i.consume_key(Modifiers::COMMAND, Key::ArrowDown)
+            } else {
+                i.consume_key(Modifiers::CTRL, Key::End)
+            };
+            latest || (free && i.consume_key(Modifiers::NONE, Key::End))
+        })
+    }
+
+    /// Page Up, Page Down and Home with focus in the transcript (or nowhere); Alt+Up and
+    /// Alt+Down to the previous and next message of the user's. `Some(None)`: jump to the
+    /// end (Page Down at the end). End and Mod+Down are [`Self::jump_keys`].
     fn scroll_keys(
         &mut self,
         ctx: &Context,
@@ -1146,19 +1208,8 @@ impl Transcript {
     ) -> Option<Option<f32>> {
         let typing = ctx.text_edit_focused();
         let free = focused || ctx.memory(|m| m.focused()).is_none();
-        let mac = ctx.os() == egui::os::OperatingSystem::Mac;
         let page = (view_h - 2.0 * look_gap() - 24.0).max(view_h * 0.5);
         ctx.input_mut(|i| {
-            if !typing {
-                let latest = if mac {
-                    i.consume_key(Modifiers::COMMAND, Key::ArrowDown)
-                } else {
-                    i.consume_key(Modifiers::CTRL, Key::End)
-                };
-                if latest || (free && i.consume_key(Modifiers::NONE, Key::End)) {
-                    return Some(None);
-                }
-            }
             if free {
                 if i.consume_key(Modifiers::NONE, Key::Home) {
                     return Some(Some(0.0));
