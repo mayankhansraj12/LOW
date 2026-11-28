@@ -60,6 +60,16 @@ codegen-units = 1
 panic = "abort"
 strip = "symbols"
 
+# Measuring (docs/app-perf.md): release code without fat LTO, so it builds in a fraction
+# of the time. `cargo build -p low-app --profile perf`, `cargo test --profile perf`.
+[profile.perf]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+strip = "none"
+debug = "line-tables-only"
+
 # Fast, debuggable dev builds that still run quickly.
 [profile.dev]
 debug = "line-tables-only"
