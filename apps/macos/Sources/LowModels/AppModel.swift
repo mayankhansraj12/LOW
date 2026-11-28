@@ -1001,7 +1001,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             case .reconnected:
                 host = .connecting
                 Task { await reconnect() }
-            case .session, .term, .job:
+            case .session, .term, .termExit, .job:
                 break
             }
             if case .app(.status(let id, let status, _)) = event, before?.status != status {

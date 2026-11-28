@@ -8,6 +8,8 @@ public enum HostEvent: Sendable, Equatable {
     case session(SessionUpdate)
     case term(TermFrame)
     case job(Job)
+    /// The terminal program ended; the session is back in the rich view.
+    case termExit(TermExit)
     /// The host exited or could not start. `stderrTail` holds its last lines of output.
     case disconnected(reason: String, stderrTail: [String])
     /// A new host answered `hello` after a disconnect: reopen and re-attach sessions.
@@ -20,6 +22,7 @@ public enum HostEvent: Sendable, Equatable {
         case .sessionUpdate(let u): self = .session(u)
         case .termFrame(let f): self = .term(f)
         case .jobEvent(let j): self = .job(j)
+        case .termExit(let x): self = .termExit(x)
         case .unknown: return nil
         }
     }

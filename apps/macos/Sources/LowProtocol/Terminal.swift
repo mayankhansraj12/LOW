@@ -233,4 +233,27 @@ public struct TermAttr: OptionSet, Hashable, Sendable {
     public static let italic = TermAttr(rawValue: 4)
     public static let underline = TermAttr(rawValue: 8)
     public static let reverse = TermAttr(rawValue: 16)
+    /// Crossed-out text (proposed, protocol section 16). A client that does not know the
+    /// bit draws the text plain.
+    public static let crossedOut = TermAttr(rawValue: 32)
+}
+
+/// `term.exit` (proposed, protocol section 16): the terminal program ended. The host has
+/// already closed the terminal view and resumed the session's updates; show the rich view.
+public struct TermExit: Codable, Hashable, Sendable {
+    public var id: SessionID
+    public var reason: Reason
+
+    public enum Reason: String, WireEnum {
+        /// `/gui` or `/tui` in the terminal view.
+        case gui
+        /// `/quit`, Ctrl+D or Ctrl+C on an empty prompt.
+        case quit
+        case unknown
+    }
+
+    public init(id: SessionID, reason: Reason) {
+        self.id = id
+        self.reason = reason
+    }
 }

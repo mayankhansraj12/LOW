@@ -61,6 +61,8 @@ public enum HostNotification: Codable, Hashable, Sendable {
     case termFrame(TermFrame)
     /// The whole job, each time it changes.
     case jobEvent(Job)
+    /// The terminal program ended (proposed, protocol section 16).
+    case termExit(TermExit)
     /// A notification this client does not know; ignore it.
     case unknown(method: String)
 
@@ -81,6 +83,7 @@ public enum HostNotification: Codable, Hashable, Sendable {
             self = .sessionUpdate(try c.decode(SessionUpdate.self, forKey: .params))
         case "term.frame": self = .termFrame(try c.decode(TermFrame.self, forKey: .params))
         case "job.event": self = .jobEvent(try c.decode(Job.self, forKey: .params))
+        case "term.exit": self = .termExit(try c.decode(TermExit.self, forKey: .params))
         default: self = .unknown(method: method)
         }
     }
@@ -100,6 +103,9 @@ public enum HostNotification: Codable, Hashable, Sendable {
         case .jobEvent(let j):
             try c.encode("job.event", forKey: .method)
             try c.encode(j, forKey: .params)
+        case .termExit(let x):
+            try c.encode("term.exit", forKey: .method)
+            try c.encode(x, forKey: .params)
         case .unknown(let method):
             try c.encode(method, forKey: .method)
             try c.encode(Empty(), forKey: .params)

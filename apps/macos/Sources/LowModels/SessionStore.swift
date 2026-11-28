@@ -116,6 +116,9 @@ import Observation
             models[update.id]?.apply(update)
         case .term(let frame):
             models[frame.id]?.apply(frame)
+        case .termExit(let exit):
+            // The host closed the terminal view already; show the rich view again.
+            models[exit.id]?.viewMode = .rich
         case .app(.sessionOpened(let id, _, _)):
             opened.insert(id)
         case .app(.sessionClosed(let id)):
