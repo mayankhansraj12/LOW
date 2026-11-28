@@ -2158,13 +2158,26 @@ pub(super) fn outcome(m: &mut AppModel, o: Outcome) -> Vec<Effect> {
         Outcome::ServerBinaryPicked(Some(path)) => vec![Effect::SetServerBinary(path)],
         Outcome::ServerBinaryPicked(None) => Vec::new(),
         Outcome::ServerBinarySet(Ok(())) => {
+            // "Locate…" in the model manager: it reads this computer again.
+            let models = if matches!(m.route, Route::Models(_)) {
+                super::reduce::reduce(
+                    m,
+                    super::action::AppAction::Ui(super::action::UiAction::Models(
+                        super::models::ModelsAction::Load,
+                    )),
+                )
+            } else {
+                Vec::new()
+            };
             let l = &mut m.onboarding.local;
             l.error = None;
             if l.probing.is_some() {
-                return Vec::new();
+                return models;
             }
             l.probing = Some(now);
-            vec![Effect::LoadLocal]
+            let mut fx = vec![Effect::LoadLocal];
+            fx.extend(models);
+            fx
         }
         Outcome::ServerBinarySet(Err(e)) => {
             m.onboarding.local.error = Some(e);

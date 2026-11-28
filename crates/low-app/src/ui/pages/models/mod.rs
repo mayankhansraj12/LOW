@@ -156,16 +156,24 @@ fn machine_card(ui: &mut Ui, s: &ModelsState, out: &mut Vec<UiAction>) {
         && o.machine.server_binary.is_none()
         && !s.loading
     {
-        let mut again = false;
+        // ui-spec.md 6.11: "How to install" copies the command onboarding shows,
+        // "Locate…" picks the program; the overview is read again once it is set.
+        let (mut install, mut locate) = (false, false);
         ui.add(
-            Banner::new(
-                BannerKind::Warning,
-                "llama.cpp was not found. Local models need it.",
-            )
-            .button("Check again", &mut again),
+            Banner::new(BannerKind::Warning, crate::ui::problems::LLAMA_MISSING)
+                .button("How to install", &mut install)
+                .button("Locate\u{2026}", &mut locate),
         );
-        if again {
-            out.push(UiAction::Models(ModelsAction::Load));
+        if install {
+            out.push(UiAction::Copy {
+                text: low_core::setup::install_command().to_string(),
+                said: "Copied the install command".into(),
+            });
+        }
+        if locate {
+            out.push(UiAction::Onboarding(
+                low_view::app::OnboardingAction::LocateServer,
+            ));
         }
         return;
     }

@@ -192,6 +192,32 @@ const GB: u64 = 1_000_000_000;
 // ---------------------------------------------------------------------------------------
 // The overview fixture: the outline of Installed, Catalog, Downloads and Running
 
+/// llama.cpp missing: the banner offers "How to install" (the command, copied) and
+/// "Locate…" (the program, picked), as ui-spec.md 6.11 lists.
+#[test]
+fn a_missing_llama_cpp_offers_how_to_install_and_locate() {
+    let (mut fresh, _) = fixture();
+    fresh.machine.server_binary = None;
+    let mut h = harness(Page::new(loaded(fresh, None)));
+    h.run();
+    assert!(
+        h.query_all_by_label_contains("llama.cpp was not found")
+            .next()
+            .is_some()
+    );
+    h.get_by_label("How to install").click();
+    h.run();
+    assert!(
+        h.state()
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::Copy(c) if c == low_core::setup::install_command()))
+    );
+    h.get_by_label("Locate\u{2026}").click();
+    h.run();
+    assert!(h.state().effects.contains(&Effect::PickServerBinary));
+}
+
 #[test]
 fn the_overview_fixture_yields_the_outline_of_each_view() {
     let (fresh, running) = fixture();
