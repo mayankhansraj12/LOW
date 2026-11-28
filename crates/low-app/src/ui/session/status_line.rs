@@ -94,6 +94,14 @@ pub fn status_line(
     let gap = t.space.sp8;
     let y = rect.center().y;
     let compact = ctx.content_rect().width() < t.layout.breakpoint_compact;
+    let activity = props.activity.unwrap_or_else(|| Activity::of(props.state));
+    let l = format::status_line(activity, props.state.phase_since.elapsed().as_secs_f64());
+    // The line's node before the meter's: it is read first, as it is drawn left of it.
+    let spoken = match props.hint {
+        Some(hint) => hint.to_string(),
+        None => l.spoken(),
+    };
+    resp.widget_info(|| WidgetInfo::labeled(Role::Status, true, &spoken));
 
     // Right: the meter, then the speeds or cost before it when there is room.
     let mprops = MeterProps {
@@ -116,8 +124,6 @@ pub fn status_line(
     let mut right_edge = meter_rect.left() - gap;
 
     // Left: the session's line, or a hint instead of it.
-    let activity = props.activity.unwrap_or_else(|| Activity::of(props.state));
-    let l = format::status_line(activity, props.state.phase_since.elapsed().as_secs_f64());
     let (glyph, text, detail, stops) = match props.hint {
         Some(hint) => (None, String::new(), hint.to_string(), false),
         None => (l.glyph, l.text.clone(), l.detail.clone(), l.stops),
@@ -207,10 +213,5 @@ pub fn status_line(
         ctx.request_repaint_after(Duration::from_secs_f64(next.max(0.05)));
     }
 
-    let spoken = match props.hint {
-        Some(hint) => hint.to_string(),
-        None => l.spoken(),
-    };
-    resp.widget_info(|| WidgetInfo::labeled(Role::Status, true, &spoken));
     resp
 }

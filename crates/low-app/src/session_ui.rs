@@ -345,13 +345,24 @@ impl SessionUi {
         self.session_keys(&ctx);
         self.drops(ui);
         let look = theme::look(ui);
+        let bg = look.colors().background;
+        // The dock is laid out first, to know what is left above it; the transcript's
+        // node comes first all the same, so assistive technology reads the conversation
+        // before the composer (reading order, 7.2).
+        let mut chat = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("chat")
+                .max_rect(ui.available_rect_before_wrap()),
+        );
         egui::Panel::bottom("dock")
-            .frame(egui::Frame::NONE.fill(look.colors().background))
+            .frame(egui::Frame::NONE.fill(bg))
             .show_separator_line(false)
             .show(ui, |ui| self.composer_area(ui));
-        egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(look.colors().background))
-            .show(ui, |ui| self.transcript_area(ui));
+        let rest = ui.available_rect_before_wrap();
+        ui.allocate_rect(rest, egui::Sense::hover());
+        let mut area = chat.new_child(egui::UiBuilder::new().max_rect(rest));
+        area.painter().rect_filled(rest, 0.0, bg);
+        self.transcript_area(&mut area);
     }
 
     /// Files and folders dropped on the chat area become `@path` mentions at the caret,
