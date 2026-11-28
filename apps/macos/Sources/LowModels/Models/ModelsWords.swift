@@ -20,9 +20,13 @@ public enum ModelsWords {
     /// The dialog of "Add from Hugging Face…": its title, its field and its main button.
     public static let lookUpTitle = "Add from Hugging Face"
     public static let lookUpField = "Repository or file address"
-    public static let lookUpDownload = "Download"
-    /// Why "Add a .gguf file…" cannot run: the host has no method that adds a file.
-    public static let addFileReason = "LOW cannot add a .gguf file from here yet."
+    public static let lookUp = "Look up"
+    public static let readingFiles = "Reading the file list"
+    public static let recommended = "Recommended"
+    /// The file table's button: "Download 6.0 GB".
+    public static func downloadSize(_ bytes: Int64) -> String {
+        "Download \(ModelsFormat.bytes(Int(bytes)))"
+    }
 
     // Model cards.
     public static let running = "Running"

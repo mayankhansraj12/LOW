@@ -40,6 +40,8 @@ import Observation
     }
     /// The catalog shows the models that are too big for this computer.
     public var showTooBig = false
+    /// "Add from Hugging Face…": its look-up's state.
+    public var lookup: Lookup = .idle
     /// "Check again" is asking the host to look at this computer.
     public private(set) var checking = false
     /// Catalog models and local models with a call of the user's in flight.
@@ -456,15 +458,56 @@ import Observation
         return overview.catalog.filter(CatalogRow.isTooBig).count
     }
 
-    /// "Download": `jobs.start` with the catalog id; the host picks the file that fits.
-    public func download(_ id: String) async {
+    /// "Download": `jobs.start` with the catalog id; the host picks the file that fits,
+    /// unless `file` names one.
+    public func download(_ id: String, file: String? = nil) async {
         busy.insert(id)
         defer { busy.remove(id) }
         do {
-            _ = try await jobs.start(.pull(spec: id))
+            _ = try await jobs.start(.pull(spec: id, file: file))
             ownProblem = nil
         } catch {
             ownProblem = "\(error)"
+        }
+    }
+
+    /// "Add a .gguf file…", once the file chooser picked one: `models.add_file`. The
+    /// model lists follow; the host's `models_changed` says so too.
+    public func addFile(_ path: String) async {
+        do {
+            _ = try await client.addModelFile(path)
+            ownProblem = nil
+        } catch {
+            ownProblem = "\(error)"
+        }
+        jobs.modelChoices.refresh()
+        await jobs.refreshOverviewIfLoaded()
+    }
+
+    /// The file table of "Add from Hugging Face…" (6.5): what the last look-up gave.
+    public enum Lookup: Hashable, Sendable {
+        case idle
+        /// "Reading the file list".
+        case reading(spec: String)
+        case files(spec: String, RepoFiles)
+        case failed(spec: String, message: String)
+    }
+
+    /// Look a repository up for "Add from Hugging Face…": `models.files`. An answer for a
+    /// spec that is no longer the one asked for is dropped.
+    public func lookUp(_ spec: String) async {
+        let spec = spec.trimmingCharacters(in: .whitespaces)
+        guard !spec.isEmpty else { return }
+        lookup = .reading(spec: spec)
+        do {
+            let files = try await client.repoFiles(spec)
+            if lookup == .reading(spec: spec) { lookup = .files(spec: spec, files) }
+        } catch let e as RPCError {
+            if lookup == .reading(spec: spec) { lookup = .failed(spec: spec, message: e.message) }
+        } catch {
+            if lookup == .reading(spec: spec) {
+                lookup = .failed(spec: spec, message: "\(error)")
+            }
         }
     }
 }

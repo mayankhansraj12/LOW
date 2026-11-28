@@ -98,10 +98,10 @@ public enum ModelsOutline {
         return (toggle ?? []) + [title, switcher.group] + switcher.segments
     }
 
-    /// "Add from Hugging Face…" and "Add a .gguf file…", which the host cannot serve yet.
+    /// "Add from Hugging Face…" and "Add a .gguf file…".
     public static let addButtons = [
         LowButton.descriptor(ModelsWords.addFromHuggingFace),
-        LowButton.descriptor(ModelsWords.addFile, isEnabled: false),
+        LowButton.descriptor(ModelsWords.addFile),
     ]
 
     /// The page's title.
@@ -245,6 +245,7 @@ public enum ModelsOutline {
             [
                 EmptyState.descriptor(ModelsWords.noModels, message: ModelsWords.noModelsText),
                 LowButton.descriptor(ModelsWords.browseCatalog),
+                LowButton.descriptor(ModelsWords.addFile),
             ]
         case .downloads:
             [EmptyState.descriptor(ModelsWords.noDownloads, message: ModelsWords.noDownloadsText)]

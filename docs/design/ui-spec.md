@@ -3741,6 +3741,10 @@ is the banner's sentence.
   numbers (the warning colour), hunk ranges as types and headers as keywords; the diff
   view itself (5.23) colours by line kind, not by class.
 - The self-test's report and its fields are described in `docs/app-perf.md` (10.5).
+- "Add a .gguf file…" (6.5) is never disabled. It opens the file chooser and adds the
+  file it picks at once (`models.add_file`); the dialog with the file's plan waits for a
+  host plan of a file on this computer. "Add from Hugging Face…" looks the address up
+  (`models.files`) and shows the catalog's file table, then "Download {size}".
 - A model card (6.5) reads as the mockup does: its name, its chips, its buttons, the meta
   line, then the memory bar (`image Memory`) and the facts.
 - The parity outlines keep only the differences 12.4 allows. The approval card's title is

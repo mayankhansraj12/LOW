@@ -85,7 +85,7 @@ struct ModelsViewTests {
             outline(models, .installed)
                 == head("Installed") + machine + [
                     "group | No local models yet | Pick one from the catalog. LOW chooses the file that fits this computer.",
-                    "button | Browse the catalog",
+                    "button | Browse the catalog", "button | Add a .gguf file…",
                     files,
                 ])
         #expect(
@@ -119,7 +119,7 @@ struct ModelsViewTests {
             outline(models, .installed)
                 == head("Installed") + machine + [
                     running, "button | Stop", "button | Benchmark", "button | Details", memory,
-                    "button | Add from Hugging Face…", "button | Add a .gguf file… | disabled",
+                    "button | Add from Hugging Face…", "button | Add a .gguf file…",
                     files,
                 ])
         #expect(

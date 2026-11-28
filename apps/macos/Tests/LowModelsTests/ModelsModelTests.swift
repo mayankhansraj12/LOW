@@ -168,6 +168,47 @@ struct ModelsModelTests {
         #expect(host.params(of: "models.stop").count == 2)
     }
 
+    @Test("Add a .gguf file adds it; Add from Hugging Face looks the repository up")
+    func addAndLookUp() async throws {
+        let overview = ModelsOverview(
+            machine: JobsFixture.machine(), installed: [JobsFixture.installed("granite-4.2-3b")])
+        let host = JobsFixture.host(overview)
+        host.on(RPC.ModelsAddFile.self) { _ in ModelAdded(id: "qwen3-4b-q4_k_m") }
+        let files = RepoFiles(
+            repo: "ibm-granite/granite-4.2-8b-GGUF",
+            files: [
+                RepoFile(label: "granite-4.2-8b-Q4_K_M.gguf", size: 4_920_000_000, fit: .fits),
+                RepoFile(
+                    label: "granite-4.2-8b-F16-00001-of-00002.gguf (2 parts)",
+                    size: 16_300_000_000, fit: .noFit),
+            ], recommended: 0, targetCtx: 65536)
+        host.on(RPC.ModelsFiles.self) { _ in files }
+        let models = ModelsModel(client: host, env: JobsFixture.env(defaultModel: nil))
+        await models.jobs.refreshOverview()
+
+        await models.addFile("/Users/demo/Downloads/Qwen3-4B-Q4_K_M.gguf")
+        #expect(
+            host.params(of: "models.add_file") == [
+                ["path": "/Users/demo/Downloads/Qwen3-4B-Q4_K_M.gguf"]
+            ])
+        #expect(models.problem == nil)
+        host.fail("models.add_file", .badParams, "notes.txt is not a readable GGUF file")
+        await models.addFile("notes.txt")
+        #expect(models.problem == "notes.txt is not a readable GGUF file")
+
+        await models.lookUp(" ibm-granite/granite-4.2-8b-GGUF ")
+        #expect(host.params(of: "models.files") == [["spec": "ibm-granite/granite-4.2-8b-GGUF"]])
+        #expect(models.lookup == .files(spec: "ibm-granite/granite-4.2-8b-GGUF", files))
+        #expect(files.files[1].file == "granite-4.2-8b-F16-00001-of-00002.gguf")
+        host.fail("models.files", .io, "someone/not-a-repo was not found on Hugging Face")
+        await models.lookUp("someone/not-a-repo")
+        #expect(
+            models.lookup
+                == .failed(
+                    spec: "someone/not-a-repo",
+                    message: "someone/not-a-repo was not found on Hugging Face"))
+    }
+
     @Test("Remove… deletes the model and its file; a refusal says why; the app asks first")
     func remove() async throws {
         let overview = ModelsOverview(
