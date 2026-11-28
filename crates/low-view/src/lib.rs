@@ -5,6 +5,7 @@ pub mod app;
 pub mod format;
 pub mod fuzzy;
 pub mod group;
+pub mod highlight;
 pub mod keymap;
 pub mod markdown;
 pub mod palette;
