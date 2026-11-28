@@ -4,7 +4,9 @@
 with the `low` command inside it as a helper. The app starts the helper as
 `low host --stdio` and talks to it as `docs/bridge-protocol.md` describes; the helper runs
 the sessions and the models, the app draws them. On Windows, Linux and older macOS the
-egui app (`low gui`) stays the graphical interface.
+egui app, the separate `low-app` program, is the graphical interface. Either way `low app`
+and `/app` in a terminal reach the app that runs (the helper listens on the app's socket
+and passes each request on as `host.external`), or start it.
 
 ```text
 LOW.app/Contents/Info.plist        from apps/macos/Support/Info.plist.in

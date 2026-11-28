@@ -33,8 +33,14 @@ the tools and the session log. Nothing else touches that state.
 - The engine broadcasts `Event`s: streamed text and reasoning, tool calls and results,
   approval requests, context-meter updates, notices.
 - `attach()` returns a `Snapshot` of everything so far plus a live event stream. That is
-  how `/gui` and `/tui` switch frontends mid-session without losing anything, and how
-  `low -p` runs the same engine headless.
+  how the app's terminal view and rich view share one session, and how `low -p` runs the
+  same engine headless.
+- `low` never draws a window; the desktop app is its own program, `low-app` (or `LOW.app`
+  on macOS). `low app [PATH] [--resume ID]` asks the running app over its local socket
+  (`low_core::ipc`) to open a folder or a session, or starts it. `/app` in the terminal
+  interface shuts the engine down so the session is saved and unlocked, hands the session
+  and any llama-server it started to the app, which resumes it and adopts the server
+  without reading the prompt again, and then exits.
 
 A turn: the user message enters the context, the engine builds a request (see
 [context.md](context.md)) and streams it from the provider. Tool calls are checked against
