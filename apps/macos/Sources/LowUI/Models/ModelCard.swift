@@ -5,8 +5,10 @@ import SwiftUI
 /// The title row has the model's id in `subheading`, its chips and, at the right, its small
 /// buttons; under it the meta line in `small` `text_muted`, the file in the mono font. When
 /// the host sends the plan's parts (11.4, D8) the memory-fit bar follows: the full bar for a
-/// running model, the thin plan bar for a stopped one. A running model's facts close it,
-/// under a `border_subtle` line: its speeds as Benchmark measured them, and its sessions.
+/// running model, the thin plan bar for a stopped one. In low-memory mode a stopped model
+/// whose plan leaves less than 1 GB of memory has a warning banner (10.3). A running
+/// model's facts close it, under a `border_subtle` line: its speeds as Benchmark measured
+/// them, and its sessions.
 struct ModelCard: View {
     let card: ModelsModel.Card
     let isBusy: Bool
@@ -26,6 +28,9 @@ struct ModelCard: View {
                     } else {
                         FitBar(MemoryPlan(memory), form: .plan)
                     }
+                }
+                if let warning = card.warning {
+                    Banner(warning, kind: .warning)
                 }
                 if !card.measured.isEmpty {
                     facts

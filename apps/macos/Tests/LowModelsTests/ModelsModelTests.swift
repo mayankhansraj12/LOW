@@ -351,6 +351,66 @@ struct ModelsModelTests {
         #expect(rows.last?.size == "63.4 GB")
     }
 
+    @Test("the machine line ends with llama.cpp's version when the host sends it")
+    func machineLine() {
+        var machine = JobsFixture.machine()
+        #expect(
+            ModelsModel.MachineSummary(machine).line
+                == "16 GB memory · Apple M5 · 10.6 GB usable for models")
+        machine.serverVersion = "b6123"
+        #expect(
+            ModelsModel.MachineSummary(machine).line
+                == "16 GB memory · Apple M5 · 10.6 GB usable for models · llama.cpp b6123")
+    }
+
+    @Test("in low-memory mode a stopped model whose plan leaves under 1 GB warns on its card")
+    func leavesLittle() async throws {
+        // 9000 MB available; a plan of 8386 MiB leaves 614 MB.
+        let plan = MemoryParts(
+            weightsMib: 6000, kvMib: 2000, computeMib: 386, budgetMib: 10_854, ctx: 32_768,
+            kv: "q8_0")
+        var big = JobsFixture.installed("big")
+        big.plan = plan
+        var small = JobsFixture.installed("small")
+        small.plan = MemoryParts(
+            weightsMib: 1000, kvMib: 200, computeMib: 100, budgetMib: 10_854, ctx: 32_768,
+            kv: "q8_0")
+        var huge = JobsFixture.installed("huge")
+        huge.plan = MemoryParts(
+            weightsMib: 9000, kvMib: 2000, computeMib: 100, budgetMib: 10_854, ctx: 32_768,
+            kv: "q8_0")
+        let overview = ModelsOverview(
+            machine: JobsFixture.machine(),
+            installed: [big, small, huge, JobsFixture.installed("none")])
+        func warnings(lowMemory: Bool, running: [RunningServer] = []) async -> [String?] {
+            var o = overview
+            o.running = running
+            let host = JobsFixture.host(o)
+            var hello = JobsFixture.env(defaultModel: nil).info.hello
+            hello?.lowMemory = lowMemory
+            let models = ModelsModel(client: host, env: .testing(hello: hello))
+            await models.jobs.refreshOverview()
+            return models.installedCards.map(\.warning)
+        }
+        let slow = "for everything else. LOW and other applications may become slow."
+        #expect(
+            await warnings(lowMemory: true) == [
+                "This model leaves 614 MB \(slow)", nil, "This model leaves 0 MB \(slow)", nil,
+            ])
+        // Not outside low-memory mode, and not on a running model.
+        #expect(await warnings(lowMemory: false) == [nil, nil, nil, nil])
+        let server = RunningServer(model: "big", pid: 1, port: 41231, started: 0, owned: true)
+        #expect(await warnings(lowMemory: true, running: [server]).first == .some(nil))
+        // A GPU of its own: the model does not take the system's memory.
+        var discrete = JobsFixture.machine()
+        discrete.gpus = [
+            Gpu(name: "RTX", backend: "cuda", totalMb: 24_000, freeMb: 20_000, unified: false)
+        ]
+        #expect(ModelsModel.leavesLittle(plan, on: discrete) == nil)
+        discrete.gpus[0].unified = true
+        #expect(ModelsModel.leavesLittle(plan, on: discrete) == 614)
+    }
+
     @Test("Check again and Locate… ask the host to look at this computer again")
     func checkAgain() async throws {
         let overview = ModelsOverview(machine: JobsFixture.machine(server: nil))

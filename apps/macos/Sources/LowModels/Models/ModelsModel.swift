@@ -243,6 +243,11 @@ import Observation
             // What the running server uses, else the plan for starting it (11.4, D8).
             memory: (server?.memory ?? installed.plan).map(MemoryParts.init))
         card.benchmarking = isBenchmarking(installed.id)
+        if server == nil, env.info.lowMemory, let machine = overview?.machine,
+            let left = Self.leavesLittle(installed.plan, on: machine)
+        {
+            card.warning = ModelsWords.leavesLittle(left)
+        }
         if server != nil {
             // A running model's facts (6.5): its speeds, then who uses it.
             let (reads, writes) = speeds(installed.id)
@@ -529,9 +534,27 @@ extension ModelsModel {
             var parts = ["\(ModelsFormat.wholeGB(machine.ramTotalMb)) memory"]
             if !machine.cpu.isEmpty { parts.append(machine.cpu) }
             parts.append("\(ModelsFormat.memory(machine.budgetMb)) usable for models")
+            // The llama-server's version, when the host could tell (12.5): "llama.cpp b6123".
+            if let version = machine.serverVersion, !version.isEmpty {
+                parts.append("llama.cpp \(version)")
+            }
             line = parts.joined(separator: " · ")
             serverPath = machine.serverBinary
         }
+    }
+
+    /// What a plan leaves of this computer's memory, in MiB, when it is under 1 GB (12.7):
+    /// `machine.ram_available_mb − plan.used_mib`, 0 when the plan needs more than is
+    /// available. Only on a computer whose models take the system's memory: one with no GPU
+    /// or a unified one. `nil`: no plan, a GPU of its own, or 1 GB or more is left.
+    public nonisolated static func leavesLittle(
+        _ plan: LowProtocol.MemoryParts?, on machine: Machine
+    ) -> Int? {
+        guard let plan, machine.gpus.isEmpty || machine.gpus.contains(where: \.unified) else {
+            return nil
+        }
+        let left = machine.ramAvailableMb - plan.usedMib
+        return left < 1024 ? max(0, left) : nil
     }
 
     /// A local model's card, on Installed and Running (6.5).
@@ -589,11 +612,13 @@ extension ModelsModel {
         public var server: RunningServer?
         /// The buttons the host serves, in order.
         public var actions: [Action]
-        /// The plan's parts for the memory-fit bar (5.10); `nil`: no bar. The overview
-        /// does not carry them yet (ui-spec 11.4, D8).
+        /// The plan's parts for the memory-fit bar (5.10); `nil`: no bar.
         public var memory: MemoryParts?
         /// A Benchmark runs: its button shows the spinner and cannot be pressed.
         public var benchmarking = false
+        /// A stopped model's warning banner in low-memory mode (10.3): "This model leaves
+        /// 614 MB for everything else. …"; `nil`: none.
+        public var warning: String?
         /// A running model's facts under a line: "Reads 118 tok/s", "Writes 12.4 tok/s",
         /// "Sessions 2 · 1 waiting".
         public var measured: [Fact] = []

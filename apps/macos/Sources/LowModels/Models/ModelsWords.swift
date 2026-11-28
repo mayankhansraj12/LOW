@@ -39,6 +39,12 @@ public enum ModelsWords {
     public static let onDisk = "on disk"
     /// A Benchmark that failed without saying why.
     public static let benchmarkFailed = "The model could not be measured."
+    /// The warning on a stopped model's card in low-memory mode (10.3, 12.7): what its
+    /// plan leaves of this computer's memory, in whole MB.
+    public static func leavesLittle(_ mb: Int) -> String {
+        "This model leaves \(max(0, mb)) MB for everything else. LOW and other applications "
+            + "may become slow."
+    }
 
     // The catalog.
     public static let download = "Download"
