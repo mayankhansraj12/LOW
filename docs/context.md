@@ -17,6 +17,16 @@ reminders are only ever added at the end. So:
 - Anthropic's prompt cache keeps hitting, and its newer models, which reject edited
   history, stay valid.
 
+Each provider caches in its own way, and LOW uses each one's standard mechanism.
+llama-server is sent `cache_prompt` and keeps the prefix in its slot's KV cache. Anthropic
+requests carry `cache_control` breakpoints on the system prompt and the conversation.
+OpenAI caches the longest prefix it has seen on its own, through the API key and the
+ChatGPT plan alike. LOW sends it `prompt_cache_key`, a hash of the session id that names
+no user, so a session's turns reach the same cache. If a route refuses the key, LOW drops
+it once and does not send it again. Other OpenAI-compatible servers (Ollama, LM Studio,
+OpenRouter, custom ones) get no cache fields. Every route's cached-token count feeds the
+context meter's "cache read".
+
 Notes for the model, such as a permission-mode change, a new pin, a line added to
 `LOW.md` or a warning about repeated tool calls, ride on the next message instead of
 being edited into the system prompt.
