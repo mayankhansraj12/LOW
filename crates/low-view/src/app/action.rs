@@ -3,6 +3,9 @@
 use super::layout::{InspectorTab, ViewMode};
 use super::model::{EngineState, ModelsView, SessionFacts, SettingsSection};
 use super::onboarding::{CloudProvider, JobPurpose, LocalInfo, OnboardingAction};
+use super::overlays::{PaletteAction, SwitcherAction};
+use crate::keymap::Action;
+use crate::palette::Section;
 use low_types::{
     AppEvent, JobId, JobSpec, OpenSession, Project, ProjectFlags, ProjectId, SessionId, SessionMeta,
 };
@@ -138,6 +141,52 @@ pub enum UiAction {
     /// From the "no model yet" banner: back to the model step of onboarding.
     SetUpModel,
     Onboarding(OnboardingAction),
+    /// The command palette (ui-spec.md 6.6).
+    Palette(PaletteAction),
+    /// The session switcher: Ctrl+Tab held.
+    Switcher(SwitcherAction),
+    /// An action of the keyboard map (7.1), from a key or the palette.
+    Invoke(Action),
+    /// LOW's window gained (`true`) or lost focus: notifications go to the operating system
+    /// only while it is in the background (6.7).
+    WindowFocus(bool),
+}
+
+/// Something the user asked for that the frontend does, because the model does not hold
+/// what it changes: the session on screen's own commands, focus and panes, the look,
+/// Settings. A frontend that cannot do one yet leaves it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Request {
+    /// An action of the keyboard map the model does not carry out itself.
+    Action(Action),
+    /// Run a slash command line in a session, as if sent from its composer: `/compact`,
+    /// `/mode plan`, `/effort high`.
+    Slash {
+        session: SessionId,
+        line: String,
+    },
+    /// Put text in a session's composer: a command that needs an argument (`/pin `).
+    Draft {
+        session: SessionId,
+        text: String,
+    },
+    /// Use this theme (and keep it in `ui.toml`).
+    Theme(String),
+    /// Text size in percent, a step of `[text_scale]` (`[app] text_scale`).
+    TextSize(u16),
+    /// Comfortable and compact density in turn (`[app] density`).
+    ToggleDensity,
+    /// The rewind dialog (6.10) on the session's last turn.
+    Rewind(SessionId),
+    Rename(SessionId),
+    Archive(SessionId),
+    CheckForUpdates,
+    RestartEngine,
+    /// Open Settings at a section, with a row highlighted.
+    OpenSettings {
+        section: Section,
+        row: Option<&'static str>,
+    },
 }
 
 /// A change made through the host, named for the message when it fails.
@@ -205,11 +254,24 @@ pub enum Outcome {
     },
 }
 
-/// A message for the operating system's attention mechanism (Dock bounce, taskbar flash).
-#[derive(Clone, Debug, PartialEq)]
+/// What the operating system is told about a session (ui-spec.md 6.7): a notification to
+/// post, replacing one about the same session, and notifications to take back. Posting
+/// while the window is in the background also asks the taskbar for attention once.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Notification {
+    /// "Approval needed"; empty when nothing is posted.
     pub title: String,
+    /// "Fix flaky parser test (api-server): edit tests/parser.rs".
     pub body: String,
+    /// The session it is about: a later notification about it replaces this one, and a
+    /// click on it opens it.
+    pub session: Option<SessionId>,
+    /// Post it with the operating system's notifications.
+    pub post: bool,
+    /// Take back what was posted about these sessions.
+    pub withdraw: Vec<SessionId>,
+    /// Play the notification sound (`[app.notify] sound`).
+    pub sound: bool,
 }
 
 /// Work for the frontend: host calls, dialogs, files, the clipboard.
@@ -279,4 +341,6 @@ pub enum Effect {
     RestartEngine,
     /// Show the folder of LOW's logs.
     OpenLogs,
+    /// What the frontend does for the model (see [`Request`]).
+    Request(Request),
 }

@@ -240,6 +240,10 @@ pub struct SavedState {
     /// Projects whose sessions are folded away in the sidebar.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub collapsed: Vec<ProjectId>,
+    /// Sessions in the order they were put on screen, the most recent first: the
+    /// switcher's and the palette's "Recent" order after a restart.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub recent: Vec<SessionId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowSize>,
     pub sidebar: SidebarState,
@@ -256,6 +260,7 @@ impl Default for SavedState {
             v: STATE_VERSION,
             active: None,
             collapsed: Vec::new(),
+            recent: Vec::new(),
             window: None,
             sidebar: SidebarState::default(),
             inspector: InspectorState::default(),
@@ -289,6 +294,7 @@ mod tests {
             v: STATE_VERSION,
             active: Some(SessionId("s2".into())),
             collapsed: vec![ProjectId("p1".into())],
+            recent: vec![SessionId("s2".into()), SessionId("s1".into())],
             window: Some(WindowSize {
                 width: 1200.0,
                 height: 800.0,

@@ -11,11 +11,13 @@
 mod action;
 mod layout;
 mod model;
+mod notify;
 mod onboarding;
+mod overlays;
 mod reduce;
 mod rows;
 
-pub use action::{ApiKey, AppAction, Effect, HostChange, Notification, Outcome, UiAction};
+pub use action::{ApiKey, AppAction, Effect, HostChange, Notification, Outcome, Request, UiAction};
 pub use layout::{
     InspectorState, InspectorTab, Layout, OpenRef, SavedState, SidebarState, ViewMode, WindowSize,
     clamp_width,
@@ -24,9 +26,14 @@ pub use model::{
     AppModel, Clock, EngineState, ModelsView, OpenRow, ProjectEntry, Route, SessionEntry,
     SessionFacts, SettingsSection, Starting, Toast, ToastAction,
 };
+pub use notify::{NotifyKind, NotifySettings, NotifyState, Standing, duration};
 pub use onboarding::{
     Check, CloudForm, CloudProvider, Download, JobPurpose, LocalForm, LocalInfo, Onboarding,
     OnboardingAction, ProjectForm, ServerForm, Source, Step, Suggestion,
+};
+pub use overlays::{
+    Offer, PaletteAction, PaletteState, RECENT_KEPT, SWITCHER_REVEAL_SECS, SwitcherAction,
+    SwitcherState,
 };
 pub use reduce::reduce;
 pub use rows::{RowState, matches, second_line, short_model};

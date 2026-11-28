@@ -6,8 +6,8 @@
 use crate::bus::{Bus, Inbound, OpenedView};
 use crate::setup::Setup;
 use low_core::host::Host;
-use low_types::{JobSpec, OpenSession, ProjectId};
-use low_view::app::{AppAction, Effect, HostChange, JobPurpose, Outcome};
+use low_types::{JobSpec, OpenSession, ProjectId, SessionId};
+use low_view::app::{AppAction, Effect, HostChange, JobPurpose, Notification, Outcome};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::mpsc;
@@ -28,6 +28,43 @@ impl Picker for NoPicker {
     }
     fn pick_model_file(&self) -> Option<PathBuf> {
         None
+    }
+}
+
+/// The operating system's notifications (ui-spec.md 6.7): the seam a notification crate
+/// fills. Posting replaces what was posted about the same session; a click should bring
+/// LOW to the front and dispatch `UiAction::SelectSession`.
+pub trait OsNotifications {
+    /// Post `n` (its `session` is the tag a later one replaces).
+    fn post(&self, n: &Notification);
+    /// Take back what was posted about a session.
+    fn withdraw(&self, session: &SessionId);
+}
+
+/// No notifications from the operating system yet: none of the crates that post them
+/// across Windows, Linux and macOS was added (see the E9 report), so only the taskbar's
+/// attention request reaches the system.
+pub struct NoOsNotifications;
+
+impl OsNotifications for NoOsNotifications {
+    fn post(&self, _: &Notification) {}
+    fn withdraw(&self, _: &SessionId) {}
+}
+
+/// Tell the operating system: post and withdraw through `os`, and while the window is in
+/// the background ask the taskbar (or the Dock) for attention once per notification.
+pub fn notify(ctx: &egui::Context, n: &Notification, os: &dyn OsNotifications) {
+    for id in &n.withdraw {
+        os.withdraw(id);
+    }
+    if !n.post {
+        return;
+    }
+    os.post(n);
+    if !ctx.input(|i| i.focused) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+            egui::UserAttentionType::Informational,
+        ));
     }
 }
 
@@ -151,15 +188,7 @@ impl Executor {
             | Effect::SetDefaultModel(_)) => {
                 let _ = self.writes.send(e);
             }
-            Effect::Notify(_) => {
-                // Until OS notifications exist: bounce the Dock icon or flash the taskbar
-                // when the window is not in front.
-                if !ctx.input(|i| i.focused) {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
-                        egui::UserAttentionType::Informational,
-                    ));
-                }
-            }
+            Effect::Notify(n) => notify(ctx, &n, &NoOsNotifications),
             Effect::Copy(text) => ctx.copy_text(text),
             Effect::RenameSession { project, id, title } => self.blocking(move |h, _| {
                 let result = h.rename_session(&project, &id, &title);
@@ -192,6 +221,8 @@ impl Executor {
             // start again; there is nothing to do until one exists.
             Effect::RestartEngine => {}
             Effect::SaveState => {}
+            // The shell takes these before they get here (`Shell::request`).
+            Effect::Request(_) => {}
         }
         None
     }

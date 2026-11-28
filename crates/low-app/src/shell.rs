@@ -194,6 +194,11 @@ impl Shell {
                 &ctx,
             );
         }
+        // Notifications go to the operating system only while LOW is in the background.
+        let focused = ctx.input(|i| i.focused);
+        if focused != self.model.notify.focused {
+            self.apply(AppAction::Ui(UiAction::WindowFocus(focused)), &ctx);
+        }
         self.drain(&ctx);
         let r = ctx
             .input(|i| i.viewport().inner_rect)

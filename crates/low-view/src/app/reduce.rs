@@ -1,6 +1,6 @@
 //! [`reduce`]: the only place the app model changes.
 
-use super::action::{ApiKey, AppAction, Effect, HostChange, Notification, Outcome, UiAction};
+use super::action::{ApiKey, AppAction, Effect, HostChange, Outcome, UiAction};
 use super::layout::{InspectorTab, WindowSize, clamp_width};
 use super::model::{AfterAdd, AppModel, Clock, EngineState, OpenRow, Route, Starting, ToastAction};
 use super::onboarding::{
@@ -8,6 +8,7 @@ use super::onboarding::{
     Step,
 };
 use crate::group::{Pane, WidthClass};
+use super::{notify, overlays};
 use low_types::{
     AppEvent, JobEvent, JobId, JobSpec, KeyCheck, KeyCheckResult, Level, ModelList, OpenSession,
     ProjectFlags, ProjectId, PulledModel, SessionId, SessionStatus,
@@ -18,7 +19,8 @@ const EARLY_JOBS: usize = 16;
 
 /// Apply one action to the model and return the work it asks for, in order.
 pub fn reduce(m: &mut AppModel, action: AppAction) -> Vec<Effect> {
-    match action {
+    let before = m.active.clone();
+    let mut fx = match action {
         AppAction::Host(e) => host(m, e),
         AppAction::Ui(a) => ui(m, a),
         AppAction::Done(o) => done(m, o),
@@ -60,7 +62,12 @@ pub fn reduce(m: &mut AppModel, action: AppAction) -> Vec<Effect> {
             }
             Vec::new()
         }
+    };
+    // A session that came on screen: the order of use, and its notification withdrawn.
+    if m.active != before {
+        fx.extend(overlays::shown(m));
     }
+    fx
 }
 
 fn on_screen(m: &AppModel, id: &SessionId) -> bool {
@@ -103,7 +110,7 @@ fn host(m: &mut AppModel, e: AppEvent) -> Vec<Effect> {
                 m.statuses.insert(id.clone(), SessionStatus::Idle);
                 m.details.remove(&id);
             }
-            Vec::new()
+            notify::closed(m, &id)
         }
         AppEvent::Status { id, status, detail } => {
             let previous = m.status(&id);
@@ -113,27 +120,14 @@ fn host(m: &mut AppModel, e: AppEvent) -> Vec<Effect> {
                 status
             };
             m.statuses.insert(id.clone(), shown);
-            match detail.filter(|_| shown != SessionStatus::Idle) {
+            match detail.clone().filter(|_| shown != SessionStatus::Idle) {
                 Some(d) => m.details.insert(id.clone(), d),
                 None => m.details.remove(&id),
             };
             if m.clock.unix > 0 {
                 m.activity.insert(id.clone(), m.clock.unix);
             }
-            let what = match status {
-                SessionStatus::NeedsApproval => Some("needs your approval"),
-                SessionStatus::Asked => Some("has a question for you"),
-                SessionStatus::Finished => Some("finished"),
-                SessionStatus::Failed => Some("stopped with an error"),
-                _ => None,
-            };
-            match what {
-                Some(what) if previous != status => vec![Effect::Notify(Notification {
-                    title: m.title(&id),
-                    body: format!("The session {what}."),
-                })],
-                _ => Vec::new(),
-            }
+            notify::status(m, &id, previous, status, detail.as_deref())
         }
         AppEvent::Titled { id, title } => {
             for list in m.sessions.values_mut() {
@@ -334,7 +328,7 @@ fn close_sidebar_drawer(m: &mut AppModel) {
 }
 
 /// Put a session on screen, resuming it if no engine runs for it.
-fn select(m: &mut AppModel, project: ProjectId, id: SessionId) -> Vec<Effect> {
+pub(super) fn select(m: &mut AppModel, project: ProjectId, id: SessionId) -> Vec<Effect> {
     m.starting = None;
     if m.open_row(&id).is_none() {
         m.open.push(OpenRow {
@@ -357,6 +351,16 @@ fn select(m: &mut AppModel, project: ProjectId, id: SessionId) -> Vec<Effect> {
 }
 
 fn new_session(m: &mut AppModel, project: ProjectId) -> Vec<Effect> {
+    let model = m.new_session_model.clone();
+    new_session_with(m, project, model)
+}
+
+/// A new session in a project, with a model of its own (`None`: the default).
+pub(super) fn new_session_with(
+    m: &mut AppModel,
+    project: ProjectId,
+    model: Option<String>,
+) -> Vec<Effect> {
     if m.engine.is_down() {
         // "New session" is disabled while the engine is down (ui-spec.md 6.11).
         return Vec::new();
@@ -372,10 +376,7 @@ fn new_session(m: &mut AppModel, project: ProjectId) -> Vec<Effect> {
     if busy {
         return Vec::new();
     }
-    let req = OpenSession::New {
-        project,
-        model: m.new_session_model.clone(),
-    };
+    let req = OpenSession::New { project, model };
     m.opening.push(req.clone());
     vec![Effect::Open(req)]
 }
@@ -479,7 +480,7 @@ fn pane_width(current: &mut f32, pane: Pane, w: f32) -> Vec<Effect> {
     vec![Effect::SaveState]
 }
 
-fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
+pub(super) fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
     match a {
         UiAction::SelectSession { project, id } => select(m, project, id),
         UiAction::NewSession(project) => match project.or_else(|| m.current_project().cloned()) {
@@ -700,6 +701,10 @@ fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
             models_page_effects(m)
         }
         UiAction::Onboarding(a) => onboarding(m, a),
+        UiAction::Palette(a) => overlays::palette(m, a),
+        UiAction::Switcher(a) => overlays::switcher(m, a),
+        UiAction::Invoke(a) => overlays::invoke(m, a),
+        UiAction::WindowFocus(focused) => notify::focus(m, focused),
     }
 }
 
@@ -1504,7 +1509,11 @@ mod tests {
                 detail: None,
             },
         );
-        assert!(matches!(&fx[..], [Effect::Notify(n)] if n.body.contains("approval")));
+        // LOW is in front: a toast rather than the operating system's notification.
+        assert!(fx.is_empty());
+        let toast = m.toasts.back().unwrap();
+        assert_eq!(toast.title.as_deref(), Some("Approval needed"));
+        assert_eq!(toast.action.as_ref().map(|a| a.label.as_str()), Some("Show"));
         let side = m.sidebar();
         let a1 = side[0].sessions.iter().find(|s| s.id == sid("a1")).unwrap();
         assert_eq!(a1.status, SessionStatus::NeedsApproval);

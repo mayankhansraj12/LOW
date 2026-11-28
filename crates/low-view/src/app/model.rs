@@ -6,6 +6,9 @@ use super::onboarding::{JobPurpose, Onboarding, Step};
 use super::rows::{self, RowState};
 use crate::state::AppState;
 use crate::tokens::Tokens;
+use super::notify::NotifyState;
+use super::overlays::{PaletteState, RECENT_KEPT, SwitcherState};
+use crate::keymap::Keymap;
 use low_types::{
     JobEvent, JobId, Level, OpenSession, Project, ProjectId, SessionId, SessionMeta, SessionStatus,
     TodoStatus,
@@ -77,6 +80,8 @@ pub struct ToastAction {
 pub struct Toast {
     pub id: u64,
     pub level: Level,
+    /// A title over the text, for notifications: "Approval needed".
+    pub title: Option<String>,
     pub text: String,
     /// When it goes away, on the [`AppAction::Tick`] clock; `None` = when dismissed.
     pub until: Option<f64>,
@@ -262,6 +267,14 @@ pub struct AppModel {
     pub(crate) jobs: HashMap<JobId, JobPurpose>,
     /// Jobs that finished before the app heard they had started (results kept briefly).
     pub(crate) early: HashMap<JobId, JobEvent>,
+    /// The chords of the keyboard map in effect (7.1).
+    pub keymap: Keymap,
+    pub palette: PaletteState,
+    pub switcher: SwitcherState,
+    /// Sessions in the order they were put on screen, the most recent first.
+    pub recent: Vec<SessionId>,
+    /// What notifications keep: settings, focus, what stands for each session (6.7).
+    pub notify: NotifyState,
     next_toast: u64,
 }
 
@@ -301,6 +314,11 @@ impl AppModel {
             after_add: None,
             jobs: HashMap::new(),
             early: HashMap::new(),
+            keymap: Keymap::default(),
+            palette: PaletteState::default(),
+            switcher: SwitcherState::default(),
+            recent: Vec::new(),
+            notify: NotifyState::default(),
             next_toast: 1,
         }
     }
@@ -312,6 +330,7 @@ impl AppModel {
         self.layout.sidebar = saved.sidebar;
         self.layout.inspector = saved.inspector;
         self.collapsed.extend(saved.collapsed.iter().cloned());
+        self.recent = saved.recent.iter().take(RECENT_KEPT).cloned().collect();
         for r in &saved.open {
             if !self.open.iter().any(|o| o.id == r.id) {
                 self.open.push(OpenRow {
@@ -345,6 +364,7 @@ impl AppModel {
             v: STATE_VERSION,
             active: self.active.clone(),
             collapsed: self.collapsed.iter().cloned().collect(),
+            recent: self.recent.clone(),
             window: self.layout.window,
             sidebar: self.layout.sidebar,
             inspector: self.layout.inspector,
@@ -577,6 +597,7 @@ impl AppModel {
         self.toasts.push_back(Toast {
             id,
             level,
+            title: None,
             text,
             until,
             action,
@@ -585,6 +606,30 @@ impl AppModel {
         // Three at most: a fourth removes the oldest (ui-spec.md 5.15).
         while self.toasts.len() > Tokens::get().layout.toast_max {
             self.toasts.pop_front();
+        }
+        Some(id)
+    }
+
+    /// A notification shown as a toast: a title, the text, and "Show", which opens the
+    /// session (ui-spec.md 6.7). Returns its id.
+    pub(crate) fn session_toast(
+        &mut self,
+        level: Level,
+        title: &str,
+        text: String,
+        project: ProjectId,
+        session: SessionId,
+    ) -> Option<u64> {
+        let show = ToastAction {
+            label: "Show".into(),
+            then: UiAction::SelectSession {
+                project,
+                id: session,
+            },
+        };
+        let id = self.toast_with(level, text, Some(show))?;
+        if let Some(t) = self.toasts.iter_mut().find(|t| t.id == id) {
+            t.title = Some(title.to_string());
         }
         Some(id)
     }
