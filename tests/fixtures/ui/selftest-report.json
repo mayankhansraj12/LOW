@@ -12,6 +12,7 @@
     {"case": "terminal", "idle_2s": 0, "input_2s": 0},
     {"case": "models", "idle_2s": 0, "input_2s": 2},
     {"case": "settings", "idle_2s": 0, "input_2s": 0},
+    {"case": "usage", "idle_2s": 0, "input_2s": 0},
     {"case": "background", "idle_2s": 0, "input_2s": 0}
   ]
 }
