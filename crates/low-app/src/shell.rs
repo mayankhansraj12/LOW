@@ -151,6 +151,11 @@ impl Shell {
         self.exec.host()
     }
 
+    /// Where work outside the frame loop sends its actions (the app's socket, `fx_ipc`).
+    pub fn bus(&self) -> Bus {
+        self.bus.clone()
+    }
+
     /// The view of the session on screen.
     pub fn active_view(&mut self) -> Option<&mut SessionUi> {
         let id = self.model.active.clone()?;

@@ -560,6 +560,10 @@ pub fn main(args: Vec<String>, process_start: Instant) -> anyhow::Result<ExitCod
     let folder = folder
         .map(|f| std::fs::canonicalize(&f).with_context(|| format!("cannot open {}", f.display())))
         .transpose()?;
+    // Another app runs already: it takes what this one was started with.
+    if crate::fx_ipc::forward(&rt, &paths, folder.as_deref()) {
+        return Ok(ExitCode::SUCCESS);
+    }
     // Onboarding when there is no config.toml or no default model in it.
     let has_model = paths.config_file().exists() && cfg.default_model.is_some();
     // Keys live in the OS keychain (unless LOW_KEYCHAIN=off); it is not touched until a
@@ -593,6 +597,8 @@ pub fn main(args: Vec<String>, process_start: Instant) -> anyhow::Result<ExitCod
         // As if picked with "Open folder…": add it and start a session there.
         shell.dispatch(AppAction::Done(Outcome::FolderPicked(Some(f))));
     }
+    // `low app` and `/app` reach this app while it runs.
+    let _listener = crate::fx_ipc::listen(rt.handle(), &paths, shell.bus());
     run_shell(shell, saved.window, &rt, host, None)?;
     Ok(ExitCode::SUCCESS)
 }

@@ -29,6 +29,7 @@ pub mod sidebar_foot;
 pub mod switcher;
 pub mod theme;
 pub mod toasts;
+pub mod trust;
 pub mod widgets;
 
 pub use frame::{frame, shortcuts};

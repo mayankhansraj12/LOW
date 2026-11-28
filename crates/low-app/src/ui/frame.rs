@@ -258,6 +258,7 @@ pub fn frame(
     }
     dialogs(&ctx, model, cache, &mut out);
     plan_welcome(&ctx, model, &mut out);
+    super::trust::dialog(&ctx, model, &mut out);
     out
 }
 
