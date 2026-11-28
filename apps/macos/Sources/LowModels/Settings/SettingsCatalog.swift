@@ -13,6 +13,8 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Hashable, Senda
     case providers
     case localModels = "local_models"
     case permissions
+    /// MCP servers.
+    case mcp
     case keybindings
     case context
     case projects
@@ -29,6 +31,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Hashable, Senda
         case .providers: "Providers"
         case .localModels: "Local models"
         case .permissions: "Permissions"
+        case .mcp: "MCP servers"
         case .keybindings: "Keybindings"
         case .context: "Context"
         case .projects: "Projects"
@@ -45,6 +48,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Hashable, Senda
         case .providers: "key"
         case .localModels: "chip"
         case .permissions: "shield"
+        case .mcp: "server"
         case .keybindings: "keyboard"
         case .context: "context"
         case .projects: "folder"
@@ -386,6 +390,20 @@ public enum SettingsCatalog {
             detail: "Auto mode exists only when LOW is started with `--dangerously-auto`.",
             control: .radioCards(modeChoices), store: .config("permissions.default_mode")),
         SettingRow(
+            "sandbox.enabled", .permissions, group: "Sandbox",
+            label: "Run commands in the OS sandbox",
+            detail: "Commands can write only to the project, LOW's session and temporary "
+                + "folders and the folders below.",
+            control: .bool, store: .config("sandbox.enabled")),
+        SettingRow(
+            "sandbox.network", .permissions, group: "Sandbox",
+            label: "Let sandboxed commands use the network",
+            control: .bool, store: .config("sandbox.network")),
+        SettingRow(
+            "sandbox.status", .permissions, group: "Sandbox", label: "Sandbox status",
+            detail: "A change applies to sessions opened afterwards.", control: .fact,
+            store: .none),
+        SettingRow(
             "permissions.allow", .permissions, group: "Rules", label: "Allow", control: .rules,
             store: .config("permissions.allow")),
         SettingRow(
@@ -502,6 +520,9 @@ public enum SettingsCatalog {
 
     static let about: [SettingRow] = [
         SettingRow("about.version", .about, label: "Version", control: .fact, store: .none),
+        SettingRow(
+            "about.updates", .about, label: "Check for updates", control: .actions,
+            store: .none),
         SettingRow("about.license", .about, label: license, control: .fact, store: .none),
         SettingRow(
             "about.links", .about, label: "Documentation, Source, Report a problem",

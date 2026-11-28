@@ -141,8 +141,9 @@ import Observation
     /// The permission mode, as last asked for.
     public var mode: PermissionMode { requestedMode ?? status?.mode ?? .ask }
 
-    /// `Hello.auto_allowed`: Auto may be chosen.
-    public var autoAllowed: Bool { env.info.hello?.autoAllowed ?? false }
+    /// Auto may be chosen: the session's `Status.auto_allowed` first, then
+    /// `Hello.auto_allowed`.
+    public var autoAllowed: Bool { status?.autoAllowed ?? env.info.hello?.autoAllowed ?? false }
 
     /// `provider/model`.
     public var model: String { status?.model ?? "" }

@@ -30,8 +30,8 @@ struct ComponentsNamesTests {
         #expect(
             SettingsSection.allCases.map(\.title) == [
                 A11y.general, A11y.appearance, A11y.providers, A11y.localModels,
-                A11y.permissions, A11y.keybindings, A11y.context, A11y.projects, A11y.advanced,
-                A11y.about,
+                A11y.permissions, A11y.mcpServers, A11y.keybindings, A11y.context,
+                A11y.projects, A11y.advanced, A11y.about,
             ])
         #expect(
             ModelsModel.Tab.allCases.map(\.label) == [

@@ -140,6 +140,7 @@ struct SettingsContent: View {
         case .providers: ProvidersPage(model: model)
         case .localModels: LocalModelsPage(model: model)
         case .permissions: PermissionsPage(model: model)
+        case .mcp: McpPage(model: model)
         case .keybindings: KeybindingsPage(model: model)
         case .context: ContextPage(model: model)
         case .projects: ProjectsPage(model: model)

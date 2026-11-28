@@ -11,6 +11,17 @@ struct PermissionsPage: View {
     var body: some View {
         DefaultModeGroup(model: model)
         VStack(alignment: .leading, spacing: Tokens.Space.sp8) {
+            SettingsGroupTitle("Sandbox")
+            Card {
+                CatalogRow(model, "sandbox.enabled")
+                CardDivider()
+                CatalogRow(model, "sandbox.network")
+            }
+            if let row = SettingsCatalog.row("sandbox.status") {
+                SettingsNote(row.detail ?? "")
+            }
+        }
+        VStack(alignment: .leading, spacing: Tokens.Space.sp8) {
             SettingsGroupTitle("Rules")
             SettingsNote(SettingsCatalog.rulesHelp)
         }

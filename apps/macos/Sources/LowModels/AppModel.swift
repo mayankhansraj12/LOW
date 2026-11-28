@@ -826,7 +826,8 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         guard let model = selection.flatMap({ sessions.model(for: $0) }),
             let mode = model.status.status?.mode
         else { return }
-        let next = ModeCycle.next(after: mode, autoAllowed: env.info.hello?.autoAllowed ?? false)
+        let auto = model.status.status?.autoAllowed ?? env.info.hello?.autoAllowed ?? false
+        let next = ModeCycle.next(after: mode, autoAllowed: auto)
         do {
             try await client.op(model.id, .setMode(next))
         } catch {

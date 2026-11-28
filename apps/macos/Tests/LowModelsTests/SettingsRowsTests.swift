@@ -91,6 +91,8 @@ struct RowCase: Sendable, CustomTestStringConvertible {
         .set("local.gpu_headroom_mib", .value(2048), 2048),
         // Permissions
         .set("permissions.default_mode", .choose("Accept edits"), "accept-edits"),
+        .set("sandbox.enabled", .toggle(true), true),
+        .set("sandbox.network", .toggle(true), true),
         .set(
             "permissions.allow",
             .act { model in

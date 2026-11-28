@@ -28,7 +28,8 @@ extension AppModel {
                 ?? env.info.commands)
         let status = selection.flatMap { sessions.model(for: $0)?.status.status }
         catalog.options[.mode] = PaletteOption.modes(
-            auto: env.info.hello?.autoAllowed ?? false, current: status?.mode)
+            auto: status?.autoAllowed ?? env.info.hello?.autoAllowed ?? false,
+            current: status?.mode)
         catalog.options[.effort] = PaletteOption.efforts.map {
             var option = $0
             option.isCurrent =

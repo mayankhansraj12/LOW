@@ -591,7 +591,8 @@ impl SessionUi {
         let choices = self.choices();
         let mut props = ComposerProps::new(&self.state);
         props.models = &choices;
-        props.auto_allowed = self.auto_allowed;
+        // The session says whether it offers auto mode; the app's start flag is the fallback.
+        props.auto_allowed = self.state.auto_allowed.unwrap_or(self.auto_allowed);
         props.chat_height = ctx.content_rect().height();
         props.dragged_files = self.dragged;
         props.files = files.as_deref().map(Vec::as_slice);
