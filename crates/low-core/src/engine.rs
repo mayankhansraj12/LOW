@@ -8294,7 +8294,9 @@ mod tests {
             },
         );
         let (_s, mut rx) = handle.attach().await.unwrap();
-        handle.send(Op::UserMessage { text: "file it".into() });
+        handle.send(Op::UserMessage {
+            text: "file it".into(),
+        });
         let mut asked = Vec::new();
         run_until_finished(&mut rx, &handle, |r| {
             asked.push(r.clone());
@@ -8305,7 +8307,10 @@ mod tests {
         assert_eq!(asked[0].kind, low_types::ToolKind::Mcp);
         assert_eq!(asked[0].title, "mcp github:create_issue");
         let preview = asked[0].preview.clone().unwrap_or_default();
-        assert!(preview.contains("\"title\": \"Parser rejects 007\""), "{preview}");
+        assert!(
+            preview.contains("\"title\": \"Parser rejects 007\""),
+            "{preview}"
+        );
         handle.send(Op::Shutdown);
 
         // A sub-agent never gets them, though its engine is handed the source.
