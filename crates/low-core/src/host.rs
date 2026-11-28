@@ -3452,4 +3452,30 @@ mod tests {
         assert!(host.project(&p.id).unwrap().missing);
         let _ = std::fs::remove_dir_all(&home);
     }
+
+    #[tokio::test]
+    async fn a_session_in_a_folder_that_is_gone_opens_with_its_problem() {
+        let (home, _paths) = home_with("folder-gone", "");
+        let (host, _rx) = start(&home);
+        let dir = home.join("proj");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = host.add_project(&dir).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let s = host
+            .open(OpenSession::New {
+                project: p.id.clone(),
+                model: None,
+            })
+            .await
+            .unwrap();
+        let (snap, _) = s.engine.attach().await.unwrap();
+        assert_eq!(
+            snap.problem,
+            Some(low_types::SessionProblem::FolderMissing {
+                path: Paths::pretty(&p.path)
+            })
+        );
+        host.close(&s.id);
+        let _ = std::fs::remove_dir_all(&home);
+    }
 }
