@@ -79,8 +79,14 @@ struct WorkspaceDetail: View {
         VStack(spacing: 0) {
             AppBannerView(model: model)
             if model.route == .models {
-                ModelsView(model: model.models)
-                    .onExitCommand { model.back() }
+                // Its head holds the sidebar toggle; Esc goes back to the sessions; "Start
+                // a session" after a download starts one with that model.
+                ModelsView(
+                    model: model.models,
+                    sidebar: Binding(
+                        get: { model.window.sidebarOpen }, set: { model.window.setSidebar($0) }),
+                    onExit: { model.back() },
+                    onStartSession: { name in Task { await model.newSession(model: name) } })
             } else {
                 switch model.chatArea {
                 case .session(let id):

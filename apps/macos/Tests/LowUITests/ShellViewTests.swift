@@ -256,6 +256,27 @@ struct ShellViewTests {
         #expect(!app.window.inspectorOpen)
     }
 
+    @Test("the model manager: ⇧⌘M from the menu, the inspector's link on Running, Esc back")
+    func modelManager() async throws {
+        let api: ProjectID = "api"
+        let fake = host([project(api, "api-server")], [api: [row("s1", "One", .idle)]])
+        let app = await app(fake, now: Date(timeIntervalSince1970: TimeInterval(now)))
+        await app.select("s1")
+        #expect(
+            AppMenu.item(.models)?.shortcut(keymap)
+                == KeyChord(.character("m"), [.shift, .command]))
+        AppMenu.perform(.models, on: app)
+        #expect(app.route == .models)
+        let lines = WorkspaceOutline.lines(app, keymap: keymap)
+        #expect(lines.contains("heading | Local models"))
+        #expect(lines.contains("button | Local models | selected"))
+        app.back()
+        #expect(app.route == .workspace)
+        let session = try #require(app.sessions.model(for: "s1"))
+        session.inspector.onOpenModels?()
+        #expect(app.route == .models && app.models.tab == .running)
+    }
+
     @Test("the palette's choices go to the shell's actions; the rest are listed")
     func paletteRoutes() {
         #expect(PaletteRoute.of(.action("view.sidebar")) == .command(.sidebar))

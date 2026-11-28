@@ -12,8 +12,13 @@ enum WorkspaceOutline {
         var out: [A11yDescriptor] = []
         if let banner = model.appBanner { out += BannerWords.app(banner).descriptors }
         out += sidebar(model, keymap: keymap)
+        if model.route == .models {
+            // The model manager's page in place of the header and the chat area.
+            out += ModelsOutline.page(
+                model.models, canStartSession: true, sidebar: model.window.sidebarOpen)
+            return out.map(\.description)
+        }
         out += HeaderContent.descriptors(model, keymap: keymap)
-        if model.route == .models { return out.map(\.description) + ["page | Local models"] }
         switch model.chatArea {
         case .session(let id), .problem(let id, _):
             if let banner = model.sessionBanner(for: id) {

@@ -441,8 +441,9 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
     // MARK: New sessions and projects
 
     /// "New session" (⌘N): in the project of the selected session, else in the most
-    /// recently used one; with no project, the folder chooser first.
-    public func newSession(in project: ProjectID? = nil) async {
+    /// recently used one; with no project, the folder chooser first. `model` replaces the
+    /// default model ("Start a session" after a download).
+    public func newSession(in project: ProjectID? = nil, model chosen: String? = nil) async {
         guard host == .connected else { return }
         let target =
             project ?? selection.flatMap { sidebar.project(of: $0) }
@@ -451,14 +452,14 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             await addProject(thenStartSession: true)
             return
         }
-        let model = env.info.hello?.defaultModel ?? ""
+        let model = chosen ?? env.info.hello?.defaultModel ?? ""
         let placeholder = sidebar.addPlaceholder(project: target, model: model, now: now)
         route = .workspace
         await select(placeholder.id)
         opening[target, default: 0] += 1
         defer { opening[target, default: 1] -= 1 }
         do {
-            let opened = try await client.openSession(.new(project: target))
+            let opened = try await client.openSession(.new(project: target, model: chosen))
             sessions.markOpened(opened.id)
             sidebar.addOpened(opened.id, project: opened.project, model: opened.model, now: now)
             sidebar.removePlaceholder(placeholder.id)
