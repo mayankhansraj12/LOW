@@ -22,6 +22,7 @@
 //! question, an option button per answer with its digit, and "Or type an answer below.".
 
 use super::composer::take_key;
+use super::md;
 use crate::OpSink;
 use crate::ui::a11y::{self, names};
 use crate::ui::icons::{self, Glyph, Icon};
@@ -41,7 +42,7 @@ use low_types::{
 };
 use low_view::AppState;
 use low_view::format::{self, DiffKind};
-use low_view::markdown::{self, BlockKind};
+use low_view::markdown;
 use low_view::tokens::Tokens;
 
 /// The header is 40 high (ui-spec.md 5.21).
@@ -1040,59 +1041,25 @@ fn plan_card(
     resp.response
 }
 
-/// A plan in markdown, as plain blocks: headings, items with their markers, paragraphs and
-/// code. (The transcript's renderer draws markdown in full.)
-fn plan_text(ui: &mut Ui, look: &Look, md: &str) {
-    let t = look.tokens();
-    let c = look.colors();
+/// A plan in markdown, drawn by the transcript's renderer (`md`): headings, lists, code
+/// blocks with their Copy button, tables and quotes.
+fn plan_text(ui: &mut Ui, look: &Look, text: &str) {
     let w = ui.available_width();
-    ui.spacing_mut().item_spacing.y = t.space.sp6;
-    for b in markdown::parse(md) {
-        let (ty, color, indent, prefix) = match &b.kind {
-            BlockKind::Heading(_) => (Type::BodyStrong, c.text_strong, 0.0, String::new()),
-            BlockKind::Item { depth, marker } => (
-                Type::Body,
-                c.text,
-                t.space.sp20 * f32::from(*depth),
-                format!("{marker} "),
-            ),
-            BlockKind::Code { .. } => (Type::Code, c.code, 0.0, String::new()),
-            BlockKind::Rule => continue,
-            _ => (Type::Body, c.text, 0.0, String::new()),
-        };
-        let mut job = LayoutJob::default();
-        if !prefix.is_empty() {
-            job.append(&prefix, 0.0, look.format(ty, c.text_muted));
+    let blocks = markdown::parse(text);
+    let params = md::MdParams {
+        width: w,
+        streaming: false,
+        wrap_code: false,
+    };
+    let l = md::layout(ui.ctx(), look, &blocks, params, &|_| true);
+    let (rect, _) = ui.allocate_exact_size(vec2(w, l.height), Sense::hover());
+    let mut outs = Vec::new();
+    let id = ui.unique_id().with("plan-md");
+    md::paint(ui, rect.min, &l, id, &|_| false, &mut outs);
+    for o in outs {
+        if let md::MdOutcome::CopyCode(_, code) = o {
+            ui.ctx().copy_text(code);
         }
-        let sep = if matches!(b.kind, BlockKind::Code { .. }) {
-            "\n"
-        } else {
-            ""
-        };
-        for (i, s) in b.spans.iter().enumerate() {
-            let mut f = if s.style.code && ty != Type::Code {
-                let mut f = look.format(Type::Code, c.code);
-                f.line_height = look.line_height(ty);
-                f
-            } else {
-                look.format(ty, color)
-            };
-            if s.style.bold {
-                f.color = c.text_strong;
-            }
-            f.italics = s.style.italic;
-            if i > 0 {
-                job.append(sep, 0.0, look.format(ty, color));
-            }
-            job.append(&s.text, 0.0, f);
-        }
-        job.wrap = TextWrapping::wrap_at_width((w - indent).max(0.0));
-        let g = ui.ctx().fonts_mut(|f| f.layout_job(job));
-        let (rect, resp) = ui.allocate_exact_size(vec2(w, g.size().y), Sense::hover());
-        let text: String = b.spans.iter().map(|s| s.text.as_str()).collect();
-        ui.painter()
-            .galley(pos2(rect.left() + indent, rect.top()), g, color);
-        resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, &text));
     }
 }
 

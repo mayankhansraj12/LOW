@@ -482,7 +482,8 @@ fn a_plan_card_approves_asks_or_keeps_planning() {
         h.query_by_role_and_label(Role::Group, "Plan ready")
             .is_some()
     );
-    assert!(h.query_by_value("Make peek() scan").is_some());
+    // Drawn by the markdown renderer: the list item's text is there.
+    assert!(h.query_all_by_value("Make peek() scan").next().is_some());
     button(&h, "Approve and allow edits").click();
     h.run();
     assert_eq!(h.state().sink.take(), [approval(1, Decision::AllowSession)]);
