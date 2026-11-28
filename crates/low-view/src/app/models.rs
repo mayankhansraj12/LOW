@@ -1057,7 +1057,8 @@ impl FootLine {
     }
 }
 
-/// "16 GB memory · Apple M5 · 10.6 GB usable for models": the machine card's line.
+/// "16 GB memory · Apple M5 · 10.6 GB usable for models": the machine card's line, then
+/// "· llama.cpp b6123" when the host says which llama-server it would start.
 pub fn machine_line(o: &ModelsOverview) -> String {
     let m = &o.machine;
     let ram = format!("{} GB memory", (m.ram_total_mb + 512) / 1024);
@@ -1066,6 +1067,9 @@ pub fn machine_line(o: &ModelsOverview) -> String {
         parts.push(m.cpu.clone());
     }
     parts.push(format!("{} usable for models", format::memory(m.budget_mb)));
+    if let Some(v) = m.server_version.as_deref().filter(|v| !v.trim().is_empty()) {
+        parts.push(format!("llama.cpp {}", v.trim()));
+    }
     parts.join(" · ")
 }
 
@@ -1705,6 +1709,41 @@ mod tests {
             low_types::AppEvent::ModelsChanged,
         ));
         assert_eq!(fx, [Effect::LoadModelRows]);
+    }
+
+    /// The overview of the bridge's models fixture: an 8 GB Apple M2 whose llama-server is
+    /// `b6123`, with granite installed and running.
+    fn bridge_overview() -> ModelsOverview {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/bridge/models.jsonl"
+        );
+        let text = std::fs::read_to_string(path).expect("the models fixture");
+        text.lines()
+            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+            .filter_map(|v| v["msg"].get("result").cloned())
+            .find(|r| r.get("machine").is_some())
+            .map(|r| serde_json::from_value(r).expect("an overview"))
+            .expect("an overview in the fixture")
+    }
+
+    #[test]
+    fn the_machine_line_ends_with_the_servers_version_when_known() {
+        let mut o = bridge_overview();
+        assert_eq!(
+            machine_line(&o),
+            "8 GB memory · Apple M2 · 4.3 GB usable for models · llama.cpp b6123"
+        );
+        o.machine.server_version = None;
+        assert_eq!(
+            machine_line(&o),
+            "8 GB memory · Apple M2 · 4.3 GB usable for models"
+        );
+        o.machine.server_version = Some("  ".into());
+        assert_eq!(
+            machine_line(&o),
+            "8 GB memory · Apple M2 · 4.3 GB usable for models"
+        );
     }
 
     #[test]
