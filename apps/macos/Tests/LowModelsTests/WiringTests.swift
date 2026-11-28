@@ -193,12 +193,14 @@ struct WiringTests {
         await model.settle()
         await model.inspector.confirmRewind()
         #expect(model.composer.draft == "half typed")
-        let toast = try #require(app.toasts.last)
+        // The draft's toast, then the rewind's (6.10).
+        #expect(app.toasts.map(\.title) == ["Your draft was kept", "Rewound"])
+        let toast = try #require(app.toasts.first)
         #expect(toast.action == .insertMessage(id, "Now add a test"))
         #expect(toast.action?.label == "Insert the old message")
         await app.perform(try #require(toast.action), from: toast.id)
         #expect(model.composer.draft == "half typed Now add a test")
-        #expect(app.toasts.isEmpty)
+        #expect(app.toasts.map(\.title) == ["Rewound"])
     }
 
     // MARK: 3. The Session menu and the palette's session actions
