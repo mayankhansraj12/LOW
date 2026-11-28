@@ -150,6 +150,11 @@ pub struct AppState {
     /// started with `--dangerously-auto`); `None` when the engine does not say, and the
     /// frontend's own answer stands.
     pub auto_allowed: Option<bool>,
+    /// Who pays for the model (`low_view::usage` words its cost); `None` from an engine
+    /// that does not say.
+    pub billing: Option<low_types::Billing>,
+    /// The model's price, when one applies.
+    pub price: Option<low_types::Rate>,
 }
 
 /// A local model that loads, and the memory it needs of the budget, in MiB, once the
@@ -229,6 +234,8 @@ impl AppState {
             problem: snap.problem.clone(),
             place: snap.place,
             auto_allowed: snap.auto_allowed,
+            billing: snap.billing,
+            price: snap.price.clone(),
         };
         for item in &snap.items {
             s.replay_item(item);
@@ -602,8 +609,15 @@ impl AppState {
                 model,
                 reasoning_control,
                 place,
+                billing,
+                price,
             } => {
                 self.model = model.to_string();
+                // An engine that says who pays says the price with it.
+                if billing.is_some() {
+                    self.billing = *billing;
+                    self.price = price.clone();
+                }
                 // The effort picker offers the new model's levels at once; when they are
                 // not known, what it offered stays.
                 if reasoning_control.is_some() {
@@ -619,7 +633,10 @@ impl AppState {
                 self.reading = None;
                 self.set_phase(Phase::Reading);
             }
-            Event::CompactionFinished { .. } => {
+            Event::CompactionFinished { stats, .. } => {
+                if let Some(s) = stats {
+                    self.stats = s.clone();
+                }
                 if let Some(c) = self.compaction.take() {
                     self.reading = None;
                     if c.in_turn {
@@ -1441,7 +1458,10 @@ mod tests {
             reason: EpochReason::Compaction,
         });
         s.note(Level::Info, "Compacted 1940 → 1906 tokens.");
-        s.apply(&Event::CompactionFinished { ok: true });
+        s.apply(&Event::CompactionFinished {
+            ok: true,
+            stats: None,
+        });
         assert!(!s.busy);
         assert_eq!(s.phase, Phase::Idle);
         assert!(s.compaction.is_none() && s.reading.is_none());
@@ -1479,14 +1499,20 @@ mod tests {
         s.apply(&compaction(true));
         assert!(s.busy);
         summary_progress(&mut s);
-        s.apply(&Event::CompactionFinished { ok: true });
+        s.apply(&Event::CompactionFinished {
+            ok: true,
+            stats: None,
+        });
         assert!(s.busy, "the turn goes on");
         assert_eq!(s.phase, Phase::Reading);
         s.apply(&Event::TurnStarted { turn: 1 });
         assert!(s.cells.is_empty());
         // A failed one too.
         s.apply(&compaction(true));
-        s.apply(&Event::CompactionFinished { ok: false });
+        s.apply(&Event::CompactionFinished {
+            ok: false,
+            stats: None,
+        });
         assert!(s.busy && s.compaction.is_none());
     }
 
@@ -1509,7 +1535,10 @@ mod tests {
             kind: BlockKind::Text,
         });
         assert!(s.cells.is_empty());
-        s.apply(&Event::CompactionFinished { ok: true });
+        s.apply(&Event::CompactionFinished {
+            ok: true,
+            stats: None,
+        });
         assert!(!s.busy);
         assert_eq!(s.phase, Phase::Idle);
     }
@@ -1522,6 +1551,8 @@ mod tests {
             model: ModelRef::new("local", "granite-4.2-3b"),
             reasoning_control: Some(levels.clone()),
             place: None,
+            billing: None,
+            price: None,
         });
         assert_eq!(s.model, "local/granite-4.2-3b");
         assert_eq!(s.reasoning_control, Some(levels.clone()));
@@ -1530,6 +1561,8 @@ mod tests {
             model: ModelRef::new("anthropic", "claude-opus-5-5"),
             reasoning_control: None,
             place: None,
+            billing: None,
+            price: None,
         });
         assert_eq!(s.model, "anthropic/claude-opus-5-5");
         assert_eq!(s.reasoning_control, Some(levels));
@@ -1549,6 +1582,8 @@ mod tests {
             model: ModelRef::new("anthropic", "claude-opus-5-5"),
             reasoning_control: None,
             place: Some(low_types::ModelPlace::Cloud),
+            billing: None,
+            price: None,
         });
         assert_eq!(s.place, Some(low_types::ModelPlace::Cloud));
     }

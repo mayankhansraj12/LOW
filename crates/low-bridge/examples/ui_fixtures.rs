@@ -276,6 +276,8 @@ fn attached(s: &AppState) -> SessionState {
             compacting: false,
             problem: s.problem.clone(),
             auto_allowed: s.auto_allowed,
+            billing: None,
+            price: None,
         },
         pending: s.pending.iter().map(pending).collect(),
         todos: s.todos.clone(),

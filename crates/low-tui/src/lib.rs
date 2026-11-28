@@ -489,6 +489,8 @@ mod tests {
             model: low_types::ModelRef::new("anthropic", "claude-opus-5-5"),
             reasoning_control: None,
             place: None,
+            billing: None,
+            price: None,
         });
         let mut term = Terminal::new(TestBackend::new(80, 12)).unwrap();
         term.draw(|f| tui.draw(f)).unwrap();
@@ -622,6 +624,8 @@ mod tests {
             model: ModelRef::new("local", "bonsai"),
             reasoning_control: None,
             place: None,
+            billing: None,
+            price: None,
         });
         let mut term = Terminal::new(TestBackend::new(120, 12)).unwrap();
         term.draw(|f| tui.draw(f)).unwrap();
@@ -636,6 +640,8 @@ mod tests {
             model: ModelRef::new("chatgpt-work", "gpt-6.1-sol"),
             reasoning_control: None,
             place: None,
+            billing: None,
+            price: None,
         });
         let mut term = Terminal::new(TestBackend::new(140, 12)).unwrap();
         term.draw(|f| tui.draw(f)).unwrap();

@@ -1953,7 +1953,12 @@ impl Engine {
         self.compacting = None;
         self.live = None;
         self.busy = compaction.in_turn;
-        self.emit(Event::CompactionFinished { ok: done.is_ok() });
+        // Outside a turn nothing else tells frontends the totals grew.
+        let stats = (!compaction.in_turn).then(|| self.stats.clone());
+        self.emit(Event::CompactionFinished {
+            ok: done.is_ok(),
+            stats,
+        });
         done
     }
 
@@ -2626,6 +2631,8 @@ impl Engine {
             model: model.clone(),
             reasoning_control: reasoning_control(&self.cfg),
             place: self.place(),
+            billing: Some(self.billing),
+            price: self.rate.clone(),
         });
         if reasoning_changed {
             self.emit(Event::ReasoningChanged { level });
@@ -4487,7 +4494,7 @@ mod tests {
         );
         assert!(matches!(
             compaction.last(),
-            Some(Event::CompactionFinished { ok: true })
+            Some(Event::CompactionFinished { ok: true, .. })
         ));
         // The summary is for the model: only its progress comes out, not its text.
         assert!(
@@ -4575,7 +4582,7 @@ mod tests {
         assert!(
             failed
                 .iter()
-                .any(|e| matches!(e, Event::CompactionFinished { ok: false }))
+                .any(|e| matches!(e, Event::CompactionFinished { ok: false, .. }))
         );
         events.extend(failed);
         let view = view_of(&snap, &events);
@@ -6741,6 +6748,8 @@ mod tests {
             model: other.clone(),
             reasoning_control: None,
             place: None,
+            billing: Some(low_types::Billing::Local),
+            price: None
         }));
         assert!(
             !events
@@ -6809,6 +6818,8 @@ mod tests {
                         ReasoningLevel::High,
                     ])),
                     place: Some(low_types::ModelPlace::Cloud),
+                    billing: Some(low_types::Billing::Plan),
+                    price: None,
                 }
             })
             .unwrap();
@@ -6910,6 +6921,8 @@ mod tests {
                     model: other.clone(),
                     reasoning_control: None,
                     place: None,
+                    billing: Some(low_types::Billing::Local),
+                    price: None,
                 }
             })
             .unwrap();
@@ -8653,7 +8666,7 @@ mod tests {
             command: Command::Compact,
         });
         until(&mut rx, |e| {
-            matches!(e, Event::CompactionFinished { ok: true })
+            matches!(e, Event::CompactionFinished { ok: true, .. })
         })
         .await;
         assert_eq!(mock.request_count(), 4);
@@ -8732,7 +8745,7 @@ mod tests {
             command: Command::Compact,
         });
         until(&mut rx, |e| {
-            matches!(e, Event::CompactionFinished { ok: true })
+            matches!(e, Event::CompactionFinished { ok: true, .. })
         })
         .await;
         let (live, _rx) = handle.attach().await.unwrap();

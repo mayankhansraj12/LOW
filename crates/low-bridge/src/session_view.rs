@@ -711,6 +711,8 @@ impl SessionView {
             compacting: s.compaction.is_some(),
             problem: s.problem.clone(),
             auto_allowed: s.auto_allowed,
+            billing: s.billing,
+            price: s.price.clone(),
         }
     }
 
@@ -910,6 +912,8 @@ fn placeholder_status() -> Status {
         compacting: false,
         problem: None,
         auto_allowed: None,
+        billing: None,
+        price: None,
     }
 }
 
@@ -1326,6 +1330,8 @@ mod tests {
             model: ModelRef::new("local", "other"),
             reasoning_control: None,
             place: None,
+            billing: None,
+            price: None,
         });
         assert!(server(&mut v).is_none());
     }

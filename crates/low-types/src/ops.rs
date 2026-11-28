@@ -649,6 +649,12 @@ pub enum Event {
         /// Where the new model runs, as [`Snapshot::place`] says it; `None` when not known.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         place: Option<crate::ModelPlace>,
+        /// Who pays for the new model, as [`Snapshot::billing`] says it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        billing: Option<crate::Billing>,
+        /// The new model's price, as [`Snapshot::price`] says it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        price: Option<crate::Rate>,
     },
     ReasoningChanged {
         level: Option<ReasoningLevel>,
@@ -666,6 +672,10 @@ pub enum Event {
     /// a notice says why it failed. Unless it ran in a turn, the session is idle again.
     CompactionFinished {
         ok: bool,
+        /// Outside a turn: the session's totals now, its summary request included (in a
+        /// turn, the turn's own totals carry it). Left out by older engines.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stats: Option<SessionStats>,
     },
     CheckpointCreated {
         id: CheckpointId,
