@@ -12,15 +12,15 @@
 //! The keyboard map of Keybindings is [`shortcuts`]: a small table of 7.1 until the shared
 //! keymap module exists, after which its names, defaults and conflicts come from there.
 
-use super::action::{ApiKey, AppAction, Effect, UiAction};
+use super::action::{ApiKey, AppAction, Effect, Request, UiAction};
 use super::chatgpt::{self, CHATGPT, SignInWait};
-use super::model::{AppModel, Route};
+use super::model::{AppModel, Route, ToastAction};
 use super::onboarding::{OnboardingAction, Step};
 use crate::Theme;
 use crate::keymap::{Action, Chord, Group, Keymap};
 use low_types::{
-    AccountInfo, JobEvent, JobId, KeyCheck, KeyCheckResult, ModelList, ProjectFlags, ProjectId,
-    SignInResult, SignInState, SignOutResult,
+    AccountInfo, JobEvent, JobId, KeyCheck, KeyCheckResult, Level, ModelList, ModelRow,
+    ProjectFlags, ProjectId, SignInResult, SignInState, SignOutResult,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -1620,6 +1620,66 @@ impl Settings {
         out
     }
 
+    /// Settings › Default model's choices, by heading: the models to choose (`rows`,
+    /// `models.list`) grouped as they say, then a signed-in plan missing from them with
+    /// the models its own check listed, under the same heading. The current default comes
+    /// first when no group has it. Each choice is `(id, name)`.
+    pub fn default_model_groups(&self, rows: &[ModelRow]) -> Vec<(String, Vec<(String, String)>)> {
+        let mut out: Vec<(String, Vec<(String, String)>)> =
+            super::models::ModelsState::grouped(rows)
+                .into_iter()
+                .map(|(g, list)| {
+                    let list = list
+                        .iter()
+                        .map(|r| (r.id.clone(), r.name.clone()))
+                        .collect();
+                    (g.to_string(), list)
+                })
+                .collect();
+        for a in &self.accounts {
+            if !chatgpt::plan_ready(&a.account) || rows.iter().any(|r| r.provider == a.provider) {
+                continue;
+            }
+            if let Some(models) = self.cloud_models.get(&a.provider) {
+                let list = models
+                    .iter()
+                    .map(|m| (format!("{}/{m}", a.provider), m.clone()))
+                    .collect();
+                out.push((plan_heading(a), list));
+            }
+        }
+        if let Some(current) = self.str("default_model")
+            && !out
+                .iter()
+                .any(|(_, l)| l.iter().any(|(id, _)| id == current))
+        {
+            let name = current.split_once('/').map_or(current, |(_, n)| n);
+            out.insert(
+                0,
+                (
+                    "Current".into(),
+                    vec![(current.to_string(), name.to_string())],
+                ),
+            );
+        }
+        out
+    }
+
+    /// Signed-in ChatGPT plans whose models are neither among the models to choose nor
+    /// listed by their own check: `(provider, heading)`. Known only once `rows` was read.
+    pub fn plans_unread(&self, rows: &[ModelRow], rows_read: bool) -> Vec<(String, String)> {
+        if !rows_read {
+            return Vec::new();
+        }
+        self.accounts
+            .iter()
+            .filter(|a| chatgpt::plan_ready(&a.account))
+            .filter(|a| !rows.iter().any(|r| r.provider == a.provider))
+            .filter(|a| !self.cloud_models.contains_key(&a.provider))
+            .map(|a| (a.provider.clone(), plan_heading(a)))
+            .collect()
+    }
+
     /// Every row search looks at: the table's, the providers', the shortcuts' and the
     /// projects'.
     pub fn search_rows(&self, projects: &[low_types::Project]) -> Vec<(String, Section, String)> {
@@ -1808,6 +1868,23 @@ pub enum SettingsAction {
     CancelConfirm,
     /// Advanced › Setup, "Run setup again": onboarding at Welcome.
     RunSetupAgain,
+    /// "Make default" on a model (the model manager): `default_model` is written, and a
+    /// toast says so, offering the model to the session on screen when it uses another.
+    MakeDefault(String),
+    /// The toast's "Use in this session": switch the session on screen to the model, in
+    /// place (`Op::SetModel`).
+    UseModel(String),
+    /// "Retry" under Default model: read a signed-in ChatGPT plan's models again, which
+    /// could not be read.
+    RetryPlanModels(String),
+}
+
+/// The toast's button that switches the session on screen to the new default.
+pub const USE_IN_THIS_SESSION: &str = "Use in this session";
+
+/// What "Default model" says of a signed-in plan whose models could not be read.
+pub fn plan_unread(heading: &str) -> String {
+    format!("The models of {heading} could not be read.")
 }
 
 /// Work Settings asks of the frontend.
@@ -2346,6 +2423,22 @@ pub(crate) fn reduce(m: &mut AppModel, a: SettingsAction) -> Vec<Effect> {
             s.confirm = None;
             Vec::new()
         }
+        A::MakeDefault(model) => set(m, "default_model".into(), Value::String(model)),
+        A::UseModel(model) => match m.active.clone() {
+            // The shell sends `Op::SetModel` to the session's engine.
+            Some(session) => vec![Effect::Request(Request::Slash {
+                session,
+                line: format!("/model {model}"),
+            })],
+            None => Vec::new(),
+        },
+        A::RetryPlanModels(provider) => {
+            s.cloud_models.remove(&provider);
+            vec![
+                Effect::Settings(SettingsEffect::PlanModels(provider)),
+                Effect::LoadModelRows,
+            ]
+        }
         A::RunSetupAgain => {
             drop_drafts(s);
             // Onboarding's own reopen ("Set up a model"), then back to its first step.
@@ -2399,6 +2492,15 @@ fn probe(s: &mut Settings) -> Vec<Effect> {
     out
 }
 
+/// The heading a plan's models are listed under, as `models.list` names it: "ChatGPT plan ·
+/// ada@example.com".
+fn plan_heading(a: &AccountRow) -> String {
+    match a.account.label.as_deref().or(a.account.email.as_deref()) {
+        Some(l) => format!("ChatGPT plan · {l}"),
+        None => "ChatGPT plan".into(),
+    }
+}
+
 /// List the models of the signed-in plans whose models are not known yet.
 fn plan_models(s: &Settings) -> Vec<Effect> {
     s.accounts
@@ -2444,6 +2546,24 @@ fn update_project(m: &mut AppModel, id: ProjectId, flags: ProjectFlags) -> Vec<E
     }
     m.settings.error = None;
     fx(SettingsEffect::UpdateProject { id, flags })
+}
+
+/// `default_model` was written: the model manager shows it, and a toast says what it
+/// does, with "Use in this session" when the session on screen uses another model
+/// (ui-spec.md 11.4 D12: "Make default" changes new sessions only).
+fn default_set(m: &mut AppModel, model: &str) {
+    m.models.default_model = Some(model.to_string());
+    let name = model.split_once('/').map_or(model, |(_, n)| n);
+    let other = m.active_row().is_some_and(|r| r.live && r.model != model);
+    let action = other.then(|| ToastAction {
+        label: USE_IN_THIS_SESSION.into(),
+        then: UiAction::Settings(SettingsAction::UseModel(model.to_string())),
+    });
+    m.toast_with(
+        Level::Info,
+        format!("{name} is the default for new sessions."),
+        action,
+    );
 }
 
 /// Apply what came of a Settings effect.
@@ -2518,10 +2638,16 @@ pub(crate) fn done(m: &mut AppModel, o: SettingsOutcome) -> Vec<Effect> {
             }
             match result {
                 Ok(()) => {
-                    if key == "default_model" && value.is_string() {
+                    let default = (key == "default_model")
+                        .then(|| value.as_str().map(str::to_string))
+                        .flatten();
+                    if default.is_some() {
                         m.has_model = true;
                     }
                     m.settings.confirmed.insert(key, value);
+                    if let Some(model) = default {
+                        default_set(m, &model);
+                    }
                 }
                 Err(e) => {
                     let before = s.confirmed.get(&key).cloned().unwrap_or(Value::Null);
@@ -3691,5 +3817,122 @@ mod tests {
         // Cancel closes it.
         act(&mut m, SettingsAction::CancelAccount);
         assert!(m.settings.account_draft.is_none());
+    }
+    fn model_row(id: &str, group: &str, source: low_types::ModelRowSource) -> ModelRow {
+        ModelRow {
+            id: id.into(),
+            name: id.split_once('/').unwrap().1.into(),
+            provider: id.split_once('/').unwrap().0.into(),
+            group: group.into(),
+            source,
+            state: None,
+            fit: None,
+            read_tps: None,
+        }
+    }
+
+    #[test]
+    fn default_model_lists_the_models_to_choose_and_a_plan_that_could_not_be_read() {
+        use low_types::ModelRowSource as S;
+        let mut m = with_account(chatgpt_row(SignInState::SignedIn, true));
+        let rows = vec![
+            model_row("local/granite-4.2-3b", "Local models", S::Local),
+            model_row("anthropic/claude-opus-5-5", "Anthropic", S::ApiKey),
+        ];
+        m.apply(AppAction::Done(Outcome::ModelRows(rows.clone())));
+        let groups = m.settings.default_model_groups(&m.models.rows);
+        let heads: Vec<&str> = groups.iter().map(|(g, _)| g.as_str()).collect();
+        assert_eq!(heads, ["Local models", "Anthropic"]);
+        // The plan's models are not among them: said, with Retry.
+        let unread = m.settings.plans_unread(&m.models.rows, true);
+        assert_eq!(
+            unread,
+            [(
+                CHATGPT.to_string(),
+                "ChatGPT plan · ada@example.com".to_string()
+            )]
+        );
+        assert_eq!(
+            plan_unread(&unread[0].1),
+            "The models of ChatGPT plan · ada@example.com could not be read."
+        );
+        assert!(m.settings.plans_unread(&m.models.rows, false).is_empty());
+        let fx = act(&mut m, SettingsAction::RetryPlanModels(CHATGPT.into()));
+        assert_eq!(
+            fx,
+            [
+                Effect::Settings(SettingsEffect::PlanModels(CHATGPT.into())),
+                Effect::LoadModelRows
+            ]
+        );
+        // The host lists them now.
+        let mut with_plan = rows;
+        with_plan.push(model_row(
+            "chatgpt/gpt-6.2-sol",
+            "ChatGPT plan · ada@example.com",
+            S::ChatgptPlan,
+        ));
+        m.apply(AppAction::Done(Outcome::ModelRows(with_plan)));
+        assert!(m.settings.plans_unread(&m.models.rows, true).is_empty());
+        let groups = m.settings.default_model_groups(&m.models.rows);
+        assert_eq!(groups[2].0, "ChatGPT plan · ada@example.com");
+        assert_eq!(
+            groups[2].1,
+            [("chatgpt/gpt-6.2-sol".to_string(), "gpt-6.2-sol".to_string())]
+        );
+    }
+
+    #[test]
+    fn make_default_says_so_and_offers_the_session_on_screen() {
+        let mut m = loaded();
+        let fx = act(
+            &mut m,
+            SettingsAction::MakeDefault("local/granite-4.2-3b".into()),
+        );
+        let value = json!("local/granite-4.2-3b");
+        assert_eq!(
+            fx,
+            [Effect::Settings(SettingsEffect::Set {
+                key: "default_model".into(),
+                value: value.clone()
+            })]
+        );
+        // The session on screen uses another model.
+        let id = low_types::SessionId("s1".into());
+        m.open.push(crate::app::OpenRow {
+            id: id.clone(),
+            project: ProjectId("p".into()),
+            model: "anthropic/claude-opus-5-5".into(),
+            live: true,
+            title: None,
+        });
+        m.active = Some(id.clone());
+        out(
+            &mut m,
+            SettingsOutcome::Saved {
+                key: "default_model".into(),
+                value,
+                result: Ok(()),
+            },
+        );
+        assert_eq!(
+            m.models.default_model.as_deref(),
+            Some("local/granite-4.2-3b")
+        );
+        let toast = m.toasts.back().cloned().unwrap();
+        assert_eq!(
+            toast.text,
+            "granite-4.2-3b is the default for new sessions."
+        );
+        let action = toast.action.expect("Use in this session");
+        assert_eq!(action.label, USE_IN_THIS_SESSION);
+        let fx = m.apply(AppAction::Ui(action.then));
+        assert_eq!(
+            fx,
+            [Effect::Request(Request::Slash {
+                session: id,
+                line: "/model local/granite-4.2-3b".into()
+            })]
+        );
     }
 }
