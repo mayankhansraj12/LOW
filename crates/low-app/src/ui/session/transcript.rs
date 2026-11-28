@@ -1437,7 +1437,11 @@ impl Transcript {
                 } else {
                     words
                 };
-                let secs = blocks.thinking.get(&i).and_then(|s| s.secs);
+                // The committed answer's time, else the one seen on screen.
+                let secs = cell
+                    .elapsed_ms
+                    .map(|ms| ms as f64 / 1000.0)
+                    .or_else(|| blocks.thinking.get(&i).and_then(|s| s.secs));
                 let label = reasoning::label(cell.streaming, shown, secs);
                 if reasoning::paint(&mut ui, body, l, &label, shown, rid) {
                     blocks.set_open(i, !l.open);

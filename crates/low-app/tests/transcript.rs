@@ -1406,7 +1406,7 @@ fn chat_with_steps(rec: &Recorder) -> Harness<'static, SessionUi> {
         started(s, &call, title);
         let out: String = (0..12).map(|l| format!("line {l} of {title}\n")).collect();
         s.apply(&Event::ToolOutput {
-            call: call.clone().into(),
+            call: call.clone(),
             chunk: out,
         });
         finished(s, &call, title, true, 100);

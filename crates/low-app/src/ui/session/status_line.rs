@@ -55,7 +55,11 @@ pub fn line(props: &StatusProps<'_>) -> StatusLine {
 fn ticks(activity: Activity<'_>) -> bool {
     matches!(
         activity,
-        Activity::Waiting | Activity::Thinking | Activity::Writing(_) | Activity::Tool(_)
+        Activity::Loading { .. }
+            | Activity::Waiting
+            | Activity::Thinking
+            | Activity::Writing(_)
+            | Activity::Tool(_)
     )
 }
 
