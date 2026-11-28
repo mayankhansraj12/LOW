@@ -3741,6 +3741,12 @@ is the banner's sentence.
   numbers (the warning colour), hunk ranges as types and headers as keywords; the diff
   view itself (5.23) colours by line kind, not by class.
 - The self-test's report and its fields are described in `docs/app-perf.md` (10.5).
+- A model card (6.5) reads as the mockup does: its name, its chips, its buttons, the meta
+  line, then the memory bar (`image Memory`) and the facts.
+- The parity outlines keep only the differences 12.4 allows. The approval card's title is
+  not a heading (the card's name already says it), the welcome card of 6.12 is not a named
+  group, and a ChatGPT account's row is not a group inside "Use your ChatGPT plan" (macOS
+  to change: it labelled all three).
 
 **Status of 12.4.** The checks of W0 and of the E and M packages run in both apps' test
 suites. For X1, the shared parts are in place: the six screens' state and their bridge

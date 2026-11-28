@@ -44,16 +44,16 @@ radio-group Local models view
 group This computer
 button Check again
 group bonsai-2.5-27b
-  image Memory
   button Stop
   button Benchmark
   button Details
+  image Memory
 group granite-4.2-3b
   text Fits
-  image Memory
   button Run
   button Benchmark
   button Make default
   button Remove…
+  image Memory
 button Add from Hugging Face…
 button Add a .gguf file…

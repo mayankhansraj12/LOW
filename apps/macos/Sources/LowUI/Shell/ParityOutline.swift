@@ -349,18 +349,18 @@ public enum ParityOutline {
         guard model.overview != nil else { return out }
         func cards(_ cards: [ModelsModel.Card]) {
             for card in cards {
-                out.append(Line(depth: 0, role: "group", name: card.id))
+                out.append(Line(depth: 0, role: "group", name: A11y.modelCard(card.id)))
                 if card.state == .stopped {
                     out.append(Line(depth: 1, role: "text", name: FitVerdict(card.fit).word))
+                }
+                for action in card.actions {
+                    out.append(Line(depth: 1, role: "button", name: action.label))
                 }
                 if let memory = card.memory {
                     out.append(
                         Line(
                             depth: 1, role: "image",
                             name: FitBar.descriptor(MemoryPlan(memory)).name))
-                }
-                for action in card.actions {
-                    out.append(Line(depth: 1, role: "button", name: action.label))
                 }
             }
         }

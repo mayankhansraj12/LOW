@@ -342,106 +342,99 @@ fn model_card_body(
         })
     };
     card(ui, |ui| {
-        let bar_slot = ui
-            .horizontal(|ui| {
-                text(ui, &m.id, Type::Subheading, c.text_strong);
-                match &state {
-                    ModelState::Running => {
-                        ui.add(Chip::new("Running").ok().glyph(icons::Glyph::RingDot));
-                    }
-                    ModelState::Loading => {
-                        ui.add(Chip::new("Loading").accent().glyph(icons::Glyph::HalfRing));
-                    }
-                    ModelState::Failed(_) => {
-                        ui.add(Chip::new("Could not load").err());
-                    }
-                    ModelState::Stopped => {}
+        ui.horizontal(|ui| {
+            text(ui, &m.id, Type::Subheading, c.text_strong);
+            match &state {
+                ModelState::Running => {
+                    ui.add(Chip::new("Running").ok().glyph(icons::Glyph::RingDot));
                 }
-                if s.is_default(m) {
-                    ui.add(Chip::new("Default").quiet());
+                ModelState::Loading => {
+                    ui.add(Chip::new("Loading").accent().glyph(icons::Glyph::HalfRing));
                 }
-                if state == ModelState::Stopped {
-                    ui.add(fit_chip(m.fit));
+                ModelState::Failed(_) => {
+                    ui.add(Chip::new("Could not load").err());
                 }
-                // The memory bar is drawn under the row, and read before its buttons.
-                let bar_slot = ui.new_child(egui::UiBuilder::new().id_salt("memory"));
-                // Buttons at the right, in reading order (6.5's table). Benchmark measures
-                // the model's speeds, waiting for a session's turn to end first; the button
-                // shows the spinner meanwhile.
-                let benching = s.benching(&m.id);
-                let bench = || {
-                    (
-                        Button::new("Benchmark")
-                            .small()
-                            .loading(benching)
-                            .enabled(!benching)
-                            .tooltip(
-                                "Measure how fast this model reads and writes on this computer",
-                            ),
-                        Some(ModelsAction::bench(&m.id)),
-                    )
-                };
-                let mut buttons: Vec<(Button, Option<ModelsAction>)> = Vec::new();
-                match &state {
-                    ModelState::Running => {
-                        let stop = users.is_empty().then(|| ModelsAction::Stop(m.id.clone()));
-                        buttons.push((Button::new("Stop").small().icon(Icon::Stop), stop));
-                        buttons.push(bench());
-                        if details {
-                            buttons.push((
-                                Button::new("Details").small().icon(Icon::ChevronRight),
-                                Some(ModelsAction::Tab(ModelsTab::Running)),
-                            ));
-                        }
-                    }
-                    ModelState::Stopped => {
+                ModelState::Stopped => {}
+            }
+            if s.is_default(m) {
+                ui.add(Chip::new("Default").quiet());
+            }
+            if state == ModelState::Stopped {
+                ui.add(fit_chip(m.fit));
+            }
+            // Buttons at the right, in reading order (6.5's table). Benchmark measures
+            // the model's speeds, waiting for a session's turn to end first; the button
+            // shows the spinner meanwhile.
+            let benching = s.benching(&m.id);
+            let bench = || {
+                (
+                    Button::new("Benchmark")
+                        .small()
+                        .loading(benching)
+                        .enabled(!benching)
+                        .tooltip("Measure how fast this model reads and writes on this computer"),
+                    Some(ModelsAction::bench(&m.id)),
+                )
+            };
+            let mut buttons: Vec<(Button, Option<ModelsAction>)> = Vec::new();
+            match &state {
+                ModelState::Running => {
+                    let stop = users.is_empty().then(|| ModelsAction::Stop(m.id.clone()));
+                    buttons.push((Button::new("Stop").small().icon(Icon::Stop), stop));
+                    buttons.push(bench());
+                    if details {
                         buttons.push((
-                            Button::new("Run").primary().small().icon(Icon::Play),
-                            Some(ModelsAction::Run(m.id.clone())),
-                        ));
-                        buttons.push(bench());
-                        if !s.is_default(m) {
-                            buttons.push((
-                                Button::new("Make default").ghost().small(),
-                                Some(ModelsAction::MakeDefault(m.model.clone())),
-                            ));
-                        }
-                        // The confirming dialog removes it (6.5).
-                        buttons.push((
-                            Button::new("Remove\u{2026}").ghost().danger().small(),
-                            Some(ModelsAction::RemoveModel(m.id.clone())),
+                            Button::new("Details").small().icon(Icon::ChevronRight),
+                            Some(ModelsAction::Tab(ModelsTab::Running)),
                         ));
                     }
-                    ModelState::Loading => {}
-                    ModelState::Failed(_) => buttons.push((
-                        Button::new("Try again").small(),
+                }
+                ModelState::Stopped => {
+                    buttons.push((
+                        Button::new("Run").primary().small().icon(Icon::Play),
                         Some(ModelsAction::Run(m.id.clone())),
-                    )),
+                    ));
+                    buttons.push(bench());
+                    if !s.is_default(m) {
+                        buttons.push((
+                            Button::new("Make default").ghost().small(),
+                            Some(ModelsAction::MakeDefault(m.model.clone())),
+                        ));
+                    }
+                    // The confirming dialog removes it (6.5).
+                    buttons.push((
+                        Button::new("Remove\u{2026}").ghost().danger().small(),
+                        Some(ModelsAction::RemoveModel(m.id.clone())),
+                    ));
                 }
-                let (widgets, actions): (Vec<Button>, Vec<Option<ModelsAction>>) =
-                    buttons.into_iter().unzip();
-                let responses = buttons_right(ui, widgets);
-                for (resp, action) in responses.iter().zip(actions) {
-                    match action {
-                        Some(ModelsAction::RemoveModel(_)) if resp.clicked() => remove = true,
-                        Some(a) if resp.clicked() => push(out, a),
-                        Some(_) => {}
-                        // Stop on a model that sessions use asks first.
-                        None => {
-                            Popover::new(resp, "Stop the model").show(ui, |ui| {
-                                let q = ModelsState::stop_question(users.len()).unwrap_or_default();
-                                wrapped(ui, &q, Type::Ui, c.text);
-                                if ui.add(Button::new("Stop").danger().small()).clicked() {
-                                    push(out, ModelsAction::Stop(m.id.clone()));
-                                    Popover::close(ui.ctx(), resp.id);
-                                }
-                            });
-                        }
+                ModelState::Loading => {}
+                ModelState::Failed(_) => buttons.push((
+                    Button::new("Try again").small(),
+                    Some(ModelsAction::Run(m.id.clone())),
+                )),
+            }
+            let (widgets, actions): (Vec<Button>, Vec<Option<ModelsAction>>) =
+                buttons.into_iter().unzip();
+            let responses = buttons_right(ui, widgets);
+            for (resp, action) in responses.iter().zip(actions) {
+                match action {
+                    Some(ModelsAction::RemoveModel(_)) if resp.clicked() => remove = true,
+                    Some(a) if resp.clicked() => push(out, a),
+                    Some(_) => {}
+                    // Stop on a model that sessions use asks first.
+                    None => {
+                        Popover::new(resp, "Stop the model").show(ui, |ui| {
+                            let q = ModelsState::stop_question(users.len()).unwrap_or_default();
+                            wrapped(ui, &q, Type::Ui, c.text);
+                            if ui.add(Button::new("Stop").danger().small()).clicked() {
+                                push(out, ModelsAction::Stop(m.id.clone()));
+                                Popover::close(ui.ctx(), resp.id);
+                            }
+                        });
                     }
                 }
-                bar_slot
-            })
-            .inner;
+            }
+        });
         // The meta line: the file, its size on disk, then what it runs with or would use.
         let file = std::path::Path::new(&m.path)
             .file_name()
@@ -460,17 +453,10 @@ fn model_card_body(
         }
         text(ui, &meta.join(" · "), Type::Small, c.text_muted);
         // A stopped model's plan: the thin bar with what it would use (5.10); a running
-        // model's: the memory it was started with.
-        let mut bar_slot = bar_slot;
-        let mut bar = |ui: &mut Ui, bar: FitBar<'_>| {
-            let at = ui.available_rect_before_wrap();
-            let r = bar_slot
-                .new_child(egui::UiBuilder::new().max_rect(at))
-                .add(bar);
-            ui.allocate_exact_size(
-                egui::vec2(at.width(), r.rect.height()),
-                egui::Sense::hover(),
-            );
+        // model's: the memory it was started with. Read after the buttons, as the mockup
+        // reads the card (12.5).
+        let bar = |ui: &mut Ui, bar: FitBar<'_>| {
+            ui.add(bar);
         };
         let running_plan = server.and_then(|r| r.memory.as_ref()).or(m.plan.as_ref());
         if state == ModelState::Stopped

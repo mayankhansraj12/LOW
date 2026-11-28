@@ -118,7 +118,7 @@ struct ModelsViewTests {
         #expect(
             outline(models, .installed)
                 == head("Installed") + machine + [
-                    running, memory, "button | Stop", "button | Benchmark", "button | Details",
+                    running, "button | Stop", "button | Benchmark", "button | Details", memory,
                     "button | Add from Hugging Face…", "button | Add a .gguf file… | disabled",
                     files,
                 ])
@@ -139,7 +139,7 @@ struct ModelsViewTests {
         #expect(
             outline(models, .running)
                 == head("Running") + machine + [
-                    running, memory, "button | Stop", "button | Benchmark",
+                    running, "button | Stop", "button | Benchmark", memory,
                 ])
 
         // With a way to start a session, a finished download offers one.
@@ -168,8 +168,8 @@ struct ModelsViewTests {
         #expect(
             ModelsOutline.card(card).map(\.description) == [
                 "group | bonsai-2.5-27b | Running, Default, Ternary-Bonsai-2.5-27B-Q2_0.gguf · 7.7 GB on disk · port 51234 · 64K context",
-                "image | Memory | 7.9 of 10.6 gigabytes. Weights 5.4, KV cache 2.1, compute 0.4, free 2.7",
                 "button | Details",
+                "image | Memory | 7.9 of 10.6 gigabytes. Weights 5.4, KV cache 2.1, compute 0.4, free 2.7",
             ])
         var stopped = card
         stopped.state = .stopped

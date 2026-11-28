@@ -138,8 +138,9 @@ public enum ModelsOutline {
     /// A model's card and its buttons.
     public static func card(_ card: ModelsModel.Card) -> [A11yDescriptor] {
         var out = [cardGroup(card)]
-        if let memory = card.memory { out.append(FitBar.descriptor(MemoryPlan(memory))) }
         out += card.actions.map { LowButton.descriptor($0.label) }
+        // Under the title row and its buttons, and read after them (12.5).
+        if let memory = card.memory { out.append(FitBar.descriptor(MemoryPlan(memory))) }
         return out
     }
 

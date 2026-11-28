@@ -357,14 +357,14 @@ fn fit_bar_segments_are_each_part_of_the_budget_rounded() {
     assert_outline(
         &h,
         &[
-            // The bar is drawn under the meta line, and read before the buttons.
+            // The bar is drawn under the meta line and read after it (12.5).
             "granite-4.2-3b",
             "Fits",
-            "Memory",
             "Run",
             "Make default",
             "Remove…",
             "granite-4.2-3b-Q4_K_M.gguf · 1.9 GB on disk",
+            "Memory",
         ],
     );
     // The thin plan bar: the track is the widest 4 pt rectangle, the segments follow it.
