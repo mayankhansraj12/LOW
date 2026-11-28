@@ -46,7 +46,7 @@ pub enum AuthError {
 impl From<AuthError> for ProviderError {
     fn from(e: AuthError) -> Self {
         match e {
-            AuthError::SignInRequired(m) => ProviderError::Auth(m),
+            AuthError::SignInRequired(m) => ProviderError::SignIn(m),
             AuthError::Temporary(m) => ProviderError::Connect {
                 url: "the sign-in server".into(),
                 detail: m,
@@ -65,7 +65,13 @@ mod tests {
         let t = StaticToken(Secret::new("sk-1"));
         assert_eq!(t.token().await.unwrap().expose(), "sk-1");
         let e = t.rejected(&Secret::new("sk-1")).await.unwrap_err();
-        assert!(matches!(ProviderError::from(e), ProviderError::Auth(_)));
+        let e = ProviderError::from(e);
+        assert!(matches!(e, ProviderError::SignIn(_)) && !e.retryable());
+        assert_eq!(
+            e.to_string(),
+            "the server refused the token",
+            "shown as it is"
+        );
         assert!(
             ProviderError::from(AuthError::Temporary("offline".into())).retryable(),
             "a renewal that could not reach the server may be retried"

@@ -269,7 +269,8 @@ async fn a_terminal_renewal_asks_to_sign_in_again() {
         ..Default::default()
     });
     let e = start(&provider(&base, tokens)).await.err().unwrap();
-    assert!(matches!(e, ProviderError::Auth(m) if m.contains("Sign in again")));
+    assert!(matches!(&e, ProviderError::SignIn(m) if m.contains("Sign in again")));
+    assert!(!e.to_string().starts_with("authentication failed"), "{e}");
 }
 
 #[tokio::test]
@@ -485,6 +486,6 @@ async fn a_sign_in_error_stops_before_any_request() {
     }
     let p = OpenAiResponses::new("chatgpt", "http://127.0.0.1:9/v1", Arc::new(NoSignIn));
     let e = start(&p).await.err().unwrap();
-    assert!(matches!(e, ProviderError::Auth(m) if m.contains("low auth login chatgpt")));
+    assert!(matches!(e, ProviderError::SignIn(m) if m.contains("low auth login chatgpt")));
     assert!(p.list_models().await.is_err());
 }

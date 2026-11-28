@@ -101,6 +101,10 @@ pub enum ProviderError {
     },
     #[error("authentication failed: {0}")]
     Auth(String),
+    /// A sign-in (ChatGPT) is missing, expired or refused; the text is the whole sentence
+    /// to show, with the command that fixes it.
+    #[error("{0}")]
+    SignIn(String),
     #[error("context window exceeded: {0}")]
     ContextOverflow(String),
     #[error("unexpected response: {0}")]
