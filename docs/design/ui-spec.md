@@ -3741,6 +3741,11 @@ is the banner's sentence.
   numbers (the warning colour), hunk ranges as types and headers as keywords; the diff
   view itself (5.23) colours by line kind, not by class.
 - The self-test's report and its fields are described in `docs/app-perf.md` (10.5).
+- `low://` links open what they name and bring the window forward, as `low app` does:
+  `low://session/{id}`, `low://project/{path}`, `low://open?project={path}&session={id}`
+  (either or both; percent-encoded), and `low://` or any other link of the scheme for the
+  window alone. A session id is letters, digits, `-` and `_`; anything else in a link is
+  left out (macOS to change: it registered the scheme and ignored its links).
 - "Add a .gguf file…" (6.5) is never disabled. It opens the file chooser and adds the
   file it picks at once (`models.add_file`); the dialog with the file's plan waits for a
   host plan of a file on this computer. "Add from Hugging Face…" looks the address up

@@ -33,6 +33,8 @@ struct LowApp: App {
     var body: some Scene {
         Window("LOW", id: "main") {
             RootView(model: model)
+                // `low://` links (Info.plist registers the scheme).
+                .onOpenURL { model.openLink($0) }
                 .onAppear {
                     delegate.model = model
                     selfTest?.windowAppeared()
