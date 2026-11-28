@@ -55,6 +55,8 @@ const CONFIG_ONLY: &[&str] = &[
     "keys",
     "sandbox",
     "agents",
+    "usage",
+    "prices",
 ];
 /// The tables of commands a project's settings may add, which need the user's approval.
 pub const COMMAND_TABLES: &[&str] = &["mcp", "hooks"];

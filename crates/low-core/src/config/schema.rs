@@ -34,6 +34,14 @@ pub struct Config {
     pub sandbox: SandboxConfig,
     /// `[agents]`: the `task` tool's sub-agents (config.toml only).
     pub agents: AgentsConfig,
+    /// `[usage]`: the usage history (config.toml only). Left out when written while it is
+    /// the default, as `prices` when empty, so `settings.get` is unchanged without them.
+    #[serde(skip_serializing_if = "UsageConfig::is_default")]
+    pub usage: UsageConfig,
+    /// `[[prices]]`: your own prices per million tokens, which win over LOW's (config.toml
+    /// only; docs/usage.md).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub prices: Vec<PriceEntry>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -680,6 +688,84 @@ impl Default for AgentsConfig {
                 .to_vec(),
         }
     }
+}
+
+/// `[usage]` (config.toml only).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UsageConfig {
+    /// Keep every request's tokens and cost in `<state>/usage/`. Off: session logs still
+    /// keep their records, but nothing goes to the history.
+    pub record: bool,
+}
+
+impl Default for UsageConfig {
+    fn default() -> Self {
+        Self { record: true }
+    }
+}
+
+impl UsageConfig {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// One price row, per million tokens in USD: a `[[prices]]` entry of config.toml, and a
+/// row of LOW's own `prices.toml`. Unknown keys are refused.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PriceEntry {
+    /// A provider type (`anthropic`, `openai`, `openai-compatible`, ...) or, in config.toml,
+    /// a provider's own name from `[providers]`.
+    pub provider: String,
+    /// An exact model id, or a prefix ending in `*`.
+    pub model: String,
+    pub input: f64,
+    pub output: f64,
+    /// Left out: billed as input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_read: Option<f64>,
+    /// Cache writes at the default lifetime. Left out: billed as input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write: Option<f64>,
+    /// Cache writes at the longer lifetime (Anthropic 1 h, OpenAI 12 h). Left out: billed
+    /// as `cache_write`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write_long: Option<f64>,
+    /// Left out: reasoning tokens bill inside output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<f64>,
+    /// Above this many prompt tokens a request has no price (its long-context price is not
+    /// known).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_prompt: Option<u64>,
+    /// The day the price page was read, `YYYY-MM-DD`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub as_of: Option<String>,
+    /// The price page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// Different prices above a prompt size.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tier: Vec<PriceTierEntry>,
+}
+
+/// `[[prices.tier]]`: a price for prompts above `above` tokens.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PriceTierEntry {
+    pub above: u64,
+    pub input: f64,
+    pub output: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_read: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write_long: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<f64>,
 }
 
 impl Config {

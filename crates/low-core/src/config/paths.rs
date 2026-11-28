@@ -83,6 +83,11 @@ impl Paths {
     pub fn servers_dir(&self) -> PathBuf {
         self.state.join("servers")
     }
+    /// The usage history: the monthly ledgers, their rollups, the price journal and a
+    /// fetched price table.
+    pub fn usage_dir(&self) -> PathBuf {
+        self.state.join("usage")
+    }
     pub fn trust_file(&self) -> PathBuf {
         self.state.join("trust.toml")
     }
