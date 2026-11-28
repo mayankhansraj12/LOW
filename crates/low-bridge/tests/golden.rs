@@ -8,7 +8,8 @@
 //! replies), the temporary home for `/Users/demo`, times, the numbers the engine computes
 //! (context meter, statistics, token counts, costs, the numbers in reports and notices,
 //! and the terminal view's bottom row, which draws the meter), the machine's memory, pids,
-//! and syntax classes in code (highlighting is not in the host yet). The tools run for real
+//! and the spans of code blocks (their syntax classes are checked against the shared
+//! vectors of `tests/fixtures/ui/highlight.json` in `md.rs`, not here). The tools run for real
 //! in a copy of parsekit; `cargo` is a stand-in that prints what parsekit's tests and
 //! benchmarks would.
 //!
@@ -328,7 +329,8 @@ fn normalise(v: &mut Value) {
                     }
                 }
             }
-            // Highlighted code: one plain span, as the host sends it until highlighting lands.
+            // Code: one plain span, whatever classes the host gave it. The classes are tested
+            // against the shared vectors in `md.rs`; a fixture's classes show the shape.
             if o.get("kind").and_then(Value::as_str) == Some("code")
                 && let Some(Value::Array(spans)) = o.get_mut("spans")
             {
