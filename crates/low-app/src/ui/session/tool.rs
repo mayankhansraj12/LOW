@@ -1,1 +1,691 @@
-//! Tool rows, cards and groups (ui-spec.md 5.20). Filled in by the transcript package (E3).
+//! Tool rows, cards and groups (ui-spec.md 5.20).
+//!
+//! A row is `tool_row` high: the state's glyph in a column 16 wide, the verb in
+//! `code_small` and the `tool` colour, the argument (cut in the middle when it is a path),
+//! the details, and a chevron when there is output to show. Open, it is a card: the row as
+//! a header 32 high, the output in `code_small` `text_muted` (at most 12 lines high, then it
+//! scrolls), and a foot when only part of it shows or it was capped. A running tool that
+//! prints shows its last 6 lines; one that fails stays open with its last 12; `edit` and
+//! `write` stay closed. Read-only steps fold into an "explored" group row
+//! ([`low_view::group`]), which opens to list its steps, indented 24.
+
+use crate::ui::a11y::names;
+use crate::ui::icons::{self, Glyph, Icon};
+use crate::ui::theme::{self, Colors32, Fit, Look, Type};
+use crate::ui::widgets::{Button, focus_ring_inside, state};
+use egui::text::{LayoutJob, TextWrapping};
+use egui::{
+    Color32, Context, Galley, Id, Key, Label, Rect, Role, Sense, Stroke, StrokeKind, Ui, UiBuilder,
+    WidgetInfo, pos2, vec2,
+};
+use low_core::config::ToolSteps;
+use low_view::Cell;
+use low_view::group::{self, ToolGroup, ToolState};
+use std::sync::Arc;
+
+/// The glyph column, the chevron, and a card's header and foot (ui-spec.md 5.20).
+const GLYPH_COL: f32 = 16.0;
+const CHEVRON: f32 = 12.0;
+const HEADER: f32 = 32.0;
+const HEADER_PAD_LEFT: f32 = 6.0;
+const HEADER_PAD_RIGHT: f32 = 10.0;
+const FOOT: f32 = 28.0;
+/// The body's padding: 8 12 10 30, so the output starts under the verb.
+const BODY_TOP: f32 = 8.0;
+const BODY_RIGHT: f32 = 12.0;
+const BODY_BOTTOM: f32 = 10.0;
+const BODY_LEFT: f32 = 30.0;
+/// The steps of an open group are indented 24.
+pub const STEP_INDENT: f32 = 24.0;
+/// Between the steps of an open group when one of them is a card.
+const STEP_GAP: f32 = 4.0;
+
+/// How much of a tool's output shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Open {
+    /// A row.
+    Closed,
+    /// A card with the last n lines.
+    Tail(usize),
+    /// A card with all the output loaded, at most 12 lines high, then scrolling.
+    Full,
+}
+
+impl Open {
+    pub fn is_open(self) -> bool {
+        self != Open::Closed
+    }
+}
+
+/// The state a tool row shows: [`group::tool_state`], except that a command that exited
+/// with a code other than 0 is failed (ui-spec.md 5.20: `exit 101 · 3.2 s` in `error`),
+/// though the engine hands its output to the model as a result rather than an error.
+pub fn state_of(cell: &Cell, first_pending: Option<&low_types::Pending>) -> ToolState {
+    let st = group::tool_state(cell, first_pending);
+    let exited = |d: &str| {
+        d.strip_prefix("exit ")
+            .and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next())
+            .is_some_and(|code| !code.is_empty() && code != "0")
+    };
+    let command = group::verb_and_argument(&cell.title).0 == "bash";
+    match &cell.summary {
+        Some(s) if st == ToolState::Done && command && s.detail.as_deref().is_some_and(exited) => {
+            ToolState::Failed
+        }
+        _ => st,
+    }
+}
+
+/// How much of a tool cell shows: the user's choice when they made one, else the rules of
+/// 5.20 for its state, and every card open with Settings › Tool steps › Open.
+pub fn open_of(cell: &Cell, state: ToolState, user: Option<bool>, steps: ToolSteps) -> Open {
+    let output = !cell.text.trim().is_empty();
+    match user {
+        Some(true) if output => return Open::Full,
+        Some(_) => return Open::Closed,
+        None => {}
+    }
+    if !output {
+        return Open::Closed;
+    }
+    if steps == ToolSteps::Open {
+        return Open::Full;
+    }
+    let (verb, _) = group::verb_and_argument(&cell.title);
+    if matches!(verb, "edit" | "write") {
+        return Open::Closed;
+    }
+    let l = &low_view::Tokens::get().limits;
+    match state {
+        ToolState::Running | ToolState::Waiting => Open::Tail(l.tool_live_lines),
+        ToolState::Failed => Open::Tail(l.tool_failed_lines),
+        _ => Open::Closed,
+    }
+}
+
+/// What a card's foot says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Foot {
+    /// Only the last lines show: "212 lines · the last 12 shown", and "Show all".
+    Partial { lines: usize, shown: usize },
+    /// The output was cut to save context; the whole of it is in a file.
+    Capped(String),
+}
+
+/// A tool cell laid out.
+pub struct ToolLayout {
+    pub verb: String,
+    pub argument: String,
+    pub open: Open,
+    /// The output shown, how high its view is, and whether it is a diff.
+    pub body: Option<(Arc<Galley>, f32)>,
+    pub foot: Option<Foot>,
+    pub height: f32,
+    pub output: bool,
+}
+
+/// The output of an `edit` or `write`: a unified diff.
+fn is_diff(text: &str) -> bool {
+    text.lines().any(|l| l.starts_with("@@"))
+}
+
+/// Lay out a tool cell for a width.
+pub fn layout(ctx: &Context, look: &Look, cell: &Cell, open: Open, width: f32) -> ToolLayout {
+    let (verb, arg) = group::verb_and_argument(&cell.title);
+    let output = !cell.text.trim().is_empty();
+    let row = look.size.tool_row;
+    let mut out = ToolLayout {
+        verb: verb.to_string(),
+        argument: arg.to_string(),
+        open,
+        body: None,
+        foot: None,
+        height: row,
+        output,
+    };
+    if !open.is_open() {
+        return out;
+    }
+    let t = look.tokens();
+    let line = t.stroke.hairline;
+    let text = cell.text.trim_end_matches('\n');
+    let lines: Vec<&str> = text.split('\n').collect();
+    let (shown, foot) = match open {
+        Open::Tail(n) if lines.len() > n => (
+            lines[lines.len() - n..].join("\n"),
+            Some(Foot::Partial {
+                lines: lines.len(),
+                shown: n,
+            }),
+        ),
+        _ => (text.to_string(), None),
+    };
+    let foot = foot.or_else(|| {
+        cell.summary
+            .as_ref()
+            .and_then(|s| s.spilled.clone())
+            .map(Foot::Capped)
+    });
+    let galley = body_galley(ctx, look, &shown, is_diff(text));
+    let max = t.limits.tool_output_lines as f32 * look.line(Type::CodeSmall);
+    let view = galley.size().y.min(max);
+    let body_h = BODY_TOP + view + BODY_BOTTOM;
+    let foot_h = foot.as_ref().map_or(0.0, |_| line + FOOT);
+    out.height = line + HEADER + line + body_h + foot_h + line;
+    out.body = Some((galley, view));
+    out.foot = foot;
+    let _ = width;
+    out
+}
+
+/// The output as a galley, its lines not wrapped; a diff's added and removed lines in
+/// their colours (the diff view of 5.23, `widgets::diff`, takes this over when it lands).
+fn body_galley(ctx: &Context, look: &Look, text: &str, diff: bool) -> Arc<Galley> {
+    let c = look.colors();
+    let mut job = LayoutJob::default();
+    let plain = look.format(Type::CodeSmall, c.text_muted);
+    for (i, l) in text.split('\n').enumerate() {
+        if i > 0 {
+            job.append("\n", 0.0, plain.clone());
+        }
+        let color = if !diff {
+            c.text_muted
+        } else if l.starts_with('+') && !l.starts_with("+++") {
+            c.diff_add
+        } else if l.starts_with('-') && !l.starts_with("---") {
+            c.diff_del
+        } else {
+            c.text_muted
+        };
+        let mut f = plain.clone();
+        f.color = color;
+        job.append(l, 0.0, f);
+    }
+    job.wrap = TextWrapping::no_max_width();
+    ctx.fonts_mut(|f| f.layout_job(job))
+}
+
+/// The widget's state for a group's state.
+fn glyph_of(state: ToolState, c: &Colors32) -> (Glyph, Color32) {
+    use crate::ui::widgets::ToolState as W;
+    let w = match state {
+        ToolState::Running => W::Running,
+        ToolState::Waiting => W::WaitingForApproval,
+        ToolState::Done => W::Done,
+        ToolState::Failed => W::Failed,
+        ToolState::Denied | ToolState::Stopped => W::Stopped,
+    };
+    w.glyph(c)
+}
+
+/// The state as a word, for the row's accessible value.
+pub fn state_word(state: ToolState) -> &'static str {
+    match state {
+        ToolState::Running => "running",
+        ToolState::Waiting => "waiting for approval",
+        ToolState::Done => "done",
+        ToolState::Failed => "failed",
+        ToolState::Denied => "denied",
+        ToolState::Stopped => "stopped",
+    }
+}
+
+/// What a row shows, apart from its layout.
+pub struct RowFacts<'a> {
+    pub glyph: ToolState,
+    pub verb: &'a str,
+    pub argument: &'a str,
+    pub details: &'a str,
+    /// The argument is a path: it is cut in the middle.
+    pub path: bool,
+    /// There is something to open.
+    pub chevron: bool,
+    pub open: bool,
+    /// Its accessible name and value.
+    pub name: &'a str,
+    pub value: &'a str,
+}
+
+/// Draw a tool row (or a card's header, `header`) in `rect`. Returns whether it was used to
+/// open or close it.
+pub fn row_paint(ui: &mut Ui, rect: Rect, f: &RowFacts<'_>, header: bool, id: Id) -> bool {
+    let look = theme::look(ui);
+    let t = look.tokens();
+    let c = look.colors();
+    let hit = if header {
+        rect
+    } else {
+        rect.expand2(vec2(t.space.sp6, 0.0))
+    };
+    let resp = ui.interact(hit, id, Sense::click());
+    let st = state(ui, &resp, true, None);
+    let p = ui.painter().clone();
+    let r = if header {
+        egui::CornerRadius {
+            nw: theme::corner(t.radius.md).nw,
+            ne: theme::corner(t.radius.md).ne,
+            ..Default::default()
+        }
+    } else {
+        theme::corner(t.radius.sm)
+    };
+    if st.hovered && f.chevron {
+        p.rect_filled(hit, r, c.hover);
+    }
+    if st.pressed && f.chevron {
+        p.rect_filled(hit, r, c.pressed);
+    }
+    let y = rect.center().y;
+    let left = rect.left() + if header { HEADER_PAD_LEFT } else { 0.0 };
+    let right = rect.right() - if header { HEADER_PAD_RIGHT } else { 0.0 };
+    let (glyph, color) = glyph_of(f.glyph, &c);
+    let gs = t.size.fixed.status_glyph;
+    icons::paint(&p, glyph, pos2(left + GLYPH_COL / 2.0, y), gs, color);
+    let mut x = left + GLYPH_COL + t.space.sp8;
+    let verb = look.layout(ui.ctx(), f.verb, Type::CodeSmall, c.tool, Fit::Extend);
+    p.galley(pos2(x, y - verb.size().y / 2.0), verb.clone(), c.tool);
+    x += verb.size().x + t.space.sp8;
+    let end = if f.chevron {
+        right - CHEVRON - t.space.sp8
+    } else {
+        right
+    };
+    let details = details_galley(ui.ctx(), &look, f.details, f.glyph);
+    let arg_room = (end - x - details.size().x - t.space.sp8).max(0.0);
+    let arg_text = if f.path {
+        look.elide_path(ui.ctx(), f.argument, Type::CodeSmall, arg_room)
+    } else {
+        f.argument.to_string()
+    };
+    let arg = look.layout(
+        ui.ctx(),
+        arg_text,
+        Type::CodeSmall,
+        c.text,
+        Fit::Truncate(arg_room),
+    );
+    p.galley(pos2(x, y - arg.size().y / 2.0), arg.clone(), c.text);
+    if !f.argument.is_empty() {
+        x += arg.size().x + t.space.sp8;
+    }
+    p.galley(
+        pos2(x, y - details.size().y / 2.0),
+        details.clone(),
+        c.text_muted,
+    );
+    if f.chevron {
+        let icon = if f.open {
+            Icon::ChevronDown
+        } else {
+            Icon::ChevronRight
+        };
+        icons::paint(
+            &p,
+            icon,
+            pos2(right - CHEVRON / 2.0, y),
+            CHEVRON,
+            c.text_disabled,
+        );
+    }
+    if st.ring {
+        focus_ring_inside(&p, hit, t.radius.sm, &look);
+    }
+    let (name, value, open, chevron) = (f.name.to_string(), f.value.to_string(), f.open, f.chevron);
+    resp.widget_info(|| {
+        let mut info = WidgetInfo::labeled(Role::Button, true, &name);
+        info.current_text_value = Some(value.clone());
+        info
+    });
+    if chevron {
+        ui.ctx()
+            .accesskit_node_builder(resp.id, |n| n.set_expanded(open));
+    }
+    let keys =
+        resp.has_focus() && ui.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Space));
+    f.chevron && (resp.clicked() || keys)
+}
+
+/// The details in `small`: `text_muted`, or the state's colour for a failure or a wait;
+/// counts like `+18 −4` in the diff colours.
+fn details_galley(ctx: &Context, look: &Look, text: &str, state: ToolState) -> Arc<Galley> {
+    let c = look.colors();
+    let base = match state {
+        ToolState::Failed => c.error,
+        ToolState::Waiting => c.warning,
+        _ => c.text_muted,
+    };
+    let mut job = LayoutJob::default();
+    let words: Vec<&str> = text.split(' ').collect();
+    for (i, w) in words.iter().enumerate() {
+        let color = if is_count(w, '+') {
+            c.diff_add
+        } else if is_count(w, '−') || is_count(w, '-') {
+            c.diff_del
+        } else {
+            base
+        };
+        let sep = if i + 1 < words.len() { " " } else { "" };
+        job.append(
+            &format!("{w}{sep}"),
+            0.0,
+            look.numbers_format(Type::Small, color),
+        );
+    }
+    job.wrap = TextWrapping::no_max_width();
+    ctx.fonts_mut(|f| f.layout_job(job))
+}
+
+fn is_count(w: &str, sign: char) -> bool {
+    w.strip_prefix(sign)
+        .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// What the user did on a tool card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CardOutcome {
+    /// The row or header: open or close.
+    Toggle,
+    /// "Show all" in the foot.
+    ShowAll,
+    /// "Copy path" of a capped output's file.
+    CopyPath(String),
+}
+
+/// Draw a tool cell (a row, or a card when open) in `rect`.
+pub fn paint(
+    ui: &mut Ui,
+    rect: Rect,
+    l: &ToolLayout,
+    facts: &RowFacts<'_>,
+    id: Id,
+) -> Option<CardOutcome> {
+    let look = theme::look(ui);
+    let t = look.tokens();
+    let c = look.colors();
+    if !l.open.is_open() {
+        return row_paint(ui, rect, facts, false, id.with("row")).then_some(CardOutcome::Toggle);
+    }
+    let line = t.stroke.hairline;
+    let mut out = None;
+    ui.painter().rect(
+        rect,
+        theme::corner(t.radius.md),
+        c.surface,
+        Stroke::new(line, c.border_subtle),
+        StrokeKind::Inside,
+    );
+    let head = Rect::from_min_size(
+        rect.min + vec2(line, line),
+        vec2(rect.width() - 2.0 * line, HEADER),
+    );
+    if row_paint(ui, head, facts, true, id.with("row")) {
+        out = Some(CardOutcome::Toggle);
+    }
+    let stroke = Stroke::new(line, c.border_subtle);
+    ui.painter()
+        .hline(rect.x_range(), head.bottom() + line / 2.0, stroke);
+    if let Some((galley, view)) = &l.body {
+        let body = Rect::from_min_size(
+            pos2(rect.left() + line, head.bottom() + line),
+            vec2(rect.width() - 2.0 * line, BODY_TOP + view + BODY_BOTTOM),
+        );
+        let inner = Rect::from_min_max(
+            pos2(body.left() + BODY_LEFT, body.top() + BODY_TOP),
+            pos2(body.right() - BODY_RIGHT, body.top() + BODY_TOP + view),
+        );
+        let mut child = ui.new_child(UiBuilder::new().max_rect(inner).id_salt(id.with("body")));
+        child.set_clip_rect(inner.intersect(ui.clip_rect()));
+        let label = Label::new(galley.clone()).selectable(true);
+        if galley.size().x <= inner.width() && galley.size().y <= *view + 0.5 {
+            child.place(Rect::from_min_size(inner.min, galley.size()), label);
+        } else {
+            egui::ScrollArea::both()
+                .id_salt(id.with("out"))
+                .auto_shrink([false, false])
+                .max_height(*view)
+                .show(&mut child, |ui| {
+                    ui.add(label);
+                });
+        }
+        if let Some(foot) = &l.foot {
+            let r = Rect::from_min_size(
+                pos2(rect.left() + line, body.bottom() + line),
+                vec2(rect.width() - 2.0 * line, FOOT),
+            );
+            ui.painter()
+                .hline(rect.x_range(), body.bottom() + line / 2.0, stroke);
+            out = foot_paint(ui, r, foot, id.with("foot")).or(out);
+        }
+    }
+    out
+}
+
+fn foot_paint(ui: &mut Ui, r: Rect, foot: &Foot, id: Id) -> Option<CardOutcome> {
+    let look = theme::look(ui);
+    let c = look.colors();
+    let t = look.tokens();
+    let (text, button) = match foot {
+        Foot::Partial { lines, shown } => (
+            format!(
+                "{} lines · the last {} shown",
+                low_view::format::count(*lines as u64),
+                shown
+            ),
+            "Show all",
+        ),
+        Foot::Capped(path) => (
+            format!("Capped to save context. Full output: {path}"),
+            "Copy path",
+        ),
+    };
+    let b = Button::new(button).ghost().small();
+    let bw = b.width(ui);
+    let x = r.left() + BODY_LEFT;
+    let g = look.layout(
+        ui.ctx(),
+        text,
+        Type::Small,
+        c.text_muted,
+        Fit::Truncate((r.right() - x - bw - t.space.sp8 - HEADER_PAD_RIGHT).max(0.0)),
+    );
+    ui.painter().galley(
+        pos2(x, r.center().y - g.size().y / 2.0),
+        g.clone(),
+        c.text_muted,
+    );
+    let br = Rect::from_min_size(
+        pos2(
+            (x + g.size().x + t.space.sp8).min(r.right() - HEADER_PAD_RIGHT - bw),
+            r.center().y - 12.0,
+        ),
+        vec2(bw, 24.0),
+    );
+    let _ = id;
+    if ui.place(br, b).clicked() {
+        return Some(match foot {
+            Foot::Partial { .. } => CardOutcome::ShowAll,
+            Foot::Capped(p) => CardOutcome::CopyPath(p.clone()),
+        });
+    }
+    None
+}
+
+// ---------------------------------------------------------------------------------------
+// Groups
+
+/// A group of read-only steps laid out: its row and, when open, its steps.
+pub struct GroupLayout {
+    pub open: bool,
+    /// The steps' cells and layouts, when open.
+    pub steps: Vec<(usize, ToolLayout)>,
+    pub height: f32,
+}
+
+/// Lay out a group. `step(i)` lays out cell `i` as a step.
+pub fn group_layout(
+    look: &Look,
+    g: &ToolGroup,
+    open: bool,
+    mut step: impl FnMut(usize) -> ToolLayout,
+) -> GroupLayout {
+    let row = look.size.tool_row;
+    if !open {
+        return GroupLayout {
+            open,
+            steps: Vec::new(),
+            height: row,
+        };
+    }
+    let steps: Vec<(usize, ToolLayout)> = g.cells.clone().map(|i| (i, step(i))).collect();
+    let mut h = row;
+    for (k, (_, s)) in steps.iter().enumerate() {
+        if k > 0 && (s.open.is_open() || steps[k - 1].1.open.is_open()) {
+            h += STEP_GAP;
+        }
+        h += s.height;
+    }
+    GroupLayout {
+        open,
+        steps,
+        height: h,
+    }
+}
+
+/// The step positions of an open group, relative to its top: (cell, y, layout).
+pub fn group_steps(l: &GroupLayout, row: f32) -> Vec<(usize, f32, &ToolLayout)> {
+    let mut y = row;
+    let mut out = Vec::new();
+    for (k, (i, s)) in l.steps.iter().enumerate() {
+        if k > 0 && (s.open.is_open() || l.steps[k - 1].1.open.is_open()) {
+            y += STEP_GAP;
+        }
+        out.push((*i, y, s));
+        y += s.height;
+    }
+    out
+}
+
+/// The facts of a group's row.
+pub fn group_facts<'a>(
+    g: &ToolGroup,
+    argument: &'a str,
+    details: &'a str,
+    open: bool,
+    value: &'a str,
+) -> RowFacts<'a> {
+    RowFacts {
+        glyph: if g.running {
+            ToolState::Running
+        } else {
+            ToolState::Done
+        },
+        verb: ToolGroup::VERB,
+        argument,
+        details,
+        path: false,
+        chevron: true,
+        open,
+        name: names::EXPLORED,
+        value,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use low_types::ToolSummary;
+    use low_view::CellKind;
+
+    fn snapshot() -> low_types::Snapshot {
+        low_types::Snapshot {
+            session: low_types::SessionInfo {
+                id: low_types::SessionId("s".into()),
+                cwd: "/p".into(),
+                title: None,
+                created: "now".into(),
+            },
+            items: Vec::new(),
+            live: None,
+            pending: Vec::new(),
+            meter: Default::default(),
+            todos: Vec::new(),
+            changes: Vec::new(),
+            pins: Vec::new(),
+            queued: Vec::new(),
+            mode: low_types::PermissionMode::Ask,
+            model: low_types::ModelRef::new("mock", "m"),
+            reasoning: None,
+            reasoning_control: None,
+            stats: Default::default(),
+            server: None,
+            busy: true,
+        }
+    }
+
+    fn tool(title: &str, text: &str, streaming: bool, ok: Option<bool>) -> Cell {
+        let mut s = low_view::AppState::new(&snapshot(), false);
+        s.apply(&low_types::Event::ToolStarted {
+            call: "c".into(),
+            name: "x".into(),
+            title: title.into(),
+        });
+        if !text.is_empty() {
+            s.apply(&low_types::Event::ToolOutput {
+                call: "c".into(),
+                chunk: text.into(),
+            });
+        }
+        if let Some(ok) = ok {
+            s.apply(&low_types::Event::ToolFinished {
+                call: "c".into(),
+                summary: ToolSummary {
+                    ok,
+                    title: title.into(),
+                    ..Default::default()
+                },
+            });
+        }
+        let mut c = s.cells.pop().unwrap();
+        c.streaming = streaming;
+        assert_eq!(c.kind, CellKind::Tool);
+        c
+    }
+
+    #[test]
+    fn cards_open_by_themselves_as_section_5_20_says() {
+        let g = ToolSteps::Grouped;
+        let running = tool("bash cargo test", "a\nb\n", true, None);
+        assert_eq!(
+            open_of(&running, ToolState::Running, None, g),
+            Open::Tail(6)
+        );
+        let failed = tool("bash cargo test", "a\n", false, Some(false));
+        assert_eq!(open_of(&failed, ToolState::Failed, None, g), Open::Tail(12));
+        let done = tool("bash ls", "a\n", false, Some(true));
+        assert_eq!(open_of(&done, ToolState::Done, None, g), Open::Closed);
+        assert_eq!(open_of(&done, ToolState::Done, Some(true), g), Open::Full);
+        assert_eq!(
+            open_of(&failed, ToolState::Failed, Some(false), g),
+            Open::Closed
+        );
+        let edit = tool("edit src/a.rs", "@@ -1 +1 @@\n", false, Some(false));
+        assert_eq!(open_of(&edit, ToolState::Failed, None, g), Open::Closed);
+        assert_eq!(
+            open_of(&done, ToolState::Done, None, ToolSteps::Open),
+            Open::Full
+        );
+        let quiet = tool("bash true", "", false, Some(true));
+        assert_eq!(
+            open_of(&quiet, ToolState::Done, Some(true), g),
+            Open::Closed
+        );
+    }
+
+    #[test]
+    fn counts_in_details_are_told_apart() {
+        assert!(is_count("+18", '+'));
+        assert!(is_count("−4", '−'));
+        assert!(!is_count("+", '+'));
+        assert!(!is_count("exit", '+'));
+    }
+}
