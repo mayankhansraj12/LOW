@@ -327,9 +327,10 @@ extension OnboardingModel {
         }
 
         private func readKeys() async {
-            guard let keys = try? await ctx.client.keyStatus() else { return }
-            for status in keys { saved[status.provider] = status }
-            if let found = saved[SignIn.provider]?.account { account = found }
+            if let keys = try? await ctx.client.keyStatus() {
+                for status in keys { saved[status.provider] = status }
+                if let found = saved[SignIn.provider]?.account { account = found }
+            }
             listIfSignedIn()
         }
 

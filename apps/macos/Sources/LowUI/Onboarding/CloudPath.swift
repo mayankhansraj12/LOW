@@ -112,8 +112,10 @@ struct CloudPathView: View {
     private var picker: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.sp6) {
             FieldLabel(text: A11y.model)
+            // The name a provider gives its model (ChatGPT's display name), else its id.
+            let chosen = model.models.first { $0.id == model.model }
             LowPicker(
-                model.model ?? "", name: A11y.model, kind: .field,
+                chosen?.name ?? model.model ?? "", name: A11y.model, kind: .field,
                 menu: model.models.map { listed in
                     .item(
                         MenuItem(
@@ -170,7 +172,9 @@ struct ChatGPTCard: View {
             }
             if model.firstTime, model.passed {
                 VStack(alignment: .leading, spacing: Tokens.Space.sp2) {
-                    Text(SignIn.firstTimeTitle).lowFont(.uiMedium)
+                    Text(SignIn.firstTimeTitle)
+                        .lowFont(.uiMedium)
+                        .foregroundStyle(look.color(.text))
                     Text(SignIn.firstTimeBody).lowFont(.small)
                         .foregroundStyle(look.color(.textMuted))
                 }
