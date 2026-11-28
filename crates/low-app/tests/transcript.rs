@@ -1,0 +1,1089 @@
+//! The transcript (the E3 checks of ui-spec.md 12.4), driven headless through the session
+//! view and its accessibility tree. Run with `cargo test -p low-app --no-default-features`.
+//!
+//! - Scripted sessions like the chat fixtures (`tests/fixtures/bridge/chat_basic.jsonl`,
+//!   `chat_tools_approval.jsonl`) run through the real engine with a scripted model and
+//!   yield the expected outline of the transcript.
+//! - Read-only steps fold as 5.20 says.
+//! - Markdown blocks render to the expected segments.
+//! - The follow rules of 7.6 hold: scrolling, new content, an approval, the pill, sending.
+//! - With 10,000 cells only the rows near the view are laid out.
+//! - Streaming asks for frames no faster than 30 a second.
+
+use egui::accesskit::Role;
+use egui::{Key, MouseWheelSource, MouseWheelUnit, TouchPhase, vec2};
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+use low_app::bus::{Feed, STREAM_FRAME};
+use low_app::ui::session::md::{self, MdParams, PieceKind, ProseKind};
+use low_app::ui::theme::Look;
+use low_app::{GuiOptions, OpSink, SessionUi};
+use low_core::config::{Config, Paths, SamplingProfiles};
+use low_core::engine::{EngineConfig, EngineHandle, spawn};
+use low_providers::mock::{MockProvider, MockReply};
+use low_types::{
+    ApprovalRequest, BlockKind, ContentBlock, ContextMeter, Event, ItemId, Level, Message,
+    ModelRef, Op, Origin, PermissionMode, PreviewKind, ProviderKind, RequestId, Role as MsgRole,
+    SessionId, SessionInfo, SessionStats, Snapshot, StopReason, TokenCount, ToolCall, ToolKind,
+    ToolSummary, TranscriptItem, TurnStats,
+};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+// ---------------------------------------------------------------------------------------
+// Helpers
+
+#[derive(Clone, Default)]
+struct Recorder(Arc<Mutex<Vec<Op>>>);
+
+impl OpSink for Recorder {
+    fn send(&self, op: Op) {
+        self.0.lock().unwrap().push(op);
+    }
+}
+
+fn snapshot(busy: bool) -> Snapshot {
+    Snapshot {
+        session: SessionInfo {
+            id: SessionId("transcript-test".into()),
+            cwd: "/projects/parsekit".into(),
+            title: None,
+            created: "2026-11-27T10:00:00Z".into(),
+        },
+        items: Vec::new(),
+        live: None,
+        pending: Vec::new(),
+        meter: ContextMeter::default(),
+        todos: Vec::new(),
+        changes: Vec::new(),
+        pins: Vec::new(),
+        queued: Vec::new(),
+        mode: PermissionMode::Ask,
+        model: ModelRef::new("mock", "demo"),
+        reasoning: None,
+        reasoning_control: None,
+        stats: SessionStats::default(),
+        server: None,
+        busy,
+    }
+}
+
+fn tmp(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("low-app-transcript-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn options(dir: &std::path::Path) -> GuiOptions {
+    GuiOptions {
+        theme: low_view::theme::low_dark(),
+        themes_dir: dir.join("themes"),
+        prefs: Default::default(),
+        prefs_file: dir.join("ui.toml"),
+        auto_allowed: false,
+        can_switch_to_tui: false,
+    }
+}
+
+fn harness(ui: SessionUi, size: egui::Vec2) -> Harness<'static, SessionUi> {
+    Harness::builder()
+        .with_size(size)
+        .with_max_steps(40)
+        .build_ui_state(|ui, s: &mut SessionUi| s.show(ui), ui)
+}
+
+fn recorded(busy: bool, rec: &Recorder) -> Harness<'static, SessionUi> {
+    let dir = tmp("ui");
+    let ui = SessionUi::new(&snapshot(busy), Box::new(rec.clone()), options(&dir));
+    harness(ui, vec2(1000.0, 760.0))
+}
+
+fn root_repaint_delay(h: &Harness<'_, SessionUi>) -> Duration {
+    h.output()
+        .viewport_output
+        .get(&egui::ViewportId::ROOT)
+        .map(|v| v.repaint_delay)
+        .unwrap_or(Duration::MAX)
+}
+
+/// The transcript's outline: one line per block, top to bottom, as role and name (and, for
+/// text, its words; for tool rows and groups, their value).
+fn outline(h: &Harness<'_, SessionUi>) -> Vec<String> {
+    let list = h.get_by_role_and_label(Role::List, "Conversation");
+    list.children().map(|row| describe(&row)).collect()
+}
+
+fn describe<'t, N: NodeT<'t> + 't>(n: &N) -> String {
+    let a = n.accesskit_node();
+    match a.role() {
+        Role::ListItem => format!("item {}", a.label().unwrap_or_default()),
+        Role::Button => {
+            let mut s = format!("button {}", a.label().unwrap_or_default());
+            if let Some(v) = a.value() {
+                s += &format!(" = {v}");
+            }
+            s
+        }
+        Role::Label => format!("text {}", a.value().unwrap_or_default()),
+        _ => n
+            .children()
+            .map(|c| describe(&c))
+            .find(|s| !s.is_empty())
+            .unwrap_or_default(),
+    }
+}
+
+fn item(id: u64, origin: Origin, message: Message) -> TranscriptItem {
+    TranscriptItem {
+        id: ItemId(id),
+        epoch: 0,
+        turn: 1,
+        origin,
+        message,
+        tokens: TokenCount::default(),
+        shown: Default::default(),
+    }
+}
+
+fn user(id: u64, text: &str) -> Event {
+    Event::ItemCommitted(item(id, Origin::User, Message::user_text(text)))
+}
+
+fn answer(id: u64, text: &str) -> Event {
+    Event::ItemCommitted(item(
+        id,
+        Origin::Assistant,
+        Message::new(
+            MsgRole::Assistant,
+            vec![ContentBlock::Text { text: text.into() }],
+        ),
+    ))
+}
+
+fn approval(id: u64, call: &str, title: &str) -> ApprovalRequest {
+    ApprovalRequest {
+        id: RequestId(id),
+        call: ToolCall {
+            id: call.into(),
+            name: "edit".into(),
+            input: serde_json::json!({"path": "src/parse.rs"}),
+        },
+        kind: ToolKind::Edit,
+        title: title.into(),
+        preview: Some("@@ -1 +1 @@\n-a\n+b".into()),
+        preview_kind: PreviewKind::Diff,
+        risk: Vec::new(),
+        suggested_rule: None,
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Scripted sessions through the real engine
+
+/// An engine session in a folder of its own, with a scripted model.
+struct Live {
+    rt: tokio::runtime::Runtime,
+    handle: EngineHandle,
+    rx: tokio::sync::mpsc::UnboundedReceiver<Event>,
+    snap: Snapshot,
+    dir: PathBuf,
+}
+
+impl Live {
+    fn start(tag: &str, files: &[(&str, &str)], replies: Vec<MockReply>) -> Live {
+        let dir = tmp(tag);
+        for (path, text) in files {
+            let p = dir.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        let home = dir.join(".lowhome");
+        let cfg = EngineConfig {
+            provider: Arc::new(MockProvider::new(replies)),
+            model: "mock-model".into(),
+            model_ref: ModelRef::new("mock", "mock-model"),
+            kind: ProviderKind::Mock,
+            window: 32_768,
+            max_output: 1024,
+            thinking: None,
+            sampling: SamplingProfiles::default(),
+            reasoning: None,
+            mode: PermissionMode::Ask,
+            auto_allowed: false,
+            trusted: false,
+            cwd: dir.clone(),
+            config: Config::default(),
+            paths: Paths::from_env(move |k| (k == "LOW_HOME").then(|| home.clone()), None),
+            headless: false,
+            max_steps: 20,
+            read_tps: Some(1000.0),
+            strict_history: false,
+            system_extra: None,
+            server: None,
+            resume: None,
+            pricing: None,
+        };
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let handle = {
+            let _g = rt.enter();
+            spawn(cfg)
+        };
+        let (snap, rx) = rt.block_on(handle.attach()).unwrap();
+        Live {
+            rt,
+            handle,
+            rx,
+            snap,
+            dir,
+        }
+    }
+
+    /// The session's view, sending to the engine.
+    fn view(&self) -> Harness<'static, SessionUi> {
+        let ui = SessionUi::new(
+            &self.snap,
+            Box::new(self.handle.clone()),
+            options(&self.dir),
+        );
+        harness(ui, vec2(1100.0, 1400.0))
+    }
+
+    /// Send a message and draw until the turn ends, allowing what asks for approval with
+    /// the card's "Allow once".
+    fn turn(&mut self, h: &mut Harness<'_, SessionUi>, text: &str) {
+        h.state_mut().send_user_text(text);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let mut done = false;
+            while let Ok(e) = self.rx.try_recv() {
+                done |= matches!(e, Event::TurnFinished { .. });
+                h.state_mut().apply(&e);
+            }
+            h.run_ok();
+            if done {
+                h.run_ok();
+                return;
+            }
+            if let Some(allow) = h.query_by_label("Allow once") {
+                allow.click();
+                h.run_ok();
+            }
+            assert!(Instant::now() < deadline, "the turn did not end");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        self.handle.send(Op::Shutdown);
+        self.rt
+            .block_on(async { tokio::time::sleep(Duration::from_millis(20)).await });
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// `chat_basic.jsonl`: a question, reasoning, and an answer with a code block.
+#[test]
+fn a_chat_with_reasoning_and_code_has_the_expected_outline() {
+    let reply = MockReply::text(
+        "Use `digit1` and map the text to a number:\n\n```rust\nuse parsekit::{digit1, map};\n\nfn number(input: &str) -> IResult<&str, u64> {\n    map(digit1, |s: &str| s.parse().unwrap())(input)\n}\n```\nIt returns the rest of the input and the number.",
+    )
+    .with_thinking("The user wants an example. `digit1` matches the digits and `map` turns them into a `u64`.");
+    let mut live = Live::start("basic", &[], vec![reply]);
+    let mut h = live.view();
+    h.run_ok();
+    assert!(
+        h.query_by_label(&format!(
+            "What should we do in low-app-transcript-basic-{}?",
+            std::process::id()
+        ))
+        .is_some(),
+        "a new session shows the new-session state"
+    );
+    live.turn(&mut h, "Show me how to parse a number.");
+    assert_eq!(
+        outline(&h),
+        ["item You", "button Reasoning = 16 words", "item LOW",]
+    );
+    // The reasoning row is closed by default, and opens.
+    let reasoning = h.get_by_role_and_label(Role::Button, "Reasoning");
+    assert_eq!(reasoning.accesskit_node().data().is_expanded(), Some(false));
+    reasoning.click();
+    h.run_ok();
+    assert!(
+        h.query_all_by_value("The user wants an example. `digit1` matches the digits and `map` turns them into a `u64`.")
+            .next()
+            .is_some(),
+        "its text shows"
+    );
+    // The answer: its prose, the code block with Copy, and the turn's Copy reply.
+    assert!(h.query_by_label("Copy code").is_some());
+    assert!(h.query_by_label("Copy reply").is_some());
+    assert!(
+        h.query_all_by_value("It returns the rest of the input and the number.")
+            .next()
+            .is_some()
+    );
+    assert!(
+        h.query_all_by_value("rust").next().is_none(),
+        "the language is drawn, not a control"
+    );
+}
+
+/// `chat_tools_approval.jsonl`: a plan, read-only steps that fold, an edit that asks
+/// first, a command that fails, and an answer in rich markdown.
+#[test]
+fn a_chat_with_tools_and_approvals_has_the_expected_outline() {
+    let calls = |calls: Vec<(&str, &str, serde_json::Value)>| MockReply {
+        blocks: calls
+            .into_iter()
+            .map(|(id, name, input)| ContentBlock::ToolUse {
+                id: id.into(),
+                name: name.into(),
+                raw: Some(input.to_string()),
+                input,
+            })
+            .collect(),
+        stop: StopReason::ToolUse,
+    };
+    let todo = serde_json::json!({"todos": [
+        {"text": "Find why number() rejects leading zeros", "status": "in_progress"},
+        {"text": "Fix it and run the tests", "status": "pending"},
+    ]});
+    let mut edit = calls(vec![(
+        "e1",
+        "edit",
+        serde_json::json!({"path": "src/parse.rs", "old": "    reject_leading_zero()?;\n", "new": ""}),
+    )]);
+    edit.blocks.insert(
+        0,
+        ContentBlock::Text {
+            text: "`number` rejects a leading zero on purpose. I will drop the check.".into(),
+        },
+    );
+    let replies = vec![
+        calls(vec![("t1", "todo", todo)]),
+        calls(vec![
+            ("r1", "read", serde_json::json!({"path": "src/parse.rs"})),
+            ("g1", "grep", serde_json::json!({"pattern": "leading"})),
+            ("r2", "read", serde_json::json!({"path": "tests/parse.rs"})),
+        ]),
+        edit,
+        calls(vec![(
+            "b1",
+            "bash",
+            serde_json::json!({"command": "echo 1 failed; exit 101"}),
+        )]),
+        MockReply::text(
+            "### What changed\n\n1. `number` no longer rejects a leading zero.\n2. One test still fails.\n\n> I did **not** commit.\n\n---\n\nSee [the docs](https://docs.rs/parsekit); the ~~check~~ is gone.",
+        ),
+    ];
+    let files = [
+        (
+            "src/parse.rs",
+            "pub fn number() {\n    reject_leading_zero()?;\n    digits()\n}\n",
+        ),
+        ("tests/parse.rs", "#[test]\nfn leading_zeros() {}\n"),
+    ];
+    let mut live = Live::start("tools", &files, replies);
+    let mut h = live.view();
+    h.run_ok();
+    live.turn(&mut h, "Fix the leading zeros in @src/parse.rs");
+    let got = outline(&h);
+    let want = [
+        "item You",
+        "text attached @src/parse.rs (4 of 4 lines)",
+        "button todo (2 items) = done, 0/2 done · 29 tok",
+        "button Explored = 2 files, 1 search",
+        "item LOW",
+        "button edit src/parse.rs = done, 1 lines changed · 63 tok",
+        "button bash echo 1 failed; exit 101 = failed, exit 101 · 1 lines · 11 tok",
+        "item LOW",
+    ];
+    assert_eq!(got, want, "{got:#?}");
+    // The failed command's card stays open with its output; the edit's stays closed.
+    let bash = h.get_by_role_and_label(Role::Button, "bash echo 1 failed; exit 101");
+    assert_eq!(bash.accesskit_node().data().is_expanded(), Some(true));
+    let edit = h.get_by_role_and_label(Role::Button, "edit src/parse.rs");
+    assert_eq!(edit.accesskit_node().data().is_expanded(), Some(false));
+    // The mention is a file chip in the bubble.
+    assert!(
+        h.query_by_role_and_label(Role::Button, "src/parse.rs")
+            .is_some()
+    );
+    // The group opens to list its steps.
+    h.get_by_role_and_label(Role::Button, "Explored").click();
+    h.run_ok();
+    for step in ["read src/parse.rs", "grep leading", "read tests/parse.rs"] {
+        assert!(
+            h.query_by_role_and_label(Role::Button, step).is_some(),
+            "{step} is listed"
+        );
+    }
+    // The answer's markdown: heading, list, quote, rule, link and strike-through.
+    for text in [
+        "What changed",
+        "number no longer rejects a leading zero.",
+        "One test still fails.",
+        "I did not commit.",
+        "See the docs; the check is gone.",
+    ] {
+        assert!(
+            h.query_all_by_value(text).next().is_some(),
+            "{text} is shown, got {:#?}",
+            outline(&h)
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Grouping (5.20)
+
+fn started(s: &mut SessionUi, call: &str, title: &str) {
+    s.apply(&Event::ToolStarted {
+        call: call.into(),
+        name: title.split(' ').next().unwrap().into(),
+        title: title.into(),
+    });
+}
+
+fn finished(s: &mut SessionUi, call: &str, title: &str, ok: bool, tokens: u32) {
+    s.apply(&Event::ToolFinished {
+        call: call.into(),
+        summary: ToolSummary {
+            ok,
+            title: title.into(),
+            detail: (!ok).then(|| "no such file".into()),
+            tokens,
+            ..Default::default()
+        },
+    });
+}
+
+#[test]
+fn read_only_steps_fold_a_failure_ends_the_group_and_a_running_step_shows() {
+    let rec = Recorder::default();
+    let mut h = recorded(true, &rec);
+    let s = h.state_mut();
+    s.apply(&user(1, "Look around"));
+    s.apply(&Event::TurnStarted { turn: 1 });
+    for (call, title, tokens) in [
+        ("a", "read src/lib.rs", 1400),
+        ("b", "grep peek", 300),
+        ("c", "read src/lexer.rs", 1800),
+    ] {
+        started(s, call, title);
+        finished(s, call, title, true, tokens);
+    }
+    h.run_ok();
+    assert_eq!(
+        outline(&h),
+        ["item You", "button Explored = 2 files, 1 search"],
+        "two or more finished read-only steps fold"
+    );
+
+    // A failed step ends the group and has its own row; the next ones start anew.
+    let s = h.state_mut();
+    started(s, "d", "read src/missing.rs");
+    finished(s, "d", "read src/missing.rs", false, 0);
+    started(s, "e", "read Cargo.toml");
+    finished(s, "e", "read Cargo.toml", true, 100);
+    h.run_ok();
+    assert_eq!(
+        outline(&h),
+        [
+            "item You",
+            "button Explored = 2 files, 1 search",
+            "button read src/missing.rs = failed, no such file",
+            "button read Cargo.toml = done, 100 tok",
+        ]
+    );
+
+    // A running last step joins the group and shows its title.
+    let s = h.state_mut();
+    started(s, "f", "glob src/**/*.rs");
+    finished(s, "f", "glob src/**/*.rs", true, 50);
+    started(s, "g", "read src/parse.rs");
+    h.run_ok();
+    let got = outline(&h);
+    assert_eq!(
+        got[3], "button Explored = read src/parse.rs, step 3",
+        "{got:#?}"
+    );
+    assert_eq!(got.len(), 4);
+    // Done, it reads as counts again.
+    finished(h.state_mut(), "g", "read src/parse.rs", true, 10);
+    h.run_ok();
+    assert_eq!(outline(&h)[3], "button Explored = 2 files, 1 search");
+}
+
+// ---------------------------------------------------------------------------------------
+// Markdown (5.19)
+
+fn layout(markdown: &str) -> md::MdLayout {
+    let ctx = egui::Context::default();
+    let look = Look::new(&low_view::theme::low_dark());
+    let mut out = None;
+    let mut frame = ctx.run_ui(Default::default(), |ui| {
+        out = Some(md::layout(
+            ui.ctx(),
+            &look,
+            &low_view::markdown::parse(markdown),
+            MdParams {
+                width: 640.0,
+                streaming: false,
+                wrap_code: false,
+            },
+            &|_| false,
+        ));
+    });
+    frame.textures_delta.clear();
+    out.unwrap()
+}
+
+/// A piece as words: its kind, then each span of a prose with its style.
+fn segments(m: &md::MdLayout) -> Vec<String> {
+    let prose = |p: &md::Prose| -> String {
+        let chars: Vec<char> = p.galley.text().chars().collect();
+        p.spans
+            .iter()
+            .map(|s| {
+                let text: String = chars[s.chars.clone()].iter().collect();
+                let mut tags = Vec::new();
+                if s.style.bold {
+                    tags.push("strong".to_string());
+                }
+                if s.style.italic {
+                    tags.push("italic".into());
+                }
+                if s.style.strike {
+                    tags.push("strike".into());
+                }
+                if s.style.code {
+                    tags.push("code".into());
+                }
+                if let Some(h) = &s.href {
+                    tags.push(format!("link {h}"));
+                }
+                if tags.is_empty() {
+                    format!("[{text}]")
+                } else {
+                    format!("[{}: {text}]", tags.join(" "))
+                }
+            })
+            .collect()
+    };
+    m.pieces
+        .iter()
+        .map(|p| match &p.kind {
+            PieceKind::Prose(pr) => {
+                let kind = match pr.kind {
+                    ProseKind::Paragraph => "paragraph".to_string(),
+                    ProseKind::Heading(n) => format!("heading {n}"),
+                    ProseKind::Item { depth } => format!("item {depth} at {}", pr.x),
+                    ProseKind::Quote => format!("quote at {}", pr.x),
+                    ProseKind::Cell { .. } => "cell".into(),
+                };
+                format!("{kind} {}", prose(pr))
+            }
+            PieceKind::Rule => "rule".into(),
+            PieceKind::Table(t) => {
+                let rows: Vec<String> = t
+                    .rows
+                    .iter()
+                    .map(|r| {
+                        let cells: Vec<String> = r
+                            .cells
+                            .iter()
+                            .map(|c| c.as_ref().map_or(String::new(), prose))
+                            .collect();
+                        format!(
+                            "{}{}",
+                            if r.header { "header " } else { "" },
+                            cells.join(" | ")
+                        )
+                    })
+                    .collect();
+                format!("table {}", rows.join(" / "))
+            }
+            PieceKind::Code(c) => format!("code {} {} lines: {}", c.lang, c.lines, c.code),
+        })
+        .collect()
+}
+
+#[test]
+fn markdown_blocks_render_to_the_expected_segments() {
+    let m = layout(
+        "# Title\n\nSome **bold**, *it*, ~~gone~~, `code` and [a link](https://x.org).\n\n## Sub\n\n- one\n  - two\n1. first\n\n> quoted\n\n---\n\n| a | b |\n|---|---|\n| `1` | [2](https://y.org) |\n\n```rust\nfn main() {}\n```\n",
+    );
+    assert_eq!(
+        segments(&m),
+        [
+            "heading 1 [Title]",
+            "paragraph [Some ][strong: bold][, ][italic: it][, ][strike: gone][, ][code: code][ and ][link https://x.org: a link][.]",
+            "heading 2 [Sub]",
+            "item 0 at 20 [one]",
+            "item 1 at 40 [two]",
+            "item 0 at 20 [first]",
+            "quote at 14 [quoted]",
+            "rule",
+            "table header [a] | [b] / [code: 1] | [link https://y.org: 2]",
+            "code rust 1 lines: fn main() {}",
+        ]
+    );
+    // The styles behind the words.
+    let look = Look::new(&low_view::theme::low_dark());
+    let c = look.colors();
+    let PieceKind::Prose(p) = &m.pieces[1].kind else {
+        panic!("a paragraph")
+    };
+    let sections = &p.galley.job.sections;
+    let section_of = |char_index: usize| {
+        let byte = p.galley.text().char_indices().nth(char_index).unwrap().0;
+        sections
+            .iter()
+            .find(|s| s.byte_range.start.0 <= byte && byte < s.byte_range.end.0)
+            .unwrap()
+            .format
+            .clone()
+    };
+    let at = |s: &str| {
+        p.galley
+            .text()
+            .find(s)
+            .map(|b| p.galley.text()[..b].chars().count())
+            .unwrap()
+    };
+    assert_eq!(section_of(at("bold")).color, c.text_strong);
+    assert!(section_of(at("it,")).italics);
+    assert!(section_of(at("gone")).strikethrough.width > 0.0);
+    assert_eq!(
+        section_of(at("code")).font_id.family,
+        egui::FontFamily::Monospace
+    );
+    assert_eq!(section_of(at("code")).color, c.code);
+    assert_eq!(section_of(at("a link")).color, c.accent);
+    assert_eq!(p.link_at(at("a link") + 2), Some("https://x.org"));
+    assert_eq!(p.link_at(at("Some")), None);
+    assert_eq!(p.code_bg.len(), 1, "inline code has its fill");
+    let PieceKind::Prose(h1) = &m.pieces[0].kind else {
+        panic!("a heading")
+    };
+    assert_eq!(h1.galley.job.sections[0].format.font_id.size, 16.0);
+    assert_eq!(h1.galley.job.sections[0].format.color, c.text_strong);
+}
+
+/// A click on link text opens its address: the character under the pointer decides.
+#[test]
+fn a_click_on_a_link_opens_its_address() {
+    let rec = Recorder::default();
+    let mut h = recorded(false, &rec);
+    h.state_mut().apply(&user(1, "docs?"));
+    h.state_mut().apply(&answer(
+        2,
+        "Read [the parsekit docs](https://docs.rs/parsekit) first.",
+    ));
+    h.run_ok();
+    let label = h
+        .query_all_by_value("Read the parsekit docs first.")
+        .next()
+        .expect("the paragraph");
+    let r = label.rect();
+    // "Read " is plain; the link starts after it.
+    let plain = egui::pos2(r.left() + 4.0, r.center().y);
+    let link = egui::pos2(r.left() + r.width() * 0.4, r.center().y);
+    let click = |h: &mut Harness<'_, SessionUi>, at: egui::Pos2| {
+        h.hover_at(at);
+        h.run_ok();
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            });
+        }
+        h.step();
+        h.output()
+            .platform_output
+            .commands
+            .iter()
+            .find_map(|c| match c {
+                egui::OutputCommand::OpenUrl(u) => Some(u.url.clone()),
+                _ => None,
+            })
+    };
+    assert_eq!(click(&mut h, plain), None);
+    assert_eq!(
+        click(&mut h, link).as_deref(),
+        Some("https://docs.rs/parsekit")
+    );
+}
+
+// ---------------------------------------------------------------------------------------
+// Following (7.6)
+
+fn wheel(h: &mut Harness<'_, SessionUi>, dy: f32) {
+    h.hover_at(egui::pos2(500.0, 300.0));
+    h.event(egui::Event::MouseWheel {
+        unit: MouseWheelUnit::Point,
+        delta: vec2(0.0, dy),
+        phase: TouchPhase::Move,
+        source: MouseWheelSource::Wheel,
+        modifiers: Default::default(),
+    });
+    // egui spreads a notch over a few frames: let it finish.
+    for _ in 0..200 {
+        h.step();
+        if !h.ctx.input(|i| i.is_scrolling()) {
+            break;
+        }
+    }
+    h.run_ok();
+}
+
+fn end_of(h: &Harness<'_, SessionUi>) -> f32 {
+    let s = h.state().transcript().stats();
+    (s.total - s.view).max(0.0)
+}
+
+fn offset(h: &Harness<'_, SessionUi>) -> f32 {
+    h.state().transcript().stats().offset
+}
+
+#[test]
+fn the_follow_rules_hold_for_scrolling_new_content_approvals_and_sending() {
+    let rec = Recorder::default();
+    let mut h = recorded(true, &rec);
+    for i in 0..30 {
+        h.state_mut().apply(&user(2 * i, &format!("question {i}")));
+        h.state_mut().apply(&answer(
+            2 * i + 1,
+            &format!("Answer {i}: a paragraph long enough to take a line or two of the column."),
+        ));
+    }
+    h.run_ok();
+    assert!(h.state().transcript().follow().following());
+    assert!((offset(&h) - end_of(&h)).abs() < 1.0, "at the end");
+    assert!(h.query_by_label("Jump to latest").is_none());
+
+    // Any upward scroll stops following at once; the pill appears.
+    wheel(&mut h, 300.0);
+    assert!(!h.state().transcript().follow().following());
+    assert!(offset(&h) < end_of(&h) - 100.0);
+    assert!(
+        h.query_by_role_and_label(Role::Button, "Jump to latest")
+            .is_some()
+    );
+
+    // New content does not move what the user reads; the pill tells of it.
+    let before = offset(&h);
+    h.state_mut().apply(&user(100, "another question"));
+    h.state_mut()
+        .apply(&answer(101, "Another answer, out of sight."));
+    h.run_ok();
+    assert!(
+        (offset(&h) - before).abs() < 0.5,
+        "{before} -> {}",
+        offset(&h)
+    );
+    assert!(h.state().transcript().follow().unseen());
+    assert!(
+        h.query_by_role_and_label(Role::Button, "Jump to latest")
+            .is_some()
+    );
+
+    // An approval that arrives does not scroll the view either; the pill reads so.
+    h.state_mut().apply(&Event::ApprovalRequested(approval(
+        1,
+        "e1",
+        "edit src/parse.rs",
+    )));
+    h.run_ok();
+    assert!((offset(&h) - before).abs() < 0.5);
+    assert!(
+        h.query_by_role_and_label(Role::Button, "Approval needed")
+            .is_some()
+    );
+
+    // The pill scrolls to the end and follows again: the card shows.
+    h.get_by_role_and_label(Role::Button, "Approval needed")
+        .click();
+    h.run_ok();
+    assert!(h.state().transcript().follow().following());
+    assert!((offset(&h) - end_of(&h)).abs() < 1.0);
+    assert!(h.query_by_label("Allow once").is_some());
+    h.get_by_label("Allow once").click();
+    h.run_ok();
+
+    // Scrolled up, sending a message follows again.
+    wheel(&mut h, 400.0);
+    assert!(!h.state().transcript().follow().following());
+    h.get_by_role(Role::MultilineTextInput).focus();
+    h.run_ok();
+    h.get_by_role(Role::MultilineTextInput).type_text("go on");
+    h.run_ok();
+    h.get_by_label("Send").click();
+    h.run_ok();
+    assert!(h.state().transcript().follow().following());
+    assert!((offset(&h) - end_of(&h)).abs() < 1.0);
+
+    // Scrolling back to within 24 of the end follows again; scrolling down but not that
+    // far does not.
+    wheel(&mut h, 300.0);
+    assert!(!h.state().transcript().follow().following());
+    wheel(&mut h, -100.0);
+    assert!(!h.state().transcript().follow().following());
+    wheel(&mut h, -400.0);
+    assert!(h.state().transcript().follow().following());
+
+    // End jumps to the end, and Home to the top.
+    h.key_press(Key::Home);
+    h.run_ok();
+    assert!(offset(&h) < 1.0 && !h.state().transcript().follow().following());
+    h.key_press(Key::End);
+    h.run_ok();
+    assert!(h.state().transcript().follow().following());
+    assert!((offset(&h) - end_of(&h)).abs() < 1.0);
+    let ops = rec.0.lock().unwrap();
+    assert!(
+        ops.iter()
+            .any(|o| matches!(o, Op::UserMessage { text } if text == "go on"))
+    );
+}
+
+// ---------------------------------------------------------------------------------------
+// Low-end rendering (10.2)
+
+fn big(cells: usize, rec: &Recorder) -> Harness<'static, SessionUi> {
+    let mut h = recorded(false, rec);
+    for i in 0..cells as u64 / 2 {
+        h.state_mut()
+            .apply(&user(2 * i, &format!("Question number {i}")));
+        h.state_mut().apply(&answer(
+            2 * i + 1,
+            &format!("Answer **{i}**, with `code` and a sentence that wraps once the column is narrow enough to need it."),
+        ));
+    }
+    h
+}
+
+fn assert_within_view_and_overscan(h: &Harness<'_, SessionUi>) {
+    let s = h.state().transcript().stats();
+    let lo = s.offset - s.view;
+    let hi = s.offset + 2.0 * s.view;
+    assert!(!s.laid_out.is_empty());
+    for (cell, top, bottom) in &s.laid_out {
+        assert!(
+            *bottom >= lo && *top <= hi,
+            "cell {cell} at {top}..{bottom} is outside {lo}..{hi}"
+        );
+    }
+}
+
+#[test]
+fn with_10000_cells_only_the_rows_near_the_view_are_laid_out() {
+    let rec = Recorder::default();
+    let mut h = big(10_000, &rec);
+    assert_eq!(h.state().state.cells.len(), 10_000);
+    h.run_ok();
+    let s = h.state().transcript().stats().clone();
+    assert_eq!(s.rows, 10_000);
+    assert!(s.laid_out.len() < 80, "{} rows laid out", s.laid_out.len());
+    assert!(s.drawn < 30, "{} rows drawn", s.drawn);
+    assert_within_view_and_overscan(&h);
+
+    // At the top, and in the middle after a few pages.
+    h.key_press(Key::Home);
+    h.run_ok();
+    assert!(offset(&h) < 1.0);
+    assert_within_view_and_overscan(&h);
+    for _ in 0..5 {
+        h.key_press(Key::PageDown);
+        h.run_ok();
+    }
+    assert!(offset(&h) > 1000.0);
+    assert_within_view_and_overscan(&h);
+
+    // Frame times: the same view again, and a view whose rows must be laid out.
+    let mut still = Vec::new();
+    for _ in 0..20 {
+        let t = Instant::now();
+        h.step();
+        still.push(t.elapsed());
+    }
+    let mut paging = Vec::new();
+    for _ in 0..10 {
+        h.key_press(Key::PageDown);
+        let t = Instant::now();
+        h.step();
+        paging.push(t.elapsed());
+        h.run_ok();
+    }
+    still.sort();
+    paging.sort();
+    eprintln!(
+        "10,000 cells: frame {:?} (median, view unchanged), {:?} (median, a page down), {:?} (worst page)",
+        still[still.len() / 2],
+        paging[paging.len() / 2],
+        paging.last().unwrap()
+    );
+}
+
+// ---------------------------------------------------------------------------------------
+// Streaming (7.6, 10.2)
+
+/// While a reply streams, the session view itself never asks for a frame sooner than the
+/// stream's own rate: what draws streamed text is the feed's frame (below), at most 30 a
+/// second.
+#[test]
+fn streaming_asks_for_no_frame_sooner_than_a_thirtieth_of_a_second() {
+    let rec = Recorder::default();
+    let mut h = recorded(true, &rec);
+    // Enough before it that the transcript scrolls already (its scroll bar shows).
+    for i in 0..20 {
+        h.state_mut()
+            .apply(&user(100 + 2 * i, &format!("earlier question {i}")));
+        h.state_mut()
+            .apply(&answer(101 + 2 * i, "An earlier answer of a line or so."));
+    }
+    h.state_mut().apply(&user(1, "Write something long"));
+    h.state_mut().apply(&Event::TurnStarted { turn: 1 });
+    h.run_ok();
+    let mut t = 10.0;
+    h.state_mut().apply(&Event::BlockStart {
+        index: 0,
+        kind: BlockKind::Thinking,
+    });
+    for i in 0..400 {
+        let ev = if i == 100 {
+            Event::BlockStart {
+                index: 1,
+                kind: BlockKind::Text,
+            }
+        } else if i < 100 {
+            Event::ThinkingDelta {
+                index: 0,
+                text: format!("thought {i} "),
+            }
+        } else {
+            Event::TextDelta {
+                index: 1,
+                text: if i % 37 == 0 {
+                    "\n\n```rust\nlet x = 1;\n```\n\n".into()
+                } else {
+                    format!("word{i} ")
+                },
+            }
+        };
+        h.state_mut().apply(&ev);
+        t += 0.034;
+        h.input_mut().time = Some(t);
+        h.step();
+        let delay = root_repaint_delay(&h);
+        assert!(
+            delay.as_secs_f64() >= 1.0 / 30.0 - 1e-6,
+            "after piece {i} the view asked for a frame in {delay:?}"
+        );
+    }
+    // When the turn ends nothing asks for frames any more, and the view is at the end.
+    h.state_mut().apply(&Event::TurnFinished {
+        reason: StopReason::EndTurn,
+        stats: TurnStats::default(),
+    });
+    h.run_ok();
+    assert_eq!(root_repaint_delay(&h), Duration::MAX, "idle again");
+    assert!(h.state().transcript().follow().following());
+    assert!((offset(&h) - end_of(&h)).abs() < 1.0);
+}
+
+/// The feed that wakes the window draws streamed text at most 30 times a second, whatever
+/// the pace of the pieces, and the session view on it adds no frames of its own.
+#[test]
+fn streamed_text_is_drawn_at_most_30_times_a_second() {
+    let rec = Recorder::default();
+    let mut h = recorded(true, &rec);
+    h.state_mut().apply(&user(1, "Write"));
+    h.state_mut().apply(&Event::TurnStarted { turn: 1 });
+    h.state_mut().apply(&Event::BlockStart {
+        index: 0,
+        kind: BlockKind::Text,
+    });
+    h.run_ok();
+    let feed = Feed::default();
+    feed.set_visible(true);
+    let start = Instant::now();
+    feed.take_at(start);
+    let mut asked: Vec<Instant> = Vec::new();
+    let mut frames = 0;
+    let mut last = start;
+    for ms in 0..1000u64 {
+        let now = start + Duration::from_millis(ms);
+        if ms % 3 == 0
+            && let Some(d) = feed.push_at(
+                Event::TextDelta {
+                    index: 0,
+                    text: "x ".into(),
+                },
+                now,
+            )
+        {
+            asked.push(now + d);
+        }
+        if asked.iter().any(|a| *a <= now) {
+            asked.retain(|a| *a > now);
+            for e in feed.take_at(now) {
+                h.state_mut().apply(&e);
+            }
+            h.input_mut().time = Some(10.0 + ms as f64 / 1000.0);
+            h.step();
+            assert!(now - last >= STREAM_FRAME || frames == 0);
+            assert!(root_repaint_delay(&h).as_secs_f64() >= 1.0 / 30.0 - 1e-6);
+            last = now;
+            frames += 1;
+        }
+    }
+    assert!((25..=30).contains(&frames), "{frames} frames in a second");
+    let text = &h.state().state.cells.last().unwrap().text;
+    assert!(
+        text.len() > 600,
+        "the text kept coming: {} bytes",
+        text.len()
+    );
+}
+
+/// Notices and errors take their forms; an error block offers its details.
+#[test]
+fn notices_and_errors_are_drawn_as_5_19_says() {
+    let rec = Recorder::default();
+    let mut h = recorded(false, &rec);
+    h.state_mut().apply(&user(1, "hi"));
+    h.state_mut().apply(&Event::Notice {
+        level: Level::Info,
+        text: "attached @a.rs (3 of 3 lines)".into(),
+    });
+    h.state_mut().apply(&Event::Notice {
+        level: Level::Error,
+        text: "The model stopped (exit code 137).".into(),
+    });
+    h.run_ok();
+    assert_eq!(
+        outline(&h),
+        [
+            "item You",
+            "text attached @a.rs (3 of 3 lines)",
+            "text The model stopped (exit code 137).",
+        ]
+    );
+    assert!(
+        h.query_by_role_and_label(Role::Button, "Copy details")
+            .is_some()
+    );
+}
