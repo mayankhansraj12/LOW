@@ -6,14 +6,15 @@
 use super::{Page, gap, lit, small, subheading, table_row};
 use crate::ui::icons::Icon;
 use crate::ui::theme::{Fit, Type, look};
-use crate::ui::widgets::{Button, Card, IconButton, RadioCard, SettingsRow, TextField};
+use crate::ui::widgets::{Button, Card, Disclosure, IconButton, RadioCard, SettingsRow, TextField};
 use egui::{Align, Key, Layout, Role, Sense, Ui, WidgetInfo, pos2, vec2};
 use low_view::app::settings::{
     AUTO_MODE_NOTE, Draft, MODES, PROTECTED, RULE_PLACEHOLDER, RULES_HELP, SANDBOX_APPLIES,
     SettingsAction, row_by_id,
 };
 
-/// The sandbox's status in a line: its state, and why when it is not verified.
+/// The sandbox's status in a line: its state, what it is and when it was checked, and why
+/// when it is not verified.
 pub fn sandbox_line(status: Option<&low_types::SandboxStatus>) -> String {
     use low_types::SandboxState as S;
     let Some(s) = status else {
@@ -26,10 +27,43 @@ pub fn sandbox_line(status: Option<&low_types::SandboxStatus>) -> String {
         S::Failed => "The check failed",
         S::Unavailable => "Not available on this computer",
     };
-    match &s.reason {
-        Some(reason) => format!("{state}. {reason}"),
-        None => state.to_string(),
+    let mut parts = vec![state.to_string()];
+    if s.state == S::Verified
+        && let Some(d) = &s.detail
+    {
+        parts.push(d.clone());
     }
+    if let Some(c) = &s.checked
+        && matches!(s.state, S::Verified | S::Failed)
+    {
+        parts.push(format!("checked {c}"));
+    }
+    let mut line = parts.join(" · ");
+    for extra in [&s.reason, &s.remedy].into_iter().flatten() {
+        if s.state != S::Off {
+            line.push_str(". ");
+            line.push_str(extra.trim_end_matches('.'));
+        }
+    }
+    line
+}
+
+/// The probes under "Details", one line each: `Passed · write_outside_refused`.
+pub fn probe_lines(status: Option<&low_types::SandboxStatus>) -> Vec<String> {
+    status
+        .map(|s| {
+            s.probes
+                .iter()
+                .map(|p| {
+                    let mut l = format!("{} · {}", if p.ok { "Passed" } else { "Failed" }, p.name);
+                    if let Some(d) = &p.detail {
+                        l.push_str(&format!(" ({d})"));
+                    }
+                    l
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// A rule's row height (6.4).
@@ -71,20 +105,44 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
         Card::separator(ui);
         lit(ui, p.lit("sandbox.status"), |ui| {
             let line = sandbox_line(p.s.facts.sandbox.as_ref());
-            SettingsRow::new("Sandbox status")
-                .description(&line)
-                .show(ui, |ui| {
-                    let checking = p.s.checking_sandbox;
-                    let label = if checking {
-                        "Checking…"
-                    } else {
-                        "Check again"
-                    };
-                    let b = ui.add_enabled(!checking, Button::new(label).small());
-                    if b.clicked() {
-                        p.send(SettingsAction::CheckSandbox);
-                    }
+            SettingsRow::new("Sandbox status").show(ui, |ui| {
+                let checking = p.s.checking_sandbox;
+                let label = if checking {
+                    "Checking…"
+                } else {
+                    "Check again"
+                };
+                let b = ui.add_enabled(!checking, Button::new(label).small());
+                if b.clicked() {
+                    p.send(SettingsAction::CheckSandbox);
+                }
+            });
+            // The status as its own line, so a screen reader reads it too.
+            ui.horizontal(|ui| {
+                ui.add_space(t.space.sp12);
+                let w = ui.available_width() - t.space.sp12;
+                super::text(ui, &line, Type::Small, look(ui).colors().text_muted, w);
+            });
+            ui.add_space(t.space.sp8);
+            let probes = probe_lines(p.s.facts.sandbox.as_ref());
+            if !probes.is_empty() {
+                let id = egui::Id::unique("settings-sandbox-probes");
+                let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+                ui.horizontal(|ui| {
+                    ui.add_space(t.space.sp12);
+                    ui.vertical(|ui| {
+                        Disclosure::new("Details", &mut open).show(ui, |ui| {
+                            let w = ui.available_width();
+                            let c = look(ui).colors();
+                            for line in &probes {
+                                super::text(ui, line, Type::Small, c.text_muted, w);
+                            }
+                        });
+                    });
                 });
+                ui.data_mut(|d| d.insert_temp(id, open));
+                ui.add_space(t.space.sp8);
+            }
         });
     });
     ui.add_space(t.space.sp6);
@@ -209,4 +267,55 @@ fn rule_card(ui: &mut Ui, p: &mut Page, list: &str, title: &str) {
             p.send(SettingsAction::AddRule(list.to_string()));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use low_types::{ProbeResult, SandboxKind, SandboxState, SandboxStatus};
+
+    #[test]
+    fn the_status_line_and_the_probes_read_as_the_check_found() {
+        assert_eq!(sandbox_line(None), "Not checked yet");
+        let mut s = SandboxStatus {
+            kind: SandboxKind::Seatbelt,
+            state: SandboxState::Verified,
+            enabled: true,
+            detail: Some("macOS 27.2.1 · /usr/bin/sandbox-exec".into()),
+            checked: Some("2026-11-29 00:30".into()),
+            probes: vec![
+                ProbeResult {
+                    name: "runs".into(),
+                    ok: true,
+                    detail: None,
+                },
+                ProbeResult {
+                    name: "network_refused".into(),
+                    ok: false,
+                    detail: Some("connected to 127.0.0.1".into()),
+                },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            sandbox_line(Some(&s)),
+            "Verified · macOS 27.2.1 · /usr/bin/sandbox-exec · checked 2026-11-29 00:30"
+        );
+        assert_eq!(
+            probe_lines(Some(&s)),
+            [
+                "Passed · runs",
+                "Failed · network_refused (connected to 127.0.0.1)"
+            ]
+        );
+        s.state = SandboxState::Failed;
+        s.reason = Some("The check failed: network_refused.".into());
+        s.remedy = Some("Commands are not run.".into());
+        assert_eq!(
+            sandbox_line(Some(&s)),
+            "The check failed · checked 2026-11-29 00:30. The check failed: network_refused. Commands are not run"
+        );
+        s.state = SandboxState::Off;
+        assert_eq!(sandbox_line(Some(&s)), "Off");
+    }
 }
