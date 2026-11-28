@@ -589,23 +589,54 @@ pub fn table_row(ui: &mut Ui, p: &mut Page, row: &Row) {
         }
         Control::Models => {
             let Some(key) = row.key() else { return };
-            let models = p.s.model_choices();
-            let current = p.s.str(key).unwrap_or("");
-            let before = models.iter().position(|m| m == current);
+            // The models to choose, grouped as `models.list` says (the pickers' list).
+            let (app, settings) = (p.model, p.s);
+            let models = &app.models;
+            let groups = settings.default_model_groups(&models.rows);
+            let current = settings.str(key).unwrap_or("");
+            let mut list: Vec<MenuEntry> = Vec::new();
+            let mut ids: Vec<Option<&str>> = Vec::new();
+            for (heading, choices) in &groups {
+                list.push(MenuEntry::head(heading.as_str()));
+                ids.push(None);
+                for (id, name) in choices {
+                    list.push(MenuEntry::item(name.as_str()));
+                    ids.push(Some(id.as_str()));
+                }
+            }
+            let before = ids.iter().position(|m| *m == Some(current));
             let mut i = before.unwrap_or(usize::MAX);
-            let mut list: Vec<MenuEntry> =
-                models.iter().map(|m| MenuEntry::item(m.as_str())).collect();
             if list.is_empty() {
                 list.push(MenuEntry::Item(
                     MenuItem::new("No models yet").disabled("Set up a model first"),
                 ));
             }
-            let shown = if current.is_empty() { "None" } else { current };
+            let shown = groups
+                .iter()
+                .flat_map(|(_, l)| l)
+                .find(|(id, _)| id == current)
+                .map_or(
+                    if current.is_empty() { "None" } else { current },
+                    |(_, n)| n,
+                );
             let r = described(row, None).show(ui, |ui| {
                 ui.add(Picker::new(row.label, shown, &list, &mut i).outlined())
             });
-            if r.changed() && Some(i) != before && i < models.len() {
-                p.set(key, Value::String(models[i].clone()));
+            if r.changed()
+                && Some(i) != before
+                && let Some(Some(id)) = ids.get(i)
+            {
+                p.set(key, Value::String(id.to_string()));
+            }
+            // A signed-in plan whose models could not be read: say so, with Retry.
+            for (provider, heading) in settings.plans_unread(&models.rows, models.rows_read) {
+                ui.horizontal(|ui| {
+                    ui.add_space(12.0);
+                    small(ui, &low_view::app::settings::plan_unread(&heading));
+                    if row_button(ui, "Retry", None) {
+                        p.send(SettingsAction::RetryPlanModels(provider.clone()));
+                    }
+                });
             }
         }
         _ => {}
