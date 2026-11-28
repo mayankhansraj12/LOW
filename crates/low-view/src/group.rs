@@ -62,10 +62,35 @@ pub fn tool_state(cell: &Cell, first_pending: Option<&Pending>) -> ToolState {
     }
 }
 
+/// The verb of a sub-agent's row (`task Find the parser`).
+pub const TASK: &str = "task";
+
+/// The newest step of a running `task` row: the last line of its output before the report,
+/// which is set off by an empty line (`grep parse src`). Lines that start with a space say
+/// how a step failed.
+pub fn task_step(cell: &Cell) -> Option<&str> {
+    cell.text
+        .split('\n')
+        .take_while(|l| !l.trim().is_empty())
+        .filter(|l| !l.starts_with(' '))
+        .last()
+}
+
 /// The details of a tool row in a state: the time so far while it runs (`elapsed_secs`
-/// since it started), the state's word, else what its summary says.
+/// since it started), the state's word, else what its summary says. A sub-agent's row says
+/// its newest step while it runs, and its steps and tokens when done.
 pub fn tool_details(cell: &Cell, state: ToolState, elapsed_secs: f64) -> String {
+    let task = verb_and_argument(&cell.title).0 == TASK;
     match state {
+        ToolState::Running if task => match task_step(cell) {
+            Some(step) => format!("{step} · {}", format::elapsed(elapsed_secs)),
+            None => format::elapsed(elapsed_secs),
+        },
+        ToolState::Done | ToolState::Failed if task => cell
+            .summary
+            .as_ref()
+            .map(format::task_details)
+            .unwrap_or_default(),
         ToolState::Running => format::elapsed(elapsed_secs),
         ToolState::Waiting => "waiting for approval".into(),
         ToolState::Denied => "denied".into(),
@@ -601,6 +626,113 @@ mod tests {
             ("read", "tests/parser.rs:1-150")
         );
         assert_eq!(verb_and_argument("todo"), ("todo", ""));
+    }
+
+    #[test]
+    fn a_sub_agents_row_shows_its_newest_step_waits_for_its_approvals_and_never_folds() {
+        let mut s = state();
+        let start = |s: &mut AppState, call: &str, title: &str| {
+            s.apply(&Event::ToolStarted {
+                call: call.into(),
+                name: verb_and_argument(title).0.into(),
+                title: title.into(),
+            })
+        };
+        let out = |s: &mut AppState, chunk: &str| {
+            s.apply(&Event::ToolOutput {
+                call: "t1".into(),
+                chunk: chunk.into(),
+            })
+        };
+        start(&mut s, "r0", "read a.rs");
+        s.apply(&Event::ToolFinished {
+            call: "r0".into(),
+            summary: ToolSummary {
+                ok: true,
+                title: "read a.rs".into(),
+                ..Default::default()
+            },
+        });
+        start(&mut s, "t1", "task Find the parser");
+        let task = s.cells.len() - 1;
+        assert_eq!(
+            tool_details(&s.cells[task], ToolState::Running, 3.0),
+            "0:03"
+        );
+        out(&mut s, "grep parse src\n");
+        out(&mut s, "bash cargo test\n  failed: exit 101\n");
+        assert_eq!(task_step(&s.cells[task]), Some("bash cargo test"));
+        assert_eq!(
+            tool_details(&s.cells[task], ToolState::Running, 12.0),
+            "bash cargo test · 0:12"
+        );
+        // Its sub-agent asks: the row waits, on the call it runs in.
+        let mut ask = match approval() {
+            Pending::Approval(r) => r,
+            Pending::Ask(_) => unreachable!(),
+        };
+        ask.call.id = "t1".into();
+        ask.agent = Some("Find the parser".into());
+        s.apply(&Event::ApprovalRequested(ask.clone()));
+        let first = s.pending.front().cloned();
+        assert_eq!(
+            tool_state(&s.cells[task], first.as_ref()),
+            ToolState::Waiting
+        );
+        s.apply(&Event::ApprovalDecided {
+            request: ask.id,
+            call: "t1".into(),
+            allowed: true,
+        });
+        assert!(s.pending.is_empty());
+        assert_eq!(tool_state(&s.cells[task], None), ToolState::Running);
+        out(&mut s, "read src/parse.rs\n");
+        out(
+            &mut s,
+            "\nIt is in src/parse.rs:12.\n\nsub-agent log: ~/x/agents/a.jsonl\n",
+        );
+        assert_eq!(task_step(&s.cells[task]), Some("read src/parse.rs"));
+        s.apply(&Event::ToolFinished {
+            call: "t1".into(),
+            summary: ToolSummary {
+                ok: true,
+                title: "task Find the parser".into(),
+                detail: Some("12 steps · 48K tokens".into()),
+                tokens: 900,
+                elapsed_ms: 32_000,
+                spilled: None,
+            },
+        });
+        assert_eq!(
+            tool_details(&s.cells[task], ToolState::Done, 0.0),
+            "12 steps · 48K tokens · 32.0 s"
+        );
+        assert!(s.cells[task].text.starts_with("grep parse src\n"));
+        assert!(s.cells[task].text.ends_with("a.jsonl\n"));
+        // Between read-only steps, neither a task nor an MCP tool's row folds.
+        start(&mut s, "m1", "mcp github:search_issues");
+        s.apply(&Event::ToolFinished {
+            call: "m1".into(),
+            summary: ToolSummary {
+                ok: true,
+                title: "mcp github:search_issues".into(),
+                ..Default::default()
+            },
+        });
+        start(&mut s, "r1", "read b.rs");
+        s.apply(&Event::ToolFinished {
+            call: "r1".into(),
+            summary: ToolSummary {
+                ok: true,
+                title: "read b.rs".into(),
+                ..Default::default()
+            },
+        });
+        assert_eq!(shape(&rows(&s.cells, None)), "c c c c");
+        assert_eq!(
+            verb_and_argument(&s.cells[task + 1].title),
+            ("mcp", "github:search_issues")
+        );
     }
 
     /// 4.5 at the widths of the E2 and M2 checks: 1280, 1000, 700 and 600.

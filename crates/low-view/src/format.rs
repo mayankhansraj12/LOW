@@ -6,7 +6,10 @@
 
 use crate::state::{AppState, Phase};
 use crate::tokens::Tokens;
-use low_types::{ContextMeter, Pending, ReadProgressInfo, ToolSummary, TurnStats};
+use low_types::{
+    ApprovalRequest, ContextMeter, Pending, PreviewKind, ReadProgressInfo, ToolKind, ToolSummary,
+    TurnStats,
+};
 
 // ---------------------------------------------------------------------------------------
 // Numbers
@@ -673,6 +676,62 @@ pub fn tool_details(summary: &ToolSummary) -> String {
         parts.push("capped".into());
     }
     parts.join(" · ")
+}
+
+/// The details of a finished `task` row: what its summary says (`12 steps · 48K tokens`)
+/// and how long it took, without the tokens its report added, which would read as a
+/// second count.
+pub fn task_details(summary: &ToolSummary) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(d) = summary.detail.as_deref().filter(|d| !d.is_empty()) {
+        parts.push(d.to_string());
+    }
+    if summary.elapsed_ms >= 1000 {
+        parts.push(took(summary.elapsed_ms));
+    }
+    if summary.spilled.is_some() {
+        parts.push("capped".into());
+    }
+    parts.join(" · ")
+}
+
+// ---------------------------------------------------------------------------------------
+// Approvals (5.21)
+
+/// The line above an approval's title when a sub-agent asks: "From the sub-agent: Find
+/// the parser".
+pub fn approval_from(r: &ApprovalRequest) -> Option<String> {
+    r.agent
+        .as_deref()
+        .map(|a| format!("From the sub-agent: {}", a.trim()))
+}
+
+/// The server of an MCP tool's call from its title, `mcp <server>:<tool>`.
+pub fn mcp_server(title: &str) -> Option<&str> {
+    let rest = title.trim().strip_prefix("mcp ")?;
+    let server = rest.split_once(':').map_or(rest, |(s, _)| s).trim();
+    (!server.is_empty()).then_some(server)
+}
+
+/// The heading of an approval card of an MCP tool's call: "MCP tool · github".
+pub fn approval_heading(r: &ApprovalRequest) -> Option<String> {
+    if r.kind != ToolKind::Mcp {
+        return None;
+    }
+    mcp_server(&r.title).map(|s| format!("MCP tool · {s}"))
+}
+
+/// What an approval card previews: the request's preview, or for an MCP tool's call
+/// without one, its arguments.
+pub fn approval_preview(r: &ApprovalRequest) -> Option<(PreviewKind, String)> {
+    if let Some(p) = r.preview.as_deref().filter(|p| !p.trim().is_empty()) {
+        return Some((r.preview_kind, p.to_string()));
+    }
+    if r.kind == ToolKind::Mcp {
+        let args = serde_json::to_string_pretty(&r.call.input).ok()?;
+        return (args != "{}" && args != "null").then_some((PreviewKind::Text, args));
+    }
+    None
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1414,6 +1473,60 @@ mod tests {
             ..base
         });
         assert!(!off.enabled && !off.send.unwrap().enabled && !off.stop);
+    }
+
+    #[test]
+    fn approvals_say_which_sub_agent_asks_and_name_an_mcp_tools_server() {
+        use low_types::{ApprovalRequest, PreviewKind, RequestId, ToolCall, ToolKind};
+        let mut r = ApprovalRequest {
+            id: RequestId(1),
+            call: ToolCall {
+                id: "t1".into(),
+                name: "mcp__github__search_issues".into(),
+                input: serde_json::json!({"query": "parser"}),
+            },
+            kind: ToolKind::Mcp,
+            title: "mcp github:search_issues".into(),
+            preview: None,
+            preview_kind: PreviewKind::Text,
+            risk: Vec::new(),
+            suggested_rule: Some("mcp(github:search_issues)".into()),
+            agent: None,
+        };
+        assert_eq!(approval_from(&r), None);
+        assert_eq!(approval_heading(&r).as_deref(), Some("MCP tool · github"));
+        let (kind, text) = approval_preview(&r).unwrap();
+        assert_eq!(kind, PreviewKind::Text);
+        assert!(text.contains("\"query\": \"parser\""), "{text}");
+        r.agent = Some("Find the parser".into());
+        assert_eq!(
+            approval_from(&r).as_deref(),
+            Some("From the sub-agent: Find the parser")
+        );
+        r.kind = ToolKind::Execute;
+        r.title = "bash ls".into();
+        r.preview = Some("ls".into());
+        r.preview_kind = PreviewKind::Command;
+        assert_eq!(approval_heading(&r), None);
+        assert_eq!(
+            approval_preview(&r),
+            Some((PreviewKind::Command, "ls".into()))
+        );
+        assert_eq!(mcp_server("mcp a:b:c"), Some("a"));
+        assert_eq!(mcp_server("bash mcp"), None);
+    }
+
+    #[test]
+    fn a_tasks_details_leave_out_its_reports_tokens() {
+        let s = ToolSummary {
+            ok: true,
+            title: "task x".into(),
+            detail: Some("3 steps · 12K tokens".into()),
+            tokens: 400,
+            elapsed_ms: 61_000,
+            spilled: None,
+        };
+        assert_eq!(task_details(&s), "3 steps · 12K tokens · 1:01");
     }
 
     #[test]

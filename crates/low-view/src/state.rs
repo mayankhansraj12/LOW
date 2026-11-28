@@ -952,6 +952,37 @@ mod tests {
         assert!(s.cells[1].summary.as_ref().unwrap().ok);
     }
 
+    #[test]
+    fn a_replayed_sub_agents_row_shows_its_report_only() {
+        let mut sn = snap();
+        sn.items.push(item(
+            Origin::Assistant,
+            Message::new(
+                Role::Assistant,
+                vec![ContentBlock::ToolUse {
+                    id: "t1".into(),
+                    name: "task".into(),
+                    input: serde_json::json!({"description": "Find the parser", "prompt": "…"}),
+                    raw: None,
+                }],
+            ),
+        ));
+        sn.items.push(item(
+            Origin::ToolResults,
+            Message::new(
+                Role::User,
+                vec![ContentBlock::ToolResult {
+                    tool_use_id: "t1".into(),
+                    content: vec![low_types::ResultPart::text("It is in src/parse.rs:12.")],
+                    is_error: false,
+                }],
+            ),
+        ));
+        let s = AppState::new(&sn, false);
+        assert_eq!(s.cells[0].title, "task Find the parser");
+        assert_eq!(s.cells[0].text, "It is in src/parse.rs:12.");
+    }
+
     /// An answer that calls `todo` and `read`, then its results.
     fn answer_with_calls() -> (TranscriptItem, TranscriptItem) {
         let call = |id: &str, name: &str, input| ContentBlock::ToolUse {
