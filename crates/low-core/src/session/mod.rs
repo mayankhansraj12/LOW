@@ -9,7 +9,7 @@ pub mod lock;
 
 use low_types::{
     CallSummary, EpochReason, ItemId, Origin, SessionId, SessionInfo, SessionStats, Todo,
-    ToolSummary, TranscriptItem, TurnStats,
+    ToolSummary, TranscriptItem, TurnStats, UsageKind, UsageRecord,
 };
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Write};
@@ -87,6 +87,11 @@ pub enum Record {
     Allow {
         rule: String,
     },
+    /// One model request: what the usage ledger keeps too, so the session is complete on
+    /// its own. Older readers skip this record.
+    Usage {
+        r: UsageRecord,
+    },
 }
 
 pub struct SessionLog {
@@ -146,6 +151,8 @@ pub struct LoadedSession {
     pub path: PathBuf,
     /// The rules allowed for the rest of the session ([`Record::Allow`]), in order.
     pub allowed: Vec<String>,
+    /// The highest request number of its [`Record::Usage`] records: the next one is above.
+    pub usage_seq: u32,
 }
 
 impl LoadedSession {
@@ -270,6 +277,13 @@ pub fn load(path: &Path) -> std::io::Result<LoadedSession> {
                     s.allowed.push(rule);
                 }
             }
+            Record::Usage { r } => {
+                s.usage_seq = s.usage_seq.max(r.seq);
+                // A `/compact` outside a turn is in no `Record::Turn`.
+                if r.turn.is_none() && r.kind == UsageKind::Compaction {
+                    s.stats.absorb_request(&r);
+                }
+            }
         }
     }
     Ok(s)
@@ -374,6 +388,93 @@ mod tests {
             tokens: TokenCount::default(),
             shown: Default::default(),
         }
+    }
+
+    fn usage(seq: u32, turn: Option<u32>, kind: UsageKind, cost: Option<f64>) -> UsageRecord {
+        UsageRecord {
+            at_ms: 1,
+            day: "2026-11-29".into(),
+            session: Some(SessionId("s2".into())),
+            seq,
+            turn,
+            parent: None,
+            project: "/p".into(),
+            provider: "anthropic".into(),
+            model: "claude-opus-5-5".into(),
+            served: None,
+            kind,
+            billing: low_types::Billing::Metered,
+            usage: low_types::Usage {
+                input: 100,
+                output: 10,
+                ..Default::default()
+            },
+            cost_usd: cost,
+            api_equiv_usd: None,
+            price: None,
+            wall_ms: 3,
+            ttft_ms: None,
+            retries: 0,
+            requests: 1,
+            approx: false,
+            partial: false,
+        }
+    }
+
+    #[test]
+    fn usage_records_restore_the_sequence_and_count_a_compact_outside_turns() {
+        let dir = std::env::temp_dir().join(format!("low-sess-usage-{}", std::process::id()));
+        let path = dir.join("s2.jsonl");
+        let _ = std::fs::remove_file(&path);
+        let mut log = SessionLog::open(&path).unwrap();
+        // In a turn: counted by the turn's record, not again here.
+        log.write(&Record::Usage {
+            r: usage(1, Some(1), UsageKind::Turn, Some(0.5)),
+        });
+        log.write(&Record::Usage {
+            r: usage(2, Some(1), UsageKind::Compaction, Some(0.5)),
+        });
+        log.write(&Record::Turn {
+            stats: TurnStats {
+                requests: 2,
+                cost_usd: Some(1.0),
+                ..Default::default()
+            },
+        });
+        // `/compact` between turns, once with and once without a price.
+        log.write(&Record::Usage {
+            r: usage(3, None, UsageKind::Compaction, Some(0.25)),
+        });
+        log.write(&Record::Usage {
+            r: usage(4, None, UsageKind::Compaction, None),
+        });
+        // A pre-warm counts in no total.
+        log.write(&Record::Usage {
+            r: usage(5, None, UsageKind::Prewarm, None),
+        });
+        drop(log);
+        let s = load(&path).unwrap();
+        assert_eq!(s.usage_seq, 5);
+        assert_eq!((s.stats.turns, s.stats.requests), (1, 4));
+        assert_eq!(s.stats.usage.input, 200);
+        assert_eq!(s.stats.unpriced, 1);
+        assert!((s.stats.cost_usd - 1.25).abs() < 1e-12);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_record_starts_with_its_tag() {
+        // The import's cheap scan reads only lines that start `{"t":"usage"` and the like.
+        let line = serde_json::to_string(&Record::Usage {
+            r: usage(1, None, UsageKind::Turn, None),
+        })
+        .unwrap();
+        assert!(line.starts_with(r#"{"t":"usage","r":{"#), "{line}");
+        let line = serde_json::to_string(&Record::Turn {
+            stats: TurnStats::default(),
+        })
+        .unwrap();
+        assert!(line.starts_with(r#"{"t":"turn""#), "{line}");
     }
 
     #[test]
