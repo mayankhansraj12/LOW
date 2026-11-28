@@ -58,6 +58,8 @@ public struct WorkspaceView: View {
         } message: { asked in
             Text(asked.message)
         }
+        // Asked before an undecided folder's first session opens (docs/trust.md).
+        .trustDialog(model.trust)
         .onGeometryChange(for: Double.self) {
             Double($0.size.width)
         } action: {
