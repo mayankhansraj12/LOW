@@ -70,8 +70,13 @@ around that:
 - **Local models:** any GGUF your llama.cpp build can run, upstream or a fork.
 - **Claude:** with an Anthropic API key. Anthropic does not allow third-party apps to
   offer claude.ai (Pro/Max) sign-in, so LOW does not.
-- **OpenAI and OpenRouter:** with an API key. Sign-in with a ChatGPT plan is planned only
-  through OpenAI's documented flow for open-source apps.
+- **Your ChatGPT plan:** `low auth login chatgpt` (or **Continue with ChatGPT** in the
+  app) signs in through OpenAI's documented flow for open-source apps. Eligible requests
+  then use the usage included in your ChatGPT plan or credits balance; LOW is free and
+  adds no charge. Review usage at [ChatGPT settings](https://chatgpt.com/settings/usage).
+  Your sign-in, email and account id stay on this computer, in the keychain or a file
+  only you can read; see [ChatGPT plan](docs/config.md#chatgpt-plan).
+- **OpenAI and OpenRouter:** with an API key.
 - **Ollama, LM Studio, vLLM, a remote llama-server:** anything OpenAI-compatible.
 - LOW never reuses another app's credentials or pretends to be another client.
 

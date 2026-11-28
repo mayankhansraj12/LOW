@@ -7,6 +7,16 @@ All notable changes to LOW are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Sign in with ChatGPT**, so eligible requests use your ChatGPT plan (Plus or Pro):
+  `low auth login chatgpt`, **Continue with ChatGPT** in both apps, and the provider
+  type `chatgpt` (more accounts or workspaces as `[providers.<id>] type = "chatgpt"`).
+  It follows OpenAI's documented flow for open-source apps: a one-time page on
+  127.0.0.1, PKCE, checked ID tokens, LOW's own registration per account, rotating
+  refresh tokens kept in the keychain (or `credentials.toml`), and revocation on
+  `low auth logout`. Requests go to OpenAI's Responses API with `store: false`; the
+  model list is your account's own. Usage is reviewed at
+  https://chatgpt.com/settings/usage. Host protocol: the `sign_in` and `sign_out` job
+  kinds, `Job.open_url` and `KeyStatus.account`.
 - **The LOW app**, built to one UI design (`docs/design/ui-spec.md`) in two builds: a
   native SwiftUI app for macOS 14+ (`LOW.app`, with `low host --stdio` as its helper)
   and `low-app` (egui) for Windows, Linux and macOS 11–13.

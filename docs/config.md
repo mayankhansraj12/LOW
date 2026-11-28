@@ -8,7 +8,7 @@ downloaded models. Both edit the file in place and keep your comments.
 |---|---|---|
 | `config.toml`, `credentials.toml`, `themes/`, global `LOW.md` | `~/.config/low/` | `%APPDATA%\low\` |
 | downloaded models (`models/`) | `~/.local/share/low/` | `%LOCALAPPDATA%\low\data\` |
-| sessions, logs, running servers, `ui.toml` | `~/.local/state/low/` | `%LOCALAPPDATA%\low\state\` |
+| sessions, logs, running servers, `ui.toml`, this computer's sign-in id (`auth/host-id`) | `~/.local/state/low/` | `%LOCALAPPDATA%\low\state\` |
 
 `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` are honoured. `LOW_HOME=/some/dir`
 puts everything under `/some/dir/{config,data,state,cache}`, which is handy for testing.
@@ -19,6 +19,10 @@ Manager, or the Secret Service on Linux, under the service `low`), then in
 `credentials.toml`. `low auth set <provider>` and `low setup` save keys to the keychain, or
 to `credentials.toml` (readable only by you) when there is no keychain or
 `LOW_KEYCHAIN=off` is set. `low auth status` shows where each key comes from.
+
+A ChatGPT plan takes no key: you sign in with `low auth login chatgpt` instead, and the
+sign-in is kept the same way, in the keychain or else in `credentials.toml`
+([ChatGPT plan](#chatgpt-plan) below).
 
 ## Default model
 
@@ -32,6 +36,7 @@ default_model = "local/bonsai-2.5-27b"   # provider/model
 | `anthropic` | `anthropic/claude-opus-5-5` (or just `claude`) | `ANTHROPIC_API_KEY` or `low auth set anthropic` |
 | `openai` | `openai/<model>` | `OPENAI_API_KEY` or `low auth set openai` |
 | `openrouter` | `openrouter/<vendor>/<model>` | `OPENROUTER_API_KEY` or `low auth set openrouter` |
+| `chatgpt` | `chatgpt/<model>` (or just `chatgpt` for the first model your plan lists) | `low auth login chatgpt` |
 | `ollama` | `ollama/qwen3:8b` | Ollama running on `127.0.0.1:11434` |
 | your own | `lab/my-model` | a `[providers.lab]` section |
 
@@ -161,7 +166,7 @@ For servers and services that are not built in, or to change a built-in one:
 
 ```toml
 [providers.lab]
-type = "openai-compatible"     # openai-compatible, llama-server, ollama, openai, openrouter, anthropic
+type = "openai-compatible"     # openai-compatible, llama-server, ollama, openai, openrouter, anthropic, chatgpt
 base_url = "http://10.0.0.5:8000/v1"
 api_key_env = "LAB_API_KEY"    # or store one with: low auth set lab
 headers = { "X-Team" = "research" }
@@ -170,6 +175,79 @@ models = [{ id = "qwen3-32b", context_window = 32768 }]   # windows the server d
 
 Then use `default_model = "lab/qwen3-32b"`. LOW asks llama-server for its context size;
 for other servers it uses the model list, then `models`, then a conservative default.
+
+## ChatGPT plan
+
+With a ChatGPT plan (Plus or Pro), eligible requests in LOW can use the usage included in
+your plan or credits balance. LOW is free and adds no charge. It uses OpenAI's documented
+sign-in for open-source apps: your browser opens OpenAI's page, you approve LOW there,
+and requests go straight to `https://api.openai.com/v1/responses`.
+
+```sh
+low auth login chatgpt        # opens the browser; --no-browser prints the address instead
+low auth status               # who is signed in, and whether plan use is enabled
+```
+
+```toml
+default_model = "chatgpt/<model>"   # a model your plan lists; just "chatgpt" takes the first
+```
+
+The models are your account's own: LOW asks OpenAI for the list each time (`low setup`, the
+app's model picker), so none is built in.
+
+**Plan use must be allowed.** On the consent page, keep "use your ChatGPT plan" on. If you
+turned it off, LOW keeps the sign-in but makes no requests with it; turn it on later with
+`low auth login chatgpt --consent`, or use an API key.
+
+**A second account or workspace** is another provider of the same type, with its own
+sign-in:
+
+```toml
+[providers.chatgpt-work]
+type = "chatgpt"
+models = [{ id = "<model>", context_window = 200000 }]   # optional: a window to use
+```
+
+`low auth login chatgpt --as work` creates this section and signs in to it; then use
+`default_model = "chatgpt-work/<model>"`. LOW never switches account, or falls back to an
+API key, by itself: not when a limit is reached, not ever. You choose the account by
+choosing its model.
+
+**What is ignored.** For `type = "chatgpt"`, `base_url`, `headers` and `api_key_env` are
+ignored, so the sign-in's token only ever goes to OpenAI. `models` is honoured: a
+`context_window` there wins over the one OpenAI's model list names (else 128,000).
+
+**Where things are kept.**
+- The sign-in (OpenAI's client id for LOW's registration, your account's id and email,
+  the granted scopes, and the access, refresh and ID tokens) is one record per provider,
+  in the system keychain (service `low`), or in `credentials.toml` (readable only by you)
+  when there is no keychain or `LOW_KEYCHAIN=off`. It is never written to `config.toml`,
+  logs, sessions or the app's protocol.
+- This computer's id for OpenAI (`ext_agent_host_id`, a random key's thumbprint, not
+  your email or account) is in `<state>/auth/host-id`. It is the same for every account
+  on this computer and is not removed by signing out. A new `LOW_HOME` is a new computer.
+- Your email and account id stay on this computer; LOW sends them nowhere but to OpenAI's
+  sign-in page, as a hint for signing in again.
+- Tokens are renewed as they expire (about every hour), and the replacement is saved
+  before it is used, so several LOW windows and terminals can share one sign-in.
+
+**`LOW_AUTH_PORT`** picks the port of the local page the browser returns to
+(`http://127.0.0.1:<port>/auth/callback`). Without it the system picks a free one. The
+sign-in waits ten minutes for the browser.
+
+**Limits of the plan route.** No output cap, sampling settings or exact token counting
+(context use is an estimate); no server-side conversation state or background mode;
+no hosted tools (web search, file search, code interpreter and the like); no audio,
+video or file uploads; no cost display; effort levels low, medium and high only (higher
+levels send high); and no sign-in on a computer without a browser.
+
+**Usage and sign-out.** Review usage, and LOW's limit, at
+[ChatGPT settings, Usage](https://chatgpt.com/settings/usage). When a limit is reached
+LOW stops the turn and links there; it does not retry. `low auth logout chatgpt` asks
+OpenAI to end the session, then forgets the tokens on this computer (the registration is
+kept for the next sign-in). If OpenAI could not be reached, LOW says so; you can
+disconnect LOW in ChatGPT settings at any time. If OpenAI forgot LOW's registration,
+`low auth login chatgpt --new` registers it again.
 
 ## `[context]`
 
