@@ -12,11 +12,11 @@ use low_types::{AppEvent, Event, OpenSession, ProjectId, SessionId, Snapshot};
 use low_view::app::AppAction;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedReceiver;
 
-/// Streamed text is drawn at most this often.
-pub const STREAM_FRAME: Duration = Duration::from_millis(33);
+/// Streamed text is drawn at most this often: 30 times a second (`motion.stream_fps`).
+pub const STREAM_FRAME: Duration = Duration::from_micros(1_000_000 / 30 + 1);
 /// Background status changes are drawn at most this often.
 pub const STATUS_FRAME: Duration = Duration::from_millis(250);
 
@@ -165,6 +165,14 @@ pub fn push_coalesced(queue: &mut Vec<Event>, ev: Event) {
 pub struct Feed {
     queue: Mutex<Vec<Event>>,
     visible: AtomicBool,
+    frames: Mutex<Frames>,
+}
+
+/// When the window last took the events (a frame), and the frame asked for since.
+#[derive(Default)]
+struct Frames {
+    taken: Option<Instant>,
+    asked: Option<Instant>,
 }
 
 impl Feed {
@@ -190,18 +198,49 @@ impl Feed {
         feed
     }
 
-    /// Queue an event; returns when the window should draw (`None`: not on screen).
+    /// Queue an event; returns when the window should draw (`None`: not on screen, or a
+    /// frame is asked for already).
     pub fn push(&self, ev: Event) -> Option<Duration> {
+        self.push_at(ev, Instant::now())
+    }
+
+    /// [`Feed::push`] at a given time. Anything but streamed text is drawn at once.
+    /// Streamed text is drawn no sooner than [`STREAM_FRAME`] after the last frame
+    /// (ui-spec.md 7.6), counted from that frame rather than from the text, and one request
+    /// covers all the text that arrives before the frame it asked for.
+    pub fn push_at(&self, ev: Event, now: Instant) -> Option<Duration> {
         let delta = is_delta(&ev);
         push_coalesced(&mut self.queue.lock().unwrap(), ev);
-        self.visible.load(Ordering::Relaxed).then_some(if delta {
-            STREAM_FRAME
-        } else {
-            Duration::ZERO
-        })
+        if !self.visible.load(Ordering::Relaxed) {
+            return None;
+        }
+        if !delta {
+            return Some(Duration::ZERO);
+        }
+        let mut f = self.frames.lock().unwrap();
+        let due = match f.taken {
+            Some(t) => (t + STREAM_FRAME).max(now),
+            None => now + STREAM_FRAME,
+        };
+        if f.asked.is_some_and(|a| a <= due) {
+            return None;
+        }
+        f.asked = Some(due);
+        Some(due - now)
     }
 
     pub fn take(&self) -> Vec<Event> {
+        self.take_at(Instant::now())
+    }
+
+    /// [`Feed::take`] at a given time: the window draws a frame now.
+    pub fn take_at(&self, now: Instant) -> Vec<Event> {
+        let mut f = self.frames.lock().unwrap();
+        f.taken = Some(now);
+        if f.asked.is_some_and(|a| a <= now) {
+            f.asked = None;
+        }
+        drop(f);
         std::mem::take(&mut *self.queue.lock().unwrap())
     }
 
@@ -258,5 +297,41 @@ mod tests {
         let got = f.take();
         assert_eq!(got.len(), 2, "the two deltas were merged");
         assert!(f.take().is_empty());
+    }
+
+    /// Text that streams every 5 ms is drawn at most 30 times a second, however its
+    /// pieces fall between frames, when the window draws each frame that was asked for
+    /// (as eframe does, also for a request made before the frame before).
+    #[test]
+    fn streamed_text_asks_for_at_most_30_frames_a_second() {
+        let f = Feed::default();
+        f.set_visible(true);
+        let start = Instant::now();
+        let ms = |n: u64| start + Duration::from_millis(n);
+        let mut asked: Vec<Instant> = Vec::new();
+        let mut frames: Vec<Instant> = Vec::new();
+        f.take_at(start);
+        for t in 0..2000u64 {
+            let now = ms(t);
+            if t % 5 == 0
+                && let Some(d) = f.push_at(text(0, "x"), now)
+            {
+                asked.push(now + d);
+            }
+            if asked.iter().any(|a| *a <= now) {
+                asked.retain(|a| *a > now);
+                f.take_at(now);
+                frames.push(now);
+            }
+        }
+        for w in frames.windows(2) {
+            assert!(w[1] - w[0] >= STREAM_FRAME, "{:?} apart", w[1] - w[0]);
+        }
+        let per_second = frames.len() as f64 / 2.0;
+        assert!(per_second <= 30.5, "{per_second} frames a second");
+        assert!(
+            per_second >= 25.0,
+            "and the text keeps coming: {per_second}"
+        );
     }
 }
