@@ -123,20 +123,20 @@ struct TranscriptOutlineTests {
         #expect(EarlierButton.total(1240) == "1,240 in all")
     }
 
-    @Test("composer: notices, a warning, reports open until the next message, dividers")
+    @Test("composer: notices, a model switch, reports open until the next message, dividers")
     func composer() throws {
         let replay = try TranscriptReplay(
             "composer", id: TranscriptReplay.basic, through: 7)
         #expect(
             outline(replay.transcript).suffix(3) == [
-                "  alert | switching to anthropic/claude-sonnet-5 inside a session is not supported yet; start a…",
+                "  text | Switched to claude-sonnet-5; the conversation is sent again in full (2K tokens).",
                 "  button | Context | expanded",
                 "  button | Stats | expanded",
             ])
         replay.play(through: 16)
         #expect(
             outline(replay.transcript).dropFirst(3) == [
-                "  alert | switching to anthropic/claude-sonnet-5 inside a session is not supported yet; start a…",
+                "  text | Switched to claude-sonnet-5; the conversation is sent again in full (2K tokens).",
                 "  button | Context | collapsed",
                 "  button | Stats | collapsed",
                 "  text | pin 1 saved; it goes with your next message and survives compaction",
