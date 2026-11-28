@@ -42,7 +42,10 @@ default_model = "local/bonsai-2.5-27b"   # provider/model
 | your own | `lab/my-model` | a `[providers.lab]` section |
 
 `--model` (`-m`) overrides it for one run, and `--base-url` talks to an OpenAI-compatible
-server directly without any configuration.
+server directly without any configuration. A trusted project can name its own
+`default_model` in `.low/settings.toml` ([trust.md](trust.md)); it wins over this one for
+that folder's new sessions. In a session, `/model` (or the app's model picker) switches
+the model for that session only.
 
 ```toml
 default_effort = "medium"   # how hard new sessions' models think: off, low, medium, high, xhigh or max
@@ -123,6 +126,11 @@ source = "https://huggingface.co/..."      # informational; written by `low loca
 read_tps = 118.0                           # measured prompt-reading speed, tokens/s
 gen_tps = 12.5                             # measured writing speed, tokens/s
 ```
+
+`ctx` and `kv` are the two entries the app changes for you. When a model does not fit,
+the app offers a smaller context or a smaller KV cache that would ("Use 32K", "Use q8_0"),
+and choosing one writes `ctx` or `kv` into that model's entry in place, keeping your
+comments. Taking one out again leaves the rest of the entry as it was.
 
 `read_tps` matters: LOW sizes tool output and the default context by how fast the model
 reads (see [context.md](context.md)). Without it, LOW starts from a cautious guess and
@@ -332,6 +340,14 @@ under Projects; the terminal `low` follows the same list). In any other folder t
 ignored, since anyone could have written them. They add to the rules in config.toml, with
 the same order: deny wins over ask, and ask over allow. A trusted project whose file does
 not parse does not start a session until the file is fixed.
+
+Beside it, `.low/settings.local.toml` holds your own settings for the folder (not for
+committing). Either file may also set `default_model`, `default_effort`, `[context]`,
+`[memory]` and `[anthropic]`. LOW asks whether to trust a folder before its first session
+when the folder has something to trust, and keeps the answers in `trust.toml` in the state
+folder. [trust.md](trust.md) has the whole story: which file wins, what LOW asks, and where
+the answers live. The folder's own slash commands (`.low/commands`) and the `[keys]` table
+are in [keys.md](keys.md).
 
 Choosing "Always allow, for this project" when LOW asks adds the rule to this file
 (creating it if needed) and keeps the file's comments. The rule is allowed for the rest of

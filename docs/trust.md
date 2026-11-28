@@ -33,10 +33,20 @@ files = ["AGENTS.md"]
 fallbacks = "off"
 ```
 
-Anything else (`default_model`, `[ui]`, `[app]`, `[local]`, `[providers]`, `[keys]`, or a
-misspelt table) is an error that names the file and the table, and a trusted folder's
-sessions do not start until it is fixed. Those settings belong to you or to this computer,
-so they stay in `config.toml` ([config.md](config.md)).
+A project file may also name the model its new sessions use:
+
+```toml
+default_model = "local/granite-4.2-3b"
+```
+
+In a trusted folder it wins over `config.toml`'s `default_model` for sessions started
+without a model (a model you choose, or `--model`, still wins over both). In any other
+folder it is ignored, like the rest of the file.
+
+Anything else (`[ui]`, `[app]`, `[local]`, `[providers]`, `[keys]`, or a misspelt table)
+is an error that names the file and the table, and a trusted folder's sessions do not
+start until it is fixed. Those settings belong to you or to this computer, so they stay in
+`config.toml` ([config.md](config.md)).
 
 ## Which setting wins
 
