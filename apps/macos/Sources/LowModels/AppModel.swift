@@ -295,7 +295,8 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         sidebar = SidebarModel(client: client, env: env)
         window = WindowModel(defaults: env.defaults)
         jobs = JobsModel(client: client, env: env)
-        models = ModelsModel(client: client, env: env)
+        // The manager shares the app's jobs, which get their events from the app.
+        models = ModelsModel(client: client, env: env, jobs: jobs)
         onboarding = OnboardingModel(client: client, env: env)
         settings = SettingsModel(client: client, env: env)
         notifications = NotificationPolicy(client: client, env: env)
@@ -306,8 +307,8 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             model.viewMode = window.view(for: model.id)
             let draft = window.draft(for: model.id)
             if !draft.isEmpty { model.composer.draft = draft }
-            // The Model tab's "Open the model manager".
-            model.inspector.onOpenModels = { [weak self] in self?.openModels() }
+            // The Model tab's "Open the model manager", on Running.
+            model.inspector.onOpenModels = { [weak self] in self?.openModels(on: .running) }
         }
         sessions.willLeave = { model in
             window.setDraft(model.composer.draft, for: model.id)
@@ -721,9 +722,10 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         window.setTab(tab, for: selection)
     }
 
-    /// ⇧⌘M.
-    public func openModels() {
+    /// ⇧⌘M: the model manager, on `tab` or on the view it showed last.
+    public func openModels(on tab: ModelsModel.Tab? = nil) {
         guard route != .onboarding else { return }
+        if let tab { models.tab = tab }
         route = .models
     }
 
@@ -937,7 +939,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
             route = .workspace
             await newSession()
         case .showDownloads:
-            openModels()
+            openModels(on: .downloads)
         }
     }
 
