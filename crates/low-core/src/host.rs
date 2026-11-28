@@ -102,9 +102,10 @@ pub enum HostError {
     /// No such saved session in the project.
     #[error("unknown session")]
     UnknownSession,
-    /// Another LOW process has the session open.
-    #[error("{0}")]
-    Locked(String),
+    /// Another LOW process has the session open (its lock file names it): the app says
+    /// where, and offers nothing that would write to the session.
+    #[error("this session is open in another LOW process ({0}); close it there first")]
+    OpenElsewhere(Holder),
     /// The request cannot be carried out as given, e.g. an empty title.
     #[error("{0}")]
     Invalid(String),
@@ -123,11 +124,15 @@ fn clean_title(title: &str) -> String {
     one_line.chars().take(MAX_TITLE).collect()
 }
 
-fn held_by(h: &crate::session::lock::LockInfo) -> String {
-    format!(
-        "this session is open in another LOW process ({}, pid {}); close it there first",
-        h.owner, h.pid
-    )
+/// The other LOW process that has a session open ([`HostError::OpenElsewhere`]).
+pub use low_types::Holder;
+
+fn held_by(h: &crate::session::lock::LockInfo) -> HostError {
+    let app = h.owner.trim();
+    HostError::OpenElsewhere(Holder {
+        pid: h.pid,
+        app: (!app.is_empty()).then(|| app.to_string()),
+    })
 }
 
 /// The default model a trusted project's own settings name, when they name one other than
@@ -142,6 +147,43 @@ fn project_default_model(cfg: &Config, project: &Project) -> Option<String> {
         .filter(|m| cfg.default_model.as_ref() != Some(m))
 }
 
+/// Move a project's saved sessions from `from` to `to` (both under `<state>/sessions`):
+/// the folder is renamed, or, when `to` has sessions already, each log and folder that
+/// `to` does not have moves into it. Refused, with nothing moved, while another process
+/// has one of them open.
+fn move_sessions(from: &Path, to: &Path) -> Result<(), HostError> {
+    let Ok(entries) = std::fs::read_dir(from) else {
+        return Ok(());
+    };
+    let entries: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    for log in entries
+        .iter()
+        .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
+    {
+        if let Some(h) = crate::session::lock::holder(log) {
+            return Err(held_by(&h));
+        }
+    }
+    if !to.exists() {
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::rename(from, to)?;
+        return Ok(());
+    }
+    for e in entries {
+        if let Some(name) = e.file_name() {
+            let target = to.join(name);
+            if !target.exists() {
+                std::fs::rename(&e, &target)?;
+            }
+        }
+    }
+    // What is left had a twin in `to`; it stays where it was.
+    let _ = std::fs::remove_dir(from);
+    Ok(())
+}
+
 /// Name a session that is not open here, in its log. A rename is not new work, so the log
 /// keeps its time and the session its place in the list.
 fn append_title(log: &Path, title: &str) -> Result<(), HostError> {
@@ -149,7 +191,7 @@ fn append_title(log: &Path, title: &str) -> Result<(), HostError> {
         return Err(HostError::UnknownSession);
     }
     if let Some(h) = crate::session::lock::holder(log) {
-        return Err(HostError::Locked(held_by(&h)));
+        return Err(held_by(&h));
     }
     let modified = std::fs::metadata(log)?.modified().ok();
     crate::session::SessionLog::open(log)?.append(&crate::session::Record::Title {
@@ -618,6 +660,8 @@ impl Front {
 
 impl Host {
     pub fn start(cfg: HostConfig) -> (Host, mpsc::UnboundedReceiver<AppEvent>) {
+        // The sessions it opens are open in the app, as another process sees it.
+        crate::session::lock::set_program("app");
         let (tx, rx) = mpsc::unbounded_channel();
         let mut config_problem = None;
         let config = match config::load_user(&cfg.paths) {
@@ -967,6 +1011,60 @@ impl Host {
         Ok(project)
     }
 
+    /// "Locate…": the project's folder moved (or is gone and the user found it) to `path`.
+    /// The project keeps its id, pin, name and trust answer, and its saved sessions move
+    /// with it, archived ones still archived. Refused while one of its sessions is open
+    /// here or in another process. Sends [`AppEvent::ProjectsChanged`] and
+    /// [`AppEvent::SessionsChanged`].
+    pub fn relocate_project(&self, id: &ProjectId, path: &Path) -> Result<Project, HostError> {
+        let open = self
+            .inner
+            .slots
+            .lock()
+            .unwrap()
+            .values()
+            .any(|s| &s.project == id);
+        if open {
+            return Err(HostError::Invalid(
+                "close the project's open sessions before moving it".into(),
+            ));
+        }
+        let project = {
+            let mut ps = self.inner.projects.lock().unwrap();
+            let Some(before) = ps.get(id).cloned() else {
+                return Err(HostError::UnknownProject);
+            };
+            let to = match ps.check_relocate(id, path) {
+                Ok(Some(to)) => to,
+                Ok(None) => return Ok(before),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    return Err(HostError::Invalid(format!("{}: {e}", path.display())));
+                }
+                Err(e) => return Err(HostError::Invalid(e.to_string())),
+            };
+            let (old_key, new_key) = (engine::project_key(&before.path), engine::project_key(&to));
+            let sessions = self.inner.paths.sessions_dir();
+            move_sessions(&sessions.join(&old_key), &sessions.join(&new_key))?;
+            let (project, _) = ps.relocate(id, to).ok_or(HostError::UnknownProject)?;
+            ps.save()?;
+            let mut archive = self.inner.archive.lock().unwrap();
+            if archive.rekey(&old_key, &new_key) {
+                archive.save()?;
+            }
+            let mut idx = self.inner.index.lock().unwrap();
+            // The old folder's entries go; the new one's are read.
+            idx.project(&sessions.join(&old_key));
+            idx.project(&sessions.join(&new_key));
+            let _ = idx.save();
+            project
+        };
+        self.emit(AppEvent::ProjectsChanged);
+        self.emit(AppEvent::SessionsChanged {
+            project: id.clone(),
+        });
+        Ok(project)
+    }
+
     fn sessions_dir_of(&self, project: &Project) -> PathBuf {
         self.inner
             .paths
@@ -1277,7 +1375,7 @@ impl Host {
                 }
                 let log = self.log_path(&project, id);
                 if let Some(h) = crate::session::lock::holder(&log) {
-                    return Err(HostError::Locked(held_by(&h)));
+                    return Err(held_by(&h));
                 }
                 let loaded = crate::session::load(&log)?;
                 let model = loaded.model.contains('/').then(|| loaded.model.clone());
@@ -1446,7 +1544,7 @@ impl Host {
         let project = self.project(&project).ok_or(HostError::UnknownProject)?;
         let log = self.log_path(&project, id);
         if let Some(h) = crate::session::lock::holder(&log) {
-            return Err(HostError::Locked(held_by(&h)));
+            return Err(held_by(&h));
         }
         let loaded = crate::session::load(&log)?;
         let model = loaded.model.contains('/').then(|| loaded.model.clone());
@@ -3108,15 +3206,128 @@ mod tests {
             .await
             .err()
             .expect("refused");
-        assert!(matches!(err, HostError::Locked(_)), "{err:?}");
-        assert!(err.to_string().contains("another LOW process"), "{err}");
+        assert_eq!(
+            err.to_string(),
+            "this session is open in another LOW process (terminal, pid 1); close it there first"
+        );
+        let HostError::OpenElsewhere(holder) = err else {
+            panic!("{err:?}")
+        };
+        assert_eq!(
+            holder,
+            Holder {
+                pid: 1,
+                app: Some("terminal".into())
+            }
+        );
         // Its log is not written to by a rename either.
         let before = std::fs::read_to_string(&log).unwrap();
         let err = host
             .rename_session(&proj.id, &s.id, "Mine now")
             .unwrap_err();
-        assert!(matches!(err, HostError::Locked(_)), "{err:?}");
+        assert!(matches!(err, HostError::OpenElsewhere(_)), "{err:?}");
         assert_eq!(std::fs::read_to_string(&log).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[tokio::test]
+    async fn a_moved_project_keeps_its_sessions_trust_and_archive() {
+        let (home, host, mut rx) = host("relocate");
+        let old = home.join("api-server");
+        std::fs::create_dir_all(&old).unwrap();
+        let proj = host.add_project(&old).unwrap();
+        host.set_project_flags(
+            &proj.id,
+            ProjectFlags {
+                trusted: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut ids = Vec::new();
+        for _ in 0..2 {
+            let s = host
+                .open(OpenSession::New {
+                    project: proj.id.clone(),
+                    model: None,
+                })
+                .await
+                .unwrap();
+            s.engine.send(Op::UserMessage { text: "hi".into() });
+            wait_for(&mut rx, |e| {
+                matches!(e, AppEvent::Status { id, status: SessionStatus::Finished, .. } if *id == s.id)
+            })
+            .await;
+            ids.push(s.id.clone());
+            // Moving is refused while a session of it is open.
+            let err = host.relocate_project(&proj.id, &home).unwrap_err();
+            assert!(matches!(err, HostError::Invalid(_)), "{err:?}");
+            host.close(&s.id);
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        host.archive_session(&proj.id, &ids[0], true).unwrap();
+
+        // The folder moves; the project shows it missing until it is located.
+        let new = home.join("moved/api");
+        std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+        std::fs::rename(&old, &new).unwrap();
+        assert!(host.project(&proj.id).unwrap().missing);
+        while rx.try_recv().is_ok() {}
+        let moved = host.relocate_project(&proj.id, &new).unwrap();
+        assert_eq!(moved.id, proj.id, "the id stays");
+        assert_eq!(moved.path, std::fs::canonicalize(&new).unwrap());
+        assert_eq!(
+            moved.name, "api",
+            "the old folder's name becomes the new one's"
+        );
+        assert!(moved.trusted && !moved.missing, "{moved:?}");
+        let mut said = Vec::new();
+        while let Ok(e) = rx.try_recv() {
+            said.push(e);
+        }
+        assert!(said.contains(&AppEvent::ProjectsChanged), "{said:?}");
+        assert!(said.contains(&AppEvent::SessionsChanged {
+            project: proj.id.clone()
+        }));
+        let listed: Vec<SessionId> = host.sessions(&proj.id).into_iter().map(|m| m.id).collect();
+        assert_eq!(listed, [ids[1].clone()]);
+        let archived: Vec<SessionId> = host
+            .sessions_archived(&proj.id)
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+        assert_eq!(archived, [ids[0].clone()], "still archived");
+        // A saved session opens from where it is now, in the new folder.
+        let s = host
+            .open(OpenSession::Resume {
+                project: proj.id.clone(),
+                id: ids[1].clone(),
+            })
+            .await
+            .unwrap();
+        let (snap, _) = s.engine.attach().await.unwrap();
+        assert_eq!(snap.session.cwd, moved.path.display().to_string());
+        host.close(&s.id);
+        // Adding the new folder finds the project, not a second one.
+        assert_eq!(host.add_project(&new).unwrap().id, proj.id);
+        assert_eq!(host.projects().len(), 1);
+        // Another project's folder is refused, and so is one that is not there.
+        let other = home.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        host.add_project(&other).unwrap();
+        let err = host.relocate_project(&proj.id, &other).unwrap_err();
+        assert!(
+            err.to_string().contains("is already the project other"),
+            "{err}"
+        );
+        let err = host
+            .relocate_project(&proj.id, &home.join("nowhere"))
+            .unwrap_err();
+        assert!(matches!(err, HostError::Invalid(_)), "{err:?}");
+        let err = host
+            .relocate_project(&ProjectId("nope".into()), &new)
+            .unwrap_err();
+        assert!(matches!(err, HostError::UnknownProject), "{err:?}");
         let _ = std::fs::remove_dir_all(&home);
     }
 

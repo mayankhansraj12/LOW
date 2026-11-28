@@ -463,17 +463,20 @@ async fn a_session_open_in_another_process_is_refused_as_locked() {
         .join(low_core::engine::project_key(&proj))
         .join(format!("{id}.lock"));
     std::fs::write(&log, r#"{"pid":1,"owner":"terminal"}"#).unwrap();
-    let (kind, msg) = c
-        .fails(
+    let err = c
+        .call(
             "session.open",
             json!({"resume": {"project": project, "id": id}}),
         )
-        .await;
-    assert_eq!(kind, "locked");
+        .await
+        .unwrap_err();
+    assert_eq!(err["kind"], "locked");
     assert_eq!(
-        msg,
+        err["message"],
         "this session is open in another LOW process (terminal, pid 1); close it there first"
     );
+    // "Open elsewhere": the process, for the app's own words.
+    assert_eq!(err["data"], json!({"pid": 1, "app": "terminal"}));
     // Once the other process is gone, it opens.
     std::fs::remove_file(&log).unwrap();
     c.ok(

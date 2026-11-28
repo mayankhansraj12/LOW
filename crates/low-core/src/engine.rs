@@ -505,6 +505,8 @@ impl Engine {
         let info = match cfg.resume.as_ref().and_then(|r| r.info.clone()) {
             Some(mut i) => {
                 i.title = cfg.resume.as_ref().map(|r| r.title());
+                // It works where it is opened: a project that moved has a new folder.
+                i.cwd = cfg.cwd.display().to_string();
                 i
             }
             None => SessionInfo {

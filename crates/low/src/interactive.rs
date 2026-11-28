@@ -34,6 +34,8 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
         return app_cmd::run(rt, &cli, &paths, None, false);
     }
     debug_assert!(matches!(cli.command, None | Some(Cmd::Tui)));
+    // The sessions it opens are open in a terminal, as the app sees it.
+    low_core::session::lock::set_program("terminal");
     let first_run = !paths.config_file().exists()
         && cli.model.is_none()
         && cli.base_url.is_none()

@@ -265,6 +265,8 @@ fn normalise(v: &mut Value) {
                 && o.contains_key("fetched"))
                 || ["model", "path", "fit"].iter().all(|k| o.contains_key(*k));
             let server = o.contains_key("pid") && o.contains_key("owned");
+            // An error's facts: `locked` names a process by its pid.
+            let error = o.contains_key("code") && o.contains_key("kind");
             // A memory plan's parts follow the fake model file's size and shape.
             let plan = o.contains_key("weights_mib") && o.contains_key("budget_mib");
             for (k, x) in o.iter_mut() {
@@ -278,6 +280,11 @@ fn normalise(v: &mut Value) {
                     "done" | "total" if job && x.is_number() => *x = json!(0),
                     "bytes" | "fetched" if sized && x.is_number() => *x = json!(0),
                     "pid" if server && x.is_number() => *x = json!(0),
+                    "data" if error => {
+                        if let Some(pid) = x.get_mut("pid") {
+                            *pid = json!(0);
+                        }
+                    }
                     "weights_mib" | "kv_mib" | "compute_mib" if plan && x.is_number() => {
                         *x = json!(0)
                     }

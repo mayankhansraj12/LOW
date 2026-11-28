@@ -134,7 +134,15 @@ pub(crate) fn host_error(e: HostError) -> Reply {
     match e {
         HostError::UnknownProject => unknown_project(),
         HostError::UnknownSession => Reply::error(ErrorKind::UnknownSession, "unknown session"),
-        HostError::Locked(message) => Reply::error(ErrorKind::Locked, message),
+        // "Open elsewhere": the message names the process, and `data` gives its facts.
+        HostError::OpenElsewhere(holder) => {
+            let data = wire::ErrorData {
+                pid: Some(holder.pid),
+                app: holder.app.clone(),
+            };
+            let message = HostError::OpenElsewhere(holder).to_string();
+            Reply::err(RpcError::new(ErrorKind::Locked, message).with_data(data))
+        }
         HostError::Invalid(message) => Reply::err(RpcError::bad_params(message)),
         HostError::Open(message) => Reply::error(ErrorKind::OpenFailed, message),
         HostError::Io(e) => Reply::error(ErrorKind::Io, e.to_string()),

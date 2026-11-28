@@ -151,7 +151,8 @@ impl Projects {
             )));
         }
         let id = project_id(&path);
-        if let Some(p) = self.list.iter_mut().find(|p| p.id == id) {
+        // A project moved here ([`Projects::relocate`]) keeps the id of its old folder.
+        if let Some(p) = self.list.iter_mut().find(|p| p.id == id || p.path == path) {
             p.last_opened = now_secs();
             with_trust(&self.trust, p);
             return Ok(p.clone());
@@ -209,6 +210,54 @@ impl Projects {
             };
         }
         Some((p.clone(), answered || *p != before))
+    }
+
+    /// Check that the project `id` can move to the folder `path`, and give that folder's
+    /// real path. `Ok(None)`: it is there already.
+    pub fn check_relocate(&self, id: &ProjectId, path: &Path) -> std::io::Result<Option<PathBuf>> {
+        let Some(p) = self.get(id) else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "unknown project",
+            ));
+        };
+        let path = std::fs::canonicalize(path)?;
+        if !path.is_dir() {
+            return Err(std::io::Error::other(format!(
+                "{} is not a folder",
+                path.display()
+            )));
+        }
+        if p.path == path {
+            return Ok(None);
+        }
+        if let Some(other) = self.list.iter().find(|o| o.path == path) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!("{} is already the project {}", path.display(), other.name),
+            ));
+        }
+        Ok(Some(path))
+    }
+
+    /// Move the project `id` to the folder `path` (a real path, from
+    /// [`Projects::check_relocate`]), keeping its id, pin and name (a name that was the
+    /// old folder's becomes the new one's), and its trust answer when the new folder has
+    /// none. Returns the project as it is now and its old folder. For
+    /// [`Projects::save`] to write.
+    pub fn relocate(&mut self, id: &ProjectId, path: PathBuf) -> Option<(Project, PathBuf)> {
+        let p = self.list.iter_mut().find(|p| &p.id == id)?;
+        let old = std::mem::replace(&mut p.path, path.clone());
+        if p.name == display_name(&old) {
+            p.name = display_name(&path);
+        }
+        if self.trust.decision(&path).is_none()
+            && let Some(trusted) = self.trust.decision(&old)
+        {
+            self.trust.record(&path, trusted);
+        }
+        with_trust(&self.trust, p);
+        Some((p.clone(), old))
     }
 
     pub fn remove(&mut self, id: &ProjectId) -> bool {

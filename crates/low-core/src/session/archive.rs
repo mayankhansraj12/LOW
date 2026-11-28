@@ -52,6 +52,24 @@ impl Archive {
         }
     }
 
+    /// The sessions of a project whose folder moved are saved under its new key now:
+    /// archived ones stay archived. `true` when that changed anything.
+    pub fn rekey(&mut self, old_key: &str, new_key: &str) -> bool {
+        let prefix = format!("{old_key}/");
+        let moved: Vec<String> = self
+            .sessions
+            .iter()
+            .filter(|k| k.starts_with(&prefix))
+            .cloned()
+            .collect();
+        for k in &moved {
+            self.sessions.remove(k);
+            self.sessions
+                .insert(format!("{new_key}/{}", &k[prefix.len()..]));
+        }
+        !moved.is_empty()
+    }
+
     pub fn save(&self) -> std::io::Result<()> {
         if let Some(dir) = self.file.parent() {
             std::fs::create_dir_all(dir)?;

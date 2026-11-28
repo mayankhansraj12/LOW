@@ -6,8 +6,8 @@
 {"dir":"h2c","msg":{"id":3,"error":{"code":-32602,"kind":"bad_params","message":"session.attach: missing field `id`"}}}
 {"dir":"c2h","note":"Well-formed but refused: a value out of range is bad_params too.","msg":{"id":4,"method":"session.cells","params":{"id":"20261127-0915-k3f9aq","before":10,"limit":0}}}
 {"dir":"h2c","msg":{"id":4,"error":{"code":-32602,"kind":"bad_params","message":"session.cells: limit must be 1 to 500"}}}
-{"dir":"c2h","note":"The session is open in a terminal.","msg":{"id":5,"method":"session.open","params":{"resume":{"project":"5c1e0a9f3b7d","id":"20261126-1702-p8w2mz"}}}}
-{"dir":"h2c","msg":{"id":5,"error":{"code":-32000,"kind":"locked","message":"this session is open in another LOW process (terminal, pid 4242); close it there first"}}}
+{"dir":"c2h","note":"The session is open in a terminal: `locked`, whose `data` names the process (\"Open elsewhere\").","msg":{"id":5,"method":"session.open","params":{"resume":{"project":"5c1e0a9f3b7d","id":"20261126-1702-p8w2mz"}}}}
+{"dir":"h2c","msg":{"id":5,"error":{"code":-32000,"kind":"locked","message":"this session is open in another LOW process (terminal, pid 4242); close it there first","data":{"pid":4242,"app":"terminal"}}}}
 {"dir":"c2h","msg":{"id":6,"method":"session.open","params":{"new":{"project":"000000000000","model":null}}}}
 {"dir":"h2c","msg":{"id":6,"error":{"code":-32000,"kind":"unknown_project","message":"unknown project"}}}
 {"dir":"c2h","msg":{"id":7,"method":"session.open","params":{"new":{"project":"9a2f61c04e88","model":"anthropic/claude-sonnet-5"}}}}

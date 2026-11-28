@@ -95,6 +95,27 @@ pub struct ConfigProblem {
     pub message: String,
 }
 
+/// The other LOW process that has a session open, from the session's lock: "This session
+/// is open elsewhere. It is in use by low in a terminal (process 4242)." (ui-spec.md 6.12).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Holder {
+    pub pid: u32,
+    /// The program, as its lock names it: `app`, `terminal`, or from older versions
+    /// `interactive` or `headless`. `None` when the lock does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
+}
+
+impl std::fmt::Display for Holder {
+    /// `terminal, pid 4242`, or `pid 4242`.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.app {
+            Some(app) => write!(f, "{app}, pid {}", self.pid),
+            None => write!(f, "pid {}", self.pid),
+        }
+    }
+}
+
 /// Where a session's model runs, which its icon tells (`chip`, `cloud`, `server`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

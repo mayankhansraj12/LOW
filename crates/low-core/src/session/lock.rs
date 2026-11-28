@@ -1,10 +1,29 @@
 //! One writer per session log. `<id>.lock` beside the log names the process that has the
 //! session open, so the app and a terminal `low` never append to the same file. A lock
 //! left behind by a process that no longer exists does not count.
+//!
+//! The lock names its holder by pid and by program: what [`set_program`] said this process
+//! is (`app`, `terminal`), else what the engine opening the session is (`interactive`,
+//! `headless`).
 
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+static PROGRAM: OnceLock<&'static str> = OnceLock::new();
+
+/// Say which program this process is (`app` for the hosts of the apps, `terminal` for
+/// `low` in a terminal), so the locks it takes name it, and another process can say where
+/// a session is open. The first call wins.
+pub fn set_program(name: &'static str) {
+    let _ = PROGRAM.set(name);
+}
+
+/// What [`set_program`] said this process is.
+pub fn program() -> Option<&'static str> {
+    PROGRAM.get().copied()
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LockInfo {
@@ -42,7 +61,10 @@ pub struct SessionLock {
 }
 
 impl SessionLock {
+    /// Lock the session at `log` for this process. `owner` names it when [`set_program`]
+    /// was not called.
     pub fn acquire(log: &Path, owner: &str) -> Result<Self, LockError> {
+        let owner = program().unwrap_or(owner);
         let path = lock_path(log);
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;

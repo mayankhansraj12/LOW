@@ -102,6 +102,22 @@ pub struct RpcError {
     pub kind: ErrorKind,
     /// For people: shown in the app as it is.
     pub message: String,
+    /// Facts for the app's own words, by kind: `locked` names the process that has the
+    /// session open. Left out when there are none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<ErrorData>,
+}
+
+/// What an error says besides its message ([`RpcError::data`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ErrorData {
+    /// `locked`: the process that has the session open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    /// `locked`: which program that is, as its lock names it: `app`, `terminal` (older
+    /// versions wrote `interactive` or `headless`). Left out when it is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
 }
 
 impl RpcError {
@@ -110,7 +126,13 @@ impl RpcError {
             code: kind.code(),
             kind,
             message: message.into(),
+            data: None,
         }
+    }
+
+    pub fn with_data(mut self, data: ErrorData) -> Self {
+        self.data = Some(data);
+        self
     }
 
     pub fn bad_params(message: impl Into<String>) -> Self {
@@ -136,7 +158,7 @@ pub enum ErrorKind {
     UnknownSession,
     /// The method needs `session.attach` first.
     NotAttached,
-    /// The session is open in another LOW process.
+    /// The session is open in another LOW process ("open elsewhere"): `data` names it.
     Locked,
     /// The session could not start: no model, a server that failed to load, a bad log.
     OpenFailed,
