@@ -386,6 +386,33 @@ async fn from_compat(p: OpenAiCompat, model: Option<String>) -> anyhow::Result<T
     })
 }
 
+/// Where a session's model runs, for its icon: on this computer (a llama-server LOW runs
+/// for `local/…`), with a cloud provider, or on a server the user runs (a `[providers]`
+/// entry for an OpenAI-compatible server, llama-server or Ollama, or `--base-url`).
+/// `None` for the mock model.
+pub fn place(cfg: &Config, model: &ModelRef, kind: ProviderKind) -> Option<low_types::ModelPlace> {
+    use low_types::ModelPlace::*;
+    if let Some(pc) = cfg.providers.get(&model.provider) {
+        return Some(match pc.kind {
+            ProviderType::Anthropic
+            | ProviderType::Openai
+            | ProviderType::Openrouter
+            | ProviderType::Chatgpt => Cloud,
+            ProviderType::OpenaiCompatible | ProviderType::LlamaServer | ProviderType::Ollama => {
+                Server
+            }
+        });
+    }
+    Some(match kind {
+        ProviderKind::LlamaServer if model.provider == "local" => Local,
+        ProviderKind::LlamaServer | ProviderKind::Ollama => Server,
+        ProviderKind::OpenAiCompat if model.provider == "openrouter" => Cloud,
+        ProviderKind::OpenAiCompat => Server,
+        ProviderKind::Anthropic | ProviderKind::OpenAi | ProviderKind::OpenAiResponses => Cloud,
+        ProviderKind::Mock => return None,
+    })
+}
+
 /// What a new session needs besides the model.
 #[derive(Clone, Debug)]
 pub struct SessionOptions {
