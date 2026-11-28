@@ -30,6 +30,8 @@ pub enum Case {
     Models,
     /// The settings page.
     Settings,
+    /// The Usage page, on the week by model.
+    Usage,
     /// The workspace while a session in the background runs a scripted turn: its state
     /// changes may be drawn (the sidebar row), nothing else.
     Background,
@@ -37,11 +39,12 @@ pub enum Case {
 
 impl Case {
     /// Every case, in the order they run.
-    pub const ALL: [Case; 5] = [
+    pub const ALL: [Case; 6] = [
         Case::Workspace,
         Case::Terminal,
         Case::Models,
         Case::Settings,
+        Case::Usage,
         Case::Background,
     ];
 
@@ -52,6 +55,7 @@ impl Case {
             Case::Terminal => "terminal",
             Case::Models => "models",
             Case::Settings => "settings",
+            Case::Usage => "usage",
             Case::Background => "background",
         }
     }
@@ -67,6 +71,7 @@ impl Case {
             Case::Terminal => "the terminal view",
             Case::Models => "the model manager with a paused download",
             Case::Settings => "the settings page",
+            Case::Usage => "the Usage page",
             Case::Background => "the workspace while a background session runs a turn",
         }
     }

@@ -18,6 +18,7 @@ use crate::ui::theme;
 use egui::Context;
 use low_core::wiring::Target;
 use low_types::{AppEvent, JobId, JobSpec, Level, ProjectId, SessionId, UnfinishedJob};
+use low_view::app::usage::UsageAction;
 use low_view::app::{
     AppAction, ModelsView, Outcome, PaletteAction, Route, SettingsSection, UiAction, ViewMode,
 };
@@ -736,6 +737,11 @@ impl Screens {
         let first_view = model.view(&first);
         let on_models = matches!(model.route, Route::Models(_));
         let on_settings = matches!(model.route, Route::Settings(_));
+        // The Usage page is up once its summary came and no import runs (its end asks
+        // again).
+        let u = &model.usage;
+        let usage_up =
+            model.route == Route::Usage && u.summary.is_some() && !u.loading && u.import.is_none();
         let downloads = model.models.downloads.len();
         match (case, step) {
             (Case::Workspace | Case::Terminal | Case::Background, 0) => {
@@ -800,6 +806,14 @@ impl Screens {
                 Some(false)
             }
             (Case::Settings, _) => on_settings.then_some(true),
+            (Case::Usage, 0) => {
+                shell.dispatch(AppAction::Ui(UiAction::Usage(UsageAction::Open {
+                    range: None,
+                    session: None,
+                })));
+                Some(false)
+            }
+            (Case::Usage, _) => usage_up.then_some(true),
         }
     }
 }
