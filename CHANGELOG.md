@@ -43,6 +43,14 @@ All notable changes to LOW are documented here. The format follows
 - **Commands are found when the app starts from the desktop.** The egui app and the Mac
   app's helper adopt the login shell's PATH once, so MCP servers and hooks find `npx` and
   other tools. Host protocol: `hello.has_releases` says whether update checks can run.
+- **The inspector's Model tab shows a local model's memory**, its KV cache type and how
+  many other sessions wait for it, in both apps. The model manager's machine line names
+  the llama.cpp version, and in low-memory mode a model that would leave less than 1 GB
+  for everything else is marked.
+- **The egui status line says "Compacting"** while a conversation is being compacted.
+- **Settings › Advanced › Renderer** in the egui app (`[app] renderer`), and **Copy
+  diagnostics** and **Choose a file…** in onboarding on the Mac.
+- **low-app.exe carries a version and an icon** on Windows.
 - **Prompt caching on OpenAI.** Requests to the ChatGPT plan and to api.openai.com carry a
   per-session `prompt_cache_key`, so a session's repeated prefix is read from the cache.
 - **Sign in with ChatGPT**, so eligible requests use your ChatGPT plan (Plus or Pro):
@@ -179,6 +187,8 @@ All notable changes to LOW are documented here. The format follows
   `LOW.app`, and `low` is built without egui. `low gui` is now an alias of `low app`.
 
 ### Fixed
+- The Mac app now saves the context window you give a custom server's model. It used to
+  send a value the host refused, and the error was hidden.
 - **A live session counted each request twice.** Its requests now match what the session
   shows after a resume (`/stats`, the inspector, `stats.requests`).
 - **Compaction's own request was not counted.** A turn that compacted, and the session's
