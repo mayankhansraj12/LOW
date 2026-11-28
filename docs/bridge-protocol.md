@@ -636,6 +636,7 @@ Sent whole whenever any part changes.
 | `mode` | `PermissionMode` | |
 | `model` | string | `provider/model`. |
 | `reasoning` | `ReasoningLevel`? | Left out: the provider's default. |
+| `reasoning_control` | `{adjustable, levels}`? | What the effort picker offers: `adjustable` false hides it; `levels` are the `ReasoningLevel`s the model accepts, lowest first. Left out when unknown: offer every level. |
 | `meter` | `ContextMeter` | The context window, by category. |
 | `stats` | `SessionStats` | Totals for the session. |
 | `last_turn` | `TurnStats`? | The last finished turn. |

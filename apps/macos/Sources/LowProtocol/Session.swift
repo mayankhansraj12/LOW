@@ -509,6 +509,8 @@ public struct Status: Codable, Hashable, Sendable {
     public var model: String
     /// `nil`: the provider's default.
     public var reasoning: ReasoningLevel?
+    /// What the effort picker offers (D6); `nil` when the host does not say: offer all.
+    public var reasoningControl: ReasoningControl?
     public var meter: ContextMeter
     public var stats: SessionStats
     public var lastTurn: TurnStats?
@@ -520,7 +522,7 @@ public struct Status: Codable, Hashable, Sendable {
         phaseSinceMs: Int = 0, reading: ReadProgressInfo? = nil, mode: PermissionMode = .ask,
         model: String, reasoning: ReasoningLevel? = nil, meter: ContextMeter = ContextMeter(),
         stats: SessionStats = SessionStats(), lastTurn: TurnStats? = nil,
-        server: ServerStatus? = nil
+        server: ServerStatus? = nil, reasoningControl: ReasoningControl? = nil
     ) {
         self.busy = busy
         self.phase = phase
@@ -534,6 +536,7 @@ public struct Status: Codable, Hashable, Sendable {
         self.stats = stats
         self.lastTurn = lastTurn
         self.server = server
+        self.reasoningControl = reasoningControl
     }
 
     enum CodingKeys: String, CodingKey {
@@ -545,6 +548,7 @@ public struct Status: Codable, Hashable, Sendable {
         case mode
         case model
         case reasoning
+        case reasoningControl = "reasoning_control"
         case meter
         case stats
         case lastTurn = "last_turn"

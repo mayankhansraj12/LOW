@@ -26,6 +26,30 @@ public enum ReasoningLevel: String, WireEnum {
     case unknown
 }
 
+/// How far a session's model lets its reasoning be set: what the effort picker offers.
+public struct ReasoningControl: Codable, Hashable, Sendable {
+    /// `false`: setting the effort changes nothing for this model; hide the picker.
+    public var adjustable: Bool
+    /// The levels the model accepts, lowest first; empty when not adjustable.
+    public var levels: [ReasoningLevel]
+
+    public init(adjustable: Bool, levels: [ReasoningLevel] = []) {
+        self.adjustable = adjustable
+        self.levels = levels
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        adjustable = try c.decode(Bool.self, forKey: .adjustable)
+        levels = try c.decodeIfPresent([ReasoningLevel].self, forKey: .levels) ?? []
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case adjustable
+        case levels
+    }
+}
+
 public enum ToolKind: String, WireEnum {
     case readOnly = "read_only"
     case edit
@@ -609,6 +633,8 @@ public enum Op: Codable, Hashable, Sendable {
     /// without changing them. Answered once, in the next `session.update`, as
     /// `SessionUpdate.rewindPreview`. (Proposed: protocol section 16.)
     case rewindPreview(to: ItemID)
+    /// Take back a queued message (`QueuedMessage.id`) before the engine sends it.
+    case unqueue(id: Int)
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: TypeData.self)
@@ -650,6 +676,8 @@ public enum Op: Codable, Hashable, Sendable {
             self = .revertFile(path: try data().decode(String.self, forKey: AnyKey("path")))
         case "rewind_preview":
             self = .rewindPreview(to: try data().decode(ItemID.self, forKey: AnyKey("to")))
+        case "unqueue":
+            self = .unqueue(id: try data().decode(Int.self, forKey: AnyKey("id")))
         default:
             throw DecodingError.dataCorruptedError(
                 forKey: .type, in: c, debugDescription: "unknown op `\(type)`")
@@ -709,6 +737,10 @@ public enum Op: Codable, Hashable, Sendable {
             try c.encode("rewind_preview", forKey: .type)
             var d = data()
             try d.encode(to, forKey: AnyKey("to"))
+        case .unqueue(let id):
+            try c.encode("unqueue", forKey: .type)
+            var d = data()
+            try d.encode(id, forKey: AnyKey("id"))
         }
     }
 }

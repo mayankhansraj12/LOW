@@ -16,9 +16,9 @@
 
 use low_types::{
     AppEvent, Attachment, ContextMeter, ItemId, Level, Op, OpenSession, PermissionMode, Pin,
-    PreviewKind, Project, ProjectId, QueuedMessage, ReadProgressInfo, ReasoningLevel, RequestId,
-    ServerStatus, SessionId, SessionMeta, SessionStats, SessionStatus, Todo, ToolKind, ToolSummary,
-    TurnStats,
+    PreviewKind, Project, ProjectId, QueuedMessage, ReadProgressInfo, ReasoningControl,
+    ReasoningLevel, RequestId, ServerStatus, SessionId, SessionMeta, SessionStats, SessionStatus,
+    Todo, ToolKind, ToolSummary, TurnStats,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -903,6 +903,10 @@ pub struct Status {
     /// Left out: the provider's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<ReasoningLevel>,
+    /// The levels the model accepts, for the effort picker (D6). Left out when unknown:
+    /// offer every level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_control: Option<ReasoningControl>,
     pub meter: ContextMeter,
     pub stats: SessionStats,
     #[serde(default, skip_serializing_if = "Option::is_none")]
