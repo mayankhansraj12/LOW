@@ -208,13 +208,13 @@ extension OnboardingModel {
                     try await ctx.client.setKey(provider: name, key: typedKey)
                     key = Secret()
                 }
-                // Best effort: `settings.set` documents scalar values and arrays of them;
-                // this one is an array of tables, and the server may report its window
-                // anyway.
-                let entry: JSONValue = [
-                    "id": .string(model), "context_window": .number(Double(window)),
-                ]
-                try? await ctx.client.setSetting("\(table).models", [entry])
+                // The model's window, as egui writes it (`set_model_window`). An older host
+                // refuses the key with `bad_params`; the server may report its window anyway.
+                do {
+                    try await ctx.client.setModelWindow(provider: name, model: model, tokens: window)
+                } catch let error as LowError where error.kind == .badParams {
+                    // Without the window: LOW asks the server, or uses its default.
+                }
             }
             try await ctx.client.setSetting("default_model", .string(defaultModel))
             return defaultModel

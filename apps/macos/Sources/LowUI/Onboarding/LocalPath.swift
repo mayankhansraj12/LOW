@@ -13,6 +13,11 @@ struct LocalPathView: View {
 
     static let looking = "Looking at this computer"
     static let other = "Other: a Hugging Face repository or a .gguf file"
+    /// The Other row's button: the file chooser, then the file is added.
+    static let chooseFile = "Choose a file…"
+
+    /// "Choose a file…" can be pressed: always, but while the file it picked is added.
+    static func canChooseFile(_ model: OnboardingModel.LocalPath) -> Bool { !model.adding }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.sp12) {
@@ -198,8 +203,12 @@ struct LocalPathView: View {
                     name: OnboardingNames.otherField,
                     text: Binding(get: { model.other }, set: { model.setOther($0) }),
                     placeholder: "owner/repo", size: .small, onSubmit: submit)
-                LowButton("Choose a file…", size: .small) {}
-                    .disabled(true, reason: "Not available yet")
+                LowButton(LocalPathView.chooseFile, size: .small, isLoading: model.adding) {
+                    // The model manager's chooser; the file is added at once (6.3, 6.5).
+                    guard let path = InstalledView.chooseFile() else { return }
+                    Task { await model.addFile(path) }
+                }
+                .disabled(!LocalPathView.canChooseFile(model), reason: nil)
             }
             .padding(.horizontal, Tokens.Space.sp12)
             .padding(.bottom, Tokens.Space.sp8)

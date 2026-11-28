@@ -191,6 +191,51 @@ struct OnboardingPathsTests {
         #expect(h.settings["default_model"] == "local/granite-4.2-3b")
     }
 
+    @Test("this computer: Choose a file… adds the .gguf at once and makes it the choice")
+    func localFile() async throws {
+        let h = try OnboardingHarness(fixture: nil)
+        let machine = Machine(
+            os: "macos", osVersion: "macOS 27.0", arch: "aarch64", cpu: "Apple M2",
+            cpuThreads: 8, ramTotalMb: 8192, ramAvailableMb: 3120, appleSilicon: true,
+            budgetMb: 4437, serverBinary: "/opt/homebrew/bin/llama-server")
+        h.host.reply(RPC.ModelsOverview.self, with: ModelsOverview(machine: machine))
+        let added = InstalledModel(
+            id: "my-model-q4_k_m", model: "local/my-model-q4_k_m",
+            path: "/Users/demo/models/My-Model-Q4_K_M.gguf", bytes: 2_034_219_520, fit: .fits,
+            ctx: 32768)
+        let host = h.host
+        h.host.on(RPC.ModelsAddFile.self) { _ in
+            // The host lists the file from now on.
+            host.reply(
+                RPC.ModelsOverview.self, with: ModelsOverview(machine: machine, installed: [added]))
+            return ModelAdded(id: "my-model-q4_k_m")
+        }
+        h.host.on(RPC.SettingsSet.self) { _ in Empty() }
+        h.model.getStarted()
+        await h.drain()
+        let local = h.model.local
+        local.select(OnboardingModel.LocalPath.otherID)
+        await local.addFile("/Users/demo/models/My-Model-Q4_K_M.gguf")
+        #expect(
+            h.host.params(of: "models.add_file") == [
+                ["path": "/Users/demo/models/My-Model-Q4_K_M.gguf"]
+            ])
+        #expect(h.host.params(of: "models.overview").count == 2, "looked again")
+        #expect(!local.adding && local.error == nil)
+        #expect(local.selection == "my-model-q4_k_m")
+        #expect(local.choice == .model("local/my-model-q4_k_m"))
+        #expect(local.rows.first?.context == "32K context")
+        await h.model.continueToProject()
+        #expect(h.settings["default_model"] == "local/my-model-q4_k_m")
+
+        // A file the host refuses: its words, and the choice stays.
+        h.host.fail("models.add_file", .badParams, "/tmp/x.txt is not a .gguf file")
+        await local.addFile("/tmp/x.txt")
+        #expect(local.error?.contains("/tmp/x.txt is not a .gguf file") == true)
+        #expect(local.selection == "my-model-q4_k_m")
+        #expect(h.host.params(of: "models.overview").count == 2)
+    }
+
     @Test("this computer: Other pulls a Hugging Face repository")
     func localOther() async throws {
         let h = try OnboardingHarness()
@@ -410,13 +455,51 @@ struct OnboardingPathsTests {
         #expect(h.model.step == .project)
         #expect(h.settings["providers.lmstudio.type"] == "openai-compatible")
         #expect(h.settings["providers.lmstudio.base_url"] == "http://127.0.0.1:1234/v1")
+        #expect(h.settings["providers.lmstudio.models"] == nil, "never as a table")
         #expect(
-            h.settings["providers.lmstudio.models"] == [
-                ["id": "qwen3-8b", "context_window": 65536]
+            h.host.params(of: "settings.set").filter {
+                $0["key"] == "providers.lmstudio.models.context_window"
+            } == [
+                [
+                    "key": "providers.lmstudio.models.context_window", "value": 65536,
+                    "model": "qwen3-8b",
+                ]
             ])
         #expect(h.settings["default_model"] == "lmstudio/qwen3-8b")
         #expect(h.host.params(of: "keys.set") == [["provider": "lmstudio", "key": "tok-1"]])
         #expect(server.key.isBlank, "stored, then dropped")
+    }
+
+    @Test("server: an older host that refuses the window still finishes the path")
+    func serverWindowRefused() async throws {
+        let h = try OnboardingHarness(fixture: nil)
+        let jobs = ScriptedJobs(on: h.host)
+        h.host.on(RPC.SettingsSet.self) { set in
+            if set.key.hasSuffix(".models.context_window") {
+                throw RPCError(.badParams, "`model` is only for local.models.ctx")
+            }
+            return Empty()
+        }
+        h.host.on(RPC.ProjectsList.self) { _ in ProjectList(projects: []) }
+        h.model.getStarted()
+        h.model.choose(.server)
+        let server = h.model.server
+        server.setAddress("http://10.0.0.5:9000/v1")
+        await server.detect()
+        let list = ModelList(
+            provider: "http://10.0.0.5:9000/v1", baseUrl: "http://10.0.0.5:9000/v1",
+            models: [ListedModel(id: "qwen")])
+        h.host.emit(.job(ScriptedJobs.job(1, jobs.specs[0], .done, result: .listModels(list))))
+        await h.drain()
+        server.contextWindow = 32768
+        await h.model.continueToProject()
+        #expect(h.model.step == .project)
+        #expect(
+            h.host.params(of: "settings.set").contains {
+                $0["key"] == "providers.server.models.context_window" && $0["model"] == "qwen"
+                    && $0["value"] == 32768
+            })
+        #expect(h.settings["default_model"] == "server/qwen")
     }
 
     @Test("server: nothing answers, or it lists no models and the name is typed")

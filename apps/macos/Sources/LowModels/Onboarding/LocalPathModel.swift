@@ -68,6 +68,8 @@ extension OnboardingModel {
         public private(set) var error: String?
         /// Models this onboarding downloaded, by row: `local/<id>`.
         public private(set) var pulled: [String: String] = [:]
+        /// "Choose a file…" is adding the file it picked (`models.add_file`).
+        public private(set) var adding = false
 
         @ObservationIgnored private let ctx: OnboardingContext
         /// A download that Continue was pressed with finished: its model.
@@ -250,6 +252,25 @@ extension OnboardingModel {
                 return
             }
             await checkAgain()
+        }
+
+        /// "Choose a file…" in the Other row picked a `.gguf` file: add it to config.toml
+        /// (`models.add_file`), look at this computer again for its size and fit, and make
+        /// it the choice. A failure shows the host's words.
+        public func addFile(_ path: String) async {
+            guard !adding else { return }
+            error = nil
+            adding = true
+            defer { adding = false }
+            let id: String
+            do {
+                id = try await ctx.client.addModelFile(path)
+            } catch {
+                self.error = OnboardingContext.describe(error)
+                return
+            }
+            await checkAgain()
+            select(id)
         }
 
         /// The row's "Download": start at once, without Continue.

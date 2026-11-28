@@ -123,6 +123,29 @@ struct OnboardingViewTests {
         }
     }
 
+    @Test("Other's Choose a file… is enabled, and waits while the file it picked is added")
+    func chooseFileEnabled() async throws {
+        let driver = try Driver()
+        await driver.local()
+        let local = driver.model.local
+        local.select(OnboardingModel.LocalPath.otherID)
+        #expect(LocalPathView.canChooseFile(local))
+        #expect(LocalPathView.chooseFile == "Choose a file…")
+        try render(
+            driver.model, Screen(name: "local-other-file") { _ in }, look: Look(),
+            named: "low-dark")
+        // The host takes its time: the button waits meanwhile.
+        driver.host.on(RPC.ModelsAddFile.self) { _ in
+            try await Task.sleep(for: .milliseconds(50))
+            return ModelAdded(id: "granite-4.2-3b")
+        }
+        let adding = Task { await local.addFile("/m/granite.gguf") }
+        while !local.adding { await Task.yield() }
+        #expect(!LocalPathView.canChooseFile(local))
+        await adding.value
+        #expect(LocalPathView.canChooseFile(local))
+    }
+
     /// `ImageRenderer` draws the screen to an image that is not blank.
     private func render(
         _ model: OnboardingModel, _ screen: Screen, look: Look, named theme: String
