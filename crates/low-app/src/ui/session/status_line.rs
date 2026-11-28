@@ -1,2 +1,211 @@
-//! The chat status line (ui-spec.md 5.18), with the one turning `widgets::Spinner`. Filled in
-//! by the composer, status and approvals package (E4).
+//! The chat status line (ui-spec.md 5.18): one line under the composer, `status_line` high,
+//! as wide as the column, side padding 6, `small` type.
+//!
+//! Left: what the session is doing, from `low_view::format::status_line`: a glyph, the
+//! phase in `text`, then its details in `text_muted`; while a turn runs and does not wait
+//! for the user, the keycap Esc and "stops". Right: the speeds of a local model or the cost
+//! of a cloud one (dropped first when space is short), then the context meter.
+//!
+//! Only the spinner of this line turns (3.8). Times count from `phase_since` and change
+//! once a second; while the session waits for the user nothing is scheduled.
+
+use super::meter::{self, MeterAction, MeterProps};
+use crate::OpSink;
+use crate::ui::icons::{self, Glyph};
+use crate::ui::theme::{Fit, Type, layout_format, look};
+use crate::ui::widgets::chip::{KEYCAP, keycaps_width};
+use crate::ui::widgets::{Keycap, Keys, Spinner};
+use egui::text::{LayoutJob, TextWrapping};
+use egui::{Key, Rect, Response, Role, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2};
+use low_view::AppState;
+use low_view::format::{self, Activity, LineGlyph, StatusLine};
+use std::time::Duration;
+
+/// What the status line draws from.
+#[derive(Clone, Copy)]
+pub struct StatusProps<'a> {
+    pub state: &'a AppState,
+    /// What the session is doing, when the caller knows more than its state says (a local
+    /// model loading); `None`: as the state says.
+    pub activity: Option<Activity<'a>>,
+    /// Said instead of the session's own line: "Enter saves this line to LOW.md", "Drop to
+    /// mention 2 files".
+    pub hint: Option<&'a str>,
+    /// The model runs on this computer.
+    pub local: bool,
+    /// `context.auto_compact` is on.
+    pub auto_compact: bool,
+}
+
+/// What the user asked for from the status line that the session carries out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatusAction {
+    /// The context popover's "Open the Context tab".
+    OpenContext,
+}
+
+/// The line's left side for a session's state: the text of 5.18, as `format` gives it.
+pub fn line(props: &StatusProps<'_>) -> StatusLine {
+    let activity = props.activity.unwrap_or_else(|| Activity::of(props.state));
+    format::status_line(activity, props.state.phase_since.elapsed().as_secs_f64())
+}
+
+/// Whether the line shows a time that changes once a second (`phase_since`). A session
+/// that waits for the user schedules nothing: nothing moves then.
+fn ticks(activity: Activity<'_>) -> bool {
+    matches!(
+        activity,
+        Activity::Waiting | Activity::Thinking | Activity::Writing(_) | Activity::Tool(_)
+    )
+}
+
+/// The right side's facts: a local model's speeds, else a cloud model's cost.
+pub fn facts(state: &AppState, local: bool) -> Option<String> {
+    if local {
+        let t = state.last_timings.as_ref()?;
+        let read = t.read_tps().map(|r| format!("read {}", format::speed(r)));
+        let wrote = t.gen_tps().map(|g| format!("wrote {}", format::speed(g)));
+        let parts: Vec<String> = [read, wrote].into_iter().flatten().collect();
+        (!parts.is_empty()).then(|| parts.join(" · "))
+    } else {
+        (state.stats.cost_usd > 0.0).then(|| format::money(state.stats.cost_usd))
+    }
+}
+
+/// Draw the status line.
+pub fn status_line(
+    ui: &mut Ui,
+    props: &StatusProps<'_>,
+    sink: &dyn OpSink,
+    out: &mut Vec<StatusAction>,
+) -> Response {
+    let look = look(ui);
+    let t = look.tokens();
+    let c = look.colors();
+    let ctx = ui.ctx().clone();
+    let w = ui.available_width();
+    let h = look.size.status_line;
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+    let pad = t.space.sp6;
+    let gap = t.space.sp8;
+    let y = rect.center().y;
+    let compact = ctx.content_rect().width() < t.layout.breakpoint_compact;
+
+    // Right: the meter, then the speeds or cost before it when there is room.
+    let mprops = MeterProps {
+        meter: &props.state.meter,
+        local: props.local,
+        auto_compact: props.auto_compact,
+        bar_only: compact,
+    };
+    let meter_w = meter::width(ui, &mprops);
+    let meter_rect = Rect::from_min_size(
+        pos2(rect.right() - pad - meter_w, y - 10.0),
+        vec2(meter_w, 20.0),
+    );
+    let mut meter_out = Vec::new();
+    let mut child = ui.new_child(UiBuilder::new().max_rect(meter_rect));
+    meter::meter(&mut child, &mprops, sink, &mut meter_out);
+    out.extend(meter_out.into_iter().map(|a| match a {
+        MeterAction::OpenContext => StatusAction::OpenContext,
+    }));
+    let mut right_edge = meter_rect.left() - gap;
+
+    // Left: the session's line, or a hint instead of it.
+    let activity = props.activity.unwrap_or_else(|| Activity::of(props.state));
+    let l = format::status_line(activity, props.state.phase_since.elapsed().as_secs_f64());
+    let (glyph, text, detail, stops) = match props.hint {
+        Some(hint) => (None, String::new(), hint.to_string(), false),
+        None => (l.glyph, l.text.clone(), l.detail.clone(), l.stops),
+    };
+    let glyph_w = match glyph {
+        Some(LineGlyph::Spinner | LineGlyph::SpinnerReading) => t.size.fixed.icon_sm,
+        Some(_) => t.size.fixed.status_glyph,
+        None => 0.0,
+    };
+    let lead = if glyph.is_some() { glyph_w + gap } else { 0.0 };
+    let esc = Keys::from(Key::Escape);
+    let esc_w = keycaps_width(&look, ui, &esc);
+    let stops_w = if stops {
+        let k = esc_w;
+        gap + k + t.space.sp6 + look.text_width(&ctx, "stops", Type::Small)
+    } else {
+        0.0
+    };
+    let left_w = lead
+        + look.text_width(&ctx, &text, Type::Small)
+        + look.text_width(&ctx, &detail, Type::Small)
+        + stops_w;
+    if let Some(f) = facts(props.state, props.local).filter(|_| !compact) {
+        let g = look.layout_numbers(&ctx, f, Type::Small, c.text_muted, Fit::Extend);
+        let fits = rect.left() + pad + left_w + gap + g.size().x <= right_edge;
+        if fits {
+            let at = pos2(right_edge - g.size().x, y - g.size().y / 2.0);
+            ui.painter().galley(at, g, c.text_muted);
+            right_edge = at.x - gap;
+        }
+    }
+
+    let mut x = rect.left() + pad;
+    if let Some(gl) = glyph {
+        let at = pos2(x + glyph_w / 2.0, y);
+        match gl {
+            LineGlyph::Spinner | LineGlyph::SpinnerReading => {
+                let r = Rect::from_center_size(at, vec2(glyph_w, glyph_w));
+                let reading = gl == LineGlyph::SpinnerReading;
+                ui.put(r, Spinner::status_line().reading(reading));
+            }
+            LineGlyph::Approval => {
+                icons::paint(ui.painter(), Glyph::DiamondFilled, at, glyph_w, c.warning)
+            }
+            LineGlyph::Question => {
+                icons::paint(ui.painter(), Glyph::DiamondDot, at, glyph_w, c.warning)
+            }
+        }
+        x += lead;
+    }
+    // The text and its details as one run, cut with an ellipsis when short of room.
+    let room = (right_edge - x - stops_w).max(0.0);
+    let mut job = LayoutJob::default();
+    job.append(&text, 0.0, look.format(Type::Small, c.text));
+    job.append(&detail, 0.0, look.format(Type::Small, c.text_muted));
+    job.wrap = TextWrapping {
+        max_width: room,
+        max_rows: 1,
+        break_anywhere: true,
+        ..Default::default()
+    };
+    let g = ctx.fonts_mut(|f| f.layout_job(job));
+    let text_w = g.size().x;
+    ui.painter()
+        .galley(pos2(x, y - g.size().y / 2.0), g, c.text_muted);
+    x += text_w;
+    if stops {
+        x += gap;
+        let r = Rect::from_min_size(pos2(x, y - KEYCAP / 2.0), vec2(esc_w, KEYCAP));
+        ui.put(r, Keycap::new(esc));
+        x += esc_w + t.space.sp6;
+        let g = layout_format(
+            &ctx,
+            "stops".into(),
+            look.format(Type::Small, c.text_muted),
+            Fit::Extend,
+        );
+        ui.painter()
+            .galley(pos2(x, y - g.size().y / 2.0), g, c.text_muted);
+    }
+
+    // A time that changes once a second, also when the spinner does not turn.
+    if props.hint.is_none() && ticks(activity) {
+        let since = props.state.phase_since.elapsed().as_secs_f64();
+        let next = 1.0 - since.fract();
+        ctx.request_repaint_after(Duration::from_secs_f64(next.max(0.05)));
+    }
+
+    let spoken = match props.hint {
+        Some(hint) => hint.to_string(),
+        None => l.spoken(),
+    };
+    resp.widget_info(|| WidgetInfo::labeled(Role::Status, true, &spoken));
+    resp
+}
