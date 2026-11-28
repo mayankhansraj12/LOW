@@ -452,3 +452,354 @@ pub async fn run(cmd: AuthCmd, paths: &Paths, cfg: &Config) -> anyhow::Result<Ex
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use low_core::auth::fake::{AuthorizeScript, FAKE_EMAIL, FakeOpenAi};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    /// A fresh `LOW_HOME`, with keys in its credentials file only (no keychain).
+    fn home() -> (Paths, Keys) {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "low-cli-auth-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| dir.clone()), None);
+        let keys = Keys::with_store(&paths, None);
+        (paths, keys)
+    }
+
+    /// What a command printed, and the pages it opened.
+    #[derive(Clone, Default)]
+    struct Seen {
+        lines: Arc<Mutex<Vec<String>>>,
+        opened: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Seen {
+        fn lines(&self) -> Vec<String> {
+            self.lines.lock().unwrap().clone()
+        }
+        fn printed(&self) -> String {
+            self.lines().join("\n")
+        }
+    }
+
+    /// Sign in with `args`, the "browser" being the fake's, which approves (or does what
+    /// it was scripted to do).
+    async fn login(
+        fake: &FakeOpenAi,
+        paths: &Paths,
+        cfg: &Config,
+        keys: &Keys,
+        args: LoginArgs,
+    ) -> (anyhow::Result<SignInResult>, Seen) {
+        let seen = Seen::default();
+        let (lines, opened) = (seen.lines.clone(), seen.opened.clone());
+        let say = move |s: &str| lines.lock().unwrap().push(s.to_string());
+        let browser = fake.clone();
+        let open = move |url: &str| {
+            opened.lock().unwrap().push(url.to_string());
+            let (fake, url) = (browser.clone(), url.to_string());
+            tokio::spawn(async move {
+                let _ = fake.browse(&url).await;
+            });
+            Ok(())
+        };
+        let r = sign_in(
+            paths,
+            cfg,
+            keys,
+            &fake.endpoints(),
+            &args,
+            Io {
+                say: &say,
+                open: &open,
+            },
+            CancellationToken::new(),
+        )
+        .await;
+        (r, seen)
+    }
+
+    fn chatgpt() -> LoginArgs {
+        LoginArgs {
+            provider: CHATGPT.into(),
+            ..LoginArgs::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn login_status_and_logout_against_the_fake() {
+        let fake = FakeOpenAi::start().await;
+        let (paths, keys) = home();
+        let cfg = Config::default();
+        assert_eq!(
+            account_rows(&cfg, &keys),
+            [(
+                "chatgpt".to_string(),
+                "not signed in (run low auth login chatgpt)".to_string()
+            )]
+        );
+
+        let (r, seen) = login(&fake, &paths, &cfg, &keys, chatgpt()).await;
+        let r = r.unwrap();
+        assert!(r.account.plan_usage);
+        assert_eq!(r.account.email.as_deref(), Some(FAKE_EMAIL));
+
+        // The page is opened once: an address on this computer, holding no token.
+        let opened = seen.opened.lock().unwrap().clone();
+        assert_eq!(opened.len(), 1);
+        assert!(
+            opened[0].starts_with("http://127.0.0.1:") && opened[0].contains("/auth/start?"),
+            "{}",
+            opened[0]
+        );
+        let lines = seen.lines();
+        assert_eq!(lines[0], "Open this page to sign in with ChatGPT:");
+        assert_eq!(lines[1], format!("  {}", opened[0]));
+        let printed = seen.printed();
+        assert!(
+            printed.contains("Signed in as ada@example.com."),
+            "{printed}"
+        );
+        assert!(
+            printed.contains("Tokens saved in credentials.toml."),
+            "{printed}"
+        );
+        assert!(
+            printed.contains(
+                "You're using your ChatGPT plan. Eligible requests in LOW use it; manage usage at https://chatgpt.com/settings/usage"
+            ),
+            "{printed}"
+        );
+        assert!(
+            !printed.contains("authorize"),
+            "no OpenAI address is printed"
+        );
+
+        // Nothing printed holds a token.
+        let (record, _) = AccountStore::new(keys.clone(), &paths)
+            .load(CHATGPT)
+            .unwrap();
+        for t in [
+            &record.access_token,
+            &record.refresh_token,
+            &record.id_token,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            assert!(!printed.contains(t.as_str()));
+        }
+
+        assert_eq!(
+            account_rows(&cfg, &keys),
+            [(
+                "chatgpt".to_string(),
+                "signed in as ada@example.com · ChatGPT plan · tokens in credentials.toml"
+                    .to_string()
+            )]
+        );
+
+        // Signing in again does not say the first-time sentence again.
+        let (r, seen) = login(&fake, &paths, &cfg, &keys, chatgpt()).await;
+        assert!(!r.unwrap().first_time);
+        assert!(!seen.printed().contains("You're using your ChatGPT plan"));
+
+        let (record, _) = AccountStore::new(keys.clone(), &paths)
+            .load(CHATGPT)
+            .unwrap();
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let l = lines.clone();
+        let say = move |s: &str| l.lock().unwrap().push(s.to_string());
+        let out = sign_out(&paths, &cfg, &keys, &fake.endpoints(), CHATGPT, &say)
+            .await
+            .unwrap();
+        assert!(out.revoked);
+        assert_eq!(*lines.lock().unwrap(), ["Signed out of ChatGPT."]);
+        assert!(fake.was_revoked(record.refresh_token.as_deref().unwrap()));
+        assert_eq!(
+            account_rows(&cfg, &keys)[0].1,
+            "not signed in (run low auth login chatgpt)"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_declined_sign_in_changes_nothing() {
+        let fake = FakeOpenAi::start().await;
+        fake.set_authorize(AuthorizeScript::Deny);
+        let (paths, keys) = home();
+        let (r, _) = login(&fake, &paths, &Config::default(), &keys, chatgpt()).await;
+        assert_eq!(
+            r.unwrap_err().to_string(),
+            "You declined to connect LOW to your ChatGPT plan. Nothing was changed."
+        );
+        assert_eq!(
+            account_rows(&Config::default(), &keys)[0].1,
+            "not signed in (run low auth login chatgpt)"
+        );
+    }
+
+    #[tokio::test]
+    async fn without_plan_use_the_sign_in_is_kept_and_consent_is_offered() {
+        let fake = FakeOpenAi::start().await;
+        fake.grant_plan(false);
+        let (paths, keys) = home();
+        let cfg = Config::default();
+        let (r, seen) = login(&fake, &paths, &cfg, &keys, chatgpt()).await;
+        assert!(!r.unwrap().account.plan_usage);
+        let printed = seen.printed();
+        assert!(
+            printed.contains(
+                "Signed in as ada@example.com, but ChatGPT plan use isn't enabled for LOW. \
+                 Enable it with `low auth login chatgpt --consent`, or use an API key."
+            ),
+            "{printed}"
+        );
+        assert!(!printed.contains("You're using your ChatGPT plan"));
+        assert_eq!(
+            account_rows(&cfg, &keys)[0].1,
+            "signed in as ada@example.com, but plan use isn't enabled (run low auth login chatgpt --consent)"
+        );
+
+        // `--consent` asks again; this time plan use is allowed.
+        fake.grant_plan(true);
+        let args = LoginArgs {
+            consent: true,
+            ..chatgpt()
+        };
+        let (r, _) = login(&fake, &paths, &cfg, &keys, args).await;
+        assert!(r.unwrap().account.plan_usage);
+        let authorize = fake.requests_to("/api/accounts/authorize");
+        assert_eq!(
+            authorize.last().unwrap().query("prompt"),
+            Some("consent"),
+            "the consent page is asked for"
+        );
+    }
+
+    #[tokio::test]
+    async fn another_account_gets_its_own_provider() {
+        let fake = FakeOpenAi::start().await;
+        let (paths, keys) = home();
+        fake.sign_in_as("user-work", "ada@work.example");
+        let args = LoginArgs {
+            as_name: Some("work".into()),
+            ..chatgpt()
+        };
+        let (r, seen) = login(&fake, &paths, &Config::default(), &keys, args).await;
+        let r = r.unwrap();
+        assert_eq!(r.provider, "chatgpt-work");
+        assert!(seen.printed().contains("Added the provider `chatgpt-work`"));
+        assert!(seen.printed().contains("Try it: low -m chatgpt-work"));
+        let cfg = low_core::config::load_user(&paths).unwrap();
+        assert_eq!(cfg.providers["chatgpt-work"].kind, ProviderType::Chatgpt);
+        let rows = account_rows(&cfg, &keys);
+        assert_eq!(rows[0].1, "not signed in (run low auth login chatgpt)");
+        assert_eq!(rows[1].0, "chatgpt-work");
+        assert!(
+            rows[1]
+                .1
+                .starts_with("signed in as ada@work.example (chatgpt-work) · ChatGPT plan"),
+            "{rows:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unconfirmed_sign_out_still_signs_out_here() {
+        let fake = FakeOpenAi::start().await;
+        let (paths, keys) = home();
+        let cfg = Config::default();
+        login(&fake, &paths, &cfg, &keys, chatgpt())
+            .await
+            .0
+            .unwrap();
+        fake.revoke_answers(Some(503));
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let l = lines.clone();
+        let say = move |s: &str| l.lock().unwrap().push(s.to_string());
+        let out = sign_out(&paths, &cfg, &keys, &fake.endpoints(), CHATGPT, &say)
+            .await
+            .unwrap();
+        assert!(!out.revoked);
+        assert_eq!(
+            *lines.lock().unwrap(),
+            [
+                "Signed out on this computer. OpenAI did not confirm it; you can disconnect LOW in ChatGPT settings."
+            ]
+        );
+        assert_eq!(
+            account_rows(&cfg, &keys)[0].1,
+            "not signed in (run low auth login chatgpt)"
+        );
+    }
+
+    #[tokio::test]
+    async fn keys_commands_refuse_sign_in_providers() {
+        let (paths, _) = home();
+        let cfg = Config::default();
+        let e = run(
+            AuthCmd::Set {
+                provider: "chatgpt".into(),
+            },
+            &paths,
+            &cfg,
+        )
+        .await
+        .unwrap_err();
+        assert!(e.to_string().contains("`low auth login chatgpt`"), "{e}");
+        let e = run(
+            AuthCmd::Rm {
+                provider: "chatgpt".into(),
+            },
+            &paths,
+            &cfg,
+        )
+        .await
+        .unwrap_err();
+        assert!(e.to_string().contains("`low auth logout chatgpt`"), "{e}");
+        let args = LoginArgs {
+            provider: "anthropic".into(),
+            ..LoginArgs::default()
+        };
+        let e = login_slot(&cfg, &args).unwrap_err();
+        assert!(e.to_string().contains("low auth set anthropic"), "{e}");
+    }
+
+    #[test]
+    fn each_sign_in_state_has_its_status_line() {
+        let info = |state, plan_usage| AccountInfo {
+            state,
+            label: Some("ada@example.com".into()),
+            email: Some("ada@example.com".into()),
+            plan_usage,
+        };
+        let keychain = KeySource::Keychain("the macOS Keychain".into());
+        assert_eq!(
+            account_line(
+                "chatgpt",
+                &info(SignInState::SignedIn, true),
+                Some(&keychain)
+            ),
+            "signed in as ada@example.com · ChatGPT plan · tokens in the macOS Keychain"
+        );
+        assert_eq!(
+            account_line("chatgpt", &info(SignInState::Expired, false), None),
+            "sign-in expired for ada@example.com (run low auth login chatgpt)"
+        );
+        assert_eq!(
+            account_line("chatgpt-work", &info(SignInState::SignedOut, false), None),
+            "not signed in (run low auth login chatgpt-work)"
+        );
+        assert_eq!(
+            account_line("chatgpt", &info(SignInState::SignedIn, false), None),
+            "signed in as ada@example.com, but plan use isn't enabled (run low auth login chatgpt --consent)"
+        );
+    }
+}

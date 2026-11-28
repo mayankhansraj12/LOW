@@ -35,5 +35,9 @@ serde_json.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
+[dev-dependencies]
+# `low_core::auth::fake`: the sign-in commands are tested against a fake OpenAI on 127.0.0.1.
+low-core = { workspace = true, features = ["testkit"] }
+
 [target."cfg(unix)".dependencies]
 libc = "0.2.191"
