@@ -25,6 +25,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
         "permission mode (Shift+Tab cycles)",
     ),
     ("/plan", "", "read-only planning mode"),
+    ("/model", "<provider/model>", "switch this session's model"),
     (
         "/effort",
         "off|low|medium|high|xhigh|max|default",
@@ -61,11 +62,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
         "",
         "show or hide the model's reasoning (Ctrl+T)",
     ),
-    (
-        "/gui",
-        "",
-        "switch to the graphical interface (/tui switches back)",
-    ),
+    ("/app", "", "switch to the app (/tui switches back)"),
     ("/quit", "", "exit (Ctrl+D)"),
 ];
 
@@ -204,7 +201,9 @@ pub fn parse(input: &str) -> Option<UiCommand> {
             Ok(n) if n >= 1 => Some(UiCommand::Rewind(n)),
             _ => Some(UiCommand::Note("usage: /rewind [number of turns]".into())),
         },
-        "/gui" | "/tui" => Some(UiCommand::SwitchUi),
+        // `/app` from the terminal interface hands the session to the app; `/gui` is its
+        // old name.
+        "/app" | "/gui" | "/tui" => Some(UiCommand::SwitchUi),
         other => Some(UiCommand::Note(format!(
             "unknown command {other} (type /help)"
         ))),
@@ -265,6 +264,18 @@ mod tests {
         let usage = Some(UiCommand::Note("usage: /model <provider/model>".into()));
         assert_eq!(parse("/model"), usage);
         assert_eq!(parse("/model granite"), usage);
+        // Listed for help, completion and the palette.
+        assert_eq!(completions("/mod").len(), 2);
+        assert!(COMMANDS.contains(&("/model", "<provider/model>", "switch this session's model")));
+    }
+
+    #[test]
+    fn app_switches_and_gui_is_kept_as_its_old_name() {
+        for line in ["/app", "/gui", "/tui"] {
+            assert_eq!(parse(line), Some(UiCommand::SwitchUi), "{line}");
+        }
+        assert!(COMMANDS.iter().any(|c| c.0 == "/app"));
+        assert!(!COMMANDS.iter().any(|c| c.0 == "/gui"));
     }
 
     #[test]

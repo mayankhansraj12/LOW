@@ -174,7 +174,7 @@ struct PaletteResultsTests {
         let catalog = try await PaletteFixture.catalog()
         let groups = PaletteModel.results(for: "/", in: catalog)
         #expect(groups.map(\.title) == ["Commands"])
-        #expect(groups[0].items.map(\.title) == ["/help", "/mode", "/plan", "/effort", "/context"])
+        #expect(groups[0].items.map(\.title) == ["/help", "/mode", "/plan", "/model", "/effort"])
         #expect(
             PaletteModel.results(for: "note", in: catalog).flatMap(\.items).allSatisfy {
                 $0.target != .command("# <note>")

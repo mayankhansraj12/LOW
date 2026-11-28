@@ -333,7 +333,7 @@ that does not exist. `not_attached`.
 
 **`session.send`** `{"id":…, "text":"…"}` → `{"action":…, "arg":?}`. The host parses what
 the user typed. A plain message, `# note` (append a line to the project's `LOW.md`) and the
-commands the engine runs (`/plan`, `/mode`, `/effort`, `/compact`, `/clear`, `/pin`,
+commands the engine runs (`/plan`, `/mode`, `/model`, `/effort`, `/compact`, `/clear`, `/pin`,
 `/unpin`, `/memory`, `/context`, `/stats`) come back as `sent`; their effects arrive as
 `session.update`. A message sent while a turn runs waits for it. The other actions are for
 the app to carry out:

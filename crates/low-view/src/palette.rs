@@ -1210,7 +1210,7 @@ mod tests {
             all.outline(),
             [(
                 Group::Commands,
-                vec!["/help", "/mode", "/plan", "/effort", "/context"]
+                vec!["/help", "/mode", "/plan", "/model", "/effort"]
             )]
         );
         assert_eq!(all.row(0).unwrap().matched, [0]);

@@ -39,7 +39,7 @@ struct CompletionTests {
             ComposerCompletion.commands(commands, matching: q).map(\.name)
         }
         #expect(names("co") == ["/context", "/compact"])
-        #expect(names("m") == ["/mode", "/memory", "/compact", "/theme"])
+        #expect(names("m") == ["/mode", "/model", "/memory", "/compact", "/theme"])
         #expect(names("TH") == ["/theme", "/thinking"])
         #expect(names("zz").isEmpty)
         // Every slash command for an empty query; `# <note>` is not one.
@@ -53,19 +53,21 @@ struct CompletionTests {
         Kit.type("/", into: composer)
         let open = try #require(composer.completion)
         #expect(open.kind == .commands && open.isVisible)
-        #expect(open.items.count == 16)
+        #expect(open.items.count == 17)
         Kit.type("/m", into: composer)
         #expect(
-            composer.completion?.items.map(\.insert) == ["/mode", "/memory", "/compact", "/theme"])
+            composer.completion?.items.map(\.insert) == [
+                "/mode", "/model", "/memory", "/compact", "/theme",
+            ])
         #expect(composer.completion?.selected == 0)
         #expect(composer.key(.down) == .handled)
-        #expect(composer.completion?.current?.insert == "/memory")
+        #expect(composer.completion?.current?.insert == "/model")
         #expect(composer.key(.up) == .handled)
         #expect(composer.key(.up) == .handled)
         #expect(composer.completion?.current?.insert == "/theme")
         #expect(composer.key(.down) == .handled)
         #expect(composer.completion?.current?.insert == "/mode")
-        composer.selectCompletion(1)
+        composer.selectCompletion(2)
         #expect(composer.key(.enter([])) == .handled)
         #expect(composer.draft == "/memory ")
         #expect(composer.caret == 8)
