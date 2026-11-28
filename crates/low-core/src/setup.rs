@@ -295,6 +295,39 @@ pub fn set_default_model(paths: &Paths, model: &str) -> Result<(), config::Confi
     edit::set_string(paths, None, "default_model", model)
 }
 
+/// The context window of `model` on the server `[providers.<provider>]`, for when the
+/// server does not report it. Other models' entries stay.
+pub fn set_model_window(
+    paths: &Paths,
+    provider: &str,
+    model: &str,
+    tokens: u32,
+) -> Result<(), config::ConfigError> {
+    let entry = |id: &str, window: Option<u32>| {
+        let mut t = toml::Table::new();
+        t.insert("id".into(), toml::Value::String(id.to_string()));
+        if let Some(w) = window {
+            t.insert("context_window".into(), toml::Value::Integer(i64::from(w)));
+        }
+        toml::Value::Table(t)
+    };
+    let cfg = config::load_user(paths)?;
+    let mut list: Vec<toml::Value> = cfg
+        .providers
+        .get(provider)
+        .map(|p| {
+            p.models
+                .iter()
+                .filter(|m| m.id != model)
+                .map(|m| entry(&m.id, m.context_window))
+                .collect()
+        })
+        .unwrap_or_default();
+    list.push(entry(model, Some(tokens)));
+    let table = format!("providers.{provider}");
+    edit::set_value(paths, Some(&table), "models", toml::Value::Array(list))
+}
+
 /// A provider's type, and its `[providers.<id>]` section when it has one.
 fn provider_of<'a>(
     cfg: &'a Config,
@@ -767,6 +800,18 @@ mod tests {
         assert_eq!(pc.base_url.as_deref(), Some("http://h:1234/v1"));
         assert_eq!(cfg.default_model.as_deref(), Some("lab/m"));
         assert!(add_compatible_provider(&paths, &keys, "openai", "http://x", None).is_err());
+        // A window for the server's model, then another; changing one keeps the other.
+        set_model_window(&paths, "lab", "m", 32_768).unwrap();
+        set_model_window(&paths, "lab", "n", 8192).unwrap();
+        set_model_window(&paths, "lab", "m", 16_384).unwrap();
+        let cfg = config::load_user(&paths).unwrap();
+        let windows: Vec<(&str, Option<u32>)> = cfg.providers["lab"]
+            .models
+            .iter()
+            .map(|m| (m.id.as_str(), m.context_window))
+            .collect();
+        assert_eq!(windows, [("n", Some(8192)), ("m", Some(16_384))]);
+        assert_eq!(cfg.providers["lab"].kind, ProviderType::OpenaiCompatible);
         let _ = std::fs::remove_dir_all(&home);
     }
 
