@@ -11,10 +11,11 @@
 //! The composer, status and approvals package (E4) fills `ui/session/{composer,completion,
 //! pickers,plan_strip,queued,status_line,meter,approval}.rs`; until then the A1 drawing of
 //! those parts lives behind the three seams named above, each called from one place. The
-//! interim header ([`SessionUi::header_area`]) and side panel
-//! ([`SessionUi::inspector_area`]) stay until the shell (E2) and the inspector (E5) take
-//! their places; the rewind dialog ([`SessionUi::rewind_dialog`], the inspector's) is
-//! shown from here until the shell shows it.
+//! interim header ([`SessionUi::header_area`]) keeps the mode, effort and theme pickers
+//! until the composer's pickers (E4) take them. A window that shows only this session
+//! (`low gui`) also has a side panel ([`SessionUi::inspector_area`]); in the app the shell
+//! mounts the inspector. "Rewind to here" opens the inspector's rewind dialog from here
+//! ([`SessionUi::rewind_dialog`]) until the shell takes the request.
 //!
 //! Plain egui: it runs inside the app's window, and without any window in tests. It sends
 //! [`Op`]s through an [`OpSink`] (an engine handle in the app, a recorder in tests) and draws
@@ -221,7 +222,8 @@ impl SessionUi {
             self.applied = self.theme.name.clone();
         }
         self.header_area(ui);
-        if self.side {
+        // In the app the shell mounts the inspector in its own pane.
+        if self.side && !self.embedded {
             self.inspector_area(ui);
         }
         let look = theme::look(ui);
@@ -644,8 +646,9 @@ impl SessionUi {
         });
     }
 
-    /// The interim side panel: context, to-dos, the session and the commands. The
-    /// inspector (E5, `ui/inspector/`) takes its place.
+    /// The side panel of a window that shows only this session (`low gui`): context,
+    /// to-dos, the session and the commands. In the app the shell mounts the inspector
+    /// (`ui/inspector/`) in its pane instead.
     fn inspector_area(&mut self, root: &mut egui::Ui) {
         let muted = color(theme::look(root).palette.base.text_muted);
         egui::Panel::right("side")
