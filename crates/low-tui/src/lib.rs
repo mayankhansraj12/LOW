@@ -77,9 +77,30 @@ impl TuiSession {
         }
     }
 
+    /// The interface for a session whose state another view already holds, so it can take
+    /// over that view mid-turn without attaching to the engine again. Feed it the events
+    /// that follow that state.
+    pub fn from_state(state: AppState, opts: TuiOptions) -> Self {
+        let pal = style::Palette::new(opts.theme.clone());
+        Self {
+            app: app::App::with_state(state, pal, &opts),
+        }
+    }
+
     /// An event from the engine.
     pub fn apply(&mut self, event: &Event) {
         self.app.state.apply(event);
+    }
+
+    /// The text in the message box, typed and not sent.
+    pub fn draft(&self) -> String {
+        self.app.composer.text()
+    }
+
+    /// Replace the text in the message box (a draft carried over from another view), the
+    /// cursor at its end.
+    pub fn set_draft(&mut self, text: &str) {
+        self.app.composer.set_text(text);
     }
 
     /// A key press (releases are ignored). Operations for the engine go to `ops`.
@@ -278,6 +299,22 @@ mod tests {
         fn send(&self, op: Op) {
             self.0.borrow_mut().push(op);
         }
+    }
+
+    #[test]
+    fn takes_over_a_state_mid_turn_and_carries_a_draft() {
+        let mut state = low_view::AppState::new(&snapshot(), false);
+        state.apply(&Event::TurnStarted { turn: 1 });
+        let mut tui = TuiSession::from_state(state, options());
+        assert!(tui.state().busy, "the turn goes on in the new view");
+        assert_eq!(tui.draft(), "");
+        tui.set_draft("half a\nmessage");
+        assert_eq!(tui.draft(), "half a\nmessage");
+        tui.on_key(key(KeyCode::Char('!')), &Sent::default());
+        assert_eq!(tui.draft(), "half a\nmessage!", "the cursor is at the end");
+        let mut term = Terminal::new(TestBackend::new(60, 12)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert!(screen(&term).contains("message!"), "{}", screen(&term));
     }
 
     #[test]

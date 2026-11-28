@@ -72,6 +72,7 @@ pub enum Phase {
     Waiting,
 }
 
+#[derive(Clone)]
 pub struct AppState {
     pub cells: Vec<Cell>,
     next_version: u64,

@@ -36,8 +36,13 @@ pub struct App {
 
 impl App {
     pub fn new(snap: &Snapshot, pal: Palette, opts: &crate::TuiOptions) -> Self {
+        Self::with_state(AppState::new(snap, opts.prefs.show_thinking), pal, opts)
+    }
+
+    /// The interface for a session state built elsewhere (another view of the session).
+    pub fn with_state(state: AppState, pal: Palette, opts: &crate::TuiOptions) -> Self {
         let home = std::env::home_dir();
-        let cwd = snap.session.cwd.clone();
+        let cwd = state.session.cwd.clone();
         let cwd_label = match home.and_then(|h| {
             std::path::Path::new(&cwd)
                 .strip_prefix(&h)
@@ -48,7 +53,7 @@ impl App {
             None => cwd,
         };
         Self {
-            state: AppState::new(snap, opts.prefs.show_thinking),
+            state,
             composer: Composer::new(),
             pal,
             cache: RenderCache::default(),
