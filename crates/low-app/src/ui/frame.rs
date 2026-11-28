@@ -27,7 +27,7 @@ use super::icons::Icon;
 use super::inspector::{self, InspectorAction, InspectorInput, InspectorUi};
 use super::theme::look;
 use super::widgets::{
-    Badge, Dialog, DialogAction, DialogOutcome, EmptyState, Menu, NavRow, Skeleton, Tab, Tabs,
+    Badge, Dialog, DialogAction, DialogOutcome, EmptyState, Menu, Skeleton, Tab, Tabs,
 };
 use super::{UiCache, banners, failure, header, pages, palette, panes, sidebar, switcher, toasts};
 use crate::session_ui::SessionUi;
@@ -241,9 +241,9 @@ pub fn frame(
     toasts::show(ui, model, cache, &mut out);
     match model.route {
         Route::Onboarding(_) => pages::onboarding::screen(ui, model, cache, &mut out),
-        Route::Settings(section) => {
+        Route::Settings(_) => {
             banners::app(ui, model, cache, &mut out);
-            settings_page(ui, model, cache, section, &mut out);
+            pages::settings::settings_page(ui, model, cache, &mut out);
             escape(&ctx, model, false, &mut out);
         }
         Route::Workspace | Route::Models(_) => workspace(ui, model, cache, session, &mut out),
@@ -527,44 +527,6 @@ fn models_page(
     } else {
         pages::models::models_page(ui, model, cache, out);
     }
-}
-
-/// Settings take the whole window; their navigation and sections are the settings
-/// package's. Until then: the way back.
-fn settings_page(
-    ui: &mut Ui,
-    _model: &AppModel,
-    _cache: &mut UiCache,
-    _section: SettingsSection,
-    out: &mut Vec<UiAction>,
-) {
-    let look = look(ui);
-    let c = look.colors();
-    let t = look.tokens();
-    egui::Panel::left("low-settings-nav")
-        .resizable(false)
-        .show_separator_line(false)
-        .exact_size(t.layout.settings_nav)
-        .frame(Frame::new().fill(c.sidebar))
-        .show(ui, |ui| {
-            let r = ui.max_rect();
-            ui.painter().vline(
-                r.right() - 0.5,
-                r.y_range(),
-                egui::Stroke::new(t.stroke.hairline, c.border_subtle),
-            );
-            let inner = r.shrink(t.space.sp8);
-            ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| {
-                let back =
-                    ui.add(NavRow::new(Icon::ChevronLeft, "Back to sessions").keycap(Key::Escape));
-                if back.clicked() {
-                    out.push(UiAction::LeaveRoute);
-                }
-            });
-        });
-    CentralPanel::default()
-        .frame(Frame::new().fill(c.background))
-        .show(ui, |_| {});
 }
 
 /// The questions asked before acting.

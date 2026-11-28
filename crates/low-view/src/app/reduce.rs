@@ -536,12 +536,15 @@ pub(super) fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
             if !matches!(m.route, Route::Onboarding(_)) {
                 m.route = Route::Settings(section);
                 m.layout.drawer = None;
+                let target = super::settings::Target { section, row: None };
+                return super::settings::open(m, Some(target));
             }
             Vec::new()
         }
         UiAction::LeaveRoute => {
             if matches!(m.route, Route::Models(_) | Route::Settings(_)) {
                 m.route = Route::Workspace;
+                super::settings::left(m);
             }
             Vec::new()
         }

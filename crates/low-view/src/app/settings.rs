@@ -18,30 +18,18 @@ use super::onboarding::Step;
 use crate::Theme;
 use low_types::{JobEvent, JobId, KeyCheck, KeyCheckResult, ModelList, ProjectFlags, ProjectId};
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
 // ---------------------------------------------------------------------------------------
 // Sections and rows
 // ---------------------------------------------------------------------------------------
 
-/// The sections of Settings, in the navigation's order.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Section {
-    #[default]
-    General,
-    Appearance,
-    Providers,
-    LocalModels,
-    Permissions,
-    Keybindings,
-    Context,
-    Projects,
-    Advanced,
-    About,
-}
+/// The sections of Settings, as the route names them.
+pub use super::model::SettingsSection as Section;
 
 impl Section {
+    /// The sections in the navigation's order.
     pub const ALL: [Section; 10] = [
         Section::General,
         Section::Appearance,
@@ -920,7 +908,7 @@ pub struct SearchResult {
     /// A query stands.
     pub active: bool,
     pub rows: BTreeSet<String>,
-    pub sections: BTreeSet<Section>,
+    pub sections: HashSet<Section>,
 }
 
 impl SearchResult {
@@ -2215,19 +2203,13 @@ pub(crate) fn reduce(m: &mut AppModel, a: SettingsAction) -> Vec<Effect> {
     let s = &mut m.settings;
     match a {
         A::Open(target) => {
-            s.query.clear();
-            s.revealed = None;
-            s.probed = false;
-            if let Some(t) = target {
-                s.section = t.section;
-                s.revealed = t.row;
+            if matches!(m.route, Route::Onboarding(_)) {
+                return Vec::new();
             }
-            s.keybindings.platform = Platform::current();
-            let mut out = fx(SettingsEffect::Load);
-            if s.section == Section::Providers {
-                out.extend(probe(s));
-            }
-            out
+            let section = target.as_ref().map_or(s.section, |t| t.section);
+            m.route = Route::Settings(section);
+            m.layout.drawer = None;
+            open(m, target)
         }
         A::Back => {
             drop_drafts(s);
@@ -2239,6 +2221,10 @@ pub(crate) fn reduce(m: &mut AppModel, a: SettingsAction) -> Vec<Effect> {
                 s.revealed = None;
             }
             s.section = section;
+            if matches!(m.route, Route::Settings(_)) {
+                m.route = Route::Settings(section);
+            }
+            let s = &mut m.settings;
             if section == Section::Providers {
                 probe(s)
             } else {
@@ -2548,6 +2534,31 @@ pub(crate) fn reduce(m: &mut AppModel, a: SettingsAction) -> Vec<Effect> {
             Vec::new()
         }
     }
+}
+
+/// Settings opened at `target` (the route is already Settings): read everything again.
+/// `UiAction::OpenSettings` comes here too.
+pub(crate) fn open(m: &mut AppModel, target: Option<Target>) -> Vec<Effect> {
+    let s = &mut m.settings;
+    drop_drafts(s);
+    s.query.clear();
+    s.revealed = None;
+    s.probed = false;
+    if let Some(t) = target {
+        s.section = t.section;
+        s.revealed = t.row;
+    }
+    s.keybindings.platform = Platform::current();
+    let mut out = fx(SettingsEffect::Load);
+    if s.section == Section::Providers {
+        out.extend(probe(s));
+    }
+    out
+}
+
+/// Settings closed (`UiAction::LeaveRoute`): a key typed and not saved is dropped.
+pub(crate) fn left(m: &mut AppModel) {
+    drop_drafts(&mut m.settings);
 }
 
 /// Ask Ollama and the custom servers for their models, once per opening.

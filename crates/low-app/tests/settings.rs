@@ -936,3 +936,52 @@ fn writes_reach_config_toml_through_the_host() {
     rt.block_on(host.shutdown());
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// The shell's route mounts the page: Mod+, (`OpenSettings`) loads Settings, the frame draws
+/// it, and Esc leaves.
+#[test]
+fn the_settings_route_draws_the_page_and_esc_leaves() {
+    use low_view::app::SettingsSection;
+    let mut m = model();
+    m.route = Route::Workspace;
+    let fx = m.apply(AppAction::Ui(UiAction::OpenSettings(
+        SettingsSection::Context,
+    )));
+    assert_eq!(m.route, Route::Settings(SettingsSection::Context));
+    assert_eq!(m.settings.section, Section::Context);
+    assert_eq!(fx, [Effect::Settings(SettingsEffect::Load)]);
+    struct Shell {
+        model: AppModel,
+        cache: UiCache,
+    }
+    let mut h = Harness::builder()
+        .with_size(vec2(1200.0, 1600.0))
+        .with_max_steps(24)
+        .with_context_setup(|ctx| theme::apply(ctx, Look::new(&low_view::theme::low_dark())))
+        .build_ui_state(
+            |ui, s: &mut Shell| {
+                for a in low_app::ui::frame(ui, &s.model, &mut s.cache, None) {
+                    s.model.apply(AppAction::Ui(a));
+                }
+            },
+            Shell {
+                model: m,
+                cache: UiCache::default(),
+            },
+        );
+    assert!(h.query_by_label("Search settings").is_some());
+    assert!(
+        h.query_by_role_and_label(Role::TextInput, "Warn at")
+            .is_some(),
+        "the Context section"
+    );
+    h.get_by_role_and_label(Role::Button, "Providers").click();
+    h.run();
+    assert_eq!(
+        h.state().model.route,
+        Route::Settings(SettingsSection::Providers)
+    );
+    h.key_press(Key::Escape);
+    h.run();
+    assert_eq!(h.state().model.route, Route::Workspace);
+}

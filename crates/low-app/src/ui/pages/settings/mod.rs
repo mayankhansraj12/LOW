@@ -37,8 +37,7 @@ use low_view::app::settings::{
 use low_view::app::{AppModel, UiAction};
 use serde_json::Value;
 
-/// The navigation's width and padding (6.4).
-const NAV_W: f32 = 220.0;
+/// The navigation's padding (6.4); its width is the `settings_nav` token.
 const NAV_PAD: f32 = 8.0;
 /// The content's padding and the column's widest.
 const CONTENT_PAD: f32 = 32.0;
@@ -101,15 +100,25 @@ pub fn settings_page(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &m
     };
     let look = look(ui);
     let c = look.colors();
+    let t = look.tokens();
     egui::Panel::left("settings-nav")
         .resizable(false)
-        .exact_size(NAV_W)
+        .show_separator_line(false)
+        .exact_size(t.layout.settings_nav)
         .frame(
             egui::Frame::new()
                 .fill(c.sidebar)
                 .inner_margin(Margin::same(NAV_PAD as i8)),
         )
-        .show(ui, |ui| nav(ui, &mut page));
+        .show(ui, |ui| {
+            let r = ui.max_rect().expand(NAV_PAD);
+            ui.painter().vline(
+                r.right() - 0.5,
+                r.y_range(),
+                Stroke::new(t.stroke.hairline, c.border_subtle),
+            );
+            nav(ui, &mut page)
+        });
     egui::CentralPanel::default()
         .frame(egui::Frame::new().fill(c.background))
         .show(ui, |ui| {
@@ -118,12 +127,10 @@ pub fn settings_page(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &m
             })
         });
     confirm_dialog(ui.ctx(), &mut page);
-    // Esc leaves Settings, unless it was for a field or a menu (5.6, 7.1).
-    if !typing
-        && !menu_open
-        && s.confirm.is_none()
-        && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
-    {
+    // Esc leaves Settings, unless it was for a field, a menu or a dialog (5.6, 7.1); then
+    // it is taken here so the shell does not leave either.
+    let esc = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+    if esc && !typing && !menu_open && s.confirm.is_none() {
         page.send(SettingsAction::Back);
     }
 }
