@@ -343,6 +343,12 @@ methods! {
     "models.stop" => ModelsStop(ModelParams) -> Empty;
     /// Remove a local model from config.toml, and its file when asked.
     "models.delete" => ModelsDelete(ModelDeleteParams) -> Empty;
+    /// Add a `.gguf` file on this computer to config.toml's `[[local.models]]`, keeping its
+    /// comments ("Add a .gguf file…").
+    "models.add_file" => ModelsAddFile(PathParams) -> ModelAdded;
+    /// The files a Hugging Face repository offers and how each would run here, for the
+    /// file table of the catalog and of "Add from Hugging Face…". Reads the network.
+    "models.files" => ModelsFiles(FilesSpec) -> RepoFiles;
     /// The last lines of a local model's server log.
     "server.log" => ServerLog(ServerLogQuery) -> ServerLog;
 
@@ -1459,7 +1465,8 @@ pub struct ListedModel {
 // `models.overview`, built by `low_core::models::overview` and shared with the desktop app.
 // The types write the protocol's JSON (section 12); their in-process fields are skipped.
 pub use low_types::overview::{
-    CatalogEntry, Fit, Gpu, InstalledModel, Machine, MemoryPlan, ModelsOverview, RunningServer,
+    CatalogEntry, Fit, Gpu, InstalledModel, Machine, MemoryPlan, ModelsOverview, RepoFile,
+    RepoFiles, RunningServer,
 };
 
 // `models.list`, built by `low_core::host::Host::model_rows`, and the server states that
@@ -1485,6 +1492,22 @@ pub struct ModelDeleteParams {
     /// Delete the model file too. Left out: only the entry leaves config.toml.
     #[serde(default, skip_serializing_if = "is_false")]
     pub delete_file: bool,
+}
+
+/// `models.files`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FilesSpec {
+    /// A catalog id, `owner/repo`, `owner/repo:QUANT` or a huggingface.co link, as
+    /// `jobs.start` `pull` takes it.
+    pub spec: String,
+}
+
+/// The answer to `models.add_file`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelAdded {
+    /// Its local id in config.toml: the file's name without `.gguf`, in lower case, with
+    /// `-2`, `-3` when another model has it. A file configured before keeps its id.
+    pub id: String,
 }
 
 /// `server.log`.

@@ -423,3 +423,88 @@ async fn key_checks_and_model_lists_finish_and_never_send_a_key_back() {
     assert_eq!(store.saved("lab").as_deref(), Some(GOOD_KEY));
     c.shutdown().await;
 }
+
+/// "Add from Hugging Face…" asks for a repository's files (`models.files`), and "Add a
+/// .gguf file…" adds a file on this computer (`models.add_file`), keeping config.toml's
+/// comments, as `models_add.jsonl` shows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_repositorys_files_are_listed_and_a_local_file_is_added() {
+    let home = Home::new("jobs-add-file");
+    let hub = FakeHub::start();
+    let data = fake_hub::model("Tiny", 8192, 400_000);
+    hub.repo(
+        REPO,
+        "c0ffee",
+        &[(FILE, data.clone())],
+        &home.root.join("hub"),
+    );
+    let config = home.paths.config_file();
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::write(&config, "# my settings\ndefault_mode = \"ask\"\n").unwrap();
+    let mut c = host(&home, &hub, Arc::new(MemoryKeyStore::default()));
+    c.hello().await;
+
+    let files = c.ok("models.files", json!({"spec": REPO})).await;
+    assert_eq!(files["repo"], REPO, "{files}");
+    assert_eq!(files["files"][0]["label"], FILE, "{files}");
+    assert_eq!(files["files"][0]["fit"], "fits", "{files}");
+    assert_eq!(files["recommended"], 0, "{files}");
+    let (kind, _) = c
+        .fails("models.files", json!({"spec": "org/Missing-GGUF"}))
+        .await;
+    assert_eq!(kind, "io");
+
+    let file = home.root.join("Tiny-Q4_K_M.gguf");
+    std::fs::write(&file, &data).unwrap();
+    let added = c
+        .ok("models.add_file", json!({"path": file.to_str().unwrap()}))
+        .await;
+    assert_eq!(added, json!({"id": "tiny-q4_k_m"}));
+    assert!(
+        c.log
+            .iter()
+            .any(|g| g.method() == Some("app.event") && g.msg["params"]["type"] == "models_changed")
+    );
+    let text = std::fs::read_to_string(&config).unwrap();
+    assert!(text.starts_with("# my settings\n"), "{text}");
+    assert!(text.contains("id = \"tiny-q4_k_m\""), "{text}");
+    // The same file again keeps its id; a second file of that name gets its own.
+    let again = c
+        .ok("models.add_file", json!({"path": file.to_str().unwrap()}))
+        .await;
+    assert_eq!(again["id"], "tiny-q4_k_m");
+    let other = home.root.join("other").join("Tiny-Q4_K_M.gguf");
+    std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+    std::fs::write(&other, &data).unwrap();
+    let second = c
+        .ok("models.add_file", json!({"path": other.to_str().unwrap()}))
+        .await;
+    assert_eq!(second["id"], "tiny-q4_k_m-2");
+    let rows = c.ok("models.list", json!({})).await;
+    assert!(
+        rows["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["id"] == "local/tiny-q4_k_m"),
+        "{rows}"
+    );
+
+    let not_gguf = home.write("notes.txt", "hello");
+    let (kind, words) = c
+        .fails(
+            "models.add_file",
+            json!({"path": not_gguf.to_str().unwrap()}),
+        )
+        .await;
+    assert_eq!(kind, "bad_params");
+    assert!(words.contains("is not a readable GGUF file"), "{words}");
+    let (kind, _) = c
+        .fails(
+            "models.add_file",
+            json!({"path": "models/Tiny-Q4_K_M.gguf"}),
+        )
+        .await;
+    assert_eq!(kind, "bad_params");
+    c.shutdown().await;
+}

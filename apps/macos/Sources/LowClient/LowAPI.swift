@@ -175,6 +175,16 @@ extension LowClient {
         _ = try await call(RPC.ModelsDelete.self, ModelDeleteParams(id: id, deleteFile: deleteFile))
     }
 
+    /// Add a `.gguf` file on this computer as a local model; returns its id.
+    public func addModelFile(_ path: String) async throws -> String {
+        try await call(RPC.ModelsAddFile.self, PathParams(path: path)).id
+    }
+
+    /// The files a Hugging Face repository offers and how each would run here.
+    public func repoFiles(_ spec: String) async throws -> RepoFiles {
+        try await call(RPC.ModelsFiles.self, FilesSpec(spec: spec))
+    }
+
     /// The last `lines` lines of a local model's server log, oldest first (at most 500).
     public func serverLog(_ model: String, lines: Int = 500) async throws -> [String] {
         try await call(RPC.ServerLog.self, ServerLogQuery(model: model, lines: lines)).lines

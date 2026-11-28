@@ -228,6 +228,22 @@ public enum RPC {
         public static let name = "models.delete"
     }
 
+    /// Add a `.gguf` file on this computer to config.toml's `[[local.models]]`.
+    public enum ModelsAddFile: RPCMethod {
+        public typealias Params = PathParams
+        public typealias Result = ModelAdded
+        public static let name = "models.add_file"
+    }
+
+    /// A Hugging Face repository's files, and how each would run here. It reads the
+    /// network and each file's header, so it may take a while.
+    public enum ModelsFiles: RPCMethod {
+        public typealias Params = FilesSpec
+        public typealias Result = RepoFiles
+        public static let name = "models.files"
+        public static var timeout: Duration { .seconds(60) }
+    }
+
     /// The last lines of a local model's server log, oldest first.
     public enum ServerLog: RPCMethod {
         public typealias Params = ServerLogQuery
@@ -320,7 +336,8 @@ public enum RPC {
         SessionSeen.self, SessionDiff.self, CompleteFiles.self,
         TermOpen.self, TermInput.self, TermResize.self, TermClose.self,
         JobsStart.self, JobsCancel.self, JobsList.self, JobsDiscard.self, ModelsOverview.self,
-        ModelsList.self, ModelsRun.self, ModelsStop.self, ModelsDelete.self, ServerLog.self,
+        ModelsList.self, ModelsRun.self, ModelsStop.self, ModelsDelete.self, ModelsAddFile.self,
+        ModelsFiles.self, ServerLog.self,
         SettingsGet.self, SettingsSet.self, SettingsUnset.self, ConfigReload.self, PrefsSet.self,
         ThemesList.self,
         ThemesGet.self, KeysStatus.self, KeysSet.self, KeysRemove.self, KeymapSet.self,

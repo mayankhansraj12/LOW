@@ -1810,6 +1810,25 @@ impl Host {
         Ok(())
     }
 
+    /// Add a `.gguf` file on this computer to `[[local.models]]` (`models.add_file`),
+    /// keeping config.toml's comments, and return its id: the file's name, made unique. A
+    /// file configured before keeps its id. [`HostError::Invalid`] for a relative path or a
+    /// file whose GGUF header does not read.
+    pub fn add_local_file(&self, file: &Path) -> anyhow::Result<String> {
+        if !file.is_absolute() {
+            let words = format!("{} is not an absolute path", file.display());
+            return Err(HostError::Invalid(words).into());
+        }
+        if let Err(e) = low_local::gguf::read_meta(file) {
+            let words = format!("{} is not a readable GGUF file: {e}", file.display());
+            return Err(HostError::Invalid(words).into());
+        }
+        let id = crate::setup::add_local_file(&self.inner.paths, file)?;
+        let _ = self.reload_config();
+        self.emit(AppEvent::ModelsChanged);
+        Ok(id)
+    }
+
     /// The last `lines` lines of a local model's server log (`server.log`), at most
     /// [`SERVER_LOG_MAX`], oldest first: its running server's, else the latest it wrote.
     /// Empty when it has none.

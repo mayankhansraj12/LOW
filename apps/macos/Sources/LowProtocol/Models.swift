@@ -366,3 +366,76 @@ public struct ServerLog: Codable, Hashable, Sendable {
         self.lines = lines
     }
 }
+
+/// `models.add_file`'s answer: the new local model's id in config.toml.
+public struct ModelAdded: Codable, Hashable, Sendable {
+    /// The file's name without `.gguf`, in lower case, made unique; a file configured
+    /// before keeps its id.
+    public var id: String
+
+    public init(id: String) {
+        self.id = id
+    }
+}
+
+/// `models.files`: a catalog id, `owner/repo`, `owner/repo:QUANT` or a huggingface.co
+/// link, as `jobs.start` `pull` takes it.
+public struct FilesSpec: Codable, Hashable, Sendable {
+    public var spec: String
+
+    public init(spec: String) {
+        self.spec = spec
+    }
+}
+
+/// The files a repository offers and how each would run here (`models.files`): the file
+/// table of the catalog and of "Add from Hugging Face…".
+public struct RepoFiles: Codable, Hashable, Sendable {
+    public var repo: String
+    public var files: [RepoFile]
+    /// The file LOW recommends, as an index into `files`.
+    public var recommended: Int?
+    /// The context LOW aims for with this model, when a header was read.
+    public var targetCtx: Int?
+
+    public init(repo: String, files: [RepoFile], recommended: Int? = nil, targetCtx: Int? = nil) {
+        self.repo = repo
+        self.files = files
+        self.recommended = recommended
+        self.targetCtx = targetCtx
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case repo
+        case files
+        case recommended
+        case targetCtx = "target_ctx"
+    }
+}
+
+/// One file (or set of split parts) of a repository.
+public struct RepoFile: Codable, Hashable, Sendable {
+    /// `file.gguf`, or `first-part.gguf (3 parts)`.
+    public var label: String
+    /// In bytes.
+    public var size: Int64
+    /// `unknown` when the header could not be read.
+    public var fit: Fit
+    /// The context it would run with; `nil` when it does not fit or is not known.
+    public var ctx: Int?
+    /// The KV cache type, when it is not `f16`.
+    public var kv: String?
+
+    public init(label: String, size: Int64, fit: Fit, ctx: Int? = nil, kv: String? = nil) {
+        self.label = label
+        self.size = size
+        self.fit = fit
+        self.ctx = ctx
+        self.kv = kv
+    }
+
+    /// The name `jobs.start` `pull` takes as `file`: the label without " (N parts)".
+    public var file: String {
+        label.range(of: " (").map { String(label[..<$0.lowerBound]) } ?? label
+    }
+}

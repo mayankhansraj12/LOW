@@ -144,8 +144,9 @@ struct WireTests {
     func methodTable() {
         let names = RPC.all.map { $0.name }
         #expect(Set(names).count == names.count)
-        #expect(names.count == 47)
+        #expect(names.count == 49)
         #expect(RPC.SessionOpen.timeout == .seconds(180))
+        #expect(RPC.ModelsFiles.timeout == .seconds(60))
         #expect(RPC.SessionAttach.timeout == .seconds(10))
         #expect(RPC.method(named: "session.frobnicate") == nil)
     }

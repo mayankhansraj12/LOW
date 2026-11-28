@@ -1,0 +1,9 @@
+{"dir":"c2h","note":"\"Add from Hugging Face…\" looks a repository up: its files, and how each would run here (the header of each is read). The dialog shows them as the catalog's file table, the recommended one selected; Download sends jobs.start pull with its `file`.","msg":{"id":1,"method":"models.files","params":{"spec":"ibm-granite/granite-4.2-8b-GGUF"}}}
+{"dir":"h2c","msg":{"id":1,"result":{"repo":"ibm-granite/granite-4.2-8b-GGUF","files":[{"label":"granite-4.2-8b-Q4_K_M.gguf","size":4920000000,"fit":"fits","ctx":65536},{"label":"granite-4.2-8b-Q8_0.gguf","size":8680000000,"fit":"tight","ctx":32768,"kv":"q8_0"},{"label":"granite-4.2-8b-F16-00001-of-00002.gguf (2 parts)","size":16300000000,"fit":"no_fit"}],"recommended":0,"target_ctx":65536}}}
+{"dir":"c2h","note":"A repository that does not answer, or has no GGUF files: the dialog shows the words under its field.","msg":{"id":2,"method":"models.files","params":{"spec":"someone/not-a-repo"}}}
+{"dir":"h2c","msg":{"id":2,"error":{"code":-32000,"kind":"io","message":"someone/not-a-repo was not found on Hugging Face"}}}
+{"dir":"c2h","note":"\"Add a .gguf file…\": the file the chooser picked goes into config.toml's [[local.models]], comments kept. The model lists follow `models_changed`.","msg":{"id":3,"method":"models.add_file","params":{"path":"/Users/demo/Downloads/Qwen3-4B-Q4_K_M.gguf"}}}
+{"dir":"h2c","msg":{"method":"app.event","params":{"type":"models_changed"}}}
+{"dir":"h2c","msg":{"id":3,"result":{"id":"qwen3-4b-q4_k_m"}}}
+{"dir":"c2h","note":"A file whose GGUF header does not read is refused, with the reason.","msg":{"id":4,"method":"models.add_file","params":{"path":"/Users/demo/Downloads/notes.txt"}}}
+{"dir":"h2c","msg":{"id":4,"error":{"code":-32602,"kind":"bad_params","message":"/Users/demo/Downloads/notes.txt is not a readable GGUF file: not a GGUF file"}}}

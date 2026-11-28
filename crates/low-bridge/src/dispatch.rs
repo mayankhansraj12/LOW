@@ -15,7 +15,7 @@
 //! |---|---|---|
 //! | `jobs` | R2 | `jobs.start`, `jobs.cancel`, `jobs.list` |
 //! | `settings` | R2 | `models.overview`, `settings.get`, `settings.set`, `settings.unset`, `config.reload`, `prefs.set`, `themes.list`, `themes.get`, `keys.status`, `keys.set`, `keys.remove`, `keymap.set`, `rules.check` |
-//! | `local_ops` | W1 HUB | `models.list`, `models.run`, `models.stop` |
+//! | `local_ops` | W1 HUB | `models.list`, `models.run`, `models.stop`, `models.delete`, `models.add_file`, `models.files`, `server.log` |
 //! | `term` | R3 | `term.open`, `term.input`, `term.resize`, `term.close` |
 //! | `changes` | R4 | `session.diff`, `projects.update`, `sessions.rename`, `sessions.archive` |
 //!
@@ -926,6 +926,8 @@ pub(crate) async fn dispatch(ctx: &Arc<Ctx>, req: Request) -> Reply {
         | R::ModelsRun(_)
         | R::ModelsStop(_)
         | R::ModelsDelete(_)
+        | R::ModelsAddFile(_)
+        | R::ModelsFiles(_)
         | R::ServerLog(_) => routed(local_ops::handle(ctx, &req).await, &req),
         R::TermOpen(_) | R::TermInput(_) | R::TermResize(_) | R::TermClose(_) => {
             routed(term::handle(ctx, &req).await, &req)

@@ -194,6 +194,8 @@ Timeouts are 10 s unless noted. "Host" says which package implements the method 
 | `models.run` | `{model}` | `{}` | W1 |
 | `models.stop` | `{model}` | `{}` | W1 |
 | `models.delete` | `{id, delete_file?}` | `{}` | W3 DATA |
+| `models.add_file` | `{path}` | `{id}` | W4 |
+| `models.files` | `{spec}` | `RepoFiles` | W4 |
 | `server.log` | `{model, lines}` | `{lines}` | W3 DATA |
 | `settings.get` | `{}` | `Settings` | R2 |
 | `settings.set` | `{key, value, model?}` | `{}` | R2 (`model`: S4) |
@@ -478,6 +480,26 @@ deleted too. `bad_params` while its server runs or an open session uses it (the 
 says which), and for a model config.toml does not have; `io` when the file cannot be
 deleted (the entry is gone by then). The next `models.list` and `models.overview` leave it
 out (W3 DATA; until then `unsupported`).
+
+**`models.add_file`** `{"path":"/Users/demo/Downloads/Qwen3-4B-Q4_K_M.gguf"}` →
+`{"id":"qwen3-4b-q4_k_m"}`: "Add a .gguf file…". The file goes into config.toml's
+`[[local.models]]`, its comments and layout kept; its id is the file's name without
+`.gguf`, in lower case, with `-2`, `-3` when another model has it, and a file configured
+before keeps its id. `app.event` `models_changed` follows. `bad_params` for a relative
+path or a file whose GGUF header does not read (the message says why); `io` when
+config.toml cannot be written (`models_add.jsonl`).
+
+**`models.files`** `{"spec":"ibm-granite/granite-4.2-8b-GGUF"}` → `RepoFiles`
+`{repo, files:[{label, size, fit, ctx?, kv?}], recommended?, target_ctx?}`: the files a
+repository offers and how each would run here, for the file table of the catalog and of
+"Add from Hugging Face…" (ui-spec.md 6.5). `spec` is what `jobs.start` `pull` takes. A
+`label` is the file's name, or the first part's with "(N parts)"; `size` is in bytes;
+`fit` is `fits`, `tight`, `no_fit` or `unknown` (the header did not read); `ctx` the
+context it would run with, left out when it does not fit; `kv` the KV cache type when it
+is not `f16`; `recommended` an index into `files`; `target_ctx` the context LOW aims for.
+It reads the network and each file's header, so it can take seconds. Download sends
+`jobs.start` `pull` with the chosen file's name as `file`. `io` when the network or the
+repository fails, with the words of the error (`models_add.jsonl`).
 
 **`server.log`** `{"model":"bonsai-2.5-27b","lines":50}` → `{"lines":[string]}`: the last
 `lines` lines of the local model's server log, oldest first, at most 500: the inspector's
@@ -1234,6 +1256,7 @@ may come out of order (`errors.jsonl` shows it).
 | `term_basic.jsonl` | The saved session in the terminal view, recorded from the host: `term.open`, wide glyphs from an input method, every input form, changed rows, a frame where only the cursor moved, inputs that change nothing, a full frame after a resize, close |
 | `settings.jsonl` | `settings.get` and `.set`, `prefs.set`, themes, keys, `rules.check` |
 | `models.jsonl` | The models to choose (`models.list`, before and after a `models_changed`), `models.run` with its `server` events, an overview with a running server's memory, sessions and queue, `models.stop`, then a local session that opens without starting a server and loads the model on its first message (`loading`, then `server`) |
+| `models_add.jsonl` | `models.files` answered and failed, `models.add_file` added (with its `models_changed`) and refused |
 | `external.jsonl` | `host.external`: `low app PATH`, the `/app` hand-off with the server it started, and a plain focus |
 | `keys.jsonl` | `keymap.set` (chords, none, back to the default, errors), `settings.unset` (a key, a table, an error), and an attach reply with the user's `commands` |
 | `trust.jsonl` | A folder with `trust_pending`, answered "Don't trust" and later trusted with `projects.update` |
@@ -1339,6 +1362,8 @@ The JSON is the contract; the type names differ a little per language.
 | a notification | `Notification` | `HostNotification` (Foundation has `Notification`) |
 | an error | `RpcError`, `ErrorKind`, `ErrorData` | `RPCError`, `ErrorKind`, `ErrorData` |
 | `config.reload`'s result | `ConfigReloaded` | `ConfigReloaded` |
+| `models.files`'s result | `RepoFiles`, `RepoFile` (from `low_types::overview`) | `RepoFiles`, `RepoFile` |
+| `models.add_file`'s result | `ModelAdded` | `ModelAdded` |
 | the raw line | `Envelope` | `Inbound` (parse), `RequestLine` (write) |
 | `{}` | `Empty` | `Empty` |
 | a model to choose | `ModelRow` (from `low_types`), `ModelRowSource` | `ModelChoice`, `ModelChoiceSource` |

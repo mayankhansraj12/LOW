@@ -150,19 +150,21 @@ pub enum Fit {
 }
 
 /// The files a repository offers and how each would run here: what opening a catalog row
-/// shows (ui-spec.md 6.5, Catalog).
-#[derive(Clone, Debug, Default, PartialEq)]
+/// shows (ui-spec.md 6.5, Catalog), and the answer to `models.files`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RepoFiles {
     pub repo: String,
     pub files: Vec<RepoFile>,
     /// The file LOW recommends, as an index into `files`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recommended: Option<usize>,
     /// The context LOW aims for with this model, when the header was read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_ctx: Option<u32>,
 }
 
 /// One file (or set of split parts) of a repository.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RepoFile {
     /// `file.gguf`, or `first-part.gguf (3 parts)`.
     pub label: String,
@@ -170,7 +172,9 @@ pub struct RepoFile {
     /// `unknown` when the header could not be read.
     pub fit: Fit,
     /// The context it would run with; `None` when it does not fit or is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ctx: Option<u32>,
     /// The KV cache type, when it is not `f16`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kv: Option<String>,
 }
