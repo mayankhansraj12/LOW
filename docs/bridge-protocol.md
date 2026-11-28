@@ -85,6 +85,9 @@ kind:
 | `io` | Reading or writing a file failed. |
 | `cancelled` | The request was still running when the host shut down. |
 | `unsupported` | The host does not implement this yet, or the client speaks another protocol version. |
+| `offline` | A request LOW made for the user did not get through: no network, a timeout, a server error (`usage.update_prices`). |
+| `not_configured` | This build lacks what the method needs (`usage.update_prices` without a prices address). |
+| `invalid` | What came back could not be used, and nothing was changed (`usage.update_prices`: not a valid price table). |
 
 A kind a client does not know (from a newer host) is treated as a generic failure.
 
@@ -216,6 +219,11 @@ Timeouts are 10 s unless noted. "Host" says which package implements the method 
 | `sandbox.status` | `{}` | `SandboxStatus` | W5 (seam; SANDBOX) |
 | `sandbox.check` (60 s) | `{}` | `SandboxStatus` | W5 (seam; SANDBOX) |
 | `app.check_updates` | `{}` | `{current, latest?, url?}` | W5 (seam; HOOKS) |
+| `usage.summary` | `UsageQuery` | `UsageSummary` | Usage (seam; STORE) |
+| `usage.records` | `{session?, from?, to?, project?, provider?, model?, kind?, before?, limit}` | `{records, more, next?, session?}` | Usage (seam; STORE) |
+| `usage.export` (60 s) | `{query, what, format, path}` | `{path, rows, bytes}` | Usage (seam; STORE) |
+| `usage.prices` | `{}` | `{version, currency, as_of?, updated?, prices, problems, can_update}` | Usage (seam) |
+| `usage.update_prices` (20 s) | `{}` | `{as_of, changed, added, removed}` | Usage (seam: `not_configured`; STORE) |
 
 | Notification | Params | Sent |
 |---|---|---|
@@ -638,6 +646,86 @@ asks on its own. `latest` and `url` are left out while LOW has no releases addre
 (`Hello.has_releases` says whether it has one); `io` when the request fails
 (`updates.jsonl`).
 
+### 7.7 Usage history
+
+The tokens and cost of every model request, kept on this computer (`<state>/usage/`, one
+line per request; docs/usage.md). Nothing here sends anything anywhere, except
+`usage.update_prices`, and only when the user asks. Costs are USD estimates from list
+prices; a provider's invoice is what is paid. Ranges are local dates, `YYYY-MM-DD`, both
+ends included. `usage.jsonl` is the reference; until the STORE lane lands, the host
+answers `usage.summary`, `usage.records` and `usage.export` with `unsupported`.
+
+**`usage.summary`** `UsageQuery` → `UsageSummary`: totals, rows and the chart's series.
+
+```json
+{"id":1,"method":"usage.summary","params":{"range":"week","group":"model"}}
+{"id":1,"result":{"from":"2026-11-23","to":"2026-11-29","group":"model","series_unit":"day","imported":true,"prices":{"version":"2026-11-29","currency":"USD","as_of":"2026-11-29"},"total":{"requests":412,"retries":3,"usage":{…},"wall_ms":5220000,"cost_usd":2.445,"api_equiv_usd":0.548,"unpriced":12},"billing":[{"billing":"metered",…},{"billing":"plan",…},{"billing":"local",…}],"rows":[{"key":"anthropic/claude-opus-5-5","label":"claude-opus-5-5","provider":"anthropic","billing":"metered","requests":289,…}],"series":[{"key":"2026-11-23","requests":40,…}]}}
+```
+
+| `UsageQuery` field | | |
+|---|---|---|
+| `range` | `day`, `week`, `month`, `year`, `all`? | Rolls back from today: today, 7, 30 or 365 days, or everything. With neither `range` nor `from`: `week`. |
+| `from`, `to` | date? | An explicit range; `to` left out is today. |
+| `project` | string? | A project folder's path. |
+| `provider` | string? | `ModelRef.provider`. |
+| `model` | string? | `provider/model`. |
+| `kind` | `UsageKind`? | |
+| `session` | `SessionId`? | A root session: its sub-agents' requests are included. |
+| `group` | `day`, `week` (ISO, `2026-W48`), `month` (`2026-11`), `project`, `model` (the default), `provider`, `kind`, `session` | What a row is. |
+| `reprice` | bool, left out when false | Also price every record of the range with today's prices (`cost_now_usd`, `api_equiv_now_usd`, `unpriced_now`); at most 366 days. |
+| `limit` | int? | At most this many rows, the largest first; `more_rows` says how many were left out. |
+
+`UsageSummary`: `from`, `to`, `group`, `series_unit` (`day` up to 92 days, `week` up to
+two years, then `month`), `imported` (older sessions were read in, `usage_import`; until
+then they are not counted), `prices` (`{version, currency, as_of?, updated?}`: "prices as
+of <date>", `updated` when a fetched table is in use), `total` (`UsageTotals`), `billing`
+(`[{billing, …UsageTotals}]`, one per class that has usage), `rows` (`[UsageRow]`),
+`more_rows`?, `series` (`[{key, …UsageTotals}]`, every bucket of the range in order, empty
+ones included) and `skipped`? (ledger lines that did not parse).
+
+`UsageTotals`: `requests`, `retries`, `usage`, `wall_ms`; and, each left out when nobody
+had it or it is 0: `cost_usd` (float: what the priced metered requests cost), `api_equiv_usd`
+(float: ChatGPT plan requests at OpenAI's API price; never part of `cost_usd`), `unpriced`
+(metered requests without a price), `approx` (requests counted in `approx` records),
+`partial` (requests whose usage was not fully reported), and with `reprice`
+`cost_now_usd`, `api_equiv_now_usd` and `unpriced_now`.
+
+`UsageRow`: `key`, `label` (for people: a model id, a project's name, `Mon 23 Nov`,
+`Sub-agent`, a session's title), `provider`? and `billing`? (`model` and `provider` rows),
+`project`?, `project_id`?, `models`? (`[provider/model]`), `last_ms`? and `has_log`? (bool:
+"Open session" works; `session` rows), then the `UsageTotals` fields. The words for each
+billing class are ui-spec.md 7.9's.
+
+**`usage.records`** `{session?, from?, to?, project?, provider?, model?, kind?, before?,
+limit}` → `{records: [UsageRecord], more, next?, session?}`: records newest first. `next`
+is an opaque cursor for `before`. With `session` (a root session: its sub-agents' records
+are included), `session` is that session's `UsageRow`.
+
+**`usage.export`** `{query: UsageQuery, what: "rows"|"records", format: "csv"|"json",
+path}` → `{path, rows, bytes}` (up to 60 s): writes the query's rows or its records to
+`path`, chosen in a save dialog. CSV columns, in order: `key, label, billing, requests,
+retries, input, cache_read, cache_write, output, reasoning, wall_ms, cost_usd,
+api_equiv_usd, unpriced, approx, partial`. `io` when the file cannot be written.
+
+**`usage.prices`** `{}` → `{version, currency, as_of?, updated?, prices: [PriceRow],
+problems: [string], can_update}`: every price row in lookup order (the user's
+`[[prices]]`, a fetched table, LOW's own), the reason each user row that is ignored is
+ignored, and whether "Check for latest prices" can run. `PriceRow`: `provider` (a type,
+or in config.toml a provider's own name), `model` (an exact id, or a prefix ending in
+`*`), `origin` (`user`, `fetched`, `shipped`), `source`? (the price page), `rate` (`Rate`).
+
+**`usage.update_prices`** `{}` → `{as_of, changed, added, removed}`: one GET of LOW's own
+price table, only when the user clicks "Check for latest prices"; nothing else is sent
+(`User-Agent: low`), 15 s, at most 256 KB. The answer must pass the shipped table's checks
+(every row with `as_of` and `source`); it is saved and used from then on, while it is
+newer than the shipped table. Past costs never change. Errors: `not_configured` (this
+build has no prices address: the button is disabled with "Price updates are not set up in
+this build."), `offline`, `invalid`.
+
+The Usage screen asks again when it opens, on a change of range, filter or grouping, on
+refresh, when a `usage_import` job ends, and when a session's status leaves `running`
+while it is shown (at most every 5 s). There is no notification of its own.
+
 ## 8. Notifications
 
 **`app.event`** carries the engine's `AppEvent` (section 13):
@@ -868,8 +956,15 @@ Sent whole whenever any part changes.
 | `compacting` | bool, left out when false | The model sums up the conversation for a new epoch: the status line says "Compacting" whatever `phase` the summary is in (W3 DATA). |
 | `problem` | `SessionProblem`? | What keeps the session from going on as it is: its banner or error block (ui-spec.md 6.11), with the facts its words need (section 13). Left out when there is none; a status without it clears the banner (`problems.jsonl`, W3 DATA). |
 | `auto_allowed` | bool? | Whether this session offers `auto` mode: the OS sandbox is on and verified, or the host runs with `--dangerously-auto`. Mode pickers read it first, then `Hello.auto_allowed`. A change of `[sandbox]` applies to sessions opened afterwards (W5). |
+| `billing` | `metered`, `plan`, `local`? | Who pays for the session's model: per token, a ChatGPT plan, or nobody (a model on this computer, a local server, the mock). The status line and the inspector word the cost by it (ui-spec.md 7.9). Left out by an older host: show the cost as before. Changes with the model. |
+| `price` | `Rate`? | The price the session's requests are costed at, when one applies (`metered` with a price): the inspector's "Price" row. |
 
 The leaf types are the engine's (section 13).
+
+Two values changed meaning with the usage history, without a change of shape: a live
+session's `stats.requests` no longer counts each turn request twice (it now equals what a
+resumed session shows), and `stats.usage` and a turn's `usage` include the summary request
+of a compaction. A `/compact` outside a turn updates `stats` at once.
 
 ### 9.6 Pending approvals and questions
 
@@ -1045,6 +1140,7 @@ names its kind in `kind`:
 | `sign_in` | `provider`, `consent`?, `fresh`? | Sign in to a provider that signs in (`chatgpt`, or a `[providers]` entry of that type) in the system browser. `consent` (bool, left out when false): ask for ChatGPT plan use again. `fresh` (bool, left out when false): register LOW again instead of reusing the saved registration. No secret travels in either direction. |
 | `sign_out` | `provider` | Revoke the provider's tokens, then forget them. The registration is kept for the next sign-in. |
 | `bench` | `model` | Measure a local model's prompt-reading and generation speeds (`model`: its id in config.toml) with llama-server's own timings for a fixed prompt, twice, and write them to its `[[local.models]]` entry as `read_tps` and `gen_tps`. It waits for the model like a session's turn, and starts its server when it is not running. |
+| `usage_import` | | Read the usage of sessions saved before LOW kept each request into the usage history, once (section 7.7). `done` and `total` count session logs; `note` says `136 of 212 sessions`. Cancelling keeps what was read; starting it again goes on. |
 
 `job.event` sends the whole `Job` each time it changes; replace it by `id`. A download's
 first event is `running` with the note `finding the file that fits this machine` (the
@@ -1080,6 +1176,7 @@ A `JobResult` names its kind in `kind`, like the spec:
 | `sign_in` | `provider`, `account` (`Account`, section 12), `first_time` (bool: the first sign-in that allows plan use; say "You're using your ChatGPT plan" once) |
 | `sign_out` | `provider`, `revoked` (bool: the provider confirmed it; when false the tokens are still gone from this computer), `account` (`Account`) |
 | `bench` | `model`, `read_tps` (float), `gen_tps` (float): tokens a second, as written to config.toml |
+| `usage_import` | `logs` (session logs read), `records` (records added), `approx` (of those, how many were rebuilt from turn totals) |
 
 A key check is `done` whenever the provider answered, `check` saying how (a refused key
 too), and `failed` when it could not ask: an unknown provider, no key given or saved, or a
@@ -1228,7 +1325,7 @@ Passed through from the engine (`low-types`) with their serde shapes: enums are
 | `set_mode` | `{mode}` (`PermissionMode`) |
 | `set_model` | `{model: {provider, model}}` |
 | `set_reasoning` | `{level}`: a `ReasoningLevel`, or `null` for the provider's default |
-| `command` | `{command}`: `{"type":"compact"}`, `clear`, `{"type":"pin","data":{"text"}}`, `{"type":"unpin","data":{"id"}}`, `memory_reload`, `{"type":"remember","data":{"text"}}`, `context_report`, `stats`, `{"type":"run_shell","data":{"command","add_to_context"}}` |
+| `command` | `{command}`: `{"type":"compact"}`, `clear`, `{"type":"pin","data":{"text"}}`, `{"type":"unpin","data":{"id"}}`, `memory_reload`, `{"type":"remember","data":{"text"}}`, `context_report`, `stats`, `{"type":"usage","data":{"range"}}` (`/usage` as a text report: `day`, `week`, `month`, `all`, `session`), `{"type":"run_shell","data":{"command","add_to_context"}}` |
 | `rewind` | `{to, conversation, files}`: `to` is a user cell's `item`; rewind the conversation, the files, or both |
 
 **`AppEvent`** (for `app.event`):
@@ -1295,6 +1392,8 @@ Enums:
 | `PreviewKind` | `diff`, `command`, `text` |
 | `Level` | `info`, `warn`, `error` |
 | `TodoStatus` | `pending`, `in_progress`, `done` |
+| `UsageKind` | `turn`, `compaction`, `sub_agent`, `prewarm`, `bench` (unknown values decode as `unknown`) |
+| `Billing` | `metered` (per token, at a price that may be unknown: "no price"), `plan` (a ChatGPT plan), `local` (no money) |
 
 Structs (optional fields marked `?`):
 
@@ -1305,9 +1404,11 @@ Structs (optional fields marked `?`):
 | `ToolSummary` | `ok`, `title` (e.g. `read src/lib.rs:1-150`), `detail`? (e.g. `212 lines, 60 shown`), `tokens` (added to the context), `elapsed_ms`, `spilled`? (where the full output was saved when capped) |
 | `ContextMeter` | `window`, `used`, `reserved_output`, `free`, `by` (`Categories`), `cached_prefix`, `read_tps` (float), `full_reread_secs` (float: what re-reading the context costs locally), `warn_at`, `compact_at`, `epoch` |
 | `Categories` | `system`, `tools`, `memory`, `pins`, `user`, `assistant`, `thinking`, `tool_results`, `images` |
-| `SessionStats` | `turns`, `requests`, `usage`, `read_ms` (float), `gen_ms` (float), `tool_ms`, `cost_usd` (float), `last_read_tps`? (float), `last_gen_tps`? (float) |
-| `TurnStats` | `usage`, `timings`?, `read_ms` (float), `gen_ms` (float), `wall_ms`, `tool_ms`, `requests`, `cost_usd`? (float) |
-| `Usage` | `input` (read fresh), `cache_read`, `cache_write`, `output`, `reasoning`? |
+| `SessionStats` | `turns`, `requests`, `usage`, `read_ms` (float), `gen_ms` (float), `tool_ms`, `cost_usd` (float), `unpriced`? (metered requests without a price, left out when 0), `last_read_tps`? (float), `last_gen_tps`? (float) |
+| `TurnStats` | `usage`, `timings`?, `read_ms` (float), `gen_ms` (float), `wall_ms`, `tool_ms`, `requests`, `cost_usd`? (float), `unpriced`? |
+| `Usage` | `input` (read fresh: neither from a cache nor written to one), `cache_read`, `cache_write` (written to the provider's cache), `output`, `reasoning`? (the part of `output` spent reasoning), `cache_write_long`? (the part of `cache_write` written with the longer lifetime: Anthropic's hour, OpenAI's 12 hours) |
+| `UsageRecord` | `at_ms`, `day` (the local date then), `session`?, `seq`? (the request's number in its session, from 1), `turn`?, `parent`? (a sub-agent's: the session that ran it), `project`?, `provider`, `model`, `served`? (the model that answered, when it differs), `kind` (`UsageKind`), `billing` (`Billing`), `usage`, `cost_usd`? (float), `api_equiv_usd`? (float, `plan` records), `price`? (the `Rate.id` applied, or `legacy`), `wall_ms`, `ttft_ms`?, `retries`?, `requests`? (left out when 1; an `approx` record's request count), `approx`? and `partial`? (bools, left out when false). Defaults are left out; a title is never in one. |
+| `Rate` | `id` (`<origin>:<as_of>:<8 hex>`), `input`, `output`, `cache_read`?, `cache_write`?, `cache_write_long`?, `reasoning`? (floats, USD per million tokens; left out falls back to input, then cache_write), `as_of`?, `max_prompt`? (above this many prompt tokens there is no price), `tiers`? (`[{above, input, output, cache_read?, cache_write?, cache_write_long?, reasoning?}]`) |
 | `Timings` | `prompt_n`, `prompt_ms` (float), `predicted_n`, `predicted_ms` (float), `cache_n`, `ttft_ms`? (float) |
 | `ReadProgressInfo` | `processed`, `total`, `cached`, `tok_per_s` (float) |
 | `ServerStatus` | `model`, `port`, `ctx`, `ready` |
@@ -1356,6 +1457,7 @@ may come out of order (`errors.jsonl` shows it).
 | `mcp.jsonl` | `mcp.list` with a listed HTTP server (one tool rejected), a project server never listed, one turned off and one hidden by the user's; `mcp.refresh` of a legacy stdio server with `mcp_changed`; `mcp.set_key`, `mcp.remove_key`; the Enabled toggle by `settings.set` for a user server and, with `project`, a project's; `mcp.list` after; an unknown server. Replayed against the host by `crates/low-bridge/tests/mcp.rs`. |
 | `sandbox.jsonl` | `sandbox.status` and `sandbox.check` with the sandbox off, and the `sandbox` event |
 | `updates.jsonl` | `app.check_updates` without a releases address |
+| `usage.jsonl` | The usage history: `usage.summary` by model (a priced, a plan, a local and an unpriced row) and by day with `reprice`; `usage.records` for a session with a sub-agent, a compaction, a retry, a partial and an approximate record, over two pages; `usage.export` and an `io` failure; `usage.prices` with a user row and a problem; `usage.update_prices` answered `not_configured`, done, `offline` and `invalid`; a `usage_import` job from start to finish; `session.send` answering `usage`; a status with `billing` and `price`. Written by hand; not replayed against the host until the STORE lane lands, then with times and dates normalised. |
 
 Who reads them:
 
@@ -1466,6 +1568,8 @@ The JSON is the contract; the type names differ a little per language.
 | an MCP server, its tools | `McpServerInfo`, `McpToolInfo`, `McpState`, `McpScope`, `McpTransport`, `McpKeySource`, `McpProfile`, `McpCounts`, `McpPeer` (from `low_types`) | `McpServer`, `McpTool`, `McpState`, `McpScope`, `McpTransport`, `McpKeySource`, `McpProfile`, `McpCounts`, `McpPeer` |
 | the sandbox's status | `SandboxStatus`, `SandboxKind`, `SandboxState`, `ProbeResult` (from `low_types`) | `SandboxStatus`, `SandboxKind`, `SandboxState`, `SandboxProbe` |
 | `app.check_updates`' result | `UpdateInfo` (from `low_types`) | `UpdateInfo` |
+| the usage history | `UsageRecord`, `UsageKind`, `Billing`, `Rate`, `RateTier`, `UsageQuery`, `UsageRange`, `UsageGroup`, `SeriesUnit`, `UsageSummary`, `UsageTotals`, `BillingTotals`, `UsageRow`, `UsagePoint`, `UsageRecordsQuery`, `UsagePage`, `UsageExportParams`, `UsageExported`, `ExportWhat`, `ExportFormat`, `UsageImportResult` (from `low_types`) | the same names |
+| the price book | `PriceList`, `PriceRow`, `PriceOrigin`, `PricesInfo`, `PricesUpdated` (from `low_types`) | the same names |
 | a pending entry | `PendingView::Approval { .. }` | `PendingView.approval(PendingView.Approval)` |
 | a block | `Block { kind: BlockKind, spans }` | `Block` with `kind: BlockKind` |
 | span style, run attributes | `u8` bits (`style::BOLD`, `attr::BOLD`) | `SpanStyle`, `TermAttr` (option sets) |
