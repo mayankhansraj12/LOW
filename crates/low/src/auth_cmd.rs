@@ -218,9 +218,11 @@ pub async fn sign_in(
         }
         LoginProgress::Exchanging | LoginProgress::Checking => {}
     };
-    let result = chatgpt::login(keys, paths, ep, opts, &on, cancel)
-        .await
-        .map_err(|e| anyhow::anyhow!("{}", e.user_message()))?;
+    let done = cancel.clone();
+    let result = chatgpt::login(keys, paths, ep, opts, &on, cancel).await;
+    // The wait is over: from now on Ctrl+C ends the program again (see `ctrl_c`).
+    done.cancel();
+    let result = result.map_err(|e| anyhow::anyhow!("{}", e.user_message()))?;
     if add {
         edit::set_string(paths, Some(&format!("providers.{slot}")), "type", "chatgpt")?;
         say(&format!(
@@ -311,12 +313,17 @@ pub fn print_line(s: &str) {
     println!("{s}");
 }
 
-/// Cancelled on Ctrl+C.
+/// Cancelled on Ctrl+C, which stops a sign-in's wait for the browser. Listening for it
+/// takes over Ctrl+C for the rest of the process, so once the token is cancelled (by
+/// Ctrl+C, or by the sign-in when it is over) another Ctrl+C ends the program.
 pub fn ctrl_c() -> CancellationToken {
     let cancel = CancellationToken::new();
     let c = cancel.clone();
     tokio::spawn(async move {
-        if tokio::signal::ctrl_c().await.is_ok() {
+        while tokio::signal::ctrl_c().await.is_ok() {
+            if c.is_cancelled() {
+                std::process::exit(130);
+            }
             c.cancel();
         }
     });
