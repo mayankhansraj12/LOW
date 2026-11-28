@@ -439,5 +439,49 @@ tools = ["bash", "fetch", "glob", "grep", "read"]
 The `task` tool runs a read-only sub-agent with its own limits;
 [agents.md](agents.md) describes it.
 
+## `[usage]` and `[[prices]]`
+
+```toml
+[usage]            # config.toml only
+record = true      # keep every request's tokens and cost in <state>/usage/
+
+[[prices]]         # config.toml only: your own price, per million tokens in USD
+provider = "work"  # a provider's name from [providers], or a type such as "openai"
+model = "gpt-x"    # an exact model id, or a prefix ending in `*`
+input = 1.50
+output = 6.00
+cache_read = 0.15  # left out: billed as input
+cache_write = 1.90 # writes at the default cache lifetime; left out: billed as input
+cache_write_long = 3.00  # writes at the longer lifetime (1 h, 12 h); left out: as cache_write
+# reasoning = 6.00 # left out: reasoning tokens bill as output
+# max_prompt = 272000  # above this many prompt tokens: no price
+as_of = "2026-11-29"   # optional: the day you read the price
+source = "https://example.com/pricing"  # optional
+
+[[prices.tier]]    # optional: another price above a prompt size
+above = 200000
+input = 3.00
+output = 12.00
+```
+
+LOW keeps the tokens of every model request on this computer, with its cost when a price
+applies, so the Usage screen and `low usage` can show them by day, model, project and
+session. Nothing is sent anywhere. With `record = false` the history stops; each session's
+own log still keeps its requests.
+
+Costs are estimates from list prices. LOW ships the prices of the models it offers
+(`crates/low-core/src/prices.toml`, each with the date it was read and its page). A
+`[[prices]]` row wins over them: first a row naming the provider, then one naming its type.
+A ChatGPT plan is "Included in your ChatGPT plan" (with what it would have cost at OpenAI's
+API prices), and a model on this computer or a local server is "Local". A model with no row
+shows "no price" with its tokens; a row of zeros is a valid price. A row LOW cannot use (a
+negative number, a `*` in the middle) is ignored, and `low doctor` and the Prices dialog say
+why. Unknown keys make config.toml fail to read, as anywhere else. Changing a price never
+changes a cost already recorded; "Current prices" on the Usage screen shows the difference.
+
+"Check for latest prices" (the Usage screen's Prices dialog, `low usage prices --update`)
+asks LOW's own repository for a newer `prices.toml`, only when you click, and is disabled
+while this build has no address for it. [usage.md](usage.md) describes the history.
+
 `[app] check_updates` takes only `"never"`: LOW asks its releases page only when you click
 "Check for updates" ([updates.md](updates.md)).
