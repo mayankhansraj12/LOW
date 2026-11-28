@@ -1102,6 +1102,7 @@ fn outline<S>(h: &Harness<'_, S>) -> String {
 const OUTLINE_NO_PROJECTS: &str = "\
 Button New session
 TextInput Search sessions
+Button Filter sessions = Grouped by project
 List Sessions
   Label = No projects yet
   Button Add a project
@@ -1117,6 +1118,7 @@ Button Add a project…";
 const OUTLINE_ONE_IDLE_SESSION: &str = "\
 Button New session
 TextInput Search sessions
+Button Filter sessions = Grouped by project
 List Sessions
   Row api-server, project
   Row Check for dead links = Idle, api-server, 3d
@@ -1131,6 +1133,7 @@ Button New session";
 const OUTLINE_EVERY_STATE: &str = "\
 Button New session
 TextInput Search sessions
+Button Filter sessions = Grouped by project
 List Sessions
   Row api-server, project = 2 need you
   Row Fix flaky parser test = Needs approval, edit tests/parser.rs, api-server, now (selected)

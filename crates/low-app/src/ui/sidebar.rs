@@ -14,16 +14,16 @@ use super::frame::{self, Ask};
 use super::icons::Icon;
 use super::theme::{self, Fit, Type, look};
 use super::widgets::{
-    self, Button, MenuEntry, MenuItem, ProjectRow, SessionRow, SessionState, ShowMoreRow, Skeleton,
-    TextField,
+    self, Button, IconButton, Menu, MenuEntry, MenuItem, ProjectRow, SessionRow, SessionState,
+    ShowMoreRow, Skeleton, TextField,
 };
 use egui::os::OperatingSystem;
 use egui::{
     EventFilter, Id, Key, KeyboardShortcut, Modifiers, Rect, Response, Role, Sense, Ui, UiBuilder,
     WidgetInfo, pos2, vec2,
 };
-use low_types::{ProjectId, SessionId};
-use low_view::app::{AppModel, ProjectEntry, RowState, SessionEntry, UiAction};
+use low_types::{Project, ProjectId, SessionId};
+use low_view::app::{AppModel, ProjectEntry, RowState, SessionEntry, SidebarFilter, UiAction};
 use low_view::tokens::Tokens;
 use std::collections::HashMap;
 
@@ -126,19 +126,71 @@ fn top_part(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<Ui
     if ui.add(new).clicked() {
         out.push(UiAction::NewSession(None));
     }
+    // The search field, and the filter button at its right.
+    let side = look.size.control;
+    let gap = t.space.sp4;
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), side), Sense::hover());
+    let field_rect = Rect::from_min_max(row.min, pos2(row.right() - side - gap, row.bottom()));
+    let button_rect = Rect::from_min_max(pos2(row.right() - side, row.top()), row.max);
     let mut q = model.search.clone();
-    let field = ui.add(
-        TextField::new(&mut q, names::SEARCH_SESSIONS)
-            .search()
-            .placeholder(names::SEARCH_SESSIONS)
-            .id(search_id()),
-    );
+    let field = ui
+        .scope_builder(UiBuilder::new().max_rect(field_rect), |ui| {
+            ui.add(
+                TextField::new(&mut q, names::SEARCH_SESSIONS)
+                    .search()
+                    .placeholder(names::SEARCH_SESSIONS)
+                    .id(search_id()),
+            )
+        })
+        .inner;
     if q != model.search {
         out.push(UiAction::Search(q));
     }
+    ui.scope_builder(UiBuilder::new().max_rect(button_rect), |ui| {
+        filter_menu(ui, model, out)
+    });
     let c = cache.get::<SidebarCache>();
     if std::mem::take(&mut c.focus_search) {
         field.request_focus();
+    }
+}
+
+/// The filter button and its menu (ui-spec.md 6.1.1): "Group by project" or "Most recent
+/// first", and "Show archived".
+fn filter_menu(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {
+    let f = model.sidebar_filter;
+    let button = ui.add(IconButton::new(Icon::Filter, names::FILTER_SESSIONS).menu());
+    let words = model.sidebar_filter_words();
+    ui.ctx()
+        .accesskit_node_builder(button.id, |n| n.set_value(words));
+    let entries = [
+        MenuEntry::item("Group by project"),
+        MenuEntry::item("Most recent first"),
+        MenuEntry::Separator,
+        MenuEntry::item("Show archived"),
+    ];
+    let picked = Menu::new(&entries)
+        .name(names::FILTER_SESSIONS)
+        .current(Some(usize::from(f.recent_first)))
+        .checked(3, f.show_archived)
+        .show(ui, &button);
+    let want = match picked {
+        Some(0) => SidebarFilter {
+            recent_first: false,
+            ..f
+        },
+        Some(1) => SidebarFilter {
+            recent_first: true,
+            ..f
+        },
+        Some(3) => SidebarFilter {
+            show_archived: !f.show_archived,
+            ..f
+        },
+        _ => f,
+    };
+    if want != f {
+        out.push(UiAction::SetSidebarFilter(want));
     }
 }
 
@@ -172,7 +224,7 @@ fn widgets_text_pos(x: f32, y: f32, h: f32) -> egui::Pos2 {
 /// One item of the list, with its height.
 enum Item<'a> {
     Project(&'a ProjectEntry<'a>),
-    Session(&'a ProjectEntry<'a>, &'a SessionEntry),
+    Session(&'a Project, &'a SessionEntry),
     More(&'a ProjectEntry<'a>, usize),
     NoSessions,
     Loading,
@@ -195,12 +247,20 @@ const NOTE_INDENT: f32 = 30.0;
 
 fn items<'a>(
     entries: &'a [ProjectEntry<'a>],
+    recent: Option<&'a [(&'a Project, SessionEntry)]>,
     shown: &HashMap<ProjectId, usize>,
     searching: bool,
     heights: &Heights,
 ) -> Vec<(Item<'a>, f32)> {
     let limits = &Tokens::get().limits;
     let mut v = Vec::new();
+    // "Most recent first": one list of sessions, no project headings.
+    if let Some(recent) = recent {
+        for (p, s) in recent {
+            v.push((Item::Session(p, s), heights.session));
+        }
+        return v;
+    }
     for (i, p) in entries.iter().enumerate() {
         if i > 0 {
             v.push((Item::Gap, heights.project_gap));
@@ -230,7 +290,7 @@ fn items<'a>(
             n = p.sessions.len();
         }
         for s in p.sessions.iter().take(n) {
-            v.push((Item::Session(p, s), heights.session));
+            v.push((Item::Session(p.project, s), heights.session));
         }
         let rest = p.sessions.len().saturating_sub(n);
         if rest > 0 {
@@ -249,7 +309,15 @@ struct Heights {
     project_gap: f32,
 }
 
-fn session_menu<'a>() -> Vec<MenuEntry<'a>> {
+/// A session row's menu (7.5); an archived session's has "Unarchive" and no "Rename".
+fn session_menu<'a>(archived: bool) -> Vec<MenuEntry<'a>> {
+    if archived {
+        return vec![
+            MenuEntry::item("Open"),
+            MenuEntry::item("Copy resume command"),
+            MenuEntry::item("Unarchive"),
+        ];
+    }
     vec![
         MenuEntry::item("Open"),
         MenuEntry::item("Rename"),
@@ -271,6 +339,20 @@ fn project_menu<'a>(pinned: bool) -> Vec<MenuEntry<'a>> {
 
 /// What a session row's menu item does.
 fn session_choice(p: &ProjectId, s: &SessionEntry, k: usize) -> Option<Chosen> {
+    if s.archived {
+        return Some(match k {
+            0 => Chosen::Act(UiAction::SelectSession {
+                project: p.clone(),
+                id: s.id.clone(),
+            }),
+            1 => Chosen::Act(UiAction::CopyResumeCommand(s.id.clone())),
+            2 => Chosen::Act(UiAction::UnarchiveSession {
+                project: p.clone(),
+                id: s.id.clone(),
+            }),
+            _ => return None,
+        });
+    }
     Some(match k {
         0 => Chosen::Act(UiAction::SelectSession {
             project: p.clone(),
@@ -366,7 +448,17 @@ fn list_part(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<U
         project_gap: 10.0,
     };
     let shown = cache.get::<SidebarCache>().shown.clone();
-    let items = items(&entries, &shown, searching, &heights);
+    let recent = model
+        .sidebar_filter
+        .recent_first
+        .then(|| model.sidebar_recent());
+    let items = items(&entries, recent.as_deref(), &shown, searching, &heights);
+    let archived: Vec<&SessionId> = entries
+        .iter()
+        .flat_map(|p| &p.sessions)
+        .filter(|s| s.archived)
+        .map(|s| &s.id)
+        .collect();
     let keys: Vec<RowKey> = items.iter().filter_map(|(i, _)| i.key()).collect();
     // Keys, while the list has the focus.
     let mut current = cache.get::<SidebarCache>().current.clone();
@@ -514,14 +606,14 @@ fn list_part(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<U
                             }
                         }
                         Item::Session(p, s) => {
-                            let entries = session_menu();
+                            let entries = session_menu(s.archived);
                             let mut pick = None;
                             let line2 = s.line2();
                             let time = s.time(model.clock);
                             let resp = row.add(
                                 SessionRow::new(s.title.as_str(), state(s.state), line2, time)
                                     .matched(&s.matched)
-                                    .project(p.project.name.as_str())
+                                    .project(p.name.as_str())
                                     .detail(s.detail.as_deref())
                                     .selected(s.active)
                                     .list_item(is_current)
@@ -529,12 +621,12 @@ fn list_part(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<U
                             );
                             if resp.clicked() {
                                 out.push(UiAction::SelectSession {
-                                    project: p.project.id.clone(),
+                                    project: p.id.clone(),
                                     id: s.id.clone(),
                                 });
                             }
                             if let Some(k) = pick {
-                                chosen = session_choice(&p.project.id, s, k);
+                                chosen = session_choice(&p.id, s, k);
                             }
                             if let Some(k) = key.clone() {
                                 row_rects.push((k, r, resp.id));
@@ -566,7 +658,8 @@ fn list_part(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<U
                         id: id.clone(),
                     });
                 }
-                if archive_key {
+                // An archived session is archived already.
+                if archive_key && !archived.contains(&id) {
                     frame::archive(model, cache, id.clone(), out);
                 }
             }

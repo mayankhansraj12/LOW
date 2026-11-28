@@ -181,6 +181,8 @@ struct MenuState {
 pub struct Menu<'a> {
     entries: &'a [MenuEntry<'a>],
     current: Option<usize>,
+    /// Entries that are switched on or off, with whether each is on.
+    checks: Vec<(usize, bool)>,
     placement: Placement,
     name: Option<Cow<'a, str>>,
 }
@@ -190,9 +192,17 @@ impl<'a> Menu<'a> {
         Self {
             entries,
             current: None,
+            checks: Vec::new(),
             placement: Placement::Below,
             name: None,
         }
+    }
+
+    /// Entry `k` switches something on or off: a `check` marks it while `on`, and it reads
+    /// as a checkbox item ("Show archived").
+    pub fn checked(mut self, k: usize, on: bool) -> Self {
+        self.checks.push((k, on));
+        self
     }
 
     /// The entry that is the current value: a `check` marks it, and the menu opens on it.
@@ -528,7 +538,7 @@ impl<'a> Menu<'a> {
             .any(|e| e.as_item().is_some_and(|i| i.icon.is_some()));
         if any_icon {
             look_icon()
-        } else if self.current.is_some() {
+        } else if self.current.is_some() || !self.checks.is_empty() {
             CHECK
         } else {
             0.0
@@ -816,7 +826,7 @@ impl<'a> Menu<'a> {
                 let icon_size = t.size.fixed.icon;
                 if let Some(icon) = item.icon {
                     icons::paint(p, icon, pos2(x + icon_size / 2.0, label_y), icon_size, ink);
-                } else if self.current == Some(k) {
+                } else if self.current == Some(k) || self.checks.contains(&(k, true)) {
                     let check = if item.enabled {
                         c.accent
                     } else {
@@ -900,9 +910,15 @@ impl<'a> Menu<'a> {
                 let label = item.label.to_string();
                 let enabled = item.enabled;
                 let choice = self.current.map(|c| c == k);
-                resp.widget_info(|| match choice {
-                    Some(on) => WidgetInfo::selected(Role::MenuItemRadio, enabled, on, &label),
-                    None => WidgetInfo::labeled(Role::MenuItem, enabled, &label),
+                let check = self.checks.iter().find(|(i, _)| *i == k).map(|c| c.1);
+                resp.widget_info(|| match (check, choice) {
+                    (Some(on), _) => {
+                        WidgetInfo::selected(Role::MenuItemCheckBox, enabled, on, &label)
+                    }
+                    (None, Some(on)) => {
+                        WidgetInfo::selected(Role::MenuItemRadio, enabled, on, &label)
+                    }
+                    (None, None) => WidgetInfo::labeled(Role::MenuItem, enabled, &label),
                 });
                 if let Some(d) = &item.description {
                     let d = d.to_string();

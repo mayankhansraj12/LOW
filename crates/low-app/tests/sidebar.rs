@@ -1,0 +1,197 @@
+//! The sidebar's filter menu (ui-spec.md 6.1.1, 8.3): "Group by project" or "Most recent
+//! first", and "Show archived", driving `SetSidebarFilter`; archived sessions are drawn
+//! after a project's others. Driven headless through the accessibility tree. Run with
+//! `cargo test -p low-app --no-default-features --test sidebar`.
+
+use egui::accesskit::Role;
+use egui::vec2;
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+use low_app::ui::UiCache;
+use low_types::{Project, ProjectId, SessionId, SessionMeta};
+use low_view::app::{AppAction, AppModel, Effect, Outcome, SavedState, SidebarFilter, reduce};
+use std::path::PathBuf;
+
+struct App {
+    model: AppModel,
+    cache: UiCache,
+    effects: Vec<Effect>,
+}
+
+impl App {
+    fn apply(&mut self, a: AppAction) {
+        let fx = reduce(&mut self.model, a);
+        self.effects.extend(fx);
+    }
+}
+
+fn project(id: &str, name: &str) -> Project {
+    Project {
+        id: ProjectId(id.into()),
+        path: PathBuf::from(format!("/work/{name}")),
+        name: name.into(),
+        last_opened: 0,
+        pinned: false,
+        trusted: true,
+        trust_pending: false,
+        missing: false,
+    }
+}
+
+fn meta(id: &str, title: &str, updated: i64) -> SessionMeta {
+    SessionMeta {
+        id: SessionId(id.into()),
+        title: title.into(),
+        model: "mock/demo".into(),
+        turns: 1,
+        updated,
+        cost_usd: 0.0,
+    }
+}
+
+fn harness() -> Harness<'static, App> {
+    let mut app = App {
+        model: AppModel::new(true),
+        cache: UiCache::default(),
+        effects: Vec::new(),
+    };
+    app.model.start(&SavedState::default());
+    app.apply(AppAction::Done(Outcome::Projects(vec![
+        project("api", "api-server"),
+        project("dot", "dotfiles"),
+    ])));
+    for (p, list) in [
+        (
+            "api",
+            vec![
+                meta("s1", "Fix flaky parser test", 300),
+                meta("s2", "Upgrade", 100),
+            ],
+        ),
+        ("dot", vec![meta("s3", "Speed up zsh", 200)]),
+    ] {
+        app.apply(AppAction::Done(Outcome::Sessions {
+            project: ProjectId(p.into()),
+            list,
+        }));
+    }
+    app.effects.clear();
+    Harness::builder()
+        .with_size(vec2(1100.0, 760.0))
+        .with_max_steps(20)
+        .build_ui_state(
+            |ui, app: &mut App| {
+                let actions = low_app::ui::frame(ui, &app.model, &mut app.cache, None);
+                for a in actions {
+                    app.apply(AppAction::Ui(a));
+                }
+                low_app::ui::end_frame(ui.ctx());
+            },
+            app,
+        )
+}
+
+/// The rows of the list, top to bottom, by name.
+fn rows(h: &Harness<'_, App>) -> Vec<String> {
+    let list = h.get_by_role_and_label(Role::List, "Sessions");
+    list.children_recursive()
+        .filter(|n| n.accesskit_node().role() == Role::Row)
+        .filter_map(|n| n.accesskit_node().label())
+        .collect()
+}
+
+fn choose(h: &mut Harness<'static, App>, item: &str) {
+    h.get_by_label("Filter sessions").click();
+    h.run_ok();
+    h.get_by_label(item).click();
+    h.run_ok();
+}
+
+#[test]
+fn the_filter_menu_groups_lists_by_time_and_shows_archived_sessions() {
+    let mut h = harness();
+    h.run_ok();
+    let button = h.get_by_label("Filter sessions");
+    assert_eq!(
+        button.accesskit_node().value().as_deref(),
+        Some("Grouped by project")
+    );
+    assert!(button.accesskit_node().has_popup().is_some());
+    assert_eq!(
+        rows(&h),
+        [
+            "api-server, project",
+            "Fix flaky parser test",
+            "Upgrade",
+            "dotfiles, project",
+            "Speed up zsh"
+        ]
+    );
+
+    // Most recent first: one list, no project rows.
+    choose(&mut h, "Most recent first");
+    assert_eq!(
+        h.state().model.sidebar_filter,
+        SidebarFilter {
+            recent_first: true,
+            show_archived: false
+        }
+    );
+    assert_eq!(
+        rows(&h),
+        ["Fix flaky parser test", "Speed up zsh", "Upgrade"]
+    );
+    assert_eq!(
+        h.get_by_label("Filter sessions")
+            .accesskit_node()
+            .value()
+            .as_deref(),
+        Some("Most recent first")
+    );
+
+    // Show archived: each project's archived sessions are read, and listed.
+    choose(&mut h, "Show archived");
+    assert!(h.state().model.sidebar_filter.show_archived);
+    let reads: Vec<&Effect> = h
+        .state()
+        .effects
+        .iter()
+        .filter(|e| matches!(e, Effect::LoadArchived(_)))
+        .collect();
+    assert_eq!(reads.len(), 2, "{reads:?}");
+    h.state_mut().apply(AppAction::Done(Outcome::Archived {
+        project: ProjectId("api".into()),
+        list: vec![meta("s0", "Old experiment", 50)],
+    }));
+    h.run_ok();
+    assert_eq!(
+        rows(&h),
+        [
+            "Fix flaky parser test",
+            "Speed up zsh",
+            "Upgrade",
+            "Old experiment"
+        ]
+    );
+
+    // Grouped again: the archived session comes after its project's others.
+    choose(&mut h, "Group by project");
+    assert_eq!(
+        rows(&h),
+        [
+            "api-server, project",
+            "Fix flaky parser test",
+            "Upgrade",
+            "Old experiment",
+            "dotfiles, project",
+            "Speed up zsh"
+        ]
+    );
+    assert_eq!(
+        h.get_by_label("Filter sessions")
+            .accesskit_node()
+            .value()
+            .as_deref(),
+        Some("Grouped by project, archived shown")
+    );
+}
