@@ -10,6 +10,7 @@
 //! activates with Space and Enter. `gallery` shows every component in every state.
 
 pub mod banner;
+pub mod bars;
 pub mod button;
 pub mod card;
 pub mod chip;
