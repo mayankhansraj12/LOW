@@ -128,6 +128,61 @@ pub fn set(paths: &Paths, key: &str, value: toml::Value) -> Result<(), SetError>
     Ok(())
 }
 
+/// Check `key` for [`unset`]: a key of the schema, a whole table of it (`context`), a
+/// custom server's table (`providers.lab`) or one of its headers, or `keys`.
+fn unset_target(key: &str) -> Result<(), String> {
+    let parts: Vec<&str> = key.split('.').collect();
+    let bare = |s: &&str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    };
+    let tables_of_servers = matches!(
+        parts.as_slice(),
+        ["providers", _] | ["providers", _, "headers"]
+    );
+    if (tables_of_servers || parts == ["keys"]) && parts.iter().all(bare) {
+        return Ok(());
+    }
+    match locate(key) {
+        Ok(_) => Ok(()),
+        // A table of the schema: every key of it goes back to its default.
+        Err(e) if e.starts_with(&format!("`{key}` is a table")) => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Take one key of config.toml out, or a whole table (a custom server's
+/// `providers.work-proxy`), keeping comments and layout, so it has its default again. A
+/// key that is not in the file is no error. The caller reloads the host's configuration.
+pub fn unset(paths: &Paths, key: &str) -> Result<(), SetError> {
+    unset_target(key).map_err(SetError::Key)?;
+    edit::unset_key(paths, key)?;
+    Ok(())
+}
+
+/// Give an action of the keyboard map its chords in `[keys]` (one is written as a string,
+/// several or none as a list), or take it out of `[keys]` (`None`), so it has its default
+/// again. The caller checks the action and the chords, and reloads the configuration.
+pub fn set_keys(paths: &Paths, action: &str, chords: Option<&[String]>) -> Result<(), SetError> {
+    match chords {
+        None => edit::unset_in_table(paths, "keys", action)?,
+        Some([one]) => edit::set_value(
+            paths,
+            Some("keys"),
+            action,
+            toml::Value::String(one.clone()),
+        )?,
+        Some(many) => edit::set_value(
+            paths,
+            Some("keys"),
+            action,
+            toml::Value::Array(many.iter().cloned().map(toml::Value::String).collect()),
+        )?,
+    }
+    Ok(())
+}
+
 fn floats(v: toml::Value) -> toml::Value {
     match v {
         toml::Value::Integer(i) => toml::Value::Float(i as f64),
@@ -450,6 +505,56 @@ mod tests {
         assert_eq!(get(&paths).0.app.density, config::Density::Comfortable);
         std::fs::write(paths.config_file(), "[app\n").unwrap();
         assert!(get(&paths).1.is_some());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn unset_and_keys_write_in_place_keeping_comments() {
+        let (home, paths) = temp_paths("unset");
+        std::fs::create_dir_all(&paths.config).unwrap();
+        let mine = "# mine\ndefault_effort = \"high\" # hard\n\n[local]\nport = 8080 # fixed\n\
+                    \n# the proxy\n[providers.work-proxy]\ntype = \"openai-compatible\"\n\
+                    base_url = \"http://p/v1\"\n";
+        std::fs::write(paths.config_file(), mine).unwrap();
+        unset(&paths, "default_effort").unwrap();
+        unset(&paths, "local.port").unwrap();
+        unset(&paths, "providers.work-proxy").unwrap();
+        // Not there: no error.
+        unset(&paths, "providers.work-proxy").unwrap();
+        let s = |c: &[&str]| c.iter().map(|c| c.to_string()).collect::<Vec<_>>();
+        set_keys(&paths, "app.palette", Some(&s(&["cmd+shift+p"]))).unwrap();
+        set_keys(&paths, "turn.stop", Some(&[])).unwrap();
+        set_keys(
+            &paths,
+            "session.switcher",
+            Some(&s(&["ctrl+tab", "ctrl+`"])),
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(paths.config_file()).unwrap();
+        assert_eq!(
+            text,
+            "# mine\n\n[local]\n\n# the proxy\n\n[keys]\n\"app.palette\" = \"cmd+shift+p\"\n\
+             \"turn.stop\" = []\n\"session.switcher\" = [\"ctrl+tab\", \"ctrl+`\"]\n"
+        );
+        let cfg = get(&paths).0;
+        assert_eq!(cfg.default_effort, None);
+        assert_eq!(cfg.local.port, None);
+        assert!(cfg.providers.get("work-proxy").is_none());
+        assert_eq!(cfg.keys["app.palette"].chords(), ["cmd+shift+p"]);
+        // Back to the default: the entry goes.
+        set_keys(&paths, "app.palette", None).unwrap();
+        assert!(!get(&paths).0.keys.contains_key("app.palette"));
+        for bad in ["ui.colour", "providers.a.b", "context.nope"] {
+            assert!(matches!(unset(&paths, bad), Err(SetError::Key(_))), "{bad}");
+        }
+        assert_eq!(
+            unset(&paths, "ui.colour").unwrap_err().to_string(),
+            "`ui.colour` is not a setting (the keys are those of config.toml, see docs/config.md)"
+        );
+        // Whole tables of the schema, and `keys`, may go.
+        unset(&paths, "keys").unwrap();
+        unset(&paths, "context").unwrap();
+        assert!(get(&paths).0.keys.is_empty());
         let _ = std::fs::remove_dir_all(&home);
     }
 

@@ -191,10 +191,19 @@ fn section(lines: &[String], table: Option<&str>) -> Option<(usize, usize)> {
     }
 }
 
+/// A key as TOML writes it: bare when it can be, quoted otherwise (`"app.palette"`).
+fn toml_key(key: &str) -> String {
+    let bare = !key.is_empty()
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if bare { key.to_string() } else { quote(key) }
+}
+
 /// `text` with `key = value` set at the top level (`table = None`) or in `[table]`. A
 /// line that already sets it keeps its indentation and its trailing comment.
 fn with_value(text: &str, table: Option<&str>, key: &str, value: &toml::Value) -> String {
-    let line = format!("{key} = {value}");
+    let line = format!("{} = {value}", toml_key(key));
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
     let Some((start, end)) = section(&lines, table) else {
         // A new table at the end of the file.
@@ -270,6 +279,208 @@ pub fn set_string(
     value: &str,
 ) -> Result<(), ConfigError> {
     set_value(paths, table, key, toml::Value::String(value.to_string()))
+}
+
+/// `[a.b]` and `[[a.b]]` -> `a.b`.
+fn any_header_name(line: &str) -> Option<String> {
+    let t = line.trim();
+    let t = t.split('#').next().unwrap_or(t).trim();
+    let inner = t
+        .strip_prefix("[[")
+        .and_then(|s| s.strip_suffix("]]"))
+        .or_else(|| t.strip_prefix('[').and_then(|s| s.strip_suffix(']')))?;
+    Some(
+        inner
+            .split('.')
+            .map(|s| s.trim().trim_matches('"'))
+            .collect::<Vec<_>>()
+            .join("."),
+    )
+}
+
+/// The lines `first..=last` that `key = value` takes in the lines `start..end`, the value
+/// running on when it is an array or a multi-line string. `Err` when it does not end.
+fn key_span(
+    text: &str,
+    lines: &[String],
+    (start, end): (usize, usize),
+    key: &str,
+) -> Result<Option<(usize, usize)>, ()> {
+    let Some(i) = (start..end).find(|&i| key_of(&lines[i]) == Some(key)) else {
+        return Ok(None);
+    };
+    let line_start: usize = text.split_inclusive('\n').take(i).map(str::len).sum();
+    let b = text.as_bytes();
+    let mut at = line_start + lines[i].find('=').ok_or(())? + 1;
+    while b.get(at).is_some_and(|c| *c == b' ' || *c == b'\t') {
+        at += 1;
+    }
+    let close = match b.get(at) {
+        Some(b'[') => array_end(b, at).ok_or(())?.0,
+        Some(&q @ (b'"' | b'\'')) if b.get(at + 1) == Some(&q) && b.get(at + 2) == Some(&q) => {
+            let delim = &text[at..at + 3];
+            at + 3 + text[at + 3..].find(delim).ok_or(())?
+        }
+        _ => at,
+    };
+    Ok(Some((i, text[..close].matches('\n').count())))
+}
+
+/// The lines joined again, two blank lines where something was taken out made one, and
+/// none left at the end.
+fn join_lines(mut lines: Vec<String>) -> String {
+    let mut i = 1;
+    while i < lines.len() {
+        if lines[i].trim().is_empty() && lines[i - 1].trim().is_empty() {
+            lines.remove(i);
+        } else {
+            i += 1;
+        }
+    }
+    while lines.last().is_some_and(|l| l.trim().is_empty()) {
+        lines.pop();
+    }
+    if lines.is_empty() {
+        return String::new();
+    }
+    let mut out = lines.join("\n");
+    out.push('\n');
+    out
+}
+
+/// `text` without `key` (and its value, over as many lines as it takes) at the top level
+/// (`table = None`) or in `[table]`. The key may have dots of its own: `[keys]`'s
+/// `"app.palette"`. Every other line stays, comments included; a missing key changes
+/// nothing. `Err` when its value cannot be followed to its end.
+pub fn unset_in(text: &str, table: Option<&str>, key: &str) -> Result<String, String> {
+    let lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let Some(span) = section(&lines, table) else {
+        return Ok(text.to_string());
+    };
+    match key_span(text, &lines, span, key) {
+        Err(()) => Err(format!("could not take out {key}; edit the file by hand")),
+        Ok(None) => Ok(text.to_string()),
+        Ok(Some((first, last))) => {
+            let mut lines = lines;
+            lines.drain(first..=last);
+            Ok(join_lines(lines))
+        }
+    }
+}
+
+/// `text` without the table `name` (`providers.work-proxy`): its header and keys, and the
+/// tables under it. Comments and blank lines just before the next table are that table's,
+/// and stay.
+fn unset_table(text: &str, name: &str) -> String {
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let under = format!("{name}.");
+    let mut changed = false;
+    while let Some(h) = lines
+        .iter()
+        .position(|l| any_header_name(l).is_some_and(|n| n == name || n.starts_with(&under)))
+    {
+        let mut end = lines[h + 1..]
+            .iter()
+            .position(|l| is_header(l))
+            .map_or(lines.len(), |p| h + 1 + p);
+        while end > h + 1 && {
+            let t = lines[end - 1].trim();
+            t.is_empty() || t.starts_with('#')
+        } {
+            end -= 1;
+        }
+        lines.drain(h..end);
+        changed = true;
+    }
+    if changed {
+        join_lines(lines)
+    } else {
+        text.to_string()
+    }
+}
+
+/// `text` without the dotted `key`: a key of a table (`default_effort`, `local.port`), or
+/// a whole table and the tables under it (`providers.work-proxy`). Comments and layout
+/// are kept; a key that is not there changes nothing. `Err` when a value cannot be
+/// followed to its end.
+pub fn unset(text: &str, key: &str) -> Result<String, String> {
+    let (table, last) = match key.rsplit_once('.') {
+        Some((t, k)) => (Some(t), k),
+        None => (None, key),
+    };
+    let out = unset_in(text, table, last)?;
+    if out != text {
+        return Ok(out);
+    }
+    Ok(unset_table(text, key))
+}
+
+/// Edit config.toml with `edit` so that `path` (tables, then a key) is gone and nothing
+/// else changed. The result must parse and match the schema; otherwise nothing is
+/// written. A path that is not in the file is no error, and nothing is written.
+fn write_unset(
+    paths: &Paths,
+    path: &[&str],
+    edit: impl FnOnce(&str) -> Result<String, String>,
+) -> Result<(), ConfigError> {
+    let file = real_target(&paths.config_file());
+    let text = read_or_empty(&file)?;
+    let bad = |message: String| ConfigError::Parse {
+        path: file.display().to_string(),
+        message,
+    };
+    let mut expected: toml::Table = toml::from_str(&text).map_err(|e| bad(e.to_string()))?;
+    let Some((last, tables)) = path.split_last() else {
+        return Ok(());
+    };
+    let mut t = &mut expected;
+    for part in tables {
+        match t.get_mut(*part).and_then(toml::Value::as_table_mut) {
+            Some(next) => t = next,
+            None => return Ok(()),
+        }
+    }
+    if t.remove(*last).is_none() {
+        return Ok(());
+    }
+    let key = path.join(".");
+    let cannot = || bad(format!("could not take out {key}; edit the file by hand"));
+    let new_text = edit(&text).map_err(bad)?;
+    let new_doc: toml::Table = toml::from_str(&new_text).map_err(|e| bad(e.to_string()))?;
+    if pruned(new_doc) != pruned(expected) {
+        return Err(cannot());
+    }
+    parse(&new_text, &file)?;
+    write_atomic(&file, &new_text).map_err(|e| io_err(&file, e))
+}
+
+/// `doc` without its empty tables, which read as nothing set: `[providers]` with no table
+/// left under it is the same as none.
+fn pruned(doc: toml::Table) -> toml::Table {
+    doc.into_iter()
+        .filter_map(|(k, v)| match v {
+            toml::Value::Table(t) => {
+                let t = pruned(t);
+                (!t.is_empty()).then_some((k, toml::Value::Table(t)))
+            }
+            v => Some((k, v)),
+        })
+        .collect()
+}
+
+/// Take the dotted `key` out of config.toml, or a whole table ([`unset`]), keeping
+/// comments and layout. A key that is not there is no error.
+pub fn unset_key(paths: &Paths, key: &str) -> Result<(), ConfigError> {
+    let parts: Vec<&str> = key.split('.').collect();
+    write_unset(paths, &parts, |t| unset(t, key))
+}
+
+/// Take `key` of `[table]` out of config.toml, a key that may have dots of its own
+/// (`[keys]`'s `"app.palette"`), keeping comments and layout.
+pub fn unset_in_table(paths: &Paths, table: &str, key: &str) -> Result<(), ConfigError> {
+    let mut parts: Vec<&str> = table.split('.').collect();
+    parts.push(key);
+    write_unset(paths, &parts, |t| unset_in(t, Some(table), key))
 }
 
 /// The array whose `[` is at `b[open]`: the offset of its `]`, and where its last item (or
@@ -808,5 +1019,133 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&file).unwrap(), bad);
         }
         let _ = std::fs::remove_dir_all(p.config.parent().unwrap());
+    }
+
+    /// A config.toml as people write them: comments above and beside keys, a list over
+    /// several lines, a custom server with its headers, and a `[keys]` table.
+    const COMMENTED: &str = "# My LOW settings.\n\
+default_model = \"local/a\" # the usual one\n\
+default_effort = \"high\" # think hard\n\
+\n\
+[local]\n\
+# A fixed port for my firewall.\n\
+port = 8080\n\
+gpu_headroom_mib = 2048 # leave some\n\
+\n\
+[permissions]\n\
+allow = [\n\
+  \"read\", # always\n\
+  \"bash(cargo test*)\",\n\
+]\n\
+deny = [\"bash(rm -rf*)\"]\n\
+\n\
+# The office proxy.\n\
+[providers.work-proxy]\n\
+type = \"openai-compatible\"\n\
+base_url = \"http://proxy:8080/v1\"\n\
+\n\
+[providers.work-proxy.headers]\n\
+x-team = \"core\"\n\
+\n\
+# My own server, kept.\n\
+[providers.lab]\n\
+type = \"openai-compatible\"\n\
+base_url = \"http://lab:1234/v1\"\n\
+\n\
+[keys]\n\
+# Palette on one chord.\n\
+\"app.palette\" = \"cmd+shift+p\"\n\
+\"turn.stop\" = [] # never\n";
+
+    #[test]
+    fn unset_takes_out_a_key_or_a_table_and_keeps_every_comment() {
+        let out = unset(COMMENTED, "default_effort").unwrap();
+        assert_eq!(
+            out,
+            COMMENTED.replace("default_effort = \"high\" # think hard\n", "")
+        );
+        let out = unset(COMMENTED, "local.port").unwrap();
+        assert_eq!(out, COMMENTED.replace("port = 8080\n", ""));
+        assert!(out.contains("# A fixed port for my firewall.\ngpu_headroom_mib"));
+        // A list over several lines goes whole; its neighbours stay.
+        let out = unset(COMMENTED, "permissions.allow").unwrap();
+        assert!(
+            out.contains("[permissions]\ndeny = [\"bash(rm -rf*)\"]\n"),
+            "{out}"
+        );
+        assert!(!out.contains("cargo test"));
+        // A whole table, with the tables under it; the next table's comment stays.
+        let out = unset(COMMENTED, "providers.work-proxy").unwrap();
+        assert!(
+            !out.contains("work-proxy") && !out.contains("x-team"),
+            "{out}"
+        );
+        assert!(out.contains("# The office proxy.\n\n# My own server, kept.\n[providers.lab]\n"));
+        assert!(out.contains("base_url = \"http://lab:1234/v1\"\n"));
+        // A key with dots of its own, in `[keys]`.
+        let out = unset_in(COMMENTED, Some("keys"), "app.palette").unwrap();
+        assert!(out.ends_with("[keys]\n# Palette on one chord.\n\"turn.stop\" = [] # never\n"));
+        let out = unset_in(COMMENTED, Some("keys"), "turn.stop").unwrap();
+        assert!(
+            out.ends_with("\"app.palette\" = \"cmd+shift+p\"\n"),
+            "{out}"
+        );
+        // Not there: nothing changes.
+        for key in ["context.warn_pct", "providers.nothing", "ui"] {
+            assert_eq!(unset(COMMENTED, key).unwrap(), COMMENTED, "{key}");
+        }
+        // Every result still reads.
+        for key in [
+            "default_effort",
+            "local.port",
+            "permissions.allow",
+            "providers.work-proxy",
+        ] {
+            let out = unset(COMMENTED, key).unwrap();
+            assert!(toml::from_str::<toml::Table>(&out).is_ok(), "{key}:\n{out}");
+        }
+        // A value that does not end is not guessed at.
+        assert!(unset("[permissions]\nallow = [\n\"read\",\n", "permissions.allow").is_err());
+    }
+
+    #[test]
+    fn unset_writes_the_file_only_when_exactly_that_key_went() {
+        let p = paths("unset");
+        std::fs::create_dir_all(&p.config).unwrap();
+        std::fs::write(p.config_file(), COMMENTED).unwrap();
+        let read = || std::fs::read_to_string(p.config_file()).unwrap();
+        unset_key(&p, "default_effort").unwrap();
+        unset_key(&p, "providers.work-proxy").unwrap();
+        unset_in_table(&p, "keys", "app.palette").unwrap();
+        let text = read();
+        assert!(text.starts_with(
+            "# My LOW settings.\ndefault_model = \"local/a\" # the usual one\n\n[local]\n"
+        ));
+        let cfg = super::super::load_user(&p).unwrap();
+        assert_eq!(cfg.default_effort, None);
+        assert!(!cfg.providers.contains_key("work-proxy"));
+        assert!(cfg.providers.contains_key("lab"));
+        assert!(!cfg.keys.contains_key("app.palette"));
+        assert!(cfg.keys["turn.stop"].chords().is_empty());
+        // Not there: no error, and the file is as it was.
+        unset_key(&p, "default_effort").unwrap();
+        unset_key(&p, "providers.nothing").unwrap();
+        assert_eq!(read(), text);
+        // A key set another way than these edits follow is refused, and nothing changes.
+        std::fs::write(p.config_file(), "local.port = 8080\n").unwrap();
+        assert!(unset_key(&p, "local.port").is_err());
+        assert_eq!(read(), "local.port = 8080\n");
+        let _ = std::fs::remove_dir_all(p.config.parent().unwrap());
+    }
+
+    #[test]
+    fn keys_with_dots_are_written_quoted() {
+        let s = |v: &str| toml::Value::String(v.into());
+        let out = with_value("", Some("keys"), "app.palette", &s("cmd+shift+p"));
+        assert_eq!(out, "[keys]\n\"app.palette\" = \"cmd+shift+p\"\n");
+        let out = with_value(&out, Some("keys"), "app.palette", &s("cmd+j"));
+        assert_eq!(out, "[keys]\n\"app.palette\" = \"cmd+j\"\n");
+        let doc: toml::Table = toml::from_str(&out).unwrap();
+        assert_eq!(doc["keys"]["app.palette"].as_str(), Some("cmd+j"));
     }
 }
