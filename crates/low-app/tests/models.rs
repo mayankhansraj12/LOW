@@ -1256,3 +1256,57 @@ fn ready_again() -> low_types::LocalState {
         owned: true,
     }
 }
+
+#[test]
+fn bench_measures_a_model_and_shows_its_speeds() {
+    let (_, running) = fixture();
+    let mut h = harness(Page::new(loaded(running, Some("local/granite-4.2-3b"))));
+    h.run();
+    assert_outline(
+        &h,
+        &["granite-4.2-3b", "Running", "Stop", "Bench", "Details"],
+    );
+    click(&mut h, "Bench");
+    let spec = JobSpec::Bench {
+        model: "granite-4.2-3b".into(),
+    };
+    assert_eq!(
+        h.state().effects,
+        [Effect::StartJob {
+            spec: spec.clone(),
+            purpose: JobPurpose::Pull(spec.clone()),
+        }]
+    );
+    assert_outline(
+        &h,
+        &["granite-4.2-3b-Q4_K_M.gguf · 2.0 GB on disk · port 41231 · 32K context · Measuring…"],
+    );
+    // While it measures, Bench cannot be pressed again.
+    click(&mut h, "Bench");
+    assert!(h.state().effects.is_empty(), "{:?}", h.state().effects);
+    feed(
+        &mut h,
+        AppAction::Done(Outcome::JobStarted {
+            id: JobId(5),
+            purpose: JobPurpose::Pull(spec.clone()),
+        }),
+    );
+    host_job(
+        &mut h,
+        5,
+        JobEvent::Finished {
+            ok: true,
+            message: "Reads 412.5 tokens a second, writes 38.2".into(),
+            data: Some(serde_json::json!({
+                "model": "granite-4.2-3b", "read_tps": 412.5, "gen_tps": 18.4
+            })),
+        },
+    );
+    assert_outline(
+        &h,
+        &[
+            "Bench",
+            "granite-4.2-3b-Q4_K_M.gguf · 2.0 GB on disk · port 41231 · 32K context · read 413 tok/s · wrote 18.4 tok/s",
+        ],
+    );
+}

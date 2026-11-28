@@ -332,12 +332,25 @@ pub(crate) fn model_card(
             if state == ModelState::Stopped {
                 ui.add(fit_chip(m.fit));
             }
-            // Buttons at the right, in reading order (6.5's table).
+            // Buttons at the right, in reading order (6.5's table). Bench measures the
+            // model's speeds, waiting for a session's turn to end first.
+            let benching = s.benching(&m.id);
+            let bench = || {
+                (
+                    Button::new("Bench")
+                        .small()
+                        .loading(benching)
+                        .enabled(!benching)
+                        .tooltip("Measure how fast this model reads and writes on this computer"),
+                    Some(ModelsAction::bench(&m.id)),
+                )
+            };
             let mut buttons: Vec<(Button, Option<ModelsAction>)> = Vec::new();
             match &state {
                 ModelState::Running => {
                     let stop = users.is_empty().then(|| ModelsAction::Stop(m.id.clone()));
                     buttons.push((Button::new("Stop").small().icon(Icon::Stop), stop));
+                    buttons.push(bench());
                     if details {
                         buttons.push((
                             Button::new("Details").small().icon(Icon::ChevronRight),
@@ -350,6 +363,7 @@ pub(crate) fn model_card(
                         Button::new("Run").primary().small().icon(Icon::Play),
                         Some(ModelsAction::Run(m.id.clone())),
                     ));
+                    buttons.push(bench());
                     if !s.is_default(m) {
                         buttons.push((
                             Button::new("Make default").ghost().small(),
@@ -399,6 +413,10 @@ pub(crate) fn model_card(
             }
             (ModelState::Failed(e), _) => meta.push(e.clone()),
             _ => {}
+        }
+        // Its speeds as Bench measured them, or that it measures now.
+        if let Some(b) = s.bench_note(&m.id) {
+            meta.push(b);
         }
         text(ui, &meta.join(" · "), Type::Small, c.text_muted);
         // A stopped model's plan: the thin bar with what it would use (5.10).
