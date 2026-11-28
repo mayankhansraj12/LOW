@@ -9,8 +9,15 @@ use low_core::host::Host;
 use low_types::{JobSpec, OpenSession, ProjectId, SessionId};
 use low_view::app::{AppAction, Effect, HostChange, JobPurpose, Notification, Outcome};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tokio::sync::mpsc;
+
+/// What llama-server said about this machine's devices, kept for the life of the app so
+/// the model overview runs it at most every few minutes.
+fn devices() -> &'static low_core::models::Devices {
+    static DEVICES: OnceLock<low_core::models::Devices> = OnceLock::new();
+    DEVICES.get_or_init(Default::default)
+}
 
 /// File and folder dialogs (the operating system's own in the app, a script in tests).
 pub trait Picker: Send + Sync {
@@ -193,6 +200,45 @@ impl Executor {
             Effect::PickServerBinary => {
                 return Some(Outcome::ServerBinaryPicked(self.picker.pick_program()));
             }
+            Effect::LoadModels => self.models_overview(),
+            Effect::LoadDownloads => self.blocking(|h, _| Outcome::Unfinished(h.unfinished_jobs())),
+            Effect::RunModel(model) => {
+                let (host, bus) = (self.host.clone(), self.bus.clone());
+                self.rt.spawn(async move {
+                    let result = host.run_local(&model).await.map_err(|e| e.to_string());
+                    bus.action(AppAction::Done(Outcome::Server {
+                        model,
+                        started: true,
+                        result,
+                    }));
+                });
+            }
+            Effect::StopModel(model) => {
+                let (host, bus) = (self.host.clone(), self.bus.clone());
+                self.rt.spawn(async move {
+                    let result = host
+                        .stop_local(&model)
+                        .await
+                        .map(|_| ())
+                        .map_err(|e| format!("{e:#}"));
+                    bus.action(AppAction::Done(Outcome::Server {
+                        model,
+                        started: false,
+                        result,
+                    }));
+                });
+            }
+            Effect::ListFiles { key, spec } => {
+                let (host, bus) = (self.host.clone(), self.bus.clone());
+                self.rt.spawn(async move {
+                    let result = host
+                        .plan_pull(&spec)
+                        .await
+                        .map(|p| low_core::models::repo_files(&p))
+                        .map_err(|e| format!("{e:#}"));
+                    bus.action(AppAction::Done(Outcome::Files { key, result }));
+                });
+            }
             e @ (Effect::StoreKey { .. }
             | Effect::AddProvider { .. }
             | Effect::AddLocalModel(_)
@@ -239,6 +285,25 @@ impl Executor {
             Effect::Request(_) => {}
         }
         None
+    }
+
+    /// The model manager's overview, as the bridge's `models.overview` makes it.
+    fn models_overview(&self) {
+        let (host, bus) = (self.host.clone(), self.bus.clone());
+        self.rt.spawn(async move {
+            let cfg = host.config();
+            let paths = host.paths().clone();
+            let machine = host.machine();
+            let overview = low_core::models::overview(&cfg, &paths, machine.as_ref(), devices())
+                .await
+                .map(Box::new)
+                .map_err(|e| e.to_string());
+            bus.action(AppAction::Done(Outcome::Models {
+                overview,
+                default_model: cfg.default_model.clone(),
+                models_dir: low_core::config::Paths::pretty(&paths.models_dir()),
+            }));
+        });
     }
 
     fn open(&self, request: OpenSession) {
