@@ -715,6 +715,20 @@ impl Place {
     }
 }
 
+/// Whether a record passes `q`'s filters (its dates as given, `YYYY-MM-DD`).
+pub(super) fn records_filter(q: &UsageRecordsQuery) -> impl Fn(&UsageRecord) -> bool + '_ {
+    let f = Filter::new(
+        q.from.as_deref().unwrap_or("0000-01-01"),
+        q.to.as_deref().unwrap_or("9999-12-31"),
+        q.project.as_deref(),
+        q.provider.as_deref(),
+        q.model.as_deref(),
+        q.kind,
+        q.session.as_ref().map(|s| s.0.as_str()),
+    );
+    move |r| f.record(r)
+}
+
 pub(super) fn records(store: &Store, q: &UsageRecordsQuery) -> io::Result<UsagePage> {
     let limit = match q.limit {
         0 => PAGE,
