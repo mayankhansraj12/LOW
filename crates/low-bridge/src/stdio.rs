@@ -117,12 +117,73 @@ impl Permit {
 
 /// Serve the protocol on stdin and stdout until stdin closes or `shutdown` is answered,
 /// then close every session. stdout carries only protocol lines; logs go to stderr.
+///
+/// While it serves, it listens on the app socket (`low_core::ipc`): `low app` and `/app` in
+/// a terminal reach the Mac app through it, as `host.external`.
 pub async fn serve_stdio(cfg: BridgeConfig) -> anyhow::Result<()> {
-    serve(cfg, tokio::io::stdin(), tokio::io::stdout()).await
+    serve_with(cfg, tokio::io::stdin(), tokio::io::stdout(), true).await
 }
 
-/// [`serve_stdio`] on any pair of streams (tests use `tokio::io::duplex`).
+/// [`serve_stdio`] on any pair of streams (tests use `tokio::io::duplex`), without the
+/// app socket.
 pub async fn serve<R, W>(cfg: BridgeConfig, input: R, output: W) -> anyhow::Result<()>
+where
+    R: AsyncRead + Unpin + Send + 'static,
+    W: AsyncWrite + Unpin + Send + 'static,
+{
+    serve_with(cfg, input, output, false).await
+}
+
+/// How the Mac app names itself on the app socket.
+const MAC_APP: &str = "LOW.app";
+
+/// Listen on the app socket for `bridge`: a handed-over server is adopted, a named folder
+/// becomes a project, and the request goes to the app as `host.external`. `None` when
+/// another app listens already.
+pub(crate) async fn listen_for_others(bridge: &Bridge) -> Option<low_core::ipc::Listener> {
+    use low_core::ipc::{self, IpcReply};
+    let ctx = bridge.ctx.clone();
+    let paths = ctx.host.paths().clone();
+    let on = move |msg: ipc::IpcMsg| {
+        let Some(request) = msg.request() else {
+            return IpcReply::ok(MAC_APP);
+        };
+        if let low_types::ExternalRequest::Open {
+            project,
+            owned_server,
+            ..
+        } = &request
+        {
+            if let Some(model) = owned_server {
+                ctx.host.local_hub().adopt(model);
+            }
+            if let Some(folder) = project
+                && let Err(e) = ctx.host.add_project(folder)
+            {
+                return IpcReply::refused(
+                    MAC_APP,
+                    format!("cannot open {}: {e}", folder.display()),
+                );
+            }
+        }
+        ctx.raise(AppEvent::External(request));
+        IpcReply::ok(MAC_APP)
+    };
+    match ipc::listen(&paths, on).await {
+        Ok(l) => Some(l),
+        Err(e) => {
+            tracing::warn!("other LOW programs cannot reach this app: {e}");
+            None
+        }
+    }
+}
+
+async fn serve_with<R, W>(
+    cfg: BridgeConfig,
+    input: R,
+    output: W,
+    listen: bool,
+) -> anyhow::Result<()>
 where
     R: AsyncRead + Unpin + Send + 'static,
     W: AsyncWrite + Unpin + Send + 'static,
@@ -130,6 +191,11 @@ where
     let (tx, rx) = mpsc::channel::<Line>(OUT_QUEUE);
     let out = Out::Acked(tx);
     let bridge = Bridge::start_with(cfg, out.clone());
+    let listener = if listen {
+        listen_for_others(&bridge).await
+    } else {
+        None
+    };
     tokio::spawn(write_lines(rx, output));
     let mut input = BufReader::new(input);
     let mut stopped = bridge.stopped();
@@ -153,6 +219,7 @@ where
             }
         }
     }
+    drop(listener);
     if !bridge.is_shut_down() {
         // End of input: the same as `shutdown`, without the reply.
         bridge.shutdown().await;
@@ -368,5 +435,57 @@ impl Forwarder {
                     .push_back(AppEvent::Status { id, status, detail });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use low_core::config::Paths;
+    use low_core::host::HostConfig;
+    use low_core::ipc::{self, IpcMsg};
+
+    /// `low app PATH` while the Mac app runs: its host answers on the app socket, knows the
+    /// folder as a project and tells the app with `host.external`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_host_listens_for_other_processes_and_tells_the_app() {
+        let home = std::env::temp_dir().join(format!("low-bx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("project")).unwrap();
+        let h = home.clone();
+        let paths = Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None);
+        let mut host = HostConfig::new(paths.clone());
+        host.key_store = Some(Arc::new(low_core::secrets::MemoryKeyStore::new()));
+        let (tx, mut rx) = mpsc::channel(64);
+        let bridge = Bridge::start(BridgeConfig { host, mock: None }, tx);
+        let listener = listen_for_others(&bridge).await.expect("it listens");
+
+        let folder = std::fs::canonicalize(home.join("project")).unwrap();
+        let open = IpcMsg::open(Some(folder.clone()), None, Some("tiny".into()));
+        let reply = ipc::send(&paths, &open).await.unwrap();
+        assert!(reply.ok);
+        assert_eq!(reply.app, "LOW.app");
+        assert!(bridge.host().projects().iter().any(|p| p.path == folder));
+        let line = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let l = rx.recv().await.expect("a line");
+                if l.contains("host.external") {
+                    return l;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(v["params"]["kind"], "open");
+        assert_eq!(v["params"]["project"], folder.display().to_string());
+        assert_eq!(v["params"]["owned_server"], "tiny");
+
+        // A folder that is not there is refused, and the app hears nothing of it.
+        let gone = IpcMsg::open(Some(home.join("gone")), None, None);
+        assert!(!ipc::send(&paths, &gone).await.unwrap().ok);
+        drop(listener);
+        bridge.shutdown().await;
+        let _ = std::fs::remove_dir_all(&home);
     }
 }
