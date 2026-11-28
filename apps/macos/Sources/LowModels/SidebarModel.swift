@@ -40,6 +40,9 @@ public struct SessionItem: Hashable, Sendable {
     public var isArchived: Bool
     /// A turn runs (archiving or quitting asks first, 7.8).
     public var isWorking: Bool
+    /// While searching: the title's letters the query matched, as positions of its
+    /// Unicode scalars ("New session" for an empty title), drawn in `text_strong`.
+    public var matched: [Int] = []
 }
 
 /// One line of the sidebar's list.
@@ -260,7 +263,12 @@ public enum SidebarContent: Hashable, Sendable {
                 out += (archived[project.id] ?? []).map { item($0, project, archived: true) }
             }
             if searching {
-                out = out.filter { SidebarModel.matches(query, $0.title) }
+                out = out.compactMap { item in
+                    guard let match = SidebarModel.match(query, item.title) else { return nil }
+                    var item = item
+                    item.matched = match.positions
+                    return item
+                }
             }
             return out
         }
@@ -367,8 +375,13 @@ public enum SidebarContent: Hashable, Sendable {
     /// Whether a title matches a search, by the shared fuzzy scorer (6.1.1). The rows keep
     /// their order: the sidebar filters, it does not rank.
     public nonisolated static func matches(_ query: String, _ title: String) -> Bool {
+        match(query, title) != nil
+    }
+
+    /// The match of a search in a title, with the letters it matched.
+    public nonisolated static func match(_ query: String, _ title: String) -> Fuzzy.Match? {
         let shown = title.isEmpty ? "New session" : title
-        return Fuzzy.match(query.trimmingCharacters(in: .whitespaces), in: shown) != nil
+        return Fuzzy.match(query.trimmingCharacters(in: .whitespaces), in: shown)
     }
 
     // MARK: Changing what is shown

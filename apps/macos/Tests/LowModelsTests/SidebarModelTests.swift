@@ -263,6 +263,15 @@ struct SidebarModelTests {
             lines(model.content(now: shellNow)) == [
                 "v api-server", "  idle Fix flaky parser test | granite-4.2-3b · 1 turn | 2m",
             ])
+        // The matched letters, for the row to draw in `text_strong`: F, p and t.
+        guard case .items(let items) = model.content(now: shellNow),
+            case .session(let row)? = items.last
+        else {
+            Issue.record("no row")
+            return
+        }
+        let title: [Character] = Array("Fix flaky parser test")
+        #expect(row.matched.map { String(title[$0]) } == ["F", "p", "t"])
         model.search = "DRAFT"
         #expect(lines(model.content(now: shellNow)).first == "v notes")
         model.search = "xyz"

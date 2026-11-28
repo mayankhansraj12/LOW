@@ -59,6 +59,7 @@ public struct SessionListRow: View {
     let detail: String?
     let isSelected: Bool
     let isUnread: Bool
+    let matched: [Int]
     let menu: [MenuEntry]
     let action: () -> Void
     @State private var isHovered = false
@@ -71,11 +72,13 @@ public struct SessionListRow: View {
     ///   - line2: the second line as 5.13 words it for the state ("Needs approval · edit
     ///     tests/parser.rs").
     ///   - detail: the host's few words for the state (11.4, D1), for the spoken value.
+    ///   - matched: while searching, the title's matched letters (positions of its
+    ///     Unicode scalars), drawn in `text_strong` (6.1.1).
     ///   - menu: the session's context menu, also behind its `more` button.
     public init(
         title: String, state: StatusKind, line2: String, time: String, project: String,
         detail: String? = nil, isSelected: Bool = false, isUnread: Bool = false,
-        menu: [MenuEntry] = [], action: @escaping () -> Void
+        matched: [Int] = [], menu: [MenuEntry] = [], action: @escaping () -> Void
     ) {
         self.title = title
         self.state = state
@@ -85,6 +88,7 @@ public struct SessionListRow: View {
         self.detail = detail
         self.isSelected = isSelected
         self.isUnread = isUnread
+        self.matched = matched
         self.menu = menu
         self.action = action
     }
@@ -171,7 +175,7 @@ public struct SessionListRow: View {
             StatusGlyph(state).lineBox(.ui)
             VStack(alignment: .leading, spacing: Tokens.Space.sp2) {
                 HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.sp8) {
-                    Text(SessionListRow.shownTitle(title))
+                    Text(titleText(matchedIn: role(.textStrong)))
                         .lowFont(style.role)
                         .foregroundStyle(look.color(role(style.color)))
                         .lineLimit(1)
@@ -194,6 +198,21 @@ public struct SessionListRow: View {
         .padding(.leading, Tokens.Space.sp6)
         .padding(.trailing, Tokens.Space.sp8)
         .frame(height: look.size.sessionRow)
+    }
+}
+
+extension SessionListRow {
+    /// The title, its matched letters in `role`.
+    fileprivate func titleText(matchedIn role: ColorRole) -> AttributedString {
+        let shown = SessionListRow.shownTitle(title)
+        var text = AttributedString(shown)
+        let scalars = shown.unicodeScalars
+        for position in matched where position >= 0 && position < scalars.count {
+            let start = scalars.index(scalars.startIndex, offsetBy: position)
+            guard let range = Range(start..<scalars.index(after: start), in: text) else { continue }
+            text[range].foregroundColor = look.color(role)
+        }
+        return text
     }
 }
 
