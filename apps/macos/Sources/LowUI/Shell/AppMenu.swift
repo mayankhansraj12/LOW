@@ -189,24 +189,6 @@ public enum AppMenu {
         .settings, .shortcuts, .nextPane, .previousPane, .zoomIn, .zoomOut, .zoomReset, .quit,
     ]
 
-    /// The second chords of 7.1 for global actions (⇧⌘P, ⌃⇧Tab). A menu item has one key
-    /// equivalent, so the app catches these itself.
-    public static func alternates(_ keymap: Keymap) -> [(chord: KeyChord, command: AppCommand)] {
-        var out: [(KeyChord, AppCommand)] = []
-        for item in items {
-            guard let action = item.action, keymap.overrides[action.rawValue] == nil,
-                let alternate = action.alternateChord, globalActions.contains(action)
-            else { continue }
-            out.append((alternate, item.command))
-        }
-        return out
-    }
-
-    /// The command a key press runs as a second chord, if any.
-    public static func alternate(for chord: KeyChord, keymap: Keymap) -> AppCommand? {
-        alternates(keymap).first { $0.chord == chord }?.command
-    }
-
     // MARK: Running
 
     /// Whether the item can run now.
@@ -242,12 +224,16 @@ public enum AppMenu {
 
     /// Run a command. `openSettings` and `quit` are the app's.
     @MainActor public static func perform(
-        _ command: AppCommand, on model: AppModel, openSettings: () -> Void = {},
-        quit: () -> Void = {}
+        _ command: AppCommand, on model: AppModel, openSettings: @escaping () -> Void = {},
+        quit: @escaping () -> Void = {}
     ) {
         let selected = model.selection
         switch command {
-        case .settings, .shortcuts:
+        case .settings:
+            openSettings()
+        case .shortcuts:
+            // The list of shortcuts is Settings › Keybindings (7.1).
+            model.settings.open(.keybindings)
             openSettings()
         case .quit:
             quit()
@@ -276,7 +262,10 @@ public enum AppMenu {
         case .compactDensity:
             model.setCompact(!model.display.compact)
         case .palette:
-            model.togglePalette()
+            // ⌘K and ⇧⌘P reach the palette's own key monitor first; this is the menu's click.
+            model.togglePalette { target in
+                PaletteRoute.perform(target, on: model, openSettings: openSettings, quit: quit)
+            }
         case .searchSessions:
             model.focusSearch()
         case .models:

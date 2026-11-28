@@ -80,21 +80,3 @@ extension View {
         }
     }
 }
-
-/// The second chords of 7.1's global actions (⇧⌘P for the palette, ⌃⇧Tab for the
-/// switcher): a menu item takes one key equivalent, so the app catches these before any
-/// view does.
-@MainActor enum AlternateKeys {
-    private static var monitor: Any?
-
-    static func install(_ model: AppModel) {
-        guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak model] event in
-            guard let model, let chord = KeyChord(event: event),
-                let command = AppMenu.alternate(for: chord, keymap: model.keymap)
-            else { return event }
-            AppMenu.perform(command, on: model)
-            return nil
-        }
-    }
-}

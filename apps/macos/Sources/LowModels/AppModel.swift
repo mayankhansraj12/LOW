@@ -623,6 +623,16 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         }
     }
 
+    /// The palette's "Change model": the session on screen moves to another model.
+    public func setModel(_ ref: ModelRef) async {
+        guard let id = selection else { return }
+        do {
+            try await client.op(id, .setModel(ref))
+        } catch {
+            toast(error)
+        }
+    }
+
     // MARK: Moving between sessions
 
     /// The session rows as the sidebar draws them, top to bottom.
@@ -704,11 +714,6 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         window.setTab(tab, for: selection)
     }
 
-    /// ⌘K: open or close the command palette.
-    public func togglePalette() {
-        palette = palette == nil ? PaletteModel(client: client, env: env) : nil
-    }
-
     /// ⇧⌘M.
     public func openModels() {
         guard route != .onboarding else { return }
@@ -730,6 +735,12 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
 
     public func zoomReset() {
         setDisplay(DisplayPrefs(textScale: 1, compact: display.compact))
+    }
+
+    /// The palette's "Text size" (6.6): one of the six steps.
+    public func setTextScale(_ scale: Double) {
+        let step = DisplayPrefs.textScaleSteps.min { abs($0 - scale) < abs($1 - scale) } ?? 1
+        setDisplay(DisplayPrefs(textScale: step, compact: display.compact))
     }
 
     public func setCompact(_ compact: Bool) {

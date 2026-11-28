@@ -1,3 +1,4 @@
+import AppKit
 import LowModels
 import LowProtocol
 import SwiftUI
@@ -11,6 +12,7 @@ import SwiftUI
 public struct WorkspaceView: View {
     let model: AppModel
     @Environment(\.look) private var look
+    @Environment(\.openSettings) private var openSettings
 
     public init(model: AppModel) {
         self.model = model
@@ -36,7 +38,12 @@ public struct WorkspaceView: View {
             WorkspaceDetail(model: model)
         }
         .overlay { ToastsOverlay(model: model) }
-        .paletteOverlay(model) { _ in }
+        // Over the toasts (4.3); its keys are taken before any view's, the terminal's too.
+        .paletteOverlay(model) { [openSettings] target in
+            PaletteRoute.perform(
+                target, on: model, openSettings: { openSettings() },
+                quit: { NSApplication.shared.terminate(nil) })
+        }
         .confirmationDialog(
             model.confirmation?.title ?? "",
             isPresented: Binding(

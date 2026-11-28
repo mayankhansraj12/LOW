@@ -35,7 +35,6 @@ struct LowApp: App {
             RootView(model: model)
                 .onAppear {
                     delegate.model = model
-                    AlternateKeys.install(model)
                     selfTest?.windowAppeared()
                 }
                 .task {
