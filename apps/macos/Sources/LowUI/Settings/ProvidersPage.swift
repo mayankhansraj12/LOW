@@ -148,8 +148,9 @@ private struct ProviderRow: View {
                 LowButton("Retry", size: .small) {
                     Task { await model.listModels(provider.id) }
                 }
-                LowButton("Remove", variant: .danger, size: .small) {}
-                    .disabled(true, reason: SettingsModel.serverRemovalReason)
+                LowButton("Remove", variant: .danger, size: .small) {
+                    Task { await model.removeServer(provider.id) }
+                }
             case .account:
                 EmptyView()
             }

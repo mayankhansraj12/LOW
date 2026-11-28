@@ -439,6 +439,8 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         if key == "default_model", settings.writeError == nil, let model = settings.string(key) {
             defaultModelChanged(to: model)
         }
+        // A server removed: its models leave the pickers.
+        if key == "providers" { modelChoices.refresh() }
         if key.hasPrefix("app.notify.") {
             notifications.prefs = NotifyPrefs(
                 Settings(file: "", exists: true, config: settings.config))

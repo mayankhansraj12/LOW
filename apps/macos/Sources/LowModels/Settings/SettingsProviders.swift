@@ -420,10 +420,29 @@ extension SettingsModel {
         serverDraft = nil
     }
 
-    /// Why a custom server cannot be removed here: `settings.set` sets keys and cannot take
-    /// a `[providers.<id>]` table out of config.toml.
-    public static let serverRemovalReason =
-        "Take its [providers] table out of config.toml to remove it."
+    /// "Remove" on a custom server: its `[providers.<id>]` table leaves config.toml
+    /// (`settings.unset`), and its key, when it has one stored, goes too.
+    public func removeServer(_ id: String) async {
+        writeError = nil
+        do {
+            try await client.unsetSetting("providers.\(id)")
+        } catch {
+            writeError = Self.message(error)
+            return
+        }
+        if keys.contains(where: { $0.provider == id && [.keychain, .file].contains($0.source) }) {
+            try? await client.removeKey(provider: id)
+        }
+        if serverDraft?.name == id { serverDraft = nil }
+        servers[id] = nil
+        if let fresh = try? await client.settings() {
+            settings = fresh
+            config = SettingsJSON.setting(
+                config, "providers", fresh.value("providers") ?? .object([:]))
+        }
+        await refreshKeys()
+        hooks.changed?("providers")
+    }
 
     /// Save the open server row: `type` first, then `base_url` (the file must parse after
     /// each write), then the key when one was typed; then ask the server for its models.

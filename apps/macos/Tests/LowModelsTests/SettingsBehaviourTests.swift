@@ -381,6 +381,37 @@ struct SettingsBehaviourTests {
             ])
     }
 
+    @Test("Remove takes a custom server's table out of config.toml, and its stored key")
+    func removeServer() async throws {
+        let (host, model) = try await SettingsFixture.playing { host in
+            host.on(RPC.SettingsUnset.self) { _ in Empty() }
+            host.on(RPC.KeysRemove.self) { _ in Empty() }
+            host.reply(
+                RPC.KeysStatus.self,
+                with: KeyList(keys: [KeyStatus(provider: "lab", source: .keychain)]))
+        }
+        await model.load()
+        var changed: [String] = []
+        model.hooks.changed = { changed.append($0) }
+        await model.removeServer("lab")
+        #expect(host.params(of: "settings.unset") == [["key": "providers.lab"]])
+        #expect(host.params(of: "keys.remove") == [["provider": "lab"]])
+        #expect(model.writeError == nil)
+        #expect(changed == ["providers"])
+
+        // A key from the environment stays; one the host refuses says why.
+        host.reply(
+            RPC.KeysStatus.self,
+            with: KeyList(keys: [KeyStatus(provider: "lab", source: .env, env: "LAB_KEY")]))
+        await model.load()
+        host.clearCalls()
+        await model.removeServer("lab")
+        #expect(host.params(of: "keys.remove").isEmpty)
+        host.fail("settings.unset", .io, "config.toml could not be written")
+        await model.removeServer("lab")
+        #expect(model.writeError == "config.toml could not be written")
+    }
+
     // MARK: Projects
 
     @Test("trusting a project asks first; not trusting applies at once")
