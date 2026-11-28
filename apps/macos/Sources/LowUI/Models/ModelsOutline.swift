@@ -87,7 +87,7 @@ public enum ModelsOutline {
     {
         let tabs = ModelsModel.Tab.allCases
         let switcher = Segmented<ModelsModel.Tab>.descriptor(
-            name: ModelsWords.viewSwitch, labels: tabs.map(\.label),
+            name: A11y.localModelsView, labels: tabs.map(\.label),
             selected: tabs.firstIndex(of: model.tab))
         let toggle = sidebar.map {
             [
@@ -132,7 +132,7 @@ public enum ModelsOutline {
 
     /// The machine card itself: a group named "This computer", its line the value.
     public static func machineCard(_ summary: ModelsModel.MachineSummary) -> A11yDescriptor {
-        A11yDescriptor(.group, ModelsWords.thisComputer, value: summary.line)
+        A11yDescriptor(.group, A11y.thisComputer, value: summary.line)
     }
 
     /// A model's card and its buttons.
@@ -145,7 +145,9 @@ public enum ModelsOutline {
 
     /// A card: a group named by the model's id; its value the chips, then the meta line.
     public static func cardGroup(_ card: ModelsModel.Card) -> A11yDescriptor {
-        A11yDescriptor(.group, card.id, value: cardChips(card).joined(separator: ", ") + meta(card))
+        A11yDescriptor(
+            .group, A11y.modelCard(card.id),
+            value: cardChips(card).joined(separator: ", ") + meta(card))
     }
 
     /// The chips of a card's title row: "Running" or the fit of a stopped model, and

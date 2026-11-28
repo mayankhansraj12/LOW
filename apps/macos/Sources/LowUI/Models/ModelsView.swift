@@ -60,7 +60,7 @@ struct ModelsHead: View {
                 .accessibility(ModelsOutline.title)
             Spacer(minLength: Tokens.Space.sp12)
             Segmented(
-                ModelsWords.viewSwitch, selection: $model.tab,
+                A11y.localModelsView, selection: $model.tab,
                 segments: ModelsModel.Tab.allCases.map { tab in
                     Segment(tab, tab.label, count: model.count(tab))
                 })

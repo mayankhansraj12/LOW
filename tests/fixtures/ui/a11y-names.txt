@@ -60,3 +60,24 @@ Command palette
 Search
 Results
 Terminal view
+Back to sessions
+General
+Appearance
+Providers
+Permissions
+Keybindings
+Projects
+Advanced
+About
+Search settings
+Step {n} of 3
+Local models view
+Installed
+Catalog
+Downloads
+Running
+This computer
+{model id}
+{provider}
+Use your ChatGPT plan
+Remember

@@ -27,7 +27,7 @@ use low_view::app::{
 use low_view::format;
 
 /// The accessible name of the view switch.
-pub const VIEW_SWITCH: &str = "Local models view";
+pub const VIEW_SWITCH: &str = names::LOCAL_MODELS_VIEW;
 
 /// The page body's padding and the gap between blocks (6.5).
 const BODY_PAD: f32 = 24.0;
@@ -187,9 +187,9 @@ fn machine_card(ui: &mut Ui, s: &ModelsState, out: &mut Vec<UiAction>) {
                 return;
             }
             // A group for its words (8.3); "Check again" is read after it.
-            crate::ui::widgets::group(ui, "This computer", |ui| {
+            crate::ui::widgets::group(ui, names::THIS_COMPUTER, |ui| {
                 ui.horizontal(|ui| {
-                    text(ui, "This computer", Type::UiMedium, c.text_strong);
+                    text(ui, names::THIS_COMPUTER, Type::UiMedium, c.text_strong);
                     if let Some(o) = &s.overview {
                         text(ui, &machine_line(o), Type::Ui, c.text_muted);
                     }

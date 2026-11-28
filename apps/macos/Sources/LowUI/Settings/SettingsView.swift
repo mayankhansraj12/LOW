@@ -76,7 +76,7 @@ struct SettingsNav: View {
     @Environment(\.look) private var look
 
     /// The search field's name and placeholder, as the mockup words it.
-    static let searchName = "Search settings"
+    static let searchName = A11y.searchSettings
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.sp2) {

@@ -44,7 +44,7 @@ enum OnboardingNames {
     static let keyField = "API key"
 
     static func stepper(_ step: OnboardingModel.Step) -> String {
-        "Step \(step.number) of \(OnboardingModel.Step.allCases.count)"
+        A11y.stepper(step.number)
     }
 }
 

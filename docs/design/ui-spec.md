@@ -3167,19 +3167,13 @@ Braces mark the parts that vary.
 | Command palette | dialog; text field; list | Command palette; Search; Results | |
 | Toast, banner | alert (errors, warnings) or status | {its text} | |
 | Terminal grid | text area | Terminal view | the visible text |
-
-Names settled in Wave 4 (12.5), to join the table above and `a11y-names.txt` together
-with both apps' name constants (12.3):
-
-| Element | Role | Name | Value or state |
-|---|---|---|---|
-| Settings navigation (6.4) | button | Back to sessions (egui only); General, Appearance, Providers, Local models, Permissions, Keybindings, Context, Projects, Advanced, About | selected |
+| Settings navigation (6.4): "Back to sessions" (egui only), then the ten sections | button | Back to sessions; General, Appearance, Providers, Local models, Permissions, Keybindings, Context, Projects, Advanced, About | selected |
 | Settings search | text field | Search settings | |
 | Onboarding stepper | group | Step {n} of 3 | the steps, "Welcome done, Model current, Project next" |
 | Model manager view switch | radio group; radios | Local models view; Installed, Catalog, Downloads, Running | checked; the count, "2 models" |
 | Machine card (6.5) | group | This computer | its line, "16 GB memory · Apple M5 · 10.6 GB usable for models" |
 | Model card (6.5) | group | {model id} | its chips and meta line, "Running, Default, port 51234, 64K context" |
-| Provider row (6.4) | group | {provider}: ChatGPT plan, Anthropic, OpenAI, OpenRouter, {server name}; the offer card: Use your ChatGPT plan | its status line, "Key in the keychain" |
+| Provider row (6.4), named by its provider (ChatGPT plan, Anthropic, OpenAI, OpenRouter, a server's name); the ChatGPT offer card | group | {provider}; Use your ChatGPT plan | its status line, "Key in the keychain" |
 | An approval card's diff preview | text area, read-only | Diff of {path} | as the diff view |
 | Send, for a `# ` note | button | Remember | |
 

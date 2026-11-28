@@ -41,12 +41,11 @@ struct SendStopButtons: View {
                     .help(IconButton.tooltip(A11y.stop, shortcut: keymap.chord(.stopTurn)))
             }
             if let button = controls.send {
-                // Its name stays "Send" for assistive technology (8.3); a note's is in its
-                // value and tooltip.
-                square(.send(enabled: button.enabled), icon: .arrowUp, name: A11y.send) { send() }
+                // "Send", or "Remember" while the composer holds a `# ` note (8.3).
+                let name = button.name == A11y.remember ? A11y.remember : A11y.send
+                square(.send(enabled: button.enabled), icon: .arrowUp, name: name) { send() }
                     .disabled(!button.enabled)
                     .help(button.tooltip)
-                    .accessibilityValue(Text(button.name == A11y.send ? "" : button.name))
             }
         }
     }

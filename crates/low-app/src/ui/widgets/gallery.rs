@@ -363,13 +363,13 @@ impl Gallery {
                 self.log.push(format!("view {}", self.view));
             }
             ui.add(Segmented::new(
-                "Local models view",
+                names::LOCAL_MODELS_VIEW,
                 &mut self.manager_view,
                 [
-                    Segment::new("Installed").count(3),
-                    Segment::new("Catalog"),
-                    Segment::new("Downloads").count(1),
-                    Segment::new("Running").enabled(false),
+                    Segment::new(names::INSTALLED).count(3),
+                    Segment::new(names::CATALOG),
+                    Segment::new(names::DOWNLOADS).count(1),
+                    Segment::new(names::RUNNING).enabled(false),
                 ],
             ));
             let mut v = 1;

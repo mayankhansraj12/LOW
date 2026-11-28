@@ -341,7 +341,7 @@ public enum ParityOutline {
     @MainActor static func models(_ model: ModelsModel, sidebar: Bool) -> [Line] {
         var out = nested(ModelsOutline.head(model, sidebar: sidebar))
         if let summary = model.machine, !model.isLooking, !summary.serverMissing {
-            out.append(Line(depth: 0, role: "group", name: ModelsWords.thisComputer))
+            out.append(Line(depth: 0, role: "group", name: A11y.thisComputer))
             out.append(Line(depth: 0, role: "button", name: ModelsWords.checkAgain))
         } else {
             out += kept(ModelsOutline.machine(model.machine, looking: model.isLooking))
@@ -409,7 +409,7 @@ public enum ParityOutline {
         }
         out.append(Line(depth: 0, role: "heading", name: model.section.title))
         guard model.section == .providers else { return out }
-        out.append(Line(depth: 0, role: "group", name: SignIn.cardTitle))
+        out.append(Line(depth: 0, role: "group", name: A11y.useYourChatGPTPlan))
         for account in model.accounts {
             for label in ProvidersPage.accountButtons(model, account) {
                 out.append(Line(depth: 1, role: "button", name: label))

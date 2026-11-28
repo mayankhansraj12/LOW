@@ -127,7 +127,7 @@ private struct ProviderRow: View {
         .settingsHighlight(model.isHighlighted("provider.\(provider.id)"))
         .id("provider.\(provider.id)")
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(provider.name))
+        .accessibilityLabel(Text(A11y.provider(provider.name)))
     }
 
     private var chip: String? {
@@ -227,7 +227,7 @@ private struct AccountsCard: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(SignIn.cardTitle))
+        .accessibilityLabel(Text(A11y.useYourChatGPTPlan))
         .chatGPTWelcome(isShown: model.welcome != nil) { model.dismissWelcome() }
     }
 }
@@ -292,7 +292,7 @@ private struct AccountRow: View {
         .settingsHighlight(model.isHighlighted("provider.\(provider.id)"))
         .id("provider.\(provider.id)")
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(provider.name))
+        .accessibilityLabel(Text(A11y.provider(provider.name)))
     }
 
     private var account: Account? {

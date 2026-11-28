@@ -1,5 +1,6 @@
 import Foundation
 import LowClient
+import LowModels
 import Testing
 
 @testable import LowUI
@@ -20,6 +21,32 @@ struct ComponentsNamesTests {
         let lines = try fixture()
         #expect(A11y.all == lines)
         #expect(Set(A11y.all).count == A11y.all.count)
+    }
+
+    /// LowModels sits below LowUI and cannot use `A11y`; the words it gives the views are
+    /// these names.
+    @Test("the models' words are the names of 8.3")
+    @MainActor func modelsWords() {
+        #expect(
+            SettingsSection.allCases.map(\.title) == [
+                A11y.general, A11y.appearance, A11y.providers, A11y.localModels,
+                A11y.permissions, A11y.keybindings, A11y.context, A11y.projects, A11y.advanced,
+                A11y.about,
+            ])
+        #expect(
+            ModelsModel.Tab.allCases.map(\.label) == [
+                A11y.installed, A11y.catalog, A11y.downloads, A11y.running,
+            ])
+        #expect(ModelsWords.viewSwitch == A11y.localModelsView)
+        #expect(ModelsWords.thisComputer == A11y.thisComputer)
+        #expect(SignIn.cardTitle == A11y.useYourChatGPTPlan)
+        #expect(SettingsNav.searchName == A11y.searchSettings)
+        #expect(OnboardingNames.stepper(.welcome) == "Step 1 of 3")
+        #expect(OnboardingModel.Step.allCases.count == 3)
+        let note = ComposerControls.of(ComposerSituation(text: "# run cargo fmt first"))
+        #expect(note.send?.name == A11y.remember)
+        let plain = ComposerControls.of(ComposerSituation(text: "fix it"))
+        #expect(plain.send?.name == A11y.send)
     }
 
     @Test("templates fill their parts and keep the rest")

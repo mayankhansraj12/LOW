@@ -127,6 +127,38 @@ public enum A11y {
     public static let results = "Results"
     /// Terminal grid.
     public static let terminalView = "Terminal view"
+    /// Settings' first navigation row in the egui app; the Mac app has a Settings window.
+    public static let backToSessions = "Back to sessions"
+    /// Settings navigation: the sections ("Local models" and "Context" are named above).
+    public static let general = "General"
+    public static let appearance = "Appearance"
+    public static let providers = "Providers"
+    public static let permissions = "Permissions"
+    public static let keybindings = "Keybindings"
+    public static let projects = "Projects"
+    public static let advanced = "Advanced"
+    public static let about = "About"
+    /// Settings search.
+    public static let searchSettings = "Search settings"
+    /// Onboarding stepper.
+    public static let stepperTemplate = "Step {n} of 3"
+    /// Model manager view switch.
+    public static let localModelsView = "Local models view"
+    /// Model manager view switch: its radios.
+    public static let installed = "Installed"
+    public static let catalog = "Catalog"
+    public static let downloads = "Downloads"
+    public static let running = "Running"
+    /// Machine card.
+    public static let thisComputer = "This computer"
+    /// Model card.
+    public static let modelCardTemplate = "{model id}"
+    /// Provider row.
+    public static let providerTemplate = "{provider}"
+    /// The ChatGPT offer card.
+    public static let useYourChatGPTPlan = "Use your ChatGPT plan"
+    /// Send, while the composer holds a `# ` note.
+    public static let remember = "Remember"
 
     /// Every name, in the order of the fixture.
     public static let all: [String] = [
@@ -140,7 +172,10 @@ public enum A11y {
         textTemplate, context, jumpToLatest, approvalNeeded, questionWaiting, pathTemplate,
         revertThisFile, revertAll, markAsReviewed, diffTemplate, todoTemplate, memory,
         progressTemplate, working, fits, tight, tooBig, commandPalette, search, results,
-        terminalView,
+        terminalView, backToSessions, general, appearance, providers, permissions, keybindings,
+        projects, advanced, about, searchSettings, stepperTemplate, localModelsView, installed,
+        catalog, downloads, running, thisComputer, modelCardTemplate, providerTemplate,
+        useYourChatGPTPlan, remember,
     ]
 
     /// A project row: "api-server, project".
@@ -201,6 +236,21 @@ public enum A11y {
     /// A progress bar: what it measures ("Downloading granite-4.2-8b").
     public static func progress(_ what: String) -> String {
         fill(progressTemplate, ["what it measures": what])
+    }
+
+    /// The onboarding stepper: "Step 2 of 3".
+    public static func stepper(_ n: Int) -> String {
+        fill(stepperTemplate, ["n": String(n)])
+    }
+
+    /// A model card: the model's id.
+    public static func modelCard(_ id: String) -> String {
+        fill(modelCardTemplate, ["model id": id])
+    }
+
+    /// A provider row: its provider's name ("Anthropic").
+    public static func provider(_ name: String) -> String {
+        fill(providerTemplate, ["provider": name])
     }
 
     /// Replaces each `{part}` of a template with its value; other text stays.

@@ -20,6 +20,7 @@ pub mod projects;
 pub mod providers;
 
 use crate::ui::UiCache;
+use crate::ui::a11y::names;
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme::{self, Fit, Look, Type, look};
 use crate::ui::widgets::{
@@ -190,7 +191,7 @@ fn nav(ui: &mut Ui, p: &mut Page) {
     if nav_row(
         ui,
         Icon::ChevronLeft,
-        "Back to sessions",
+        names::BACK_TO_SESSIONS,
         false,
         false,
         Some(Keys(vec![KeyCap::Word("Esc".into())])),
@@ -202,9 +203,9 @@ fn nav(ui: &mut Ui, p: &mut Page) {
     ui.add_space(look(ui).tokens().space.sp8);
     let mut q = p.s.query.clone();
     let r = ui.add(
-        TextField::new(&mut q, "Search settings")
+        TextField::new(&mut q, names::SEARCH_SETTINGS)
             .search()
-            .placeholder("Search settings"),
+            .placeholder(names::SEARCH_SETTINGS),
     );
     if r.changed() || q != p.s.query {
         p.send(SettingsAction::Search(q));

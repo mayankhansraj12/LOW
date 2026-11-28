@@ -12,6 +12,7 @@ pub mod project;
 pub mod welcome;
 
 use crate::ui::UiCache;
+use crate::ui::a11y::names;
 use crate::ui::icons::{self, Glyph, Icon};
 use crate::ui::theme::{self, Fit, Look, Type, look};
 use crate::ui::widgets::{self, Button, Menu};
@@ -186,7 +187,7 @@ fn stepper(ui: &mut Ui, band: Rect, step: Step, out: &mut Vec<UiAction>) {
     let mut x = band.center().x - total / 2.0;
     let whole = Rect::from_min_size(pos2(x, y - STEP_DOT / 2.0), vec2(total, STEP_DOT));
     let group = ui.interact(whole, ui.scope_id().with("stepper"), Sense::hover());
-    let name = format!("Step {} of {}", step.number(), Step::COUNT);
+    let name = names::fill(names::STEPPER, &[("n", &step.number().to_string())]);
     group.widget_info(|| WidgetInfo::labeled(Role::Group, true, &name));
     let child = ui.new_child(
         UiBuilder::new()

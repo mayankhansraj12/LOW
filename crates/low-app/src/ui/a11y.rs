@@ -103,9 +103,39 @@ pub mod names {
     pub const RESULTS: &str = "Results";
     /// The terminal grid.
     pub const TERMINAL_VIEW: &str = "Terminal view";
+    /// Settings' first navigation row, back to the workspace (egui only).
+    pub const BACK_TO_SESSIONS: &str = "Back to sessions";
+    /// The settings sections, in their order; "Local models" and "Context" are named above.
+    pub const GENERAL: &str = "General";
+    pub const APPEARANCE: &str = "Appearance";
+    pub const PROVIDERS: &str = "Providers";
+    pub const PERMISSIONS: &str = "Permissions";
+    pub const KEYBINDINGS: &str = "Keybindings";
+    pub const PROJECTS: &str = "Projects";
+    pub const ADVANCED: &str = "Advanced";
+    pub const ABOUT: &str = "About";
+    pub const SEARCH_SETTINGS: &str = "Search settings";
+    /// The onboarding stepper (a group).
+    pub const STEPPER: &str = "Step {n} of 3";
+    /// The model manager's view switch (a radio group) and its radios.
+    pub const LOCAL_MODELS_VIEW: &str = "Local models view";
+    pub const INSTALLED: &str = "Installed";
+    pub const CATALOG: &str = "Catalog";
+    pub const DOWNLOADS: &str = "Downloads";
+    pub const RUNNING: &str = "Running";
+    /// The machine card (a group).
+    pub const THIS_COMPUTER: &str = "This computer";
+    /// A model card (a group).
+    pub const MODEL_CARD: &str = "{model id}";
+    /// A provider row in Settings › Providers (a group).
+    pub const PROVIDER: &str = "{provider}";
+    /// The ChatGPT offer card (a group).
+    pub const USE_CHATGPT_PLAN: &str = "Use your ChatGPT plan";
+    /// Send, while the composer holds a `# ` note.
+    pub const REMEMBER: &str = "Remember";
 
     /// Every name, in the order of `tests/fixtures/ui/a11y-names.txt`.
-    pub const ALL: [&str; 62] = [
+    pub const ALL: [&str; 83] = [
         NEW_SESSION,
         SEARCH_SESSIONS,
         FILTER_SESSIONS,
@@ -168,6 +198,27 @@ pub mod names {
         SEARCH,
         RESULTS,
         TERMINAL_VIEW,
+        BACK_TO_SESSIONS,
+        GENERAL,
+        APPEARANCE,
+        PROVIDERS,
+        PERMISSIONS,
+        KEYBINDINGS,
+        PROJECTS,
+        ADVANCED,
+        ABOUT,
+        SEARCH_SETTINGS,
+        STEPPER,
+        LOCAL_MODELS_VIEW,
+        INSTALLED,
+        CATALOG,
+        DOWNLOADS,
+        RUNNING,
+        THIS_COMPUTER,
+        MODEL_CARD,
+        PROVIDER,
+        USE_CHATGPT_PLAN,
+        REMEMBER,
     ];
 
     /// Put values into a name's braces: `fill(PROJECT, &[("name", "api-server")])` is
@@ -229,6 +280,55 @@ mod tests {
     fn names_are_exactly_the_lines_of_the_fixture() {
         let lines: Vec<&str> = FIXTURE.lines().filter(|l| !l.trim().is_empty()).collect();
         assert_eq!(names::ALL.to_vec(), lines);
+    }
+
+    /// Words the shared view model draws are the names of 8.3 (it cannot use these
+    /// constants: it is below this crate).
+    #[test]
+    fn the_view_models_words_are_these_names() {
+        use low_view::app::settings::Section;
+        use low_view::app::{ModelsTab, Step, chatgpt};
+        let sections: Vec<&str> = Section::ALL.iter().map(|s| s.title()).collect();
+        assert_eq!(
+            sections,
+            [
+                names::GENERAL,
+                names::APPEARANCE,
+                names::PROVIDERS,
+                names::LOCAL_MODELS,
+                names::PERMISSIONS,
+                names::KEYBINDINGS,
+                names::CONTEXT,
+                names::PROJECTS,
+                names::ADVANCED,
+                names::ABOUT,
+            ]
+        );
+        let tabs: Vec<&str> = ModelsTab::ALL.iter().map(|t| t.label()).collect();
+        assert_eq!(
+            tabs,
+            [
+                names::INSTALLED,
+                names::CATALOG,
+                names::DOWNLOADS,
+                names::RUNNING
+            ]
+        );
+        assert_eq!(chatgpt::CARD_TITLE, names::USE_CHATGPT_PLAN);
+        assert_eq!(
+            names::fill(names::STEPPER, &[("n", "1")]),
+            format!("Step 1 of {}", Step::COUNT)
+        );
+        let note = low_view::format::composer(&low_view::format::ComposerState {
+            text: "# run cargo fmt first",
+            ..Default::default()
+        });
+        assert_eq!(note.send.map(|s| s.name), Some(names::REMEMBER));
+        let plain = low_view::format::composer(&low_view::format::ComposerState {
+            text: "hello",
+            ..Default::default()
+        });
+        assert_eq!(plain.send.map(|s| s.name), Some(names::SEND));
     }
 
     #[test]
