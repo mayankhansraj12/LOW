@@ -406,11 +406,11 @@ actions! {
         mac ["f6"], other ["f6"];
     PreviousPane => "app.pane_prev", "Previous pane", General, true,
         mac ["shift+f6"], other ["shift+f6"];
-    ZoomIn => "app.zoom_in", "Larger text", General, true,
+    ZoomIn => "app.zoom_in", "Text size: larger", General, true,
         mac ["cmd+="], other ["ctrl+="];
-    ZoomOut => "app.zoom_out", "Smaller text", General, true,
+    ZoomOut => "app.zoom_out", "Text size: smaller", General, true,
         mac ["cmd+-"], other ["ctrl+-"];
-    ZoomReset => "app.zoom_reset", "Reset text size", General, true,
+    ZoomReset => "app.zoom_reset", "Text size: reset", General, true,
         mac ["cmd+0"], other ["ctrl+0"];
     Quit => "app.quit", "Quit", General, true,
         mac ["cmd+q"], other ["ctrl+q"];

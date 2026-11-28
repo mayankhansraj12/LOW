@@ -4,19 +4,21 @@
 //! - A query lists the groups Sessions, Actions, Commands, Projects and Settings, in that
 //!   order, each ranked by the fuzzy scorer (`crate::fuzzy`) and cut to its limit
 //!   (`[limits]` of the tokens); empty groups are left out. A query starting with `>`
-//!   lists actions only, one starting with `/` commands only (matched with the slash).
+//!   lists actions only, one starting with `/` commands only.
 //! - The empty query lists "Recent" (the sessions used before the one on screen) and
 //!   "Suggested" (a session that needs the user, then New session, the view switch,
 //!   Changes, Local models and Settings).
 //! - An action that needs a choice continues in the palette: [`Step`] names the step and
-//!   its chip, and the list becomes the choices.
+//!   its chip, and the list becomes its choices.
 //! - When nothing matches, the one row is "Nothing matches 'xyz'".
 //!
-//! [`SETTINGS`] is the index of single settings by their label (6.4), with the section
-//! each is in, for the palette and for the search of Settings.
+//! The catalog is the macOS app's (`LowModels/Palette`), so both apps list the same rows:
+//! the same actions, titles, icons, conditions and settings. [`SETTINGS`] is the index of
+//! single settings by their label (6.4), with the section each is in, for the palette and
+//! for the search of Settings.
 
 use crate::fuzzy;
-use crate::keymap::{Action, Chord, Group as KeyGroup, Keymap};
+use crate::keymap::{Action, Chord, Keymap};
 use crate::tokens::Tokens;
 use low_types::{PermissionMode, ProjectId, ReasoningLevel, SessionId, SessionStatus};
 
@@ -95,19 +97,18 @@ const fn setting(section: Section, label: &'static str) -> SettingLabel {
     SettingLabel { section, label }
 }
 
-/// The settings of 6.4 by label, section by section. Rows that are one per provider,
-/// project or action (Providers, Projects, Keybindings) are not single settings.
+/// The settings of 6.4 that have a row of their own, by section, with the row's label as
+/// 6.4 writes it. Rows that are one per provider, project or action (Providers' keys,
+/// Projects, Keybindings) and the card without a control ("Always protected") are not
+/// single settings.
 pub const SETTINGS: &[SettingLabel] = &[
     setting(Section::General, "Default view"),
     setting(Section::General, "When LOW starts"),
     setting(Section::General, "Send with"),
-    setting(Section::General, "Notify when a session finishes"),
     setting(
         Section::General,
-        "Notify when a session needs approval or asks",
+        "Notify when a session finishes / needs approval or asks / fails / a download finishes",
     ),
-    setting(Section::General, "Notify when a session fails"),
-    setting(Section::General, "Notify when a download finishes"),
     setting(Section::General, "Only when LOW is in the background"),
     setting(Section::General, "Play a sound"),
     setting(Section::General, "The low command"),
@@ -136,7 +137,6 @@ pub const SETTINGS: &[SettingLabel] = &[
     setting(Section::Permissions, "Default mode"),
     setting(Section::Permissions, "Rules"),
     setting(Section::Permissions, "Folders LOW may also write to"),
-    setting(Section::Permissions, "Always protected"),
     setting(Section::Context, "Compact automatically"),
     setting(Section::Context, "Warn at"),
     setting(Section::Context, "Compact at, local models"),
@@ -146,6 +146,7 @@ pub const SETTINGS: &[SettingLabel] = &[
     setting(Section::Context, "Largest window for cloud models"),
     setting(Section::Context, "Memory files"),
     setting(Section::Context, "Memory budget, local / cloud"),
+    // The renderer exists only in the egui app.
     setting(Section::Advanced, "Renderer"),
     setting(Section::Advanced, "Files"),
     setting(Section::Advanced, "Engine"),
@@ -156,23 +157,6 @@ pub const SETTINGS: &[SettingLabel] = &[
     setting(Section::Advanced, "Diagnostics"),
     setting(Section::Advanced, "Setup"),
 ];
-
-/// Labels that start with a name, which keeps its capital in the middle of a title.
-const NAMES: &[&str] = &["Hugging Face"];
-
-/// A setting as the palette lists it: "Context: compact automatically" (the mockup).
-pub fn setting_title(s: &SettingLabel) -> String {
-    let label = if NAMES.iter().any(|n| s.label.starts_with(n)) {
-        s.label.to_string()
-    } else {
-        let mut chars = s.label.chars();
-        match chars.next() {
-            Some(first) => first.to_lowercase().chain(chars).collect(),
-            None => String::new(),
-        }
-    };
-    format!("{}: {label}", s.section.title())
-}
 
 // ---------------------------------------------------------------------------------------
 // What a row does
@@ -195,7 +179,7 @@ pub enum Step {
 }
 
 impl Step {
-    /// The chip in the input that names the step.
+    /// The chip in the input that names the step, and the head of its choices.
     pub fn chip(self) -> &'static str {
         match self {
             Step::Model => "Model",
@@ -204,6 +188,18 @@ impl Step {
             Step::Theme => "Theme",
             Step::TextSize => "Text size",
             Step::Project => "Project",
+        }
+    }
+
+    /// The icon of its choices.
+    pub fn icon(self) -> &'static str {
+        match self {
+            Step::Model => "chip",
+            Step::Effort => "thought",
+            Step::Mode => "shield",
+            Step::Theme => "contrast",
+            Step::TextSize => "eye",
+            Step::Project => "folder",
         }
     }
 }
@@ -230,6 +226,7 @@ pub enum Extra {
     AddProject,
     Compact,
     Clear,
+    /// Opens the rewind dialog (6.10) on the last turn.
     RewindLastTurn,
     CopyResumeCommand,
     Rename,
@@ -302,9 +299,9 @@ pub enum Group {
 }
 
 impl Group {
-    /// The group's head; a step's choices have none (the chip names them).
-    pub fn head(self) -> Option<&'static str> {
-        Some(match self {
+    /// The group's head: its name, or the step's.
+    pub fn head(self) -> &'static str {
+        match self {
             Group::Recent => "Recent",
             Group::Suggested => "Suggested",
             Group::Sessions => "Sessions",
@@ -312,8 +309,8 @@ impl Group {
             Group::Commands => "Commands",
             Group::Projects => "Projects",
             Group::Settings => "Settings",
-            Group::Choices(_) => return None,
-        })
+            Group::Choices(step) => step.chip(),
+        }
     }
 }
 
@@ -393,6 +390,8 @@ pub struct SessionInfo<'a> {
 pub struct ProjectInfo<'a> {
     pub id: &'a ProjectId,
     pub name: &'a str,
+    /// Its folder, shown under the name.
+    pub path: String,
 }
 
 /// Everything the palette searches.
@@ -408,7 +407,7 @@ pub struct Sources<'a> {
     pub keymap: &'a Keymap,
     /// `(name, arguments, description)`: `slash::COMMANDS`.
     pub commands: &'a [(&'static str, &'static str, &'static str)],
-    /// The models "Change model" offers.
+    /// The models "Change model" offers; without any it is left out.
     pub models: Vec<&'a str>,
     /// The themes "Switch theme" offers.
     pub themes: Vec<&'a str>,
@@ -419,6 +418,24 @@ pub struct Sources<'a> {
 impl Sources<'_> {
     fn session(&self, id: &SessionId) -> Option<&SessionInfo<'_>> {
         self.sessions.iter().find(|s| s.id == id)
+    }
+
+    fn current_status(&self) -> Option<SessionStatus> {
+        self.current.and_then(|c| self.session(c)).map(|s| s.status)
+    }
+
+    /// Whether an action that needs this can run now.
+    fn allows(&self, need: Need) -> bool {
+        match need {
+            Need::Nothing => true,
+            Need::Session => self.current.is_some(),
+            Need::Turn => self.current_status().is_some_and(SessionStatus::is_active),
+            Need::Approval => self.current_status() == Some(SessionStatus::NeedsApproval),
+            Need::Waiting => self
+                .sessions
+                .iter()
+                .any(|s| Some(s.id) != self.current && s.status.needs_user()),
+        }
     }
 }
 
@@ -436,6 +453,170 @@ pub fn state_word(status: SessionStatus) -> &'static str {
 }
 
 // ---------------------------------------------------------------------------------------
+// The catalog of actions
+
+/// What an action needs to be listed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Need {
+    Nothing,
+    /// A session on screen.
+    Session,
+    /// A turn running in the session on screen.
+    Turn,
+    /// An approval waiting in the session on screen.
+    Approval,
+    /// Another session that needs the user.
+    Waiting,
+}
+
+/// The actions of the keyboard map the palette offers, with their icons and needs: all of
+/// 7.1 but the palette itself, the switcher (which needs Ctrl held) and "Session 1 to 9"
+/// (which needs its number).
+const KEYED: &[(Action, &str, Need)] = &[
+    (Action::NewSession, "plus", Need::Nothing),
+    (Action::NewSessionIn, "plus", Need::Nothing),
+    (Action::ViewTerminal, "terminal", Need::Session),
+    (Action::ViewSidebar, "sidebar", Need::Nothing),
+    (Action::ViewInspector, "inspector", Need::Session),
+    (Action::InspectorChanges, "diff", Need::Session),
+    (Action::SessionAbove, "arrow_up", Need::Nothing),
+    (Action::SessionBelow, "arrow_down", Need::Nothing),
+    (Action::NextAttention, "alert", Need::Waiting),
+    (Action::SearchSessions, "search", Need::Nothing),
+    (Action::Models, "chip", Need::Nothing),
+    (Action::Settings, "settings", Need::Nothing),
+    (Action::Shortcuts, "keyboard", Need::Nothing),
+    (Action::NextPane, "chevron_right", Need::Nothing),
+    (Action::PreviousPane, "chevron_left", Need::Nothing),
+    (Action::ZoomIn, "eye", Need::Nothing),
+    (Action::ZoomOut, "eye", Need::Nothing),
+    (Action::ZoomReset, "eye", Need::Nothing),
+    (Action::Quit, "close", Need::Nothing),
+    (Action::FocusComposer, "chat", Need::Session),
+    (Action::StopTurn, "stop", Need::Turn),
+    (Action::CycleMode, "shield", Need::Session),
+    (Action::ToggleReasoning, "thought", Need::Session),
+    (Action::ToggleLastTool, "terminal", Need::Session),
+    (Action::JumpToLatest, "arrow_down", Need::Session),
+    (Action::PreviousMessage, "arrow_up", Need::Session),
+    (Action::NextMessage, "arrow_down", Need::Session),
+    (Action::CopyReply, "copy", Need::Session),
+    (Action::AllowOnce, "check", Need::Approval),
+    (Action::AllowAlways, "shield", Need::Approval),
+    (Action::Deny, "close", Need::Approval),
+];
+
+/// The actions 6.6 lists after the keyboard map ("copy the last reply" is `reply.copy`):
+/// title, icon, command hint, what it does, what it needs.
+const MORE: &[(&str, &str, Option<&str>, Target, Need)] = &[
+    (
+        "Change model",
+        "chip",
+        None,
+        Target::Step(Step::Model),
+        Need::Session,
+    ),
+    (
+        "Set effort",
+        "thought",
+        None,
+        Target::Step(Step::Effort),
+        Need::Session,
+    ),
+    (
+        "Set mode",
+        "shield",
+        None,
+        Target::Step(Step::Mode),
+        Need::Session,
+    ),
+    (
+        "Switch theme",
+        "contrast",
+        None,
+        Target::Step(Step::Theme),
+        Need::Nothing,
+    ),
+    (
+        "Toggle compact density",
+        "contrast",
+        None,
+        Target::Extra(Extra::ToggleDensity),
+        Need::Nothing,
+    ),
+    (
+        "Text size",
+        "eye",
+        None,
+        Target::Step(Step::TextSize),
+        Need::Nothing,
+    ),
+    (
+        "Add a project…",
+        "folder",
+        None,
+        Target::Extra(Extra::AddProject),
+        Need::Nothing,
+    ),
+    (
+        "Compact the conversation",
+        "context",
+        Some("/compact"),
+        Target::Extra(Extra::Compact),
+        Need::Session,
+    ),
+    (
+        "Clear the conversation",
+        "trash",
+        Some("/clear"),
+        Target::Extra(Extra::Clear),
+        Need::Session,
+    ),
+    (
+        "Rewind the last turn…",
+        "undo",
+        None,
+        Target::Extra(Extra::RewindLastTurn),
+        Need::Session,
+    ),
+    (
+        "Copy the resume command",
+        "copy",
+        None,
+        Target::Extra(Extra::CopyResumeCommand),
+        Need::Session,
+    ),
+    (
+        "Rename the session",
+        "edit",
+        None,
+        Target::Extra(Extra::Rename),
+        Need::Session,
+    ),
+    (
+        "Archive the session",
+        "archive",
+        None,
+        Target::Extra(Extra::Archive),
+        Need::Session,
+    ),
+    (
+        "Check for updates",
+        "refresh",
+        None,
+        Target::Extra(Extra::CheckForUpdates),
+        Need::Nothing,
+    ),
+    (
+        "Restart the engine",
+        "refresh",
+        None,
+        Target::Extra(Extra::RestartEngine),
+        Need::Nothing,
+    ),
+];
+
+// ---------------------------------------------------------------------------------------
 // The list
 
 /// The palette's list for what is typed in its input, in a step or not.
@@ -451,11 +632,8 @@ pub fn results(src: &Sources<'_>, query: &str, step: Option<Step>) -> Results {
         let t = rest.trim();
         let rows = ranked(actions(src), t, limits.palette_actions);
         (vec![(Group::Actions, rows)], t)
-    } else if q.starts_with('/') {
-        // Matched with the slash; the slash alone lists the commands in their order, as
-        // `>` alone lists the actions.
-        let t = if q == "/" { "" } else { q };
-        let rows = ranked(commands(src), t, limits.palette_commands);
+    } else if let Some(rest) = q.strip_prefix('/') {
+        let rows = slash_commands(src, rest.trim(), limits.palette_commands);
         (vec![(Group::Commands, rows)], q)
     } else {
         let parts = vec![
@@ -560,6 +738,7 @@ fn start(src: &Sources<'_>) -> Results {
     }
 }
 
+/// A session: its title, and under it its project and state ("dotfiles · finished").
 fn session_row(s: &SessionInfo<'_>) -> Row {
     Row {
         subtitle: Some(format!(
@@ -582,199 +761,68 @@ fn sessions(src: &Sources<'_>) -> Vec<Row> {
     src.sessions.iter().map(session_row).collect()
 }
 
-/// The icon of an action of the keyboard map.
-fn action_icon(a: Action) -> &'static str {
-    match a {
-        Action::Palette | Action::SearchSessions => "search",
-        Action::NewSession => "plus",
-        Action::NewSessionIn => "folder",
-        Action::ViewTerminal | Action::ToggleLastTool => "terminal",
-        Action::ViewSidebar => "sidebar",
-        Action::ViewInspector => "inspector",
-        Action::InspectorChanges => "diff",
-        Action::Switcher
-        | Action::GotoSession
-        | Action::SessionAbove
-        | Action::SessionBelow
-        | Action::NextAttention
-        | Action::FocusComposer => "chat",
-        Action::Models => "chip",
-        Action::Settings => "settings",
-        Action::Shortcuts => "keyboard",
-        Action::NextPane => "chevron_right",
-        Action::PreviousPane => "chevron_left",
-        Action::ZoomIn | Action::ZoomOut | Action::ZoomReset => "contrast",
-        Action::Quit | Action::Deny => "close",
-        Action::StopTurn => "stop",
-        Action::CycleMode => "shield",
-        Action::ToggleReasoning => "thought",
-        Action::JumpToLatest | Action::NextMessage => "arrow_down",
-        Action::PreviousMessage => "arrow_up",
-        Action::CopyReply => "copy",
-        Action::AllowOnce | Action::AllowAlways => "check",
-    }
-}
-
-/// Actions that act on the session on screen, left out when there is none.
-fn needs_session(a: Action) -> bool {
-    matches!(a.group(), KeyGroup::Session | KeyGroup::Approvals)
-        || matches!(
-            a,
-            Action::ViewTerminal | Action::ViewInspector | Action::InspectorChanges
-        )
-}
-
-/// Every action: the keyboard map (but "Session 1 to 9", which needs its number), then
-/// the palette's own, in the order of 6.6.
+/// Every action that can run now: the keyboard map's, then those of 6.6, then each section
+/// of Settings. An action whose step has no choices is left out.
 fn actions(src: &Sources<'_>) -> Vec<Row> {
-    let on_screen = src.current.is_some();
-    let mut out: Vec<Row> = Action::ALL
+    let mut out: Vec<Row> = KEYED
         .iter()
-        .copied()
-        .filter(|&a| a != Action::GotoSession && (on_screen || !needs_session(a)))
-        .map(|a| Row {
+        .filter(|(_, _, need)| src.allows(*need))
+        .map(|&(a, icon, _)| Row {
             hint: src.keymap.chord(a).map_or(Hint::None, Hint::Keys),
-            ..row(Target::Action(a), a.title(), action_icon(a))
+            ..row(Target::Action(a), a.title(), icon)
         })
         .collect();
-    type Own = (&'static str, &'static str, Hint, Target, bool);
-    let own: [Own; 15] = [
-        (
-            "Change model",
-            "chip",
-            Hint::None,
-            Target::Step(Step::Model),
-            true,
-        ),
-        (
-            "Set effort",
-            "thought",
-            Hint::Command("/effort"),
-            Target::Step(Step::Effort),
-            true,
-        ),
-        (
-            "Set mode",
-            "shield",
-            Hint::Command("/mode"),
-            Target::Step(Step::Mode),
-            true,
-        ),
-        (
-            "Switch theme",
-            "contrast",
-            Hint::Command("/theme"),
-            Target::Step(Step::Theme),
-            false,
-        ),
-        (
-            "Toggle compact density",
-            "contrast",
-            Hint::None,
-            Target::Extra(Extra::ToggleDensity),
-            false,
-        ),
-        (
-            "Text size",
-            "contrast",
-            Hint::None,
-            Target::Step(Step::TextSize),
-            false,
-        ),
-        (
-            "Add a project",
-            "folder",
-            Hint::None,
-            Target::Extra(Extra::AddProject),
-            false,
-        ),
-        (
-            "Compact the conversation",
-            "context",
-            Hint::Command("/compact"),
-            Target::Extra(Extra::Compact),
-            true,
-        ),
-        (
-            "Clear the conversation",
-            "context",
-            Hint::Command("/clear"),
-            Target::Extra(Extra::Clear),
-            true,
-        ),
-        (
-            "Rewind the last turn",
-            "undo",
-            Hint::Command("/rewind"),
-            Target::Extra(Extra::RewindLastTurn),
-            true,
-        ),
-        (
-            "Copy the resume command",
-            "copy",
-            Hint::None,
-            Target::Extra(Extra::CopyResumeCommand),
-            true,
-        ),
-        (
-            "Rename the session",
-            "edit",
-            Hint::None,
-            Target::Extra(Extra::Rename),
-            true,
-        ),
-        (
-            "Archive the session",
-            "archive",
-            Hint::None,
-            Target::Extra(Extra::Archive),
-            true,
-        ),
-        (
-            "Check for updates",
-            "refresh",
-            Hint::None,
-            Target::Extra(Extra::CheckForUpdates),
-            false,
-        ),
-        (
-            "Restart the engine",
-            "refresh",
-            Hint::None,
-            Target::Extra(Extra::RestartEngine),
-            false,
-        ),
-    ];
-    for (title, icon, hint, target, session) in own {
-        if on_screen || !session {
+    for (title, icon, command, target, need) in MORE {
+        let no_choices = matches!(target, Target::Step(s) if choices(src, *s).is_empty());
+        if src.allows(*need) && !no_choices {
             out.push(Row {
-                hint,
-                ..row(target, title, icon)
+                hint: command.map_or(Hint::None, Hint::Command),
+                ..row(target.clone(), *title, icon)
             });
         }
     }
     for s in Section::ALL {
         out.push(row(
             Target::Extra(Extra::OpenSettings(s)),
-            format!("Settings: {}", s.title()),
+            format!("Settings › {}", s.title()),
             s.icon(),
         ));
     }
     out
 }
 
-/// The slash commands, run in the session on screen (none without one).
-fn commands(src: &Sources<'_>) -> Vec<Row> {
-    if src.current.is_none() {
-        return Vec::new();
+/// A slash command: its name in the code face, what it does under it.
+fn command_row(name: &'static str, about: &'static str) -> Row {
+    Row {
+        subtitle: (!about.is_empty()).then(|| about.to_string()),
+        mono: true,
+        ..row(Target::Command(name), name, "terminal")
     }
+}
+
+/// The slash commands (`# note` is not one), matched by their names.
+fn commands(src: &Sources<'_>) -> Vec<Row> {
     src.commands
         .iter()
         .filter(|(name, _, _)| name.starts_with('/'))
-        .map(|&(name, _, about)| Row {
-            subtitle: (!about.is_empty()).then(|| about.to_string()),
-            mono: true,
-            ..row(Target::Command(name), name, "terminal")
+        .map(|&(name, _, about)| command_row(name, about))
+        .collect()
+}
+
+/// After a leading `/`, the rest of the query matched against the names without their
+/// slash, so `/` alone lists the commands in their order; the typed slash is highlighted
+/// with the rest (as the macOS app does).
+fn slash_commands(src: &Sources<'_>, rest: &str, limit: usize) -> Vec<Row> {
+    let rows = commands(src);
+    fuzzy::rank(rest, rows, |r| &r.title[1..])
+        .into_iter()
+        .take(limit)
+        .map(|r| Row {
+            matched: std::iter::once(0)
+                .chain(r.found.positions.iter().map(|p| p + 1))
+                .collect(),
+            score: r.found.score,
+            ..r.item
         })
         .collect()
 }
@@ -782,16 +830,20 @@ fn commands(src: &Sources<'_>) -> Vec<Row> {
 fn projects(src: &Sources<'_>) -> Vec<Row> {
     src.projects
         .iter()
-        .map(|p| row(Target::Project(p.id.clone()), p.name, "folder"))
+        .map(|p| Row {
+            subtitle: Some(p.path.clone()),
+            ..row(Target::Project(p.id.clone()), p.name, "folder")
+        })
         .collect()
 }
 
+/// Single settings by their label, with their section under it.
 fn settings() -> Vec<Row> {
     SETTINGS
         .iter()
         .map(|s| Row {
             subtitle: Some(format!("Settings · {}", s.section.title())),
-            ..row(Target::Setting(*s), setting_title(s), "settings")
+            ..row(Target::Setting(*s), s.label, "settings")
         })
         .collect()
 }
@@ -829,29 +881,30 @@ const EFFORTS: [(Option<ReasoningLevel>, &str); 7] = [
 
 /// The choices of a step, in their own order.
 fn choices(src: &Sources<'_>, step: Step) -> Vec<Row> {
-    let choice = |c: Choice, title: &str, icon| row(Target::Choice(c), title, icon);
+    let icon = step.icon();
+    let choice = |c: Choice, title: &str| row(Target::Choice(c), title, icon);
     match step {
         Step::Model => src
             .models
             .iter()
-            .map(|m| choice(Choice::Model(m.to_string()), m, "chip"))
+            .map(|m| choice(Choice::Model(m.to_string()), m))
             .collect(),
         Step::Effort => EFFORTS
             .iter()
-            .map(|&(level, title)| choice(Choice::Effort(level), title, "thought"))
+            .map(|&(level, title)| choice(Choice::Effort(level), title))
             .collect(),
         Step::Mode => MODES
             .iter()
             .filter(|(mode, _, _)| *mode != PermissionMode::Auto || src.auto_allowed)
             .map(|&(mode, title, about)| Row {
                 subtitle: Some(about.to_string()),
-                ..choice(Choice::Mode(mode), title, "shield")
+                ..choice(Choice::Mode(mode), title)
             })
             .collect(),
         Step::Theme => src
             .themes
             .iter()
-            .map(|t| choice(Choice::Theme(t.to_string()), t, "contrast"))
+            .map(|t| choice(Choice::Theme(t.to_string()), t))
             .collect(),
         Step::TextSize => Tokens::get()
             .text_scale
@@ -859,17 +912,16 @@ fn choices(src: &Sources<'_>, step: Step) -> Vec<Row> {
             .iter()
             .map(|s| {
                 let percent = (s * 100.0).round() as u16;
-                choice(
-                    Choice::TextSize(percent),
-                    &format!("{percent} %"),
-                    "contrast",
-                )
+                choice(Choice::TextSize(percent), &format!("{percent} %"))
             })
             .collect(),
         Step::Project => src
             .projects
             .iter()
-            .map(|p| choice(Choice::Project(p.id.clone()), p.name, "folder"))
+            .map(|p| Row {
+                subtitle: Some(p.path.clone()),
+                ..choice(Choice::Project(p.id.clone()), p.name)
+            })
             .collect(),
     }
 }
@@ -994,7 +1046,11 @@ mod tests {
                 projects: self
                     .projects
                     .iter()
-                    .map(|(id, name)| ProjectInfo { id, name })
+                    .map(|(id, name)| ProjectInfo {
+                        id,
+                        name,
+                        path: format!("~/code/{name}"),
+                    })
                     .collect(),
                 keymap: &self.keymap,
                 commands: COMMANDS,
@@ -1065,7 +1121,6 @@ mod tests {
                 (
                     Group::Actions,
                     vec![
-                        "Command palette",
                         "Compact the conversation",
                         "Go to the composer",
                         "Toggle compact density",
@@ -1078,9 +1133,9 @@ mod tests {
                 (
                     Group::Settings,
                     vec![
-                        "General: the low command",
-                        "Context: compact automatically",
-                        "Context: compact at, local models",
+                        "Compact automatically",
+                        "Compact at, local models",
+                        "Compact at, cloud models",
                     ]
                 ),
             ]
@@ -1101,12 +1156,13 @@ mod tests {
             command.subtitle.as_deref(),
             Some("summarise the conversation to free context")
         );
-        let setting = row("Context: compact automatically");
-        assert_eq!(setting.matched, [9, 10, 11]);
+        let setting = row("Compact automatically");
+        assert_eq!(setting.matched, [0, 1, 2]);
         assert_eq!(setting.subtitle.as_deref(), Some("Settings · Context"));
+        assert_eq!(row("comfy").subtitle.as_deref(), Some("~/code/comfy"));
         assert_eq!(
-            row("Command palette").hint,
-            Hint::Keys(Chord::parse("ctrl+k").unwrap())
+            row("Go to the composer").hint,
+            Hint::Keys(Chord::parse("ctrl+l").unwrap())
         );
     }
 
@@ -1146,7 +1202,8 @@ mod tests {
             [(Group::Commands, vec!["/context", "/compact"])]
         );
         assert_eq!(r.row(1).unwrap().target, Target::Command("/compact"));
-        // The slash alone lists the first five; `# note` is not a slash command.
+        assert_eq!(r.row(1).unwrap().matched, [0, 1, 2]);
+        // The slash alone lists the first five in order; `# note` is not a slash command.
         let all = results(&src, "/", None);
         assert_eq!(
             all.outline(),
@@ -1155,6 +1212,7 @@ mod tests {
                 vec!["/help", "/mode", "/plan", "/effort", "/context"]
             )]
         );
+        assert_eq!(all.row(0).unwrap().matched, [0]);
     }
 
     #[test]
@@ -1171,11 +1229,24 @@ mod tests {
     }
 
     #[test]
-    fn without_a_session_on_screen_its_actions_and_commands_are_left_out() {
+    fn actions_are_listed_only_when_they_can_run() {
         let f = fixture();
-        let src = f.sources(None);
-        let r = results(&src, "", None);
-        // Recent is every session used; Suggested has no view switch or Changes.
+        let titles = |src: &Sources<'_>| -> Vec<String> {
+            actions(src).into_iter().map(|r| r.title).collect()
+        };
+        // An approval waits on screen: its keys, Stop and Next session that needs you.
+        let on = titles(&f.sources(Some("s1")));
+        for t in ["Allow once", "Stop the turn", "Next session that needs you"] {
+            assert!(on.contains(&t.to_string()), "{t}");
+        }
+        // An idle session: no approval and no turn to stop.
+        let idle = titles(&f.sources(Some("s6")));
+        assert!(!idle.contains(&"Allow once".to_string()));
+        assert!(!idle.contains(&"Stop the turn".to_string()));
+        assert!(idle.contains(&"Compact the conversation".to_string()));
+        // No session on screen: nothing that acts on one.
+        let none = f.sources(None);
+        let r = results(&none, "", None);
         assert_eq!(r.parts[0].rows.len(), 5);
         assert_eq!(r.parts[0].rows[0].title, "Fix flaky parser test");
         assert_eq!(
@@ -1190,15 +1261,13 @@ mod tests {
                 ]
             )
         );
-        assert_eq!(
-            results(&src, "/co", None).nothing.as_deref(),
-            Some("Nothing matches '/co'")
-        );
-        let actions = actions(&src);
-        assert!(actions.iter().all(|r| !matches!(
-            r.target,
-            Target::Action(Action::StopTurn) | Target::Extra(Extra::Compact)
-        )));
+        let none = titles(&none);
+        assert!(!none.contains(&"Compact the conversation".to_string()));
+        assert!(!none.contains(&"Go to the composer".to_string()));
+        // A step without choices leaves its action out.
+        let mut f = f;
+        f.models.clear();
+        assert!(!titles(&f.sources(Some("s1"))).contains(&"Change model".to_string()));
     }
 
     #[test]
@@ -1213,8 +1282,7 @@ mod tests {
                 vec!["local/granite-4.2-8b", "anthropic/claude-opus-5-5"]
             )]
         );
-        assert_eq!(Group::Choices(Step::Model).head(), None);
-        assert_eq!(Step::Model.chip(), "Model");
+        assert_eq!(Group::Choices(Step::Model).head(), "Model");
         let opus = results(&src, "opus", Some(Step::Model));
         assert_eq!(opus.len(), 1);
         assert_eq!(
@@ -1260,22 +1328,16 @@ mod tests {
     #[test]
     fn settings_are_indexed_by_label_and_section() {
         assert!(SETTINGS.iter().all(|s| !s.label.is_empty()));
-        let title =
-            |label: &str| setting_title(SETTINGS.iter().find(|s| s.label == label).unwrap());
-        assert_eq!(
-            title("Compact automatically"),
-            "Context: compact automatically"
-        );
-        assert_eq!(
-            title("Hugging Face token"),
-            "Local models: Hugging Face token"
-        );
-        assert_eq!(title("When LOW starts"), "General: when LOW starts");
         let in_context = SETTINGS
             .iter()
             .filter(|s| s.section == Section::Context)
             .count();
         assert_eq!(in_context, 9);
+        let mut labels: Vec<_> = SETTINGS.iter().map(|s| (s.section, s.label)).collect();
+        labels.dedup();
+        assert_eq!(labels.len(), SETTINGS.len());
+        // In the order of Settings' navigation.
+        assert!(SETTINGS.windows(2).all(|w| w[0].section <= w[1].section));
         for s in Section::ALL {
             assert!(Tokens::get().icon(s.icon()).is_some(), "{}", s.icon());
         }
@@ -1308,10 +1370,12 @@ mod tests {
                 r.icon
             );
         }
-        // Every action of the keyboard map is offered but "Session 1 to 9".
+        // Every action of the keyboard map is offered but the palette itself, the
+        // switcher and "Session 1 to 9".
+        let left_out = [Action::Palette, Action::Switcher, Action::GotoSession];
         for &a in Action::ALL {
-            let listed = all.iter().any(|r| r.target == Target::Action(a));
-            assert_eq!(listed, a != Action::GotoSession, "{}", a.name());
+            let listed = KEYED.iter().any(|k| k.0 == a);
+            assert_eq!(listed, !left_out.contains(&a), "{}", a.name());
         }
     }
 }
