@@ -1,0 +1,303 @@
+import LowModels
+import LowProtocol
+import SwiftUI
+
+extension ToolCallState {
+    /// The component's state for the glyph (5.9).
+    var glyphState: ToolState {
+        switch self {
+        case .running: .running
+        case .waiting: .waiting
+        case .done: .done
+        case .failed: .failed
+        case .denied: .denied
+        case .stopped: .stopped
+        }
+    }
+
+    /// The colour of the details: `error` when it failed, `warning` while it waits.
+    var detailsRole: ColorRole {
+        switch self {
+        case .failed: .error
+        case .waiting: .warning
+        case .running, .done, .denied, .stopped: .textMuted
+        }
+    }
+}
+
+/// The line of a tool row (5.20): the state's glyph in a 16 column, 8, the verb in
+/// `code_small` at weight 600 and the `tool` colour, 8, the argument in `code_small` and
+/// `text` on one line (paths cut in the middle), 8, the details in `small`, and a
+/// chevron 12 in `text_disabled` at the right edge when there is output to show.
+struct ToolLine: View {
+    let verb: String
+    let argument: String
+    let state: ToolCallState
+    let details: String
+    var counts: DiffCounts?
+    let hasOutput: Bool
+    let isOpen: Bool
+    /// While it runs, the details count the time from here, once a second.
+    var startedAt: Date?
+    /// The clock `startedAt` was read from.
+    var now: () -> Date = Date.init
+    var middle = false
+    @Environment(\.look) private var look
+
+    var body: some View {
+        HStack(spacing: Tokens.Space.sp8) {
+            StatusGlyph(tool: state.glyphState)
+                .foregroundStyle(look.color(.textMuted))
+            Text(verb)
+                .lowFont(.codeSmall, weight: .semibold)
+                .foregroundStyle(look.color(.tool))
+                .lineLimit(1)
+                .fixedSize()
+            if !argument.isEmpty {
+                Text(argument)
+                    .lowFont(.codeSmall)
+                    .foregroundStyle(look.color(.text))
+                    .lineLimit(1)
+                    .truncationMode(middle ? .middle : .tail)
+                    .layoutPriority(-1)
+            }
+            detailsView
+                .lowFont(.small, tabular: true)
+                .lineLimit(1)
+                .fixedSize()
+            Spacer(minLength: 0)
+            if hasOutput {
+                LowIcon(isOpen ? .chevronDown : .chevronRight, size: .mini)
+                    .foregroundStyle(look.color(.textDisabled))
+            }
+        }
+        .help(argument.isEmpty ? verb : "\(verb) \(argument)")
+    }
+
+    @ViewBuilder private var detailsView: some View {
+        if state == .running, let startedAt {
+            // The time so far, once a second, only while the tool runs (3.8).
+            TimelineView(.periodic(from: startedAt, by: 1)) { _ in
+                Text(TranscriptFormat.elapsed(now().timeIntervalSince(startedAt)))
+                    .foregroundStyle(look.color(.textMuted))
+            }
+        } else if let counts {
+            HStack(spacing: Tokens.Space.sp4) {
+                ForEach(FileRow.counts(added: counts.added, removed: counts.removed), id: \.0) {
+                    text, role in
+                    Text(text).foregroundStyle(look.color(role))
+                }
+            }
+        } else if !details.isEmpty {
+            Text(details).foregroundStyle(look.color(state.detailsRole))
+        }
+    }
+}
+
+/// A tool call: a row, or opened, a card with its output (5.20).
+struct ToolCellView: View {
+    let model: TranscriptModel
+    let cell: CellModel
+    @Environment(\.look) private var look
+    @Environment(\.transcriptProbe) private var probe
+
+    var body: some View {
+        let _ = cell.displayVersion
+        let _ = probe?.drew(cell.index)
+        if let row = ToolRowInfo(model, cell, now: model.now()) {
+            if row.isOpen {
+                ToolCard(model: model, cell: cell, row: row)
+            } else {
+                TranscriptDisclosureRow(
+                    TranscriptA11y.tool(row), height: look.size.toolRow,
+                    action: { if row.hasOutput { model.toggle(cell) } }
+                ) {
+                    ToolLine(row: row, cell: cell, model: model)
+                }
+                .lowContextMenu(ToolCellView.menu(model, cell, row))
+            }
+        }
+    }
+
+    /// The tool's context menu (7.5): Open (Close), Copy command or Copy path, Copy output.
+    static func menu(_ model: TranscriptModel, _ cell: CellModel, _ row: ToolRowInfo)
+        -> [MenuEntry]
+    {
+        var entries: [MenuEntry] = []
+        if row.hasOutput {
+            entries.append(.item(MenuItem(row.isOpen ? "Close" : "Open") { model.toggle(cell) }))
+        }
+        if !row.argument.isEmpty {
+            let copy =
+                ToolStep.pathVerbs.contains(row.verb) ? TranscriptA11y.copyPath : "Copy command"
+            entries.append(.item(MenuItem(copy) { model.copy(row.argument) }))
+        }
+        if row.hasOutput {
+            entries.append(
+                .item(
+                    MenuItem(TranscriptA11y.copyOutput) {
+                        model.copy(cell.fullText ?? cell.text)
+                    }))
+        }
+        return entries
+    }
+}
+
+extension ToolLine {
+    /// The line of a tool cell's row.
+    init(row: ToolRowInfo, cell: CellModel, model: TranscriptModel, isOpen: Bool? = nil) {
+        self.init(
+            verb: row.verb, argument: row.argument, state: row.state, details: row.details,
+            counts: row.counts, hasOutput: row.hasOutput, isOpen: isOpen ?? row.isOpen,
+            startedAt: cell.startedAt, now: model.now,
+            middle: ToolStep.pathVerbs.contains(row.verb))
+    }
+}
+
+/// The open form of a tool row (5.20): a card whose header is the row, 32 high, and whose
+/// body is the output in `code_small` and `text_muted`, at most 12 lines high, then
+/// scrolling. A running tool shows its last 6 lines; a failed one, its last 12. A foot
+/// says when the output is longer than what is here, or was capped.
+struct ToolCard: View {
+    let model: TranscriptModel
+    let cell: CellModel
+    let row: ToolRowInfo
+    @Environment(\.look) private var look
+
+    /// The lines the body shows: a tool that runs, its last 6; one that failed, its last
+    /// 12; one the user opened, all that is here.
+    static func shownLines(_ text: String, state: ToolCallState, userOpened: Bool) -> [Substring] {
+        var lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        if lines.last?.isEmpty == true { lines.removeLast() }
+        if userOpened { return lines }
+        switch state {
+        case .running: return Array(lines.suffix(Tokens.Limits.toolLiveLines))
+        case .failed: return Array(lines.suffix(Tokens.Limits.toolFailedLines))
+        case .waiting, .done, .denied, .stopped: return lines
+        }
+    }
+
+    /// The foot's words when only the tail is here: "The last 54 lines shown".
+    static func tail(_ lines: Int) -> String {
+        "The last \(TranscriptFormat.count(lines)) lines shown"
+    }
+
+    /// The foot's words when the output was capped.
+    static func capped(_ path: String) -> String {
+        "Capped to save context. Full output: \(path)"
+    }
+
+    var body: some View {
+        let text = cell.fullText ?? cell.text
+        let lines = ToolCard.shownLines(text, state: row.state, userOpened: cell.isOpen == true)
+        let lineHeight = look.lineHeight(.codeSmall)
+        let reach = TranscriptDisclosureRow<EmptyView>.reach
+        Card {
+            // The row's hover layer reaches `reach` past its label: inside the card it fills
+            // the header, whose padding is 0 10 0 6 (5.20).
+            TranscriptDisclosureRow(
+                TranscriptA11y.tool(row), height: look.scaled(32), action: { model.toggle(cell) }
+            ) {
+                ToolLine(row: row, cell: cell, model: model, isOpen: true)
+                    .padding(.leading, Tokens.Space.sp6 - reach)
+                    .padding(.trailing, ToolCard.headerTrailing - reach)
+            }
+            .padding(.horizontal, reach)
+            .lowContextMenu(ToolCellView.menu(model, cell, row))
+            CardDivider()
+            if lines.count > Tokens.Limits.toolOutputLines {
+                // Taller than 12 lines: it scrolls inside the card.
+                ScrollView([.vertical, .horizontal]) {
+                    outputText(lines)
+                }
+                .frame(
+                    height: CGFloat(Tokens.Limits.toolOutputLines) * lineHeight
+                        + Tokens.Space.sp8 + CodeBlockView.bodyPadding)
+            } else {
+                SidewaysScroll { outputText(lines) }
+            }
+            if let foot = ToolCard.foot(cell) {
+                CardDivider()
+                footRow(foot, lines: lines.count)
+            }
+        }
+    }
+
+    /// What the foot says, if the card has one.
+    enum Foot: Hashable {
+        /// The output was capped: where all of it was saved.
+        case capped(String)
+        /// Only its tail is here: "Show all" fetches the rest.
+        case tail(loading: Bool)
+    }
+
+    static func foot(_ cell: CellModel) -> Foot? {
+        if let spilled = cell.summary?.spilled { return .capped(spilled) }
+        if cell.isCut && cell.fullTextState != .loaded && !cell.streaming {
+            return .tail(loading: cell.fullTextState == .loading)
+        }
+        return nil
+    }
+
+    /// The body's text, padded 8 12 10 30 so it starts under the verb (5.20).
+    private func outputText(_ lines: [Substring]) -> some View {
+        output(lines)
+            .lowFont(.codeSmall)
+            .fixedSize()
+            .textSelection(.enabled)
+            .padding(.top, Tokens.Space.sp8)
+            .padding(.trailing, Tokens.Space.sp12)
+            .padding(.bottom, CodeBlockView.bodyPadding)
+            .padding(.leading, ToolCard.bodyLeading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The output, with a diff's added and removed lines in their colours.
+    private func output(_ lines: [Substring]) -> Text {
+        let text = lines.joined(separator: "\n")
+        guard row.verb == "edit" || row.verb == "write" else {
+            return Text(text).foregroundColor(look.color(.textMuted))
+        }
+        var out = AttributedString()
+        for (i, line) in DiffText.lines(text).enumerated() {
+            var part = AttributedString((i == 0 ? "" : "\n") + line.text)
+            part.foregroundColor =
+                switch line.kind {
+                case .added: look.color(.diffAdd)
+                case .removed: look.color(.diffDel)
+                case .plain, .hunk, .context, .note: look.color(.textMuted)
+                }
+            out += part
+        }
+        return Text(out)
+    }
+
+    private func footRow(_ foot: Foot, lines: Int) -> some View {
+        HStack(spacing: Tokens.Space.sp8) {
+            switch foot {
+            case .capped(let path):
+                Text(ToolCard.capped(path)).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+                LowButton(TranscriptA11y.copyPath, variant: .ghost, size: .small) {
+                    model.copy(path)
+                }
+            case .tail(let loading):
+                Text(ToolCard.tail(lines))
+                Spacer(minLength: 0)
+                LowButton("Show all", variant: .ghost, size: .small, isLoading: loading) {
+                    Task { await model.loadFullText(cell) }
+                }
+            }
+        }
+        .lowFont(.small)
+        .foregroundStyle(look.color(.textMuted))
+        .padding(.leading, ToolCard.bodyLeading)
+        .padding(.trailing, Tokens.Space.sp4)
+        .frame(height: look.scaled(28))
+    }
+
+    /// The body starts under the verb: 30 in (5.20).
+    static let bodyLeading: CGFloat = 30
+    /// The header's padding at the right (5.20: 0 10 0 6).
+    static let headerTrailing: CGFloat = 10
+}
