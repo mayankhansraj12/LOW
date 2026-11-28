@@ -132,7 +132,9 @@ whole message. The host answers anything it does not know with `bad_params` or
    running and its status keeps arriving as `app.event`. The app keeps the three most recent
    session models so going back is instant (it attaches again for the latest state).
 4. **Time limits.** A request that has no reply after 10 s fails on the client.
-   `session.open` gets 180 s, because a local model may be loading.
+   `session.open` gets 180 s. Opening never waits for a model: a local model loads on the
+   session's first message that needs it, or on `models.run`. Opening can still ask a
+   provider or a server about the model, and resuming reads the session log.
 5. **Hidden window.** `ui.visible {visible:false}` when the window is minimised or
    covered: the host stops `session.update` and `term.frame` (even mid-turn) and resumes
    with one catch-up update per attached session on `ui.visible {visible:true}`.
@@ -295,9 +297,11 @@ session stays open. Sends `sessions_changed` when that changed anything. Errors:
 ```
 
 and returns `{"id":…, "project":…, "model":"local/granite-4.2-3b"}`. `new` uses the default
-model unless one is named. Resuming a session that is already open returns it. While a
-local model loads, the session's status is `starting` (`app.event`); `session_opened`
-follows. Errors: `unknown_project`, `locked`, `open_failed`, `io`. Timeout 180 s.
+model unless one is named. Resuming a session that is already open returns it. A local
+model's session opens without starting its server (section 7.5). A saved session that
+takes more than a moment to open shows as `starting` (`app.event`, detail `Opening`);
+`session_opened` follows. Errors: `unknown_project`, `locked`, `open_failed`, `io`.
+Timeout 180 s.
 
 **`session.close`** `{"id":…}` → `{}`. Stops the session's engine. Closing a session that is
 not open is not an error. Sends `session_closed` and `sessions_changed`.
