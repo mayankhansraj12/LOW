@@ -354,6 +354,31 @@ pub fn cell_lines(
                 vec![s("    ", st)],
             ));
         }
+        // The `/usage` report is a table: its lines are cut at the width, never wrapped,
+        // so its columns stay in line.
+        CellKind::Report if cell.title == USAGE_REPORT => {
+            out.push(Line::from(""));
+            out.push(Line::from(vec![
+                s("  ", pal.text()),
+                s(
+                    cell.title.clone(),
+                    pal.accent().add_modifier(Modifier::BOLD),
+                ),
+            ]));
+            for (i, l) in cell.text.lines().enumerate() {
+                let st = if i == 0 || l.trim_start().starts_with("Older sessions") {
+                    pal.muted()
+                } else if l.starts_with("Total") {
+                    pal.text().add_modifier(Modifier::BOLD)
+                } else {
+                    pal.text()
+                };
+                out.push(Line::from(vec![
+                    s("  ", pal.text()),
+                    s(clip(l, width.saturating_sub(2)), st),
+                ]));
+            }
+        }
         CellKind::Report => {
             out.push(Line::from(""));
             out.push(Line::from(vec![
@@ -695,11 +720,11 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
             spans.push(s(format!(" · gen {g:.1} t/s"), pal.muted()));
         }
     }
-    if app.state.stats.cost_usd > 0.0 {
-        spans.push(s(
-            format!(" · ${:.3}", app.state.stats.cost_usd),
-            pal.muted(),
-        ));
+    // Who pays, in the words the apps use (ui-spec.md 5.18); a plan the line names below
+    // is not said twice.
+    let plan_named = app.plan().is_some();
+    if let Some(cost) = cost_words(app).filter(|_| !(plan_named && is_plan(app))) {
+        spans.push(s(format!(" · {cost}"), pal.muted()));
     }
     if let Some(plan) = app.plan() {
         // Requests use the ChatGPT plan: say so, then who and where usage is managed, as
@@ -721,6 +746,39 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         }
     }
     f.render_widget(Paragraph::new(Line::from(spans)).style(pal.surface()), area);
+}
+
+/// The title of the engine's `/usage` report (`Event::Report`).
+pub const USAGE_REPORT: &str = "Usage";
+
+/// What the status bar says of the session's cost, as the apps' status line does
+/// (`low_view::usage::session_cost`): nothing for a local model.
+fn cost_words(app: &App) -> Option<String> {
+    let st = &app.state;
+    low_view::usage::session_cost(&st.stats, st.billing, st.price.as_ref()).status
+}
+
+fn is_plan(app: &App) -> bool {
+    app.state.billing == Some(low_types::Billing::Plan)
+}
+
+/// `text` cut to `width` columns, with an ellipsis when it was longer.
+fn clip(text: &str, width: usize) -> String {
+    if text.width() <= width {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    let mut used = 0;
+    for c in text.chars() {
+        let w = c.width().unwrap_or(0);
+        if used + w + 1 > width {
+            break;
+        }
+        used += w;
+        out.push(c);
+    }
+    out.push('…');
+    out
 }
 
 fn modal_area(body: Rect, lines: usize) -> Rect {
@@ -948,6 +1006,84 @@ mod tests {
             .iter()
             .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
             .collect()
+    }
+
+    #[test]
+    fn the_usage_report_is_cut_at_the_width_not_wrapped() {
+        let body = "Usage, 23 to 29 Nov 2026 · all projects        prices as of 2026-11-29\nModel                     Requests   Read   Written   Cost\nclaude-opus-5-5                289   3.3M       52K   $2.45\nTotal                          412   5.9M      185K   $2.45 · 12 requests have no price";
+        let snap = low_types::Snapshot {
+            session: low_types::SessionInfo {
+                id: low_types::SessionId("t".into()),
+                cwd: "/work/app".into(),
+                title: None,
+                created: "now".into(),
+            },
+            items: Vec::new(),
+            live: None,
+            pending: Vec::new(),
+            meter: Default::default(),
+            todos: Vec::new(),
+            changes: Vec::new(),
+            pins: Vec::new(),
+            queued: Vec::new(),
+            mode: low_types::PermissionMode::Ask,
+            model: low_types::ModelRef::new("mock", "m"),
+            reasoning: None,
+            reasoning_control: None,
+            stats: Default::default(),
+            server: None,
+            busy: false,
+            problem: None,
+            place: None,
+            auto_allowed: None,
+            billing: None,
+            price: None,
+        };
+        let mut st = low_view::AppState::new(&snap, false);
+        st.apply(&low_types::Event::Report {
+            title: USAGE_REPORT.into(),
+            body: body.into(),
+        });
+        let cell = st.cells.last().unwrap().clone();
+        let pal = Palette::new(low_view::theme::low_dark());
+        let t = text(&cell_lines(&cell, 64, &pal, false));
+        // A blank line, the title, then one line for each of the report's.
+        assert_eq!(t.len(), 2 + 4);
+        assert_eq!(t[1], "  Usage");
+        assert_eq!(
+            t[4],
+            "  claude-opus-5-5                289   3.3M       52K   $2.45"
+        );
+        for l in &t {
+            assert!(l.width() <= 64, "{l:?}");
+        }
+        assert!(t[5].ends_with('…'));
+        assert_eq!(clip("abc", 3), "abc");
+        assert_eq!(clip("abcdef", 4), "abc…");
+    }
+
+    #[test]
+    fn the_status_bar_says_who_pays() {
+        use low_types::{Billing, SessionStats};
+        let words = |billing, cost: f64, unpriced: u32| {
+            let stats = SessionStats {
+                cost_usd: cost,
+                unpriced,
+                requests: 4,
+                ..Default::default()
+            };
+            low_view::usage::session_cost(&stats, billing, None).status
+        };
+        assert_eq!(words(Some(Billing::Local), 0.0, 0), None);
+        assert_eq!(
+            words(Some(Billing::Plan), 0.0, 0).as_deref(),
+            Some("ChatGPT plan")
+        );
+        assert_eq!(
+            words(Some(Billing::Metered), 0.042, 3).as_deref(),
+            Some("$0.042 +")
+        );
+        assert_eq!(words(None, 0.042, 0).as_deref(), Some("$0.042"));
     }
 
     #[test]
