@@ -383,8 +383,8 @@ fallbacks = "default"   # "off" disables server-side fallback to another model a
 ## `[mcp]` (v0.2)
 
 Tools from Model Context Protocol servers. The caps are config.toml only; servers may also
-come from a trusted project (above). `mcp.md` will describe the servers, their keys
-and states once the MCP work lands; until then LOW reads the table and runs no server.
+come from a trusted project (above). [mcp.md](mcp.md) describes the servers, their keys,
+their states and the limits.
 
 ```toml
 [mcp]
@@ -403,8 +403,8 @@ enabled = true
 ## `[hooks]` (v0.2)
 
 Commands run before and after tool calls and when a turn ends; they add up across
-config.toml and the project's files. `hooks.md` will describe them; until the
-hooks work lands LOW reads the table and runs no hook.
+config.toml and the project's files. [hooks.md](hooks.md) describes
+what each hook receives, how one blocks a call, and its timeout.
 
 ```toml
 [[hooks.pre_tool_use]]
@@ -436,8 +436,8 @@ max_tokens = 300000
 tools = ["bash", "fetch", "glob", "grep", "read"]
 ```
 
-The `task` tool runs a read-only sub-agent; `agents.md` will describe it. Until
-that work lands the tool is not offered.
+The `task` tool runs a read-only sub-agent with its own limits;
+[agents.md](agents.md) describes it.
 
 `[app] check_updates` takes only `"never"`: LOW asks its releases page only when you click
-"Check for updates".
+"Check for updates" ([updates.md](updates.md)).
