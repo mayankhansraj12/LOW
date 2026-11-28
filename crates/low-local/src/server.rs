@@ -7,6 +7,7 @@
 
 use crate::LocalError;
 use crate::logparse::{LogSignal, parse_line};
+use low_providers::CancellationToken;
 use low_types::ServerEvent;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -138,6 +139,34 @@ pub fn tail(path: &Path, n: usize) -> Vec<String> {
         .collect()
 }
 
+/// The error of a start given up with its cancellation token.
+pub const CANCELLED: &str = "llama-server startup was cancelled";
+
+/// A server that is starting: killed when dropped before it is ready.
+struct Loading(Option<std::process::Child>);
+
+impl Loading {
+    fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        match self.0.as_mut() {
+            Some(c) => c.try_wait(),
+            None => Ok(None),
+        }
+    }
+
+    fn kill(&mut self) {
+        if let Some(mut c) = self.0.take() {
+            terminate(c.id(), true);
+            let _ = c.wait();
+        }
+    }
+}
+
+impl Drop for Loading {
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
 impl ServerManager {
     pub fn new(servers_dir: PathBuf, logs_dir: PathBuf) -> Self {
         Self {
@@ -227,6 +256,19 @@ impl ServerManager {
         spec: &ServerSpec,
         on_event: &(dyn Fn(ServerEvent) + Send + Sync),
     ) -> Result<(ServerRecord, bool), LocalError> {
+        self.ensure_cancellable(spec, on_event, &CancellationToken::new())
+            .await
+    }
+
+    /// [`ServerManager::ensure`], given up when `cancel` is cancelled: a server this call
+    /// started and that is not ready yet is killed, and the error is [`CANCELLED`]. A
+    /// server still loading is killed too when the future is dropped.
+    pub async fn ensure_cancellable(
+        &self,
+        spec: &ServerSpec,
+        on_event: &(dyn Fn(ServerEvent) + Send + Sync),
+        cancel: &CancellationToken,
+    ) -> Result<(ServerRecord, bool), LocalError> {
         let hash = spec.hash();
         if let Some(rec) = self.get(&spec.model_id) {
             let root = format!("http://127.0.0.1:{}", rec.port);
@@ -279,13 +321,18 @@ impl ServerManager {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x0000_0200 | 0x0800_0000); // new process group, no window
         }
+        if cancel.is_cancelled() {
+            return Err(LocalError::Other(CANCELLED.into()));
+        }
         on_event(ServerEvent::Loading {
             model: spec.model_id.clone(),
         });
-        let mut child = cmd.spawn().map_err(|e| {
+        let child = cmd.spawn().map_err(|e| {
             LocalError::Other(format!("cannot start {}: {e}", spec.binary.display()))
         })?;
         let pid = child.id();
+        // Killed unless it becomes ready: on an error, a cancel or a dropped future.
+        let mut loading = Loading(Some(child));
 
         let size_gb = std::fs::metadata(&spec.model_path)
             .map(|m| m.len())
@@ -320,8 +367,7 @@ impl ServerManager {
                         if let Some(budget) = spec.budget_mib
                             && needed_mib > budget + 256
                         {
-                            terminate(pid, true);
-                            let _ = child.wait();
+                            loading.kill();
                             return Err(LocalError::Other(format!(
                                 "llama-server projects {needed_mib} MiB of GPU memory but the budget is {budget} MiB; \
                                  stopped before loading the weights (try a smaller context or KV type)"
@@ -334,7 +380,9 @@ impl ServerManager {
                     _ => {}
                 }
             }
-            if let Ok(Some(status)) = child.try_wait() {
+            if let Ok(Some(status)) = loading.try_wait() {
+                // Gone already: nothing to kill.
+                loading.0 = None;
                 on_event(ServerEvent::Exited {
                     code: status.code(),
                 });
@@ -351,15 +399,22 @@ impl ServerManager {
                 break;
             }
             if Instant::now() > deadline {
-                terminate(pid, true);
-                let _ = child.wait();
+                loading.kill();
                 return Err(LocalError::Timeout {
                     what: "llama-server startup".into(),
                     secs: 120 + 20 * size_gb,
                 });
             }
-            tokio::time::sleep(Duration::from_millis(250)).await;
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_millis(250)) => {}
+                _ = cancel.cancelled() => {
+                    loading.kill();
+                    return Err(LocalError::Other(CANCELLED.into()));
+                }
+            }
         }
+        // Ready: it runs on after this process, as a detached server does.
+        loading.0 = None;
 
         let n_ctx = self.n_ctx(&root, &api_key).await;
         let rec = ServerRecord {
@@ -441,6 +496,71 @@ mod tests {
         assert_eq!(a.len(), 32);
         assert_ne!(a, b);
         assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    /// A "llama-server" that never becomes ready and writes its pid to `pid`.
+    #[cfg(unix)]
+    fn never_ready(dir: &Path) -> (ServerManager, ServerSpec, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(dir).unwrap();
+        let pid = dir.join("pid");
+        let bin = dir.join("llama-server");
+        std::fs::write(
+            &bin,
+            format!("#!/bin/sh\necho $$ > {}\nexec sleep 30\n", pid.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let spec = ServerSpec {
+            model_id: "m".into(),
+            model_path: dir.join("m.gguf"),
+            binary: bin,
+            args: Vec::new(),
+            port: None,
+            budget_mib: None,
+        };
+        let mgr = ServerManager::new(dir.join("servers"), dir.join("logs"));
+        (mgr, spec, pid)
+    }
+
+    #[cfg(unix)]
+    async fn started_pid(file: &Path) -> u32 {
+        for _ in 0..100 {
+            if let Some(p) = std::fs::read_to_string(file)
+                .ok()
+                .and_then(|t| t.trim().parse().ok())
+            {
+                return p;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the server did not start");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_cancelled_or_dropped_start_kills_the_server() {
+        let dir = std::env::temp_dir().join(format!("low-server-cancel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (mgr, spec, pid_file) = never_ready(&dir);
+
+        let cancel = CancellationToken::new();
+        let (r, pid) = tokio::join!(mgr.ensure_cancellable(&spec, &|_| {}, &cancel), async {
+            let pid = started_pid(&pid_file).await;
+            cancel.cancel();
+            pid
+        });
+        assert_eq!(r.unwrap_err().to_string(), CANCELLED);
+        assert!(!pid_alive(pid), "killed when cancelled");
+        assert!(mgr.list().is_empty(), "never recorded");
+
+        let _ = std::fs::remove_file(&pid_file);
+        let start = mgr.ensure(&spec, &|_| {});
+        let dropped = tokio::time::timeout(Duration::from_millis(600), start).await;
+        assert!(dropped.is_err(), "still loading");
+        let pid = started_pid(&pid_file).await;
+        assert!(!pid_alive(pid), "killed when the start was dropped");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
