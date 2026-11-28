@@ -1,4 +1,19 @@
-# The onboarding mockup screen as both apps' accessibility trees read it (ui-spec.md 12.4), from
-# the state low_view::fixtures builds. Format: low_view::outline (a canonical role and a
-# name a line, two spaces a level, [egui] or [mac] before lines only one app has).
-# Seam S4: empty until the parity work (plan 2.8, FIX) fills it in.
+# The onboarding mockup screen (docs/design/mockups/onboarding.html), at step 1, Welcome: no
+# config yet, no sidebar, no bottom band (6.3). 1200 x 772.
+# State: low_view::fixtures::screen(Screen::Onboarding); bridge form: screens/onboarding.jsonl.
+# Format: low_view::outline. One element a line: two spaces a level, a canonical role, one
+# space, the accessible name (ui-spec.md 8.3). No values or states. [egui] or [mac] before a
+# line only one app has (ui-spec.md 12.4 lists the differences allowed).
+# What is listed (ui-spec.md 12.4, "Parity outlines"): the controls and the elements of
+# 8.3, headings, and cards as groups with their content nested; plain text (role text) only
+# for the fit chips. Lists, radio groups, tab lists, tab panels, groups and dialogs nest
+# their content. Order is reading order (7.2). While a modal dialog is open, the outline is
+# the dialog alone.
+
+# Top band: the stepper, then Skip for now
+group Step 1 of 3
+button Skip for now
+
+# The Welcome block
+heading Welcome to LOW
+button Get started

@@ -18,8 +18,9 @@
 //! - workspace, terminal, palette: the session on screen, opened and attached: its
 //!   `session.attach` answer is `low_view::fixtures::session()` in wire form, as the host's
 //!   session view writes it (assistant markdown as blocks, code as one plain span, no
-//!   syntax classes: the outlines do not read them). Terminal adds `term.open` (a frame
-//!   with the session's header row only).
+//!   syntax classes: the outlines do not read them), and the `session.diff` of the first
+//!   changed file, which the Changes tab opens on. Terminal adds `term.open` (a frame with
+//!   the session's header row only).
 //! - settings-providers: `settings.get` and `keys.status`.
 //!
 //! What the user does on a screen is not a message, and each app does it itself after the
@@ -413,6 +414,13 @@ fn lines(screen: Screen) -> Vec<Value> {
             "session.attach",
             json!({"id": sid, "window": 200}),
             value(&attached(session)),
+        );
+        // The Changes tab opens on its first file and asks for its diff.
+        ask(
+            &mut out,
+            "session.diff",
+            json!({"id": sid, "path": "src/lexer.rs"}),
+            json!({"path": "src/lexer.rs", "lines": diff_lines(fixtures::LEXER_DIFF)}),
         );
         if screen == Screen::Terminal {
             ask(

@@ -1,4 +1,59 @@
-# The models mockup screen as both apps' accessibility trees read it (ui-spec.md 12.4), from
-# the state low_view::fixtures builds. Format: low_view::outline (a canonical role and a
-# name a line, two spaces a level, [egui] or [mac] before lines only one app has).
-# Seam S4: empty until the parity work (plan 2.8, FIX) fills it in.
+# The model manager mockup screen (docs/design/mockups/models.html), on Installed:
+# bonsai-2.5-27b runs and is the default, granite-4.2-3b is stopped and fits; the paused
+# download is on Downloads only (Installed and the sidebar foot list active downloads).
+# 1440 x 960.
+# State: low_view::fixtures::screen(Screen::Models); bridge form: screens/models.jsonl.
+# Format: low_view::outline. One element a line: two spaces a level, a canonical role, one
+# space, the accessible name (ui-spec.md 8.3). No values or states. [egui] or [mac] before a
+# line only one app has (ui-spec.md 12.4 lists the differences allowed).
+# What is listed (ui-spec.md 12.4, "Parity outlines"): the controls and the elements of
+# 8.3, headings, and cards as groups with their content nested; plain text (role text) only
+# for the fit chips. Lists, radio groups, tab lists, tab panels, groups and dialogs nest
+# their content. Order is reading order (7.2). While a modal dialog is open, the outline is
+# the dialog alone.
+
+# Sidebar
+button New session
+text-field Search sessions
+menu-button Filter sessions
+list Sessions
+  row api-server, project
+  row Fix flaky parser test
+  row Add retry to the fetch client
+  row Document the config options
+  row Upgrade dependencies
+  row notes-site, project
+  row Draft the 0.4 changelog
+  row Check for dead links
+button Local model bonsai-2.5-27b
+button Stop model
+button Local models
+button Settings
+[egui] splitter Resize sidebar
+
+# Page head
+toggle Sidebar
+heading Local models
+radio-group Local models view
+  radio Installed
+  radio Catalog
+  radio Downloads
+  radio Running
+
+# Body
+group This computer
+button Check again
+group bonsai-2.5-27b
+  image Memory
+  button Stop
+  button Benchmark
+  button Details
+group granite-4.2-3b
+  text Fits
+  image Memory
+  button Run
+  button Benchmark
+  button Make default
+  button Remove…
+button Add from Hugging Face…
+button Add a .gguf file…

@@ -15,7 +15,7 @@
 //! The mockups (docs/design/mockups) differ in what the apps do not have: the third project
 //! (dotfiles), the llama.cpp version on the machine line, and on onboarding the frames of
 //! step 2 (the fixture is step 1, Welcome, which needs no machine facts; the apps read
-//! those differently). The inspector shows the Changes list without a file chosen.
+//! those differently). The Changes tab shows its first file, src/lexer.rs, and its diff.
 
 use crate::app::{
     AppAction, AppModel, InspectorTab, ModelsView, Outcome, PaletteAction, Route, SavedState,
@@ -628,9 +628,29 @@ pub fn session_events() -> Vec<Event> {
             risk: Vec::new(),
             suggested_rule: Some("edit(tests/*)".into()),
         }),
+        // The Changes tab opens on its first file (6.1.5) and asks for its diff.
+        Event::Diff {
+            path: "src/lexer.rs".into(),
+            unified: LEXER_DIFF.into(),
+        },
     ]);
     ev
 }
+
+/// The diff of src/lexer.rs the Changes tab shows (`session.diff`).
+pub const LEXER_DIFF: &str = "--- a/src/lexer.rs
++++ b/src/lexer.rs
+@@ -40,8 +40,8 @@ impl Lexer {
+     /// Look at the next token.
+     pub fn peek(&mut self) -> Option<&Token> {
+         if self.buf.is_empty() {
+-            let tok = self.next()?;
++            let tok = self.scan()?;
+             self.buf.push_back(tok);
+         }
+         self.buf.front()
+     }
+";
 
 /// The session on screen: [`session_snapshot`] with [`session_events`] applied.
 pub fn session() -> AppState {

@@ -1,4 +1,28 @@
-# The palette mockup screen as both apps' accessibility trees read it (ui-spec.md 12.4), from
-# the state low_view::fixtures builds. Format: low_view::outline (a canonical role and a
-# name a line, two spaces a level, [egui] or [mac] before lines only one app has).
-# Seam S4: empty until the parity work (plan 2.8, FIX) fills it in.
+# The command palette mockup screen (docs/design/mockups/palette.html): the palette open with
+# an empty query over the workspace screen. A modal dialog: the outline is the dialog alone.
+# The groups and rows for each query are in palette.json. 1440 x 932.
+# State: low_view::fixtures::screen(Screen::Palette); bridge form: screens/palette.jsonl.
+# Format: low_view::outline. One element a line: two spaces a level, a canonical role, one
+# space, the accessible name (ui-spec.md 8.3). No values or states. [egui] or [mac] before a
+# line only one app has (ui-spec.md 12.4 lists the differences allowed).
+# What is listed (ui-spec.md 12.4, "Parity outlines"): the controls and the elements of
+# 8.3, headings, and cards as groups with their content nested; plain text (role text) only
+# for the fit chips. Lists, radio groups, tab lists, tab panels, groups and dialogs nest
+# their content. Order is reading order (7.2). While a modal dialog is open, the outline is
+# the dialog alone.
+
+dialog Command palette
+  text-field Search
+  list Results
+    heading Recent
+    item Add retry to the fetch client
+    item Document the config options
+    item Upgrade dependencies
+    item Draft the 0.4 changelog
+    item Check for dead links
+    heading Suggested
+    item New session
+    item Rich or terminal view
+    item Open the Changes tab
+    item Model manager
+    item Settings

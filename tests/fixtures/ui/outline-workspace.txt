@@ -1,4 +1,87 @@
-# The workspace mockup screen as both apps' accessibility trees read it (ui-spec.md 12.4), from
-# the state low_view::fixtures builds. Format: low_view::outline (a canonical role and a
-# name a line, two spaces a level, [egui] or [mac] before lines only one app has).
-# Seam S4: empty until the parity work (plan 2.8, FIX) fills it in.
+# The workspace mockup screen (docs/design/mockups/workspace.html) as assistive technology
+# reads it in both apps: the session on screen waits for an approval; the inspector is
+# open on Changes with its first file. 1440 x 932.
+# State: low_view::fixtures::screen(Screen::Workspace); bridge form: screens/workspace.jsonl.
+# Format: low_view::outline. One element a line: two spaces a level, a canonical role, one
+# space, the accessible name (ui-spec.md 8.3). No values or states. [egui] or [mac] before a
+# line only one app has (ui-spec.md 12.4 lists the differences allowed).
+# What is listed (ui-spec.md 12.4, "Parity outlines"): the controls and the elements of
+# 8.3, headings, and cards as groups with their content nested; plain text (role text) only
+# for the fit chips. Lists, radio groups, tab lists, tab panels, groups and dialogs nest
+# their content. Order is reading order (7.2). While a modal dialog is open, the outline is
+# the dialog alone.
+
+# Sidebar
+button New session
+text-field Search sessions
+menu-button Filter sessions
+list Sessions
+  row api-server, project
+  row Fix flaky parser test
+  row Add retry to the fetch client
+  row Document the config options
+  row Upgrade dependencies
+  row notes-site, project
+  row Draft the 0.4 changelog
+  row Check for dead links
+button Local model bonsai-2.5-27b
+button Stop model
+button Local models
+button Settings
+[egui] splitter Resize sidebar
+[egui] splitter Resize inspector
+
+# Header
+toggle Sidebar
+menu-button api-server
+heading Fix flaky parser test
+radio-group View
+  radio Rich
+  radio Terminal
+button Changes
+toggle Inspector
+menu-button More actions
+
+# Chat area: the transcript, then the dock
+list Conversation
+  item You
+  button Explored
+  button Reasoning
+  item LOW
+  button edit src/lexer.rs
+  button bash cargo test parser
+  item LOW
+  button edit tests/parser.rs
+  group Approval needed: edit tests/parser.rs
+    text-area Diff of tests/parser.rs
+    button Allow once
+    menu-button Always allow
+    button Deny
+    button Stop turn
+button Plan
+text-field Message
+menu-button Add
+menu-button Permission mode
+menu-button Model
+menu-button Reasoning effort
+button Stop
+status Waiting for your approval
+button Context
+
+# Inspector
+tab-list Inspector
+  tab Changes
+  tab Plan
+  tab Context
+  tab Model
+tab-panel Changes
+  button Revert all
+  list Changes
+    row src/lexer.rs
+    row tests/lexer_peek.rs
+  button Comment to the agent
+  button Copy path
+  button Open the file
+  button Revert this file
+  text-area Diff of src/lexer.rs
+  checkbox Mark as reviewed

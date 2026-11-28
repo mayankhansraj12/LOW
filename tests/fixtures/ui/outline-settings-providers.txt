@@ -1,4 +1,46 @@
-# The settings-providers mockup screen as both apps' accessibility trees read it (ui-spec.md 12.4), from
-# the state low_view::fixtures builds. Format: low_view::outline (a canonical role and a
-# name a line, two spaces a level, [egui] or [mac] before lines only one app has).
-# Seam S4: empty until the parity work (plan 2.8, FIX) fills it in.
+# The settings mockup screen (docs/design/mockups/settings-providers.html), on Providers:
+# Anthropic's key is in the keychain, OpenAI has none, OpenRouter's is in the environment, the
+# ChatGPT plan is not signed in to. The egui app shows Settings in the window; the Mac app in
+# its Settings window, without Back to sessions (6.4). 1200 x 772.
+# State: low_view::fixtures::screen(Screen::SettingsProviders); bridge form: screens/settings-providers.jsonl.
+# Format: low_view::outline. One element a line: two spaces a level, a canonical role, one
+# space, the accessible name (ui-spec.md 8.3). No values or states. [egui] or [mac] before a
+# line only one app has (ui-spec.md 12.4 lists the differences allowed).
+# What is listed (ui-spec.md 12.4, "Parity outlines"): the controls and the elements of
+# 8.3, headings, and cards as groups with their content nested; plain text (role text) only
+# for the fit chips. Lists, radio groups, tab lists, tab panels, groups and dialogs nest
+# their content. Order is reading order (7.2). While a modal dialog is open, the outline is
+# the dialog alone.
+
+# Navigation
+[egui] button Back to sessions
+text-field Search settings
+button General
+button Appearance
+button Providers
+button Local models
+button Permissions
+button Keybindings
+button Context
+button Projects
+button Advanced
+button About
+
+# Providers
+heading Providers
+group Use your ChatGPT plan
+  button Continue with ChatGPT
+group Anthropic
+  button Test
+  button Replace
+  button Remove
+group OpenAI
+  button Add key
+group OpenRouter
+  button Test
+button Add another ChatGPT account
+button Add an OpenAI-compatible server
+heading Defaults
+menu-button Default model
+menu-button Default effort
+button Open config.toml
