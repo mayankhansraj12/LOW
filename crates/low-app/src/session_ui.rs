@@ -88,6 +88,10 @@ pub struct SessionUi {
     plan: bool,
     /// The models the model picker offers (`models.list`), from the shell.
     models: Vec<ModelChoice<'static>>,
+    /// Its place at its local model, when it waits in line or the model is lent.
+    queue: Option<low_view::app::QueueNote>,
+    /// The local model's cache holds another session: what reading this one costs.
+    cache_note: Option<String>,
     /// What the shell is asked to do, since it last took them.
     requests: Vec<SessionRequest>,
     /// The user's own commands (`<config>/commands`, and the folder's when it is trusted).
@@ -134,6 +138,8 @@ impl SessionUi {
             rewind: RewindDialog::default(),
             plan: false,
             models: Vec::new(),
+            queue: None,
+            cache_note: None,
             requests: Vec::new(),
             commands: Vec::new(),
         }
@@ -157,6 +163,14 @@ impl SessionUi {
     /// picker says at the right of each.
     pub fn set_models(&mut self, models: Vec<ModelChoice<'static>>) {
         self.models = models;
+    }
+
+    /// The session's place at its local model (`low_view::app::queue_note`) and the price
+    /// of the model's cache holding another session (`low_view::app::cache_note`), for the
+    /// status line.
+    pub fn set_queue(&mut self, queue: Option<low_view::app::QueueNote>, cache: Option<String>) {
+        self.queue = queue;
+        self.cache_note = cache;
     }
 
     /// What the view asked of the shell since the last call.
@@ -466,6 +480,8 @@ impl SessionUi {
         props.chat_height = ctx.content_rect().height();
         props.files = files.as_deref().map(Vec::as_slice);
         props.plan = self.plan;
+        props.activity = self.queue.as_ref().map(|q| q.activity(&self.state.meter));
+        props.note = self.cache_note.as_deref();
         composer::dock(ui, &mut self.input, &props, &*self.sink, &mut out);
         for a in out {
             match a {

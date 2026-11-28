@@ -1037,3 +1037,99 @@ fn a_session_on_the_chatgpt_plan_says_so_with_manage_usage() {
         .collect();
     assert_eq!(opened, [low_types::CHATGPT_USAGE_URL]);
 }
+
+/// A session on a shared local model: what the app model knows of the model's queue, and
+/// the session's own state, drawn as `session_ui` draws it.
+struct Queued {
+    app: low_view::app::AppModel,
+    state: AppState,
+    draft: String,
+    sink: Recorder,
+    dock: Vec<DockAction>,
+}
+
+fn draw_queued(ui: &mut egui::Ui, s: &mut Queued) {
+    let id = s.state.session.id.clone();
+    let queue = low_view::app::queue_note(&s.app, &id);
+    let cache = low_view::app::cache_note(&s.app, &id, &s.state.meter);
+    egui::Panel::bottom("dock").show(ui, |ui| {
+        let mut props = ComposerProps::new(&s.state);
+        props.place = Place::ThisComputer;
+        props.chat_height = 800.0;
+        props.activity = queue.as_ref().map(|q| q.activity(&s.state.meter));
+        props.note = cache.as_deref();
+        composer::dock(ui, &mut s.draft, &props, &s.sink, &mut s.dock);
+    });
+}
+
+/// 5.18: a turn that waits for a local model another session has says so, behind whom
+/// and what it will read again; before sending, the price of the cache holding another
+/// session is on the status line.
+#[test]
+fn a_queued_session_says_whom_it_waits_behind() {
+    use low_types::AppEvent;
+    use low_view::app::{AppAction, AppModel, OpenRow};
+    let mut snap = snapshot(false);
+    snap.meter = context(18_000);
+    let me = snap.session.id.clone();
+    let other = SessionId("fix-parser".into());
+    let mut app = AppModel::new(true);
+    for (id, title) in [(&me, "Add a CSV export"), (&other, "Fix flaky parser test")] {
+        app.open.push(OpenRow {
+            id: id.clone(),
+            project: low_types::ProjectId("p".into()),
+            model: "local/bonsai-2.5-27b".into(),
+            live: true,
+            title: Some(title.into()),
+        });
+    }
+    let s = Queued {
+        app,
+        state: AppState::new(&snap, false),
+        draft: String::new(),
+        sink: Recorder::default(),
+        dock: Vec::new(),
+    };
+    let look = Look::new(&low_view::theme::low_dark());
+    let mut h = Harness::builder()
+        .with_size(vec2(1000.0, 760.0))
+        .with_max_steps(40)
+        .with_context_setup(move |ctx| theme::apply(ctx, look))
+        .build_ui_state(draw_queued, s);
+    h.run();
+    let status = |h: &Harness<'_, Queued>| {
+        h.get_by_role(Role::Status)
+            .accesskit_node()
+            .label()
+            .unwrap_or_default()
+    };
+    let host = |h: &mut Harness<'_, Queued>, e: AppEvent| {
+        h.state_mut().app.apply(AppAction::Host(e));
+        h.run();
+    };
+    let queue = |holder: Option<&SessionId>, waiting: Vec<SessionId>| AppEvent::Queue {
+        model: "bonsai-2.5-27b".into(),
+        holder: holder.cloned(),
+        waiting,
+    };
+
+    // The other session's turn has the model; this one is idle: what sending costs.
+    host(&mut h, queue(Some(&other), vec![]));
+    assert_eq!(
+        status(&h),
+        "This session is not in the model's cache: about 2.5 min to re-read 18K tokens."
+    );
+
+    // It sent: its turn waits in line.
+    h.state_mut().state.apply(&Event::TurnStarted { turn: 1 });
+    host(&mut h, queue(Some(&other), vec![me.clone()]));
+    assert_eq!(
+        status(&h),
+        "Queued for bonsai-2.5-27b · behind \"Fix flaky parser test\" · will re-read 18K tok, \
+         about 2.5 min"
+    );
+
+    // It has the model now: its own words again, and no price.
+    host(&mut h, queue(Some(&me), vec![]));
+    assert_eq!(status(&h), "Waiting for the model · 0:00");
+}

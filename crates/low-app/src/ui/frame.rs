@@ -547,6 +547,10 @@ fn chat_area(
                             .map(|r| ModelChoice::of_row(r, m.row_note(r)))
                             .collect();
                         s.view.set_models(choices);
+                        // Queued for its local model, or what its cache costs.
+                        let queue = low_view::app::queue_note(model, &id);
+                        let cache = low_view::app::cache_note(model, &id, &s.view.state.meter);
+                        s.view.set_queue(queue, cache);
                         s.view.show(ui);
                         for r in s.view.take_requests() {
                             match r {

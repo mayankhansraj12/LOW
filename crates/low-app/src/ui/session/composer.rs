@@ -105,6 +105,10 @@ pub struct ComposerProps<'a> {
     /// The model runs on the user's ChatGPT plan: "Using ChatGPT plan · Manage usage"
     /// beside the model picker (OpenAI's guidelines).
     pub plan: bool,
+    /// Said on the status line when the composer has nothing to say and no turn runs:
+    /// what reading the conversation again costs when the local model's cache holds
+    /// another session ("This session is not in the model's cache: …").
+    pub note: Option<&'a str>,
 }
 
 impl<'a> ComposerProps<'a> {
@@ -123,6 +127,7 @@ impl<'a> ComposerProps<'a> {
             chat_height: f32::INFINITY,
             activity: None,
             plan: false,
+            note: None,
         }
     }
 
@@ -241,7 +246,7 @@ pub fn dock(
             let sp = StatusProps {
                 state: props.state,
                 activity: props.activity,
-                hint: hint.as_deref(),
+                hint: hint.as_deref().or(props.note.filter(|_| !props.state.busy)),
                 local: props.local(),
                 auto_compact: props.auto_compact,
             };
