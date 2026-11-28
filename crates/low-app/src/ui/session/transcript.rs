@@ -1,2 +1,1672 @@
-//! The transcript (ui-spec.md 6.1.3): the virtual list of cells, following new content
-//! (7.6). Filled in by the transcript package (E3).
+//! The transcript (ui-spec.md 6.1.3): the virtual list of a session's cells, following new
+//! content (7.6).
+//!
+//! Rows are the cells, with runs of read-only steps folded into groups
+//! ([`low_view::group::rows`]). A row is laid out before it is drawn ([`Laid`]), so its
+//! height is known first. Layouts are cached by the row's key (its cells' versions, what
+//! the user opened, the width, the look and the reasoning setting) and kept only for rows
+//! near the view. Each frame lays out the rows from a pivot to one screen above and below
+//! the view: from the end while following, else from the top visible row (the anchor),
+//! whose place on screen stays put while rows above or below it change height. Rows not
+//! laid out count with an estimate from their text.
+//!
+//! The scroll offset is egui's (`ScrollArea::show_viewport`). The transcript moves it only
+//! to follow the end or to keep the anchor in place, so the wheel, dragging, kinetic
+//! scrolling and the scroll bar work as everywhere else, and any other change of the offset
+//! is the user's: [`Follow`] decides from it.
+
+use super::{cells, filechip, jump, md, new_session, reasoning, tool};
+use crate::ui::a11y::names;
+use crate::ui::theme::{self, Look};
+use crate::ui::widgets::focus_ring;
+use egui::{
+    Context, EventFilter, Id, Key, Modifiers, Rect, Role, ScrollArea, Sense, Ui, UiBuilder, pos2,
+    vec2,
+};
+use low_core::config::{AppConfig, ToolSteps};
+use low_types::{ItemId, Level, Op, Pending, PermissionMode};
+use low_view::group::{self, Row, ToolGroup, ToolState};
+use low_view::{AppState, Cell, CellKind, Tokens};
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
+
+pub use jump::Pill;
+
+/// The settings of Settings › Appearance that change the transcript.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Settings {
+    /// "Tool steps": grouped (default), each on its own row, or every card open.
+    pub tool_steps: ToolSteps,
+    /// "Wide transcript": the column is 960 wide instead of 760.
+    pub wide: bool,
+    /// "Wrap code".
+    pub wrap_code: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            tool_steps: ToolSteps::Grouped,
+            wide: false,
+            wrap_code: false,
+        }
+    }
+}
+
+impl Settings {
+    /// The settings in `config.toml`'s `[app]`.
+    pub fn of(app: &AppConfig) -> Settings {
+        Settings {
+            tool_steps: app.tool_steps,
+            wide: app.wide_transcript,
+            wrap_code: app.wrap_code,
+        }
+    }
+}
+
+/// What the user did in the transcript that the session view carries out.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    /// Put this text in the composer, in place of its draft (a new-session suggestion).
+    Compose(String),
+    /// Insert `@path ` at the composer's caret (a file chip's "Mention in the composer").
+    Mention(String),
+    /// Send an operation to the engine (a suggestion that switches to Plan mode).
+    Op(Op),
+    /// "Rewind to here" on a user message: the rewind dialog asks first (6.10).
+    Rewind(ItemId),
+    /// Ctrl+T: show or hide reasoning.
+    ToggleThinking,
+    /// A file chip: the file's diff in the inspector when the session changed it, else the
+    /// file in the system's default application.
+    OpenFile(String),
+    /// A file chip's "Show in the file manager".
+    RevealFile(String),
+}
+
+// ---------------------------------------------------------------------------------------
+// Following (7.6)
+
+/// Whether the transcript follows new content (ui-spec.md 7.6), and whether new content
+/// arrived while it did not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Follow {
+    following: bool,
+    unseen: bool,
+}
+
+/// What happens to a transcript that [`Follow`] decides on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FollowEvent {
+    /// The user scrolled `by` points (negative: up), leaving the end `from_end` points
+    /// below the bottom of the view.
+    Scrolled { by: f32, from_end: f32 },
+    /// A block was added or grew (an approval or a question included).
+    Content,
+    /// The pill, the "Jump to latest" key (End), or a message sent.
+    Jump,
+    /// Everything fits in the view: there is nothing to scroll to.
+    Fits,
+}
+
+impl Default for Follow {
+    fn default() -> Self {
+        Follow::new()
+    }
+}
+
+impl Follow {
+    /// A session opened afresh starts at its end, following.
+    pub fn new() -> Follow {
+        Follow {
+            following: true,
+            unseen: false,
+        }
+    }
+
+    pub fn following(&self) -> bool {
+        self.following
+    }
+
+    /// New content arrived since the transcript stopped following.
+    pub fn unseen(&self) -> bool {
+        self.unseen
+    }
+
+    pub fn apply(&mut self, e: FollowEvent) {
+        let near = Tokens::get().limits.follow_threshold;
+        match e {
+            // Any upward scroll stops following at once; scrolling back to within the
+            // threshold of the end resumes it.
+            FollowEvent::Scrolled { by, .. } if by < 0.0 => self.following = false,
+            FollowEvent::Scrolled { by, from_end } if by > 0.0 && from_end <= near => {
+                self.following = true;
+                self.unseen = false;
+            }
+            FollowEvent::Scrolled { .. } => {}
+            FollowEvent::Content => {
+                if !self.following {
+                    self.unseen = true;
+                }
+            }
+            FollowEvent::Jump | FollowEvent::Fits => {
+                self.following = true;
+                self.unseen = false;
+            }
+        }
+    }
+
+    /// The pill to show (none while following): what waits below, else whether new content
+    /// arrived (ui-spec.md 5.25).
+    pub fn pill(&self, waiting: Option<&Pending>) -> Option<Pill> {
+        if self.following {
+            return None;
+        }
+        Some(match waiting {
+            Some(Pending::Approval(_)) => Pill::Approval,
+            Some(Pending::Ask(_)) => Pill::Question,
+            None if self.unseen => Pill::NewContent,
+            None => Pill::Latest,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Rows
+
+/// A row of the transcript: a cell, or a group of read-only steps.
+#[derive(Clone, Debug)]
+struct RowInfo {
+    row: Row,
+    /// Its first cell and the cell after its last.
+    first: usize,
+    end: usize,
+    /// A user message: `turn_gap` above it.
+    user: bool,
+    /// The turn ends after it: the line with "Copy reply".
+    foot: Option<Foot>,
+    /// A user message comes after it (a report closes then).
+    user_after: bool,
+}
+
+/// The end of a finished turn: its reply's cells, and whether it is the latest turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Foot {
+    cells: (usize, usize),
+    latest: bool,
+}
+
+/// A row laid out.
+pub(crate) enum Laid {
+    User(cells::UserLayout),
+    Assistant(md::MdLayout),
+    Notice(cells::NoticeLayout),
+    Divider(cells::DividerLayout),
+    Report(cells::ReportLayout),
+    Reasoning(reasoning::ReasoningLayout),
+    Tool(tool::ToolLayout),
+    Group(tool::GroupLayout),
+}
+
+impl Laid {
+    fn height(&self) -> f32 {
+        match self {
+            Laid::User(l) => l.height,
+            Laid::Assistant(l) => l.height,
+            Laid::Notice(l) => l.height,
+            Laid::Divider(l) => l.height,
+            Laid::Report(l) => l.height,
+            Laid::Reasoning(l) => l.height,
+            Laid::Tool(l) => l.height,
+            Laid::Group(l) => l.height,
+        }
+    }
+}
+
+/// A row's height: measured when it was last laid out, or an estimate before that.
+#[derive(Clone, Copy, Debug)]
+struct Height {
+    h: f32,
+}
+
+struct Cached {
+    key: u64,
+    laid: Laid,
+    frame: u64,
+}
+
+/// The top visible row (by its first cell) and how far into it the view starts.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Anchor {
+    cell: usize,
+    offset: f32,
+}
+
+/// What a frame did, for tests and measurements.
+#[derive(Clone, Debug, Default)]
+pub struct FrameStats {
+    /// The scroll offset and the view's height, in content coordinates.
+    pub offset: f32,
+    pub view: f32,
+    /// The content's height.
+    pub total: f32,
+    pub rows: usize,
+    /// The rows laid out this frame: (first cell, top, bottom) in content coordinates.
+    pub laid_out: Vec<(usize, f32, f32)>,
+    /// The rows drawn this frame.
+    pub drawn: usize,
+}
+
+/// What a copy's "Copied" check stands on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Copied {
+    Reply(usize),
+    Code(usize, usize),
+}
+
+/// A reasoning cell seen streaming: since when, when last, and how long it ran once it
+/// ended, when the session was on screen the whole time.
+#[derive(Clone, Copy, Debug)]
+struct Seen {
+    since: f64,
+    last: f64,
+    secs: Option<f64>,
+    away: bool,
+}
+
+/// What the user opened and asked for, by cell, while the session is in memory.
+#[derive(Default)]
+struct Blocks {
+    /// Tool cards, groups, reasoning rows and reports opened (true) or closed (false).
+    open: HashMap<usize, bool>,
+    /// User messages (`usize::MAX`) and code blocks (their block index) shown whole.
+    whole: HashSet<(usize, usize)>,
+    /// Bumped on each change above: part of the row's key.
+    rev: HashMap<usize, u32>,
+    copied: Option<(Copied, f64)>,
+    thinking: HashMap<usize, Seen>,
+    /// The word count a streaming reasoning row shows, and when it last changed.
+    words: HashMap<usize, (usize, f64)>,
+    /// When a tool cell was first seen running.
+    started: HashMap<usize, f64>,
+}
+
+impl Blocks {
+    fn bump(&mut self, cell: usize) {
+        *self.rev.entry(cell).or_default() += 1;
+    }
+
+    fn set_open(&mut self, cell: usize, open: bool) {
+        self.open.insert(cell, open);
+        self.bump(cell);
+    }
+
+    /// Forget what belongs to cells from `len` on (the transcript was rewound).
+    fn truncate(&mut self, len: usize) {
+        self.open.retain(|k, _| *k < len);
+        self.whole.retain(|(k, _)| *k < len);
+        self.rev.retain(|k, _| *k < len);
+        self.thinking.retain(|k, _| *k < len);
+        self.words.retain(|k, _| *k < len);
+        self.started.retain(|k, _| *k < len);
+        self.copied = None;
+    }
+}
+
+/// What laying out a row needs.
+struct Cx<'a> {
+    ctx: &'a Context,
+    look: &'a Look,
+    state: &'a AppState,
+    settings: Settings,
+    /// The column's width.
+    width: f32,
+    /// The window is compact (ui-spec.md 4.5).
+    compact: bool,
+    /// The hash of everything above that every row's layout depends on.
+    env: u64,
+}
+
+/// The transcript of one session, with what it keeps between frames.
+pub struct Transcript {
+    follow: Follow,
+    rows: Vec<RowInfo>,
+    rows_key: Option<(u64, Option<u64>, ToolSteps, bool, usize)>,
+    heights: Vec<Option<Height>>,
+    cache: HashMap<usize, Cached>,
+    blocks: Blocks,
+    anchor: Anchor,
+    /// The offset egui reported last frame.
+    egui_offset: Option<f32>,
+    /// Cells, the newest version and pending requests, as last seen.
+    stamp: (usize, u64, usize),
+    generation: u64,
+    look: Option<Arc<Look>>,
+    look_rev: u64,
+    /// The waiting card's measured height, by its key.
+    pending_h: Option<(u64, f32)>,
+    /// The row with keyboard focus (by its first cell), while the transcript has focus.
+    focus: Option<usize>,
+    /// The list's node: the transcript's one Tab stop.
+    list_id: Option<Id>,
+    stats: FrameStats,
+    frame: u64,
+}
+
+impl Default for Transcript {
+    fn default() -> Self {
+        Transcript::new()
+    }
+}
+
+/// A waiting card's height before it is first measured.
+const PENDING_ESTIMATE: f32 = 160.0;
+
+impl Transcript {
+    pub fn new() -> Transcript {
+        Transcript {
+            follow: Follow::new(),
+            rows: Vec::new(),
+            rows_key: None,
+            heights: Vec::new(),
+            cache: HashMap::new(),
+            blocks: Blocks::default(),
+            anchor: Anchor::default(),
+            egui_offset: None,
+            stamp: (0, 0, 0),
+            generation: 0,
+            look: None,
+            look_rev: 0,
+            pending_h: None,
+            focus: None,
+            list_id: None,
+            stats: FrameStats::default(),
+            frame: 0,
+        }
+    }
+
+    pub fn follow(&self) -> &Follow {
+        &self.follow
+    }
+
+    /// The user sent a message, used the pill, or pressed End: back to the end, following.
+    pub fn jump(&mut self) {
+        self.follow.apply(FollowEvent::Jump);
+    }
+
+    /// What the last frame did.
+    pub fn stats(&self) -> &FrameStats {
+        &self.stats
+    }
+
+    /// Draw the transcript in the space left in `ui`. `pending` draws the card that waits
+    /// for the user (approval, plan or question) as the last block, when there is one.
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        state: &AppState,
+        settings: Settings,
+        pending: Option<&mut dyn FnMut(&mut Ui)>,
+    ) -> Vec<Action> {
+        let mut out = Vec::new();
+        let ctx = ui.ctx().clone();
+        let look = theme::look(ui);
+        let t = look.tokens();
+        self.frame += 1;
+        self.stats = FrameStats::default();
+        let now = ui.input(|i| i.time);
+        self.sync_look(&look, ctx.pixels_per_point());
+        let area = ui.available_rect_before_wrap();
+        let id = ui.unique_id().with("transcript");
+        let pad = if area.width() < t.layout.column_pad_narrow_below {
+            t.layout.column_pad_min
+        } else {
+            t.layout.column_pad
+        };
+        let column = if settings.wide {
+            t.layout.column_wide
+        } else {
+            t.layout.column
+        };
+        let width = column.min(area.width() - 2.0 * pad).max(1.0).floor();
+        let compact = ctx.content_rect().width() < t.layout.breakpoint_compact;
+        self.session_keys(&ctx, state, &mut out);
+        self.observe(state, now);
+
+        if state.cells.is_empty() && state.pending.is_empty() {
+            self.follow = Follow::new();
+            let project = new_session::project_name(&state.session.cwd);
+            let model = new_session::model_line(&state.model, &state.meter);
+            if let Some(s) = new_session::show(ui, area, project, &model, id.with("new")) {
+                out.push(Action::Compose(s.text().to_string()));
+                if s.plans() {
+                    out.push(Action::Op(Op::SetMode {
+                        mode: PermissionMode::Plan,
+                    }));
+                }
+            }
+            return out;
+        }
+
+        let mut env = DefaultHasher::new();
+        (
+            width.to_bits(),
+            self.look_rev,
+            compact,
+            settings.tool_steps as u8,
+            settings.wrap_code,
+            state.show_thinking,
+        )
+            .hash(&mut env);
+        let cx = Cx {
+            ctx: &ctx,
+            look: &look,
+            state,
+            settings,
+            width,
+            compact,
+            env: env.finish(),
+        };
+        self.sync_rows(state, settings.tool_steps);
+        self.detect_content(state);
+        let n = self.rows.len();
+        let view_h = area.height();
+        let has_pending = !state.pending.is_empty() && pending.is_some();
+        let pending_key = pending_key(state, width, self.look_rev);
+        let pending_h = match self.pending_h {
+            Some((k, h)) if Some(k) == pending_key => h,
+            _ => PENDING_ESTIMATE,
+        };
+        let pending_part = if has_pending {
+            look.size.block_gap + pending_h
+        } else {
+            0.0
+        };
+        let top_pad = t.space.sp16;
+
+        // Lay out from the pivot to one screen beyond the view on both sides.
+        let over = view_h;
+        for k in 0..n {
+            let first = self.rows[k].first;
+            if self.heights[first].is_none() {
+                let h = self.estimate(k, &cx);
+                self.heights[first] = Some(Height { h });
+            }
+        }
+        let anchor_row = self.row_of(self.anchor.cell);
+        if self.follow.following() {
+            let mut covered = top_pad + pending_part;
+            let mut k = n;
+            while k > 0 {
+                k -= 1;
+                covered += self.lay(k, &cx) + self.gap(k, &look);
+                if covered >= view_h + over {
+                    break;
+                }
+            }
+        } else if n > 0 {
+            let a = anchor_row;
+            let mut y = -self.anchor.offset;
+            let mut k = a;
+            while k < n && y < view_h + over {
+                y += self.lay(k, &cx)
+                    + if k + 1 < n {
+                        self.gap(k + 1, &look)
+                    } else {
+                        0.0
+                    };
+                k += 1;
+            }
+            let mut y = -self.anchor.offset;
+            let mut k = a;
+            while k > 0 && y > -over {
+                k -= 1;
+                y -= self.lay(k, &cx) + self.gap(k + 1, &look);
+            }
+        }
+        let (pos, total, pending_y) = self.positions(&look, has_pending, pending_h);
+        let max_off = (total - view_h).max(0.0);
+        if max_off <= 0.0 && !self.follow.following() {
+            self.follow.apply(FollowEvent::Fits);
+        }
+        let mut target = if self.follow.following() || n == 0 {
+            max_off
+        } else {
+            (pos[anchor_row] + self.anchor.offset).clamp(0.0, max_off)
+        };
+        // Keys: moving between blocks, and scrolling.
+        let focused = self.list_id.is_some_and(|l| ctx.memory(|m| m.has_focus(l)));
+        let mut want = self.focus_keys(&ctx, focused, state, &pos, target, view_h);
+        if want.is_none() {
+            want = self.scroll_keys(&ctx, focused, &pos, target, max_off, view_h);
+        }
+        if let Some(want) = want {
+            match want {
+                None => {
+                    self.follow.apply(FollowEvent::Jump);
+                    target = max_off;
+                }
+                Some(y) => {
+                    let y = y.clamp(0.0, max_off);
+                    self.follow.apply(FollowEvent::Scrolled {
+                        by: y - target,
+                        from_end: max_off - y,
+                    });
+                    target = y;
+                    self.anchor = anchor_at(&self.rows, &pos, y);
+                }
+            }
+            ctx.request_repaint();
+        }
+        let set = match self.egui_offset {
+            Some(o) => (target - o.clamp(0.0, max_off)).abs() > 0.5,
+            None => true,
+        };
+        let base = if set {
+            target
+        } else {
+            self.egui_offset.unwrap_or(target)
+        };
+
+        // The scroll area, and the rows in view.
+        let col_left = (area.center().x - width / 2.0).round();
+        let mut area_ui = ui.new_child(UiBuilder::new().max_rect(area).id_salt("transcript"));
+        // The offset follows the end as the content grows, beyond last frame's bounds: no
+        // rubber band may spring it back. Scrolls asked for by focus jump at once, so that
+        // what the user reads stays where it is.
+        area_ui.spacing_mut().scroll.kinetic.rubber_band = false;
+        let mut scroll = ScrollArea::vertical()
+            .id_salt(id.with("scroll"))
+            .auto_shrink([false, false])
+            .content_margin(0.0)
+            .animated(false);
+        if set {
+            scroll = scroll.vertical_scroll_offset(target);
+        }
+        let output = scroll.show_viewport(&mut area_ui, |ui, vp| {
+            self.paint_rows(
+                ui,
+                vp,
+                &cx,
+                PaintPlan {
+                    pos: &pos,
+                    total,
+                    pending_y,
+                    col_left,
+                    id,
+                    focused,
+                },
+                pending,
+                &mut out,
+                now,
+            )
+        });
+        let measured = output.inner;
+        if has_pending && let (Some(k), Some(h)) = (pending_key, measured) {
+            let old = self.pending_h.map(|p| p.1);
+            self.pending_h = Some((k, h));
+            if old.is_none_or(|o| (o - h).abs() > 0.5) {
+                ctx.request_repaint();
+            }
+        }
+        // What the user did to the offset.
+        let now_off = output.state.unclamped_offset().y;
+        let clamped = output.state.clamped_offset().y;
+        let by = now_off - base;
+        if by.abs() > 0.5 {
+            self.follow.apply(FollowEvent::Scrolled {
+                by,
+                from_end: max_off - clamped,
+            });
+            ctx.request_repaint();
+        }
+        if n > 0 {
+            self.anchor = anchor_at(&self.rows, &pos, clamped);
+        }
+        self.egui_offset = Some(now_off);
+        self.stats.offset = clamped;
+        self.stats.view = view_h;
+        self.stats.total = total;
+        self.stats.rows = n;
+        let laid_this_frame: Vec<(usize, f32, f32)> = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| {
+                self.cache
+                    .get(&r.first)
+                    .is_some_and(|c| c.frame == self.frame)
+            })
+            .map(|(k, r)| {
+                let h = self.heights[r.first].map_or(0.0, |h| h.h);
+                (r.first, pos[k], pos[k] + h)
+            })
+            .collect();
+        self.stats.laid_out = laid_this_frame;
+        // Layouts of rows far from the view go.
+        let frame = self.frame;
+        self.cache.retain(|_, c| c.frame + 1 >= frame);
+        // The pill.
+        if let Some(pill) = self.follow.pill(state.pending.front())
+            && jump::show(ui, area, pill, id.with("pill"))
+        {
+            self.jump();
+            ctx.request_repaint();
+        }
+        if let Some((_, at)) = self.blocks.copied {
+            let left = f64::from(t.motion.copied_ms) / 1000.0 - (now - at);
+            if left > 0.0 {
+                ctx.request_repaint_after_secs(left as f32);
+            } else {
+                self.blocks.copied = None;
+            }
+        }
+        out
+    }
+
+    /// The look changed: every layout is out of date (heights stay as estimates).
+    fn sync_look(&mut self, look: &Arc<Look>, ppp: f32) {
+        let same = self
+            .look
+            .as_ref()
+            .is_some_and(|l| Arc::ptr_eq(l, look) || **l == **look);
+        if !same {
+            self.look = Some(look.clone());
+            self.look_rev += 1;
+        }
+        let ppp_rev = u64::from(ppp.to_bits());
+        if self.look_rev & 0xffff_ffff_0000_0000 != ppp_rev << 32 {
+            self.look_rev = (self.look_rev & 0xffff_ffff) | (ppp_rev << 32);
+        }
+    }
+
+    /// Rebuild the rows when the cells, the first pending request or the setting changed.
+    fn sync_rows(&mut self, state: &AppState, steps: ToolSteps) {
+        let key = (
+            state.generation,
+            pending_id(state),
+            steps,
+            state.busy,
+            state.cells.len(),
+        );
+        if self.rows_key == Some(key) {
+            return;
+        }
+        self.rows_key = Some(key);
+        let cells = &state.cells;
+        let grouped = match steps {
+            ToolSteps::Grouped => group::rows(cells, state.pending.front()),
+            _ => (0..cells.len()).map(Row::Cell).collect(),
+        };
+        let mut rows: Vec<RowInfo> = grouped
+            .into_iter()
+            .map(|row| {
+                let (first, end) = match &row {
+                    Row::Cell(i) => (*i, *i + 1),
+                    Row::Group(g) => (g.cells.start, g.cells.end),
+                };
+                RowInfo {
+                    user: cells[first].kind == CellKind::User,
+                    row,
+                    first,
+                    end,
+                    foot: None,
+                    user_after: false,
+                }
+            })
+            .collect();
+        // Which rows a user message follows.
+        let mut seen_user = false;
+        for r in rows.iter_mut().rev() {
+            r.user_after = seen_user;
+            seen_user |= r.user;
+        }
+        // The line after each finished turn.
+        let latest_done = !state.busy && state.pending.is_empty();
+        let users: Vec<usize> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.user)
+            .map(|(k, _)| k)
+            .collect();
+        for (n, &u) in users.iter().enumerate() {
+            let next = users.get(n + 1).copied();
+            let last = next.unwrap_or(rows.len()) - 1;
+            let latest = next.is_none();
+            if last <= u || (latest && !latest_done) {
+                continue;
+            }
+            let span = (rows[u].end, rows[last].end);
+            let replied = cells[span.0..span.1]
+                .iter()
+                .any(|c| c.kind == CellKind::Assistant);
+            if replied || (latest && state.last_turn.is_some()) {
+                rows[last].foot = Some(Foot {
+                    cells: span,
+                    latest,
+                });
+            }
+        }
+        self.rows = rows;
+        self.heights.resize(cells.len(), None);
+    }
+
+    /// New content and rewinds: the follow state machine hears of the first, and what
+    /// belonged to cells that are gone goes.
+    fn detect_content(&mut self, state: &AppState) {
+        if state.generation == self.generation && self.stamp.0 == state.cells.len() {
+            return;
+        }
+        self.generation = state.generation;
+        let newest = state.cells.iter().map(|c| c.version).max().unwrap_or(0);
+        let stamp = (state.cells.len(), newest, state.pending.len());
+        let (len, version, pending) = self.stamp;
+        if stamp.0 < len {
+            self.blocks.truncate(stamp.0);
+            self.heights.truncate(stamp.0);
+            self.cache.retain(|k, _| *k < stamp.0);
+            self.anchor.cell = self.anchor.cell.min(stamp.0.saturating_sub(1));
+        } else if stamp.0 > len || stamp.1 > version || stamp.2 > pending {
+            self.follow.apply(FollowEvent::Content);
+        }
+        self.stamp = stamp;
+    }
+
+    /// Notice when reasoning starts and ends and when tools start, by the egui clock.
+    fn observe(&mut self, state: &AppState, now: f64) {
+        let turn = state
+            .cells
+            .iter()
+            .rposition(|c| c.kind == CellKind::User)
+            .unwrap_or(0);
+        for (i, c) in state.cells.iter().enumerate().skip(turn) {
+            match c.kind {
+                CellKind::Thinking => {
+                    let seen = self.blocks.thinking.entry(i);
+                    if c.streaming {
+                        let s = seen.or_insert(Seen {
+                            since: now,
+                            last: now,
+                            secs: None,
+                            away: false,
+                        });
+                        // More than a second without a frame: the session was not on
+                        // screen, and the duration is not known.
+                        s.away |= now - s.last > 1.0;
+                        s.last = now;
+                    } else if let std::collections::hash_map::Entry::Occupied(mut e) = seen {
+                        let s = e.get_mut();
+                        if s.secs.is_none() && !s.away && now - s.last <= 1.0 {
+                            s.secs = Some(now - s.since);
+                        }
+                        s.away = true;
+                    }
+                }
+                CellKind::Tool if c.streaming => {
+                    self.blocks.started.entry(i).or_insert(now);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn row_of(&self, cell: usize) -> usize {
+        self.rows
+            .partition_point(|r| r.first <= cell)
+            .saturating_sub(1)
+            .min(self.rows.len().saturating_sub(1))
+    }
+
+    /// The space above row `k`.
+    fn gap(&self, k: usize, look: &Look) -> f32 {
+        if k == 0 {
+            0.0
+        } else if self.rows[k].user {
+            look.size.turn_gap
+        } else {
+            look.size.block_gap
+        }
+    }
+
+    /// Each row's top, the content's height, and where the waiting card goes.
+    fn positions(
+        &self,
+        look: &Look,
+        pending: bool,
+        pending_h: f32,
+    ) -> (Vec<f32>, f32, Option<f32>) {
+        let pad = look.tokens().space.sp16;
+        let mut y = pad;
+        let mut pos = Vec::with_capacity(self.rows.len());
+        for (k, r) in self.rows.iter().enumerate() {
+            y += self.gap(k, look);
+            pos.push(y);
+            y += self.heights[r.first].map_or(0.0, |h| h.h);
+        }
+        let mut pending_y = None;
+        if pending {
+            if !self.rows.is_empty() {
+                y += look.size.block_gap;
+            }
+            pending_y = Some(y);
+            y += pending_h;
+        }
+        (pos, y + pad, pending_y)
+    }
+
+    /// Row `k`'s key: everything its layout depends on.
+    fn key(&self, k: usize, cx: &Cx<'_>) -> u64 {
+        let r = &self.rows[k];
+        let mut h = DefaultHasher::new();
+        cx.env.hash(&mut h);
+        (r.first, r.end, r.foot, r.user_after).hash(&mut h);
+        for (i, c) in cx.state.cells[r.first..r.end].iter().enumerate() {
+            c.version.hash(&mut h);
+            self.blocks.rev.get(&(r.first + i)).hash(&mut h);
+        }
+        matches!(cx.state.pending.front(), Some(Pending::Approval(_))).hash(&mut h);
+        h.finish()
+    }
+
+    /// Lay out row `k` (or take its cached layout) and return its height.
+    fn lay(&mut self, k: usize, cx: &Cx<'_>) -> f32 {
+        let key = self.key(k, cx);
+        let first = self.rows[k].first;
+        let frame = self.frame;
+        if let Some(c) = self.cache.get_mut(&first)
+            && c.key == key
+        {
+            c.frame = frame;
+            return self.heights[first].map_or(0.0, |h| h.h);
+        }
+        let laid = self.make(k, cx);
+        let foot = if self.rows[k].foot.is_some() {
+            cells::FOOT
+        } else {
+            0.0
+        };
+        let h = laid.height() + foot;
+        self.heights[first] = Some(Height { h });
+        self.cache.insert(first, Cached { key, laid, frame });
+        h
+    }
+
+    fn make(&self, k: usize, cx: &Cx<'_>) -> Laid {
+        let r = &self.rows[k];
+        let (ctx, look, w) = (cx.ctx, cx.look, cx.width);
+        match &r.row {
+            Row::Group(g) => {
+                let open = self.blocks.open.get(&r.first).copied().unwrap_or(false);
+                Laid::Group(tool::group_layout(look, g, open, |i| {
+                    self.tool_layout(i, cx, w - tool::STEP_INDENT)
+                }))
+            }
+            Row::Cell(i) => {
+                let i = *i;
+                let c = &cx.state.cells[i];
+                match c.kind {
+                    CellKind::User => Laid::User(cells::user_layout(
+                        ctx,
+                        look,
+                        &c.text,
+                        &c.attachments,
+                        w,
+                        cx.compact,
+                        self.blocks.whole.contains(&(i, usize::MAX)),
+                    )),
+                    CellKind::Assistant => Laid::Assistant(md::layout(
+                        ctx,
+                        look,
+                        &c.md,
+                        md::MdParams {
+                            width: w,
+                            streaming: c.streaming,
+                            wrap_code: cx.settings.wrap_code,
+                        },
+                        &|b| self.blocks.whole.contains(&(i, b)),
+                    )),
+                    CellKind::Thinking => Laid::Reasoning(reasoning::layout(
+                        ctx,
+                        look,
+                        &c.text,
+                        c.streaming,
+                        self.reasoning_open(i, cx.state),
+                        w,
+                    )),
+                    CellKind::Tool => Laid::Tool(self.tool_layout(i, cx, w)),
+                    CellKind::Notice(level) => {
+                        Laid::Notice(cells::notice_layout(ctx, look, level, &c.text, w))
+                    }
+                    CellKind::Report => Laid::Report(cells::report_layout(
+                        ctx,
+                        look,
+                        &c.title,
+                        &c.text,
+                        self.blocks.open.get(&i).copied().unwrap_or(!r.user_after),
+                    )),
+                    CellKind::Divider => Laid::Divider(cells::divider_layout(ctx, look, &c.text)),
+                }
+            }
+        }
+    }
+
+    fn reasoning_open(&self, i: usize, state: &AppState) -> bool {
+        self.blocks
+            .open
+            .get(&i)
+            .copied()
+            .unwrap_or(state.show_thinking)
+    }
+
+    fn tool_open(&self, i: usize, state: &AppState, steps: ToolSteps) -> tool::Open {
+        let c = &state.cells[i];
+        let st = tool::state_of(c, state.pending.front());
+        let user = self
+            .blocks
+            .open
+            .get(&i)
+            .copied()
+            .or(c.expanded.then_some(true));
+        tool::open_of(c, st, user, steps)
+    }
+
+    fn tool_layout(&self, i: usize, cx: &Cx<'_>, width: f32) -> tool::ToolLayout {
+        let open = self.tool_open(i, cx.state, cx.settings.tool_steps);
+        tool::layout(cx.ctx, cx.look, &cx.state.cells[i], open, width)
+    }
+
+    /// A row's height from its text, before it is laid out.
+    fn estimate(&self, k: usize, cx: &Cx<'_>) -> f32 {
+        let r = &self.rows[k];
+        let look = cx.look;
+        let w = cx.width;
+        let lines = |text: &str, width: f32, char_w: f32| -> f32 {
+            let per = (width / char_w).max(1.0);
+            text.split('\n')
+                .map(|l| (l.len() as f32 / per).ceil().max(1.0))
+                .sum::<f32>()
+        };
+        let foot = if r.foot.is_some() { cells::FOOT } else { 0.0 };
+        let body = look.size.body_line;
+        let h = match &r.row {
+            Row::Group(_) => look.size.tool_row,
+            Row::Cell(i) => {
+                let c = &cx.state.cells[*i];
+                match c.kind {
+                    CellKind::User => lines(&c.text, w * 0.85 - 28.0, 7.0).min(12.0) * body + 18.0,
+                    CellKind::Assistant => lines(&c.text, w, 7.0) * body,
+                    CellKind::Thinking | CellKind::Tool => look.size.tool_row,
+                    CellKind::Notice(Level::Error) => lines(&c.text, w - 48.0, 6.5) * 18.0 + 52.0,
+                    CellKind::Notice(_) => lines(&c.text, w, 6.5) * 16.0,
+                    CellKind::Report => 34.0 + lines(&c.text, f32::INFINITY, 7.0) * 18.0 + 22.0,
+                    CellKind::Divider => 14.0,
+                }
+            }
+        };
+        h + foot
+    }
+
+    // -----------------------------------------------------------------------------------
+    // Keys
+
+    /// Ctrl+O opens or closes the last tool; Ctrl+T shows or hides reasoning (ui-spec.md
+    /// 7.1, the session's keys).
+    fn session_keys(&mut self, ctx: &Context, state: &AppState, out: &mut Vec<Action>) {
+        let (o, t) = ctx.input_mut(|i| {
+            (
+                i.consume_key(Modifiers::CTRL, Key::O),
+                i.consume_key(Modifiers::CTRL, Key::T),
+            )
+        });
+        if o && let Some(i) = state.cells.iter().rposition(|c| c.kind == CellKind::Tool) {
+            let open = self.tool_open(i, state, ToolSteps::Grouped).is_open();
+            self.blocks.set_open(i, !open);
+            // A step in a group shows when its group is open.
+            if let Some(r) = self
+                .rows
+                .iter()
+                .find(|r| r.first <= i && i < r.end && r.end - r.first > 1)
+            {
+                let first = r.first;
+                self.blocks.set_open(first, true);
+            }
+        }
+        if t {
+            out.push(Action::ToggleThinking);
+        }
+    }
+
+    /// With the transcript focused (one Tab stop): Up and Down move between blocks, which
+    /// scroll into view; Enter or Space runs the focused block's main action (ui-spec.md
+    /// 6.1.3). Returns the offset that shows the focused block, when it has to move.
+    fn focus_keys(
+        &mut self,
+        ctx: &Context,
+        focused: bool,
+        state: &AppState,
+        pos: &[f32],
+        offset: f32,
+        view_h: f32,
+    ) -> Option<Option<f32>> {
+        let list = self.list_id?;
+        if !focused {
+            self.focus = None;
+            return None;
+        }
+        ctx.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                list,
+                EventFilter {
+                    vertical_arrows: true,
+                    ..Default::default()
+                },
+            )
+        });
+        let n = self.rows.len();
+        if n == 0 {
+            return None;
+        }
+        let (up, down, enter) = ctx.input_mut(|i| {
+            (
+                i.consume_key(Modifiers::NONE, Key::ArrowUp),
+                i.consume_key(Modifiers::NONE, Key::ArrowDown),
+                i.consume_key(Modifiers::NONE, Key::Enter)
+                    || i.consume_key(Modifiers::NONE, Key::Space),
+            )
+        });
+        let cur = self.focus.map(|c| self.row_of(c));
+        let k = match (cur, up, down) {
+            // The first arrow starts at the top visible block.
+            (None, true, _) | (None, _, true) => self.row_of(self.anchor.cell),
+            (Some(k), true, _) => k.saturating_sub(1),
+            (Some(k), _, true) => (k + 1).min(n - 1),
+            (Some(k), _, _) => k,
+            (None, _, _) => return None,
+        };
+        self.focus = Some(self.rows[k].first);
+        if enter {
+            self.main_action(k, state);
+            ctx.request_repaint();
+        }
+        if !(up || down) {
+            return None;
+        }
+        let top = pos[k];
+        let h = self.heights[self.rows[k].first].map_or(0.0, |h| h.h);
+        if top < offset {
+            Some(Some(top - look_gap()))
+        } else if top + h > offset + view_h {
+            Some(Some((top + h + look_gap() - view_h).min(top - look_gap())))
+        } else {
+            None
+        }
+    }
+
+    /// Enter or Space on a block: open or close a tool, group, reasoning row or report.
+    fn main_action(&mut self, k: usize, state: &AppState) {
+        let r = &self.rows[k];
+        let first = r.first;
+        let user_after = r.user_after;
+        match r.row.clone() {
+            Row::Group(_) => {
+                let open = self.blocks.open.get(&first).copied().unwrap_or(false);
+                self.blocks.set_open(first, !open);
+            }
+            Row::Cell(i) => match state.cells[i].kind {
+                CellKind::Tool => {
+                    let open = self.tool_open(i, state, ToolSteps::Grouped).is_open();
+                    self.blocks.set_open(i, !open);
+                }
+                CellKind::Thinking => {
+                    let open = self.reasoning_open(i, state);
+                    self.blocks.set_open(i, !open);
+                }
+                CellKind::Report => {
+                    let open = self.blocks.open.get(&i).copied().unwrap_or(!user_after);
+                    self.blocks.set_open(i, !open);
+                }
+                _ => {}
+            },
+        }
+    }
+
+    /// Page Up, Page Down, Home and End with focus in the transcript (or nowhere); End and
+    /// Mod+Down (Ctrl+End) also from anywhere but a text field; Alt+Up and Alt+Down to the
+    /// previous and next message of the user's. `Some(None)`: jump to the end.
+    fn scroll_keys(
+        &mut self,
+        ctx: &Context,
+        focused: bool,
+        pos: &[f32],
+        offset: f32,
+        max_off: f32,
+        view_h: f32,
+    ) -> Option<Option<f32>> {
+        let typing = ctx.text_edit_focused();
+        let free = focused || ctx.memory(|m| m.focused()).is_none();
+        let mac = ctx.os() == egui::os::OperatingSystem::Mac;
+        let page = (view_h - 2.0 * look_gap() - 24.0).max(view_h * 0.5);
+        ctx.input_mut(|i| {
+            if !typing {
+                let latest = if mac {
+                    i.consume_key(Modifiers::COMMAND, Key::ArrowDown)
+                } else {
+                    i.consume_key(Modifiers::CTRL, Key::End)
+                };
+                if latest || (free && i.consume_key(Modifiers::NONE, Key::End)) {
+                    return Some(None);
+                }
+            }
+            if free {
+                if i.consume_key(Modifiers::NONE, Key::Home) {
+                    return Some(Some(0.0));
+                }
+                if i.consume_key(Modifiers::NONE, Key::PageUp) {
+                    return Some(Some(offset - page));
+                }
+                if i.consume_key(Modifiers::NONE, Key::PageDown) {
+                    let y = offset + page;
+                    return Some(if y >= max_off { None } else { Some(y) });
+                }
+            }
+            if !typing {
+                let users = self
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, r)| r.user)
+                    .map(|(k, _)| pos[k] - look_gap());
+                if i.consume_key(Modifiers::ALT, Key::ArrowUp) {
+                    let prev = users.rev().find(|y| *y < offset - 1.0);
+                    return prev.map(Some);
+                }
+                if i.consume_key(Modifiers::ALT, Key::ArrowDown) {
+                    let next = users.into_iter().find(|y| *y > offset + 1.0);
+                    return Some(next.filter(|y| *y < max_off));
+                }
+            }
+            None
+        })
+    }
+
+    // -----------------------------------------------------------------------------------
+    // Painting
+
+    #[expect(clippy::too_many_arguments)]
+    fn paint_rows(
+        &mut self,
+        ui: &mut Ui,
+        vp: Rect,
+        cx: &Cx<'_>,
+        plan: PaintPlan<'_>,
+        pending: Option<&mut dyn FnMut(&mut Ui)>,
+        out: &mut Vec<Action>,
+        now: f64,
+    ) -> Option<f32> {
+        let top = ui.max_rect().top();
+        let left = ui.max_rect().left();
+        ui.set_min_height(plan.total);
+        let content = Rect::from_min_size(pos2(left, top), vec2(ui.max_rect().width(), plan.total));
+        // The list is the transcript's one Tab stop.
+        let mut list = ui.new_child(
+            UiBuilder::new()
+                .max_rect(content)
+                .id_salt("list")
+                .sense(Sense::focusable_noninteractive())
+                .accessibility_role(Role::List)
+                .accessibility_label(names::CONVERSATION),
+        );
+        self.list_id = Some(list.unique_id());
+        let _ = vp.left();
+        let n = self.rows.len();
+        let lo = vp.top();
+        let hi = vp.bottom();
+        let first = plan.pos.partition_point(|y| *y < lo).saturating_sub(1);
+        let mut relaid = false;
+        let mut k = first;
+        while k < n && plan.pos[k] <= hi {
+            let f = self.rows[k].first;
+            let fresh = self.cache.get(&f).is_some_and(|c| c.frame == self.frame);
+            if !fresh {
+                let before = self.heights[f].map(|h| h.h);
+                let h = self.lay(k, cx);
+                relaid |= before.is_none_or(|b| (b - h).abs() > 0.5);
+            }
+            let h = self.heights[f].map_or(0.0, |h| h.h);
+            if plan.pos[k] + h >= lo {
+                let rect =
+                    Rect::from_min_size(pos2(plan.col_left, top + plan.pos[k]), vec2(cx.width, h));
+                self.paint_row(&mut list, k, rect, cx, plan.id, plan.focused, out, now);
+                self.stats.drawn += 1;
+            }
+            k += 1;
+        }
+        if relaid {
+            ui.ctx().request_repaint();
+        }
+        // The card that waits for the user: always drawn, so its keys work wherever the
+        // view is, and measured.
+        let mut measured = None;
+        if let (Some(y), Some(draw)) = (plan.pending_y, pending) {
+            let rect =
+                Rect::from_min_size(pos2(plan.col_left, top + y), vec2(cx.width, f32::INFINITY));
+            let mut card = list.new_child(UiBuilder::new().max_rect(rect).id_salt("pending"));
+            draw(&mut card);
+            measured = Some(card.min_rect().height().max(0.0));
+        }
+        measured
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    fn paint_row(
+        &mut self,
+        list: &mut Ui,
+        k: usize,
+        rect: Rect,
+        cx: &Cx<'_>,
+        id: Id,
+        focused: bool,
+        out: &mut Vec<Action>,
+        now: f64,
+    ) {
+        let r = self.rows[k].clone();
+        let state = cx.state;
+        let look = cx.look;
+        let rid = id.with(("row", r.first));
+        let (role, name, value) = match &r.row {
+            Row::Cell(i) => match state.cells[*i].kind {
+                CellKind::User => (
+                    Role::ListItem,
+                    Some(names::YOU),
+                    Some(state.cells[*i].text.clone()),
+                ),
+                CellKind::Assistant => (
+                    Role::ListItem,
+                    Some(names::LOW),
+                    Some(state.cells[*i].text.clone()),
+                ),
+                _ => (Role::GenericContainer, None, None),
+            },
+            Row::Group(_) => (Role::GenericContainer, None, None),
+        };
+        let mut b = UiBuilder::new()
+            .max_rect(rect)
+            .id_salt(("row", r.first))
+            .accessibility_role(role);
+        if let Some(name) = name {
+            b = b.accessibility_label(name);
+        }
+        let mut ui = list.new_child(b);
+        if let Some(v) = value {
+            ui.ctx()
+                .accesskit_node_builder(ui.unique_id(), |n| n.set_value(v));
+        }
+        let foot_h = if r.foot.is_some() { cells::FOOT } else { 0.0 };
+        let body = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - foot_h));
+        let hovered = ui.rect_contains_pointer(rect.expand2(vec2(48.0, 0.0)));
+        let is_focus = focused && self.focus == Some(r.first);
+        let Transcript { cache, blocks, .. } = self;
+        let Some(cached) = cache.get(&r.first) else {
+            return;
+        };
+        let copied = blocks.copied.map(|c| c.0);
+        match (&cached.laid, &r.row) {
+            (Laid::User(l), Row::Cell(i)) => {
+                let i = *i;
+                let cell = &state.cells[i];
+                let mut outs = Vec::new();
+                cells::user_paint(
+                    &mut ui,
+                    body,
+                    l,
+                    rid,
+                    hovered || is_focus,
+                    cell.item.is_some(),
+                    &mut outs,
+                );
+                for o in outs {
+                    match o {
+                        cells::UserOutcome::Copy => ui.ctx().copy_text(cell.text.clone()),
+                        cells::UserOutcome::Rewind => {
+                            if let Some(item) = cell.item {
+                                out.push(Action::Rewind(item));
+                            }
+                        }
+                        cells::UserOutcome::ShowAll => {
+                            blocks.whole.insert((i, usize::MAX));
+                            blocks.bump(i);
+                        }
+                        cells::UserOutcome::Chip(a, path) => chip_action(&ui, a, path, out),
+                    }
+                }
+            }
+            (Laid::Assistant(l), Row::Cell(i)) => {
+                let i = *i;
+                let mut outs = Vec::new();
+                md::paint(
+                    &mut ui,
+                    body.min,
+                    l,
+                    rid,
+                    &|b| copied == Some(Copied::Code(i, b)),
+                    &mut outs,
+                );
+                for o in outs {
+                    match o {
+                        md::MdOutcome::CopyCode(b, text) => {
+                            ui.ctx().copy_text(text);
+                            blocks.copied = Some((Copied::Code(i, b), now));
+                        }
+                        md::MdOutcome::ShowAll(b) => {
+                            blocks.whole.insert((i, b));
+                            blocks.bump(i);
+                        }
+                    }
+                }
+            }
+            (Laid::Reasoning(l), Row::Cell(i)) => {
+                let i = *i;
+                let cell = &state.cells[i];
+                let words = cell.text.split_whitespace().count();
+                let shown = if cell.streaming {
+                    let e = blocks.words.entry(i).or_insert((words, now));
+                    let due = reasoning::WORDS_EVERY_S - (now - e.1);
+                    if e.0 != words {
+                        if due <= 0.0 {
+                            *e = (words, now);
+                        } else {
+                            // No sooner than streamed text is drawn anyway.
+                            let frame = 1.0 / f64::from(Tokens::get().motion.stream_fps.max(1));
+                            ui.ctx().request_repaint_after_secs(due.max(frame) as f32);
+                        }
+                    }
+                    e.0
+                } else {
+                    words
+                };
+                let secs = blocks.thinking.get(&i).and_then(|s| s.secs);
+                let label = reasoning::label(cell.streaming, shown, secs);
+                if reasoning::paint(&mut ui, body, l, &label, shown, rid) {
+                    blocks.set_open(i, !l.open);
+                }
+            }
+            (Laid::Tool(l), Row::Cell(i)) => {
+                let i = *i;
+                let o = tool_paint(&mut ui, body, l, state, i, blocks, now, rid);
+                if let Some(o) = o {
+                    tool_outcome(&ui, blocks, i, l.open, o);
+                }
+            }
+            (Laid::Group(l), Row::Group(g)) => {
+                let row = Rect::from_min_size(body.min, vec2(body.width(), look.size.tool_row));
+                let argument = g.argument(&state.cells);
+                let details = g.details(read_speed(state));
+                // Its value says what the row shows: the counts, or the running step.
+                let counts = if g.running {
+                    format!("{argument}, {details}")
+                } else {
+                    g.counts()
+                };
+                let facts = tool::group_facts(g, &argument, &details, l.open, &counts);
+                if tool::row_paint(&mut ui, row, &facts, false, rid.with("group")) {
+                    blocks.set_open(r.first, !l.open);
+                }
+                for (i, y, step) in tool::group_steps(l, look.size.tool_row) {
+                    let sr = Rect::from_min_size(
+                        pos2(body.left() + tool::STEP_INDENT, body.top() + y),
+                        vec2(body.width() - tool::STEP_INDENT, step.height),
+                    );
+                    if let Some(o) = tool_paint(
+                        &mut ui,
+                        sr,
+                        step,
+                        state,
+                        i,
+                        blocks,
+                        now,
+                        rid.with(("step", i)),
+                    ) {
+                        tool_outcome(&ui, blocks, i, step.open, o);
+                        // The group's height changes with its steps.
+                        blocks.bump(r.first);
+                    }
+                }
+            }
+            (Laid::Notice(l), Row::Cell(i)) => {
+                if cells::notice_paint(&mut ui, body, l, rid) {
+                    ui.ctx().copy_text(state.cells[*i].text.clone());
+                }
+            }
+            (Laid::Divider(l), _) => cells::divider_paint(&mut ui, body, l, rid),
+            (Laid::Report(l), Row::Cell(i)) if cells::report_paint(&mut ui, body, l, rid) => {
+                blocks.set_open(*i, !l.open);
+            }
+            _ => {}
+        }
+        if let Some(foot) = r.foot {
+            let fr = Rect::from_min_max(pos2(rect.left(), rect.bottom() - foot_h), rect.max);
+            let totals = foot
+                .latest
+                .then_some(state.last_turn.as_ref())
+                .flatten()
+                .map(|s| {
+                    let mut text = low_view::format::turn_summary(s);
+                    if let Some(cost) = s.cost_usd.filter(|c| *c > 0.0) {
+                        text += &format!(" · {}", low_view::format::money(cost));
+                    }
+                    text
+                });
+            let shown = foot.latest || hovered || is_focus;
+            let copied_here = copied == Some(Copied::Reply(r.first));
+            if cells::foot_paint(
+                &mut ui,
+                fr,
+                rid.with("foot"),
+                totals.as_deref(),
+                shown,
+                copied_here,
+            ) {
+                ui.ctx()
+                    .copy_text(cells::reply_text(&state.cells[foot.cells.0..foot.cells.1]));
+                blocks.copied = Some((Copied::Reply(r.first), now));
+            }
+        }
+        if is_focus && theme::focus_visible(ui.ctx()) {
+            focus_ring(
+                ui.painter(),
+                rect.expand(4.0),
+                look.tokens().radius.md,
+                look,
+            );
+        }
+    }
+}
+
+/// What painting the rows needs from the plan.
+struct PaintPlan<'a> {
+    pos: &'a [f32],
+    total: f32,
+    pending_y: Option<f32>,
+    col_left: f32,
+    id: Id,
+    focused: bool,
+}
+
+/// The space kept above a block scrolled to the top of the view.
+fn look_gap() -> f32 {
+    Tokens::get().space.sp8
+}
+
+/// The anchor for an offset: the row whose span (with the gap below it) holds it.
+fn anchor_at(rows: &[RowInfo], pos: &[f32], offset: f32) -> Anchor {
+    if rows.is_empty() {
+        return Anchor::default();
+    }
+    let k = pos.partition_point(|y| *y <= offset).saturating_sub(1);
+    Anchor {
+        cell: rows[k].first,
+        offset: offset - pos[k],
+    }
+}
+
+fn pending_id(state: &AppState) -> Option<u64> {
+    state.pending.front().map(|p| match p {
+        Pending::Approval(a) => a.id.0,
+        Pending::Ask(q) => q.id.0,
+    })
+}
+
+fn pending_key(state: &AppState, width: f32, look_rev: u64) -> Option<u64> {
+    let id = pending_id(state)?;
+    let mut h = DefaultHasher::new();
+    (id, state.pending.len(), width.to_bits(), look_rev).hash(&mut h);
+    Some(h.finish())
+}
+
+/// A local model's reading speed, when known: the groups' "51 s to read".
+fn read_speed(state: &AppState) -> Option<f32> {
+    let local = state.model.split('/').next() == Some("local");
+    (local && state.meter.read_tps > 0.0).then_some(state.meter.read_tps)
+}
+
+fn chip_action(ui: &Ui, a: filechip::ChipAction, path: String, out: &mut Vec<Action>) {
+    use filechip::ChipAction::*;
+    let file = filechip::file_of(&path).to_string();
+    match a {
+        Open => out.push(Action::OpenFile(file)),
+        Reveal => out.push(Action::RevealFile(file)),
+        CopyPath => ui.ctx().copy_text(path),
+        Mention => out.push(Action::Mention(path)),
+    }
+}
+
+/// Draw a tool cell (a row of its own or a group's step).
+#[expect(clippy::too_many_arguments)]
+fn tool_paint(
+    ui: &mut Ui,
+    rect: Rect,
+    l: &tool::ToolLayout,
+    state: &AppState,
+    i: usize,
+    blocks: &mut Blocks,
+    now: f64,
+    id: Id,
+) -> Option<tool::CardOutcome> {
+    let cell: &Cell = &state.cells[i];
+    let st = tool::state_of(cell, state.pending.front());
+    let details = match st {
+        ToolState::Running => {
+            let since = blocks.started.get(&i).copied().unwrap_or(now);
+            let secs = (now - since).max(0.0);
+            // The time so far changes once a second.
+            ui.ctx()
+                .request_repaint_after_secs((1.0 - secs.fract()).max(0.05) as f32);
+            group::tool_details(cell, st, secs)
+        }
+        _ => group::tool_details(cell, st, 0.0),
+    };
+    let name = names::fill(names::TOOL, &[("verb", &l.verb), ("argument", &l.argument)])
+        .trim()
+        .to_string();
+    let word = tool::state_word(st);
+    let value = if details.is_empty() || details == word {
+        word.to_string()
+    } else {
+        format!("{word}, {details}")
+    };
+    let path = matches!(l.verb.as_str(), "read" | "write" | "edit");
+    let facts = tool::RowFacts {
+        glyph: st,
+        verb: &l.verb,
+        argument: &l.argument,
+        details: &details,
+        path,
+        chevron: l.output,
+        open: l.open.is_open(),
+        name: &name,
+        value: &value,
+    };
+    tool::paint(ui, rect, l, &facts, id)
+}
+
+fn tool_outcome(ui: &Ui, blocks: &mut Blocks, i: usize, open: tool::Open, o: tool::CardOutcome) {
+    match o {
+        tool::CardOutcome::Toggle => blocks.set_open(i, !open.is_open()),
+        tool::CardOutcome::ShowAll => blocks.set_open(i, true),
+        tool::CardOutcome::CopyPath(p) => ui.ctx().copy_text(p),
+    }
+}
+
+/// A group's state for its row, for tests.
+pub fn group_state(g: &ToolGroup) -> ToolState {
+    if g.running {
+        ToolState::Running
+    } else {
+        ToolState::Done
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn up(by: f32, from_end: f32) -> FollowEvent {
+        FollowEvent::Scrolled { by, from_end }
+    }
+
+    #[test]
+    fn following_follows_section_7_6() {
+        let mut f = Follow::new();
+        assert!(f.following(), "a session opened afresh follows");
+        assert_eq!(f.pill(None), None);
+        f.apply(FollowEvent::Content);
+        assert!(f.following() && !f.unseen());
+        // Any upward scroll stops following at once, even a small one.
+        f.apply(up(-3.0, 3.0));
+        assert!(!f.following());
+        assert_eq!(f.pill(None), Some(Pill::Latest));
+        // New content arrives out of sight; the pill says so.
+        f.apply(FollowEvent::Content);
+        assert_eq!(f.pill(None), Some(Pill::NewContent));
+        // Scrolling down, still far from the end, does not follow.
+        f.apply(up(40.0, 200.0));
+        assert!(!f.following());
+        // Within 24 of the end, it follows again.
+        f.apply(up(176.0, 24.0));
+        assert!(f.following() && !f.unseen());
+        // An approval that arrives does not scroll a view that does not follow.
+        f.apply(up(-100.0, 100.0));
+        f.apply(FollowEvent::Content);
+        let approval = Pending::Approval(low_types::ApprovalRequest {
+            id: low_types::RequestId(1),
+            call: low_types::ToolCall {
+                id: "c".into(),
+                name: "edit".into(),
+                input: serde_json::json!({}),
+            },
+            kind: low_types::ToolKind::Edit,
+            title: "edit a.rs".into(),
+            preview: None,
+            preview_kind: low_types::PreviewKind::Diff,
+            risk: Vec::new(),
+            suggested_rule: None,
+        });
+        assert_eq!(f.pill(Some(&approval)), Some(Pill::Approval));
+        let ask = Pending::Ask(low_types::AskRequest {
+            id: low_types::RequestId(2),
+            question: "?".into(),
+            options: Vec::new(),
+        });
+        assert_eq!(f.pill(Some(&ask)), Some(Pill::Question));
+        // The pill, End, or sending a message follows again.
+        f.apply(FollowEvent::Jump);
+        assert!(f.following());
+        assert_eq!(f.pill(Some(&approval)), None);
+        // Content that fits the view follows.
+        f.apply(up(-1.0, 1.0));
+        f.apply(FollowEvent::Fits);
+        assert!(f.following());
+    }
+}
