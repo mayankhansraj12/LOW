@@ -3,7 +3,9 @@
 //!
 //! - On this computer: a card with this computer and llama.cpp (found, or how to get it),
 //!   a card of models with their size, fit and context, and the download's card.
-//! - Cloud API key: the providers, the key with "Test", the model, and where to get a key.
+//! - Cloud API key: the providers, the key with "Test", the model, and where to get a key;
+//!   for the ChatGPT plan, "Continue with ChatGPT", the wait for the browser, the account
+//!   and the plan's models.
 //! - A server I already run: presets, the address and key, "Detect", its models, and the
 //!   context window.
 
@@ -25,7 +27,7 @@ use egui::{
 use low_view::app::{
     self as app, ApiKey, AppModel, BarTone, Check, CloudForm, CloudProvider, DownloadButton,
     KEEP_GOING, LineMark, LocalChoice, LocalForm, LocalInfo, Onboarding, Preset, ServerForm,
-    Source, UiAction, context_label,
+    Source, UiAction, chatgpt, context_label,
 };
 use low_view::format;
 
@@ -1005,6 +1007,10 @@ fn cloud(ui: &mut Ui, c: &CloudForm, out: &mut Vec<UiAction>) {
     let k = look.colors();
     providers(ui, c, out);
     ui.add_space(t.space.sp16);
+    if c.provider.signs_in() {
+        plan(ui, c, out);
+        return;
+    }
     field_label(ui, "API key");
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = t.space.sp8;
@@ -1131,6 +1137,150 @@ fn cloud(ui: &mut Ui, c: &CloudForm, out: &mut Vec<UiAction>) {
     }
     ui.add_space(t.space.sp16);
     link(ui, WHERE_KEY, c.provider.key_url());
+}
+
+/// The ChatGPT plan: the card that offers it with "Continue with ChatGPT", the wait for
+/// the browser, the account once signed in, then the plan's models.
+fn plan(ui: &mut Ui, c: &CloudForm, out: &mut Vec<UiAction>) {
+    let look = look(ui);
+    let t = look.tokens();
+    let k = look.colors();
+    let sign_in = |consent, fresh| A::SignIn { consent, fresh };
+    Card::new().padded().show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = t.space.sp8;
+        let w = ui.available_width();
+        text(
+            ui,
+            chatgpt::CARD_TITLE,
+            Type::UiMedium,
+            k.text,
+            Fit::Wrap(w),
+        );
+        text(
+            ui,
+            chatgpt::CARD_BODY,
+            Type::Small,
+            k.text_muted,
+            Fit::Wrap(w),
+        );
+        ui.add_space(t.space.sp4);
+        let expired = c
+            .account
+            .as_ref()
+            .is_some_and(|a| a.state == low_types::SignInState::Expired);
+        if let Some(wait) = &c.signing_in {
+            state_line(
+                ui,
+                Some((Mark::from(Glyph::Spinner), k.text_muted)),
+                chatgpt::WAITING,
+                k.text,
+            );
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = t.space.sp8;
+                let again = Button::new(chatgpt::OPEN_AGAIN).small();
+                let again = if wait.url.is_some() && !wait.cancelling {
+                    again
+                } else {
+                    again.disabled("The page is not ready yet")
+                };
+                if ui.add(again).clicked() {
+                    send(out, A::OpenSignInAgain);
+                }
+                let cancel = Button::new("Cancel")
+                    .ghost()
+                    .small()
+                    .loading(wait.cancelling);
+                if ui.add(cancel).clicked() {
+                    send(out, A::CancelSignIn);
+                }
+            });
+        } else if c.plan_ready() {
+            if let Some(line) = c.account_line() {
+                state_line(
+                    ui,
+                    Some((Mark::from(Glyph::Check), k.success)),
+                    &line,
+                    k.text,
+                );
+            }
+        } else if c.plan_off() {
+            if let Some(line) = c.account_line() {
+                text(ui, &line, Type::Ui, k.warning, Fit::Wrap(w));
+            }
+            if ui.add(Button::new(chatgpt::ENABLE).primary()).clicked() {
+                send(out, sign_in(true, false));
+            }
+        } else {
+            if expired && let Some(line) = c.account_line() {
+                text(ui, &line, Type::Ui, k.error, Fit::Wrap(w));
+            }
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = t.space.sp8;
+                // Text only until OpenAI's approved ChatGPT mark is in the icon set.
+                if ui
+                    .add(Button::new(chatgpt::CONTINUE).primary().large())
+                    .clicked()
+                {
+                    send(out, sign_in(false, false));
+                }
+                if (c.plan_error.is_some() || expired)
+                    && ui
+                        .add(Button::new(chatgpt::REGISTER_AGAIN).ghost().large())
+                        .clicked()
+                {
+                    send(out, sign_in(false, true));
+                }
+            });
+        }
+        if let Some(e) = &c.plan_error {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = t.space.sp6;
+                let sz = t.size.fixed.icon_sm;
+                let (r, _) = ui.allocate_exact_size(vec2(sz, look.line(Type::Ui)), Sense::hover());
+                icons::paint(ui.painter(), Icon::Error, r.center(), sz, k.error);
+                text(ui, e, Type::Ui, k.error, Fit::Wrap(ui.available_width()));
+            });
+        }
+    });
+    ui.add_space(t.space.sp16);
+    field_label(ui, names::MODEL);
+    let entries: Vec<MenuEntry> = c
+        .models
+        .iter()
+        .map(|m| MenuEntry::item(c.model_name(m)))
+        .collect();
+    let mut index = c
+        .model
+        .as_ref()
+        .and_then(|m| c.models.iter().position(|x| x == m))
+        .unwrap_or(0);
+    let label = c
+        .model
+        .as_deref()
+        .map(|m| c.model_name(m).to_string())
+        .unwrap_or_default();
+    let ready = c.plan_ready() && !c.listing && !c.models.is_empty();
+    let w = PICKER_W.min(ui.available_width());
+    let changed = ui
+        .allocate_ui(vec2(w, look.size.input), |ui| {
+            let mut picker = Picker::new(names::MODEL, label, &entries, &mut index)
+                .outlined_input()
+                .full_width();
+            if !ready {
+                picker = picker.disabled(if c.listing {
+                    "Listing the models"
+                } else {
+                    "Sign in first"
+                });
+            }
+            ui.add(picker).changed()
+        })
+        .inner;
+    if changed && let Some(m) = c.models.get(index) {
+        send(out, A::CloudModel(m.clone()));
+    }
+    ui.add_space(t.space.sp16);
+    link(ui, chatgpt::MANAGE_USAGE, low_types::CHATGPT_USAGE_URL);
 }
 
 /// A field's label: `small` at weight 500, 6 above it.

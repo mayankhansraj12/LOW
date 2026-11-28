@@ -328,9 +328,11 @@ fn the_cloud_path_tests_the_key_stores_it_and_starts() {
     );
     click_radio(&mut h, "Cloud API key");
     assert!(
-        checked(&h, Role::RadioButton, "Anthropic"),
+        checked(&h, Role::RadioButton, "ChatGPT plan"),
         "the first provider"
     );
+    click_radio(&mut h, "Anthropic");
+    assert!(checked(&h, Role::RadioButton, "Anthropic"));
     assert!(button_disabled(&h, "Continue"), "not tested yet");
 
     // A wrong key: the provider refuses it, nothing is saved, Continue stays off.

@@ -253,7 +253,26 @@ pub fn frame(
         Route::Workspace | Route::Models(_) => workspace(ui, model, cache, session, &mut out),
     }
     dialogs(&ctx, model, cache, &mut out);
+    plan_welcome(&ctx, model, &mut out);
     out
+}
+
+/// "You're using your ChatGPT plan": once, after the first sign-in that allows plan use
+/// (OpenAI's guidelines). "Got it", Esc or the scrim close it.
+fn plan_welcome(ctx: &Context, model: &AppModel, out: &mut Vec<UiAction>) {
+    use low_view::app::chatgpt;
+    const SALT: &str = "low-plan-welcome";
+    if !model.plan_welcome {
+        return;
+    }
+    let outcome = Dialog::new(SALT, chatgpt::WELCOME_TITLE)
+        .text(chatgpt::WELCOME_BODY)
+        .action(DialogAction::main(chatgpt::WELCOME_OK))
+        .show(ctx, |_| ());
+    if outcome.is_some() {
+        Dialog::reset(ctx, SALT);
+        out.push(UiAction::DismissPlanWelcome);
+    }
 }
 
 fn workspace(
