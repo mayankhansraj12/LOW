@@ -219,11 +219,11 @@ Timeouts are 10 s unless noted. "Host" says which package implements the method 
 | `sandbox.status` | `{}` | `SandboxStatus` | W5 (seam; SANDBOX) |
 | `sandbox.check` (60 s) | `{}` | `SandboxStatus` | W5 (seam; SANDBOX) |
 | `app.check_updates` | `{}` | `{current, latest?, url?}` | W5 (seam; HOOKS) |
-| `usage.summary` | `UsageQuery` | `UsageSummary` | Usage (seam; STORE) |
-| `usage.records` | `{session?, from?, to?, project?, provider?, model?, kind?, before?, limit}` | `{records, more, next?, session?}` | Usage (seam; STORE) |
-| `usage.export` (60 s) | `{query, what, format, path}` | `{path, rows, bytes}` | Usage (seam; STORE) |
+| `usage.summary` | `UsageQuery` | `UsageSummary` | Usage (STORE) |
+| `usage.records` | `{session?, from?, to?, project?, provider?, model?, kind?, before?, limit}` | `{records, more, next?, session?}` | Usage (STORE) |
+| `usage.export` (60 s) | `{query, what, format, path}` | `{path, rows, bytes}` | Usage (STORE) |
 | `usage.prices` | `{}` | `{version, currency, as_of?, updated?, prices, problems, can_update}` | Usage (seam) |
-| `usage.update_prices` (20 s) | `{}` | `{as_of, changed, added, removed}` | Usage (seam: `not_configured`; STORE) |
+| `usage.update_prices` (20 s) | `{}` | `{as_of, changed, added, removed}` | Usage (STORE; `not_configured` without a prices address) |
 
 | Notification | Params | Sent |
 |---|---|---|
@@ -652,8 +652,13 @@ The tokens and cost of every model request, kept on this computer (`<state>/usag
 line per request; docs/usage.md). Nothing here sends anything anywhere, except
 `usage.update_prices`, and only when the user asks. Costs are USD estimates from list
 prices; a provider's invoice is what is paid. Ranges are local dates, `YYYY-MM-DD`, both
-ends included. `usage.jsonl` is the reference; until the STORE lane lands, the host
-answers `usage.summary`, `usage.records` and `usage.export` with `unsupported`.
+ends included. `usage.jsonl` is the reference conversation, and
+`crates/low-bridge/tests/usage.rs` replays it against the host.
+
+Errors: a date that is not a day written `YYYY-MM-DD` (`2026-02-30` is not one), a range
+that ends before it starts, a `before` cursor that `usage.records` did not give, and
+`reprice` over more than 366 days are `bad_params`. A `usage.export` whose `path` cannot be
+written is `io` ("cannot write /Volumes/gone/usage.json: No such file or directory").
 
 **`usage.summary`** `UsageQuery` → `UsageSummary`: totals, rows and the chart's series.
 
@@ -697,15 +702,26 @@ had it or it is 0: `cost_usd` (float: what the priced metered requests cost), `a
 billing class are ui-spec.md 7.9's.
 
 **`usage.records`** `{session?, from?, to?, project?, provider?, model?, kind?, before?,
-limit}` → `{records: [UsageRecord], more, next?, session?}`: records newest first. `next`
-is an opaque cursor for `before`. With `session` (a root session: its sub-agents' records
+limit}` → `{records: [UsageRecord], more, next?, session?}`: records newest first, at most
+`limit` (100 when 0, at most 1,000). `next`, given while `more`, is an opaque cursor for
+`before`: the next page starts after this page's last record. With `session` (a root session: its sub-agents' records
 are included), `session` is that session's `UsageRow`.
 
 **`usage.export`** `{query: UsageQuery, what: "rows"|"records", format: "csv"|"json",
 path}` → `{path, rows, bytes}` (up to 60 s): writes the query's rows or its records to
 `path`, chosen in a save dialog. CSV columns, in order: `key, label, billing, requests,
 retries, input, cache_read, cache_write, output, reasoning, wall_ms, cost_usd,
-api_equiv_usd, unpriced, approx, partial`. `io` when the file cannot be written.
+api_equiv_usd, unpriced, approx, partial`.
+
+- Rows as CSV: one line per row of the summary. Money nobody had is an empty cell.
+- Rows as JSON: the whole `UsageSummary`, as `usage.summary` answers the query (totals,
+  billing classes, rows and series).
+- Records as CSV: one line per record in the order they were recorded, with the same
+  columns: `key` is the local time it ended (`2026-11-29 09:15:12`), `label` its
+  `provider/model`.
+- Records as JSON: an array of `UsageRecord`s as the ledger keeps them, in that order.
+
+`rows` counts the rows, or the records. `io` when the file cannot be written.
 
 **`usage.prices`** `{}` → `{version, currency, as_of?, updated?, prices: [PriceRow],
 problems: [string], can_update}`: every price row in lookup order (the user's
@@ -964,7 +980,11 @@ The leaf types are the engine's (section 13).
 Two values changed meaning with the usage history, without a change of shape: a live
 session's `stats.requests` no longer counts each turn request twice (it now equals what a
 resumed session shows), and `stats.usage` and a turn's `usage` include the summary request
-of a compaction. A `/compact` outside a turn updates `stats` at once.
+of a compaction. A `/compact` outside a turn updates `stats` at once. The engine tells each
+request that joins a turn as it ends (its `Event::Usage`, with the request's cost or that it
+had no price): a compaction's summary request and a request cut off partway (`partial`)
+included, so a turn's figures grow request by request, and a parent's turn holds exactly
+the requests its sub-agents recorded.
 
 ### 9.6 Pending approvals and questions
 
@@ -1457,7 +1477,7 @@ may come out of order (`errors.jsonl` shows it).
 | `mcp.jsonl` | `mcp.list` with a listed HTTP server (one tool rejected), a project server never listed, one turned off and one hidden by the user's; `mcp.refresh` of a legacy stdio server with `mcp_changed`; `mcp.set_key`, `mcp.remove_key`; the Enabled toggle by `settings.set` for a user server and, with `project`, a project's; `mcp.list` after; an unknown server. Replayed against the host by `crates/low-bridge/tests/mcp.rs`. |
 | `sandbox.jsonl` | `sandbox.status` and `sandbox.check` with the sandbox off, and the `sandbox` event |
 | `updates.jsonl` | `app.check_updates` without a releases address |
-| `usage.jsonl` | The usage history: `usage.summary` by model (a priced, a plan, a local and an unpriced row) and by day with `reprice`; `usage.records` for a session with a sub-agent, a compaction, a retry, a partial and an approximate record, over two pages; `usage.export` and an `io` failure; `usage.prices` with a user row and a problem; `usage.update_prices` answered `not_configured`, done, `offline` and `invalid`; a `usage_import` job from start to finish; `session.send` answering `usage`; a status with `billing` and `price`. Written by hand; not replayed against the host until the STORE lane lands, then with times and dates normalised. |
+| `usage.jsonl` | The usage history: `usage.summary` by model (a priced, a plan, a local and an unpriced row) and by day with `reprice`; `usage.records` for a session with a sub-agent, a compaction, a retry, a partial and an approximate record, over two pages; `usage.export` and an `io` failure; `usage.prices` with a user row and a problem; `usage.update_prices` answered `not_configured`, done, `offline` and `invalid`; a `usage_import` job from start to finish; `session.send` answering `usage`; a status with `billing` and `price`. Written by hand; `crates/low-bridge/tests/usage.rs` replays it against the host on a ledger seeded to match, with dates, times, cursors and figures normalised and no difference allowed. |
 
 Who reads them:
 
