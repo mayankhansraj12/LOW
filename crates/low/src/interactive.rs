@@ -180,6 +180,8 @@ fn hand_off(
         folder: std::fs::canonicalize(&cwd).ok(),
         session: Some(id.clone()),
         owned_server,
+        // The session keeps its own model; the app resumes it on that.
+        model: None,
     };
     let reached = rt.block_on(async {
         // An app that runs takes it; else the one found before.

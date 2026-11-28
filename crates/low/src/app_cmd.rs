@@ -26,6 +26,9 @@ pub struct Request {
     pub session: Option<SessionId>,
     /// A local model's server this process started and leaves running for the app.
     pub owned_server: Option<String>,
+    /// `-m MODEL`: the model a new session in the app starts on. Only a newly started
+    /// app hears it; a running app gets the folder or session alone.
+    pub model: Option<String>,
 }
 
 impl Request {
@@ -48,6 +51,9 @@ impl Request {
         }
         if let Some(m) = &self.owned_server {
             args.extend(["--owned-server".to_string(), m.clone()]);
+        }
+        if let Some(m) = &self.model {
+            args.extend(["--model".to_string(), m.clone()]);
         }
         args
     }
@@ -299,6 +305,7 @@ pub fn run(
         folder,
         session: session.map(|s| s.id.clone()),
         owned_server: None,
+        model: cli.model.clone(),
     };
     if dry_run {
         let plan = rt.block_on(plan(paths));
@@ -317,6 +324,19 @@ pub fn run(
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    #[test]
+    fn a_started_app_gets_the_model_asked_for() {
+        let req = Request {
+            folder: Some(PathBuf::from("/work/parsekit")),
+            model: Some("local/granite-4.2-3b".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            req.args(),
+            ["/work/parsekit", "--model", "local/granite-4.2-3b"]
+        );
+    }
 
     /// A program started: what, with which arguments, in which folder.
     type Spawned = (PathBuf, Vec<String>, Option<PathBuf>);
@@ -392,6 +412,7 @@ mod tests {
             folder: Some("/work/app".into()),
             session: Some(SessionId("s1".into())),
             owned_server: Some("tiny".into()),
+            model: None,
         };
         assert_eq!(
             req.args(),
@@ -421,6 +442,7 @@ mod tests {
             folder: Some(home.clone()),
             session: Some(SessionId("s1".into())),
             owned_server: Some("tiny".into()),
+            model: None,
         };
         let fake = Fake::default();
         let program = home.join("low-app");
