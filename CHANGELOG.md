@@ -402,6 +402,12 @@ All notable changes to LOW are documented here. The format follows
   `LOW.app`, and `low` is built without egui. `low gui` is now an alias of `low app`.
 
 ### Fixed
+- **A ChatGPT plan chat took a second or more to open.** Opening one asked OpenAI for the
+  plan's model list (and renewed the sign-in first when it was due) only to learn the
+  model's context window, so the transcript waited on the network, often past the launch
+  animation. The apps now open it at once: the window comes from config.toml or the list
+  as last read (`<cache>/chatgpt-models.json`), and a window neither names is settled
+  before the session's first request.
 - **Scrolling up while a chat ran could make it vanish in the terminal.** The terminal no
   longer shows its own scrollback in place of LOW's screen, the view holds still on what
   you are reading while lines arrive below (a label counts them), and the wheel or arrow
