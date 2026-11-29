@@ -622,7 +622,8 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         let previous = selection
         selection = id
         renaming = nil
-        if route == .models, id != nil { route = .workspace }
+        // A session clicked while a page (Local models, Usage) is up goes back to the chat.
+        if route == .models || route == .usage, id != nil { route = .workspace }
         if let id { withdrawToasts(for: id) }
         if let id, !sidebar.isPlaceholder(id) {
             let project = sidebar.project(of: id)
