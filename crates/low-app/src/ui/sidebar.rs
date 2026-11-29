@@ -615,6 +615,7 @@ fn list_part(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<U
                                     .matched(&s.matched)
                                     .project(p.name.as_str())
                                     .detail(s.detail.as_deref())
+                                    .model(s.model.as_str())
                                     .selected(s.active)
                                     .list_item(is_current)
                                     .menu(&entries, &mut pick),

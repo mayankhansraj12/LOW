@@ -90,6 +90,8 @@ pub struct SessionRow<'a> {
     time: Cow<'a, str>,
     project: Cow<'a, str>,
     detail: Option<Cow<'a, str>>,
+    /// The session's model, said in the tooltip (not on the row, plan-frontier 4.3).
+    model: Cow<'a, str>,
     selected: bool,
     reach: Reach,
     menu: Option<(&'a [MenuEntry<'a>], &'a mut Option<usize>)>,
@@ -99,8 +101,8 @@ pub struct SessionRow<'a> {
 }
 
 impl<'a> SessionRow<'a> {
-    /// A row with its title, state, second line ("bonsai-2.5-27b · 4 turns", built by the
-    /// sidebar from the state, ui-spec.md 5.13) and relative time ("2m").
+    /// A row with its title, state, second line ("4 turns", built by the sidebar from the
+    /// state, ui-spec.md 5.13) and relative time ("2m").
     pub fn new(
         title: impl Into<Cow<'a, str>>,
         state: SessionState,
@@ -114,6 +116,7 @@ impl<'a> SessionRow<'a> {
             time: time.into(),
             project: Cow::Borrowed(""),
             detail: None,
+            model: Cow::Borrowed(""),
             selected: false,
             reach: Reach::Tab,
             menu: None,
@@ -138,6 +141,13 @@ impl<'a> SessionRow<'a> {
     /// The state's detail ("edit tests/parser.rs"), read after the state's word.
     pub fn detail(mut self, detail: Option<impl Into<Cow<'a, str>>>) -> Self {
         self.detail = detail.map(Into::into);
+        self
+    }
+
+    /// The session's model ("local/bonsai-2.5-27b"): its short name is the tooltip's last
+    /// line.
+    pub fn model(mut self, model: impl Into<Cow<'a, str>>) -> Self {
+        self.model = model.into();
         self
     }
 
@@ -328,10 +338,13 @@ impl Widget for SessionRow<'_> {
         });
         ui.ctx()
             .accesskit_node_builder(resp.id, |n| n.set_selected(selected));
-        // A cut title, and in compact density the second line, go to the tooltip.
+        // A cut title, in compact density the second line, and the model go to the
+        // tooltip.
+        let model = low_view::app::short_model(self.model.as_ref());
         let tip: Vec<&str> = [
             title_cut.then_some(self.title.as_ref()),
             compact.then_some(self.line2.as_ref()),
+            (!model.is_empty()).then_some(model),
         ]
         .into_iter()
         .flatten()

@@ -1951,12 +1951,12 @@ mod tests {
         assert_eq!(a2.line2(), "Needs approval · edit tests/parser.rs");
         assert_eq!(a2.time(m.clock), "now", "it just changed");
         let a1 = &side[0].sessions[1];
-        assert_eq!(a1.line2(), "demo · 1 turn");
+        assert_eq!(a1.line2(), "1 turn");
         assert_eq!(a1.time(m.clock), "2m");
         assert_eq!(side[0].need_you, 1);
         // The words go when the state has none; a finished session on screen is idle.
         status(&mut m, "a2", SessionStatus::Running, None);
-        assert_eq!(m.sidebar()[0].sessions[0].line2(), "Working · demo");
+        assert_eq!(m.sidebar()[0].sessions[0].line2(), "Working");
         open(&mut m, "a", "a2");
         status(
             &mut m,

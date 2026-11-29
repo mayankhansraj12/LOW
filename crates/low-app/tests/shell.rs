@@ -1321,16 +1321,16 @@ fn rows_say_their_time_and_second_line() {
             "Fix flaky parser test",
             "Needs approval · edit tests/parser.rs",
         ),
-        ("Add retry to the fetch client", "Starting bonsai-2.5-27b"),
-        ("Document the config options", "Writing · claude-opus-5-5"),
+        ("Add retry to the fetch client", "Starting"),
+        ("Document the config options", "Writing"),
         ("Upgrade dependencies", "Finished · 6 files changed"),
         ("Pick a log format", "Asked a question"),
         (
             "Draft the 0.4 changelog",
             "Failed · model ran out of memory",
         ),
-        ("Check for dead links", "granite-4.2-8b · 4 turns"),
-        ("Move the site to a new host", "granite-4.2-8b · 9 turns"),
+        ("Check for dead links", "4 turns"),
+        ("Move the site to a new host", "9 turns"),
     ];
     let got: Vec<(&str, &str)> = lines
         .iter()

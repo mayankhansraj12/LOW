@@ -108,34 +108,27 @@ fn turns(n: u32) -> String {
 }
 
 /// The second line of a session row (ui-spec.md 5.13), from its state, the host's few
-/// words about it (`detail`, 11.4 D1), its model and how many messages the user sent.
-/// Without words a state says only its own.
-pub fn second_line(state: RowState, detail: Option<&str>, model: &str, n: u32) -> String {
+/// words about it (`detail`, 11.4 D1) and how many messages the user sent; the model is
+/// taken and not used, so callers keep their signature. Without words a state says only
+/// its own.
+pub fn second_line(state: RowState, detail: Option<&str>, _model: &str, n: u32) -> String {
+    // The model is not named here (plan-frontier 4.3): it is in the row's tooltip, the
+    // header's picker and the inspector.
     let detail = detail.map(str::trim).filter(|d| !d.is_empty());
     let with = |word: &str| match detail {
         Some(d) => format!("{word} · {d}"),
         None => word.to_string(),
     };
-    let model_or = |s: String| {
-        if model.is_empty() {
-            s
-        } else {
-            format!("{s} · {model}")
-        }
-    };
     match state {
-        RowState::Idle if model.is_empty() => turns(n),
-        RowState::Idle => format!("{model} · {}", turns(n)),
-        RowState::Starting if model.is_empty() => "Starting".to_string(),
-        RowState::Starting => format!("Starting {model}"),
-        // The phase stands in for the word: "Reading 4.1K of 8.1K · bonsai-2.5-27b".
-        RowState::Running => model_or(detail.unwrap_or("Working").to_string()),
+        RowState::Idle => turns(n),
+        RowState::Starting => "Starting".to_string(),
+        // The phase stands in for the word: "Reading 4.1K of 8.1K".
+        RowState::Running => detail.unwrap_or("Working").to_string(),
         RowState::NeedsApproval => with("Needs approval"),
         RowState::Asked => "Asked a question".to_string(),
         RowState::Failed => with("Failed"),
         RowState::Finished => with("Finished"),
-        RowState::Queued if model.is_empty() => "Queued".to_string(),
-        RowState::Queued => format!("Queued for {model}"),
+        RowState::Queued => "Queued".to_string(),
         RowState::Disconnected => "Disconnected".to_string(),
     }
 }
@@ -168,13 +161,13 @@ mod tests {
     fn second_lines_follow_section_5_13() {
         let m = "bonsai-2.5-27b";
         let cases: [(RowState, Option<&str>, &str); 15] = [
-            (RowState::Idle, None, "bonsai-2.5-27b · 4 turns"),
-            (RowState::Starting, None, "Starting bonsai-2.5-27b"),
-            (RowState::Running, None, "Working · bonsai-2.5-27b"),
+            (RowState::Idle, None, "4 turns"),
+            (RowState::Starting, None, "Starting"),
+            (RowState::Running, None, "Working"),
             (
                 RowState::Running,
                 Some("Reading 4.1K of 8.1K"),
-                "Reading 4.1K of 8.1K · bonsai-2.5-27b",
+                "Reading 4.1K of 8.1K",
             ),
             (RowState::NeedsApproval, None, "Needs approval"),
             (
@@ -196,7 +189,7 @@ mod tests {
                 Some("6 files changed"),
                 "Finished · 6 files changed",
             ),
-            (RowState::Queued, None, "Queued for bonsai-2.5-27b"),
+            (RowState::Queued, None, "Queued"),
             (RowState::Disconnected, None, "Disconnected"),
             (RowState::Disconnected, Some("edit x"), "Disconnected"),
         ];
@@ -207,10 +200,7 @@ mod tests {
                 "{state:?} {detail:?}"
             );
         }
-        assert_eq!(
-            second_line(RowState::Idle, None, m, 1),
-            "bonsai-2.5-27b · 1 turn"
-        );
+        assert_eq!(second_line(RowState::Idle, None, m, 1), "1 turn");
         assert_eq!(second_line(RowState::Idle, None, "", 0), "0 turns");
         assert_eq!(
             second_line(RowState::Finished, Some("  "), m, 1),
