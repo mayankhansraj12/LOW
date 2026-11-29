@@ -128,6 +128,7 @@ mod usage_record {
                     let events = vec![
                         StreamEvent::Started {
                             model: "mock-model".into(),
+                            notes: false,
                         },
                         StreamEvent::PromptUsage { usage },
                         StreamEvent::BlockStart {

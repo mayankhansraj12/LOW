@@ -82,7 +82,7 @@ mod usage {
         let ev = anthropic(&[
             json!({"type": "message_start", "message": {"model": "claude-opus-5-5", "usage": anthropic_usage()}}),
         ]);
-        assert!(matches!(&ev[0], StreamEvent::Started { model } if model == "claude-opus-5-5"));
+        assert!(matches!(&ev[0], StreamEvent::Started { model, .. } if model == "claude-opus-5-5"));
         let StreamEvent::PromptUsage { usage } = &ev[1] else {
             panic!("no prompt usage after the start: {ev:?}");
         };

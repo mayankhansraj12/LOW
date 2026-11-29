@@ -410,6 +410,9 @@ struct Streamed {
     reasoning_ms: Vec<u64>,
     /// The model that answered (`StreamEvent::Started`), as the provider named it.
     served: Option<String>,
+    /// Whether the provider asked for progress notes (`StreamEvent::Started.notes`): its
+    /// thinking blocks with words are notes ([`Shown::notes`]).
+    notes: bool,
     /// Attempts that failed to start before this one did.
     retries: u32,
     /// From the first attempt to the end of the answer.
@@ -2332,10 +2335,10 @@ impl Engine {
                 ms.push(t.elapsed().as_millis() as u64);
             }
         };
-        // Where progress notes may come, a reasoning block's start waits for its first
-        // words: a block with words is a note, one without is reasoning, told as such when
-        // the next block starts or it stops.
-        let notes = compaction.is_none() && self.notes_expected();
+        // Where progress notes may come (the provider says so as the answer starts), a
+        // reasoning block's start waits for its first words: a block with words is a note,
+        // one without is reasoning, told as such when the next block starts or it stops.
+        let mut notes_on = false;
         let mut held: Option<u32> = None;
         // The request as far as it got, when it is cut off before its end.
         macro_rules! cut {
@@ -2347,6 +2350,7 @@ impl Engine {
                     timings: None,
                     reasoning_ms: std::mem::take(&mut reasoning_ms),
                     served: served.take(),
+                    notes: notes_on,
                     retries: attempt,
                     wall_ms: first_attempt.elapsed().as_millis() as u64,
                     ttft_ms,
@@ -2357,7 +2361,10 @@ impl Engine {
             tokio::select! {
                 ev = stream.next() => match ev {
                     Some(Ok(ev)) => match ev {
-                        StreamEvent::Started { model } => served = Some(model),
+                        StreamEvent::Started { model, notes: n } => {
+                            served = Some(model);
+                            notes_on = n && compaction.is_none();
+                        }
                         StreamEvent::PromptUsage { usage } => counted = usage,
                         StreamEvent::ReadProgress { processed, total, cached, ms } => {
                             let tok_per_s = if ms > 0.0 { processed.saturating_sub(cached) as f32 / (ms as f32 / 1000.0) } else { 0.0 };
@@ -2375,7 +2382,7 @@ impl Engine {
                             }
                             if kind == BlockKind::Thinking {
                                 thinking_since = Some(Instant::now());
-                                if notes {
+                                if notes_on {
                                     held = Some(index);
                                     continue;
                                 }
@@ -2425,7 +2432,7 @@ impl Engine {
                             let wall_ms = first_attempt.elapsed().as_millis() as u64;
                             return Ok(Streamed {
                                 message, stop, usage, timings, reasoning_ms,
-                                served, retries: attempt, wall_ms, ttft_ms,
+                                served, notes: notes_on, retries: attempt, wall_ms, ttft_ms,
                             });
                         }
                     },
@@ -2773,6 +2780,7 @@ impl Engine {
                 timings: None,
                 reasoning_ms: Vec::new(),
                 served: None,
+                notes: false,
                 retries: 0,
                 wall_ms: 0,
                 ttft_ms: None,
@@ -2780,7 +2788,7 @@ impl Engine {
             let mut finished = false;
             while let Some(ev) = s.next().await {
                 match ev {
-                    Ok(StreamEvent::Started { model }) => done.served = Some(model),
+                    Ok(StreamEvent::Started { model, .. }) => done.served = Some(model),
                     Ok(StreamEvent::PromptUsage { usage }) => done.usage = usage,
                     Ok(StreamEvent::BlockStart { .. }) => {
                         done.ttft_ms
@@ -3371,7 +3379,7 @@ impl Engine {
                     input: input.clone(),
                 })
                 .collect();
-            let notes = if self.notes_expected() {
+            let notes = if streamed.notes {
                 note_indices(&streamed.message)
             } else {
                 Vec::new()
@@ -3489,15 +3497,6 @@ impl Engine {
         let meter = self.ctx.meter();
         self.emit(Event::Context(meter));
         self.emit(Event::TurnFinished { reason, stats });
-    }
-
-    /// Whether this request's reasoning blocks may be progress notes: Claude models that
-    /// write them, with `[ui] reasoning = "notes"` frozen for the epoch.
-    fn notes_expected(&self) -> bool {
-        self.cfg.kind == ProviderKind::Anthropic
-            && self.ctx.epoch().display == low_types::ThinkingDisplay::Notes
-            && self.reasoning != Some(ReasoningLevel::Off)
-            && low_providers::anthropic::writes_updates(&self.cfg.model)
     }
 
     /// Whether a long run of silent tool steps gets [`NARRATE_NUDGE`]: `[agent] narrate`,

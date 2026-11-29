@@ -377,6 +377,12 @@ pub fn display(req: &ChatRequest, opts: &BodyOptions) -> &'static str {
     }
 }
 
+/// Whether a request body asks for progress notes: what it really sent, so a model that
+/// refused `"updates"` (or an `extra` that replaced `thinking`) gets no notes.
+pub fn asks_updates(body: &Value) -> bool {
+    body.pointer("/thinking/display").and_then(Value::as_str) == Some("updates")
+}
+
 /// Whether control messages are rendered for this request.
 fn renders_controls(req: &ChatRequest, opts: &BodyOptions) -> bool {
     opts.message_effort && per_message_effort(&req.model)
@@ -554,6 +560,9 @@ pub struct AnthropicStream {
     first_at: Option<Instant>,
     /// Notes from before the answer (a beta feature refused and dropped).
     notes: Vec<ProviderNote>,
+    /// Whether the request that answered asked for progress notes
+    /// (`thinking.display: "updates"`): told in `Started.notes`.
+    pub updates: bool,
 }
 
 impl AnthropicStream {
@@ -569,6 +578,7 @@ impl AnthropicStream {
             sent_at: Instant::now(),
             first_at: None,
             notes: Vec::new(),
+            updates: false,
         }
     }
 
@@ -623,6 +633,7 @@ impl AnthropicStream {
                             .served_model
                             .clone()
                             .unwrap_or_else(|| self.requested_model.clone()),
+                        notes: self.updates,
                     });
                 }
                 // What the prompt cost is known now: an interrupted request still has it.
@@ -899,7 +910,7 @@ impl Provider for Anthropic {
         let url = format!("{}/v1/messages", self.base_url);
         let sent_at = Instant::now();
         let mut notes = Vec::new();
-        let resp = loop {
+        let (resp, updates) = loop {
             let opts = self.options(&req.model);
             let body = build_body_with(&req, self.fallbacks, &opts);
             let betas = betas(&req, self.fallbacks, &opts);
@@ -909,7 +920,7 @@ impl Provider for Anthropic {
                 _ = cancel.cancelled() => return Err(ProviderError::Cancelled),
             };
             if resp.status().is_success() {
-                break resp;
+                break (resp, asks_updates(&body));
             }
             let status = resp.status().as_u16();
             let retry = http::retry_after(resp.headers());
@@ -946,6 +957,7 @@ impl Provider for Anthropic {
             let mut st = AnthropicStream::new(&model);
             st.sent_at = sent_at;
             st.notes = notes;
+            st.updates = updates;
             let mut out = Vec::new();
             loop {
                 let chunk = tokio::select! {

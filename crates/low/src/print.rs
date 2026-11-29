@@ -179,7 +179,7 @@ pub async fn run_plain(
             stdout.flush()?;
         }
         match &ev {
-            StreamEvent::Started { model } => served = Some(model.clone()),
+            StreamEvent::Started { model, .. } => served = Some(model.clone()),
             StreamEvent::PromptUsage { usage } => counted = usage.clone(),
             StreamEvent::BlockStart { .. } => {
                 ttft_ms.get_or_insert(begun.elapsed().as_millis() as u64);

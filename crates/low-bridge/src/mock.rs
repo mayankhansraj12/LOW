@@ -685,7 +685,8 @@ async fn play(
         };
     }
     emit!(StreamEvent::Started {
-        model: "mock".into()
+        model: "mock".into(),
+        notes: false,
     });
     if let Some(rd) = &r.reading {
         for (k, processed) in rd.steps.iter().enumerate() {

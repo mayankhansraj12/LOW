@@ -984,6 +984,7 @@ impl ResponsesStream {
                     let served = resp.get("model").and_then(Value::as_str);
                     out.push(StreamEvent::Started {
                         model: served.unwrap_or(&self.model).to_string(),
+                        notes: false,
                     });
                 }
             }

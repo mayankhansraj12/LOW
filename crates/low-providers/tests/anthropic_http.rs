@@ -193,3 +193,41 @@ async fn another_400_is_an_error_without_a_retry() {
         low_providers::anthropic::BodyOptions::default()
     );
 }
+
+/// Whether the answer's `Started` says its thinking blocks are progress notes.
+async fn started_notes(p: &Anthropic, req: ChatRequest) -> bool {
+    let mut stream = p.stream(req, CancellationToken::new()).await.unwrap();
+    let mut started = None;
+    while let Some(ev) = stream.next().await {
+        if let StreamEvent::Started { notes, .. } = ev.unwrap() {
+            started = Some(notes);
+        }
+    }
+    started.expect("a Started event")
+}
+
+#[tokio::test]
+async fn started_tells_notes_only_when_updates_were_really_sent() {
+    let (base, seen) = serve(vec![
+        ok(),
+        bad("thinking.display: Input should be 'summarized' or 'omitted'"),
+        ok(),
+        ok(),
+    ])
+    .await;
+    let p = Anthropic::new("anthropic", Secret::new("k"), Some(&base), false);
+    let hi = || ChatRequest::simple("claude-opus-5-5", vec![Message::user_text("hi")]);
+    assert!(started_notes(&p, hi()).await, "updates sent");
+    // Refused, asked again for summaries: no notes, then or later.
+    assert!(!started_notes(&p, hi()).await, "after the fallback");
+    assert!(!started_notes(&p, hi()).await, "remembered");
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen[0].json()["thinking"]["display"], "updates");
+    assert_eq!(seen[3].json()["thinking"]["display"], "summarized");
+    // A model that writes no updates is never told to expect notes.
+    drop(seen);
+    let (base, _) = serve(vec![ok()]).await;
+    let p = Anthropic::new("anthropic", Secret::new("k"), Some(&base), false);
+    let old = ChatRequest::simple("claude-haiku-4-5", vec![Message::user_text("hi")]);
+    assert!(!started_notes(&p, old).await);
+}

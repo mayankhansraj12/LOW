@@ -566,7 +566,10 @@ impl ChatStreamState {
                 .and_then(Value::as_str)
                 .unwrap_or(&self.model)
                 .to_string();
-            out.push(StreamEvent::Started { model });
+            out.push(StreamEvent::Started {
+                model,
+                notes: false,
+            });
         }
         if let Some(p) = v.get("prompt_progress").filter(|p| p.is_object()) {
             let n = |k: &str| p.get(k).and_then(Value::as_f64).unwrap_or(0.0);
@@ -1318,7 +1321,7 @@ mod tests {
             r#"{"choices":[{"delta":{"content":"Hello"}}]}"#,
             r#"{"choices":[{"delta":{"content":", world"},"finish_reason":"stop"}],"timings":{"cache_n":10,"prompt_n":18,"prompt_ms":150.0,"predicted_n":7,"predicted_ms":470.0}}"#,
         ]);
-        assert!(matches!(&ev[0], StreamEvent::Started { model } if model == "bonsai"));
+        assert!(matches!(&ev[0], StreamEvent::Started { model, .. } if model == "bonsai"));
         let stops: Vec<&ContentBlock> = ev
             .iter()
             .filter_map(|e| match e {

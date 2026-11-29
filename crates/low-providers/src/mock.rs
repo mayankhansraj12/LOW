@@ -124,6 +124,9 @@ impl Provider for MockProvider {
         _cancel: CancellationToken,
     ) -> Result<EventStream, ProviderError> {
         let prompt = rough_tokens(&req);
+        // Like Claude: notes where the request asks for them and the model writes them.
+        let notes = req.thinking_display == low_types::ThinkingDisplay::Notes
+            && crate::anthropic::writes_updates(&req.model);
         self.requests.lock().unwrap().push(req);
         let reply = self
             .script
@@ -134,6 +137,7 @@ impl Provider for MockProvider {
         let scripted = self.usage.lock().unwrap().pop_front();
         let mut events = vec![StreamEvent::Started {
             model: "mock-model".into(),
+            notes,
         }];
         let mut out_tokens = 0u64;
         for (i, b) in reply.blocks.iter().enumerate() {

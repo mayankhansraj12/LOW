@@ -184,7 +184,8 @@ fn text_reasoning_two_tool_calls_and_usage() {
     assert_eq!(
         ev[0],
         StreamEvent::Started {
-            model: "gpt-6.2-sol".into()
+            model: "gpt-6.2-sol".into(),
+            notes: false,
         }
     );
     // Starts: thinking, text, then each call by its call id.
@@ -324,7 +325,8 @@ fn reasoning_without_a_summary_is_kept_opaque_and_text_ends_the_turn() {
     assert_eq!(
         ev[0],
         StreamEvent::Started {
-            model: "gpt-6.1-sol".into()
+            model: "gpt-6.1-sol".into(),
+            notes: false,
         }
     );
     let blocks = stops(&ev);

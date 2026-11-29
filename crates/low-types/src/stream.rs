@@ -56,6 +56,11 @@ pub struct ProviderNote {
 pub enum StreamEvent {
     Started {
         model: String,
+        /// Whether this answer's thinking blocks with words are progress notes: the adapter
+        /// really asked for them (Anthropic's `thinking.display: "updates"`, not after the
+        /// model refused it). Left out when false.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        notes: bool,
     },
     /// What the provider has counted of the prompt so far (Anthropic's `message_start`), so
     /// an interrupted request still records it; `Finished.usage` replaces it.
