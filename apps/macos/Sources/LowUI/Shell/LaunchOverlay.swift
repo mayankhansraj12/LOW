@@ -7,16 +7,17 @@ import SwiftUI
 /// from the corners (the 2x map; `LaunchFlight`, the algorithm `intro-vectors.json` pins),
 /// lock into the solid mark while the hole gives one ring pulse in `accent`, then mark and
 /// wordmark dock into the sidebar's brand row on `gentle` while the interface fades in
-/// beneath.
+/// beneath. The dock lands exactly on the brand row's lockup, as laid out in the window;
+/// the row then shows its own beneath, and the overlay's copy fades out over it.
 ///
 /// Every frame is Core Animation's: the overlay builds its layers and their animations
 /// once, from the shared function sampled per dot, and the render server plays them at the
-/// display's rate, so the app itself does no work per frame. Two one-shot timers remain,
-/// the dock (whose target is measured then) and the end; at the end the overlay leaves the
-/// view tree with its layers, and nothing is left live. A key or a click jumps to the
-/// docked state within 120 ms (and goes on to the app); a resize ends it. The reduced tier
-/// is a 200 ms fade of the still mark; low-memory mode and `--self-test` (but its `launch`
-/// case) leave it out (`LaunchIntro`).
+/// display's rate, so the app itself does no work per frame. A few one-shot timers remain:
+/// the dock (whose target is measured then), the landing and the end; at the end the
+/// overlay leaves the view tree with its layers, and nothing is left live. A key or a
+/// click jumps to the docked state within 120 ms (and goes on to the app); a resize ends
+/// it. The reduced tier is a 200 ms fade of the still mark; low-memory mode and
+/// `--self-test` (but its `launch` case) leave it out (`LaunchIntro`).
 public struct LaunchOverlay: View {
     let stage: LaunchStage
     let look: Look
@@ -28,17 +29,12 @@ public struct LaunchOverlay: View {
     }
 
     public var body: some View {
-        if stage.playing {
+        if stage.shown {
             LaunchLayers(
                 stage: stage, colors: LaunchColors(look),
                 reduced: look.reducesMotion || systemReduceMotion
             )
             .ignoresSafeArea()
-            .onGeometryChange(for: CGRect.self) {
-                $0.frame(in: .global)
-            } action: {
-                stage.overlayFrame = $0
-            }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
             .onChange(of: look.lowMemory) { _, low in
@@ -51,15 +47,17 @@ public struct LaunchOverlay: View {
 
 /// Whether the launch plays, and what the self-test and the brand row need to know of it.
 @MainActor @Observable public final class LaunchStage {
-    /// The overlay is up: the brand row hides its own mark, which the overlay docks onto.
+    /// The launch plays: the brand row hides its own lockup, which the overlay draws until
+    /// it has landed on it.
     public private(set) var playing = false
+    /// The overlay is in the view tree: while it plays, and for the hand-off after it.
+    public private(set) var shown = false
     /// How long the last launch ran, from its first frame to its end, in milliseconds.
     @ObservationIgnored public private(set) var lastMs: Double?
     /// Told once a launch has played (or was skipped): the "once" record.
     @ObservationIgnored public var onPlayed: (@MainActor () -> Void)?
-    /// The brand row's lockup, and the overlay, in the window's SwiftUI space.
+    /// The brand row's lockup in SwiftUI's global space: the window's content view's.
     @ObservationIgnored var dockFrame: CGRect?
-    @ObservationIgnored var overlayFrame: CGRect?
     @ObservationIgnored weak var view: LaunchLayerView?
     @ObservationIgnored private var began: CFTimeInterval?
     @ObservationIgnored private var waiters: [CheckedContinuation<Void, Never>] = []
@@ -75,6 +73,7 @@ public struct LaunchOverlay: View {
         lastMs = nil
         began = nil
         playing = true
+        shown = true
         let limit = Double(Tokens.Motion.introMaxMs) / 1000 + LaunchStage.grace
         fallback = Timer.once(after: limit) { [weak self] in self?.skip() }
     }
@@ -84,7 +83,12 @@ public struct LaunchOverlay: View {
 
     /// A key, a click, a resize, or low-memory mode: to the docked state at once.
     public func skip() {
-        if let view { view.skip() } else { end() }
+        if let view {
+            view.skip()
+        } else {
+            end()
+            hide()
+        }
     }
 
     /// Wait until it has ended.
@@ -93,31 +97,33 @@ public struct LaunchOverlay: View {
         await withCheckedContinuation { waiters.append($0) }
     }
 
-    /// What it left running: its overlay still on screen, or still playing. 0 once ended.
+    /// What it left running: its overlay still on screen, or still in the tree. 0 once
+    /// ended.
     public var live: Int {
-        (playing ? 1 : 0) + (view?.window != nil ? 1 : 0)
-    }
-
-    /// The brand row's lockup in the overlay's coordinates, if both are laid out.
-    var dockTarget: CGRect? {
-        guard let dock = dockFrame, let overlay = overlayFrame, dock.width > 0 else { return nil }
-        return dock.offsetBy(dx: -overlay.minX, dy: -overlay.minY)
+        (shown ? 1 : 0) + (view?.window != nil ? 1 : 0)
     }
 
     func firstFrame() {
         if began == nil { began = CACurrentMediaTime() }
     }
 
+    /// The lockup is in the brand row's place (or has faded): the row shows its own.
     func end() {
         guard playing else { return }
-        fallback?.invalidate()
-        fallback = nil
         if let began { lastMs = (CACurrentMediaTime() - began) * 1000 }
         playing = false
         onPlayed?()
         let waiting = waiters
         waiters.removeAll()
         for waiter in waiting { waiter.resume() }
+    }
+
+    /// The overlay's copy has faded out over the brand row's: the overlay leaves the tree.
+    func hide() {
+        end()
+        fallback?.invalidate()
+        fallback = nil
+        shown = false
     }
 }
 
@@ -129,17 +135,24 @@ enum LaunchTimeline {
     static let lockEnd = 1.35
     /// The cross-fade from the dots to the solid mark.
     static let crossfade = 0.20
-    /// The dock on `gentle`: by the shared spring maths it has settled (within half a
-    /// point in a hundred) after this long.
+    /// The dock on `gentle` (`LaunchDock`): it lands on the brand row this long after
+    /// the lock.
     static let dock = 0.55
+    /// Once it has landed, the brand row draws its own lockup beneath the overlay's, which
+    /// fades out over it: after `handoffDelay` (a frame or two, for the row to draw), over
+    /// `handoff`.
+    static let handoffDelay = 0.03
+    static let handoff = 0.12
     /// The interface fades in beneath while it docks.
     static let reveal = 0.30
     /// A key or a click: to the docked state in this long (at most 120 ms).
     static let skip = 0.10
     /// The reduced tier: a fade of the still mark.
     static var reduced: Double { Double(Tokens.LowMemory.launchFadeMs) / 1000 }
-    /// From the first frame to the end.
+    /// From the first frame to the landing.
     static var total: Double { lockEnd + dock }
+    /// From the first frame until the overlay leaves.
+    static var whole: Double { total + handoffDelay + handoff }
     /// The mark is at most this wide.
     static let maxMarkWidth: CGFloat = 520
     /// Dot positions sampled per flight; the render server interpolates between them.
@@ -161,6 +174,44 @@ enum LaunchTimeline {
             targets: LaunchFlight.targets(Brand.dots2x, centre: centre), centre: centre,
             corners: [SIMD2(0, 0), SIMD2(w, 0), SIMD2(w, h), SIMD2(0, h)],
             assemble: Float(assemble))
+    }
+}
+
+/// The dock's path: on `gentle` from rest, by the shared spring maths, landing exactly.
+enum LaunchDock {
+    /// How far the dock has gone `t` seconds in, 0 to 1 at `duration`. `gentle` has not
+    /// quite settled by then (about 0.6 % over); that rest is taken up evenly along the
+    /// way, so the dock ends on its target with no jump.
+    static func progress(_ t: Double, duration: Double) -> Double {
+        guard duration > 0 else { return 1 }
+        let u = min(max(t / duration, 0), 1)
+        let rest = 1 - spring(duration)
+        return spring(u * duration) + rest * u * u * (3 - 2 * u)
+    }
+
+    /// The shared spring from 0 towards 1 after `t` seconds, never snapped.
+    static func spring(_ t: Double) -> Double {
+        var s = SpringState(at: 0)
+        var left = t
+        while left > 0 {
+            let h = min(left, 1.0 / 120)
+            _ = s.step(.gentle, to: 1, dt: h, distance: 0, speed: 0)
+            left -= h
+        }
+        return s.x
+    }
+
+    /// The lockup's centre and scale `k` of the way from one to the other: the centre in a
+    /// straight line, the scale in proportion, so it shrinks evenly.
+    static func place(
+        from: (centre: CGPoint, scale: CGFloat), to: (centre: CGPoint, scale: CGFloat), k: Double
+    ) -> (centre: CGPoint, scale: CGFloat) {
+        let k = CGFloat(k)
+        let centre = CGPoint(
+            x: from.centre.x + (to.centre.x - from.centre.x) * k,
+            y: from.centre.y + (to.centre.y - from.centre.y) * k)
+        let scale = exp(log(from.scale) + (log(to.scale) - log(from.scale)) * k)
+        return (centre, scale)
     }
 }
 
@@ -283,8 +334,14 @@ final class LaunchLayerView: NSView {
     private var timers: [Timer] = []
     private var monitor: Any?
     private var finished = false
+    /// The dock has begun: a skip only hurries it.
+    private var docking = false
     /// Where the mark stands in the middle, and its width there.
     private var lockupFrame = CGRect.zero
+    /// Where the lockup landed, in this view's coordinates: the brand row's lockup.
+    private(set) var landed: CGRect?
+    /// Where the lockup is on screen now, in this view's coordinates.
+    var lockupOnScreen: CGRect { (lockup.presentation() ?? lockup).frame }
 
     init(stage: LaunchStage, colors: LaunchColors, reduced: Bool) {
         self.stage = stage
@@ -467,7 +524,6 @@ final class LaunchLayerView: NSView {
         addMark(scale: scale, fadeInAt: fadeAt)
         addPulse(scale: scale, at: assemble + 0.02)
         after(lockEnd) { [weak self] in self?.dock(over: LaunchTimeline.dock) }
-        after(LaunchTimeline.total) { [weak self] in self?.finish() }
     }
 
     /// The hole's one ring pulse in `accent`.
@@ -501,9 +557,11 @@ final class LaunchLayerView: NSView {
 
     /// Mark and wordmark move and scale onto the brand row's lockup on `gentle`, and the
     /// interface fades in beneath; with no brand row on screen (the sidebar is closed), the
-    /// lockup fades where it is.
+    /// lockup fades where it is. Then the hand-off: the row shows its own lockup, under the
+    /// overlay's, which fades out.
     private func dock(over duration: Double) {
         guard !finished else { return }
+        docking = true
         let now = layer?.convertTime(CACurrentMediaTime(), from: nil) ?? CACurrentMediaTime()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -520,43 +578,44 @@ final class LaunchLayerView: NSView {
         word.opacity = 1
         word.add(type, forKey: "type")
         let from = lockup.presentation() ?? lockup
-        let fromPosition = from.position
+        let fromCentre = from.position
         let fromScale = (from.value(forKeyPath: "transform.scale") as? NSNumber)?.doubleValue ?? 1
         lockup.removeAllAnimations()
-        let spring = MotionSpring.gentle
-        let omega = 2 * Double.pi / spring.response
-        func springy(_ path: String, from: Any, to: Any) -> CAAnimation {
-            if duration <= LaunchTimeline.skip {
-                let a = CABasicAnimation(keyPath: path)
-                a.fromValue = from
-                a.toValue = to
+        if let target = dockRect() {
+            let to = (
+                centre: CGPoint(x: target.midX, y: target.midY),
+                scale: target.width / lockupFrame.width
+            )
+            let k = LaunchTimeline.samples
+            var centres: [NSValue] = []
+            var scales: [NSNumber] = []
+            var times: [NSNumber] = []
+            for s in 0...k {
+                let u = Double(s) / Double(k)
+                let p = LaunchDock.place(
+                    from: (fromCentre, CGFloat(fromScale)), to: to,
+                    k: LaunchDock.progress(u * duration, duration: duration))
+                centres.append(NSValue(point: p.centre))
+                scales.append(NSNumber(value: Double(p.scale)))
+                times.append(NSNumber(value: u))
+            }
+            let move = CAKeyframeAnimation(keyPath: "position")
+            move.values = centres
+            let scale = CAKeyframeAnimation(keyPath: "transform.scale")
+            scale.values = scales
+            for a in [move, scale] {
+                a.keyTimes = times
+                a.calculationMode = .linear
                 a.duration = duration
-                a.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 a.beginTime = now
                 a.fillMode = .backwards
-                return a
             }
-            let a = CASpringAnimation(keyPath: path)
-            a.mass = 1
-            a.stiffness = omega * omega
-            a.damping = 2 * spring.dampingFraction * omega
-            a.fromValue = from
-            a.toValue = to
-            a.duration = duration
-            a.beginTime = now
-            a.fillMode = .backwards
-            return a
-        }
-        if let target = stage.dockTarget {
-            let toPosition = CGPoint(x: target.midX, y: target.midY)
-            let toScale = target.width / lockupFrame.width
-            lockup.position = toPosition
-            lockup.setValue(toScale, forKeyPath: "transform.scale")
-            lockup.add(
-                springy(
-                    "position", from: NSValue(point: fromPosition), to: NSValue(point: toPosition)),
-                forKey: "dock")
-            lockup.add(springy("transform.scale", from: fromScale, to: toScale), forKey: "scale")
+            // The model is the end: exactly the brand row's lockup.
+            lockup.position = to.centre
+            lockup.setValue(to.scale, forKeyPath: "transform.scale")
+            lockup.add(move, forKey: "dock")
+            lockup.add(scale, forKey: "scale")
+            landed = lockup.frame
         } else {
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = lockup.presentation()?.opacity ?? 1
@@ -565,6 +624,7 @@ final class LaunchLayerView: NSView {
             fade.duration = min(duration, LaunchTimeline.reveal)
             lockup.opacity = 0
             lockup.add(fade, forKey: "out")
+            landed = nil
         }
         let reveal = CABasicAnimation(keyPath: "opacity")
         reveal.fromValue = background.presentation()?.opacity ?? 1
@@ -575,6 +635,45 @@ final class LaunchLayerView: NSView {
         background.opacity = 0
         background.add(reveal, forKey: "reveal")
         CATransaction.commit()
+        // From now, not from the first frame: a late timer only shifts the landing.
+        timers.append(Timer.once(after: duration) { [weak self] in self?.land() })
+    }
+
+    /// The lockup is on the brand row's: the row draws its own beneath it, and the
+    /// overlay's copy fades out over it, then the overlay leaves.
+    private func land() {
+        guard !finished else { return }
+        stage.end()
+        guard landed != nil else {
+            finish()
+            return
+        }
+        let now = layer?.convertTime(CACurrentMediaTime(), from: nil) ?? CACurrentMediaTime()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1
+        fade.toValue = 0
+        fade.beginTime = now + LaunchTimeline.handoffDelay
+        fade.duration = LaunchTimeline.handoff
+        fade.fillMode = .backwards
+        lockup.opacity = 0
+        lockup.add(fade, forKey: "handoff")
+        CATransaction.commit()
+        let left = LaunchTimeline.handoffDelay + LaunchTimeline.handoff
+        timers.append(Timer.once(after: left) { [weak self] in self?.finish() })
+    }
+
+    /// The brand row's lockup in this view's coordinates, if it is on screen in this
+    /// window. SwiftUI's global space is the window's content view's (the title bar and
+    /// toolbar included), so AppKit converts it, whatever the safe areas and the sidebar's
+    /// width; a rect outside the overlay (a closed sidebar) is none.
+    func dockRect() -> CGRect? {
+        guard let dock = stage.dockFrame, dock.width > 0, let host = window?.contentView else {
+            return nil
+        }
+        let rect = convert(dock, from: host)
+        return bounds.insetBy(dx: -0.5, dy: -0.5).contains(rect) ? rect : nil
     }
 
     /// A key, a click or a resize: to the docked state in `skip` (100 ms), then the end.
@@ -583,13 +682,15 @@ final class LaunchLayerView: NSView {
             if built == nil { finish() }
             return
         }
-        cancelTimers()
         if reduced {
+            cancelTimers()
             finish()
             return
         }
+        // Already landed: the hand-off is under way and ends on its own.
+        if docking && !stage.playing { return }
+        cancelTimers()
         dock(over: LaunchTimeline.skip)
-        after(LaunchTimeline.skip) { [weak self] in self?.finish() }
     }
 
     private func finish() {
@@ -597,7 +698,7 @@ final class LaunchLayerView: NSView {
         finished = true
         cancelTimers()
         removeMonitor()
-        stage.end()
+        stage.hide()
     }
 
     /// Runs `body` once, `seconds` after the first frame was built: a timer, not frames.
@@ -623,7 +724,7 @@ final class LaunchLayerView: NSView {
         layer?.sublayers?.forEach { $0.removeAllAnimations() }
         if !finished {
             finished = true
-            stage.end()
+            stage.hide()
         }
     }
 }

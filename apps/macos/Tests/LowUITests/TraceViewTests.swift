@@ -86,6 +86,7 @@ struct TraceViewTests {
         let small = LaunchTimeline.pitch(CGSize(width: 600, height: 400))
         #expect(abs(small - 600.0 / 90) < 1e-9)
         #expect(LaunchTimeline.total * 1000 <= Double(Tokens.Motion.introMs))
+        #expect(LaunchTimeline.whole * 1000 <= Double(Tokens.Motion.introMaxMs))
         #expect(LaunchTimeline.skip <= 0.12)
     }
 
@@ -122,7 +123,8 @@ struct TraceViewTests {
         #expect(!stage.playing)
         #expect(played == 1)
         #expect((stage.lastMs ?? 0) >= LaunchTimeline.total * 1000 - 50)
-        for _ in 0..<10 {
+        // The hand-off to the brand row, then the overlay leaves.
+        for _ in 0..<40 where stage.live > 0 {
             try? await Task.sleep(for: .milliseconds(10))
             window.contentView?.layoutSubtreeIfNeeded()
         }
