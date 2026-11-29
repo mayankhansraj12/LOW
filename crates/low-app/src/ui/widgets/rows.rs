@@ -11,7 +11,7 @@ use super::chip::{Badge, KeycapOn, Keys, keycaps_width, paint_keycaps};
 use super::icon_button::{IconButton, SMALL};
 use super::picker::{Menu, MenuEntry};
 use super::status::SessionState;
-use super::toggle::{BOX, TOGGLE, paint_box, paint_radio, paint_toggle};
+use super::toggle::{BOX, TOGGLE, paint_box, paint_radio};
 use super::{Preview, allocate, focus_ring_inside, painter, sense, state, text_pos, tooltip};
 use crate::ui::a11y::names;
 use crate::ui::icons::{self, Glyph, Icon};
@@ -1173,7 +1173,8 @@ impl<'a> SettingsRow<'a> {
                 ),
                 toggle,
             );
-            paint_toggle(&p, &look, tr, *on, enabled, st.hovered);
+            let at = super::toggle::knob_at(ui, resp.id, *on);
+            super::toggle::paint_toggle_at(&p, &look, tr, at, enabled, st.hovered);
             if st.ring {
                 super::focus_ring(&p, tr, toggle.y / 2.0, &look);
             }

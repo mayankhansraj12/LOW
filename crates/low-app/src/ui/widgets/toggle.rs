@@ -4,11 +4,13 @@
 
 use super::{Preview, allocate, focus_ring, painter, sense, state};
 use crate::ui::icons::{self, Glyph, Icon};
+use crate::ui::motion::{self, Motion};
 use crate::ui::theme::{self, Colors32, Fit, Look, Type, look};
 use egui::{
     Color32, EventFilter, Key, Modifiers, Painter, Rect, Response, Role, Sense, Stroke, StrokeKind,
     Ui, UiBuilder, Widget, WidgetInfo, pos2, vec2,
 };
+use low_view::motion::{Settle, Spring};
 use std::borrow::Cow;
 
 /// A toggle is 32 x 18 with a 12 knob 2 from its edge (ui-spec.md 5.7).
@@ -71,12 +73,24 @@ impl<'a> Toggle<'a> {
     }
 }
 
-/// Draw a toggle's track and knob in `rect` (32 x 18).
-pub(crate) fn paint_toggle(
+/// Where a toggle's knob is, 0 (off) to 1 (on), sliding on `snappy` (1.7 #3).
+pub(crate) fn knob_at(ui: &Ui, id: egui::Id, on: bool) -> f32 {
+    Motion::spring(
+        ui.ctx(),
+        id.with("low-knob"),
+        f32::from(u8::from(on)),
+        Spring::snappy(),
+        Settle::UNIT,
+    )
+}
+
+/// A toggle's track and knob in `rect` (32 x 18), the knob `at` of the way from off (0) to on (1); the track's
+/// fill follows it.
+pub(crate) fn paint_toggle_at(
     p: &Painter,
     look: &Look,
     rect: Rect,
-    on: bool,
+    at: f32,
     enabled: bool,
     hovered: bool,
 ) {
@@ -86,12 +100,15 @@ pub(crate) fn paint_toggle(
     let inset = t.space.sp2;
     let (fill, outline, knob) = if !enabled {
         (Color32::TRANSPARENT, c.border_subtle, c.text_disabled)
-    } else if on {
-        let fill = if hovered { c.accent_hover } else { c.accent };
-        (fill, fill, c.on_accent)
     } else {
-        let knob = if hovered { c.text } else { c.text_muted };
-        (Color32::TRANSPARENT, c.border_strong, knob)
+        let lit = if hovered { c.accent_hover } else { c.accent };
+        let rest = if hovered { c.text } else { c.text_muted };
+        let k = at.clamp(0.0, 1.0);
+        (
+            motion::mix(Color32::TRANSPARENT, lit, k),
+            motion::mix(c.border_strong, lit, k),
+            motion::mix(rest, c.on_accent, k),
+        )
     };
     p.rect(
         rect,
@@ -100,11 +117,11 @@ pub(crate) fn paint_toggle(
         Stroke::new(t.stroke.hairline, outline),
         StrokeKind::Inside,
     );
-    let x = if on {
-        rect.right() - inset - KNOB / 2.0
-    } else {
-        rect.left() + inset + KNOB / 2.0
-    };
+    let (off_x, on_x) = (
+        rect.left() + inset + KNOB / 2.0,
+        rect.right() - inset - KNOB / 2.0,
+    );
+    let x = off_x + (on_x - off_x) * at;
     p.circle_filled(pos2(x, rect.center().y), KNOB / 2.0, knob);
 }
 
@@ -126,7 +143,8 @@ impl Widget for Toggle<'_> {
                 pos2(rect.left(), rect.center().y - TOGGLE[1] / 2.0),
                 vec2(TOGGLE[0], TOGGLE[1]),
             );
-            paint_toggle(&p, &look, track, *self.on, enabled, st.hovered);
+            let at = knob_at(ui, resp.id, *self.on);
+            paint_toggle_at(&p, &look, track, at, enabled, st.hovered);
             paint_label(
                 ui,
                 &p,
@@ -136,9 +154,7 @@ impl Widget for Toggle<'_> {
                 &self.label,
                 enabled,
             );
-            if st.ring {
-                focus_ring(&p, track, TOGGLE[1] / 2.0, &look);
-            }
+            motion::focus_ring(&p, resp.id, track, TOGGLE[1] / 2.0, &look, st.ring);
         }
         let (on, label) = (*self.on, self.label.to_string());
         resp.widget_info(|| WidgetInfo::selected(Role::Switch, enabled, on, &label));

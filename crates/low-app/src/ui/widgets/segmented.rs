@@ -2,13 +2,15 @@
 //! Rich | Terminal switch. One Tab stop; Left and Right move the selection and apply it at
 //! once, Home and End go to the ends. Assistive technology sees a radio group.
 
-use super::{Preview, allocate, focus_ring, painter, sense, state};
+use super::{Preview, allocate, painter, sense, state};
 use crate::ui::icons::{self, Icon};
+use crate::ui::motion::{self, Motion};
 use crate::ui::theme::{self, Fit, Type, look};
 use egui::{
     Color32, EventFilter, Key, Modifiers, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui,
     UiBuilder, Widget, WidgetInfo, pos2, vec2,
 };
+use low_view::motion::{Settle, Spring};
 use std::borrow::Cow;
 
 /// One choice of a segmented control.
@@ -252,17 +254,37 @@ impl Widget for Segmented<'_> {
                 Stroke::new(border, c.border_subtle),
                 StrokeKind::Inside,
             );
+            // The thumb slides to the selected segment on `snappy` (1.7 #3).
+            if let Some((r, _)) = seg_rects.get(*self.value) {
+                let ctx = ui.ctx();
+                let (left, width) = (r.left() - rect.left(), r.width());
+                let snappy = Spring::snappy();
+                let x = Motion::spring(
+                    ctx,
+                    resp.id.with("low-thumb-x"),
+                    left,
+                    snappy,
+                    Settle::POINTS,
+                );
+                let w = Motion::spring(
+                    ctx,
+                    resp.id.with("low-thumb-w"),
+                    width,
+                    snappy,
+                    Settle::POINTS,
+                );
+                let thumb =
+                    Rect::from_min_size(pos2(rect.left() + x, r.top()), vec2(w, r.height()));
+                p.rect(
+                    thumb,
+                    theme::corner(t.radius.xs),
+                    c.overlay,
+                    Stroke::new(border, c.border),
+                    StrokeKind::Inside,
+                );
+            }
             for (i, ((r, hovered), seg)) in seg_rects.iter().zip(&self.segments).enumerate() {
                 let selected = i == *self.value;
-                if selected {
-                    p.rect(
-                        *r,
-                        theme::corner(t.radius.xs),
-                        c.overlay,
-                        Stroke::new(border, c.border),
-                        StrokeKind::Inside,
-                    );
-                }
                 let ink = if !(seg.enabled && enabled) {
                     c.text_disabled
                 } else if selected {
@@ -308,9 +330,7 @@ impl Widget for Segmented<'_> {
                     );
                 }
             }
-            if st.ring {
-                focus_ring(&p, rect, t.radius.sm, &look);
-            }
+            motion::focus_ring(&p, resp.id, rect, t.radius.sm, &look, st.ring);
         }
         if *self.value != before {
             resp.mark_changed();

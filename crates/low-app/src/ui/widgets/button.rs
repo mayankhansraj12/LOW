@@ -5,8 +5,9 @@
 //! and three sizes (small 24, medium `control`, large `control_lg`).
 
 use super::chip::{KeycapOn, Keys, keycaps_width, paint_keycaps};
-use super::{Preview, allocate, focus_ring, painter, sense, state, text_pos, tooltip};
+use super::{Preview, allocate, painter, sense, state, text_pos, tooltip};
 use crate::ui::icons::{self, Glyph, Icon};
+use crate::ui::motion::{self, Motion};
 use crate::ui::theme::{self, Colors32, Fit, Look, Type, look};
 use egui::accesskit::HasPopup;
 use egui::{
@@ -20,7 +21,8 @@ pub enum Variant {
     /// `surface` with a `border` outline.
     #[default]
     Secondary,
-    /// `accent`, at most one in a region.
+    /// `primary` (paper on ink in the dark theme, ink on paper in the light), at most one
+    /// in a region.
     Primary,
     /// No fill and no outline.
     Ghost,
@@ -245,15 +247,15 @@ fn paint_of(v: Variant, c: &Colors32, enabled: bool, hovered: bool, pressed: boo
         },
         Variant::Primary => Paint {
             fill: if pressed {
-                c.accent_pressed
+                motion::mix(c.primary, c.on_primary, 0.16)
             } else if hovered {
-                c.accent_hover
+                motion::mix(c.primary, c.on_primary, 0.08)
             } else {
-                c.accent
+                c.primary
             },
             layers: [none; 2],
             outline: None,
-            text: c.on_accent,
+            text: c.on_primary,
         },
         Variant::Ghost => Paint {
             fill: none,
@@ -283,6 +285,34 @@ fn paint_of(v: Variant, c: &Colors32, enabled: bool, hovered: bool, pressed: boo
             text: c.on_error,
         },
     }
+}
+
+/// The paint of a variant part way between its states: `press.hover` of the way from rest
+/// to hovered, and `press.press` of the way to pressed.
+fn paint_between(v: Variant, c: &Colors32, enabled: bool, press: motion::Press) -> Paint {
+    let at = |h, p| paint_of(v, c, enabled, h, p);
+    let (h, p) = (press.hover, press.press);
+    let lerp = |a: Paint, b: Paint, t: f32| Paint {
+        fill: motion::mix(a.fill, b.fill, t),
+        layers: [
+            motion::mix(a.layers[0], b.layers[0], t),
+            motion::mix(a.layers[1], b.layers[1], t),
+        ],
+        outline: match (a.outline, b.outline) {
+            (Some(x), Some(y)) => Some(motion::mix(x, y, t)),
+            (x, y) => {
+                if t < 0.5 {
+                    x
+                } else {
+                    y
+                }
+            }
+        },
+        text: motion::mix(a.text, b.text, t),
+    };
+    let rest = lerp(at(false, false), at(true, false), h);
+    let down = lerp(at(false, true), at(true, true), h);
+    lerp(rest, down, p)
 }
 
 impl Button<'_> {
@@ -354,23 +384,26 @@ impl Widget for Button<'_> {
         }
         let (rect, resp) = allocate(ui, vec2(w, h), sense, None);
         let st = state(ui, &resp, enabled, self.preview);
+        // The hover layer fades in `micro_ms`; a press scales the surface to 0.97 (1.7 #1).
+        let press = Motion::press(ui.ctx(), resp.id, st.hovered, st.pressed);
         let mut cut = false;
         if ui.is_rect_visible(rect) {
             let p = painter(ui);
             let r = theme::corner(t.radius.sm);
-            let mut paint = paint_of(self.variant, &c, enabled, st.hovered, st.pressed);
+            let mut paint = paint_between(self.variant, &c, enabled, press);
             if loading {
                 // Loading keeps the variant's fill; only the text gives way.
                 paint = paint_of(self.variant, &c, true, false, false);
                 paint.text = c.text_muted;
             }
-            p.rect_filled(rect, r, paint.fill);
+            let surface = press.rect(rect);
+            p.rect_filled(surface, r, paint.fill);
             for l in paint.layers {
-                p.rect_filled(rect, r, l);
+                p.rect_filled(surface, r, l);
             }
             if let Some(o) = paint.outline {
                 p.rect_stroke(
-                    rect,
+                    surface,
                     r,
                     Stroke::new(t.stroke.hairline, o),
                     StrokeKind::Inside,
@@ -428,9 +461,7 @@ impl Widget for Button<'_> {
                 let at = pos2(x + gap + CHEVRON / 2.0, y);
                 icons::paint(&p, Icon::ChevronDown, at, CHEVRON, paint.text);
             }
-            if st.ring {
-                focus_ring(&p, rect, t.radius.sm, &look);
-            }
+            motion::focus_ring(&p, resp.id, rect, t.radius.sm, &look, st.ring);
         }
         let label = self.label.to_string();
         resp.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &label));
@@ -471,8 +502,10 @@ mod tests {
             (p.fill, p.outline, p.layers[0]),
             (c.surface, Some(c.border_strong), c.hover)
         );
+        let p = paint_of(Variant::Primary, &c, true, false, false);
+        assert_eq!((p.fill, p.text), (c.primary, c.on_primary));
         let p = paint_of(Variant::Primary, &c, true, false, true);
-        assert_eq!((p.fill, p.text), (c.accent_pressed, c.on_accent));
+        assert_ne!(p.fill, c.primary);
         let p = paint_of(Variant::Primary, &c, false, false, false);
         assert_eq!(
             (p.fill, p.outline, p.text),

@@ -1,7 +1,8 @@
 //! Chips, badges and keycaps (ui-spec.md 5.8).
 
-use super::{Preview, allocate, focus_ring, painter, sense, state};
+use super::{Preview, allocate, painter, sense, state};
 use crate::ui::icons::{self, Icon, Mark};
+use crate::ui::motion::{self, Motion};
 use crate::ui::theme::{self, Colors32, Fit, Look, Type, look};
 use egui::os::OperatingSystem;
 use egui::{
@@ -438,9 +439,12 @@ impl Widget for Chip<'_> {
         };
         let (rect, resp) = allocate(ui, vec2(w, h), sense, None);
         let st = state(ui, &resp, enabled && self.clickable, self.preview);
+        // The hover layer in `micro_ms`, a press to 0.97 (1.7 #1).
+        let press = Motion::press(ui.ctx(), resp.id, st.hovered, st.pressed);
         if ui.is_rect_visible(rect) {
             let p = painter(ui);
             let r = theme::corner(t.radius.xs);
+            let surface = press.rect(rect);
             let (fill, mut outline, text) = match self.kind {
                 ChipKind::Neutral => (c.surface, Some(c.border_subtle), c.text),
                 ChipKind::Quiet => (Color32::TRANSPARENT, Some(c.border), c.text_muted),
@@ -450,20 +454,21 @@ impl Widget for Chip<'_> {
                 ChipKind::Accent => (c.accent_soft, None, c.text),
             };
             let text = if enabled { text } else { c.text_disabled };
-            p.rect_filled(rect, r, fill);
+            p.rect_filled(surface, r, fill);
             if self.selected {
-                p.rect_filled(rect, r, c.accent_soft);
+                p.rect_filled(surface, r, c.accent_soft);
                 outline = Some(c.accent);
-            } else if st.hovered {
-                p.rect_filled(rect, r, c.hover);
-                outline = Some(c.border_strong);
+            } else if press.hover > 0.0 {
+                p.rect_filled(surface, r, c.hover.gamma_multiply(press.hover));
+                let rest = outline.unwrap_or(Color32::TRANSPARENT);
+                outline = Some(motion::mix(rest, c.border_strong, press.hover));
             }
-            if st.pressed {
-                p.rect_filled(rect, r, c.pressed);
+            if press.press > 0.0 {
+                p.rect_filled(surface, r, c.pressed.gamma_multiply(press.press));
             }
             if let Some(o) = outline {
                 p.rect_stroke(
-                    rect,
+                    surface,
                     r,
                     Stroke::new(t.stroke.hairline, o),
                     StrokeKind::Inside,
@@ -490,9 +495,7 @@ impl Widget for Chip<'_> {
                 x += lead;
             }
             p.galley(super::text_pos(x, y, galley.size().y), galley.clone(), text);
-            if st.ring {
-                focus_ring(&p, rect, t.radius.xs, &look);
-            }
+            motion::focus_ring(&p, resp.id, rect, t.radius.xs, &look, st.ring);
         }
         let label = self.label.to_string();
         if self.clickable {
