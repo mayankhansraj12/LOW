@@ -183,6 +183,7 @@ public struct Chip: View {
         .frame(height: isPreset ? look.scaled(28) : look.fixed.chip)
         .paint(a, corner: Tokens.Radius.xs)
         .focusRing(state.isFocused, corner: Tokens.Radius.xs)
+        .pressScale(state.isPressed)
         .help(mono ? label : "")
     }
 }

@@ -292,6 +292,26 @@ private struct ButtonChrome<Label: View>: View {
                 .frame(minWidth: inDialog ? 72 : nil)
                 .paint(a, corner: Tokens.Radius.sm)
                 .focusRing(state.isFocused, corner: Tokens.Radius.sm)
+                .pressScale(state.isPressed)
         }
+    }
+}
+
+extension View {
+    /// A press scales a button or a chip to `press_scale` (0.97) on `snappy`, and lets go
+    /// on the same spring (3.8, 1.7 #1); at once in the reduced tier.
+    func pressScale(_ isPressed: Bool) -> some View {
+        modifier(PressScale(isPressed: isPressed))
+    }
+}
+
+private struct PressScale: ViewModifier {
+    let isPressed: Bool
+    @Environment(\.look) private var look
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(isPressed && !look.reducesMotion ? Tokens.Motion.pressScale : 1)
+            .animation(look.spring(.snappy), value: isPressed)
     }
 }

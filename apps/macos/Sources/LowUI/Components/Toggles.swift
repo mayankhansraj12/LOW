@@ -86,6 +86,8 @@ public struct LowToggle: View {
                 .padding(.horizontal, inset)
         }
         .frame(width: look.scaled(32), height: height)
+        // The knob slides and the track's colour follows, on `snappy` (1.7 #3).
+        .animation(look.spring(.snappy), value: isOn)
         .focusRing(state.isFocused, corner: height / 2)
     }
 }

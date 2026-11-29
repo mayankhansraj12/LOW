@@ -180,7 +180,8 @@ public struct Segmented<Value: Hashable>: View {
     }
 
     private func select(_ value: Value) {
-        withAnimation(look.animation(.fast)) { selection = value }
+        // The thumb slides to the new segment on `snappy` (1.7 #3).
+        withAnimation(look.spring(.snappy)) { selection = value }
     }
 }
 

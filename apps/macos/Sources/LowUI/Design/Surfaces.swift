@@ -102,7 +102,9 @@ extension View {
 
     /// The focus ring (3.6): 2 pt of `accent`, 1 pt outside the element, its radius the
     /// element's plus 3. `inside` draws it 1 pt inside the edge instead, for rows in
-    /// scrolling lists, where outside it would be clipped.
+    /// scrolling lists, where outside it would be clipped. It grows from 0 to 2 pt with its
+    /// opacity over `fast_ms` (3.8, 1.7 #2), from the element's edge outwards (inside: from
+    /// the edge inwards).
     public func focusRing(_ visible: Bool, corner: CGFloat, inside: Bool = false) -> some View {
         modifier(FocusRing(visible: visible, corner: corner, inside: inside))
     }
@@ -124,8 +126,9 @@ private struct Painted: ViewModifier {
         content
             .foregroundStyle(look.color(appearance.foreground))
             .background {
+                // The hover and press layers change in `micro_ms` (3.8, 1.7 #1).
                 AppearanceBackground(appearance: appearance, corner: corner)
-                    .animation(look.animation(.fast), value: appearance)
+                    .animation(look.animation(.micro), value: appearance)
             }
     }
 }
@@ -137,23 +140,51 @@ private struct FocusRing: ViewModifier {
     @Environment(\.look) private var look
 
     func body(content: Content) -> some View {
-        content.overlay {
-            if visible {
-                let width = Tokens.Stroke.focus
-                let gap = Tokens.Stroke.focusOffset
-                if inside {
-                    RoundedRectangle(cornerRadius: max(0, corner - gap), style: .continuous)
-                        .strokeBorder(look.color(.accent), lineWidth: width)
-                        .padding(gap)
-                        .allowsHitTesting(false)
-                } else {
-                    RoundedRectangle(cornerRadius: corner + gap + width, style: .continuous)
-                        .strokeBorder(look.color(.accent), lineWidth: width)
-                        .padding(-(gap + width))
-                        .allowsHitTesting(false)
-                }
-            }
+        let full = Tokens.Stroke.focus
+        let gap = Tokens.Stroke.focusOffset
+        let band = FocusBand(
+            width: visible ? full : 0, full: full,
+            corner: inside ? max(0, corner - gap) : corner + gap + full, outward: !inside)
+        return content.overlay {
+            band
+                .fill(look.color(.accent), style: FillStyle(eoFill: true))
+                .padding(inside ? gap : -(gap + full))
+                .opacity(visible ? 1 : 0)
+                .allowsHitTesting(false)
+                .animation(look.animation(.fast), value: visible)
         }
+    }
+}
+
+/// The focus ring's band, `width` of `full` thick, inside a rounded rectangle of `corner`:
+/// `outward`, it keeps its inner edge (the element's, plus the gap) and grows out; else it
+/// keeps its outer edge and grows in. Its width animates.
+struct FocusBand: Shape {
+    var width: CGFloat
+    let full: CGFloat
+    let corner: CGFloat
+    let outward: Bool
+
+    var animatableData: CGFloat {
+        get { width }
+        set { width = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let w = min(max(width, 0), full)
+        let outer = outward ? full - w : 0
+        let inner = outward ? full : w
+        var path = Path()
+        guard w > 0.01 else { return path }
+        path.addRoundedRect(
+            in: rect.insetBy(dx: outer, dy: outer),
+            cornerSize: CGSize(width: max(0, corner - outer), height: max(0, corner - outer)),
+            style: .continuous)
+        path.addRoundedRect(
+            in: rect.insetBy(dx: inner, dy: inner),
+            cornerSize: CGSize(width: max(0, corner - inner), height: max(0, corner - inner)),
+            style: .continuous)
+        return path
     }
 }
 
