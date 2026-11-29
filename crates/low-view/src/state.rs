@@ -150,6 +150,10 @@ pub struct AppState {
     /// started with `--dangerously-auto`); `None` when the engine does not say, and the
     /// frontend's own answer stands.
     pub auto_allowed: Option<bool>,
+    /// The modes this session offers, in ladder order (`Snapshot::modes`); empty when the
+    /// engine does not say, and the frontend offers plan, ask, accept-edits and auto by
+    /// `auto_allowed`.
+    pub modes: Vec<low_types::PermissionMode>,
     /// Who pays for the model (`low_view::usage` words its cost); `None` from an engine
     /// that does not say.
     pub billing: Option<low_types::Billing>,
@@ -234,6 +238,7 @@ impl AppState {
             problem: snap.problem.clone(),
             place: snap.place,
             auto_allowed: snap.auto_allowed,
+            modes: snap.modes.clone(),
             billing: snap.billing,
             price: snap.price.clone(),
         };
@@ -854,6 +859,7 @@ mod tests {
             problem: None,
             place: None,
             auto_allowed: None,
+            modes: Vec::new(),
             billing: None,
             price: None,
         }
@@ -1374,6 +1380,9 @@ mod tests {
                 preview_kind: low_types::PreviewKind::Command,
                 risk: Vec::new(),
                 suggested_rule: None,
+                scopes: Vec::new(),
+                rules: Vec::new(),
+                why: None,
                 agent: None,
             })
         };

@@ -540,6 +540,9 @@ public struct Status: Codable, Hashable, Sendable {
     /// Whether this session offers auto mode; `nil` when the host does not say (then
     /// `Hello.autoAllowed`).
     public var autoAllowed: Bool?
+    /// The modes this session offers, in ladder order; empty from an older host (then
+    /// plan, ask, accept edits, and auto by `autoAllowed`).
+    public var modes: [PermissionMode]
     /// Who pays for the session's model; `nil` from an older host (show cost as before).
     public var billing: Billing?
     /// The price its requests are costed at, when one applies.
@@ -552,7 +555,8 @@ public struct Status: Codable, Hashable, Sendable {
         stats: SessionStats = SessionStats(), lastTurn: TurnStats? = nil,
         server: ServerStatus? = nil, reasoningControl: ReasoningControl? = nil,
         loading: LoadingInfo? = nil, compacting: Bool = false, problem: SessionProblem? = nil,
-        autoAllowed: Bool? = nil, billing: Billing? = nil, price: Rate? = nil
+        autoAllowed: Bool? = nil, modes: [PermissionMode] = [], billing: Billing? = nil,
+        price: Rate? = nil
     ) {
         self.busy = busy
         self.phase = phase
@@ -571,6 +575,7 @@ public struct Status: Codable, Hashable, Sendable {
         self.compacting = compacting
         self.problem = problem
         self.autoAllowed = autoAllowed
+        self.modes = modes
         self.billing = billing
         self.price = price
     }
@@ -593,6 +598,7 @@ public struct Status: Codable, Hashable, Sendable {
         case compacting
         case problem
         case autoAllowed = "auto_allowed"
+        case modes
         case billing
         case price
     }
@@ -617,6 +623,7 @@ public struct Status: Codable, Hashable, Sendable {
         compacting = try c.decodeIfPresent(Bool.self, forKey: .compacting) ?? false
         problem = try c.decodeIfPresent(SessionProblem.self, forKey: .problem)
         autoAllowed = try c.decodeIfPresent(Bool.self, forKey: .autoAllowed)
+        modes = try c.decodeIfPresent([PermissionMode].self, forKey: .modes) ?? []
         billing = try c.decodeIfPresent(Billing.self, forKey: .billing)
         price = try c.decodeIfPresent(Rate.self, forKey: .price)
     }
@@ -640,6 +647,7 @@ public struct Status: Codable, Hashable, Sendable {
         if compacting { try c.encode(true, forKey: .compacting) }
         try c.encodeIfPresent(problem, forKey: .problem)
         try c.encodeIfPresent(autoAllowed, forKey: .autoAllowed)
+        if !modes.isEmpty { try c.encode(modes, forKey: .modes) }
         try c.encodeIfPresent(billing, forKey: .billing)
         try c.encodeIfPresent(price, forKey: .price)
     }
@@ -697,14 +705,22 @@ public enum PendingView: Codable, Hashable, Sendable, Identifiable {
         /// A diff for edits; the command or text as `ctx` lines otherwise.
         public var preview: [DiffLine]
         public var risk: [String]
-        /// The rule "always allow" would add, e.g. `bash(cargo test*)`.
+        /// The rule "always allow" would add, e.g. `bash(cargo test*)`: the first of `rules`.
         public var suggestedRule: String?
+        /// The choices the card offers, in order; empty from an older host (and for plan
+        /// approvals): once, session and project as before.
+        public var scopes: [ApprovalScope]
+        /// The rules `rule` and `project` grant, one per part of a compound command.
+        public var rules: [String]
+        /// Why only `once` is offered ("Asked every time: runs as administrator").
+        public var why: String?
         /// The sub-agent that asks, by its task's description; `nil` for the session's own.
         public var agent: String?
 
         public init(
             id: RequestID, title: String, kind: ToolKind, previewKind: PreviewKind,
             preview: [DiffLine] = [], risk: [String] = [], suggestedRule: String? = nil,
+            scopes: [ApprovalScope] = [], rules: [String] = [], why: String? = nil,
             agent: String? = nil
         ) {
             self.id = id
@@ -714,6 +730,9 @@ public enum PendingView: Codable, Hashable, Sendable, Identifiable {
             self.preview = preview
             self.risk = risk
             self.suggestedRule = suggestedRule
+            self.scopes = scopes
+            self.rules = rules
+            self.why = why
             self.agent = agent
         }
 
@@ -725,7 +744,40 @@ public enum PendingView: Codable, Hashable, Sendable, Identifiable {
             case preview
             case risk
             case suggestedRule = "suggested_rule"
+            case scopes
+            case rules
+            case why
             case agent
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(RequestID.self, forKey: .id)
+            title = try c.decode(String.self, forKey: .title)
+            kind = try c.decode(ToolKind.self, forKey: .kind)
+            previewKind = try c.decode(PreviewKind.self, forKey: .previewKind)
+            preview = try c.decode([DiffLine].self, forKey: .preview)
+            risk = try c.decode([String].self, forKey: .risk)
+            suggestedRule = try c.decodeIfPresent(String.self, forKey: .suggestedRule)
+            scopes = try c.decodeIfPresent([ApprovalScope].self, forKey: .scopes) ?? []
+            rules = try c.decodeIfPresent([String].self, forKey: .rules) ?? []
+            why = try c.decodeIfPresent(String.self, forKey: .why)
+            agent = try c.decodeIfPresent(String.self, forKey: .agent)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(title, forKey: .title)
+            try c.encode(kind, forKey: .kind)
+            try c.encode(previewKind, forKey: .previewKind)
+            try c.encode(preview, forKey: .preview)
+            try c.encode(risk, forKey: .risk)
+            try c.encodeIfPresent(suggestedRule, forKey: .suggestedRule)
+            if !scopes.isEmpty { try c.encode(scopes, forKey: .scopes) }
+            if !rules.isEmpty { try c.encode(rules, forKey: .rules) }
+            try c.encodeIfPresent(why, forKey: .why)
+            try c.encodeIfPresent(agent, forKey: .agent)
         }
     }
 

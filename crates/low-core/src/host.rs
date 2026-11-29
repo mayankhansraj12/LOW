@@ -2547,6 +2547,9 @@ mod tests {
                 preview_kind: low_types::PreviewKind::Diff,
                 risk: Vec::new(),
                 suggested_rule: None,
+                scopes: Vec::new(),
+                rules: Vec::new(),
+                why: None,
                 agent: None,
             })
         };
@@ -2718,6 +2721,9 @@ mod tests {
                 preview_kind: low_types::PreviewKind::Command,
                 risk: Vec::new(),
                 suggested_rule: None,
+                scopes: Vec::new(),
+                rules: Vec::new(),
+                why: None,
                 agent: None,
             })
         };

@@ -815,6 +815,25 @@ pub struct SandboxStatus {
     pub probes: Vec<ProbeResult>,
 }
 
+/// What the "Allow everything in <project>?" dialog says (`permissions.allow_all_info`,
+/// plan 3.1.3, ui-spec 6.15). Every field is always written.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AllowAllInfo {
+    /// The user confirmed Allow everything in this project before (`<state>/acks.toml`):
+    /// choosing the mode needs no dialog.
+    pub acked: bool,
+    /// Commands run inside the OS sandbox (it is on and verified): the dialog's shield
+    /// line. Off: the warning strip, "Sandbox off: commands can change anything you can".
+    pub sandbox: bool,
+    /// The sandbox lets commands use the network (`[sandbox] network`).
+    pub network: bool,
+    /// The user's `ask` rules in force in the project, which still ask ("your 2 "ask
+    /// first" rules").
+    pub ask_rules: Vec<String>,
+    /// The user's `deny` rules in force in the project, which still block.
+    pub deny_rules: Vec<String>,
+}
+
 /// What a check for updates found (`app.check_updates`). `latest` and `url` are left out
 /// when LOW has no releases address.
 ///

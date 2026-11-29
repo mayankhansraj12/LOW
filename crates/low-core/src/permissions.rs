@@ -117,6 +117,9 @@ pub fn rule_matches(rule: &Rule, tool: &dyn Tool, input: &Value, workspace: &Pat
 pub const AUTO_NEEDS: &str =
     "auto mode needs the OS sandbox on and checked (Settings › Permissions), or --dangerously-auto";
 
+/// Why Allow everything cannot be chosen.
+pub const ALLOW_ALL_NEEDS: &str = "Allow everything needs its confirmation in this project first (the mode picker asks), or --dangerously-allow-all";
+
 /// What `bash` asks when a call sets `outside_sandbox`.
 pub const OUTSIDE_SANDBOX_RISK: &str =
     "runs outside the sandbox: it can write wherever you can and use the network";
@@ -203,6 +206,21 @@ pub enum Verdict {
     Deny {
         reason: String,
     },
+}
+
+/// The choices an approval offers ([`low_types::ApprovalRequest::scopes`]) for an ask with
+/// these risks and this suggested rule: a risk is asked every time (once only); a rule adds
+/// "this pattern" and "for this project"; "every call of the tool" is offered on ordinary
+/// asks (decision D7), never on risk asks.
+pub fn scopes_offered(risk: &[String], suggested: Option<&str>) -> Vec<low_types::ApprovalScope> {
+    use low_types::ApprovalScope as S;
+    if !risk.is_empty() {
+        return vec![S::Once];
+    }
+    match suggested {
+        Some(_) => vec![S::Once, S::Rule, S::Tool, S::Project],
+        None => vec![S::Once, S::Tool],
+    }
 }
 
 /// Canonicalise as far as the path exists (resolves symlinks), keeping the rest lexically.
@@ -318,8 +336,15 @@ impl Permissions {
     }
 
     /// Auto mode under `--dangerously-auto` (or a mode set without saying why): v0.1's.
+    /// Allow everything behaves as this until its own table lands (seam S1).
     fn auto_by_flag(&self) -> bool {
-        self.mode == PermissionMode::Auto && self.auto != AutoBasis::Sandbox
+        (self.mode == PermissionMode::Auto && self.auto != AutoBasis::Sandbox)
+            || self.mode == PermissionMode::AllowAll
+    }
+
+    /// Auto mode, or Allow everything (which behaves as auto until its own table lands).
+    fn auto_like(&self) -> bool {
+        matches!(self.mode, PermissionMode::Auto | PermissionMode::AllowAll)
     }
 
     fn inside_roots(&self, p: &Path) -> bool {
@@ -382,10 +407,7 @@ impl Permissions {
                         suggested: None,
                     };
                 }
-                if outside.is_empty()
-                    || self.allowed_by_rules(name, &subject)
-                    || self.mode == PermissionMode::Auto
-                {
+                if outside.is_empty() || self.allowed_by_rules(name, &subject) || self.auto_like() {
                     Verdict::Allow
                 } else {
                     Verdict::Ask {
@@ -414,10 +436,8 @@ impl Permissions {
                     };
                 }
                 if self.allowed_by_rules(name, &subject)
-                    || matches!(
-                        self.mode,
-                        PermissionMode::AcceptEdits | PermissionMode::Auto
-                    )
+                    || self.mode == PermissionMode::AcceptEdits
+                    || self.auto_like()
                 {
                     return Verdict::Allow;
                 }
@@ -465,7 +485,7 @@ impl Permissions {
                         let seg = Subject::Command(s);
                         self.allowed_by_rules(name, &seg)
                     });
-                if all_allowed || c.read_only || self.mode == PermissionMode::Auto {
+                if all_allowed || c.read_only || self.auto_like() {
                     Verdict::Allow
                 } else {
                     Verdict::Ask {

@@ -77,7 +77,7 @@ struct CompletionTests {
             case .command(let mode) = ComposerCompletionItem(.command(try Kit.hello().commands[1]))
                 .content
         else { return }
-        #expect(mode.args == "plan|ask|accept-edits|auto")
+        #expect(mode.args == "plan|ask|accept-edits|auto|allow-all")
     }
 
     @Test("the session's own commands are completed after the host's")

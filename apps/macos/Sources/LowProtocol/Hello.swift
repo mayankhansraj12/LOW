@@ -411,7 +411,7 @@ public struct ThemeLayer: Codable, Hashable, Sendable {
 public struct CommandInfo: Codable, Hashable, Sendable {
     /// e.g. `/mode`, or `# <note>`.
     public var name: String
-    /// e.g. `plan|ask|accept-edits|auto`; empty when there are none.
+    /// e.g. `plan|ask|accept-edits|auto|allow-all`; empty when there are none.
     public var args: String
     public var about: String
 

@@ -1244,6 +1244,7 @@ mod tests {
                 problem: None,
                 place: None,
                 auto_allowed: None,
+                modes: Vec::new(),
                 billing: None,
                 price: None,
             },
@@ -1554,6 +1555,9 @@ mod tests {
             preview_kind: PreviewKind::Text,
             risk: Vec::new(),
             suggested_rule: Some("mcp(github:search_issues)".into()),
+            scopes: Vec::new(),
+            rules: Vec::new(),
+            why: None,
             agent: None,
         };
         assert_eq!(approval_from(&r), None);

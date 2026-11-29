@@ -1224,6 +1224,7 @@ impl Engine {
             problem: self.problem.clone(),
             place: self.place(),
             auto_allowed: Some(self.cfg.auto_allowed),
+            modes: PermissionMode::offered(self.cfg.auto_allowed),
             billing: Some(self.billing),
             price: self.rate.clone(),
         }
@@ -1351,6 +1352,10 @@ impl Engine {
     fn apply_mode(&mut self, mode: PermissionMode) {
         if mode == PermissionMode::Auto && !self.cfg.auto_allowed {
             self.notice(Level::Warn, crate::permissions::AUTO_NEEDS);
+            return;
+        }
+        if mode == PermissionMode::AllowAll {
+            self.notice(Level::Warn, crate::permissions::ALLOW_ALL_NEEDS);
             return;
         }
         if self.perms.mode == mode {
@@ -3372,6 +3377,9 @@ impl Engine {
                     preview_kind: PreviewKind::Text,
                     risk: Vec::new(),
                     suggested_rule: None,
+                    scopes: Vec::new(),
+                    rules: Vec::new(),
+                    why: None,
                     agent: None,
                 };
                 self.pending.push(Pending::Approval(req.clone()));
@@ -3381,7 +3389,9 @@ impl Engine {
                     .retain(|p| !matches!(p, Pending::Approval(a) if a.id == id));
                 self.decided(id, &call.id, d.as_ref());
                 return match d {
-                    Some(Decision::AllowSession) | Some(Decision::AllowProject) => {
+                    Some(Decision::AllowSession)
+                    | Some(Decision::AllowProject)
+                    | Some(Decision::AllowTool) => {
                         self.apply_mode(PermissionMode::AcceptEdits);
                         finish(self, true, String::new(), Some("approved".into()), 0, None);
                         ok_result(
@@ -3784,6 +3794,9 @@ impl Engine {
                                 preview_kind: r.preview_kind,
                                 risk: r.risk.clone(),
                                 suggested_rule: r.suggested_rule.clone(),
+                                scopes: r.scopes.clone(),
+                                rules: r.rules.clone(),
+                                why: r.why.clone(),
                                 agent: Some(label.clone()),
                             };
                             if relayed.is_empty() {
@@ -3865,6 +3878,14 @@ impl Engine {
                                 });
                                 self.perms.grant_session(rule);
                                 Decision::AllowSession
+                            }
+                            Decision::AllowTool => {
+                                let rule = Rule { tool, pattern: None };
+                                self.log(crate::session::Record::Allow {
+                                    rule: rule.to_string_form(),
+                                });
+                                self.perms.grant_session(rule);
+                                Decision::AllowTool
                             }
                             d => d,
                         };
@@ -4039,6 +4060,7 @@ impl Engine {
             ),
             None => (PreviewKind::Text, None),
         };
+        let scopes = crate::permissions::scopes_offered(&risk, suggested.as_deref());
         let req = ApprovalRequest {
             id,
             call: call.clone(),
@@ -4048,6 +4070,9 @@ impl Engine {
             preview_kind,
             risk,
             suggested_rule: suggested.clone(),
+            scopes,
+            rules: suggested.iter().cloned().collect(),
+            why: None,
             agent: None,
         };
         self.pending.push(Pending::Approval(req.clone()));
@@ -4067,6 +4092,17 @@ impl Engine {
                     pattern: None,
                 });
                 // Kept in the log, so the session allows it again after hibernation.
+                self.log(crate::session::Record::Allow {
+                    rule: rule.to_string_form(),
+                });
+                self.perms.grant_session(rule);
+                Permit::Allow
+            }
+            Some(Decision::AllowTool) => {
+                let rule = Rule {
+                    tool: call.name.clone(),
+                    pattern: None,
+                };
                 self.log(crate::session::Record::Allow {
                     rule: rule.to_string_form(),
                 });

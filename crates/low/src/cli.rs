@@ -47,7 +47,7 @@ pub struct Cli {
     #[arg(long)]
     pub show_thinking: bool,
 
-    /// Permission mode: plan, ask, accept-edits or auto.
+    /// Permission mode: plan, ask, accept-edits, auto or allow-all.
     #[arg(long, value_name = "MODE", global = true)]
     pub mode: Option<low_types::PermissionMode>,
 

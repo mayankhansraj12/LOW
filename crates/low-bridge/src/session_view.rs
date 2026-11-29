@@ -175,6 +175,9 @@ pub(crate) fn pending_view(p: &Pending) -> PendingView {
             },
             risk: r.risk.clone(),
             suggested_rule: r.suggested_rule.clone(),
+            scopes: r.scopes.clone(),
+            rules: r.rules.clone(),
+            why: r.why.clone(),
             agent: r.agent.clone(),
         },
         Pending::Ask(a) => PendingView::Ask {
@@ -711,6 +714,7 @@ impl SessionView {
             compacting: s.compaction.is_some(),
             problem: s.problem.clone(),
             auto_allowed: s.auto_allowed,
+            modes: s.modes.clone(),
             billing: s.billing,
             price: s.price.clone(),
         }
@@ -912,6 +916,7 @@ fn placeholder_status() -> Status {
         compacting: false,
         problem: None,
         auto_allowed: None,
+        modes: Vec::new(),
         billing: None,
         price: None,
     }
@@ -1250,6 +1255,7 @@ mod tests {
             problem: None,
             place: None,
             auto_allowed: None,
+            modes: Vec::new(),
             billing: None,
             price: None,
         }

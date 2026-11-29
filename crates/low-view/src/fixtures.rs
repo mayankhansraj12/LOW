@@ -430,6 +430,7 @@ pub fn session_snapshot() -> Snapshot {
         problem: None,
         place: None,
         auto_allowed: None,
+        modes: Vec::new(),
         billing: None,
         price: None,
     }
@@ -630,6 +631,9 @@ pub fn session_events() -> Vec<Event> {
             preview_kind: PreviewKind::Diff,
             risk: Vec::new(),
             suggested_rule: Some("edit(tests/*)".into()),
+            scopes: Vec::new(),
+            rules: Vec::new(),
+            why: None,
             agent: None,
         }),
         // The Changes tab opens on its first file (6.1.5) and asks for its diff.

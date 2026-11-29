@@ -73,6 +73,7 @@ fn snapshot(changes: Vec<FileChangeSummary>) -> Snapshot {
         problem: None,
         place: None,
         auto_allowed: None,
+        modes: Vec::new(),
         billing: None,
         price: None,
     }

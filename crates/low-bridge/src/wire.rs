@@ -15,12 +15,13 @@
 //!   few places (`OpenSession::New::model`, `Op::SetReasoning::level`).
 
 use low_types::{
-    AppEvent, Attachment, Billing, ConfigProblem, ContextMeter, ExternalRequest, ItemId, Level,
-    McpServerInfo, Op, OpenSession, PermissionMode, Pin, PreviewKind, PriceList, PricesUpdated,
-    Project, ProjectId, QueuedMessage, Rate, ReadProgressInfo, ReasoningControl, ReasoningLevel,
-    RequestId, SandboxStatus, ServerStatus, SessionId, SessionMeta, SessionProblem, SessionStats,
-    SessionStatus, Todo, ToolKind, ToolSummary, TurnStats, UpdateInfo, UsageExportParams,
-    UsageExported, UsageImportResult, UsagePage, UsageQuery, UsageRecordsQuery, UsageSummary,
+    AppEvent, ApprovalScope, Attachment, Billing, ConfigProblem, ContextMeter, ExternalRequest,
+    ItemId, Level, McpServerInfo, Op, OpenSession, PermissionMode, Pin, PreviewKind, PriceList,
+    PricesUpdated, Project, ProjectId, QueuedMessage, Rate, ReadProgressInfo, ReasoningControl,
+    ReasoningLevel, RequestId, SandboxStatus, ServerStatus, SessionId, SessionMeta, SessionProblem,
+    SessionStats, SessionStatus, Todo, ToolKind, ToolSummary, TurnStats, UpdateInfo,
+    UsageExportParams, UsageExported, UsageImportResult, UsagePage, UsageQuery, UsageRecordsQuery,
+    UsageSummary,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -571,7 +572,7 @@ pub struct ThemeColors {
 pub struct CommandInfo {
     /// e.g. `/mode`, or `# <note>`.
     pub name: String,
-    /// e.g. `plan|ask|accept-edits|auto`; empty when the command takes none.
+    /// e.g. `plan|ask|accept-edits|auto|allow-all`; empty when the command takes none.
     pub args: String,
     pub about: String,
 }
@@ -1067,6 +1068,11 @@ pub struct Status {
     /// runs with `--dangerously-auto`). Left out when not known: `Hello.auto_allowed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_allowed: Option<bool>,
+    /// The modes this session offers, in ladder order (`plan`, `ask`, `accept-edits`,
+    /// `auto` when allowed, `allow-all`). Left out by older hosts: offer the first three,
+    /// and `auto` by `auto_allowed`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modes: Vec<PermissionMode>,
     /// Who pays for the session's model: `metered`, `plan` or `local`. Left out by an
     /// engine that does not say: show cost as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1117,9 +1123,21 @@ pub enum PendingView {
         /// A diff for edits; the command or text, as `ctx` lines, otherwise.
         preview: Vec<DiffLine>,
         risk: Vec<String>,
-        /// The rule "always allow" would add, e.g. `bash(cargo test*)`.
+        /// The rule "always allow" would add, e.g. `bash(cargo test*)`: the first of
+        /// `rules`, for older clients.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         suggested_rule: Option<String>,
+        /// The choices the card offers, in order: `once`, `rule`, `tool`, `project`.
+        /// Left out by older hosts (and for plan approvals): once, session and project
+        /// as before.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        scopes: Vec<ApprovalScope>,
+        /// The rules `rule` and `project` grant, one per part of a compound command.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        rules: Vec<String>,
+        /// Why only `once` is offered ("Asked every time: runs as administrator").
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
         /// The sub-agent that asks, by its task's description. Left out for the session's
         /// own calls.
         #[serde(default, skip_serializing_if = "Option::is_none")]

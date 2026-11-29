@@ -67,6 +67,7 @@ fn snapshot(busy: bool) -> Snapshot {
         problem: None,
         place: None,
         auto_allowed: None,
+        modes: Vec::new(),
         billing: None,
         price: None,
     }
@@ -718,6 +719,9 @@ fn the_status_line_follows_5_18_for_each_phase() {
             preview_kind: low_types::PreviewKind::Command,
             risk: Vec::new(),
             suggested_rule: None,
+            scopes: Vec::new(),
+            rules: Vec::new(),
+            why: None,
             agent: None,
         }),
     );

@@ -900,7 +900,7 @@ fn settings() -> Vec<Row> {
 }
 
 /// The modes of the mode picker with their descriptions (5.17).
-const MODES: [(PermissionMode, &str, &str); 4] = [
+const MODES: [(PermissionMode, &str, &str); 5] = [
     (
         PermissionMode::Plan,
         "Plan",
@@ -916,6 +916,11 @@ const MODES: [(PermissionMode, &str, &str); 4] = [
         PermissionMode::Auto,
         "Auto",
         "Everything runs except high-risk actions.",
+    ),
+    (
+        PermissionMode::AllowAll,
+        "Allow everything",
+        "Runs without asking, except what still stops or asks.",
     ),
 ];
 
@@ -947,6 +952,8 @@ fn choices(src: &Sources<'_>, step: Step) -> Vec<Row> {
         Step::Mode => MODES
             .iter()
             .filter(|(mode, _, _)| *mode != PermissionMode::Auto || src.auto_allowed)
+            // Allow everything joins the palette with its dialog (lane EGUI, plan 7.2).
+            .filter(|(mode, _, _)| *mode != PermissionMode::AllowAll)
             .map(|&(mode, title, about)| Row {
                 subtitle: Some(about.to_string()),
                 ..choice(Choice::Mode(mode), title)

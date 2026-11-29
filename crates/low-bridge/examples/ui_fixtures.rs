@@ -226,6 +226,9 @@ fn pending(p: &Pending) -> PendingView {
             preview: r.preview.as_deref().map(diff_lines).unwrap_or_default(),
             risk: r.risk.clone(),
             suggested_rule: r.suggested_rule.clone(),
+            scopes: Vec::new(),
+            rules: Vec::new(),
+            why: None,
             agent: r.agent.clone(),
         },
         Pending::Ask(a) => PendingView::Ask {
@@ -276,6 +279,7 @@ fn attached(s: &AppState) -> SessionState {
             compacting: false,
             problem: s.problem.clone(),
             auto_allowed: s.auto_allowed,
+            modes: Vec::new(),
             billing: None,
             price: None,
         },

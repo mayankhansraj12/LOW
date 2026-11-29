@@ -521,6 +521,9 @@ pub fn engine_config(
     if mode == PermissionMode::Auto && !auto_basis.allowed() {
         bail!("{}", crate::permissions::AUTO_NEEDS);
     }
+    if mode == PermissionMode::AllowAll {
+        bail!("{}", crate::permissions::ALLOW_ALL_NEEDS);
+    }
     let model_ref: ModelRef = target
         .label
         .parse()

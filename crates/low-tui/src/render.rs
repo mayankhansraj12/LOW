@@ -514,7 +514,8 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
         low_types::PermissionMode::Plan => pal.accent(),
         low_types::PermissionMode::Ask => pal.muted(),
         low_types::PermissionMode::AcceptEdits => pal.warning(),
-        low_types::PermissionMode::Auto => pal.error(),
+        // Allow everything draws as auto until the TUI lane's ` ALLOW ALL ` block.
+        low_types::PermissionMode::Auto | low_types::PermissionMode::AllowAll => pal.error(),
     };
     spans.push(s(mode, mode_style.add_modifier(Modifier::REVERSED)));
     f.render_widget(Paragraph::new(Line::from(spans)), area);
@@ -1036,6 +1037,7 @@ mod tests {
             problem: None,
             place: None,
             auto_allowed: None,
+            modes: Vec::new(),
             billing: None,
             price: None,
         };
@@ -1133,6 +1135,7 @@ mod tests {
             problem: None,
             place: None,
             auto_allowed: None,
+            modes: Vec::new(),
             billing: None,
             price: None,
         };
@@ -1159,6 +1162,9 @@ mod tests {
             preview_kind: low_types::PreviewKind::Text,
             risk: Vec::new(),
             suggested_rule: None,
+            scopes: Vec::new(),
+            rules: Vec::new(),
+            why: None,
             agent: agent.map(String::from),
         };
         let screen = |app: &mut App| {

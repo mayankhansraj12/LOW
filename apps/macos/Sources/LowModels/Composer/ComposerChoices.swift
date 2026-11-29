@@ -20,7 +20,7 @@ public enum ComposerModes {
         case .ask: .acceptEdits
         case .acceptEdits: .plan
         case .plan: autoAllowed ? .auto : .ask
-        case .auto, .unknown: .ask
+        case .auto, .allowAll, .unknown: .ask
         }
     }
 
@@ -31,6 +31,7 @@ public enum ComposerModes {
         case .ask, .unknown: "Ask"
         case .acceptEdits: "Accept edits"
         case .auto: "Auto"
+        case .allowAll: "Allow everything"
         }
     }
 
@@ -41,6 +42,7 @@ public enum ComposerModes {
         case .ask, .unknown: "Edits and commands ask first."
         case .acceptEdits: "Edits inside the project run. Commands still ask."
         case .auto: "Everything runs except high-risk actions."
+        case .allowAll: "Runs without asking, except what still stops or asks."
         }
     }
 

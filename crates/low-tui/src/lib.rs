@@ -320,6 +320,7 @@ mod tests {
             problem: None,
             place: None,
             auto_allowed: None,
+            modes: Vec::new(),
             billing: None,
             price: None,
         }
@@ -564,6 +565,9 @@ mod tests {
             preview_kind: low_types::PreviewKind::Command,
             risk: Vec::new(),
             suggested_rule: None,
+            scopes: Vec::new(),
+            rules: Vec::new(),
+            why: None,
             agent: None,
         }));
         for (w, h) in [

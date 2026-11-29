@@ -62,6 +62,7 @@ fn snapshot(state: &AppState) -> Snapshot {
         problem: None,
         place: None,
         auto_allowed: None,
+        modes: Vec::new(),
         billing: None,
         price: None,
     }

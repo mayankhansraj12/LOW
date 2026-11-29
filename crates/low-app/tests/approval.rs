@@ -61,6 +61,7 @@ fn snapshot() -> Snapshot {
         problem: None,
         place: None,
         auto_allowed: None,
+        modes: Vec::new(),
         billing: None,
         price: None,
     }
@@ -89,6 +90,9 @@ fn edit(id: u64, rule: Option<&str>) -> ApprovalRequest {
         preview_kind: PreviewKind::Diff,
         risk: vec!["Outside the project folder".into()],
         suggested_rule: rule.map(String::from),
+        scopes: Vec::new(),
+        rules: Vec::new(),
+        why: None,
         agent: None,
     }
 }
@@ -107,6 +111,9 @@ fn command(id: u64) -> ApprovalRequest {
         preview_kind: PreviewKind::Command,
         risk: Vec::new(),
         suggested_rule: Some("bash(cargo test*)".into()),
+        scopes: Vec::new(),
+        rules: Vec::new(),
+        why: None,
         agent: None,
     }
 }
@@ -125,6 +132,9 @@ fn plan(id: u64) -> ApprovalRequest {
         preview_kind: PreviewKind::Text,
         risk: Vec::new(),
         suggested_rule: None,
+        scopes: Vec::new(),
+        rules: Vec::new(),
+        why: None,
         agent: None,
     }
 }

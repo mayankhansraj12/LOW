@@ -25,6 +25,12 @@ pub enum PermissionMode {
     AcceptEdits,
     /// Everything allowed except high-risk actions. Requires an explicit opt-in.
     Auto,
+    /// "Allow everything": edits inside the write roots, every command, `fetch` and MCP
+    /// tools run without asking; sensitive stores, `deny` rules, `ask` rules, leaving the
+    /// sandbox and a short "cannot be undone" set still stop or ask (plan 3.1.3). Only
+    /// for a project the user confirmed it in ([`crate::AllowAllInfo::acked`]), never a
+    /// default, never in the Shift+Tab cycle, never written to the session's log.
+    AllowAll,
 }
 
 impl PermissionMode {
@@ -34,16 +40,39 @@ impl PermissionMode {
             PermissionMode::Ask => "ask",
             PermissionMode::AcceptEdits => "accept-edits",
             PermissionMode::Auto => "auto",
+            PermissionMode::AllowAll => "allow-all",
         }
     }
 
-    /// Shift+Tab cycling order. `auto` is only reachable when it was enabled at startup.
+    /// Every mode, in ladder order: Plan · Ask · Accept edits · Auto · Allow everything.
+    pub const LADDER: [PermissionMode; 5] = [
+        PermissionMode::Plan,
+        PermissionMode::Ask,
+        PermissionMode::AcceptEdits,
+        PermissionMode::Auto,
+        PermissionMode::AllowAll,
+    ];
+
+    /// The modes a session offers, in ladder order ([`Snapshot::modes`]): `auto` only when
+    /// it was enabled at startup; `allow-all` always (choosing it needs the project's
+    /// confirmation, which the engine checks).
+    pub fn offered(auto_allowed: bool) -> Vec<PermissionMode> {
+        Self::LADDER
+            .into_iter()
+            .filter(|m| *m != PermissionMode::Auto || auto_allowed)
+            .collect()
+    }
+
+    /// Shift+Tab cycling order. `auto` is only reachable when it was enabled at startup;
+    /// `allow-all` never is, and cycling from it goes back to `ask`.
     pub fn next(self, auto_allowed: bool) -> Self {
         match self {
             PermissionMode::Ask => PermissionMode::AcceptEdits,
             PermissionMode::AcceptEdits => PermissionMode::Plan,
             PermissionMode::Plan if auto_allowed => PermissionMode::Auto,
-            PermissionMode::Plan | PermissionMode::Auto => PermissionMode::Ask,
+            PermissionMode::Plan | PermissionMode::Auto | PermissionMode::AllowAll => {
+                PermissionMode::Ask
+            }
         }
     }
 }
@@ -62,8 +91,9 @@ impl FromStr for PermissionMode {
             "ask" | "default" => Ok(PermissionMode::Ask),
             "accept-edits" | "acceptedits" | "edits" => Ok(PermissionMode::AcceptEdits),
             "auto" => Ok(PermissionMode::Auto),
+            "allow-all" | "allowall" | "bypass" | "yolo" => Ok(PermissionMode::AllowAll),
             other => Err(format!(
-                "unknown mode `{other}` (use plan, ask, accept-edits or auto)"
+                "unknown mode `{other}` (use plan, ask, accept-edits, auto or allow-all)"
             )),
         }
     }
@@ -79,10 +109,30 @@ pub enum Decision {
     /// `suggested_rule` in the project's `.low/settings.toml`, which later sessions read
     /// when the project is trusted. Without a suggested rule nothing is saved.
     AllowProject,
+    /// Allow every call of the request's tool for the rest of the session ("Allow every
+    /// bash call this session"; edits grant `edit` and `write`, an MCP call its server's
+    /// tools). Offered only when the request's `scopes` has `tool`.
+    AllowTool,
     Deny {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         feedback: Option<String>,
     },
+}
+
+/// What an approval may grant, as the card's choices (plan 3.1.2). The request lists the
+/// ones it offers in [`ApprovalRequest::scopes`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalScope {
+    /// This call only: [`Decision::AllowOnce`].
+    Once,
+    /// The request's `rules` for this session: [`Decision::AllowSession`].
+    Rule,
+    /// Every call of the tool for this session: [`Decision::AllowTool`].
+    Tool,
+    /// The request's `rules`, saved to the project's `.low/settings.toml`:
+    /// [`Decision::AllowProject`].
+    Project,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,9 +155,22 @@ pub struct ApprovalRequest {
     pub preview_kind: PreviewKind,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub risk: Vec<String>,
-    /// Rule that "allow for session/project" would add, e.g. `bash(cargo test*)`.
+    /// Rule that "allow for session/project" would add, e.g. `bash(cargo test*)`. Kept
+    /// for older clients: the first of `rules`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suggested_rule: Option<String>,
+    /// The choices this request offers, in the card's order. Empty from an older engine
+    /// (and for plan approvals): offer once, session and project as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scopes: Vec<ApprovalScope>,
+    /// The rules `rule` and `project` grant, one per part of a compound command, e.g.
+    /// `["bash(cargo test*)", "bash(npm test*)"]`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<String>,
+    /// Why only "once" is offered, for the line under the card's header ("Asked every
+    /// time: runs as administrator").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
     /// The sub-agent that asks, by its task's description; `None` for the session's own
     /// calls. The call is then the parent's `task` call.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -488,6 +551,8 @@ pub struct FileChangeSummary {
     pub edits: u32,
 }
 
+// A session has a few of these at most, so the size spread does not matter.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum Pending {
@@ -558,6 +623,11 @@ pub struct Snapshot {
     /// frontends then use what the host told them at start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_allowed: Option<bool>,
+    /// The modes this session offers, in ladder order ([`PermissionMode::offered`]).
+    /// Empty from an engine that does not say: frontends then offer plan, ask,
+    /// accept-edits, and auto when `auto_allowed`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modes: Vec<PermissionMode>,
     /// Who pays for the session's model, and how; `None` from an engine that does not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub billing: Option<crate::Billing>,
@@ -841,6 +911,7 @@ mod tests {
             problem: None,
             place: None,
             auto_allowed: None,
+            modes: Vec::new(),
             billing: None,
             price: None,
         };
@@ -884,6 +955,7 @@ mod tests {
             problem: None,
             place: None,
             auto_allowed: None,
+            modes: Vec::new(),
             billing: None,
             price: None,
         }
@@ -985,9 +1057,52 @@ mod tests {
     }
 
     #[test]
+    fn allow_all_reads_and_writes_as_allow_all() {
+        for word in ["allow-all", "allow_all", "bypass", "yolo", "Allow-All"] {
+            assert_eq!(
+                word.parse::<PermissionMode>().unwrap(),
+                PermissionMode::AllowAll
+            );
+        }
+        let s = serde_json::to_string(&PermissionMode::AllowAll).unwrap();
+        assert_eq!(s, r#""allow-all""#);
+        assert_eq!(PermissionMode::AllowAll.to_string(), "allow-all");
+        assert_eq!(
+            PermissionMode::offered(false),
+            [
+                PermissionMode::Plan,
+                PermissionMode::Ask,
+                PermissionMode::AcceptEdits,
+                PermissionMode::AllowAll
+            ]
+        );
+        assert_eq!(PermissionMode::offered(true), PermissionMode::LADDER);
+    }
+
+    #[test]
+    fn approval_scopes_and_allow_tool_round_trip() {
+        let d = serde_json::to_string(&Decision::AllowTool).unwrap();
+        assert_eq!(d, r#"{"type":"allow_tool"}"#);
+        assert_eq!(
+            serde_json::from_str::<Decision>(&d).unwrap(),
+            Decision::AllowTool
+        );
+        let s = serde_json::to_string(&[ApprovalScope::Once, ApprovalScope::Tool]).unwrap();
+        assert_eq!(s, r#"["once","tool"]"#);
+    }
+
+    #[test]
     fn mode_cycle_skips_auto_unless_allowed() {
         assert_eq!(PermissionMode::Plan.next(false), PermissionMode::Ask);
         assert_eq!(PermissionMode::Plan.next(true), PermissionMode::Auto);
+        assert_eq!(PermissionMode::Auto.next(true), PermissionMode::Ask);
+        // Allow everything is never reached by cycling, and cycling leaves it for ask.
+        for auto in [false, true] {
+            for m in PermissionMode::LADDER {
+                assert_ne!(m.next(auto), PermissionMode::AllowAll);
+            }
+        }
+        assert_eq!(PermissionMode::AllowAll.next(true), PermissionMode::Ask);
         assert_eq!(
             "accept_edits".parse::<PermissionMode>().unwrap(),
             PermissionMode::AcceptEdits

@@ -259,7 +259,7 @@ Examples are lines from the fixtures, shortened with `…`.
 | `paths` | `{config, data, state, cache}` | Where LOW keeps its files (`LOW_HOME` moves all four). |
 | `theme` | `Theme` | The theme in effect: `ui.toml`, then config.toml, then `low-dark` (section 12). |
 | `show_thinking` | bool | Whether reasoning is shown, as the user last chose. |
-| `commands` | `[{name, args, about}]` | Slash commands for help and `/` completion, e.g. `{"name":"/mode","args":"plan\|ask\|accept-edits\|auto","about":"…"}`. `args` is `""` when there are none. |
+| `commands` | `[{name, args, about}]` | Slash commands for help and `/` completion, e.g. `{"name":"/mode","args":"plan\|ask\|accept-edits\|auto\|allow-all","about":"…"}`. `args` is `""` when there are none. |
 | `config_problem` | `ConfigProblem`? | config.toml does not read, so the host runs on defaults: the error app banner, "config.toml has an error on line 14: expected a string." with Open config.toml and Reload. `app.event` `config_problem` says when it changes. Left out when it reads (W3 DATA). |
 | `sandbox` | `SandboxStatus`? | The OS sandbox's status as last checked (section 12); `app.event` `sandbox` says when it changes. Left out by older hosts (W5). |
 | `has_releases` | bool? | LOW has a releases address, so `app.check_updates` can ask for the latest version; without it "Check for updates" stays disabled with its reason. Left out when false, and read as false when missing (W5). |
@@ -988,6 +988,7 @@ Sent whole whenever any part changes.
 | `compacting` | bool, left out when false | The model sums up the conversation for a new epoch: the status line says "Compacting" whatever `phase` the summary is in (W3 DATA). |
 | `problem` | `SessionProblem`? | What keeps the session from going on as it is: its banner or error block (ui-spec.md 6.11), with the facts its words need (section 13). Left out when there is none; a status without it clears the banner (`problems.jsonl`, W3 DATA). |
 | `auto_allowed` | bool? | Whether this session offers `auto` mode: the OS sandbox is on and verified, or the host runs with `--dangerously-auto`. Mode pickers read it first, then `Hello.auto_allowed`. A change of `[sandbox]` applies to sessions opened afterwards (W5). |
+| `modes` | `[PermissionMode]`, left out when empty | The modes this session offers, in ladder order: `plan`, `ask`, `accept-edits`, `auto` (only when `auto_allowed`), `allow-all`. Mode pickers list exactly these (Allow everything last, under a separator, and not in the Shift+Tab cycle). Left out by an older host: offer the first three, and `auto` by `auto_allowed` (frontier S1). |
 | `billing` | `metered`, `plan`, `local`? | Who pays for the session's model: per token, a ChatGPT plan, or nobody (a model on this computer, a local server, the mock). The status line and the inspector word the cost by it (ui-spec.md 7.9). Left out by an older host: show the cost as before. Changes with the model. |
 | `price` | `Rate`? | The price the session's requests are costed at, when one applies (`metered` with a price): the inspector's "Price" row. |
 
@@ -1007,7 +1008,7 @@ the requests its sub-agents recorded.
 `pending` lists what waits for the user, oldest first. Each entry names its kind in `type`:
 
 ```json
-{"type":"approval","id":1,"title":"edit src/parse.rs","kind":"edit","preview_kind":"diff","preview":[{"k":"hunk","t":"@@ -41,7 +41,5 @@"},{"k":"del","t":"        return Err(Error::LeadingZero);","o":44},…],"risk":[],"suggested_rule":"edit(src/**)"}
+{"type":"approval","id":1,"title":"edit src/parse.rs","kind":"edit","preview_kind":"diff","preview":[{"k":"hunk","t":"@@ -41,7 +41,5 @@"},{"k":"del","t":"        return Err(Error::LeadingZero);","o":44},…],"risk":[],"suggested_rule":"edit(src/**)","scopes":["once","rule","tool","project"],"rules":["edit(src/**)"]}
 {"type":"ask","id":2,"question":"Run the whole test suite, or only the parser tests?","options":["All tests","Only parser tests"]}
 ```
 
@@ -1019,7 +1020,10 @@ the requests its sub-agents recorded.
 | `preview_kind` | `diff`, `command`, `text` | |
 | `preview` | `[DiffLine]` | A diff for edits; the command or text as `ctx` lines otherwise. |
 | `risk` | `[string]` | Why this call is risky, e.g. `force-pushes git history`. |
-| `suggested_rule` | string? | The rule "always" would add, e.g. `bash(cargo test*)` or `mcp(tracker:create_issue)`. Left out for a risky call. |
+| `suggested_rule` | string? | The rule "always" would add, e.g. `bash(cargo test*)` or `mcp(tracker:create_issue)`: the first of `rules`, for older clients. Left out for a risky call. |
+| `scopes` | `[ApprovalScope]`, left out when empty | The choices the card offers, in its order: `once` (`allow_once`), `rule` (`allow_session`: the `rules` for this session), `tool` (`allow_tool`: every call of the tool this session), `project` (`allow_project`: the `rules`, saved to `.low/settings.toml`). A risky call offers `once` only; a call without a rule offers no `rule` or `project`. Left out by an older host, and for plan approvals: once, session and project as before (frontier S1). |
+| `rules` | `[string]`, left out when empty | The rules `rule` and `project` grant, one per part of a compound command. |
+| `why` | string? | Why only `once` is offered, for the line under the card's header: "Asked every time: runs as administrator", "Your rule `bash(git push*)` asks every time". |
 | `agent` | string? | A sub-agent asks (the `task` tool): its task's description, shown as "From the sub-agent: …" above the title. Left out for the session's own calls (W5). |
 
 An `ask` has `id` (answer with `Op` `ask_answer`), `question` and `options` (suggested
@@ -1033,6 +1037,7 @@ The answers, as `session.op`:
 | Allow once | `{"type":"approval","data":{"request":1,"decision":{"type":"allow_once"}}}` |
 | Always, for this session | `{"type":"approval","data":{"request":3,"decision":{"type":"allow_session"}}}` |
 | Always, for this project | `{"type":"approval","data":{"request":3,"decision":{"type":"allow_project"}}}` |
+| Every call of the tool, this session (`scopes` has `tool`) | `{"type":"approval","data":{"request":3,"decision":{"type":"allow_tool"}}}` |
 | Deny | `{"type":"approval","data":{"request":4,"decision":{"type":"deny","data":{}}}}` |
 | Deny with feedback | `{"type":"approval","data":{"request":4,"decision":{"type":"deny","data":{"feedback":"Don't commit; I'll review the change first."}}}}` |
 | Stop | `{"type":"interrupt"}` |
@@ -1357,7 +1362,7 @@ Passed through from the engine (`low-types`) with their serde shapes: enums are
 |---|---|
 | `user_message` | `{text}` (`session.send` is the usual way; this skips slash commands) |
 | `interrupt` | |
-| `approval` | `{request, decision}`; `decision` is `{"type":"allow_once"}`, `allow_session`, `allow_project`, or `{"type":"deny","data":{"feedback"?}}` |
+| `approval` | `{request, decision}`; `decision` is `{"type":"allow_once"}`, `allow_session`, `allow_project`, `allow_tool`, or `{"type":"deny","data":{"feedback"?}}` |
 | `ask_answer` | `{request, answer}` |
 | `set_mode` | `{mode}` (`PermissionMode`) |
 | `set_model` | `{model: {provider, model}}` |
@@ -1423,7 +1428,8 @@ Enums:
 | Type | Values |
 |---|---|
 | `SessionStatus` | `idle`, `starting` (resolving the model or starting a server), `running`, `needs_approval`, `asked`, `failed` (the last turn ended with an error), `finished` (a turn finished while the session was not on screen; until `session.seen`), `queued` (waiting for a local model another session's turn holds) |
-| `PermissionMode` | `plan`, `ask`, `accept-edits`, `auto` |
+| `PermissionMode` | `plan`, `ask`, `accept-edits`, `auto`, `allow-all` ("Allow everything": the engine takes `set_mode` to it only in a project whose confirmation `permissions.ack_allow_all` recorded, and answers otherwise with a notice and no change) |
+| `ApprovalScope` | `once`, `rule`, `tool`, `project` |
 | `ReasoningLevel` | `off`, `low`, `medium`, `high`, `xhigh`, `max` |
 | `ToolKind` | `read_only`, `edit`, `execute`, `network`, `meta`, `mcp` (a tool from an MCP server, titled `mcp <server>:<tool>`) |
 | `PreviewKind` | `diff`, `command`, `text` |

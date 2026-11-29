@@ -25,7 +25,7 @@ use low_view::format;
 use std::borrow::Cow;
 
 /// The permission modes in their menu's order, with their descriptions (ui-spec.md 5.17).
-pub const MODES: [(PermissionMode, &str, &str); 4] = [
+pub const MODES: [(PermissionMode, &str, &str); 5] = [
     (
         PermissionMode::Plan,
         "Plan",
@@ -41,6 +41,11 @@ pub const MODES: [(PermissionMode, &str, &str); 4] = [
         PermissionMode::Auto,
         "Auto",
         "Everything runs except high-risk actions.",
+    ),
+    (
+        PermissionMode::AllowAll,
+        "Allow everything",
+        "Runs without asking, except what still stops or asks.",
     ),
 ];
 
@@ -61,7 +66,8 @@ pub fn mode_tone(mode: PermissionMode) -> Tone {
         PermissionMode::Plan => Tone::Accent,
         PermissionMode::Ask => Tone::Text,
         PermissionMode::AcceptEdits => Tone::Warning,
-        PermissionMode::Auto => Tone::Error,
+        // As auto until the lane gives it its filled `warning` dot (plan 3.1.3).
+        PermissionMode::Auto | PermissionMode::AllowAll => Tone::Error,
     }
 }
 
@@ -71,6 +77,8 @@ pub fn modes(auto_allowed: bool) -> Vec<(PermissionMode, &'static str, &'static 
         .iter()
         .copied()
         .filter(|(m, _, _)| *m != PermissionMode::Auto || auto_allowed)
+        // Allow everything joins the menu with its dialog (lane EGUI, plan 7.2).
+        .filter(|(m, _, _)| *m != PermissionMode::AllowAll)
         .collect()
 }
 

@@ -1835,6 +1835,9 @@ mod tests {
             preview_kind: low_types::PreviewKind::Diff,
             risk: Vec::new(),
             suggested_rule: None,
+            scopes: Vec::new(),
+            rules: Vec::new(),
+            why: None,
             agent: None,
         });
         assert_eq!(f.pill(Some(&approval)), Some(Pill::Approval));

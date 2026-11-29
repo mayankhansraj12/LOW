@@ -65,14 +65,15 @@ public enum PaneCycle {
 }
 
 /// The order Shift+Tab and Session › Next Mode go through the permission modes, as the
-/// engine's `PermissionMode::next`: ask, accept edits, plan, and auto when allowed.
+/// engine's `PermissionMode::next`: ask, accept edits, plan, and auto when allowed. Allow
+/// everything is never reached by cycling; cycling leaves it for ask.
 public enum ModeCycle {
     public static func next(after mode: PermissionMode, autoAllowed: Bool) -> PermissionMode {
         switch mode {
         case .ask: .acceptEdits
         case .acceptEdits: .plan
         case .plan: autoAllowed ? .auto : .ask
-        case .auto, .unknown: .ask
+        case .auto, .allowAll, .unknown: .ask
         }
     }
 }

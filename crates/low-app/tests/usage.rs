@@ -689,6 +689,7 @@ fn state(stats: SessionStats, billing: Option<Billing>, price: Option<Rate>) -> 
         problem: None,
         place: None,
         auto_allowed: None,
+        modes: Vec::new(),
         billing,
         price,
     };

@@ -13,6 +13,27 @@ public enum PermissionMode: String, WireEnum {
     case acceptEdits = "accept-edits"
     /// Everything but high-risk actions; only when `Hello.autoAllowed`.
     case auto
+    /// "Allow everything": runs without asking, except what still stops or asks
+    /// (ui-spec 6.15). Only after the project's confirmation
+    /// (`permissions.allow_all_info`); never a default, never in the Shift+Tab cycle.
+    case allowAll = "allow-all"
+    case unknown
+
+    /// Every mode, in ladder order: Plan · Ask · Accept edits · Auto · Allow everything.
+    public static let ladder: [PermissionMode] = [.plan, .ask, .acceptEdits, .auto, .allowAll]
+}
+
+/// What an approval may grant: the choices of its card (plan 3.1.2).
+public enum ApprovalScope: String, WireEnum {
+    /// This call only: `Decision.allowOnce`.
+    case once
+    /// The request's `rules` for this session: `Decision.allowSession`.
+    case rule
+    /// Every call of the tool for this session: `Decision.allowTool`.
+    case tool
+    /// The request's `rules`, saved to the project's `.low/settings.toml`:
+    /// `Decision.allowProject`.
+    case project
     case unknown
 }
 
@@ -573,6 +594,9 @@ public enum Decision: Codable, Hashable, Sendable {
     case allowSession
     /// Save an allow rule in the project's settings.
     case allowProject
+    /// Allow every call of the request's tool for the rest of the session; only when the
+    /// request's `scopes` has `tool`.
+    case allowTool
     case deny(feedback: String? = nil)
 
     public init(from decoder: any Decoder) throws {
@@ -582,6 +606,7 @@ public enum Decision: Codable, Hashable, Sendable {
         case "allow_once": self = .allowOnce
         case "allow_session": self = .allowSession
         case "allow_project": self = .allowProject
+        case "allow_tool": self = .allowTool
         case "deny":
             let d = try c.nestedContainer(keyedBy: AnyKey.self, forKey: .data)
             self = .deny(feedback: try d.decodeIfPresent(String.self, forKey: AnyKey("feedback")))
@@ -597,6 +622,7 @@ public enum Decision: Codable, Hashable, Sendable {
         case .allowOnce: try c.encode("allow_once", forKey: .type)
         case .allowSession: try c.encode("allow_session", forKey: .type)
         case .allowProject: try c.encode("allow_project", forKey: .type)
+        case .allowTool: try c.encode("allow_tool", forKey: .type)
         case .deny(let feedback):
             try c.encode("deny", forKey: .type)
             var d = c.nestedContainer(keyedBy: AnyKey.self, forKey: .data)

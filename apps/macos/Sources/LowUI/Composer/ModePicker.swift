@@ -14,7 +14,8 @@ struct ModePicker: View {
         case .plan: .accent
         case .ask, .unknown: .normal
         case .acceptEdits: .warning
-        case .auto: .error
+        // As auto until lane MAC gives it its filled `warning` dot (plan 3.1.3).
+        case .auto, .allowAll: .error
         }
     }
 

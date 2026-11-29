@@ -50,6 +50,7 @@ fn snapshot() -> Snapshot {
         problem: None,
         place: None,
         auto_allowed: None,
+        modes: Vec::new(),
         billing: None,
         price: None,
     }
@@ -141,6 +142,9 @@ fn request(id: u64, kind: ToolKind, title: &str, agent: Option<&str>) -> Approva
         preview_kind: PreviewKind::Text,
         risk: Vec::new(),
         suggested_rule: None,
+        scopes: Vec::new(),
+        rules: Vec::new(),
+        why: None,
         agent: agent.map(String::from),
     }
 }

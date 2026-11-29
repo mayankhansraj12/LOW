@@ -967,6 +967,7 @@ fn first_message(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {
         problem: None,
         place: Some(low_types::ModelPlace::Local),
         auto_allowed: None,
+        modes: Vec::new(),
         billing: None,
         price: None,
     };

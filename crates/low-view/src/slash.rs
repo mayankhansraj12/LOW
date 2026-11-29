@@ -24,7 +24,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("/help", "", "keys and commands"),
     (
         "/mode",
-        "plan|ask|accept-edits|auto",
+        "plan|ask|accept-edits|auto|allow-all",
         "permission mode (Shift+Tab cycles)",
     ),
     ("/plan", "", "read-only planning mode"),
@@ -199,7 +199,7 @@ pub fn parse(input: &str) -> Option<UiCommand> {
         "/mode" => match arg.parse::<PermissionMode>() {
             Ok(mode) => op(Op::SetMode { mode }),
             Err(_) => Some(UiCommand::Note(
-                "usage: /mode plan|ask|accept-edits|auto".into(),
+                "usage: /mode plan|ask|accept-edits|auto|allow-all".into(),
             )),
         },
         // Move this session to another model in place (`Op::SetModel`): what the model
