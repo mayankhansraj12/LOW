@@ -256,6 +256,10 @@ pub struct SavedState {
     /// How each open session was shown, when not in the rich view.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub views: BTreeMap<SessionId, ViewMode>,
+    /// The Review tab's kept hunks of each open session, as `[path, hunk_key]` pairs
+    /// (`review::HunkId`); a hunk whose text changed is not kept any more.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub kept: BTreeMap<SessionId, Vec<(String, String)>>,
     pub open: Vec<OpenRef>,
 }
 
@@ -271,6 +275,7 @@ impl Default for SavedState {
             sidebar: SidebarState::default(),
             inspector: InspectorState::default(),
             views: BTreeMap::new(),
+            kept: BTreeMap::new(),
             open: Vec::new(),
         }
     }
@@ -324,6 +329,11 @@ mod tests {
                 auto: false,
             },
             views: [(SessionId("s2".into()), ViewMode::Terminal)].into(),
+            kept: [(
+                SessionId("s1".into()),
+                vec![("src/lexer.rs".into(), "0123456789abcdef".into())],
+            )]
+            .into(),
             open: vec![
                 OpenRef {
                     project: ProjectId("p1".into()),

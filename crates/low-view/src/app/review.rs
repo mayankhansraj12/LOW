@@ -413,13 +413,22 @@ pub enum ReviewEffect {
 
 pub(crate) fn reduce(m: &mut AppModel, a: ReviewAction) -> Vec<Effect> {
     let r = &mut m.review;
+    // Kept marks live in `app.toml` (`SavedState::kept`): a change saves it.
+    let saved = || vec![Effect::SaveState];
     match a {
         ReviewAction::Keep { session, hunks } => {
-            r.sessions.entry(session).or_default().kept.extend(hunks);
+            let kept = &mut r.sessions.entry(session).or_default().kept;
+            let n = kept.len();
+            kept.extend(hunks);
+            if kept.len() != n {
+                return saved();
+            }
         }
         ReviewAction::Unkeep { session, hunk } => {
-            if let Some(s) = r.sessions.get_mut(&session) {
-                s.kept.remove(&hunk);
+            if let Some(s) = r.sessions.get_mut(&session)
+                && s.kept.remove(&hunk)
+            {
+                return saved();
             }
         }
         ReviewAction::Hunks {
@@ -428,7 +437,11 @@ pub(crate) fn reduce(m: &mut AppModel, a: ReviewAction) -> Vec<Effect> {
             keys,
         } => {
             if let Some(s) = r.sessions.get_mut(&session) {
+                let n = s.kept.len();
                 s.kept.retain(|(p, k)| *p != path || keys.contains(k));
+                if s.kept.len() != n {
+                    return saved();
+                }
             }
         }
         ReviewAction::Comment { session, comment } => {
@@ -709,5 +722,45 @@ mod tests {
         );
         assert!(m.review.is_kept(&s, "src/a.rs", "k1"));
         assert!(!m.review.is_kept(&s, "src/a.rs", "k2"));
+    }
+
+    /// Kept marks of the open sessions go to `app.toml` and come back after a restart;
+    /// a change saves the state, a repeat does not.
+    #[test]
+    fn kept_marks_survive_a_restart() {
+        use crate::app::{AppAction, OpenRef, SavedState, UiAction};
+        let s = SessionId("s1".into());
+        let mut saved = SavedState::default();
+        saved.open.push(OpenRef {
+            project: low_types::ProjectId("p1".into()),
+            id: s.clone(),
+        });
+        let mut m = AppModel::new(true);
+        m.start(&saved);
+        let keep = |m: &mut AppModel| {
+            crate::app::reduce(
+                m,
+                AppAction::Ui(UiAction::Review(ReviewAction::Keep {
+                    session: s.clone(),
+                    hunks: vec![("src/a.rs".into(), "k1".into())],
+                })),
+            )
+        };
+        assert_eq!(keep(&mut m), vec![Effect::SaveState]);
+        assert!(keep(&mut m).is_empty(), "nothing new to save");
+        let text = m.saved().to_toml();
+        let mut again = AppModel::new(true);
+        again.start(&SavedState::parse(&text));
+        assert!(again.review.is_kept(&s, "src/a.rs", "k1"), "{text}");
+        let fx = crate::app::reduce(
+            &mut again,
+            AppAction::Ui(UiAction::Review(ReviewAction::Hunks {
+                session: s.clone(),
+                path: "src/a.rs".into(),
+                keys: vec!["k2".into()],
+            })),
+        );
+        assert_eq!(fx, vec![Effect::SaveState], "the hunk changed: not kept");
+        assert!(again.saved().kept.is_empty());
     }
 }

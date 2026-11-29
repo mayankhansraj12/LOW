@@ -423,6 +423,10 @@ impl AppModel {
             if let Some(v) = saved.views.get(&r.id) {
                 self.views.insert(r.id.clone(), *v);
             }
+            if let Some(k) = saved.kept.get(&r.id).filter(|k| !k.is_empty()) {
+                let review = self.review.sessions.entry(r.id.clone()).or_default();
+                review.kept.extend(k.iter().cloned());
+            }
         }
         self.active = saved
             .active
@@ -454,6 +458,14 @@ impl AppModel {
                 .filter_map(|o| {
                     let v = self.view(&o.id);
                     (v != ViewMode::Rich).then(|| (o.id.clone(), v))
+                })
+                .collect(),
+            kept: self
+                .open
+                .iter()
+                .filter_map(|o| {
+                    let r = self.review.of(&o.id).filter(|r| !r.kept.is_empty())?;
+                    Some((o.id.clone(), r.kept.iter().cloned().collect()))
                 })
                 .collect(),
             open: self
