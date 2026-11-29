@@ -1,3 +1,4 @@
+use crate::ReasoningLevel;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -52,6 +53,31 @@ impl ProviderKind {
 pub struct Message {
     pub role: Role,
     pub content: Vec<ContentBlock>,
+    /// A control message ([`Message::control`]): a `system` message with no content that
+    /// changes how the model goes on, appended so the cached prefix before it stays.
+    /// Left out of every other message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control: Option<Control>,
+}
+
+/// What a control message changes from where it sits (plan-frontier 3.4.3). The engine
+/// appends one as a transcript item of origin [`crate::Origin::Control`] instead of
+/// changing the request's top level, which would make the provider read everything again.
+///
+/// Each provider renders it its own way, or drops it where it has no such item:
+/// - Anthropic: `{"role": "system", "content": [], "output_config": {"effort": "low"}}`,
+///   with the beta header `mid-conversation-output-config-2026-07-01`, on the models that
+///   take per-message effort (Fable 5.2, Mythos 5.2, Fable 5.1, Mythos 5.1, Opus 5.5,
+///   Opus 5, Sonnet 5.5, Haiku 5.5). Placed right after a user turn with new input it
+///   applies to the reply to that turn; elsewhere, from the next such turn.
+/// - OpenAI Responses: a `configuration_update` input item (GPT-6 and later).
+/// - Others: nothing; the engine changes the top level there instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Control {
+    /// The effort from here on. Never [`ReasoningLevel::Off`]: turning reasoning off is a
+    /// change of the thinking configuration, made at the top level.
+    Effort { level: ReasoningLevel },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -104,7 +130,25 @@ pub enum ResultPart {
 
 impl Message {
     pub fn new(role: Role, content: Vec<ContentBlock>) -> Self {
-        Self { role, content }
+        Self {
+            role,
+            content,
+            control: None,
+        }
+    }
+
+    /// A control message: role `system`, no content.
+    pub fn control(control: Control) -> Self {
+        Self {
+            role: Role::System,
+            content: Vec::new(),
+            control: Some(control),
+        }
+    }
+
+    /// A control message, which only some providers render.
+    pub fn is_control(&self) -> bool {
+        self.control.is_some()
     }
 
     pub fn user_text(text: impl Into<String>) -> Self {
@@ -203,6 +247,22 @@ mod tests {
         assert!(s.contains("\"type\":\"tool_use\""));
         let back: Message = serde_json::from_str(&s).unwrap();
         assert_eq!(back, m);
+    }
+
+    #[test]
+    fn a_control_message_round_trips_and_others_leave_it_out() {
+        let m = Message::control(Control::Effort {
+            level: ReasoningLevel::Low,
+        });
+        let s = serde_json::to_string(&m).unwrap();
+        assert_eq!(
+            s,
+            r#"{"role":"system","content":[],"control":{"type":"effort","level":"low"}}"#
+        );
+        assert_eq!(serde_json::from_str::<Message>(&s).unwrap(), m);
+        assert!(m.is_control());
+        let plain = serde_json::to_string(&Message::user_text("hi")).unwrap();
+        assert!(!plain.contains("control"), "{plain}");
     }
 
     #[test]

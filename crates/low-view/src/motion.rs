@@ -260,16 +260,9 @@ impl Tween {
 // ---------------------------------------------------------------------------------------
 // The tier
 
-/// `[app] motion`: what the user chose (decision D4: `auto`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MotionSetting {
-    #[default]
-    Auto,
-    Full,
-    Balanced,
-    Reduced,
-}
+/// `[app] motion`: what the user chose (decision D4: `auto`). Kept in `low_types` so
+/// `config.toml`'s schema reads it too.
+pub use low_types::MotionSetting;
 
 /// How much moves (ui-spec.md 3.8).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]

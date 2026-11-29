@@ -15,7 +15,8 @@ pub mod tokens;
 use async_trait::async_trait;
 use futures_util::Stream;
 use low_types::{
-    Message, ModelInfo, ProviderKind, ReasoningConfig, Sampling, StreamEvent, ToolSpec,
+    CachePlan, Message, ModelInfo, ProviderKind, ReasoningConfig, Sampling, StreamEvent,
+    ThinkingDisplay, ToolSpec,
 };
 use std::pin::Pin;
 use std::sync::Arc;
@@ -28,7 +29,17 @@ pub type EventStream = Pin<Box<dyn Stream<Item = Result<StreamEvent, ProviderErr
 #[derive(Clone, Debug)]
 pub struct ChatRequest {
     pub model: String,
+    /// The whole system prompt: [`join_system`] of [`ChatRequest::system_parts`], for
+    /// providers that take one string. Set both with [`ChatRequest::set_system`].
     pub system: Arc<str>,
+    /// The system prompt in its two cached parts (plan-frontier 3.4.1). `[0]`, block A: the
+    /// profile's base prompt, the same across projects, sessions and days (Anthropic
+    /// breakpoint BP1, `cache.stable_ttl`). `[1]`, block B: the environment line, extra,
+    /// the skills index and memory (BP2, `cache.stable_ttl`); it changes with the project,
+    /// the day and a memory reload. Either may be empty. Read them with
+    /// [`ChatRequest::system_blocks`], which falls back to `system` alone when a caller set
+    /// only that.
+    pub system_parts: [Arc<str>; 2],
     pub tools: Arc<[ToolSpec]>,
     pub messages: Arc<[Message]>,
     pub max_output: u32,
@@ -43,13 +54,50 @@ pub struct ChatRequest {
     /// (see [`cache_key`]). Sent only to providers known to accept one (OpenAI's
     /// `prompt_cache_key`); `None` sends nothing.
     pub cache_key: Option<String>,
+    /// What the model's reasoning blocks bring back (`[ui] reasoning`, frozen per epoch:
+    /// a change of the thinking configuration can make the provider read the whole prompt
+    /// again). See [`ThinkingDisplay`] for each provider's rendering.
+    pub thinking_display: ThinkingDisplay,
+    /// How long the provider keeps the stable prefix and the tail (`[cache]`). Providers
+    /// with explicit breakpoints place them as [`CachePlan`] says; others ignore it.
+    pub cache: CachePlan,
+}
+
+/// The system prompt as one string: block A, a blank line, block B; an empty part and its
+/// blank line left out.
+pub fn join_system(a: &str, b: &str) -> Arc<str> {
+    match (a.is_empty(), b.is_empty()) {
+        (_, true) => Arc::from(a),
+        (true, false) => Arc::from(b),
+        (false, false) => Arc::from(format!("{a}\n\n{b}")),
+    }
 }
 
 impl ChatRequest {
+    /// Set the system prompt from its two parts; `system` becomes their join.
+    pub fn set_system(&mut self, a: impl Into<Arc<str>>, b: impl Into<Arc<str>>) {
+        let (a, b) = (a.into(), b.into());
+        self.system = join_system(&a, &b);
+        self.system_parts = [a, b];
+    }
+
+    /// Blocks A and B as a provider that splits the system prompt sends them: the two
+    /// parts when `system` is their join, else `system` alone as block A (a caller that set
+    /// only `system`).
+    pub fn system_blocks(&self) -> [&str; 2] {
+        let [a, b] = &self.system_parts;
+        if *join_system(a, b) == *self.system {
+            [a, b]
+        } else {
+            [&self.system, ""]
+        }
+    }
+
     pub fn simple(model: impl Into<String>, messages: Vec<Message>) -> Self {
         Self {
             model: model.into(),
             system: Arc::from(""),
+            system_parts: [Arc::from(""), Arc::from("")],
             tools: Arc::from(Vec::new()),
             messages: Arc::from(messages),
             max_output: 4096,
@@ -58,6 +106,8 @@ impl ChatRequest {
             echo_reasoning: false,
             extra: Default::default(),
             cache_key: None,
+            thinking_display: ThinkingDisplay::default(),
+            cache: CachePlan::default(),
         }
     }
 }
@@ -209,4 +259,24 @@ pub async fn collect(
     Err(ProviderError::Decode(
         "stream ended without a finish event".into(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_system_prompt_is_the_join_of_its_parts() {
+        let mut r = ChatRequest::simple("m", Vec::new());
+        r.set_system("You are LOW.", "Working in /p.");
+        assert_eq!(&*r.system, "You are LOW.\n\nWorking in /p.");
+        assert_eq!(r.system_blocks(), ["You are LOW.", "Working in /p."]);
+        r.set_system("A", "");
+        assert_eq!((&*r.system, r.system_blocks()), ("A", ["A", ""]));
+        r.set_system("", "B");
+        assert_eq!(&*r.system, "B");
+        // A caller that set only `system`: it is block A.
+        r.system = Arc::from("Only this.");
+        assert_eq!(r.system_blocks(), ["Only this.", ""]);
+    }
 }

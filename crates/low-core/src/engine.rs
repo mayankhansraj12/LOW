@@ -4409,7 +4409,7 @@ fn carry_line(it: &low_types::TranscriptItem) -> Option<String> {
             }
         }
         Origin::Summary => part("earlier summary", &it.message.text()),
-        Origin::Reminder | Origin::Pin => {}
+        Origin::Reminder | Origin::Pin | Origin::Control => {}
     }
     (!parts.is_empty()).then(|| parts.join("\n"))
 }

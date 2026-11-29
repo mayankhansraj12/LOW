@@ -92,6 +92,41 @@ pub enum SessionStatus {
     Queued,
 }
 
+/// `[app] motion`: how much the apps move (ui-spec.md 3.8; decision D4: `auto`).
+/// `low_view::motion::Tier::choose` turns it into the tier in effect.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MotionSetting {
+    /// Full, balanced while this host has a local model loaded, reduced with the system's
+    /// "Reduce motion" or in low-memory mode.
+    #[default]
+    Auto,
+    Full,
+    Balanced,
+    Reduced,
+}
+
+impl MotionSetting {
+    pub const ALL: [MotionSetting; 4] = [Self::Auto, Self::Full, Self::Balanced, Self::Reduced];
+}
+
+/// When the launch animation plays (ui-spec.md 6.14): `[app] intro` (default `always`,
+/// every cold launch; decision D5) and `[ui] intro` (the terminal's, default `once`).
+/// `once` plays it once per LOW minor version, which `<state>/ui.toml` keeps as
+/// `intro_seen` (shared by the terminal and the apps).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IntroSetting {
+    #[default]
+    Always,
+    Once,
+    Never,
+}
+
+impl IntroSetting {
+    pub const ALL: [IntroSetting; 3] = [Self::Always, Self::Once, Self::Never];
+}
+
 impl SessionStatus {
     pub fn needs_user(self) -> bool {
         matches!(self, Self::NeedsApproval | Self::Asked)

@@ -429,6 +429,9 @@ impl ContextEngine {
         ChatRequest {
             model: model.to_string(),
             system: self.epoch.system.clone(),
+            // One block until the prompt is split into the profile's base and the rest
+            // (plan-frontier 3.4.1).
+            system_parts: [self.epoch.system.clone(), Arc::from("")],
             tools: self.epoch.tools.clone(),
             messages: Arc::from(messages),
             max_output,
@@ -437,6 +440,8 @@ impl ContextEngine {
             echo_reasoning: self.policy.echo_reasoning,
             extra: self.epoch.extra.clone(),
             cache_key: None,
+            thinking_display: Default::default(),
+            cache: Default::default(),
         }
     }
 
@@ -545,7 +550,7 @@ impl ContextEngine {
                     by.assistant += n - thinking;
                 }
                 Origin::ToolResults => by.tool_results += n,
-                Origin::Reminder => by.user += n,
+                Origin::Reminder | Origin::Control => by.user += n,
                 Origin::Summary => by.memory += n,
                 Origin::Pin => by.pins += n,
             }

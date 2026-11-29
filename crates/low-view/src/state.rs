@@ -401,7 +401,7 @@ impl AppState {
                 }
             }
             Origin::ToolResults => self.attach_results(&item.message),
-            Origin::Reminder | Origin::Pin => {}
+            Origin::Reminder | Origin::Pin | Origin::Control => {}
         }
     }
 

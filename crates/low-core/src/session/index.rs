@@ -204,6 +204,7 @@ mod tests {
                     content: vec![ContentBlock::Text {
                         text: first_message.into(),
                     }],
+                    control: None,
                 },
                 tokens: Default::default(),
                 epoch: 0,

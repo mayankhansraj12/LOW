@@ -300,6 +300,9 @@ pub enum Origin {
     Summary,
     Pin,
     Mention,
+    /// A control message ([`crate::Message::control`]): it changes how the model goes on
+    /// (its effort) without changing what came before. Not shown.
+    Control,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
