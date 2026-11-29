@@ -787,12 +787,12 @@ pub fn group_facts<'a>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use low_types::ToolSummary;
     use low_view::CellKind;
 
-    fn snapshot() -> low_types::Snapshot {
+    pub(crate) fn snapshot() -> low_types::Snapshot {
         low_types::Snapshot {
             session: low_types::SessionInfo {
                 id: low_types::SessionId("s".into()),

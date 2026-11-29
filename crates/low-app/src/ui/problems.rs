@@ -410,33 +410,36 @@ pub fn config_path(p: &ConfigProblem) -> std::path::PathBuf {
 }
 
 /// Draw an error block in a card the width of `ui`; returns the button clicked.
-/// `log_open` keeps its disclosure open between frames.
+/// `log_open` keeps its disclosure open between frames. The one loud thing, calmly
+/// (ui-spec.md 5.19, plan-frontier 1.2): fill `surface`, a 2 pt `error` rule at its left
+/// edge, the `error` icon 14 in `error`, the title in `ui_strong` `text_strong` and the rest
+/// in `text_muted`. No red fill.
 pub fn draw_block(ui: &mut Ui, b: &ProblemBlock, log_open: &mut bool) -> Option<ProblemAction> {
     let look = look(ui);
     let t = look.tokens();
     let c = look.colors();
     let mut chosen = None;
     let w = ui.available_width();
-    egui::Frame::new()
-        .fill(c.error_soft)
-        .stroke(egui::Stroke::new(t.stroke.hairline, c.border))
-        .corner_radius(t.radius.lg)
-        .inner_margin(t.space.sp12)
+    let icon = t.size.fixed.icon_sm;
+    let card = egui::Frame::new()
+        .fill(c.surface)
+        .corner_radius(t.radius.md)
+        .inner_margin(egui::Margin::symmetric(t.space.sp12 as i8, 10))
         .show(ui, |ui| {
             ui.set_width(w - 2.0 * t.space.sp12);
             ui.horizontal(|ui| {
-                let (r, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                let (r, _) = ui.allocate_exact_size(egui::vec2(icon, icon), egui::Sense::hover());
                 super::icons::paint(
                     ui.painter(),
                     super::icons::Icon::Error,
                     r.center(),
-                    16.0,
+                    icon,
                     c.error,
                 );
                 let g = look.layout(
                     ui.ctx(),
                     &b.text,
-                    Type::Ui,
+                    Type::UiStrong,
                     c.text_strong,
                     Fit::Wrap(ui.available_width()),
                 );
@@ -460,7 +463,7 @@ pub fn draw_block(ui: &mut Ui, b: &ProblemBlock, log_open: &mut bool) -> Option<
                         ui.ctx(),
                         &row.text,
                         Type::Ui,
-                        c.text,
+                        c.text_muted,
                         Fit::Truncate(ui.available_width() - 140.0),
                     );
                     ui.add(egui::Label::new(g));
@@ -498,7 +501,24 @@ pub fn draw_block(ui: &mut Ui, b: &ProblemBlock, log_open: &mut bool) -> Option<
                 });
             }
         });
+    paint_rule(ui.painter(), card.response.rect, &look);
     chosen
+}
+
+/// The 2 pt `error` rule at the left edge of an error block.
+pub fn paint_rule(p: &egui::Painter, rect: egui::Rect, look: &crate::ui::theme::Look) {
+    let t = look.tokens();
+    let r = crate::ui::theme::corner(t.radius.md);
+    let rule = egui::Rect::from_min_size(rect.min, egui::vec2(2.0, rect.height()));
+    p.rect_filled(
+        rule,
+        egui::CornerRadius {
+            nw: r.nw,
+            sw: r.sw,
+            ..Default::default()
+        },
+        look.colors().error,
+    );
 }
 
 #[cfg(test)]

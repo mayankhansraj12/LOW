@@ -937,9 +937,10 @@ impl Transcript {
         let from = self.shown_from;
         let mut rows: Vec<RowInfo> = grouped
             .into_iter()
-            // The rows of the window: a group that reaches into it is shown whole.
+            // The rows of the window: a group that reaches into it is shown whole. The first
+            // retries of a request are the status line's, not the transcript's.
             .filter(|row| match row {
-                Row::Cell(i) => *i >= from,
+                Row::Cell(i) => *i >= from && !silent_retry(&cells[*i]),
                 Row::Group(g) => g.cells.end > from,
             })
             .map(|row| {
@@ -1961,6 +1962,22 @@ fn problem_block(state: &AppState) -> bool {
         .is_some_and(|p| crate::ui::problems::block(p).is_some())
 }
 
+/// A retry the transcript does not show (ui-spec.md 5.19): the engine's warning "…;
+/// retrying in 2s (1/3)" for one of the first `limits.silent_retries` attempts.
+pub fn silent_retry(cell: &Cell) -> bool {
+    if cell.kind != CellKind::Notice(Level::Warn) || !cell.text.contains("; retrying in ") {
+        return false;
+    }
+    let attempt = cell
+        .text
+        .trim_end()
+        .strip_suffix(')')
+        .and_then(|t| t.rsplit_once('('))
+        .and_then(|(_, n)| n.split_once('/'))
+        .and_then(|(k, _)| k.parse::<usize>().ok());
+    attempt.is_some_and(|k| k <= Tokens::get().limits.silent_retries)
+}
+
 /// A local model's reading speed, when known: the groups' "51 s to read".
 fn read_speed(state: &AppState) -> Option<f32> {
     let local = state.model.split('/').next() == Some("local");
@@ -2050,6 +2067,28 @@ mod tests {
 
     fn up(by: f32, from_end: f32) -> FollowEvent {
         FollowEvent::Scrolled { by, from_end }
+    }
+
+    #[test]
+    fn the_first_retries_are_silent() {
+        let snap = super::tool::tests::snapshot();
+        let notice = |level: Level, text: &str| {
+            let mut s = AppState::new(&snap, false);
+            s.apply(&low_types::Event::Notice {
+                level,
+                text: text.into(),
+            });
+            s.cells.pop().unwrap()
+        };
+        let warn = |text: &str| notice(Level::Warn, text);
+        assert!(silent_retry(&warn("overloaded; retrying in 2s (1/3)")));
+        assert!(silent_retry(&warn("overloaded; retrying in 4s (2/3)")));
+        assert!(!silent_retry(&warn("overloaded; retrying in 8s (3/3)")));
+        assert!(!silent_retry(&warn("a warning (1/3)")));
+        assert!(!silent_retry(&notice(
+            Level::Info,
+            "x; retrying in 2s (1/3)"
+        )));
     }
 
     #[test]

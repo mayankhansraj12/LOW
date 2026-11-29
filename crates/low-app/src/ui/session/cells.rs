@@ -562,8 +562,10 @@ pub fn notice_paint(ui: &mut Ui, rect: Rect, l: &NoticeLayout, id: Id) -> bool {
             false
         }
         Level::Error => {
+            // Calm: `surface` with a 2 pt `error` rule, no red fill (plan-frontier 1.2).
             ui.painter()
-                .rect_filled(rect, theme::corner(t.radius.md), c.error_soft);
+                .rect_filled(rect, theme::corner(t.radius.md), c.surface);
+            crate::ui::problems::paint_rule(ui.painter(), rect, &look);
             let first = l.galley.rows.first().map_or(icon, |r| r.size.y);
             let top = rect.top() + ERROR_PAD_Y;
             icons::paint(
