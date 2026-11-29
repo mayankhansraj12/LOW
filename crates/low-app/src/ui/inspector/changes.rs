@@ -418,15 +418,16 @@ fn summary(ui: &mut Ui, state: &AppState, st: &mut ChangesUi) {
     row.add_space(t.space.sp8);
     let counts = format!("+{added} \u{2212}{removed}");
     let mut job = egui::text::LayoutJob::default();
+    // The counts at rest are quiet (plan-frontier 1.2).
     job.append(
         &format!("+{added}"),
         0.0,
-        look.format(Type::CodeSmall, c.diff_add),
+        look.format(Type::CodeSmall, c.diff_add_quiet),
     );
     job.append(
         &format!("\u{2212}{removed}"),
         t.space.sp6,
-        look.format(Type::CodeSmall, c.diff_del),
+        look.format(Type::CodeSmall, c.diff_del_quiet),
     );
     let g = row.ctx().fonts_mut(|f| f.layout_job(job));
     if said_w + t.space.sp8 + g.size().x <= room {

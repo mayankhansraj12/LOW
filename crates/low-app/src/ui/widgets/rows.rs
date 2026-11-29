@@ -806,7 +806,9 @@ pub enum FileChange {
 }
 
 /// A file row (the inspector's Changes): the kind mark, the path cut in the middle, the line
-/// counts; `undo` on hover; a `check` once reviewed.
+/// counts; `undo` on hover; a `check` once reviewed. Calm (plan-frontier 1.2): the mark is
+/// an outlined 14 pt square in `text_muted` with `~` (changed) or `+` (created) in `mono`,
+/// and the counts are in the quiet diff colours, in full when hovered or selected.
 pub struct FileRow<'a> {
     path: Cow<'a, str>,
     change: FileChange,
@@ -909,7 +911,12 @@ impl Widget for FileRow<'_> {
         let y = rect.center().y;
         let undo_w = SMALL;
         let dim = self.dimmed.then_some(c.text_disabled);
-        let (add_ink, del_ink) = (dim.unwrap_or(c.diff_add), dim.unwrap_or(c.diff_del));
+        let (add, del) = if st.hovered || self.selected {
+            (c.diff_add, c.diff_del)
+        } else {
+            (c.diff_add_quiet, c.diff_del_quiet)
+        };
+        let (add_ink, del_ink) = (dim.unwrap_or(add), dim.unwrap_or(del));
         // A zero count is left out, unless both are zero.
         let both_zero = self.added == 0 && self.removed == 0;
         let added = (self.added > 0 || both_zero).then(|| format!("+{}", self.added));
@@ -948,23 +955,28 @@ impl Widget for FileRow<'_> {
         if ui.is_rect_visible(rect) {
             let p = painter(ui);
             paint_row(&p, &look, rect, self.selected, st.hovered, st.pressed);
-            let mark = t.size.fixed.icon;
+            let mark = t.size.fixed.icon_sm;
+            let col = t.size.fixed.icon;
             let mr =
-                Rect::from_min_size(pos2(rect.left() + pad_l, y - mark / 2.0), vec2(mark, mark));
-            let (letter, ink, fill) = match (self.change, dim) {
-                (FileChange::Changed, None) => ("M", c.warning, c.warning_soft),
-                (FileChange::Created, None) => ("A", c.success, c.success_soft),
-                (FileChange::Changed, Some(d)) => ("M", d, c.surface),
-                (FileChange::Created, Some(d)) => ("A", d, c.surface),
+                Rect::from_center_size(pos2(rect.left() + pad_l + col / 2.0, y), vec2(mark, mark));
+            let letter = match self.change {
+                FileChange::Changed => "~",
+                FileChange::Created => "+",
             };
-            p.rect_filled(mr, theme::corner(t.radius.xs), fill);
+            let ink = dim.unwrap_or(c.text_muted);
+            p.rect_stroke(
+                mr,
+                theme::corner(t.radius.xs),
+                egui::Stroke::new(t.stroke.hairline, ink),
+                egui::StrokeKind::Inside,
+            );
             let mut f = look.format(Type::Micro, ink);
             f.font_id = egui::FontId::monospace(f.font_id.size);
             let g = ui.ctx().fonts_mut(|fonts| {
                 fonts.layout_job(egui::text::LayoutJob::single_section(letter.to_string(), f))
             });
             p.galley(mr.center() - g.size() / 2.0, g, ink);
-            let x = mr.right() + gap;
+            let x = rect.left() + pad_l + col + gap;
             let room = (rect.right() - pad_r - right_w - gap - x).max(0.0);
             let shown = look.elide_path(ui.ctx(), &self.path, Type::CodeSmall, room);
             let (folders, name) = match shown.rfind('/') {
