@@ -4,12 +4,18 @@
 //! and a label in `small` at weight 500. It is centred in the chat area, 12 above the dock.
 //! A click, or Enter on it, scrolls to the end and follows again; so does the "Jump to
 //! latest" key (End), which the transcript handles.
+//!
+//! It arrives rising 8 pt, fading in and scaling from 0.96 on `snappy`, and leaves by
+//! fading out in `fast_ms` (1.7 #9); a pill on its way out is only a picture, which
+//! nothing can click or read.
 
 use crate::ui::a11y::names;
 use crate::ui::icons::{self, Glyph, Icon};
+use crate::ui::motion::Motion;
 use crate::ui::theme::{self, Colors32, Elevation, Fit, Type, look};
 use crate::ui::widgets::{focus_ring, state};
 use egui::{Color32, Id, Key, Pos2, Rect, Role, Sense, StrokeKind, Ui, WidgetInfo, pos2, vec2};
+use low_view::motion::{Curve, Settle, Spring};
 
 /// What the pill says (ui-spec.md 5.25).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,9 +57,63 @@ const GAP: f32 = 6.0;
 /// How far above the dock the pill floats.
 pub const ABOVE_DOCK: f32 = 12.0;
 
-/// Draw the pill centred on `area`'s width, 12 above its bottom. Returns whether it was
-/// used (clicked, or Enter while it had focus).
-pub fn show(ui: &mut Ui, area: Rect, pill: Pill, id: Id) -> bool {
+/// Draw the pill centred on `area`'s width, 12 above its bottom, while `pill` is `Some`,
+/// and the last one on its way out after. Returns whether it was used (clicked, or Enter
+/// while it had focus).
+pub fn show(ui: &mut Ui, area: Rect, pill: Option<Pill>, id: Id) -> bool {
+    let ctx = ui.ctx().clone();
+    let m = &low_view::Tokens::get().motion;
+    let last_id = id.with("low-last");
+    let shown = pill.is_some();
+    let Some(kind) = pill.or_else(|| ctx.data(|d| d.get_temp::<Pill>(last_id))) else {
+        return false;
+    };
+    let rise = Motion::spring_from(
+        &ctx,
+        id.with("low-rise"),
+        Some(0.0),
+        f32::from(u8::from(shown)),
+        Spring::snappy(),
+        Settle::UNIT,
+    );
+    let out = Motion::tween_from(
+        &ctx,
+        id.with("low-out"),
+        Some(0.0),
+        f32::from(u8::from(shown)),
+        if shown { 0 } else { m.fast_ms },
+        Curve::exit(),
+    );
+    if shown {
+        ctx.data_mut(|d| d.insert_temp(last_id, kind));
+    } else if out <= 0.0 {
+        ctx.data_mut(|d| d.remove::<Pill>(last_id));
+        return false;
+    }
+    let (alpha, lift, scale) = if shown {
+        let k = rise.clamp(0.0, 1.0);
+        (
+            k,
+            (1.0 - rise) * m.pill_rise,
+            m.pill_scale + (1.0 - m.pill_scale) * rise,
+        )
+    } else {
+        (out, 0.0, 1.0)
+    };
+    paint(ui, area, kind, id, shown, alpha, lift, scale)
+}
+
+#[expect(clippy::too_many_arguments)]
+fn paint(
+    ui: &mut Ui,
+    area: Rect,
+    pill: Pill,
+    id: Id,
+    live: bool,
+    alpha: f32,
+    lift: f32,
+    scale: f32,
+) -> bool {
     let look = look(ui);
     let t = look.tokens();
     let c = look.colors();
@@ -66,16 +126,20 @@ pub fn show(ui: &mut Ui, area: Rect, pill: Pill, id: Id) -> bool {
         0.0
     };
     let w = PAD_LEFT + icon + GAP + glyph_w + label.size().x + PAD_RIGHT;
-    let rect = Rect::from_min_size(
+    let rest = Rect::from_min_size(
         pos2(
             (area.center().x - w / 2.0).round(),
             area.bottom() - ABOVE_DOCK - HEIGHT,
         ),
         vec2(w, HEIGHT),
     );
-    let resp = ui.interact(rect, id, Sense::click());
-    let st = state(ui, &resp, true, None);
-    let p = ui.painter();
+    let rect = Rect::from_center_size(rest.center() + vec2(0.0, lift), rest.size() * scale);
+    let sense = if live { Sense::click() } else { Sense::hover() };
+    let resp = ui.interact(rest, id, sense);
+    let st = state(ui, &resp, live, None);
+    let mut p = ui.painter().clone();
+    p.set_opacity(p.opacity() * alpha);
+    let p = &p;
     let radius = theme::corner(t.radius.pill);
     p.add(look.shadow(Elevation::Overlay).as_shape(rect, radius));
     p.rect(
@@ -103,6 +167,9 @@ pub fn show(ui: &mut Ui, area: Rect, pill: Pill, id: Id) -> bool {
     p.galley(Pos2::new(x, y - label.size().y / 2.0), label, c.text);
     if st.ring {
         focus_ring(p, rect, HEIGHT / 2.0, &look);
+    }
+    if !live {
+        return false;
     }
     let name = pill.label();
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));

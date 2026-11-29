@@ -1045,11 +1045,11 @@ fn with_10000_cells_only_the_rows_near_the_view_are_laid_out() {
 // ---------------------------------------------------------------------------------------
 // Streaming (7.6, 10.2)
 
-/// While a reply streams, the session view itself never asks for a frame sooner than the
-/// stream's own rate: what draws streamed text is the feed's frame (below), at most 30 a
-/// second.
+/// While a reply streams, text is laid out only when a piece arrives (the feed's frame,
+/// below, at most 30 a second); between pieces the follow glide may draw at the display's
+/// rate, laying nothing out (ui-spec.md 10.2), and when the turn ends frames stop.
 #[test]
-fn streaming_asks_for_no_frame_sooner_than_a_thirtieth_of_a_second() {
+fn streaming_lays_out_once_a_piece_and_glides_between_without_layouts() {
     let rec = Recorder::default();
     let mut h = recorded(true, &rec);
     // Enough before it that the transcript scrolls already (its scroll bar shows).
@@ -1092,11 +1092,25 @@ fn streaming_asks_for_no_frame_sooner_than_a_thirtieth_of_a_second() {
         t += 0.034;
         h.input_mut().time = Some(t);
         h.step();
-        let delay = root_repaint_delay(&h);
         assert!(
-            delay.as_secs_f64() >= 1.0 / 30.0 - 1e-6,
-            "after piece {i} the view asked for a frame in {delay:?}"
+            h.state().transcript().stats().fresh <= 2,
+            "piece {i} laid out {} rows",
+            h.state().transcript().stats().fresh
         );
+        // Until the next piece, what the follow glide draws lays nothing out (10.2: an
+        // animation-only frame).
+        let mut between = 0;
+        while root_repaint_delay(&h).as_secs_f64() < 1.0 / 30.0 - 1e-6 && between < 3 {
+            t += 0.008;
+            h.input_mut().time = Some(t);
+            h.step();
+            assert_eq!(
+                h.state().transcript().stats().fresh,
+                0,
+                "frame {between} after piece {i} laid out a row"
+            );
+            between += 1;
+        }
     }
     // When the turn ends nothing asks for frames any more, and the view is at the end.
     h.state_mut().apply(&Event::TurnFinished {
@@ -1104,7 +1118,13 @@ fn streaming_asks_for_no_frame_sooner_than_a_thirtieth_of_a_second() {
         stats: TurnStats::default(),
     });
     h.run_ok();
-    assert_eq!(root_repaint_delay(&h), Duration::MAX, "idle again");
+    assert_eq!(
+        root_repaint_delay(&h),
+        Duration::MAX,
+        "idle again: {:?} {:?}",
+        h.ctx.repaint_causes(),
+        h.state().transcript().stats()
+    );
     assert!(h.state().transcript().follow().following());
     assert!((offset(&h) - end_of(&h)).abs() < 1.0);
 }

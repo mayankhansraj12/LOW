@@ -17,6 +17,7 @@
 
 use super::{cells, filechip, jump, md, new_session, reasoning, tool};
 use crate::ui::a11y::names;
+use crate::ui::motion::{self, Motion};
 use crate::ui::theme::{self, Look};
 use crate::ui::widgets::focus_ring;
 use egui::{
@@ -26,6 +27,7 @@ use egui::{
 use low_core::config::{AppConfig, ToolSteps};
 use low_types::{ItemId, Level, Op, Pending, PermissionMode};
 use low_view::group::{self, Row, ToolGroup, ToolState};
+use low_view::motion::{Curve, Settle, Spring, SpringState};
 use low_view::{AppState, Cell, CellKind, Tokens};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
@@ -336,6 +338,8 @@ pub struct FrameStats {
     pub rows: usize,
     /// The rows laid out this frame: (first cell, top, bottom) in content coordinates.
     pub laid_out: Vec<(usize, f32, f32)>,
+    /// The rows whose layout was made this frame (not taken from the cache).
+    pub fresh: usize,
     /// The rows drawn this frame.
     pub drawn: usize,
 }
@@ -431,6 +435,12 @@ pub struct Transcript {
     grew: bool,
     /// The content's height last frame.
     last_total: f32,
+    /// How the offset is moving to the end (1.7 #7, #8).
+    glide: Glide,
+    /// A jump to the end was asked for: its glide starts this frame.
+    jumped: bool,
+    /// A fade-through of a long jump started then (egui time).
+    fade: Option<f64>,
     generation: u64,
     look: Option<Arc<Look>>,
     look_rev: u64,
@@ -459,6 +469,20 @@ impl Default for Transcript {
     }
 }
 
+/// How the offset reaches the end while following.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Glide {
+    None,
+    /// New content arrived below: the offset springs to the end on `smooth`.
+    Follow(SpringState),
+    /// A jump: from `from` to the end over `duration` seconds on `in_out`.
+    Jump {
+        from: f32,
+        start: f64,
+        duration: f32,
+    },
+}
+
 /// A waiting card's height before it is first measured.
 const PENDING_ESTIMATE: f32 = 160.0;
 /// The row of "Show 100 earlier messages".
@@ -480,6 +504,9 @@ impl Transcript {
             stamp: (0, 0, 0),
             grew: false,
             last_total: 0.0,
+            glide: Glide::None,
+            jumped: false,
+            fade: None,
             generation: 0,
             look: None,
             look_rev: 0,
@@ -514,8 +541,16 @@ impl Transcript {
         &self.follow
     }
 
-    /// The user sent a message, used the pill, or pressed End: back to the end, following.
+    /// Whether the view is moving to the end by itself (a glide, the follow spring or the
+    /// fade-through of a long jump).
+    pub fn gliding(&self) -> bool {
+        self.glide != Glide::None || self.fade.is_some()
+    }
+
+    /// The user sent a message, used the pill, or pressed End: back to the end, following,
+    /// with a glide (1.7 #8).
     pub fn jump(&mut self) {
+        self.jumped = true;
         self.follow.apply(FollowEvent::Jump);
     }
 
@@ -636,7 +671,7 @@ impl Transcript {
         // laid out in this frame and the offset is the true end at once.
         let focused = self.list_id.is_some_and(|l| ctx.memory(|m| m.has_focus(l)));
         if self.jump_keys(&ctx, focused) {
-            self.follow.apply(FollowEvent::Jump);
+            self.jump();
             ctx.request_repaint();
         }
         let anchor_row = self.row_of(self.anchor.cell);
@@ -702,7 +737,7 @@ impl Transcript {
         if let Some(want) = want {
             match want {
                 None => {
-                    self.follow.apply(FollowEvent::Jump);
+                    self.jump();
                     target = max_off;
                 }
                 Some(y) => {
@@ -721,6 +756,9 @@ impl Transcript {
         // so at the end of this frame. Content that got shorter under a view at its end is
         // then not a scroll up.
         let prev = self.egui_offset.map(|o| o.clamp(0.0, max_off));
+        // While following, the offset glides to the end instead of jumping to it.
+        let clock = Motion::clock(&ctx);
+        let target = self.glide(&ctx, prev, target, view_h, clock);
         let set = prev.is_none_or(|o| (target - o).abs() > 0.5);
         let base = match prev {
             Some(o) if !set => o,
@@ -767,6 +805,13 @@ impl Transcript {
             )
         });
         self.scroll_id = Some(output.id);
+        // A long jump fades through: the view at the end comes in from the background.
+        if let Some(t0) = self.fade {
+            let secs = f64::from(t.motion.fade_through_ms.max(1)) / 1000.0;
+            let veil = 1.0 - ((clock - t0) / secs).clamp(0.0, 1.0) as f32;
+            ui.painter()
+                .rect_filled(area, 0.0, look.colors().background.gamma_multiply(veil));
+        }
         let measured = output.inner;
         if has_pending && let (Some(k), Some(h)) = (pending_key, measured) {
             let old = self.pending_h.map(|p| p.1);
@@ -833,9 +878,8 @@ impl Transcript {
             });
         self.follow.apply(FollowEvent::Waiting(waiting));
         self.follow.place(max_off - clamped, view_h);
-        if let Some(pill) = self.follow.pill(state.pending.front())
-            && jump::show(ui, area, pill, id.with("pill"))
-        {
+        let pill = self.follow.pill(state.pending.front());
+        if jump::show(ui, area, pill, id.with("pill")) {
             self.jump();
             ctx.request_repaint();
         }
@@ -1091,6 +1135,7 @@ impl Transcript {
             return self.heights[first].map_or(0.0, |h| h.h);
         }
         let laid = self.make(k, cx);
+        self.stats.fresh += 1;
         let foot = if self.rows[k].foot.is_some() {
             cells::FOOT
         } else {
@@ -1336,6 +1381,106 @@ impl Transcript {
                 }
                 _ => {}
             },
+        }
+    }
+
+    /// The offset to set this frame on the way to `target` (the end, while following):
+    /// after a jump, a glide of at most `page_ms` on `in_out`, or a 120 ms fade-through
+    /// when the end is more than three views away (1.7 #8); while new content arrives, a
+    /// spring on `smooth` of at most `follow_max_speed` and never more than a view behind
+    /// (1.7 #7). At once when not following, on the first frame, in the reduced tier, or
+    /// when the content got shorter. The follow state hears whether a glide runs.
+    fn glide(
+        &mut self,
+        ctx: &Context,
+        prev: Option<f32>,
+        target: f32,
+        view_h: f32,
+        now: f64,
+    ) -> f32 {
+        let m = &Tokens::get().motion;
+        let jumped = std::mem::take(&mut self.jumped);
+        if self
+            .fade
+            .is_some_and(|t| now - t >= f64::from(m.fade_through_ms) / 1000.0)
+        {
+            self.fade = None;
+        }
+        let y = match prev {
+            Some(from) if self.follow.following() && motion::tier(ctx).transitions() => {
+                if jumped {
+                    let d = (target - from).abs();
+                    if d > m.jump_views as f32 * view_h {
+                        self.fade = Some(now);
+                        self.glide = Glide::None;
+                    } else if d > 0.5 {
+                        let secs = (d / m.follow_max_speed)
+                            .clamp(m.fast_ms as f32 / 1000.0, m.page_ms as f32 / 1000.0);
+                        self.glide = Glide::Jump {
+                            from,
+                            start: now,
+                            duration: secs,
+                        };
+                    }
+                }
+                self.glide_step(ctx, from, target, view_h, now)
+            }
+            _ => {
+                self.glide = Glide::None;
+                target
+            }
+        };
+        if self.gliding() {
+            Motion::transition(ctx);
+        }
+        self.follow.apply(FollowEvent::Glide(self.gliding()));
+        y
+    }
+
+    fn glide_step(&mut self, ctx: &Context, from: f32, target: f32, view_h: f32, now: f64) -> f32 {
+        match self.glide {
+            Glide::Jump {
+                from: start_y,
+                start,
+                duration,
+            } => {
+                let t = ((now - start) as f32 / duration.max(1e-3)).clamp(0.0, 1.0);
+                if t >= 1.0 {
+                    self.glide = Glide::None;
+                    target
+                } else {
+                    start_y + (target - start_y) * Curve::in_out().at(t)
+                }
+            }
+            Glide::Follow(_) | Glide::None => {
+                if target - from <= 0.5 {
+                    // At the end, or the content got shorter: there at once.
+                    self.glide = Glide::None;
+                    return target;
+                }
+                let mut s = match self.glide {
+                    Glide::Follow(s) => s,
+                    _ => SpringState::at(from),
+                };
+                // Never more than a view behind the end.
+                s.x = s.x.max(target - view_h);
+                let dt = Motion::dt(ctx);
+                let before = s.x;
+                let arrived = motion::step(&mut s, Spring::smooth(), target, dt, Settle::POINTS);
+                let max_speed = Tokens::get().motion.follow_max_speed;
+                let cap = before + max_speed * dt;
+                if s.x > cap {
+                    s.x = cap;
+                    s.v = s.v.min(max_speed);
+                }
+                if arrived && s.x >= target - 0.5 {
+                    self.glide = Glide::None;
+                    target
+                } else {
+                    self.glide = Glide::Follow(s);
+                    s.x
+                }
+            }
         }
     }
 
