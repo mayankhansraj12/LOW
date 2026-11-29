@@ -455,3 +455,51 @@ fn roles_map_to_the_canonical_set() {
     let got = egui_outline(&harness(Screen::Workspace));
     assert!(got.lines().any(|l| l == "button New session"), "{got}");
 }
+
+/// The workspace as the shell draws it hands the Review tab what the user noted: a hunk
+/// kept through the reducer shows in the tab's summary, and review mode shows pressed.
+#[test]
+fn the_frame_gives_review_its_kept_hunks_and_mode() {
+    use low_view::app::review::{ReviewAction, hunks};
+    let mut h = harness(Screen::Workspace);
+    let (session, diff) = {
+        let (view, _, _) = h.state().session.as_ref().expect("a session");
+        let d = view.state.diff.clone().expect("the workspace shows a diff");
+        (view.state.session.id.clone(), d)
+    };
+    let all = hunks(&diff.unified);
+    assert!(!all.is_empty());
+    let said = |h: &Harness<'static, App>, text: &str| {
+        h.root().children_recursive().any(|n| {
+            let a = n.accesskit_node();
+            a.label().is_some_and(|l| l.contains(text))
+                || a.value().is_some_and(|v| v.contains(text))
+        })
+    };
+    let before = low_view::app::review::summary(0, all.len(), 0);
+    assert!(said(&h, &before), "{before}");
+    let model = &mut h.state_mut().model;
+    let _ = low_view::app::reduce(
+        model,
+        AppAction::Ui(UiAction::Review(ReviewAction::Keep {
+            session: session.clone(),
+            hunks: vec![(diff.path.clone(), all[0].key.clone())],
+        })),
+    );
+    let _ = low_view::app::reduce(
+        model,
+        AppAction::Ui(UiAction::Review(ReviewAction::Mode(true))),
+    );
+    h.run_ok();
+    let after = low_view::app::review::summary(1, all.len(), 0);
+    assert!(said(&h, &after), "the kept hunk reaches the tab: {after}");
+    let mode = h
+        .root()
+        .children_recursive()
+        .find(|n| n.accesskit_node().label().as_deref() == Some("Review mode"))
+        .expect("the Review mode toggle");
+    assert_eq!(
+        mode.accesskit_node().toggled(),
+        Some(egui::accesskit::Toggled::True)
+    );
+}

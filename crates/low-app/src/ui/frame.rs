@@ -699,6 +699,9 @@ fn inspector_body(
     if let Some(s) = session {
         let mut input =
             InspectorInput::new(&s.view.state, inspector_tab(model.layout.inspector.tab));
+        // What the user noted in Review (kept hunks, comment drafts) and review mode.
+        input.review = model.review.of(&s.view.state.session.id);
+        input.review_mode = model.review.mode;
         if input.local {
             input.server = server_info(model, &s.view.state);
             input.sessions = ModelsState::sessions_using(model, &s.view.state.model).len();
