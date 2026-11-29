@@ -411,21 +411,42 @@ fn a_chat_with_tools_and_approvals_has_the_expected_outline() {
     h.run_ok();
     live.turn(&mut h, "Fix the leading zeros in @src/parse.rs");
     let got = outline(&h);
+    // Every call is in a titled step (ui-spec.md 5.20); finished steps are folded.
     let want = [
         "item You",
         "text attached @src/parse.rs (4 of 4 lines)",
-        "button todo (2 items) = done, 0/2 done · 29 tok",
-        "button Explored = 2 files, 1 search",
+        "button Updated the plan, explored 2 files, 1 search = 4 actions",
         "item LOW",
-        "button edit src/parse.rs = done, 1 lines changed · 63 tok",
-        "button bash echo 1 failed; exit 101 = failed, exit 101 · 1 lines · 11 tok",
+        "button number rejects a leading zero on purpose = 2 actions",
         "item LOW",
     ];
     assert_eq!(got, want, "{got:#?}");
+    let step = h.get_by_role_and_label(Role::Button, "number rejects a leading zero on purpose");
+    assert_eq!(step.accesskit_node().data().is_expanded(), Some(false));
+    assert!(
+        h.query_by_role_and_label(Role::Button, "edit src/parse.rs")
+            .is_none()
+    );
+    // Opened, the step lists its calls.
+    step.click();
+    h.run_ok();
+    let got = outline(&h);
+    assert_eq!(
+        h.get_by_role_and_label(Role::Button, "number rejects a leading zero on purpose")
+            .accesskit_node()
+            .data()
+            .is_expanded(),
+        Some(true),
+        "{got:#?}"
+    );
     // The failed command was the agent's to handle (the turn went on to its answer): its
     // row stays closed (plan-frontier 1.2), as the edit's does.
     let bash = h.get_by_role_and_label(Role::Button, "bash echo 1 failed; exit 101");
     assert_eq!(bash.accesskit_node().data().is_expanded(), Some(false));
+    assert_eq!(
+        bash.accesskit_node().value().as_deref(),
+        Some("failed, exit 101 · 1 lines · 11 tok")
+    );
     let edit = h.get_by_role_and_label(Role::Button, "edit src/parse.rs");
     assert_eq!(edit.accesskit_node().data().is_expanded(), Some(false));
     // Opened, the edit's card shows its diff in the diff view (5.23).
@@ -441,10 +462,16 @@ fn a_chat_with_tools_and_approvals_has_the_expected_outline() {
         h.query_by_role_and_label(Role::Button, "src/parse.rs")
             .is_some()
     );
-    // The group opens to list its steps.
-    h.get_by_role_and_label(Role::Button, "Explored").click();
+    // The first step opens to list its calls.
+    h.get_by_role_and_label(Role::Button, "Updated the plan, explored 2 files, 1 search")
+        .click();
     h.run_ok();
-    for step in ["read src/parse.rs", "grep leading", "read tests/parse.rs"] {
+    for step in [
+        "todo (2 items)",
+        "read src/parse.rs",
+        "grep leading",
+        "read tests/parse.rs",
+    ] {
         assert!(
             h.query_by_role_and_label(Role::Button, step).is_some(),
             "{step} is listed"
@@ -467,7 +494,7 @@ fn a_chat_with_tools_and_approvals_has_the_expected_outline() {
 }
 
 // ---------------------------------------------------------------------------------------
-// Grouping (5.20)
+// Steps (5.20)
 
 fn started(s: &mut SessionUi, call: &str, title: &str) {
     s.apply(&Event::ToolStarted {
@@ -492,7 +519,7 @@ fn finished(s: &mut SessionUi, call: &str, title: &str, ok: bool, tokens: u32) {
 }
 
 #[test]
-fn read_only_steps_fold_a_failure_ends_the_group_and_a_running_step_shows() {
+fn calls_gather_into_steps_and_the_live_step_shows_its_last_rows() {
     let rec = Recorder::default();
     let mut h = recorded(true, &rec);
     let s = h.state_mut();
@@ -507,45 +534,70 @@ fn read_only_steps_fold_a_failure_ends_the_group_and_a_running_step_shows() {
         finished(s, call, title, true, tokens);
     }
     h.run_ok();
+    // The turn runs: its step is live and shows its last three rows on the rail.
     assert_eq!(
         outline(&h),
-        ["item You", "button Explored = 2 files, 1 search"],
-        "two or more finished read-only steps fold"
+        ["item You", "button Explored 2 files, 1 search = live"],
     );
-
-    // A failed step ends the group and has its own row; the next ones start anew.
+    for row in ["read src/lib.rs", "grep peek", "read src/lexer.rs"] {
+        assert!(
+            h.query_by_role_and_label(Role::Button, row).is_some(),
+            "{row} shows"
+        );
+    }
+    // More calls: only the newest three show while it is live.
     let s = h.state_mut();
     started(s, "d", "read src/missing.rs");
     finished(s, "d", "read src/missing.rs", false, 0);
     started(s, "e", "read Cargo.toml");
-    finished(s, "e", "read Cargo.toml", true, 100);
     h.run_ok();
-    assert_eq!(
-        outline(&h),
-        [
-            "item You",
-            "button Explored = 2 files, 1 search",
-            "button read src/missing.rs = failed, no such file",
-            "button read Cargo.toml = done, 100 tok",
-        ]
+    assert!(
+        h.query_by_role_and_label(Role::Button, "read src/lib.rs")
+            .is_none()
     );
-
-    // A running last step joins the group and shows its title.
+    for row in [
+        "read src/lexer.rs",
+        "read src/missing.rs",
+        "read Cargo.toml",
+    ] {
+        assert!(
+            h.query_by_role_and_label(Role::Button, row).is_some(),
+            "{row} shows"
+        );
+    }
+    // The turn ends: the step folds to one line, and opens on a click to list them all.
     let s = h.state_mut();
-    started(s, "f", "glob src/**/*.rs");
-    finished(s, "f", "glob src/**/*.rs", true, 50);
-    started(s, "g", "read src/parse.rs");
+    finished(s, "e", "read Cargo.toml", true, 100);
+    s.apply(&Event::TurnFinished {
+        reason: StopReason::EndTurn,
+        stats: Default::default(),
+    });
     h.run_ok();
     let got = outline(&h);
-    assert_eq!(
-        got[3], "button Explored = read src/parse.rs, step 3",
+    assert_eq!(got.len(), 2, "{got:#?}");
+    assert!(
+        got[1].starts_with("button Explored 4 files, 1 search = 5 actions"),
         "{got:#?}"
     );
-    assert_eq!(got.len(), 4);
-    // Done, it reads as counts again.
-    finished(h.state_mut(), "g", "read src/parse.rs", true, 10);
+    assert!(
+        h.query_by_role_and_label(Role::Button, "read Cargo.toml")
+            .is_none()
+    );
+    h.get_by_role_and_label(Role::Button, "Explored 4 files, 1 search")
+        .click();
     h.run_ok();
-    assert_eq!(outline(&h)[3], "button Explored = 2 files, 1 search");
+    for row in [
+        "read src/lib.rs",
+        "grep peek",
+        "read src/lexer.rs",
+        "read src/missing.rs",
+        "read Cargo.toml",
+    ] {
+        assert!(
+            h.query_by_role_and_label(Role::Button, row).is_some(),
+            "{row} is listed"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------------------

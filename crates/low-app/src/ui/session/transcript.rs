@@ -1,8 +1,9 @@
 //! The transcript (ui-spec.md 6.1.3): the virtual list of a session's cells, following new
 //! content (7.6).
 //!
-//! Rows are the cells, with runs of read-only steps folded into groups
-//! ([`low_view::group::rows`]). A row is laid out before it is drawn ([`Laid`]), so its
+//! Rows are the cells, with every tool call in a titled step ([`low_view::group::steps`],
+//! ui-spec.md 5.20): a step line on the trace rail, folded once done, the live one showing
+//! its last trace rows. A row is laid out before it is drawn ([`Laid`]), so its
 //! height is known first. Layouts are cached by the row's key (its cells' versions, what
 //! the user opened, the width, the look and the reasoning setting) and kept only for rows
 //! near the view. Each frame lays out the rows from a pivot to one screen above and below
@@ -26,7 +27,7 @@ use egui::{
 };
 use low_core::config::{AppConfig, ToolSteps};
 use low_types::{ItemId, Level, Op, Pending, PermissionMode};
-use low_view::group::{self, Row, ToolGroup, ToolState};
+use low_view::group::{self, Step, StepRow, ToolState};
 use low_view::motion::{Curve, Settle, Spring, SpringState};
 use low_view::{AppState, Cell, CellKind, Tokens};
 use std::collections::hash_map::DefaultHasher;
@@ -259,10 +260,17 @@ pub fn scrolled_by(base: f32, now: f32, max_off: f32) -> f32 {
 // ---------------------------------------------------------------------------------------
 // Rows
 
-/// A row of the transcript: a cell, or a group of read-only steps.
+/// What a row of the transcript shows.
+#[derive(Clone, Debug)]
+enum RowKind {
+    Cell(usize),
+    Step(Step),
+}
+
+/// A row of the transcript: a cell, or a step.
 #[derive(Clone, Debug)]
 struct RowInfo {
-    row: Row,
+    row: RowKind,
     /// Its first cell and the cell after its last.
     first: usize,
     end: usize,
@@ -272,6 +280,9 @@ struct RowInfo {
     foot: Option<Foot>,
     /// A user message comes after it (a report closes then).
     user_after: bool,
+    /// A step whose neighbour above (below) is a step too: the rail joins them.
+    rail_above: bool,
+    rail_below: bool,
 }
 
 /// The end of a finished turn: its reply's cells, and whether it is the latest turn.
@@ -290,7 +301,37 @@ pub(crate) enum Laid {
     Report(cells::ReportLayout),
     Reasoning(reasoning::ReasoningLayout),
     Tool(tool::ToolLayout),
-    Group(tool::GroupLayout),
+    Step(StepLayout),
+}
+
+/// A step laid out: its line and, when open, its trace rows (cell, top below the row's
+/// top, layout).
+pub(crate) struct StepLayout {
+    open: bool,
+    rows: Vec<(usize, f32, Trace)>,
+    height: f32,
+}
+
+/// A trace row: a tool call or reasoning.
+pub(crate) enum Trace {
+    Tool(tool::ToolLayout),
+    Reasoning(reasoning::ReasoningLayout),
+}
+
+impl Trace {
+    fn height(&self) -> f32 {
+        match self {
+            Trace::Tool(l) => l.height,
+            Trace::Reasoning(l) => l.height,
+        }
+    }
+
+    fn open(&self) -> bool {
+        match self {
+            Trace::Tool(l) => l.open.is_open(),
+            Trace::Reasoning(l) => l.open,
+        }
+    }
 }
 
 impl Laid {
@@ -303,7 +344,7 @@ impl Laid {
             Laid::Report(l) => l.height,
             Laid::Reasoning(l) => l.height,
             Laid::Tool(l) => l.height,
-            Laid::Group(l) => l.height,
+            Laid::Step(l) => l.height,
         }
     }
 }
@@ -364,8 +405,10 @@ struct Seen {
 /// What the user opened and asked for, by cell, while the session is in memory.
 #[derive(Default)]
 struct Blocks {
-    /// Tool cards, groups, reasoning rows and reports opened (true) or closed (false).
+    /// Tool cards, reasoning rows and reports opened (true) or closed (false).
     open: HashMap<usize, bool>,
+    /// Steps opened or closed, by their row's first cell.
+    steps: HashMap<usize, bool>,
     /// User messages (`usize::MAX`) and code blocks (their block index) shown whole.
     whole: HashSet<(usize, usize)>,
     /// Bumped on each change above: part of the row's key.
@@ -388,9 +431,15 @@ impl Blocks {
         self.bump(cell);
     }
 
+    fn set_step_open(&mut self, first: usize, open: bool) {
+        self.steps.insert(first, open);
+        self.bump(first);
+    }
+
     /// Forget what belongs to cells from `len` on (the transcript was rewound).
     fn truncate(&mut self, len: usize) {
         self.open.retain(|k, _| *k < len);
+        self.steps.retain(|k, _| *k < len);
         self.whole.retain(|(k, _)| *k < len);
         self.rev.retain(|k, _| *k < len);
         self.thinking.retain(|k, _| *k < len);
@@ -933,34 +982,55 @@ impl Transcript {
             (r.first, r.end)
         });
         let cells = &state.cells;
-        let grouped = match steps {
-            ToolSteps::Grouped => group::rows(cells, state.pending.front()),
-            _ => (0..cells.len()).map(Row::Cell).collect(),
+        let grouped: Vec<RowKind> = match steps {
+            // A sub-agent's step is its `task` row, as a row of its own (with the reasoning
+            // before it): the row already says what it does and shows its newest step.
+            ToolSteps::Grouped => group::steps(cells, state.pending.front(), state.busy)
+                .into_iter()
+                .flat_map(|r| match r {
+                    StepRow::Cell(i) => vec![RowKind::Cell(i)],
+                    StepRow::Step(s) if s.task => s.cells.into_iter().map(RowKind::Cell).collect(),
+                    StepRow::Step(s) => vec![RowKind::Step(s)],
+                })
+                .collect(),
+            _ => (0..cells.len()).map(RowKind::Cell).collect(),
         };
         let from = self.shown_from;
         let mut rows: Vec<RowInfo> = grouped
             .into_iter()
-            // The rows of the window: a group that reaches into it is shown whole. The first
-            // retries of a request are the status line's, not the transcript's.
-            .filter(|row| match row {
-                Row::Cell(i) => *i >= from && !silent_retry(&cells[*i]),
-                Row::Group(g) => g.cells.end > from,
-            })
             .map(|row| {
                 let (first, end) = match &row {
-                    Row::Cell(i) => (*i, *i + 1),
-                    Row::Group(g) => (g.cells.start, g.cells.end),
+                    RowKind::Cell(i) => (*i, *i + 1),
+                    RowKind::Step(s) => step_span(s),
                 };
-                RowInfo {
-                    user: cells[first].kind == CellKind::User,
-                    row,
-                    first,
-                    end,
-                    foot: None,
-                    user_after: false,
-                }
+                (row, first, end)
+            })
+            // The rows of the window: a step that reaches into it is shown whole. The first
+            // retries of a request are the status line's, not the transcript's.
+            .filter(|(row, _, end)| match row {
+                RowKind::Cell(i) => *i >= from && !silent_retry(&cells[*i]),
+                RowKind::Step(_) => *end > from,
+            })
+            .map(|(row, first, end)| RowInfo {
+                user: cells[first].kind == CellKind::User,
+                row,
+                first,
+                end,
+                foot: None,
+                user_after: false,
+                rail_above: false,
+                rail_below: false,
             })
             .collect();
+        // The rail joins steps that follow one another.
+        for k in 1..rows.len() {
+            if matches!(rows[k - 1].row, RowKind::Step(_))
+                && matches!(rows[k].row, RowKind::Step(_))
+            {
+                rows[k - 1].rail_below = true;
+                rows[k].rail_above = true;
+            }
+        }
         // Which rows a user message follows.
         let mut seen_user = false;
         for r in rows.iter_mut().rev() {
@@ -1124,10 +1194,21 @@ impl Transcript {
             self.blocks.rev.get(&(r.first + i)).hash(&mut h);
         }
         // A failure opens once its turn ends in failure, after it was laid out.
-        if let Row::Cell(i) = r.row
-            && cx.state.cells[i].kind == CellKind::Tool
-        {
-            tool::failure_is_loud(i, cx.state).hash(&mut h);
+        match &r.row {
+            RowKind::Cell(i) if cx.state.cells[*i].kind == CellKind::Tool => {
+                tool::failure_is_loud(*i, cx.state).hash(&mut h);
+            }
+            RowKind::Cell(_) => {}
+            RowKind::Step(st) => {
+                (&st.title, st.state.as_str(), &st.cells).hash(&mut h);
+                for &i in &st.cells {
+                    cx.state.cells[i].version.hash(&mut h);
+                    self.blocks.rev.get(&i).hash(&mut h);
+                    if cx.state.cells[i].kind == CellKind::Tool {
+                        tool::failure_is_loud(i, cx.state).hash(&mut h);
+                    }
+                }
+            }
         }
         matches!(cx.state.pending.front(), Some(Pending::Approval(_))).hash(&mut h);
         h.finish()
@@ -1161,13 +1242,8 @@ impl Transcript {
         let r = &self.rows[k];
         let (ctx, look, w) = (cx.ctx, cx.look, cx.width);
         match &r.row {
-            Row::Group(g) => {
-                let open = self.blocks.open.get(&r.first).copied().unwrap_or(false);
-                Laid::Group(tool::group_layout(look, g, open, |i| {
-                    self.tool_layout(i, cx, w - tool::STEP_INDENT)
-                }))
-            }
-            Row::Cell(i) => {
+            RowKind::Step(st) => Laid::Step(self.step_layout(r.first, st, cx)),
+            RowKind::Cell(i) => {
                 let i = *i;
                 let c = &cx.state.cells[i];
                 match c.kind {
@@ -1246,6 +1322,60 @@ impl Transcript {
         tool::layout(cx.ctx, cx.look, &cx.state.cells[i], open, width)
     }
 
+    /// The trace rows a step shows: all of them once the user opened it, none once they
+    /// closed it; else the live step's last rows, every row of a step with a failure that
+    /// is the user's to handle, and none for a finished step (ui-spec.md 5.20).
+    fn step_shows(&self, first: usize, st: &Step, state: &AppState) -> Vec<usize> {
+        match self.blocks.steps.get(&first) {
+            Some(true) => st.cells.clone(),
+            Some(false) => Vec::new(),
+            None if st.state.is_live() => st.live_rows().to_vec(),
+            None => {
+                let loud = st.cells.iter().any(|&i| {
+                    state.cells[i].kind == CellKind::Tool
+                        && tool::state_of(&state.cells[i], state.pending.front())
+                            == ToolState::Failed
+                        && tool::failure_is_loud(i, state)
+                });
+                if loud { st.cells.clone() } else { Vec::new() }
+            }
+        }
+    }
+
+    fn step_layout(&self, first: usize, st: &Step, cx: &Cx<'_>) -> StepLayout {
+        let look = cx.look;
+        let w = cx.width - tool::STEP_INDENT;
+        let shows = self.step_shows(first, st, cx.state);
+        let mut y = look.size.tool_row;
+        let mut rows: Vec<(usize, f32, Trace)> = Vec::new();
+        for i in shows {
+            let c = &cx.state.cells[i];
+            let trace = match c.kind {
+                CellKind::Tool => Trace::Tool(self.tool_layout(i, cx, w)),
+                CellKind::Thinking => Trace::Reasoning(reasoning::layout(
+                    cx.ctx,
+                    look,
+                    &c.text,
+                    c.streaming,
+                    self.reasoning_open(i, cx.state),
+                    w,
+                )),
+                _ => continue,
+            };
+            if let Some((_, _, above)) = rows.last() {
+                y += tool::trace_gap(above.open(), trace.open());
+            }
+            let h = trace.height();
+            rows.push((i, y, trace));
+            y += h;
+        }
+        StepLayout {
+            open: !rows.is_empty(),
+            rows,
+            height: y,
+        }
+    }
+
     /// A row's height from its text, before it is laid out.
     fn estimate(&self, k: usize, cx: &Cx<'_>) -> f32 {
         let r = &self.rows[k];
@@ -1260,8 +1390,11 @@ impl Transcript {
         let foot = if r.foot.is_some() { cells::FOOT } else { 0.0 };
         let body = look.size.body_line;
         let h = match &r.row {
-            Row::Group(_) => look.size.tool_row,
-            Row::Cell(i) => {
+            RowKind::Step(st) if st.state.is_live() => {
+                look.size.tool_row * (1 + st.live_rows().len()) as f32
+            }
+            RowKind::Step(_) => look.size.tool_row,
+            RowKind::Cell(i) => {
                 let c = &cx.state.cells[*i];
                 match c.kind {
                     CellKind::User => lines(&c.text, w * 0.85 - 28.0, 7.0).min(12.0) * body + 18.0,
@@ -1288,14 +1421,14 @@ impl Transcript {
         };
         let open = self.tool_open(i, state, ToolSteps::Grouped).is_open();
         self.blocks.set_open(i, !open);
-        // A step in a group shows when its group is open.
+        // A call in a step shows when its step is open.
         if let Some(r) = self
             .rows
             .iter()
-            .find(|r| r.first <= i && i < r.end && r.end - r.first > 1)
+            .find(|r| matches!(&r.row, RowKind::Step(st) if st.cells.contains(&i)))
         {
             let first = r.first;
-            self.blocks.set_open(first, true);
+            self.blocks.set_step_open(first, true);
         }
     }
 
@@ -1377,11 +1510,11 @@ impl Transcript {
         let first = r.first;
         let user_after = r.user_after;
         match r.row.clone() {
-            Row::Group(_) => {
-                let open = self.blocks.open.get(&first).copied().unwrap_or(false);
-                self.blocks.set_open(first, !open);
+            RowKind::Step(st) => {
+                let open = !self.step_shows(first, &st, state).is_empty();
+                self.blocks.set_step_open(first, !open);
             }
-            Row::Cell(i) => match state.cells[i].kind {
+            RowKind::Cell(i) => match state.cells[i].kind {
                 CellKind::Tool => {
                     let open = self.tool_open(i, state, ToolSteps::Grouped).is_open();
                     self.blocks.set_open(i, !open);
@@ -1664,8 +1797,9 @@ impl Transcript {
         let state = cx.state;
         let look = cx.look;
         let rid = id.with(("row", r.first));
+        let gap_above = self.gap(k, look);
         let (role, name, value) = match &r.row {
-            Row::Cell(i) => match state.cells[*i].kind {
+            RowKind::Cell(i) => match state.cells[*i].kind {
                 CellKind::User => (
                     Role::ListItem,
                     Some(names::YOU),
@@ -1678,7 +1812,7 @@ impl Transcript {
                 ),
                 _ => (Role::GenericContainer, None, None),
             },
-            Row::Group(_) => (Role::GenericContainer, None, None),
+            RowKind::Step(_) => (Role::GenericContainer, None, None),
         };
         let mut b = UiBuilder::new()
             .max_rect(rect)
@@ -1702,7 +1836,7 @@ impl Transcript {
         };
         let copied = blocks.copied.map(|c| c.0);
         match (&cached.laid, &r.row) {
-            (Laid::User(l), Row::Cell(i)) => {
+            (Laid::User(l), RowKind::Cell(i)) => {
                 let i = *i;
                 let cell = &state.cells[i];
                 let mut outs = Vec::new();
@@ -1731,7 +1865,7 @@ impl Transcript {
                     }
                 }
             }
-            (Laid::Assistant(l), Row::Cell(i)) => {
+            (Laid::Assistant(l), RowKind::Cell(i)) => {
                 let i = *i;
                 let mut outs = Vec::new();
                 md::paint(
@@ -1755,91 +1889,86 @@ impl Transcript {
                     }
                 }
             }
-            (Laid::Reasoning(l), Row::Cell(i)) => {
-                let i = *i;
-                let cell = &state.cells[i];
-                let words = cell.text.split_whitespace().count();
-                let shown = if cell.streaming {
-                    let e = blocks.words.entry(i).or_insert((words, now));
-                    let due = reasoning::WORDS_EVERY_S - (now - e.1);
-                    if e.0 != words {
-                        if due <= 0.0 {
-                            *e = (words, now);
-                        } else {
-                            // No sooner than streamed text is drawn anyway.
-                            let t = Tokens::get();
-                            let fps = if look.low_memory {
-                                t.low_memory.stream_fps
-                            } else {
-                                t.motion.stream_fps
-                            };
-                            let frame = 1.0 / f64::from(fps.max(1));
-                            ui.ctx().request_repaint_after_secs(due.max(frame) as f32);
-                        }
-                    }
-                    e.0
-                } else {
-                    words
-                };
-                // The committed answer's time, else the one seen on screen.
-                let secs = cell
-                    .elapsed_ms
-                    .map(|ms| ms as f64 / 1000.0)
-                    .or_else(|| blocks.thinking.get(&i).and_then(|s| s.secs));
-                let label = reasoning::label(cell.streaming, shown, secs);
-                if reasoning::paint(&mut ui, body, l, &label, shown, rid) {
-                    blocks.set_open(i, !l.open);
-                }
+            (Laid::Reasoning(l), RowKind::Cell(i)) => {
+                reasoning_paint(&mut ui, body, l, state, *i, blocks, now, rid);
             }
-            (Laid::Tool(l), Row::Cell(i)) => {
+            (Laid::Tool(l), RowKind::Cell(i)) => {
                 let i = *i;
-                let o = tool_paint(&mut ui, body, l, state, i, blocks, now, rid);
+                let o = tool_paint(&mut ui, body, l, state, i, blocks, now, 0.0, rid);
                 if let Some(o) = o {
                     tool_outcome(&ui, blocks, i, l.open, o);
                 }
             }
-            (Laid::Group(l), Row::Group(g)) => {
-                let row = Rect::from_min_size(body.min, vec2(body.width(), look.size.tool_row));
-                let argument = g.argument(&state.cells);
-                let details = g.details(read_speed(state));
-                // Its value says what the row shows: the counts, or the running step.
-                let counts = if g.running {
-                    format!("{argument}, {details}")
-                } else {
-                    g.counts()
-                };
-                let facts = tool::group_facts(g, &argument, &details, l.open, &counts);
-                if tool::row_paint(&mut ui, row, &facts, false, rid.with("group")) {
-                    blocks.set_open(r.first, !l.open);
-                }
-                for (i, y, step) in tool::group_steps(l, look.size.tool_row) {
-                    let sr = Rect::from_min_size(
-                        pos2(body.left() + tool::STEP_INDENT, body.top() + y),
-                        vec2(body.width() - tool::STEP_INDENT, step.height),
+            (Laid::Step(l), RowKind::Step(st)) => {
+                let t = look.tokens();
+                let c = look.colors();
+                let row = look.size.tool_row;
+                let line = Rect::from_min_size(body.min, vec2(body.width(), row));
+                // The focus pull: hovering or focusing a step lifts its rows (1.2).
+                let pulled = ui.rect_contains_pointer(body) || is_focus;
+                let lift = Motion::fade(ui.ctx(), rid.with("pull"), pulled, t.motion.fast_ms);
+                // The rail: from the step above, and on along the trace or to the step below.
+                let x = body.left() + tool::RAIL_X;
+                let node = line.center().y;
+                let rail = egui::Stroke::new(t.stroke.hairline, c.border_subtle);
+                if r.rail_above {
+                    ui.painter().vline(
+                        x,
+                        (rect.top() - gap_above)..=(node - tool::NODE / 2.0),
+                        rail,
                     );
-                    if let Some(o) = tool_paint(
-                        &mut ui,
-                        sr,
-                        step,
-                        state,
-                        i,
-                        blocks,
-                        now,
-                        rid.with(("step", i)),
-                    ) {
-                        tool_outcome(&ui, blocks, i, step.open, o);
-                        // The group's height changes with its steps.
-                        blocks.bump(r.first);
+                }
+                if l.open || r.rail_below {
+                    let to = if r.rail_below {
+                        body.bottom()
+                    } else {
+                        l.rows.last().map_or(body.bottom(), |(_, y, tr)| {
+                            body.top() + y + tr.height().min(row) / 2.0
+                        })
+                    };
+                    if to > node + tool::NODE / 2.0 {
+                        ui.painter().vline(x, (node + tool::NODE / 2.0)..=to, rail);
+                    }
+                }
+                let meta = st.meta(group::todo_chip(&state.todos));
+                let facts = tool::StepFacts {
+                    title: &st.title,
+                    meta: &meta,
+                    state: st.state,
+                    open: l.open,
+                    lift,
+                };
+                if tool::step_line_paint(&mut ui, line, &facts, rid.with("step")) {
+                    blocks.set_step_open(r.first, !l.open);
+                }
+                for (i, y, trace) in &l.rows {
+                    let tr = Rect::from_min_size(
+                        pos2(body.left() + tool::STEP_INDENT, body.top() + y),
+                        vec2(body.width() - tool::STEP_INDENT, trace.height()),
+                    );
+                    let tid = rid.with(("trace", *i));
+                    match trace {
+                        Trace::Tool(tl) => {
+                            if let Some(o) =
+                                tool_paint(&mut ui, tr, tl, state, *i, blocks, now, lift, tid)
+                            {
+                                tool_outcome(&ui, blocks, *i, tl.open, o);
+                            }
+                        }
+                        // Its rows' changes are in the step's key (their revisions).
+                        Trace::Reasoning(rl) => {
+                            reasoning_paint(&mut ui, tr, rl, state, *i, blocks, now, tid);
+                        }
                     }
                 }
             }
-            (Laid::Notice(l), Row::Cell(i)) => {
+            (Laid::Notice(l), RowKind::Cell(i)) => {
                 if cells::notice_paint(&mut ui, body, l, rid) {
                     ui.ctx().copy_text(state.cells[*i].text.clone());
                 }
             }
             (Laid::Divider(l), _) => cells::divider_paint(&mut ui, body, l, rid),
-            (Laid::Report(l), Row::Cell(i)) if cells::report_paint(&mut ui, body, l, rid) => {
+            (Laid::Report(l), RowKind::Cell(i)) if cells::report_paint(&mut ui, body, l, rid) => {
                 blocks.set_open(*i, !l.open);
             }
             _ => {}
@@ -2000,12 +2129,6 @@ pub fn silent_retry(cell: &Cell) -> bool {
     attempt.is_some_and(|k| k <= Tokens::get().limits.silent_retries)
 }
 
-/// A local model's reading speed, when known: the groups' "51 s to read".
-fn read_speed(state: &AppState) -> Option<f32> {
-    let local = state.model.split('/').next() == Some("local");
-    (local && state.meter.read_tps > 0.0).then_some(state.meter.read_tps)
-}
-
 fn chip_action(ui: &Ui, a: filechip::ChipAction, path: String, out: &mut Vec<Action>) {
     use filechip::ChipAction::*;
     let file = filechip::file_of(&path).to_string();
@@ -2027,6 +2150,7 @@ fn tool_paint(
     i: usize,
     blocks: &mut Blocks,
     now: f64,
+    lift: f32,
     id: Id,
 ) -> Option<tool::CardOutcome> {
     let cell: &Cell = &state.cells[i];
@@ -2062,8 +2186,57 @@ fn tool_paint(
         open: l.open.is_open(),
         name: &name,
         value: &value,
+        lift,
     };
     tool::paint(ui, rect, l, &facts, id)
+}
+
+/// Draw a reasoning row (of its own or in a step's trace); a click opens or closes it.
+#[expect(clippy::too_many_arguments)]
+fn reasoning_paint(
+    ui: &mut Ui,
+    body: Rect,
+    l: &reasoning::ReasoningLayout,
+    state: &AppState,
+    i: usize,
+    blocks: &mut Blocks,
+    now: f64,
+    rid: Id,
+) {
+    let look = theme::look(ui);
+    let cell = &state.cells[i];
+    let words = cell.text.split_whitespace().count();
+    let shown = if cell.streaming {
+        let e = blocks.words.entry(i).or_insert((words, now));
+        let due = reasoning::WORDS_EVERY_S - (now - e.1);
+        if e.0 != words {
+            if due <= 0.0 {
+                *e = (words, now);
+            } else {
+                // No sooner than streamed text is drawn anyway.
+                let t = Tokens::get();
+                let fps = if look.low_memory {
+                    t.low_memory.stream_fps
+                } else {
+                    t.motion.stream_fps
+                };
+                let frame = 1.0 / f64::from(fps.max(1));
+                ui.ctx().request_repaint_after_secs(due.max(frame) as f32);
+            }
+        }
+        e.0
+    } else {
+        words
+    };
+    // The committed answer's time, else the one seen on screen.
+    let secs = cell
+        .elapsed_ms
+        .map(|ms| ms as f64 / 1000.0)
+        .or_else(|| blocks.thinking.get(&i).and_then(|s| s.secs));
+    let label = reasoning::label(cell.streaming, shown, secs);
+    if reasoning::paint(ui, body, l, &label, shown, rid) {
+        blocks.set_open(i, !l.open);
+    }
 }
 
 fn tool_outcome(ui: &Ui, blocks: &mut Blocks, i: usize, open: tool::Open, o: tool::CardOutcome) {
@@ -2074,13 +2247,24 @@ fn tool_outcome(ui: &Ui, blocks: &mut Blocks, i: usize, open: tool::Open, o: too
     }
 }
 
-/// A group's state for its row, for tests.
-pub fn group_state(g: &ToolGroup) -> ToolState {
-    if g.running {
-        ToolState::Running
-    } else {
-        ToolState::Done
-    }
+/// A step's first and end cells: the span its row stands for. A step titled by text
+/// starts after that text (the text is a row of its own before it), even when reasoning
+/// before the text belongs to it; rows stay in the order of their first cells.
+fn step_span(st: &Step) -> (usize, usize) {
+    let after = match st.narration {
+        Some(group::Narration::Text(n)) => st.cells.iter().copied().filter(|&i| i > n).min(),
+        Some(group::Narration::Note(n)) => st.cells.iter().copied().chain([n]).min(),
+        None => st.cells.iter().copied().min(),
+    };
+    let first = after.or(st.cells.first().copied()).unwrap_or(0);
+    let last = st
+        .cells
+        .iter()
+        .copied()
+        .chain(st.narration.map(group::Narration::cell))
+        .max()
+        .unwrap_or(first);
+    (first, last.max(first) + 1)
 }
 
 #[cfg(test)]

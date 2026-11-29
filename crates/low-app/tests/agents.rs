@@ -226,7 +226,7 @@ fn a_task_row_shows_its_steps_waits_for_its_sub_agents_approval_and_ends_with_it
 }
 
 #[test]
-fn mcp_rows_never_fold_and_an_mcp_card_names_its_server() {
+fn mcp_calls_join_their_step_and_an_mcp_card_names_its_server() {
     let mut h = harness("mcp");
     let s = h.state_mut();
     s.apply(&Event::TurnStarted { turn: 1 });
@@ -240,14 +240,13 @@ fn mcp_rows_never_fold_and_an_mcp_card_names_its_server() {
         finished(s, call, title, None, 0);
     }
     h.run_ok();
+    // An MCP call is a step's action like any other (ui-spec.md 5.20); the live step
+    // shows its last rows, the MCP call among them.
     let rows = tool_rows(&h);
-    assert_eq!(
-        rows,
-        [
-            "read src/lib.rs = done, 120 tok",
-            "mcp github:search_issues = done, 120 tok",
-            "Explored = 1 file, 1 search",
-        ]
+    assert_eq!(rows, ["Explored 2 files, 1 search, used mcp = live"]);
+    assert!(
+        h.query_by_label("mcp github:search_issues").is_some(),
+        "{rows:#?}"
     );
 
     let s = h.state_mut();

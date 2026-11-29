@@ -12,10 +12,10 @@
 //! prints shows its last 6 lines. A failure stays closed while the turn goes on (the agent
 //! handled it); it opens by itself with its last 12 lines only when it is the last action of
 //! a turn that ended in failure, or the user's own `!` command (the failure rule of
-//! plan-frontier 1.2). `edit` and `write` stay closed. Read-only steps fold into an "explored" group row
-//! ([`low_view::group`]), which opens to list its steps, indented 24.
+//! plan-frontier 1.2). `edit` and `write` stay closed. In the Steps view every call belongs to
+//! a titled step ([`low_view::group::steps`]): a step line on the trace rail, which opens to
+//! list its trace rows, indented 24.
 
-use crate::ui::a11y::names;
 use crate::ui::icons::{self, Glyph};
 use crate::ui::motion::Motion;
 use crate::ui::theme::{self, Colors32, Fit, Look, Type};
@@ -29,7 +29,7 @@ use egui::{
 };
 use low_core::config::ToolSteps;
 use low_view::Cell;
-use low_view::group::{self, ToolGroup, ToolState};
+use low_view::group::{self, ToolState};
 use std::sync::Arc;
 
 /// The glyph column, the chevron, and a card's header and foot (ui-spec.md 5.20).
@@ -400,6 +400,9 @@ pub struct RowFacts<'a> {
     /// Its accessible name and value.
     pub name: &'a str,
     pub value: &'a str,
+    /// The focus pull (plan-frontier 1.2): 0 at rest, 1 while its step is hovered or
+    /// focused, when the argument lifts from `quiet` to `text_muted`.
+    pub lift: f32,
 }
 
 /// Draw a tool row (or a card's header, `header`) in `rect`. Returns whether it was used to
@@ -452,14 +455,15 @@ pub fn row_paint(ui: &mut Ui, rect: Rect, f: &RowFacts<'_>, header: bool, id: Id
     } else {
         f.argument.to_string()
     };
+    let quiet = crate::ui::motion::mix(c.quiet, c.text_muted, f.lift);
     let arg = look.layout(
         ui.ctx(),
         arg_text,
         Type::CodeSmall,
-        c.quiet,
+        quiet,
         Fit::Truncate(arg_room),
     );
-    p.galley(pos2(x, y - arg.size().y / 2.0), arg.clone(), c.quiet);
+    p.galley(pos2(x, y - arg.size().y / 2.0), arg.clone(), quiet);
     if !f.argument.is_empty() {
         x += arg.size().x + t.space.sp8;
     }
@@ -703,83 +707,130 @@ fn foot_paint(ui: &mut Ui, r: Rect, foot: &Foot, id: Id) -> Option<CardOutcome> 
 }
 
 // ---------------------------------------------------------------------------------------
-// Groups
+// Steps (ui-spec.md 5.20; plan-frontier 5.1)
 
-/// A group of read-only steps laid out: its row and, when open, its steps.
-pub struct GroupLayout {
+/// Where the trace rail runs: 8 inside the column's left edge. Step nodes sit on it.
+pub const RAIL_X: f32 = 8.0;
+/// A step's node: 8 across.
+pub const NODE: f32 = 8.0;
+
+/// The gap between two trace rows when either is an open card.
+pub fn trace_gap(open_above: bool, open_below: bool) -> f32 {
+    if open_above || open_below {
+        STEP_GAP
+    } else {
+        0.0
+    }
+}
+
+/// What a step line shows.
+pub struct StepFacts<'a> {
+    pub title: &'a str,
+    pub meta: &'a str,
+    pub state: group::StepState,
+    /// Its trace rows show.
     pub open: bool,
-    /// The steps' cells and layouts, when open.
-    pub steps: Vec<(usize, ToolLayout)>,
-    pub height: f32,
+    /// How far the step is lifted by hover or focus (0 to 1), the focus pull of 1.2.
+    pub lift: f32,
 }
 
-/// Lay out a group. `step(i)` lays out cell `i` as a step.
-pub fn group_layout(
-    look: &Look,
-    g: &ToolGroup,
-    open: bool,
-    mut step: impl FnMut(usize) -> ToolLayout,
-) -> GroupLayout {
-    let row = look.size.tool_row;
-    if !open {
-        return GroupLayout {
-            open,
-            steps: Vec::new(),
-            height: row,
-        };
-    }
-    let steps: Vec<(usize, ToolLayout)> = g.cells.clone().map(|i| (i, step(i))).collect();
-    let mut h = row;
-    for (k, (_, s)) in steps.iter().enumerate() {
-        if k > 0 && (s.open.is_open() || steps[k - 1].1.open.is_open()) {
-            h += STEP_GAP;
+/// A step's node on the rail, centred on `at`: a ring when done, filled `accent` while
+/// live, `warning` while it waits for the user, a cross in `error_quiet` when its last
+/// action failed.
+pub fn paint_node(p: &egui::Painter, at: egui::Pos2, state: group::StepState, c: &Colors32) {
+    use group::StepState as S;
+    let r = NODE / 2.0;
+    match state {
+        S::Done => {
+            p.circle_stroke(at, r - 0.5, Stroke::new(1.0, c.border_strong));
         }
-        h += s.height;
-    }
-    GroupLayout {
-        open,
-        steps,
-        height: h,
-    }
-}
-
-/// The step positions of an open group, relative to its top: (cell, y, layout).
-pub fn group_steps(l: &GroupLayout, row: f32) -> Vec<(usize, f32, &ToolLayout)> {
-    let mut y = row;
-    let mut out = Vec::new();
-    for (k, (i, s)) in l.steps.iter().enumerate() {
-        if k > 0 && (s.open.is_open() || l.steps[k - 1].1.open.is_open()) {
-            y += STEP_GAP;
+        S::Live => {
+            p.circle_filled(at, r, c.accent);
         }
-        out.push((*i, y, s));
-        y += s.height;
+        S::Waiting => {
+            p.circle_filled(at, r, c.warning);
+        }
+        S::Failed => {
+            let d = r * 0.8;
+            let s = Stroke::new(1.5, c.error_quiet);
+            p.line_segment([at + vec2(-d, -d), at + vec2(d, d)], s);
+            p.line_segment([at + vec2(-d, d), at + vec2(d, -d)], s);
+        }
     }
-    out
 }
 
-/// The facts of a group's row.
-pub fn group_facts<'a>(
-    g: &ToolGroup,
-    argument: &'a str,
-    details: &'a str,
-    open: bool,
-    value: &'a str,
-) -> RowFacts<'a> {
-    RowFacts {
-        glyph: if g.running {
-            ToolState::Running
-        } else {
-            ToolState::Done
-        },
-        verb: ToolGroup::VERB,
-        argument,
-        details,
-        path: false,
-        chevron: true,
-        open,
-        name: names::EXPLORED,
-        value,
+/// Draw a step line in `rect` (`tool_row` high): the node on the rail, the title in
+/// `ui_medium` (`text_muted`; `text` while live or lifted), the meta in `micro`
+/// `text_muted`, and a chevron. A button named by its title, its value the meta. Returns
+/// whether it was clicked or used with Enter or Space.
+pub fn step_line_paint(ui: &mut Ui, rect: Rect, f: &StepFacts<'_>, id: Id) -> bool {
+    let look = theme::look(ui);
+    let t = look.tokens();
+    let c = look.colors();
+    let hit = rect.expand2(vec2(t.space.sp6, 0.0));
+    let resp = ui.interact(hit, id, Sense::click());
+    let st = state(ui, &resp, true, None);
+    let p = ui.painter().clone();
+    let r = theme::corner(t.radius.sm);
+    if st.hovered {
+        p.rect_filled(hit, r, c.hover);
     }
+    if st.pressed {
+        p.rect_filled(hit, r, c.pressed);
+    }
+    let y = rect.center().y;
+    paint_node(&p, pos2(rect.left() + RAIL_X, y), f.state, &c);
+    let x = rect.left() + STEP_INDENT;
+    let right = rect.right() - CHEVRON - t.space.sp8;
+    let meta = look.layout(ui.ctx(), f.meta, Type::Micro, c.text_muted, Fit::Extend);
+    let title_room = (right - x - meta.size().x - t.space.sp12).max(0.0);
+    let lifted = if f.state.is_live() || f.state == group::StepState::Waiting {
+        1.0
+    } else {
+        f.lift
+    };
+    let ink = crate::ui::motion::mix(c.text_muted, c.text, lifted);
+    let title = look.layout(
+        ui.ctx(),
+        f.title,
+        Type::UiMedium,
+        ink,
+        Fit::Truncate(title_room),
+    );
+    p.galley(pos2(x, y - title.size().y / 2.0), title, ink);
+    p.galley(
+        pos2(right - meta.size().x, y - meta.size().y / 2.0),
+        meta,
+        c.text_muted,
+    );
+    let turn = Motion::tween(
+        ui.ctx(),
+        id.with("low-chevron"),
+        f32::from(u8::from(f.open)),
+        t.motion.fast_ms,
+        low_view::motion::Curve::in_out(),
+    );
+    paint_chevron(
+        &p,
+        pos2(rect.right() - CHEVRON / 2.0, y),
+        CHEVRON,
+        c.text_disabled,
+        turn,
+    );
+    if st.ring {
+        focus_ring_inside(&p, hit, t.radius.sm, &look);
+    }
+    let (name, value, open) = (f.title.to_string(), f.meta.to_string(), f.open);
+    resp.widget_info(|| {
+        let mut info = WidgetInfo::labeled(Role::Button, true, &name);
+        info.current_text_value = Some(value.clone());
+        info
+    });
+    ui.ctx()
+        .accesskit_node_builder(resp.id, |n| n.set_expanded(open));
+    let keys =
+        resp.has_focus() && ui.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Space));
+    resp.clicked() || keys
 }
 
 #[cfg(test)]
