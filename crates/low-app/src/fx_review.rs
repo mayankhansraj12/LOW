@@ -2,8 +2,8 @@
 //! line, with `[app] editor` (`"code -g {path}:{line}"`) or the system's default
 //! application.
 //!
-//! Seam S3: a stub the EGUI-I lane fills in. The shell calls [`open`] for
-//! `ReviewEffect::Open` with the session's folder; [`command`] is final.
+//! The shell calls [`open`] for `ReviewEffect::Open` with the session's folder. Nothing is
+//! waited for: the editor or the default application is spawned and left to run.
 
 use std::path::{Path, PathBuf};
 
@@ -30,11 +30,52 @@ pub fn resolve(cwd: &Path, path: &str) -> PathBuf {
     }
 }
 
-/// Open `path` (of the session in `cwd`) at `line`.
-///
-/// Stub: does nothing yet. EGUI-I: run [`command`] of `editor` when it is set (spawned,
-/// not waited for; a failure is a toast), else the system's default application.
-pub fn open(_cwd: &Path, _path: &str, _line: Option<u32>, _editor: Option<&str>) {}
+/// The system's own way to open a file with its default application: `open` on macOS,
+/// `cmd /C start` on Windows, `xdg-open` elsewhere.
+pub fn default_opener(file: &Path) -> (String, Vec<String>) {
+    let file = file.display().to_string();
+    if cfg!(target_os = "macos") {
+        ("open".into(), vec![file])
+    } else if cfg!(windows) {
+        (
+            "cmd".into(),
+            vec!["/C".into(), "start".into(), String::new(), file],
+        )
+    } else {
+        ("xdg-open".into(), vec![file])
+    }
+}
+
+/// Open `path` (of the session in `cwd`) at `line`: with `[app] editor` when it is set,
+/// else, or when the editor cannot be started, with the system's default application.
+/// Spawned and not waited for (a thread reaps it); a failure is written to stderr.
+pub fn open(cwd: &Path, path: &str, line: Option<u32>, editor: Option<&str>) {
+    let file = resolve(cwd, path);
+    let mut tries = Vec::with_capacity(2);
+    if let Some(c) = editor.and_then(|e| command(e, &file, line)) {
+        tries.push(c);
+    }
+    tries.push(default_opener(&file));
+    for (program, args) in tries {
+        match std::process::Command::new(&program)
+            .args(&args)
+            .current_dir(cwd)
+            .stdin(std::process::Stdio::null())
+            .spawn()
+        {
+            Ok(mut child) => {
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+                return;
+            }
+            Err(e) => eprintln!(
+                "low-app: could not open {} with {program}: {e}",
+                file.display()
+            ),
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -52,5 +93,8 @@ mod tests {
             Path::new("/p/src/a.rs")
         );
         assert_eq!(resolve(Path::new("/p"), "/q/b.rs"), Path::new("/q/b.rs"));
+        let (program, args) = default_opener(Path::new("/p/src/a.rs"));
+        assert!(!program.is_empty());
+        assert_eq!(args.last().map(String::as_str), Some("/p/src/a.rs"));
     }
 }
