@@ -773,8 +773,7 @@ fn today_at(hour: i64) -> i64 {
 
 /// The week of `usage_cache.jsonl`'s first answer: a priced model that reads from the
 /// cache and missed it twice (expired, effort), a plan model that missed it once (model),
-/// a local and an unpriced model, each with a first token. Two days before today the
-/// unpriced model's one request is counted as local, as the fixture has that day.
+/// a local and an unpriced model (one request a day), each with a first token.
 fn seed_cache_week(home: &Home) {
     let sink = LedgerSink::new(home.paths.usage_dir());
     let project = home.folder("code/parsekit").display().to_string();
@@ -830,7 +829,7 @@ fn seed_cache_week(home: &Home) {
             );
         }
         put(json!({"provider": "openai", "model": "gpt-x",
-            "billing": if n == 2 { "local" } else { "metered" },
+            "billing": "metered",
             "usage": {"input": 10000, "cache_read": 0, "cache_write": 0, "output": 330}}));
     }
     std::fs::write(home.paths.usage_dir().join("import.json"), "{}").unwrap();

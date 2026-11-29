@@ -176,7 +176,7 @@
         "wall_ms": 506796,
         "cost_usd": 0.2374,
         "api_equiv_usd": 0.0532,
-        "unpriced": 2,
+        "unpriced": 1,
         "cache_expect": 376699,
         "saved_usd": 1.35,
         "ttft_ms": 1393,
@@ -196,7 +196,7 @@
         "wall_ms": 785533,
         "cost_usd": 0.3679,
         "api_equiv_usd": 0.0825,
-        "unpriced": 1,
+        "unpriced": 2,
         "cache_expect": 583883,
         "saved_usd": 2.1,
         "ttft_ms": 1393,
@@ -255,6 +255,7 @@
         },
         "wall_ms": 253398,
         "cost_usd": 0.1187,
+        "unpriced": 1,
         "api_equiv_usd": 0.0266,
         "cache_expect": 188349,
         "saved_usd": 0.68,
@@ -275,7 +276,7 @@
         "wall_ms": 1076941,
         "cost_usd": 0.5044,
         "api_equiv_usd": 0.1131,
-        "unpriced": 3,
+        "unpriced": 2,
         "cache_expect": 800485,
         "saved_usd": 2.88,
         "ttft_ms": 1393,
@@ -1218,7 +1219,7 @@
         "wall_ms": 506796,
         "cost_usd": 0.2374,
         "api_equiv_usd": 0.0532,
-        "unpriced": 2,
+        "unpriced": 1,
         "cache_expect": 376699,
         "saved_usd": 1.35,
         "ttft_ms": 1393,
@@ -1280,7 +1281,7 @@
               "output": 388
             },
             "wall_ms": 11650,
-            "unpriced": 2,
+            "unpriced": 1,
             "ttft_ms": 1100,
             "out_tps": 44.0
           }
@@ -1300,7 +1301,7 @@
         "wall_ms": 785533,
         "cost_usd": 0.3679,
         "api_equiv_usd": 0.0825,
-        "unpriced": 1,
+        "unpriced": 2,
         "cache_expect": 583883,
         "saved_usd": 2.1,
         "ttft_ms": 1393,
@@ -1362,7 +1363,7 @@
               "output": 602
             },
             "wall_ms": 18058,
-            "unpriced": 1,
+            "unpriced": 2,
             "ttft_ms": 1100,
             "out_tps": 44.0
           }
@@ -1545,6 +1546,7 @@
         },
         "wall_ms": 253398,
         "cost_usd": 0.1187,
+        "unpriced": 1,
         "api_equiv_usd": 0.0266,
         "cache_expect": 188349,
         "saved_usd": 0.68,
@@ -1607,6 +1609,7 @@
               "output": 194
             },
             "wall_ms": 5825,
+            "unpriced": 1,
             "ttft_ms": 1100,
             "out_tps": 44.0
           }
@@ -1626,7 +1629,7 @@
         "wall_ms": 1076941,
         "cost_usd": 0.5044,
         "api_equiv_usd": 0.1131,
-        "unpriced": 3,
+        "unpriced": 2,
         "cache_expect": 800485,
         "saved_usd": 2.88,
         "ttft_ms": 1393,
@@ -1688,7 +1691,7 @@
               "output": 825
             },
             "wall_ms": 24757,
-            "unpriced": 3,
+            "unpriced": 2,
             "ttft_ms": 1100,
             "out_tps": 44.0
           }
@@ -1732,7 +1735,7 @@
             "out_tps": 38.5
           },
           {
-            "requests": 9,
+            "requests": 10,
             "retries": 0,
             "usage": {
               "input": 5825,
@@ -1761,7 +1764,7 @@
             "out_tps": 18.4
           },
           {
-            "requests": 2,
+            "requests": 1,
             "retries": 0,
             "usage": {
               "input": 17476,
