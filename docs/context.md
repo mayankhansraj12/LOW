@@ -19,20 +19,28 @@ reminders are only ever added at the end. So:
 
 Each provider caches in its own way, and LOW uses each one's standard mechanism.
 llama-server is sent `cache_prompt` and keeps the prefix in its slot's KV cache. Anthropic
-requests carry `cache_control` breakpoints on the system prompt and the conversation.
-OpenAI caches the longest prefix it has seen on its own, through the API key and the
-ChatGPT plan alike. LOW sends it `prompt_cache_key`, a hash of the session id that names
-no user, so a session's turns reach the same cache. If a route refuses the key, LOW drops
-it once and does not send it again. Other OpenAI-compatible servers (Ollama, LM Studio,
-OpenRouter, custom ones) get no cache fields. Every route's cached-token count feeds the
-context meter's "cache read".
+requests carry `cache_control` breakpoints on the two parts of the system prompt and the
+conversation. OpenAI caches the longest prefix it has seen on its own, through the API key
+and the ChatGPT plan alike. LOW sends it `prompt_cache_key`, a hash of the session id that
+names no user, so a session's turns reach the same cache. If a route refuses the key, LOW
+drops it once and does not send it again. Every route's cached-token count feeds the
+context meter's "cache read". [caching.md](caching.md) has the prefix in order, each
+provider's markers, and how a miss is named.
+
+The system prompt comes in two parts. The first is the profile's own text, the same for
+every project, session and day, so one cache entry serves them all. The second holds the
+environment line (working directory, OS, shell, date), extra instructions and memory. What
+reasoning shows (`[ui] reasoning`), the cache lifetimes (`[cache]`) and the top-level
+effort are fixed for the epoch too. An effort change inside it rides as a control message
+after the next user message, on the models that take one; elsewhere it changes the top of
+the request, and LOW says once that the conversation will be read again.
 
 Notes for the model, such as a permission-mode change, a new pin, a line added to
-`LOW.md` or a warning about repeated tool calls, ride on the next message instead of
-being edited into the system prompt.
+`LOW.md`, a warning about repeated tool calls or the reminder to say what it is doing, ride
+on the next message instead of being edited into the system prompt.
 
 A new epoch starts only for an explicit reason: compaction, `/clear`, `/memory reload`,
-or a change of model or reasoning level. `/rewind` cuts the conversation back to an earlier
+a change of model, or a reasoning change on a local model (its template reads it). `/rewind` cuts the conversation back to an earlier
 turn, which leaves everything before that point cached.
 
 ## Budgets sized to the model
