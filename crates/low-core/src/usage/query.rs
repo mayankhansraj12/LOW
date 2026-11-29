@@ -862,6 +862,9 @@ fn finish(
     }
 }
 
+/// A day's (or an hour's) buckets, with their prices today when asked for.
+type Buckets = Vec<(Bucket, Option<Now>)>;
+
 /// Fold in each record of `months` that passes `filter` from the ledgers themselves:
 /// with `book`, priced again with today's prices (`reprice`); with `hourly`, each in the
 /// bar of its hour.
@@ -881,8 +884,7 @@ fn scan_fold(
     for m in months {
         // Fold per day (and hour) and bucket first, so a row's buckets add up as from the
         // indexes.
-        let mut days: BTreeMap<(String, Option<String>), Vec<(Bucket, Option<Now>)>> =
-            BTreeMap::new();
+        let mut days: BTreeMap<(String, Option<String>), Buckets> = BTreeMap::new();
         let read = scan(&ledger_path(&dir, m), |_, r| {
             if !filter.record(&r) {
                 return;
