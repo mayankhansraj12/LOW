@@ -1,0 +1,166 @@
+# The terminal interface
+
+`low` with no command runs the terminal interface (`crates/low-tui`). The same interface
+runs inside the apps' terminal view, which draws its cells itself. This page covers how it
+scrolls and uses the mouse, what its header shows, and the checks for T1 ("scrolling up
+while a chat runs makes it vanish") in real terminals.
+
+## Scrolling
+
+The transcript either follows its end or holds still:
+
+- **Following.** New lines appear at the bottom and the view moves with them.
+- **Held.** Any scroll up holds the view at the line at its top (a cell and a line inside
+  it). Lines that arrive below do not move it. A label over the last row counts the lines
+  under the view: `↓ 42 lines below · End`. If the cell at the top gets shorter, the view
+  moves to the cell's last line. If the view would show past the end, for example after the
+  window grows, it follows again.
+- **Back to following.** Scroll back to the end, press End (with an empty message box),
+  click the label, or send a message.
+
+| Input | Scrolls |
+|---|---|
+| Wheel or trackpad (with mouse reporting on) | 3 lines a notch |
+| PgUp / PgDn | a page, less 2 lines of overlap |
+| Ctrl+↑ / Ctrl+↓ | 3 lines |
+| ↑ / ↓ in an empty box, while a turn runs or the view is held | 1 line |
+| ↑ / ↓ otherwise | the message history (below) |
+| End, in an empty box | back to following |
+
+**The message box is never lost to scrolling.** Up starts a walk through the messages you
+sent. It keeps what you had typed, and Down past the newest message brings it back. Typing
+into a message you recalled makes it your draft, and the walk ends there. This matters in
+terminals that turn the wheel into arrow keys (below): before this fix, Up replaced a
+typed draft and Down cleared it.
+
+Only the lines in view are copied each frame. Each cell is wrapped once per change, and
+the line counts are kept as prefix sums. While an answer streams, only the part after its
+last finished block is parsed again.
+
+Text from the model and from tools reaches the screen without escape sequences or control
+characters. Tabs are drawn as four spaces.
+
+## The mouse
+
+LOW turns mouse reporting on when it starts. It writes `CSI ?1000h` (button presses and
+the wheel) and `CSI ?1006h` (SGR coordinates), and not crossterm's `EnableMouseCapture`.
+That call would also turn on any-motion tracking (1003) and wake the program on every
+pointer move. On exit, and in the panic hook, LOW writes the `l` forms, because
+`ratatui::restore()` does not. Alternate scroll (1007) is left alone.
+
+- The wheel scrolls the chat, 3 lines a notch. A click on the "lines below" label follows
+  the end again.
+- To select text while reporting is on, hold the terminal's bypass modifier. It is Shift
+  in most terminals and Option in iTerm2 (table below).
+- `/mouse` switches reporting off and on for the session; `/mouse off` and `/mouse on`
+  set it. `LOW_TUI_MOUSE=0` starts with it off. The first time reporting is on, the
+  welcome says so once (a marker file `tui-mouse-note` next to `ui.toml`).
+- `[ui] mouse = false` in `config.toml` is planned. It needs a field in the configuration
+  schema, which this lane does not own. Until it lands, use `LOW_TUI_MOUSE=0`.
+
+## The header
+
+`⠭⠭⠭⠤⠤◦ low` replaces the old ` LOW ` block. The two bars are LOW's mark drawn as Braille
+dots, from the brand's geometry (`low_view::brand::MARK`). The light after them shows the
+session's state:
+
+| Light | Means |
+|---|---|
+| `◦` muted | idle |
+| `●` accent | a turn is running |
+| `●` warning | an approval or a question is waiting |
+| `●` error | the last turn failed (until the next one starts) |
+
+With `LOW_ASCII=1`, or a locale that does not name UTF-8 (`LC_ALL`, `LC_CTYPE` or `LANG`,
+the first one set), the mark is `=-o low`. With no locale set at all, LOW assumes UTF-8.
+
+The mode chip sits at the right. In Allow everything it reads ` ALLOW ALL `, reversed, in
+`warning`, and the message box's border turns `warning` too.
+
+## Approvals
+
+| Key | Grants |
+|---|---|
+| `y`, Enter | this call, once |
+| `a` | the request's rules for this session (when offered) |
+| `t` | the whole tool for this session (when offered): "every bash call", "every edit", "every github call" |
+| `n` | denies |
+| Esc, Ctrl+C | stops the turn |
+
+The line under the prompt says what `a` grants, for example `[a] allows bash(cargo test*)
+for this session`. When only "once" is offered, the line says why instead ("Asked every
+time: runs as administrator"). Requests from an older engine carry no scopes. For those,
+`a` works as before and `t` is not offered.
+
+## Allow everything
+
+`/mode allow-all` (or `bypass`, `yolo`) first shows a confirmation the first time in each
+project. It says what still stops or asks:
+
+- the sandbox: on, which means commands write only inside the project, may have no
+  network, and still ask before leaving the sandbox; or off, as a warning;
+- still asked: erasing a disk or your home folder, and your "ask first" rules (counted);
+- still blocked: keys and credentials, and your deny rules.
+
+Press `y` to confirm. Any other key cancels, Enter included. The confirmation is kept per
+project in `<state>/acks.toml`, and the engine's shared flag is set, so the mode applies
+at once. In `low` this is done by `crates/low/src/interactive.rs`. In the apps' terminal
+view it goes through the host (`Host::ack_allow_all`). Shift+Tab leaves the mode for Ask.
+It is not in the Shift+Tab cycle.
+
+An embedder supplies this through `low_tui::AllowAll` (`info`, `confirm`) and
+`TuiSession::set_allow_all`. Without one, the confirmation shows general wording, and
+`y` asks the engine, which refuses with a notice when the project is not confirmed.
+
+## T1 in real terminals
+
+`scripts/repro-t1.sh` starts `low` in a temporary home and project, on a paced scripted
+model (`LOW_MOCK_SCRIPT=<file>`, hidden; `LOW_MOCK_PACE_MS`, 40 by default). It needs no
+network and no setup. Send any message, type half a message, scroll up while the answer
+streams, then scroll back down or press End. `--no-mouse` runs with `LOW_TUI_MOUSE=0`,
+which shows the "before" picture in terminals that keep the wheel.
+
+The model layer runs in CI: `cargo test -p low-tui scroll` is a seeded fuzz over 2,000
+steps per seed. It checks that the body is never empty, that a held view does not move,
+that the label counts what arrived, and that scrolling never changes the draft.
+
+### What each terminal does with the wheel
+
+The facts come from research R4, from the terminals' documentation or source. Each cell
+says where its fact came from. **UNCONFIRMED** means no source was found, and the row
+must be checked by hand.
+
+| Terminal | Wheel in the alternate screen, reporting off | Bypass modifier to select, reporting on |
+|---|---|---|
+| Terminal.app | UNCONFIRMED | UNCONFIRMED |
+| iTerm2 | arrows with "alternate mouse scroll" (Profiles › Terminal); default UNCONFIRMED (docs) | Option (docs) |
+| Ghostty | arrows when `mouse_alternate_scroll` is on; default UNCONFIRMED (source) | Shift, `mouse-shift-capture = false` default (docs, source) |
+| WezTerm | 3 arrow presses a tick, `alternate_buffer_wheel_scroll_speed` (docs) | Shift, `bypass_mouse_reporting_modifiers` (docs) |
+| Alacritty | arrows, on by default (source) | Shift (docs) |
+| kitty | UNCONFIRMED | UNCONFIRMED (Shift in an example only) |
+| VS Code (xterm.js) | no conversion seen in the source; UNCONFIRMED | Alt on Windows and Linux (docs); macOS UNCONFIRMED |
+| tmux | UNCONFIRMED (depends on `mouse`) | UNCONFIRMED |
+| Windows Terminal | arrows in alternate-scroll mode; default UNCONFIRMED (source) | Shift for clicks (source); wheel UNCONFIRMED |
+| Warp | UNCONFIRMED | Shift (docs) |
+| GNOME Terminal (VTE), Konsole | UNCONFIRMED | UNCONFIRMED |
+
+Where the wheel becomes arrows and reporting is off, the old interface walked the history
+or cleared the draft (C3). Where the terminal scrolls its own history instead, LOW's
+screen scrolled out of sight (C1). Both are now handled. With reporting on, every terminal
+sends wheel reports, which LOW scrolls by itself. With reporting off (`/mouse off`), arrows
+in an empty box scroll while a turn runs, and arrows over a draft never lose it.
+
+### The matrix (the lead fills it in at the F1 gate)
+
+Each "after" cell should read "scrolls, chat stays, draft kept".
+
+| Terminal | Before (old `low`) | After, mouse on | After, `--no-mouse` |
+|---|---|---|---|
+| Terminal.app | | | |
+| iTerm2 | | | |
+| Ghostty | | | |
+| kitty | | | |
+| WezTerm | | | |
+| VS Code terminal | | | |
+| tmux, `mouse on` | | | |
+| tmux, `mouse off` | | | |
