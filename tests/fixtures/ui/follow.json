@@ -1,0 +1,156 @@
+{
+  "about": "Following the end of the transcript and the jump pill (plan-frontier 4.2; ui-spec 5.25, 7.6). Read by `Follow` in crates/low-app/src/ui/session/transcript.rs and by `FollowState` in apps/macos/Sources/LowModels/Transcript/Follow.swift; crates/low-view/tests/follow_vectors.rs checks the vectors against a reference model.",
+  "model": [
+    "Geometry in points: `content` is the transcript's height, `view` the viewport's, `offset` the viewport's top (left out: at the end). `from_end` = content - offset - view: how far the end is below the view's bottom.",
+    "Start: following when `from_end` <= follow_threshold, with the pill as the last rule says.",
+    "grow n: the content grows by n. While following (and not gliding) the view keeps the end in view (offset = content - view); otherwise the view does not move, and while paused n counts as content arrived since the pause.",
+    "scroll dy: the user scrolls by dy (negative is up), clamped to [0, content - view]. Any upward scroll pauses following at once (the count of arrived content starts from 0). A downward scroll that leaves `from_end` <= follow_threshold follows again.",
+    "bounce n: an overscroll bounce at the end: the view goes n past the end and springs back. Nothing changes; the spring back is not an upward scroll.",
+    "pending {below, in_view}: an approval or a question waits below the view (below) and whether its card is fully in view.",
+    "jump: the pill or End: following at once, and the app starts a glide to the end. glide dy: the glide moves the view by dy (not the user: following does not change). glide_end: the glide lands at the end.",
+    "The pill, after every event: never while a glide runs; otherwise shown when the end is more than max(pill_distance, pill_view_frac x view) below the view, or a pending card waits below not fully in view, or following is paused and more than one view of content has arrived since; once shown it stays until `from_end` <= follow_threshold."
+  ],
+  "follow_threshold": 24,
+  "pill_distance": 240,
+  "pill_view_frac": 0.4,
+  "cases": [
+    {
+      "name": "streams_while_following",
+      "about": "New content while following keeps the end in view; no pill.",
+      "view": 600,
+      "content": 600,
+      "start": {"following": true, "pill": false, "from_end": 0},
+      "steps": [
+        {"event": {"grow": 200}, "following": true, "pill": false, "from_end": 0},
+        {"event": {"grow": 200}, "following": true, "pill": false, "from_end": 0},
+        {"event": {"grow": 200}, "following": true, "pill": false, "from_end": 0},
+        {"event": {"grow": 200}, "following": true, "pill": false, "from_end": 0},
+        {"event": {"grow": 200}, "following": true, "pill": false, "from_end": 0}
+      ]
+    },
+    {
+      "name": "small_scroll_up_pauses_without_pill",
+      "about": "Any upward scroll pauses at once; near the end there is no pill, and content arriving does not move the view.",
+      "view": 600,
+      "content": 2000,
+      "start": {"following": true, "pill": false, "from_end": 0},
+      "steps": [
+        {"event": {"scroll": -100}, "following": false, "pill": false, "from_end": 100},
+        {"event": {"grow": 50}, "following": false, "pill": false, "from_end": 150},
+        {"event": {"grow": 50}, "following": false, "pill": false, "from_end": 200}
+      ]
+    },
+    {
+      "name": "far_from_the_end_shows_the_pill",
+      "about": "More than pill_distance (240) below the view: the pill.",
+      "view": 600,
+      "content": 2000,
+      "start": {"following": true, "pill": false, "from_end": 0},
+      "steps": [
+        {"event": {"scroll": -200}, "following": false, "pill": false, "from_end": 200},
+        {"event": {"scroll": -100}, "following": false, "pill": true, "from_end": 300}
+      ]
+    },
+    {
+      "name": "the_pill_stays_until_within_24",
+      "about": "Once shown, the pill stays until the end is back within follow_threshold, so it cannot flicker at the boundary; a downward scroll short of the end does not resume following.",
+      "view": 600,
+      "content": 2000,
+      "start": {"following": true, "pill": false, "from_end": 0},
+      "steps": [
+        {"event": {"scroll": -450}, "following": false, "pill": true, "from_end": 450},
+        {"event": {"scroll": 300}, "following": false, "pill": true, "from_end": 150},
+        {"event": {"scroll": 100}, "following": false, "pill": true, "from_end": 50},
+        {"event": {"scroll": 30}, "following": true, "pill": false, "from_end": 20}
+      ]
+    },
+    {
+      "name": "pill_distance_is_40_percent_of_a_tall_view",
+      "about": "In a 1000 pt view the distance is the larger of 240 and 40 % of the view: 400.",
+      "view": 1000,
+      "content": 3000,
+      "start": {"following": true, "pill": false, "from_end": 0},
+      "steps": [
+        {"event": {"scroll": -300}, "following": false, "pill": false, "from_end": 300},
+        {"event": {"scroll": -90}, "following": false, "pill": false, "from_end": 390},
+        {"event": {"scroll": -20}, "following": false, "pill": true, "from_end": 410}
+      ]
+    },
+    {
+      "name": "a_view_of_new_content_while_paused",
+      "about": "Following is paused and more than one view (600) of new content has arrived, though the end stays near.",
+      "view": 600,
+      "content": 1200,
+      "start": {"following": true, "pill": false, "from_end": 0},
+      "steps": [
+        {"event": {"scroll": -50}, "following": false, "pill": false, "from_end": 50},
+        {"event": {"grow": 100}, "following": false, "pill": false, "from_end": 150},
+        {"event": {"scroll": 100}, "following": false, "pill": false, "from_end": 50},
+        {"event": {"grow": 100}, "following": false, "pill": false, "from_end": 150},
+        {"event": {"scroll": 100}, "following": false, "pill": false, "from_end": 50},
+        {"event": {"grow": 100}, "following": false, "pill": false, "from_end": 150},
+        {"event": {"scroll": 100}, "following": false, "pill": false, "from_end": 50},
+        {"event": {"grow": 100}, "following": false, "pill": false, "from_end": 150},
+        {"event": {"scroll": 100}, "following": false, "pill": false, "from_end": 50},
+        {"event": {"grow": 100}, "following": false, "pill": false, "from_end": 150},
+        {"event": {"scroll": 100}, "following": false, "pill": false, "from_end": 50},
+        {"event": {"grow": 100}, "following": false, "pill": false, "from_end": 150},
+        {"event": {"scroll": 100}, "following": false, "pill": false, "from_end": 50},
+        {"event": {"grow": 100}, "following": false, "pill": true, "from_end": 150}
+      ]
+    },
+    {
+      "name": "a_request_waiting_below",
+      "about": "An approval waits below and its card is not fully in view: the pill, even near the end. It stays until the end is back within 24.",
+      "view": 600,
+      "content": 2000,
+      "start": {"following": true, "pill": false, "from_end": 0},
+      "steps": [
+        {"event": {"scroll": -100}, "following": false, "pill": false, "from_end": 100},
+        {"event": {"pending": {"below": true, "in_view": false}}, "following": false, "pill": true, "from_end": 100},
+        {"event": {"pending": {"below": true, "in_view": true}}, "following": false, "pill": true, "from_end": 100},
+        {"event": {"scroll": 100}, "following": true, "pill": false, "from_end": 0}
+      ]
+    },
+    {
+      "name": "no_pill_during_a_glide_the_app_started",
+      "about": "The pill (or End) starts a glide to the end: the pill goes at once and never shows while the glide runs, content arriving included.",
+      "view": 600,
+      "content": 5000,
+      "offset": 1000,
+      "start": {"following": false, "pill": true, "from_end": 3400},
+      "steps": [
+        {"event": {"jump": true}, "following": true, "pill": false, "from_end": 3400},
+        {"event": {"glide": 1200}, "following": true, "pill": false, "from_end": 2200},
+        {"event": {"grow": 300}, "following": true, "pill": false, "from_end": 2500},
+        {"event": {"glide": 1200}, "following": true, "pill": false, "from_end": 1300},
+        {"event": {"glide_end": true}, "following": true, "pill": false, "from_end": 0}
+      ]
+    },
+    {
+      "name": "an_overscroll_bounce_at_the_end",
+      "about": "An overscroll bounce at the end (the view goes past it and springs back) neither pauses following nor shows the pill.",
+      "view": 600,
+      "content": 2000,
+      "start": {"following": true, "pill": false, "from_end": 0},
+      "steps": [
+        {"event": {"bounce": 60}, "following": true, "pill": false, "from_end": 0},
+        {"event": {"grow": 100}, "following": true, "pill": false, "from_end": 0},
+        {"event": {"bounce": 30}, "following": true, "pill": false, "from_end": 0}
+      ]
+    },
+    {
+      "name": "following_resumes_at_the_end",
+      "about": "Scrolling back down to within 24 of the end follows again; new content then keeps the end in view.",
+      "view": 600,
+      "content": 2000,
+      "start": {"following": true, "pill": false, "from_end": 0},
+      "steps": [
+        {"event": {"scroll": -500}, "following": false, "pill": true, "from_end": 500},
+        {"event": {"grow": 200}, "following": false, "pill": true, "from_end": 700},
+        {"event": {"scroll": 690}, "following": true, "pill": false, "from_end": 10},
+        {"event": {"grow": 100}, "following": true, "pill": false, "from_end": 0}
+      ]
+    }
+  ]
+}
