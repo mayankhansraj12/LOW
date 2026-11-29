@@ -440,12 +440,29 @@ pub fn swift(t: &Tokens) -> String {
     let series: Vec<String> = t.chart.series.iter().map(|r| quoted(r)).collect();
     let _ = writeln!(
         o,
-        "    /// `[chart]`: the roles of a chart's series, in order, and of the rest.\n\
+        "    /// `[chart]`: the roles of a custom theme's chart series, in order, and of the\n\
+         \x20   /// rest.\n\
          \x20   public static let chartSeries: [String] = [{}]\n\
          \x20   public static let chartOther = {}\n",
         series.join(", "),
         quoted(&t.chart.other)
     );
+    o.push_str(
+        "    /// `[chart.themes]`: each built-in theme's own series colours, in order, and the\n\
+         \x20   /// rest's, `#rrggbb`.\n\
+         \x20   public static let chartThemes: [String: (series: [String], other: String)] = [\n",
+    );
+    for (name, c) in &t.chart.themes {
+        let series: Vec<String> = c.series.iter().map(|h| quoted(h)).collect();
+        let _ = writeln!(
+            o,
+            "        {}: (\n            series: [{}], other: {}\n        ),",
+            quoted(name),
+            series.join(", "),
+            quoted(&c.other)
+        );
+    }
+    o.push_str("    ]\n\n");
 
     o.push_str("    /// `[status]`: colour role and glyph of each session state.\n");
     o.push_str("    public static let status: [String: StatusStyle] = [\n");

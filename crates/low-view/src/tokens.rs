@@ -681,13 +681,41 @@ impl Syntax {
     }
 }
 
-/// `[chart]`: the roles that colour a chart's series, in order, and the series that
-/// gathers the rest.
+/// `[chart]`: the roles that colour a custom theme's chart series, in order, and the
+/// series that gathers the rest; and each built-in theme's own validated colours.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct ChartTokens {
     pub series: Vec<String>,
     pub other: String,
+    /// `[chart.themes.<name>]`, by theme name.
+    #[serde(default)]
+    pub themes: std::collections::BTreeMap<String, ChartColors>,
+}
+
+/// A built-in theme's chart colours, `#rrggbb`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
+pub struct ChartColors {
+    pub series: Vec<String>,
+    pub other: String,
+}
+
+impl ChartTokens {
+    /// The colours of a chart's series in order, and of the rest, for the theme `theme`
+    /// whose palette is `p`: a built-in theme's own, else the roles read from `p` (a role
+    /// the palette does not have reads as `text_muted`).
+    pub fn colors(&self, theme: &str, p: &Palette) -> (Vec<Rgb>, Rgb) {
+        let role = |r: &str| p.color(r).unwrap_or(p.base.text_muted);
+        if let Some(c) = self.themes.get(theme) {
+            let hex = |h: &str| Rgb::parse(h).unwrap_or(p.base.text_muted);
+            return (c.series.iter().map(|h| hex(h)).collect(), hex(&c.other));
+        }
+        (
+            self.series.iter().map(|r| role(r)).collect(),
+            role(&self.other),
+        )
+    }
 }
 
 /// How one session state is drawn.
@@ -1530,6 +1558,45 @@ mod tests {
         for role in t.chart.series.iter().chain([&t.chart.other]) {
             assert!(p.color(role).is_some(), "[chart]: {role}");
         }
+    }
+
+    /// The parts of the dataviz check that need no colour science: every built-in theme has
+    /// five distinct series and an `other` apart from them, and on a dark surface each
+    /// series and `other` stand out at 3:1 or more (the light theme's relief is the table
+    /// and the tooltip; tokens.toml has the CVD figures).
+    #[test]
+    fn every_built_in_theme_has_its_own_chart_colours() {
+        let t = Tokens::get();
+        assert_eq!(t.chart.series.len(), 5);
+        for name in theme::BUILTIN {
+            let c = t
+                .chart
+                .themes
+                .get(*name)
+                .unwrap_or_else(|| panic!("{name}"));
+            assert_eq!(c.series.len(), t.chart.series.len(), "{name}");
+            let p = Palette::resolve(&theme::builtin(name).unwrap());
+            let (series, other) = t.chart.colors(name, &p);
+            for (hex, rgb) in c.series.iter().zip(&series) {
+                assert_eq!(Rgb::parse(hex), Some(*rgb), "{name}: {hex}");
+            }
+            let mut all = series.clone();
+            all.push(other);
+            all.sort_by_key(|c| (c.0, c.1, c.2));
+            all.dedup();
+            assert_eq!(all.len(), 6, "{name}: the colours are not distinct");
+            if *name == "low-dark" || *name == "high-contrast" {
+                for c in &series {
+                    let r = contrast(*c, p.base.surface);
+                    assert!(r >= 3.0, "{name}: {} at {r:.2}:1", c.hex());
+                }
+            }
+        }
+        // A custom theme reads the roles.
+        let p = Palette::resolve(&theme::low_dark());
+        let (series, other) = t.chart.colors("my-theme", &p);
+        assert_eq!(series[0], p.base.accent);
+        assert_eq!(Some(other), p.color("border_strong"));
     }
 
     #[test]

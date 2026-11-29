@@ -275,9 +275,27 @@ public enum Tokens {
         "punct": "text_muted",
     ]
 
-    /// `[chart]`: the roles of a chart's series, in order, and of the rest.
+    /// `[chart]`: the roles of a custom theme's chart series, in order, and of the
+    /// rest.
     public static let chartSeries: [String] = ["accent", "success", "warning", "error", "code"]
     public static let chartOther = "border_strong"
+
+    /// `[chart.themes]`: each built-in theme's own series colours, in order, and the
+    /// rest's, `#rrggbb`.
+    public static let chartThemes: [String: (series: [String], other: String)] = [
+        "high-contrast": (
+            series: ["#7b87db", "#e24d8b", "#d28e05", "#00a888", "#e76624"], other: "#bdbdbd"
+        ),
+        "low-dark": (
+            series: ["#7b87db", "#e24d8b", "#d28e05", "#00a888", "#e76624"], other: "#6a6a76"
+        ),
+        "low-light": (
+            series: ["#3340c2", "#ee7fac", "#f2a600", "#00b894", "#f47230"], other: "#85858e"
+        ),
+        "mono": (
+            series: ["#ffffff", "#d0d0d0", "#a8a8a8", "#848484", "#646464"], other: "#333333"
+        ),
+    ]
 
     /// `[status]`: colour role and glyph of each session state.
     public static let status: [String: StatusStyle] = [

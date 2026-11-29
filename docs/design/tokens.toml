@@ -349,11 +349,43 @@ func = "user"
 comment = "thinking"
 punct = "text_muted"
 
-# The colours of a chart's series, in order (ui-spec.md, 6.13): roles, so custom themes
-# colour charts too. `other` is the series that gathers the rest.
+# The colours of a chart's series, in order (ui-spec.md, 3.3 and 6.13), and `other`, the
+# series that gathers the rest. A custom theme colours charts with the roles of `series`
+# and `other`; each built-in theme has its own validated list in [chart.themes.<name>].
 [chart]
 series = ["accent", "success", "warning", "error", "code"]
 other = "border_strong"
+
+# The built-in themes' series, checked with the dataviz skill's palette validator
+# (frontier S3; OKLab x100, Machado 2009 at severity 1, adjacent pairs, since series only
+# touch their neighbours in a stack): the lit ink first, then magenta, yellow, aqua and
+# orange, never a status colour's role. No other order of these hues keeps `other` (grey,
+# next to the last slot) apart under protanopia.
+#   low-dark on surface:  L 0.48-0.70, chroma >= 0.10, worst CVD dE 11.1, normal 21.1,
+#                         every slot >= 3:1; other vs orange CVD 14.0, normal 22.8
+#   high-contrast:        the same steps on #101010, every slot >= 3:1; other vs orange
+#                         CVD 18.0, normal 22.4
+#   low-light on white:   L 0.43-0.78, chroma >= 0.10, worst CVD dE 11.8, normal 20.5;
+#                         slots 2-5 are 2.0-2.9:1, so the chart is never the only place a
+#                         number is: the tooltip names every series and the table has them
+#   mono:                 one grey ramp, light to dark (an ordinal ramp: monotone, each
+#                         step >= 0.06 L apart, the darkest 3.2:1); identity comes from the
+#                         legend's order and the 2 pt gaps between segments
+[chart.themes.low-dark]
+series = ["#7b87db", "#e24d8b", "#d28e05", "#00a888", "#e76624"]
+other = "#6a6a76"
+
+[chart.themes.low-light]
+series = ["#3340c2", "#ee7fac", "#f2a600", "#00b894", "#f47230"]
+other = "#85858e"
+
+[chart.themes.high-contrast]
+series = ["#7b87db", "#e24d8b", "#d28e05", "#00a888", "#e76624"]
+other = "#bdbdbd"
+
+[chart.themes.mono]
+series = ["#ffffff", "#d0d0d0", "#a8a8a8", "#848484", "#646464"]
+other = "#333333"
 
 # Session status: colour role and glyph (ui-spec.md, section 5.9).
 [status]

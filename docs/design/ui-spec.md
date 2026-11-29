@@ -336,9 +336,16 @@ overridden. `docs/themes.md` gains this table and the `high_contrast` flag (W0).
 `[syntax]`: keyword `accent`, string `success`, number `warning`, type `tool`, function
 `user`, comment `thinking` (italic), punctuation `text_muted`; everything else `code`.
 
-**Chart colours.** `[chart] series` lists the roles of a chart's series in order (`accent`,
-`success`, `warning`, `error`, `code`); `other` (`border_strong`) gathers the rest. They are
-roles, so custom themes colour charts too.
+**Chart colours.** Each built-in theme has its own five series colours and `other`, the
+series that gathers the rest (`[chart.themes.<name>]`): the lit ink first, then magenta,
+yellow, aqua and orange, never a status colour, checked with the dataviz palette validator
+for colour-blind and normal vision between neighbours (stacks only touch neighbours), the
+lightness band and chroma of their mode, and contrast; tokens.toml has the figures. On the
+light theme slots 2 to 5 are below 3:1 on white, so a chart is never the only place a
+number is (the tooltip names every series; the table has them). `mono` is one grey ramp,
+told apart by the legend's order and the 2 pt gaps. A custom theme colours charts with the
+roles of `[chart] series` (`accent`, `success`, `warning`, `error`, `code`) and `other`
+(`border_strong`).
 
 **Rules of use.**
 
