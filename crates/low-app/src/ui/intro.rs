@@ -256,7 +256,11 @@ impl Intro {
         // The solid mark and, once it docks, the wordmark beside it.
         let k = dock_progress(e - LOCK);
         let place = Place::lerp(big, docked, k);
-        let fading = if dock.is_some() { 1.0 } else { (1.0 - k).max(0.0) };
+        let fading = if dock.is_some() {
+            1.0
+        } else {
+            (1.0 - k).max(0.0)
+        };
         if solid > 0.0 {
             let word = ((e - LOCK) / 0.25).clamp(0.0, 1.0);
             paint_mark(painter, place, c.text_strong.gamma_multiply(solid * fading));
