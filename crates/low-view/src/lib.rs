@@ -1,7 +1,9 @@
-//! Shared view-model for the LOW interfaces: themes, design tokens, markdown, transcript
-//! state and slash commands. Frontends (TUI, GUI) only translate input and draw.
+//! Shared view-model for the LOW interfaces: themes, design tokens, the brand's geometry,
+//! markdown, transcript state and slash commands. Frontends (TUI, GUI) only translate input
+//! and draw.
 
 pub mod app;
+pub mod brand;
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
 pub mod format;

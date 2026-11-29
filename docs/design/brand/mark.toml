@@ -1,0 +1,101 @@
+# LOW's mark and wordmark: the one source of the brand's geometry.
+#
+# Traced from `low-logo.png` beside this file (the owner's 2172 x 724 brand image, ink on
+# transparent), measured with sub-pixel edges to about +/-0.5 source px.
+#
+# Unit: 1.0 is the mark's width (658.04 source px). Origin: the mark's top-left corner,
+# y grows down. Circles stay circles in this unit.
+#
+#   crates/low-view/src/brand.rs              embeds this file (`low_view::brand::MARK`)
+#   xtask/src/brandicon.rs                    draws the app icon from it
+#   cargo run -p low-view --example design_tokens -- brand
+#                                             writes [icons.logo] in tokens.toml,
+#                                             Brand.generated.swift and logo-dots.json
+#
+# The dot maps (DOTS_1X, DOTS_2X in brand.rs) are hand-tuned from this vector; a test keeps
+# every lit dot inside it and every dark dot outside it, with 0.6 of the pitch to spare.
+
+version = 1
+
+# The colours of the brand image: ink on paper. The source itself is transparent.
+ink = "#15151f"
+paper = "#ffffff"
+
+# The mark's box.
+[mark]
+width = 1.0
+height = 0.4475
+
+# The upper bar: a full pill (its radius is half its height).
+[upper]
+x0 = 0.0106
+y0 = 0.0
+x1 = 0.6372
+y1 = 0.1874
+radius = 0.0937
+
+# The lower bar: a rounded rectangle, not quite a pill (a pill would have 0.1099).
+[lower]
+x0 = 0.0
+y0 = 0.2276
+x1 = 1.0
+y1 = 0.4475
+radius = 0.1049
+
+# The light: a hole cut through the lower bar. Not concentric with the bar's right cap
+# (that centre is at x 0.8951).
+[hole]
+cx = 0.8760
+cy = 0.3360
+r = 0.0579
+
+# The same mark hinted to the 16 x 16 icon grid (`[icons.logo]`, and the app icon at 16
+# and 24 px): edges on quarter units, the gap opened to 0.75 and the hole widened to 1.1 so
+# both survive at 16 pt.
+[grid16.upper]
+x0 = 0.25
+y0 = 4.5
+x1 = 10.25
+y1 = 7.5
+radius = 1.5
+
+[grid16.lower]
+x0 = 0.0
+y0 = 8.25
+x1 = 16.0
+y1 = 11.75
+radius = 1.65
+
+[grid16.hole]
+cx = 14.0
+cy = 10.0
+r = 1.1
+
+# The wordmark "low", in the mark's unit and origin. It sits 0.159 to the right of the
+# mark; the mark's bottom is 0.0056 above the baseline.
+[wordmark]
+baseline = 0.4531
+x_height_top = 0.0348
+ascender_top = -0.0896
+box = [1.1588, -0.0896, 2.5075, 0.4703]
+
+# l: a rectangle.
+[wordmark.l]
+x0 = 1.1588
+y0 = -0.0896
+x1 = 1.2827
+y1 = 0.4531
+
+# o: a ring, the even-odd fill of two ellipses.
+[wordmark.o]
+outer = { cx = 1.5633, cy = 0.2471, rx = 0.2406, ry = 0.2232 }
+inner = { cx = 1.5613, cy = 0.2486, rx = 0.1054, ry = 0.1111 }
+
+# w: one polygon of 14 points.
+[wordmark.w]
+points = [
+  [1.8191, 0.0348], [1.9346, 0.0348], [2.0045, 0.2828], [2.0956, 0.0348],
+  [2.2081, 0.0348], [2.2871, 0.2828], [2.3677, 0.0348], [2.5075, 0.0348],
+  [2.3631, 0.4531], [2.2218, 0.4531], [2.1458, 0.2220], [2.0668, 0.4531],
+  [1.9270, 0.4531], [1.7932, 0.0348],
+]

@@ -1,48 +1,77 @@
-//! Writes the design tokens of `docs/design/tokens.toml` for the macOS app and for the
-//! mockups (ui-spec.md, 3.1):
+//! Writes the design tokens of `docs/design/tokens.toml` and the brand of
+//! `docs/design/brand/mark.toml` for the macOS app, the mockups and the tests
+//! (ui-spec.md, 3.1 and 3.9):
 //!
 //! ```text
 //! cargo run -p low-view --example design_tokens -- swift   # prints Tokens.generated.swift
 //! cargo run -p low-view --example design_tokens -- css     # prints mockups/tokens.css
-//! cargo run -p low-view --example design_tokens -- write   # writes both files in place
+//! cargo run -p low-view --example design_tokens -- brand   # writes the brand's files in place
+//! cargo run -p low-view --example design_tokens -- write   # writes every file in place
 //! ```
 //!
-//! `tests/design_tokens.rs` fails when the checked-in files differ from this output.
+//! The brand's files are `[icons.logo]` in `tokens.toml`, `Brand.generated.swift` and
+//! `tests/fixtures/ui/logo-dots.json`. `tests/design_tokens.rs` fails when a checked-in file
+//! differs from this output.
 
+use low_view::brand::{self, DotMap, MARK, Mark};
 use low_view::theme::{self, AppColors, BUILTIN, Colors};
 use low_view::tokens::{IconPaths, Palette, TokenValue, Tokens};
 use low_view::{Layer, Rgb};
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Where the generated files go, from the repository's root.
 pub const SWIFT_PATH: &str = "apps/macos/Sources/LowUI/Design/Tokens.generated.swift";
 pub const CSS_PATH: &str = "docs/design/mockups/tokens.css";
+pub const TOKENS_PATH: &str = "docs/design/tokens.toml";
+pub const BRAND_SWIFT_PATH: &str = "apps/macos/Sources/LowUI/Design/Brand.generated.swift";
+pub const DOTS_PATH: &str = "tests/fixtures/ui/logo-dots.json";
 
-/// The command that writes both files.
+/// The command that writes every file.
 pub const COMMAND: &str = "cargo run -p low-view --example design_tokens -- write";
+/// The command that writes the brand's files.
+pub const BRAND_COMMAND: &str = "cargo run -p low-view --example design_tokens -- brand";
 
 fn main() {
     let tokens = Tokens::get();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     match std::env::args().nth(1).as_deref() {
         Some("swift") => print!("{}", swift(tokens)),
         Some("css") => print!("{}", css(tokens)),
+        Some("brand") => write_all(&root, &brand_files(&root, &MARK)),
         Some("write") => {
-            let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-            for (path, text) in [(SWIFT_PATH, swift(tokens)), (CSS_PATH, css(tokens))] {
-                let path = root.join(path);
-                if let Some(dir) = path.parent() {
-                    std::fs::create_dir_all(dir).expect("create the folder");
-                }
-                std::fs::write(&path, text).expect("write the file");
-                eprintln!("wrote {}", path.display());
-            }
+            let mut files = brand_files(&root, &MARK);
+            files.push((SWIFT_PATH, swift(tokens)));
+            files.push((CSS_PATH, css(tokens)));
+            write_all(&root, &files);
         }
         _ => {
-            eprintln!("usage: design_tokens swift|css|write");
+            eprintln!("usage: design_tokens swift|css|brand|write");
             std::process::exit(2);
         }
     }
+}
+
+fn write_all(root: &Path, files: &[(&str, String)]) {
+    for (path, text) in files {
+        let path = root.join(path);
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).expect("create the folder");
+        }
+        std::fs::write(&path, text).expect("write the file");
+        eprintln!("wrote {}", path.display());
+    }
+}
+
+/// The brand's three files: `tokens.toml` with its `[icons.logo]` block written from the
+/// mark, `Brand.generated.swift` and `logo-dots.json`.
+pub fn brand_files(root: &Path, mark: &Mark) -> Vec<(&'static str, String)> {
+    let tokens = std::fs::read_to_string(root.join(TOKENS_PATH)).expect("read tokens.toml");
+    vec![
+        (TOKENS_PATH, with_logo(&tokens, mark)),
+        (BRAND_SWIFT_PATH, brand_swift(mark)),
+        (DOTS_PATH, logo_dots(mark)),
+    ]
 }
 
 /// `text_muted`, `low-dark` -> `textMuted`, `lowDark`.
@@ -760,4 +789,252 @@ pub fn css(t: &Tokens) -> String {
     }
     o.push_str("}\n");
     o
+}
+
+// ---------------------------------------------------------------------------------------
+// The brand
+
+/// The `[icons.logo]` block of `tokens.toml`, generated from the mark's 16 grid.
+pub fn logo_block(mark: &Mark) -> String {
+    format!(
+        "[icons.logo]\n\
+         sf = \"\"\n\
+         # Generated from docs/design/brand/mark.toml ([grid16]) by\n\
+         #     {BRAND_COMMAND}\n\
+         # The hinted mark as convex pieces that overlap where they meet (low_view::brand).\n\
+         fill = \"{}\"\n",
+        brand::logo_fill_path(mark)
+    )
+}
+
+/// `tokens.toml` with its `[icons.logo]` block, up to the next blank line, replaced by
+/// [`logo_block`].
+pub fn with_logo(tokens: &str, mark: &Mark) -> String {
+    let start = tokens
+        .find("[icons.logo]\n")
+        .expect("tokens.toml has [icons.logo]");
+    let end = start + tokens[start..].find("\n\n").expect("a blank line after it") + 1;
+    format!("{}{}{}", &tokens[..start], logo_block(mark), &tokens[end..])
+}
+
+fn swift_num(v: f32) -> String {
+    let s = format!("{v}");
+    if s.contains('.') { s } else { format!("{s}.0") }
+}
+
+fn swift_rect(x0: f32, y0: f32, x1: f32, y1: f32) -> String {
+    format!(
+        "CGRect(x: {}, y: {}, width: {}, height: {})",
+        swift_num(round4(x0)),
+        swift_num(round4(y0)),
+        swift_num(round4(x1 - x0)),
+        swift_num(round4(y1 - y0))
+    )
+}
+
+/// A difference of two four-decimal values, without the float's noise.
+fn round4(v: f32) -> f32 {
+    (v * 10_000.0).round() / 10_000.0
+}
+
+fn swift_map(o: &mut String, name: &str, doc: &str, map: &DotMap) {
+    let _ = writeln!(o, "    /// {doc}");
+    let _ = writeln!(o, "    public static let {name}: [String] = [");
+    for line in &map.lines {
+        let _ = writeln!(o, "        {},", quoted(line));
+    }
+    o.push_str("    ]\n");
+}
+
+/// `Brand.generated.swift`: the mark's geometry, two shapes that draw it and the wordmark,
+/// and the dot maps.
+pub fn brand_swift(m: &Mark) -> String {
+    let mut o = String::new();
+    o.push_str(
+        "// swift-format-ignore-file\n\
+         //\n\
+         // Generated from docs/design/brand/mark.toml by\n",
+    );
+    let _ = writeln!(o, "//     {BRAND_COMMAND}");
+    o.push_str(
+        "// Do not edit by hand. A Rust test fails when this file differs from the generator.\n\
+         \n\
+         import SwiftUI\n\
+         \n\
+         /// LOW's mark and wordmark (ui-spec 3.9), in the mark's unit: 1 is the mark's width and y\n\
+         /// grows down. `BrandMark` and `BrandWordmark` draw them; fill both with `Brand.fill`.\n\
+         public enum Brand {\n",
+    );
+    let ink = m.ink_rgb();
+    let _ = writeln!(o, "    /// The brand's ink.");
+    let _ = writeln!(o, "    public static let ink = {}", swift_rgb(ink));
+    let _ = writeln!(o, "    /// The mark's height over its width.");
+    let _ = writeln!(
+        o,
+        "    public static let aspect: CGFloat = {}",
+        swift_num(m.mark.height / m.mark.width)
+    );
+    for (name, doc, b) in [
+        ("upper", "The upper bar, a full pill.", m.upper),
+        ("lower", "The lower bar.", m.lower),
+    ] {
+        let _ = writeln!(o, "    /// {doc}");
+        let _ = writeln!(
+            o,
+            "    public static let {name} = {}",
+            swift_rect(b.x0, b.y0, b.x1, b.y1)
+        );
+        let _ = writeln!(
+            o,
+            "    public static let {name}Radius: CGFloat = {}",
+            swift_num(b.radius)
+        );
+    }
+    let h = m.hole;
+    let _ = writeln!(o, "    /// The light: the hole through the lower bar.");
+    let _ = writeln!(
+        o,
+        "    public static let hole = CGPoint(x: {}, y: {})",
+        swift_num(h.cx),
+        swift_num(h.cy)
+    );
+    let _ = writeln!(
+        o,
+        "    public static let holeRadius: CGFloat = {}",
+        swift_num(h.r)
+    );
+    let w = &m.wordmark;
+    let [bx0, by0, bx1, by1] = w.bounds;
+    let _ = writeln!(
+        o,
+        "    /// The wordmark's box, in the mark's unit and origin."
+    );
+    let _ = writeln!(
+        o,
+        "    public static let wordmarkBox = {}",
+        swift_rect(bx0, by0, bx1, by1)
+    );
+    let _ = writeln!(o, "    /// The wordmark's baseline.");
+    let _ = writeln!(
+        o,
+        "    public static let baseline: CGFloat = {}",
+        swift_num(w.baseline)
+    );
+    let l = w.l;
+    let _ = writeln!(o, "    /// The l: a rectangle.");
+    let _ = writeln!(
+        o,
+        "    public static let wordmarkL = {}",
+        swift_rect(l.x0, l.y0, l.x1, l.y1)
+    );
+    for (name, e) in [("wordmarkOOuter", w.o.outer), ("wordmarkOInner", w.o.inner)] {
+        let _ = writeln!(
+            o,
+            "    public static let {name} = {}",
+            swift_rect(e.cx - e.rx, e.cy - e.ry, e.cx + e.rx, e.cy + e.ry)
+        );
+    }
+    let pts: Vec<String> =
+        w.w.points
+            .iter()
+            .map(|[x, y]| format!("CGPoint(x: {}, y: {})", swift_num(*x), swift_num(*y)))
+            .collect();
+    let _ = writeln!(o, "    /// The w: one polygon.");
+    let _ = writeln!(o, "    public static let wordmarkW: [CGPoint] = [");
+    for chunk in pts.chunks(2) {
+        let _ = writeln!(o, "        {},", chunk.join(", "));
+    }
+    o.push_str("    ]\n");
+    o.push_str(
+        "    /// Even-odd, so the hole and the o's counter are cut out.\n\
+         \x20   public static let fill = FillStyle(eoFill: true, antialiased: true)\n",
+    );
+    swift_map(
+        &mut o,
+        "dots1x",
+        "The terminal's dot map, `#` lit: one dot is two columns by one row.",
+        &DotMap::one(),
+    );
+    swift_map(
+        &mut o,
+        "dots2x",
+        "The apps' dot map, `#` lit, for the launch animation and the new-session state.",
+        &DotMap::two(),
+    );
+    o.push_str(
+        "\n\
+         \x20   /// `unit` in the mark's unit, scaled by `scale` from `origin`.\n\
+         \x20   static func place(_ unit: CGRect, _ origin: CGPoint, _ scale: CGFloat) -> CGRect {\n\
+         \x20       CGRect(\n\
+         \x20           x: origin.x + unit.minX * scale, y: origin.y + unit.minY * scale,\n\
+         \x20           width: unit.width * scale, height: unit.height * scale)\n\
+         \x20   }\n\
+         }\n\
+         \n\
+         /// The mark, as large as fits the rect it is given, centred. Fill it with `Brand.fill`.\n\
+         public struct BrandMark: Shape {\n\
+         \x20   public init() {}\n\
+         \n\
+         \x20   public func path(in rect: CGRect) -> Path {\n\
+         \x20       let s = min(rect.width, rect.height / Brand.aspect)\n\
+         \x20       let origin = CGPoint(x: rect.midX - s / 2, y: rect.midY - s * Brand.aspect / 2)\n\
+         \x20       var p = Path()\n\
+         \x20       for (bar, radius) in [(Brand.upper, Brand.upperRadius), (Brand.lower, Brand.lowerRadius)] {\n\
+         \x20           p.addRoundedRect(\n\
+         \x20               in: Brand.place(bar, origin, s), cornerSize: CGSize(width: radius * s, height: radius * s))\n\
+         \x20       }\n\
+         \x20       let r = Brand.holeRadius\n\
+         \x20       let hole = CGRect(x: Brand.hole.x - r, y: Brand.hole.y - r, width: 2 * r, height: 2 * r)\n\
+         \x20       p.addEllipse(in: Brand.place(hole, origin, s))\n\
+         \x20       return p\n\
+         \x20   }\n\
+         }\n\
+         \n\
+         /// The wordmark \"low\", as large as fits the rect it is given, centred. Fill it with\n\
+         /// `Brand.fill`.\n\
+         public struct BrandWordmark: Shape {\n\
+         \x20   public init() {}\n\
+         \n\
+         \x20   public func path(in rect: CGRect) -> Path {\n\
+         \x20       let box = Brand.wordmarkBox\n\
+         \x20       let s = min(rect.width / box.width, rect.height / box.height)\n\
+         \x20       let origin = CGPoint(\n\
+         \x20           x: rect.midX - s * (box.midX), y: rect.midY - s * (box.midY))\n\
+         \x20       var p = Path()\n\
+         \x20       p.addRect(Brand.place(Brand.wordmarkL, origin, s))\n\
+         \x20       p.addEllipse(in: Brand.place(Brand.wordmarkOOuter, origin, s))\n\
+         \x20       p.addEllipse(in: Brand.place(Brand.wordmarkOInner, origin, s))\n\
+         \x20       p.addLines(Brand.wordmarkW.map { CGPoint(x: origin.x + $0.x * s, y: origin.y + $0.y * s) })\n\
+         \x20       p.closeSubpath()\n\
+         \x20       return p\n\
+         \x20   }\n\
+         }\n",
+    );
+    o
+}
+
+/// `tests/fixtures/ui/logo-dots.json`: both dot maps with their sizes, for the apps' and the
+/// terminal's tests.
+pub fn logo_dots(mark: &Mark) -> String {
+    let map = |m: &DotMap| {
+        serde_json::json!({
+            "cols": m.cols,
+            "rows": m.rows,
+            "count": m.count(),
+            "pitch": (f64::from(m.pitch(mark)) * 1e6).round() / 1e6,
+            "map": m.lines,
+        })
+    };
+    let v = serde_json::json!({
+        "note": format!(
+            "The dot maps of low_view::brand (DOTS_1X, DOTS_2X), written by `{BRAND_COMMAND}`. \
+             Dot centres are ((col + 0.5) * pitch, top + (row + 0.5) * pitch) in mark.toml's \
+             unit, with the rows centred on the mark's height. Every lit dot is inside the \
+             mark grown by 0.6 of the pitch, every dark one outside it shrunk by as much."
+        ),
+        "tolerance": 0.6,
+        "1x": map(&DotMap::one()),
+        "2x": map(&DotMap::two()),
+    });
+    serde_json::to_string_pretty(&v).expect("json") + "\n"
 }
