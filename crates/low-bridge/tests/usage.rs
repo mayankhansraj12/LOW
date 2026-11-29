@@ -166,6 +166,39 @@ fn diff(path: &str, f: &Value, h: &Value, out: &mut Vec<String>) {
     }
 }
 
+/// The figures plan-frontier 5.3 added to summaries and pages. `usage.jsonl` was recorded
+/// before them and `usage_cache.jsonl` checks them, so where the fixture leaves one out the
+/// host's is dropped before the two are compared.
+const LATER: [&str; 7] = [
+    "cache_expect",
+    "saved_usd",
+    "ttft_ms",
+    "out_tps",
+    "cache_misses",
+    "series_groups",
+    "groups",
+];
+
+/// `h` without the [`LATER`] keys that `f`, the fixture's value at the same place, lacks.
+fn drop_later(f: &Value, h: &mut Value) {
+    match (f, h) {
+        (Value::Object(a), Value::Object(b)) => {
+            b.retain(|k, _| a.contains_key(k) || !LATER.contains(&k.as_str()));
+            for (k, x) in a {
+                if let Some(y) = b.get_mut(k) {
+                    drop_later(x, y);
+                }
+            }
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            for (x, y) in a.iter().zip(b.iter_mut()) {
+                drop_later(x, y);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// A day `n` days before today, local.
 fn ago(n: i64) -> String {
     low_core::usage::day_of(low_core::usage::now_ms() - n * 86_400_000)
@@ -468,7 +501,9 @@ async fn the_usage_fixture_replays_against_the_host() {
             assert!(names_last(&got["result"]), "{}", got["result"]["next"]);
         }
         let mut d = Vec::new();
-        diff("", &norm(&want, &root), &norm(&got, &root), &mut d);
+        let mut later = got.clone();
+        drop_later(&want, &mut later);
+        diff("", &norm(&want, &root), &norm(&later, &root), &mut d);
         diffs.extend(d.into_iter().map(|x| {
             let x = x
                 .strip_prefix("result.")
