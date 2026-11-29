@@ -91,6 +91,10 @@ impl Paths {
     pub fn trust_file(&self) -> PathBuf {
         self.state.join("trust.toml")
     }
+    /// The projects where "Allow everything" was confirmed (`crate::acks`).
+    pub fn acks_file(&self) -> PathBuf {
+        self.state.join("acks.toml")
+    }
     /// Where a running app listens for `low app` and `/app` (Unix; Windows uses the
     /// named pipe `\\.\pipe\low-app-<user>` instead).
     pub fn app_socket(&self) -> PathBuf {
@@ -129,6 +133,7 @@ mod tests {
         let p = resolve(&[("LOW_HOME", "/tmp/lowhome"), ("XDG_CONFIG_HOME", "/x")]);
         assert_eq!(p.config, PathBuf::from("/tmp/lowhome/config"));
         assert_eq!(p.state, PathBuf::from("/tmp/lowhome/state"));
+        assert_eq!(p.acks_file(), PathBuf::from("/tmp/lowhome/state/acks.toml"));
     }
 
     #[cfg(not(windows))]
