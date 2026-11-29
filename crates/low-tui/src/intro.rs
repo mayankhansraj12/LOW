@@ -10,7 +10,7 @@
 //! |---|---|---|
 //! | Assemble | 0–1.20 s | `·` below half way, `•` below 0.9, `●` after, with two trailing `·`; `text_disabled` → `text_muted` → `text` |
 //! | Lock | 1.20–1.45 s | Every dot `●`, stepping `text_muted` → `text` → `text_strong`; the hole's ring lights in `accent` half way |
-//! | Dock | 1.45–1.90 s | On a Braille canvas (2 x 4 sub-dots a cell) each dot glides on `in_out` to its place in the header's mark, the ring into the light; "low" types in beside it; the last tenth holds the header's mark itself |
+//! | Dock | 1.45–1.90 s | On a Braille canvas (2 x 4 sub-dots a cell) each dot glides on `in_out` to its place in the header's mark, in the header's colours, the ring into the light; "low" types in beside it; the last tenth holds the header's mark itself, cell for cell |
 //! | Reveal | 1.90–2.00 s | The interface, dim, then normal on the last frame |
 //!
 //! 30 frames a second (15 over SSH), 60 frames (30). Smaller than 64 x 20: the mini form,
@@ -217,15 +217,30 @@ fn dock_paths(
             } else if ascii {
                 [if upper { 1.0 } else { 2.0 }, 0.0]
             } else {
+                // The header's sub-dot under the dot, kept inside the ones its bar lights,
+                // so the last step is the header's glyphs exactly.
+                let (lo, hi) = header_span(if upper { &mark.upper } else { &mark.lower });
                 let k = ((x / mark.mark.width) * 2.0 * crate::mark::CELLS as f32).floor();
-                [
-                    sx + k.min(2.0 * crate::mark::CELLS as f32 - 1.0),
-                    if upper { 0.0 } else { 2.0 },
-                ]
+                [sx + k.clamp(lo, hi), if upper { 0.0 } else { 2.0 }]
             };
             [from, to]
         })
         .collect()
+}
+
+/// The first and last of the header's sub-dot columns that a bar lights, as
+/// `mark::bars` decides it: those whose centre is inside the bar.
+fn header_span(bar: &low_view::brand::Bar) -> (f32, f32) {
+    let mark = &low_view::brand::MARK;
+    let dots = 2 * crate::mark::CELLS;
+    let lit: Vec<usize> = (0..dots)
+        .filter(|&k| {
+            let x = (k as f32 + 0.5) / dots as f32 * mark.mark.width;
+            bar.x0 <= x && x <= bar.x1
+        })
+        .collect();
+    let first = lit.first().copied().unwrap_or(0) as f32;
+    (first, lit.last().copied().unwrap_or(dots - 1) as f32)
 }
 
 impl Intro {
@@ -451,40 +466,56 @@ impl Intro {
     /// The mark on its way to the header, `frac` of the way through the dock: each dot
     /// glides from its place in the matrix to its place in the header's mark (the upper
     /// bar on the cell's first row of sub-dots, the lower on its third, the ring into the
-    /// light's cell), drawn on a Braille canvas, large dots as 2 x 2 sub-dots. The last
-    /// tenth holds the header's mark itself, so the reveal changes nothing under it.
+    /// light's cell), drawn on a Braille canvas, large dots as 2 x 2 sub-dots, in the
+    /// header's own colours. The last tenth holds the header's mark itself, cell for cell
+    /// as the header draws it, so the reveal changes nothing under it.
     fn draw_dock(&self, out: &mut Writes, pal: &Palette, frac: f32) {
         let p = Curve::in_out().at((frac / 0.9).clamp(0.0, 1.0));
-        let st = if pal.mono() {
-            Style::new().add_modifier(Modifier::BOLD)
-        } else {
-            pal.strong()
-        }
-        .patch(bg(pal));
-        let ring = if pal.mono() {
-            st
-        } else {
-            pal.accent().patch(bg(pal))
-        };
-        let word = st.add_modifier(Modifier::BOLD);
         if p >= 1.0 {
-            // The header's mark, its light lit, and "low".
-            let bars = if self.ascii {
-                crate::mark::ASCII_BARS.to_string()
-            } else {
-                crate::mark::bars(crate::mark::CELLS)
-            };
-            let mut x = 1;
-            for c in bars.chars() {
+            for (x, c, st) in self.header(pal) {
                 out.put(x, 0, c, st);
-                x += 1;
-            }
-            out.put(x, 0, if self.ascii { '*' } else { '●' }, ring);
-            for (n, c) in "low".chars().enumerate() {
-                out.put(x + 2 + n as u16, 0, c, word);
             }
             return;
         }
+        self.glide(out, pal, p);
+    }
+
+    /// The header's mark at rest, as `render::draw_header` draws it: a space, the bars in
+    /// `text`, the light's ring in `text_muted`, a space and "low" in bold `text`. Each
+    /// cell's column, glyph and style.
+    fn header(&self, pal: &Palette) -> Vec<(u16, char, Style)> {
+        let bars = if self.ascii {
+            crate::mark::ASCII_BARS.to_string()
+        } else {
+            crate::mark::bars(crate::mark::CELLS)
+        };
+        let text = pal.text().patch(bg(pal));
+        let light = crate::mark::light(crate::mark::Light::Idle, self.ascii);
+        let mut cells: Vec<(u16, char, Style)> = Vec::new();
+        cells.push((0, ' ', text));
+        cells.extend(bars.chars().map(|c| (0, c, text)));
+        cells.extend(light.chars().map(|c| (0, c, pal.muted().patch(bg(pal)))));
+        let word = text.add_modifier(Modifier::BOLD);
+        cells.extend(" low ".chars().map(|c| (0, c, word)));
+        for (x, cell) in cells.iter_mut().enumerate() {
+            cell.0 = x as u16;
+        }
+        cells
+    }
+
+    /// The dots `p` of the way (0 to 1, eased) from the matrix to the header's mark.
+    fn glide(&self, out: &mut Writes, pal: &Palette, p: f32) {
+        let st = pal.text().patch(bg(pal));
+        // The ring keeps the lock's `accent` for the first half, then takes the light's
+        // colour at rest, so it lands as the header's light.
+        let ring = if pal.mono() {
+            st
+        } else if p < 0.5 {
+            pal.accent().patch(bg(pal))
+        } else {
+            pal.muted().patch(bg(pal))
+        };
+        let word = st.add_modifier(Modifier::BOLD);
         let (sx, sy) = self.sub;
         // Dots spaced four sub-dots apart at first: each a 2 x 2 block until they close up.
         let spacing = 2.0 * sx as f32 * (1.0 - p) + 0.4 * p;
@@ -493,6 +524,9 @@ impl Intro {
         // Per cell: its bits, and whether a dot off the ring is among them.
         let mut bits = vec![0u32; w * h];
         let mut plain = vec![false; w * h];
+        // In ASCII, which of the header's cells the dots in a cell are bound for (1 the
+        // upper bar, 2 the lower, 4 the light), so they land as `=`, `-` and the light.
+        let mut bound = vec![0u8; w * h];
         let (mut right, mut rows) = (0f32, 0f32);
         for (i, d) in self.dock.iter().enumerate() {
             let x = d[0][0] + (d[1][0] - d[0][0]) * p;
@@ -517,6 +551,11 @@ impl Intro {
                         braille_bit(px as usize % sx, py as usize % sy)
                     };
                     plain[at] |= !self.ring[i];
+                    bound[at] |= match d[1][0] as u32 {
+                        1 => 1,
+                        2 => 2,
+                        _ => 4,
+                    };
                 }
             }
         }
@@ -524,10 +563,15 @@ impl Intro {
             if b == 0 {
                 continue;
             }
-            let c = if self.ascii {
-                '#'
-            } else {
+            let c = if !self.ascii {
                 char::from_u32(0x2800 + b).unwrap_or(' ')
+            } else {
+                match bound[at] {
+                    1 => '=',
+                    2 => '-',
+                    4 => 'o',
+                    _ => '#',
+                }
             };
             let style = if plain[at] { st } else { ring };
             out.put((at % w) as u16, (at / w) as u16, c, style);
@@ -768,6 +812,94 @@ mod tests {
             );
             assert_ne!(buf[(1, 0)].symbol(), " ");
         }
+    }
+
+    /// The glide's last step puts every dot on the header's own cells: the bars' Braille
+    /// glyphs exactly, the ring in the light's cell, "low" where the header has it.
+    #[test]
+    fn the_glide_lands_on_the_header_s_cells() {
+        let pal = Palette::new(low_view::theme::low_dark());
+        for ascii in [false, true] {
+            let it = Intro::new(80, 24, Env { fps: FPS, ascii }).unwrap();
+            let header: String = it.header(&pal).iter().map(|c| c.1).collect();
+            let mut buf = Buffer::empty(Rect::new(0, 0, 80, 24));
+            let area = buf.area;
+            it.glide(
+                &mut Writes {
+                    buf: &mut buf,
+                    n: 0,
+                    area,
+                },
+                &pal,
+                1.0,
+            );
+            let rows = text(&buf);
+            let bars = header.chars().count() - " ◦ low ".chars().count();
+            let landed: String = rows[0].chars().skip(1).take(bars).collect();
+            let want: String = header.chars().skip(1).take(bars).collect();
+            assert_eq!(landed, want, "ascii {ascii}");
+            assert_ne!(buf[(1 + bars as u16, 0)].symbol(), " ", "the light's cell");
+            let word: String = rows[0].chars().skip(bars + 3).take(3).collect();
+            assert_eq!(word, "low");
+            assert!(rows[1..].iter().all(|l| l.trim().is_empty()), "{rows:#?}");
+        }
+    }
+
+    /// From the hold on, the header's mark cells are the header's, glyph and style: the
+    /// reveal only dims them, and the interface's own header row is the same cells.
+    #[test]
+    fn the_hold_is_the_header_cell_for_cell() {
+        let pal = Palette::new(low_view::theme::low_dark());
+        let mut it = Intro::new(80, 24, env()).unwrap();
+        while it.time_of(it.frame() + 1) < DOCK {
+            it.step();
+        }
+        let mut buf = Buffer::empty(Rect::new(0, 0, 80, 24));
+        it.paint(&mut buf, &pal);
+        assert!(
+            text(&buf)[0].starts_with(" ⠭⠭⠭⠤⠤◦ low "),
+            "{:?}",
+            text(&buf)[0]
+        );
+        let bg = bg(&pal);
+        let look = |x: u16| {
+            let c = &buf[(x, 0)];
+            (c.fg, c.bg, c.modifier)
+        };
+        let want = |st: Style| (st.fg.unwrap(), st.bg.unwrap(), st.add_modifier);
+        assert_eq!(look(1), want(pal.text().patch(bg)));
+        assert_eq!(look(6), want(pal.muted().patch(bg)));
+        assert_eq!(
+            look(8),
+            want(pal.text().patch(bg).add_modifier(Modifier::BOLD))
+        );
+    }
+
+    /// Each glide frame's dots stay on the rows between the matrix and the header and
+    /// move only towards it: none jumps back, none is lost between frames.
+    #[test]
+    fn the_glide_moves_steadily_to_the_header() {
+        let pal = Palette::new(low_view::theme::low_dark());
+        let it = Intro::new(120, 40, env()).unwrap();
+        let mut last_top = u16::MAX;
+        for k in 0..=20 {
+            let mut buf = Buffer::empty(Rect::new(0, 0, 120, 40));
+            let area = buf.area;
+            it.glide(
+                &mut Writes {
+                    buf: &mut buf,
+                    n: 0,
+                    area,
+                },
+                &pal,
+                k as f32 / 20.0,
+            );
+            let rows = text(&buf);
+            let top = rows.iter().position(|l| !l.trim().is_empty()).unwrap() as u16;
+            assert!(top <= last_top, "step {k}: the mark went down");
+            last_top = top;
+        }
+        assert_eq!(last_top, 0);
     }
 
     #[test]
