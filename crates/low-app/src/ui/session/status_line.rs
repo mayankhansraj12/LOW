@@ -41,6 +41,8 @@ pub struct StatusProps<'a> {
     pub local: bool,
     /// `context.auto_compact` is on.
     pub auto_compact: bool,
+    /// Commands run inside the OS sandbox (`None`: not known).
+    pub sandbox: Option<bool>,
 }
 
 /// What the user asked for from the status line that the session carries out.
@@ -54,27 +56,34 @@ pub enum StatusAction {
 pub fn line(props: &StatusProps<'_>) -> StatusLine {
     let activity = props.activity.unwrap_or_else(|| Activity::of(props.state));
     let l = format::status_line(activity, props.state.phase_since.elapsed().as_secs_f64());
-    allow_all(props.state, activity, l)
+    allow_all(props, activity, l)
 }
 
 /// An idle session in Allow everything says so first (plan-frontier 3.1.3): "Allow
-/// everything", then what the line said.
-fn allow_all(state: &AppState, activity: Activity<'_>, l: StatusLine) -> StatusLine {
+/// everything · sandbox on" (or off; left out while the host has not said), then what the
+/// line said.
+fn allow_all(props: &StatusProps<'_>, activity: Activity<'_>, l: StatusLine) -> StatusLine {
     let idle = matches!(activity, Activity::Fresh | Activity::Done(_));
-    if !idle || state.mode != low_types::PermissionMode::AllowAll {
+    if !idle || props.state.mode != low_types::PermissionMode::AllowAll {
         return l;
     }
+    let sandbox = match props.sandbox {
+        Some(true) => " · sandbox on",
+        Some(false) => " · sandbox off",
+        None => "",
+    };
     let rest = format!("{}{}", l.text, l.detail);
+    let rest = if rest.trim().is_empty() {
+        String::new()
+    } else if rest.starts_with(" · ") {
+        rest
+    } else {
+        format!(" · {rest}")
+    };
     StatusLine {
         glyph: None,
         text: "Allow everything".into(),
-        detail: if rest.trim().is_empty() {
-            String::new()
-        } else if rest.starts_with(" · ") {
-            rest
-        } else {
-            format!(" · {rest}")
-        },
+        detail: format!("{sandbox}{rest}"),
         stops: false,
     }
 }
@@ -132,7 +141,7 @@ pub fn status_line(
     let compact = ctx.content_rect().width() < t.layout.breakpoint_compact;
     let activity = props.activity.unwrap_or_else(|| Activity::of(props.state));
     let l = format::status_line(activity, props.state.phase_since.elapsed().as_secs_f64());
-    let l = allow_all(props.state, activity, l);
+    let l = allow_all(props, activity, l);
     // The line's node before the meter's: it is read first, as it is drawn left of it. Its
     // name is what the session does ("Waiting for your approval"); the clock, speeds and
     // the rest are its value (ui-spec.md 8.3, 12.5).

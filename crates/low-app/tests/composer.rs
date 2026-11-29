@@ -90,6 +90,7 @@ struct Session {
     plan: bool,
     /// The user's own commands.
     commands: Vec<CommandItem>,
+    sandbox: Option<bool>,
 }
 
 impl Session {
@@ -114,6 +115,7 @@ impl Session {
             loading: false,
             plan: false,
             commands: Vec::new(),
+            sandbox: None,
         }
     }
 
@@ -142,6 +144,7 @@ fn draw(ui: &mut egui::Ui, s: &mut Session) {
         loading,
         plan,
         commands,
+        sandbox,
     } = s;
     egui::Panel::bottom("dock").show(ui, |ui| {
         let mut props = ComposerProps::new(state);
@@ -153,6 +156,7 @@ fn draw(ui: &mut egui::Ui, s: &mut Session) {
         props.commands = commands;
         props.chat_height = 800.0;
         props.plan = *plan;
+        props.sandbox = *sandbox;
         if *loading {
             props.activity = Some(Activity::Loading {
                 model: "bonsai-2.5-27b",
@@ -1289,5 +1293,21 @@ fn allow_everything_is_last_and_asks_first() {
             .value()
             .as_deref(),
         Some("Allow everything")
+    );
+    // Idle, the status line says the mode and the sandbox (when the host has said).
+    assert_eq!(status_name(&h), "Allow everything");
+    h.state_mut().sandbox = Some(true);
+    h.run();
+    assert!(
+        status(&h).starts_with("Allow everything · sandbox on"),
+        "{}",
+        status(&h)
+    );
+    h.state_mut().sandbox = Some(false);
+    h.run();
+    assert!(
+        status(&h).starts_with("Allow everything · sandbox off"),
+        "{}",
+        status(&h)
     );
 }

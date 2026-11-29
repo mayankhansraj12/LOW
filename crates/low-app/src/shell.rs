@@ -143,6 +143,9 @@ impl Shell {
             low_view::keymap::Keymap::from_config(platform, &exec.host().config().keys).0;
         // config.toml did not read at start: the banner says so from the first frame.
         model.config_problem = exec.host().config_problem();
+        // The sandbox as last checked, for "Allow everything · sandbox on" (its `sandbox`
+        // events keep it current).
+        model.settings.facts.sandbox = Some(exec.host().sandbox_status());
         let queued = model.start(saved);
         Self {
             model,
@@ -478,7 +481,9 @@ impl Shell {
         let mut titled = Vec::new();
         let mut facts = Vec::new();
         let mut switched = Vec::new();
+        let sandbox = self.model.sandbox_on();
         for (id, v) in self.views.iter_mut() {
+            v.ui.set_sandbox(sandbox);
             for e in v.feed.take() {
                 v.ui.apply(&e);
                 v.term.apply(&e);

@@ -111,6 +111,9 @@ pub struct ComposerProps<'a> {
     /// what reading the conversation again costs when the local model's cache holds
     /// another session ("This session is not in the model's cache: …").
     pub note: Option<&'a str>,
+    /// Commands run inside the OS sandbox (`None`: not known): "Allow everything · sandbox
+    /// on" on the idle status line.
+    pub sandbox: Option<bool>,
 }
 
 impl<'a> ComposerProps<'a> {
@@ -131,6 +134,7 @@ impl<'a> ComposerProps<'a> {
             activity: None,
             plan: false,
             note: None,
+            sandbox: None,
         }
     }
 
@@ -257,6 +261,7 @@ pub fn dock(
                 hint: hint.as_deref().or(props.note.filter(|_| !props.state.busy)),
                 local: props.local(),
                 auto_compact: props.auto_compact,
+                sandbox: props.sandbox,
             };
             let mut s_out = Vec::new();
             status_line::status_line(ui, &sp, sink, &mut s_out);

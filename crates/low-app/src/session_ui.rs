@@ -71,6 +71,9 @@ pub struct SessionUi {
     settings: Settings,
     /// The model runs on the user's ChatGPT plan (the composer says so).
     plan: bool,
+    /// Commands run inside the OS sandbox, as the host last said (`None`: not said); the
+    /// idle status line in Allow everything says it.
+    sandbox: Option<bool>,
     /// The models the model picker offers (`models.list`), from the shell.
     models: Vec<ModelChoice<'static>>,
     /// Its place at its local model, when it waits in line or the model is lent.
@@ -127,6 +130,7 @@ impl SessionUi {
             transcript: Transcript::new(),
             settings: Settings::default(),
             plan: false,
+            sandbox: None,
             models: Vec::new(),
             queue: None,
             cache_note: None,
@@ -234,6 +238,13 @@ impl SessionUi {
     /// What the view asked of the shell since the last call.
     pub fn take_requests(&mut self) -> Vec<SessionRequest> {
         std::mem::take(&mut self.requests)
+    }
+
+    /// Whether commands run inside the OS sandbox ([`AppModel::sandbox_on`]).
+    ///
+    /// [`AppModel::sandbox_on`]: low_view::app::AppModel::sandbox_on
+    pub fn set_sandbox(&mut self, on: Option<bool>) {
+        self.sandbox = on;
     }
 
     /// The session's model runs on the user's ChatGPT plan.
@@ -619,6 +630,7 @@ impl SessionUi {
             .and_then(problems::disables_composer);
         props.disabled = missing.as_deref();
         props.plan = self.plan;
+        props.sandbox = self.sandbox;
         props.activity = self.queue.as_ref().map(|q| q.activity(&self.state.meter));
         props.note = self.cache_note.as_deref();
         composer::dock(ui, &mut self.input, &props, &*self.sink, &mut out);
