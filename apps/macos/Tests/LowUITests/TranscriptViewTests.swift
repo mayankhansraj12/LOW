@@ -180,6 +180,13 @@ struct TranscriptViewTests {
         #expect(!session.transcript.follow.following)
     }
 
+    @Test("the follow machine's limits are the [limits] tokens")
+    func followLimits() {
+        #expect(FollowState.threshold == Double(Tokens.Limits.followThreshold))
+        #expect(FollowState.pillDistance == Double(Tokens.Limits.pillDistance))
+        #expect(abs(FollowState.pillViewFraction - Double(Tokens.Limits.pillViewFrac)) < 1e-6)
+    }
+
     @Test("the view follows the end, stops on an upward scroll, keeps its place, jumps back")
     func following() throws {
         let replay = try TranscriptReplay(
@@ -195,7 +202,8 @@ struct TranscriptViewTests {
 
         hosted.wheel(50, times: 2)
         #expect(!t.follow.following)
-        #expect(t.pill == .scrolledUp)
+        // Paused near the end: no pill (4.2).
+        #expect(t.pill == nil)
         #expect(hosted.distanceFromEnd > 50, "\(hosted.distanceFromEnd)")
 
         // New content and an approval arrive below: what the user reads stays put.

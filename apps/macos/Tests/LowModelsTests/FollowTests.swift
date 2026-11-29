@@ -1,22 +1,134 @@
 import Foundation
+import LowClient
 import LowModels
 import LowProtocol
 import Testing
 
-/// Following the end and the "Jump to latest" pill (7.6, 5.25), as a state machine.
+/// Following the end and the "Jump to latest" pill (7.6, 5.25; plan-frontier 4.2), as a
+/// state machine, and the vectors both apps replay (`tests/fixtures/ui/follow.json`).
 @Suite("Following the end of the transcript (7.6)")
 struct FollowTests {
     let approval = PendingView.approval(
         .init(id: 1, title: "edit src/parse.rs", kind: .edit, previewKind: .diff))
     let ask = PendingView.ask(.init(id: 2, question: "All tests?", options: ["Yes"]))
 
-    @Test("it starts following; an upward scroll stops it at once; the pill appears")
+    // MARK: The shared vectors
+
+    /// The scroll view of a case: its geometry, moved as `follow.json`'s `model` says, and
+    /// measured after each change the way the transcript view measures itself.
+    struct Geometry {
+        var view: Double
+        var content: Double
+        var offset: Double
+
+        var fromEnd: Double { content - offset - view }
+        var maxOffset: Double { max(0, content - view) }
+
+        func sample(past: Double = 0) -> ScrollSample {
+            ScrollSample(
+                offset: offset + past, distanceFromEnd: fromEnd - past, viewHeight: view)
+        }
+    }
+
+    static func vectors() throws -> [String: Any] {
+        let url = Fixture.directory.deletingLastPathComponent()
+            .appendingPathComponent("ui/follow.json")
+        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: url))
+        return try #require(json as? [String: Any])
+    }
+
+    static func number(_ value: Any?) -> Double { (value as? NSNumber)?.doubleValue ?? 0 }
+
+    @Test("the vectors' limits are the machine's")
+    func limits() throws {
+        let v = try Self.vectors()
+        #expect(Self.number(v["follow_threshold"]) == FollowState.threshold)
+        #expect(Self.number(v["pill_distance"]) == FollowState.pillDistance)
+        #expect(abs(Self.number(v["pill_view_frac"]) - FollowState.pillViewFraction) < 1e-9)
+    }
+
+    @Test("every case of follow.json: following, the pill and the distance after each event")
+    func vectors() throws {
+        let v = try Self.vectors()
+        let cases = try #require(v["cases"] as? [[String: Any]])
+        #expect(cases.count >= 10)
+        for c in cases {
+            let name = c["name"] as? String ?? "?"
+            let view = Self.number(c["view"])
+            let content = Self.number(c["content"])
+            var g = Geometry(
+                view: view, content: content,
+                offset: c["offset"].map(Self.number) ?? max(0, content - view))
+            var f = FollowState()
+            // A view opened away from the end (`offset` given) has left it.
+            if g.fromEnd > FollowState.threshold { f.handle(.leftEnd) }
+            f.handle(.sampled(g.sample()))
+            try check(f, g, c["start"], "\(name) start")
+            let steps = try #require(c["steps"] as? [[String: Any]])
+            for (i, step) in steps.enumerated() {
+                let event = try #require(step["event"] as? [String: Any])
+                try apply(event, &f, &g)
+                try check(f, g, step, "\(name) step \(i)")
+            }
+        }
+    }
+
+    private func apply(_ event: [String: Any], _ f: inout FollowState, _ g: inout Geometry)
+        throws
+    {
+        let (kind, value) = try #require(event.first)
+        let n = Self.number(value)
+        switch kind {
+        case "grow":
+            f.handle(.contentArrived)
+            g.content += n
+            // The view keeps the end in view while it follows and no glide runs.
+            if f.following && !f.gliding { g.offset = g.maxOffset }
+            f.handle(.sampled(g.sample()))
+        case "scroll":
+            g.offset = min(max(g.offset + n, 0), g.maxOffset)
+            f.handle(.sampled(g.sample()))
+        case "bounce":
+            // Past the end and back: two offset changes, neither a scroll.
+            f.handle(.sampled(g.sample(past: n)))
+            f.handle(.sampled(g.sample()))
+        case "pending":
+            let p = try #require(value as? [String: Bool])
+            f.handle(.waiting(p["below"] == true && p["in_view"] != true))
+        case "jump":
+            f.handle(.jumped)
+        case "glide":
+            g.offset = min(max(g.offset + n, 0), g.maxOffset)
+            f.handle(.sampled(g.sample()))
+        case "glide_end":
+            g.offset = g.maxOffset
+            f.handle(.sampled(g.sample()))
+            f.handle(.glideEnded)
+        default:
+            Issue.record("unknown event \(kind)")
+        }
+    }
+
+    private func check(_ f: FollowState, _ g: Geometry, _ want: Any?, _ at: String) throws {
+        let want = try #require(want as? [String: Any])
+        #expect((want["following"] as? Bool) == f.following, "\(at): following")
+        #expect((want["pill"] as? Bool) == f.showsPill, "\(at): pill")
+        #expect(Self.number(want["from_end"]) == g.fromEnd, "\(at): from_end")
+        #expect(f.distanceFromEnd == g.fromEnd, "\(at): measured distance")
+    }
+
+    // MARK: The machine
+
+    @Test("it starts following; an upward scroll stops it at once; far away the pill appears")
     func scrollUp() {
         var f = FollowState()
         #expect(f.following)
         #expect(f.pill(firstPending: nil) == nil)
         f.handle(.scrolled(.up, distanceFromEnd: 2))
         #expect(!f.following)
+        // Near the end: paused, no pill.
+        #expect(f.pill(firstPending: nil) == nil)
+        f.handle(.scrolled(.up, distanceFromEnd: 241))
         #expect(f.pill(firstPending: nil) == .scrolledUp)
         #expect(JumpPill.scrolledUp.label == "Jump to latest")
     }
@@ -33,11 +145,26 @@ struct FollowTests {
         f.handle(.scrolled(.up, distanceFromEnd: 400))
         f.handle(.jumped)
         #expect(f.following)
+        #expect(f.gliding)
+        f.handle(.glideEnded)
+        #expect(!f.gliding)
 
         f.handle(.scrolled(.up, distanceFromEnd: 400))
         f.handle(.sent)
         #expect(f.following)
         #expect(f.pill(firstPending: nil) == nil)
+    }
+
+    @Test("the user's scroll takes over from a glide the app started")
+    func glideInterrupted() {
+        var f = FollowState()
+        f.handle(.scrolled(.up, distanceFromEnd: 900))
+        f.handle(.jumped)
+        #expect(f.pill(firstPending: nil) == nil)
+        f.handle(.scrolled(.up, distanceFromEnd: 800))
+        #expect(!f.gliding)
+        #expect(!f.following)
+        #expect(f.pill(firstPending: nil) == .scrolledUp)
     }
 
     @Test("near the end it follows again without a downward scroll; farther it does not")
@@ -47,6 +174,7 @@ struct FollowTests {
         f.handle(.contentArrived)
         f.handle(.settled(distanceFromEnd: 25))
         #expect(!f.following)
+        // Shown at 300, it stays until the end is within 24.
         #expect(f.pill(firstPending: nil) == .newContent)
         // The content shrank under the view (an approval answered, reasoning folded).
         f.handle(.settled(distanceFromEnd: 0))
@@ -72,11 +200,26 @@ struct FollowTests {
         #expect(f.pill(firstPending: nil) == .scrolledUp)
     }
 
-    @Test("an approval or question that arrives does not scroll the view; the pill says so")
+    @Test("growth counts as new content only after content arrived, not a lazy re-estimate")
+    func growth() {
+        var f = FollowState()
+        f.handle(.sampled(ScrollSample(offset: 1400, distanceFromEnd: 0, viewHeight: 600)))
+        f.handle(.sampled(ScrollSample(offset: 1350, distanceFromEnd: 50, viewHeight: 600)))
+        #expect(!f.following)
+        // The stack re-estimated rows below: taller, but nothing arrived.
+        f.handle(.sampled(ScrollSample(offset: 1350, distanceFromEnd: 750, viewHeight: 600)))
+        #expect(f.arrived == 0)
+        f.handle(.contentArrived)
+        f.handle(.sampled(ScrollSample(offset: 1350, distanceFromEnd: 850, viewHeight: 600)))
+        #expect(f.arrived == 100)
+    }
+
+    @Test("an approval or question that waits below shows the pill; the pill says which")
     func requestsWaiting() {
         var f = FollowState()
-        f.handle(.scrolled(.up, distanceFromEnd: 300))
-        f.handle(.contentArrived)
+        f.handle(.scrolled(.up, distanceFromEnd: 100))
+        #expect(f.pill(firstPending: approval) == nil)
+        f.handle(.waiting(true))
         #expect(!f.following)
         #expect(f.pill(firstPending: approval) == .approval)
         #expect(JumpPill.approval.label == "Approval needed")
@@ -85,6 +228,14 @@ struct FollowTests {
         // While following, nothing shows.
         f.handle(.jumped)
         #expect(f.pill(firstPending: approval) == nil)
+    }
+
+    @Test("the pill's distance is 240, or 40 % of a tall view")
+    func distance() {
+        var f = FollowState()
+        #expect(f.pillDistance == 240)
+        f.handle(.sampled(ScrollSample(offset: 0, distanceFromEnd: 0, viewHeight: 1000)))
+        #expect(f.pillDistance == 400)
     }
 
     @Test("the user's scrolling is told apart from the scroll view's own adjustments")
@@ -107,5 +258,10 @@ struct FollowTests {
         #expect(at(1230, 300).scroll(since: at(1200, 300)) == nil)
         // Less than half a point is noise.
         #expect(at(999.8, 0.2).scroll(since: at(1000, 0)) == nil)
+        // An overscroll bounce at the end, out and back, and at the top.
+        #expect(at(1060, -60).scroll(since: at(1000, 0)) == nil)
+        #expect(at(1000, 0).scroll(since: at(1060, -60)) == nil)
+        #expect(at(-40, 1040).scroll(since: at(0, 1000)) == nil)
+        #expect(at(0, 1000).scroll(since: at(-40, 1040)) == nil)
     }
 }

@@ -22,7 +22,9 @@ import Observation
     }
     /// Approvals and questions waiting, oldest first.
     public private(set) var pending: [PendingView] = []
-    /// Whether the view keeps the end in view.
+    /// Whether the view keeps the end in view, and whether the pill shows. Replaced only
+    /// when what it shows changes (`FollowState.outward`), so the samples of a scroll
+    /// redraw nothing.
     public private(set) var follow = FollowState()
     /// The session's state has arrived; until then the transcript shows skeletons.
     public private(set) var isLoaded = false
@@ -94,6 +96,11 @@ import Observation
     /// The user message ⌥↑ or ⌥↓ went to last.
     @ObservationIgnored private var userCursor: Int?
     @ObservationIgnored private var cellSerial = 0
+    /// The follow machine with its geometry; `follow` is its copy the views observe.
+    @ObservationIgnored private var machine = FollowState()
+    /// Whether the waiting card's bottom is below the view, as the view measured it; nil
+    /// while it is not laid out, which counts as below.
+    @ObservationIgnored private var cardBelow: Bool?
 
     public init(session: SessionID, client: any LowClient, env: AppEnvironment) {
         self.session = session
@@ -129,6 +136,7 @@ import Observation
         cells = state.cells.map { CellModel($0, now: now) }
         cwd = state.cwd
         set(\.pending, state.pending)
+        updateWaiting()
         set(\.changedPaths, state.changes.map(\.path))
         status(state.status)
         if !isLoaded { isLoaded = true }
@@ -189,6 +197,7 @@ import Observation
         if let pending = update.pending, pending != self.pending {
             self.pending = pending
             structure = true
+            updateWaiting()
         }
         if let changes = update.changes { set(\.changedPaths, changes.map(\.path)) }
         if let status = update.status {
@@ -430,6 +439,29 @@ import Observation
         handle(.settled(distanceFromEnd: distanceFromEnd))
     }
 
+    /// The view measured where the content is: the machine tells the user's scrolling from
+    /// the scroll view's own adjustments and counts new content (4.2).
+    public func sampled(_ sample: ScrollSample) {
+        handle(.sampled(sample))
+    }
+
+    /// The glide to the end that a jump started landed, or was given up.
+    public func glideEnded() {
+        handle(.glideEnded)
+    }
+
+    /// Where the waiting card's bottom edge is, in the viewport (0 at its top); nil when it
+    /// left the layout.
+    public func cardMoved(bottom: Double?) {
+        cardBelow = bottom.map { $0 > machine.viewHeight + ScrollSample.epsilon }
+        updateWaiting()
+    }
+
+    private func updateWaiting() {
+        let waiting = !pending.isEmpty && (cardBelow ?? true)
+        if waiting != machine.waiting { handle(.waiting(waiting)) }
+    }
+
     /// The pill, End, or Session › Jump to Latest (⌘↓): back to the end, following.
     public func jumpToLatest() {
         handle(.jumped)
@@ -491,9 +523,8 @@ import Observation
     }
 
     private func handle(_ event: FollowState.Event) {
-        var next = follow
-        next.handle(event)
-        if next != follow { follow = next }
+        machine.handle(event)
+        if machine.outward != follow.outward { follow = machine }
     }
 
     // MARK: Actions

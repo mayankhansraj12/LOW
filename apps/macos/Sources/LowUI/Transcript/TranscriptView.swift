@@ -45,12 +45,11 @@ public struct TranscriptView: View {
     }
 }
 
-/// Where the content was in the last sample, to tell the user's scrolling from the scroll
-/// view's own adjustments (`ScrollSample`). Not observed: samples never redraw anything.
+/// The content's frame and the viewport's height, for the samples the follow machine reads
+/// (`ScrollSample`). Not observed: samples never redraw anything.
 @MainActor final class ScrollTracker {
     var content: CGRect?
     var viewport: CGFloat?
-    var last: ScrollSample?
     /// Scrolls to the end made since the view was last at its end. A lazy stack learns the
     /// height of rows below as it lays them out, so one scroll may stop short; each sample
     /// that finds the view short while it follows scrolls again, at most `maxPasses` times.
@@ -62,7 +61,8 @@ public struct TranscriptView: View {
     var sample: ScrollSample? {
         guard let content, let viewport else { return nil }
         return ScrollSample(
-            offset: Double(-content.minY), distanceFromEnd: Double(content.maxY - viewport))
+            offset: Double(-content.minY), distanceFromEnd: Double(content.maxY - viewport),
+            viewHeight: Double(viewport))
     }
 }
 
@@ -180,6 +180,10 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
             .onChange(of: model.endRequests) {
                 tracker.passes = 0
                 toEnd(proxy, true)
+                // Already at the end: nothing will move, so the glide is over.
+                if let sample = tracker.sample, sample.distanceFromEnd <= ScrollSample.epsilon {
+                    model.glideEnded()
+                }
             }
             // ⌥↑ and ⌥↓: a message of the user's at the top of the view.
             .onChange(of: model.cellRequest) { _, request in
@@ -234,21 +238,20 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
         return { [NSItemProvider(object: text as NSString)] }
     }
 
-    /// A new sample: tell the model about the user's scrolling, and while it follows, keep
-    /// the end in view.
+    /// A new sample: the model tells the user's scrolling from the scroll view's own, and
+    /// while it follows, the end is kept in view. A jump's glide ends at the end, or when
+    /// the passes run out.
     private func measured(_ proxy: ScrollViewProxy) {
         guard let sample = tracker.sample else { return }
-        let scroll = tracker.last.flatMap { sample.scroll(since: $0) }
-        if let scroll {
-            model.userScrolled(scroll, distanceFromEnd: sample.distanceFromEnd)
-        }
-        if scroll != .up { model.settled(distanceFromEnd: sample.distanceFromEnd) }
-        tracker.last = sample
+        model.sampled(sample)
         if sample.distanceFromEnd <= ScrollSample.epsilon {
             tracker.passes = 0
+            if model.follow.gliding { model.glideEnded() }
         } else if model.follow.following && tracker.passes < ScrollTracker.maxPasses {
             tracker.passes += 1
             toEnd(proxy, false)
+        } else if model.follow.gliding {
+            model.glideEnded()
         }
     }
 }
@@ -295,6 +298,13 @@ struct TranscriptColumn: View {
                 // The card that waits, always the last block (5.21).
                 ApprovalsView(model: approvals, windowKeys: false)
                     .padding(.top, firstID == nil ? 0 : look.size.blockGap)
+                    // Whether it waits below the view, for the pill (4.2).
+                    .onGeometryChange(for: Double.self) { geometry in
+                        Double(geometry.frame(in: .scrollView).maxY)
+                    } action: { bottom in
+                        model.cardMoved(bottom: bottom)
+                    }
+                    .onDisappear { model.cardMoved(bottom: nil) }
                     .id(TranscriptScroll.cardID)
             }
             Color.clear
