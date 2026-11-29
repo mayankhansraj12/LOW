@@ -1,8 +1,9 @@
 # LOW: user interface specification
 
-Version 1. This document defines the whole interface of the LOW desktop app: what is on
-screen, how big it is, what colour it is, how it behaves, and who builds which file. It
-applies to both apps:
+Version 1, with the frontier round's design: ink, paper and one light; the brand's mark;
+the motion system; steps and trace; Review; Allow everything. This document defines the
+whole interface of the LOW desktop app: what is on screen, how big it is, what colour it
+is, how it behaves, and who builds which file. It applies to both apps:
 
 - the macOS app in SwiftUI (`apps/macos`, macOS 14 and later), and
 - the egui app (`crates/low-app`, Windows, Linux and older macOS).
@@ -45,16 +46,20 @@ Contents: 1 Principles · 2 What users of other agent apps expect · 3 Design to
    at the bottom with model and mode pickers, tool activity inline, changes at the right:
    people who know other agent apps find everything where they expect it. Colours, icons
    and wording are LOW's own.
-3. **Still when idle.** Nothing moves, blinks or repaints unless the user or a session did
-   something. Motion is short, and only one thing spins at a time.
+3. **Still when idle, fluid when alive.** Nothing repaints unless the user or a session
+   did something. Every change of state has a transition, and every transition ends. One
+   ambient indicator at most (3.8).
 4. **Time is the unit.** On a slow machine the cost of an action is seconds of reading.
    The context meter, compaction, switching sessions on a shared local model and model
    loading all state their cost in time before the user commits.
-5. **Colour means state.** One accent colour for focus and action; green, amber and red
-   only for results and warnings. Every state also has a shape or a word, so the `mono`
+5. **Colour means state, and state is quiet.** Ink, paper and one light: `accent` is the
+   colour of what is alive. Hue appears only on small marks: a glyph up to 14 pt, a 2 pt
+   rail, counts. Never a fill behind text larger than a chip, except a banner. Work the
+   agent handled is log, not alarm. Every state also has a shape or a word, so the `mono`
    theme and colour-blind users lose nothing.
-6. **Flat and cheap.** Opaque fills, one-pixel lines, one small shadow under floating
-   surfaces. No blur, no translucency behind content, no gradients, no pictures.
+6. **Depth with restraint.** Three raised levels, each with a hairline highlight and one
+   shadow (3.7). System materials only where the OS composites them. Nothing translucent
+   behind scrolling text. The mark and its launch animation are the only pictures.
 7. **Keyboard complete.** Every action has a key, a palette entry or both. The mouse is
    never required.
 8. **The terminal view is a view, not a mode of the app.** It replaces the chat area of
@@ -76,10 +81,10 @@ visual style is rarely documented and is not copied here. Sources are in Appendi
 | Shift+Tab cycles the permission mode | Cursor [R3], Zed profiles [Z3], OpenCode agents [N2]; Claude Code desktop does not [A1] | Shift+Tab cycles, as in LOW's terminal program |
 | Tool activity folded into summary rows that expand; a setting for how much is shown | Claude Code view modes [A1], Cursor "Explored N tools" and density setting [R12], VS Code "Completed N steps" [C5] | Read-only steps fold into one row; edits and commands get their own: section 5.20 |
 | Approval inline in the chat, on the tool that asked, with once / always / deny | Zed [Z2], VS Code [C3], Devin Desktop [W3], Cursor [R3], Codex (Enter approves, Esc declines) [O3] | An inline card with the diff or command, four choices and keys: section 5.21 |
-| A count of changed lines that opens a review surface at the side, with per-file revert | Claude Code Changes pane [A1][A5], Codex Review tab [O8], Cursor Changes tab [R13], Zed Review Changes [Z1], Warp Code Review pane [P2] | Header chip opens the inspector's Changes tab: section 6.9 |
+| A count of changed lines that opens a review surface at the side, with per-file revert | Claude Code Changes pane [A1][A5], Codex Review tab [O8], Cursor Changes tab [R13], Zed Review Changes [Z1], Warp Code Review pane [P2] | Header chip opens the inspector's Review tab, with per-hunk keep and revert and line comments: section 6.9 |
 | A to-do list shown as a compact strip near the composer and in full at the side | OpenCode to-do pill [N3], Warp task chip [P6], Cursor plan pill [R3], VS Code to-do list (unverified) [C12] | Plan strip above the composer and a Plan tab: sections 5.17, 5.24 |
 | A context indicator near the composer with a breakdown on demand | Claude Code Context card [A1], Cursor usage ring [R3], Zed token count [Z1], Warp Context Usage [P1] | A meter that also gives the re-read time: section 5.18 |
-| Messages typed during a turn are queued | Zed [Z1], VS Code [C5], Cursor [R6], OpenCode [N3], Claude Code [A1] | Queued and shown above the composer; no "steer" in version 1 |
+| Messages typed during a turn are queued | Zed [Z1], VS Code [C5], Cursor [R6], OpenCode [N3], Claude Code [A1] | Queued and shown above the composer; "Send now" steers the running turn (wave F5) |
 | Rewind or checkpoints on user messages | Cursor [R6], VS Code [C4], OpenCode `/undo` [N1], Cline [L1]; Zed removed its checkpoints in 1.27 [Z6] | "Rewind to here" on every user message, with a file preview: section 6.10 |
 | A command palette on Mod+K | Codex [O3], Cursor [R3]; Mod+Shift+P in VS Code and Zed | Mod+K, with Mod+Shift+P as a second binding: section 6.6 |
 | An OS notification when a background session finishes or needs the user | Claude Code [A1], Codex [O10], Zed [Z1], Warp [P7], Devin Desktop [W4] | Same, never for the session in front: section 6.7 |
@@ -693,53 +698,158 @@ The setting is in Settings › Appearance and in the palette ("Toggle compact de
 
 ### 3.7 Elevation
 
-Everything in the layout is flat: panes and cards are separated by fills and 1 pt lines.
-Only floating surfaces cast a shadow, and there are two (`[elevation]`):
+Panes are separated by fills and 1 pt lines. Three levels are raised above them
+(`[elevation]`):
 
-| Level | Surfaces | Shadow | Also |
-|---|---|---|---|
-| `overlay` | Menus, popovers, the completion popup, tooltips, toasts, the "Jump to latest" pill | offset 0 / 4, blur 12, spread 0, colour `shadow` | 1 pt `border` outline |
-| `modal` | The command palette, dialogs | offset 0 / 8, blur 24, spread 0, colour `shadow` | 1 pt `border` outline, over `scrim` |
+| Level | Surfaces | Drawn as |
+|---|---|---|
+| `raised` | The composer, cards, the step being opened | fill `raised`, 1 pt `border_subtle`, 1 pt `highlight` on the top edge, shadow 0 / 1, blur 3, at half the `shadow` layer's strength (`strength = 0.5`) |
+| `overlay` | Menus, popovers, the completion popup, tooltips, toasts, the "Jump to latest" pill | fill `overlay`, 1 pt `border`, 1 pt `highlight` on the top edge, shadow 0 / 4, blur 12, colour `shadow` |
+| `modal` | The command palette, dialogs | as `overlay`, shadow 0 / 8, blur 24, over `scrim` |
 
-In egui: `epaint::Shadow { offset: [0, 4], blur: 12, spread: 0, color }`. In SwiftUI:
-`.shadow(color:, radius: 6, x: 0, y: 4)` (radius is half the blur) on the surface's
-background shape only, never on a container of text. In the high-contrast profile and in
-low-memory mode there is no shadow; the outline becomes `border_strong`.
+- In egui: `epaint::Shadow { offset, blur, spread, color }`, with the colour's alpha scaled
+  by `strength`. egui paints a shadow every frame it draws (it caches none), which costs
+  nothing while nothing is drawn (10.2). The `highlight` edge is a 1 pt line.
+- In SwiftUI: `.shadow(color:, radius:, x:, y:)` (radius is half the blur) on the surface's
+  background shape only, never on a container of text.
+- **Materials, macOS only.** The sidebar uses the system's `.sidebar` material and the
+  palette and popovers its popover material: the OS compositor draws them, the app draws no
+  extra frames. They are opaque in low-memory mode and under "Reduce transparency".
+- **Gradients, egui.** No blur. Depth comes from the levels above and from two-stop
+  vertex-colour gradients (`Shape::gradient_rect`, a 3 % delta) on the primary button and
+  the composer. egui has no radial or multi-stop gradient; none is used.
+- In the high-contrast profile and in low-memory mode there is no shadow and no
+  highlight; the outline becomes `border_strong`.
 
-### 3.8 Motion
+### 3.8 Motion system
+
+**Principles.**
+
+1. Every change of state has a transition, and every transition ends. The longest is
+   `page_ms` (420); the launch is the one exception (`intro_ms`, 2 s).
+2. Transitions run at the display's rate while they are live. No frame is drawn once
+   nothing is live.
+3. One ambient indicator at most, and only while a turn runs in the session on screen in a
+   visible window.
+4. Motion follows cause: things come from where they were triggered and leave towards
+   where they went.
+5. Layout animation never moves what the user is reading: above the reading anchor, sizes
+   change at once.
+
+**Tokens** (`[motion]`):
 
 | Token | Value | Used for |
 |---|---|---|
-| `fast_ms` | 90 | Colour changes on hover and press; the selected segment sliding. |
-| `base_ms` | 140 | A floating surface appearing (opacity 0 to 1, and 4 pt of travel towards its anchor); a disclosure opening. |
-| `slow_ms` | 220 | The sidebar and inspector opening and closing; a toast entering. |
-| `easing.enter` | cubic-bezier(0.215, 0.61, 0.355, 1) | Anything appearing or growing. egui: `emath::easing::cubic_out`. |
-| `easing.exit` | cubic-bezier(0.55, 0.055, 0.675, 0.19) | Anything leaving. egui: `emath::easing::cubic_in`. Exits take `fast_ms`. |
+| `micro_ms` | 90 | Hover and press colour. |
+| `fast_ms` | 140 | Small fades, chevrons, exits. |
+| `base_ms` | 200 | A disclosure, a popover, the pill, a card. |
+| `slow_ms` | 320 | The side panes, sheets, a route change. |
+| `page_ms` | 420 | The longest transition allowed. |
+| `settle_ms` | 450 | After the last event or input, frames stop within this. |
+| `intro_ms`, `intro_max_ms` | 2000, 2200 | The launch (6.14), and what the self-test allows it. |
+| `stream_fps` | 30 | Text layouts a second while a reply streams. |
+| `stream_reveal_ms` | 160 | The ink edge stays this long after a stream ends. |
+| `ambient_fps`, `ambient_fps_balanced` | 30, 15 | The ambient indicator in egui and the terminal (macOS composites its own). |
+| `ambient_duty_pct` | 8 | Ambient frames use at most this share of one core. |
+| `spinner_fps`, `spinner_fps_reading` | 8, 4 | The stepped glyph of the reduced tier. |
+| `shimmer_ms` | 1400 | One skeleton sweep. |
+| `working_ms` | 1600 | The working indicator's dot, along the lower bar and back. |
+| `pulse_ms` | 320 | A meter crossing its warning mark pulses once. |
+| `follow_max_speed` | 3000 | Points a second: the follow glide's fastest. |
+| `rise`, `pill_rise`, `toast_slide`, `veil` | 12, 8, 16, 48 | Distances in points (1.7 of the frontier plan, below). |
+| `press_scale`, `pop_scale`, `pill_scale`, `palette_scale` | 0.97, 1.15, 0.96, 0.98 | Scales. |
 
-Rules:
+| Curve (`[motion.easing]`) | Control points | Used for |
+|---|---|---|
+| `enter` | (0.16, 1), (0.3, 1) | Appearing, revealing. |
+| `in_out` | (0.65, 0), (0.35, 1) | Moving between two resting places. |
+| `exit` | (0.4, 0), (1, 1) | Leaving; always `fast_ms`. |
 
-1. Only opacity, the position of floating surfaces, and the width of the two side panes
-   are animated. The transcript never animates: blocks appear and change size at once.
-2. Nothing loops except the spinner, and the spinner is stepped: one frame of the
-   `spinner` glyph, rotated by 45 degrees 8 times a second (`spinner_fps`), or 4 times a
-   second while a local model reads the prompt (`spinner_fps_reading`). Each step is one
-   repaint; there is no interpolation.
-3. One spinner at most is animated: the one in the chat status line of the visible
-   session. Spinners elsewhere (a running tool row, a loading button, a download) show the
-   glyph still. Session rows in the sidebar never animate.
-4. Streamed text is drawn at most 30 times a second (`stream_fps`). There is no typing
-   caret animation: while a reply streams, a still block (7 x 15, `accent` at 70 %) ends
-   its last line.
-5. The text caret does not blink in egui (`visuals.text_cursor.blink = false`). In the
+| Spring (`[motion.spring]`) | Response, damping | Used for |
+|---|---|---|
+| `snappy` | 0.22 s, 0.90 | Toggles, the segmented thumb, the pill, a press. |
+| `smooth` | 0.35 s, 1.00 | Panes, the follow glide, progress values. |
+| `gentle` | 0.55 s, 0.85 | The launch's dock, sheets. |
+
+**Spring maths, shared.** `low_view::motion` (pure): state `(x, v)`,
+`k = (2π / response)²`, `c = 2 · damping · 2π / response`, semi-implicit Euler in 4 ms
+sub-steps, a frame clamped to 1/30 s; settled within 0.5 pt and below 5 pt/s (for values
+of 0 to 1: 0.001 and 0.01), then snapped to the target and removed. SwiftUI uses
+`.spring(response:dampingFraction:)` with the same two numbers, and the Mac's
+`SpringState` steps values the app drives itself the same way.
+`tests/fixtures/ui/motion-vectors.json` pins the trajectories for both apps.
+
+**Tiers** (`[app] motion = "auto" | "full" | "balanced" | "reduced"`, default `auto`):
+
+| Tier | `auto` chooses it when | Transitions | Ambient | Stream |
+|---|---|---|---|---|
+| full | otherwise | at the display's rate | 30 a second (macOS: the compositor) | 30 layouts a second, the ink edge on |
+| balanced | this host has a local model loaded | at the display's rate, at most 60 a second | 15 a second | 30 layouts a second, the ink edge on |
+| reduced | the system's reduce-motion setting, the setting itself, or low-memory mode | none: states change at once | the stepped glyph, 4 times a second | 30 (20 in low-memory mode) layouts a second, no ink edge |
+
+The system's reduce-motion setting and low-memory mode reduce whatever the setting says.
+`Look` carries the tier (`motion` in egui's `ui/theme.rs` and in `Design/Look.swift`).
+
+**The scheduler: what guarantees zero idle frames.**
+
+- egui: `crates/low-app/src/ui/motion.rs`. `Motion::value(id, target, spec) -> f32`,
+  `Motion::ambient(cause) -> phase`, and `Motion::end_frame(ctx)`, called once a frame from
+  `shell.rs`. `end_frame` asks `low_view::motion::next_repaint`:
+  - a transition live: `ctx.request_repaint()` (balanced: every 1/60 s);
+  - only ambient motion live: `request_repaint_after(max(1 / ambient_fps,
+    frame_ms × 100 / ambient_duty_pct))`, `frame_ms` a running average of the frame cost;
+  - nothing live, or the window hidden: nothing is requested.
+  - Every ambient registration names its cause (`Cause::Turn(session)`, `Loading`,
+    `Skeleton`, `Intro`); the scheduler drops it when the cause is gone, the window is
+    hidden, or the session leaves the screen. egui does not slow an unfocused window by
+    itself, so the scheduler does.
+  - `Motion::live()` is what the self-test reads (10.5).
+  - No widget calls `request_repaint` for animation itself. Repaints for layout causes
+    (new cells, a resize) stay where they are.
+- macOS: SwiftUI transitions end by themselves. The ambient indicator is a `CAShapeLayer`
+  with a `CAKeyframeAnimation` in an `NSViewRepresentable`, added when a turn starts and
+  removed when it ends: the render server runs it, and the app applies no updates.
+  `TimelineView(.animation)` is allowed only in the launch overlay, which leaves the view
+  tree when it ends.
+- Terminal: a deadline in the event loop exists only while something is live (the intro,
+  a busy turn); the 100 ms tick stays gated on a busy turn.
+
+**Micro-interactions.**
+
+| # | Where | Motion |
+|---|---|---|
+| 1 | Buttons, chips | Hover layer in `micro_ms`; a press scales to 0.97 on `snappy` |
+| 2 | Focus ring | Grows from 0 to 2 pt with its opacity, `fast_ms` |
+| 3 | Segmented control, toggle | Thumb and knob slide on `snappy` |
+| 4 | Disclosure | The chevron rotates 90° (`fast_ms`); the content reveals by height and opacity (`base_ms`, `enter`). Above the reading anchor: at once |
+| 5 | Send | The bubble rises 12 pt from the composer and fades in (`base_ms`); Send turns into Stop by a cross-fade and a 0.9 to 1 scale |
+| 6 | Streamed text | At most 30 layouts a second. Between layouts an *ink edge* (a 48 pt veil over the newest text) glides to the new end on `snappy`; gone 160 ms after the stream ends. No blinking caret |
+| 7 | Following | The view's offset springs to the end on `smooth`, at most 3000 pt a second, instead of snapping a line at a time |
+| 8 | Jump to latest | Glides in at most `page_ms`; farther than three views, a 120 ms fade-through instead of a long scroll |
+| 9 | Pill | Rises 8 pt, fades and scales 0.96 to 1 on `snappy`; leaves in `fast_ms` |
+| 10 | A tool row finishing | Its glyph cross-fades with a 1.15 to 1 pop; a finished step folds its rows (`base_ms`) |
+| 11 | Working indicator | The mark at 16 pt: the dot glides along the lower bar and back, 1.6 s, `in_out` (5.9) |
+| 12 | Skeleton | One shimmer sweep per 1400 ms while loading; still in the reduced tier |
+| 13 | Side panes | Width on `smooth`; the inspector's tab content cross-fades (`fast_ms`) |
+| 14 | Palette | Scale 0.98 to 1 and fade (`base_ms`); the selection slides between rows on `snappy` |
+| 15 | Toasts | Slide in 16 pt from the right; the stack reflows on `smooth` |
+| 16 | Progress, context meter, fit bar | Values move on `smooth`. Crossing the warning mark pulses once (320 ms) |
+| 17 | Approval card | Arrives rising 12 pt. On Allow it folds into its tool row, whose glyph pops |
+| 18 | Charts | Bars grow from the baseline, 12 ms apart, 320 ms in all, on first show and on a change of range. The crosshair follows the pointer |
+| 19 | Theme change | A whole-window cross-fade, 200 ms |
+| 20 | Trace | The focus pull: hovering or focusing a step lifts its rows from `quiet` to `text_muted` in 140 ms |
+
+Pointer-following effects are allowed only where they carry information (the chart's
+crosshair, the diff gutter's comment button). No spotlight, parallax or magnification.
+
+Other rules:
+
+1. The text caret does not blink in egui (`visuals.text_cursor.blink = false`). In the
    macOS composer the native caret blinks; AppKit redraws only the caret.
-6. Elapsed-time labels change once a second and exist only while a turn runs.
-7. **Reduced motion** (the system setting on macOS; Settings › Appearance › Reduce motion
-   elsewhere; always on in low-memory mode): every duration above is 0 and the spinner
-   does not rotate. The phase text and the elapsed time still change.
-
-Other timings: tooltips open after 600 ms of rest and close at once; a toast stays 5 s
-(errors stay until closed); "Copied" feedback stays 1.2 s; file completion waits 80 ms
-after the last keystroke before asking.
+2. Elapsed-time labels change once a second and exist only while a turn runs.
+3. Tooltips open after 600 ms of rest and close at once; a toast stays 5 s (errors stay
+   until closed); "Copied" feedback stays 1.2 s; file completion waits 80 ms after the
+   last keystroke before asking.
 
 ### 3.9 Icons and glyphs
 
@@ -793,10 +903,28 @@ Icons take the colour of the text they sit with: `text_muted` at rest in icon bu
 | `key`, `shield`, `keyboard`, `contrast`, `eye`, `eye_off`, `clock` | Keys; permissions; keybindings; appearance; show or hide a secret; queued | `key`, `shield`, `keyboard`, `circle.lefthalf.filled`, `eye`, `eye.slash`, `clock` |
 | `logo` | LOW's mark | (path) |
 
-**The mark.** `logo` is three bars rising to the right; only the first, the lowest, is
-filled. It stands next to the word LOW in the interface font at weight 600. It is a
-placeholder until the project has an icon (section 13, question 5), and it is the only
-brand element: there is no illustration, mascot or splash art anywhere in the app.
+**The mark.** LOW's mark is two bars and a light: an upper pill, a wider lower bar, and a
+round hole through the lower bar near its right end. One source holds its geometry,
+`docs/design/brand/mark.toml`, traced from the owner's brand image
+(`docs/design/brand/low-logo.png`); its ink is `#15151f`. From it come:
+
+| Output | For |
+|---|---|
+| `[icons.logo]` in `tokens.toml` | The 16-grid icon: the mark hinted to quarter units (`[grid16]`: gap 0.75, hole widened to 1.1), filled as 26 convex pieces that overlap where they meet, so egui's anti-aliased edges leave no seam and "every fill is convex" holds |
+| `Design/Brand.generated.swift` | `BrandMark` and `BrandWordmark`, SwiftUI shapes filled even-odd (`Brand.fill`), and the dot maps |
+| `low_view::brand` | `MARK`, `DOTS_1X` (27 x 12, 219 dots, the terminal's) and `DOTS_2X` (54 x 24, 910 dots, the apps') |
+| `tests/fixtures/ui/logo-dots.json` | The dot maps, for every port |
+| `xtask/src/brandicon.rs` | The app icon: the mark in paper (`#f5f5fa`) on an ink tile (`#1c1c28` to `#111118`), 56 % of the tile's width; 16 and 24 px drawn at their size from `[grid16]` |
+
+`cargo run -p low-view --example design_tokens -- brand` writes the first, second and
+fourth; a test keeps each equal to the generator. The dot maps are hand-tuned and stored;
+the vector guards them: every lit dot's centre lies inside the mark grown by 0.6 of the
+pitch, every dark dot's outside the mark shrunk by as much.
+
+The wordmark "low" is drawn from three paths (the l a bar, the o a ring, the w one
+polygon), never typeset. The mark's hole is the app's status light (6.1.1). The launch
+animation (6.14) is the only moving brand element; there is no other illustration, mascot
+or splash art.
 
 **Glyphs** (`[glyphs]`, 12 x 12): `ring_dot`, `half_ring`, `diamond_filled`,
 `diamond_dot`, `cross`, `dot`, `clock`, `dash` for session status (5.9); `check`, `cross`
@@ -888,8 +1016,9 @@ app banner, the header included.
 
 Dialogs exist for exactly these: confirming a revert of one file or all files, rewinding
 (6.10), removing a project, removing a model file, deleting or archiving a running
-session, adding a model from Hugging Face, trusting a project folder, and the engine
-failure report (6.11). Everything else happens in place.
+session, adding a model from Hugging Face, trusting a project folder, confirming Allow
+everything for a project (6.15), and the engine failure report (6.11). Everything else
+happens in place.
 
 ### 4.4 Measurements
 
@@ -1011,13 +1140,14 @@ Radius `r.sm`. In a dialog's action row a button is at least 72 wide.
 | Variant | Default | Hover | Pressed | Disabled |
 |---|---|---|---|---|
 | secondary (the default) | fill `surface`, 1 pt `border`, text `text` | outline `border_strong`, `hover` layer | `pressed` layer | no fill, outline `border_subtle`, text `text_disabled` |
-| primary | fill `accent`, text `on_accent` at weight 600 | fill `accent_hover` | fill `accent_pressed` | fill `surface`, outline `border_subtle`, text `text_disabled` |
+| primary | fill `primary` (paper on ink, ink on paper), text `on_primary` at weight 600, a two-stop gradient of 3 % | `hover` layer | `pressed` layer, scale 0.97 | fill `surface`, outline `border_subtle`, text `text_disabled` |
 | ghost | no fill, no outline, text `text` | `hover` layer | `pressed` layer | text `text_disabled` |
 | danger | ghost with text `error` | `error_soft` layer | `error_soft` and `pressed` layers | text `text_disabled` |
 | danger, solid (dialogs only) | fill `error`, text `on_error` at weight 600 | `hover` layer | `pressed` layer | as primary |
 
 Focused: the focus ring. Loading: the `spinner` glyph before the label, text
-`text_muted`, not clickable. A button with a menu ends in `chevron_down` at 12.
+`text_muted`, not clickable. A button with a menu ends in `chevron_down` at 12. `accent`
+is not a button fill: it is the light (3.2).
 
 Keys: Space or Enter activates.
 
@@ -1181,14 +1311,25 @@ The word is what a row's second line starts with and what a screen reader says.
 The glyph is 12 x 12, centred in a column 16 wide. Glyphs in the sidebar are still
 pictures: they do not spin or pulse.
 
+The same states light the mark's hole in the brand row (6.1.1): a ring at rest, filled
+`accent` while any session works, `warning` while one needs the user, `error` after a
+failure not yet seen.
+
 The same glyphs mark tool results: `check` in `success` (done), `cross` in `error`
 (failed), `diamond_filled` in `warning` (waiting for approval), `dash` in `text_muted`
 (denied or stopped), and the spinner (running).
 
+**The working indicator.** In the chat status line of the session on screen, the mark at
+16 pt: its dot glides along the lower bar and back every 1.6 s (`working_ms`, `in_out`) in
+`accent`. It is the one ambient indicator (3.8): egui runs it through the scheduler at the
+tier's ambient rate, the Mac as a `CALayer` animation the render server runs. Rows and
+other places show the still mark or the still `spinner` glyph. In the reduced tier it is
+the stepped `spinner` glyph, rotated 45 degrees 4 times a second. Its role is a progress
+indicator named "Working".
+
 **Spinner.** The `spinner` glyph: three quarters of a ring, 1.5 stroke. Sizes: 12 in rows
-and chips, 14 in the chat status line, 16 in buttons and large states. Colour: `accent` in
-the status line, otherwise the colour of the text beside it. Only the status line's
-spinner rotates, in steps (3.8). Its role is a progress indicator named "Working".
+and chips, 14 in the chat status line, 16 in buttons and large states. Colour: the colour
+of the text beside it. It is still everywhere but in the reduced tier's working indicator.
 
 ### 5.10 Progress bar and memory-fit bar
 
@@ -1267,7 +1408,7 @@ ring inside the row.
 
 ```
 [glyph 16] Title of the session, cut with an ellipsis…        2m
-           Second line: state or model · turns
+           Second line: state or turns
 ```
 
 - Line 1: title in `ui` `text`; at the right, 8 away, the time of last activity in `micro`
@@ -1277,18 +1418,22 @@ ring inside the row.
 
 | State | Line 2 | Colour |
 |---|---|---|
-| idle | model name · n turns | `text_muted` |
-| starting | Starting model name | `text_muted` |
-| running | Working · model name; with the host's detail (D1): the phase, e.g. "Reading 4.1K of 8.1K" | `text_muted` |
+| idle | n turns | `text_muted` |
+| starting | Starting | `text_muted` |
+| running | The host's phase (D1), e.g. "Reading 4.1K of 8.1K"; without one, "Working" | `text_muted` |
 | needs approval | Needs approval; with detail: "Needs approval · edit tests/parser.rs" | `warning` |
 | asked | Asked a question | `warning` |
 | failed | Failed; with detail: "Failed · model ran out of memory" | `error` |
 | finished | Finished; with detail: "Finished · 6 files changed" | `text_muted` |
-| queued | Queued for model name | `text_muted` |
+| queued | Queued | `text_muted` |
 | disconnected | Disconnected | `text_disabled` |
 
-- Selected: title in `ui_medium` `text_strong`. Finished (unread): title in `ui_strong`
-  `text_strong`.
+The model is not on the row: it is in the row's tooltip, the header's picker and the
+inspector. `rows::second_line` and `RowText.secondLine` keep their signatures and ignore
+the model.
+
+- Selected: title in `ui_medium` `text_strong`, the `selected` layer, and a 2 pt `accent`
+  rail at the row's left edge. Finished (unread): title in `ui_strong` `text_strong`.
 - Hover or keyboard focus: the time gives way to a small `more` icon button.
 - Compact density: one line (glyph, title, time); line 2 moves to the tooltip.
 - Times are recomputed whenever the sidebar is drawn for another reason, and when the
@@ -1314,11 +1459,12 @@ left padding 30, `small` `text_muted`) reveals 10 more each time.
 16, 8, label in `ui`; `text_muted`. Hover: `text`. Selected: `selected` layer,
 `text_strong`. A keycap or badge may sit at the right.
 
-**File row** (inspector, Changes). Height 32, padding 0 8 0 12, 8 between parts: a kind
-mark 16 x 16 with radius `r.xs` ("M" in `warning` on `warning_soft` for a changed file,
-"A" in `success` on `success_soft` for a created one; `micro`, mono, weight 600); the path
-in `code_small` with the folders in `text_muted` and the name in `text`, cut in the middle;
-the line counts in `code_small` at weight 500 (`+18` in `diff_add`, `−4` in `diff_del`).
+**File row** (inspector, Review). Height 32, padding 0 8 0 12, 8 between parts: a kind
+mark, outlined, 14 x 14 in `text_muted` and `mono` (`~` changed, `+` created, `−` deleted:
+the shape and the word carry the meaning, no fill); the path in `code_small` with the
+folders in `text_muted` and the name in `text`, cut in the middle; the line counts in
+`code_small` at weight 500 (`+18` in `diff_add_quiet`, `−4` in `diff_del_quiet`; full
+`diff_add` and `diff_del` on hover and in the selected row).
 Hover: a small `undo` icon button ("Revert this file") appears before the counts. A
 reviewed file shows a `check` glyph in `text_muted` after the counts.
 
@@ -1332,10 +1478,11 @@ checkbox at the left, the whole row is its target.
 
 ### 5.14 Disclosure
 
-A row that opens to show more below it: reasoning, tool output, grouped steps, reports,
-the server log, projects. The row has a chevron at 12 (`chevron_right` closed,
-`chevron_down` open; the glyph is swapped, not rotated). The content appears at once
-(opacity only, `base_ms`). The open state of each is remembered while its session stays in
+A row that opens to show more below it: reasoning, tool output, steps, reports, the
+server log, projects. The row has a chevron at 12 that rotates 90 degrees as it opens
+(`fast_ms`). The content reveals by height and opacity (`base_ms`, `enter`) and closes
+with `exit`; above the reading anchor it opens and closes at once, so what is being read
+does not move (3.8). The open state of each is remembered while its session stays in
 memory.
 
 Keys: Enter or Space toggles; Right opens; Left closes.
@@ -1371,7 +1518,9 @@ error outranks a warning, which outranks a neutral banner; the rest wait.
 
 **Skeleton.** A still placeholder for content that is on its way: rectangles with radius
 `r.xs` filled with the `hover` layer, shaped like the lines they stand for (12 high; 60 %,
-85 % and 40 % of the width). No shimmer. It appears only if loading has taken 150 ms. It
+85 % and 40 % of the width). One shimmer sweeps across it every `shimmer_ms` (1400) while
+it loads, registered with the scheduler as `Cause::Skeleton`; in the reduced tier it is
+still. It appears only if loading has taken 150 ms. It
 is used in four places: the transcript while a session attaches (three blocks), the
 sidebar while the session index loads (four rows), the file list of a rewind preview
 (three rows), and model lists while the machine is probed. In low-memory mode the word
@@ -1396,8 +1545,9 @@ Where the user writes. It is the bottom of the chat area, as wide as the transcr
 +---------------------------------------------------------------------------------+
 ```
 
-**Box.** Radius `r.xl`, fill `surface`, 1 pt `border`; while its text has focus the
-outline is `border_strong`. Inside, top to bottom: `composer_pad` (12 [8]); the text; 8
+**Box.** A `raised` surface (3.7): radius `r.xl`, fill `raised` with a two-stop gradient of
+3 %, 1 pt `border_subtle`, the `highlight` edge; while its text has focus a 3 pt `glow`
+ring grows in around it (`fast_ms`). Inside, top to bottom: `composer_pad` (12 [8]); the text; 8
 [6]; the control row, `control` high, 8 [6] from the sides and from the bottom.
 
 **Text.** `body` type in `text`, side padding 14. One line at rest, growing to 10 lines,
@@ -1416,18 +1566,19 @@ then scrolling. The placeholder (`text_muted`) says what Enter will do:
 
 1. **Add** icon button (`plus`). Menu: "Mention a file  @", "Command  /", "Remember a note
    in LOW.md  #". Each inserts its character and opens the completion popup.
-2. **Mode picker.** `shield` icon and the permission mode. The label's colour tells how
-   much LOW may do unasked: "Plan" in `accent`, "Ask" in `text`, "Accept edits" in
-   `warning`, "Auto" in `error`. Menu items carry a description:
+2. **Mode picker.** A neutral chip: the permission mode's name in `text`, after a state
+   dot that tells how much LOW may do unasked. No coloured words.
 
-   | Item | Description | Sends |
-   |---|---|---|
-   | Plan | Read-only. LOW proposes, you decide. | `Op::SetMode { plan }` |
-   | Ask | Edits and commands ask first. | `ask` |
-   | Accept edits | Edits inside the project run. Commands still ask. | `accept-edits` |
-   | Auto | Everything runs except high-risk actions. | `auto`; listed only when `auto_allowed` |
+   | Item | Dot | Description | Sends |
+   |---|---|---|---|
+   | Plan | `accent`, filled | Read-only. LOW proposes, you decide. | `Op::SetMode { plan }` |
+   | Ask | none | Edits and commands ask first. | `ask` |
+   | Accept edits | `warning`, hollow | Edits inside the project run. Commands still ask. | `accept-edits` |
+   | Auto | `warning`, filled | Everything runs except high-risk actions. | `auto`; listed only when `auto_allowed` |
+   | Allow everything | `warning`, filled, with a 2 pt `warning` rail on the composer's top edge | Runs without asking, except what 6.15 lists. | `allow-all`; last, under a separator, after its confirmation (6.15) |
 
-   The menu's last line, in `small` `text_muted`: "Shift+Tab cycles".
+   The menu's last line, in `small` `text_muted`: "Shift+Tab cycles". Allow everything is
+   not in the cycle.
 3. **Model picker.** An icon for where the model runs (`chip` on this computer, `cloud`,
    or `server`) and the model's name without its provider. Menu groups: "On this computer"
    (each installed model, with "Ready", "Stopped" or its fit chip at the right), "Cloud",
@@ -1441,16 +1592,16 @@ then scrolling. The placeholder (`text_muted`) says what Enter will do:
    guidelines).
 4. **Effort picker.** "Effort: medium". Menu: Default, Off, Low, Medium, High, Extra high,
    Max (`Op::SetReasoning`). Below the items, a line in `small` `text_muted` states the
-   price, because a change starts a new context epoch: for a local model "The model
-   re-reads the conversation: about 2.5 min"; for a cloud model "The provider's cache is
-   rebuilt on the next request". The picker is hidden for a model that has no reasoning
-   control, when that is known (11.4).
+   measured price of a change: for a local model "The model re-reads the conversation:
+   about 2.5 min"; for a cloud model that keeps its cache across an effort change,
+   nothing; else "The next request re-reads 48K tokens at full price, about $0.19". The
+   picker is hidden for a model that has no reasoning control, when that is known (11.4).
 5. At the right: **Stop** and **Send**, each 28 x 28 [24] with radius `r.sm`.
 
    | Situation | Shown |
    |---|---|
    | Idle, no text | Send, disabled: fill is the `hover` layer, `arrow_up` in `text_disabled` |
-   | Idle, text | Send: fill `accent`, `arrow_up` in `on_accent`; hover `accent_hover`; pressed `accent_pressed` |
+   | Idle, text | Send: fill `primary`, `arrow_up` in `on_primary`; hover and pressed layers over it, pressed at 0.97 scale |
    | Turn running, no text | Stop only: fill `overlay`, 1 pt `border_strong` inside, `stop` icon in `text` |
    | Turn running, text | Stop, then Send (its tooltip reads "Send when this turn ends") |
 
@@ -1462,7 +1613,8 @@ the box's top edge, 12 in from each side: track `border`, fill `accent`, value
 takes it, it is listed above the plan strip: a row 28 high with radius `r.md`, a 1 pt
 dashed `border` outline, the `clock` glyph in `text_muted`, the message's first line, and
 "Queued" in `small` `text_muted` at the right. Three rows at most, then "2 more queued".
-The row goes away when the message appears in the transcript.
+The row goes away when the message appears in the transcript. Once steering lands (F5),
+each row also offers "Send now", which steers the running turn (`Op::Steer`).
 
 **Special first characters.** `/` at the start opens command completion. `@` at the start
 or after a space opens file completion. A line starting with `# ` is a note for `LOW.md`:
@@ -1520,13 +1672,13 @@ One line under the composer, `status_line` high, as wide as the column, side pad
 |---|---|---|---|
 | Idle, nothing sent yet | none | n/a | Enter to send · Shift+Enter for a new line · / for commands · @ for files |
 | Idle, after a turn | none | n/a | Last turn 0:42 · read 8.1K tok, 7.9K from cache · wrote 412 tok |
-| Loading a local model | spinner | Loading bonsai-2.5-27b | · needs 7.9 of 10.6 GB |
-| Reading (local) | spinner, 4 steps a second | Reading 4.1K of 8.1K tok | · 128 tok/s · about 31 s left |
-| Reading (cloud) | spinner | Waiting for the model | · 0:03 |
-| Thinking | spinner | Thinking | · 0:09 |
-| Writing | spinner | Writing | · 0:12 · 12.4 tok/s |
-| Running a tool | spinner | Running cargo test parser | · 0:03 |
-| Compacting | spinner | Compacting | · 0:05 |
+| Loading a local model | working indicator | Loading bonsai-2.5-27b | · needs 7.9 of 10.6 GB |
+| Reading (local) | working indicator | Reading 4.1K of 8.1K tok | · 128 tok/s · about 31 s left |
+| Reading (cloud) | working indicator | Waiting for the model | · 0:03 |
+| Thinking | working indicator | Thinking | · 0:09 |
+| Writing | working indicator | Writing | · 0:12 · 12.4 tok/s |
+| Running a tool | working indicator | Running cargo test parser | · 0:03 |
+| Compacting | working indicator | Compacting | · 0:05 |
 | Waiting for approval | `diamond_filled`, `warning` | Waiting for your approval | · 0:42 this turn |
 | Waiting for an answer | `diamond_dot`, `warning` | Waiting for your answer | |
 | Queued for a local model | `clock`, `text_muted` | Queued for bonsai-2.5-27b | · behind "Fix flaky parser test" · will re-read 18K tok, about 2.5 min |
@@ -1534,7 +1686,8 @@ One line under the composer, `status_line` high, as wide as the column, side pad
 Compacting is shown whatever the phase under it; a loading local model is shown before it.
 
 While a turn runs and is not waiting for the user, the left side ends with the keycap Esc
-and "stops". The spinner is 14, in `accent`. Times count from `phase_since`; the label
+and "stops". The working indicator (5.9) is the mark at 16, its dot in `accent`; in the
+reduced tier, the stepped `spinner` glyph at 14. Times count from `phase_since`; the label
 changes once a second.
 
 **Right side.** For a local model with known speeds: "read 118 tok/s · wrote 12.4 tok/s".
@@ -1623,25 +1776,36 @@ type and the `assistant` colour:
 | Code block | 5.22 |
 | Image | Not drawn; its link is shown. |
 
-While a reply streams, a still block caret ends its last line (3.8). The last block of a
+While a reply streams, its text is laid out at most 30 times a second and an ink edge
+(a 48 pt veil over the newest text) glides to the new end between layouts; it is gone 160
+ms after the stream ends (3.8, #6). There is no caret. The last block of a
 finished turn is followed by a line 24 high: a small `copy` icon button ("Copy reply",
 which copies the reply's markdown) and, for the latest turn, its cost in `small`
 `text_muted`: "0:42 · read 8.1K tok, 7.9K from cache · wrote 412 tok", plus "· $0.012"
 for a cloud model. The line's height is always there, so nothing shifts on hover; for
 earlier turns the button shows on hover or focus.
 
-**Reasoning.** A disclosure row `tool_row` high: the `thought` icon and a label in `ui`,
-both in `thinking`, then a chevron. Label: "Thinking · 96 words" while it streams (the
-count changes at most 4 times a second); afterwards "Thought for 14 s" when the duration
-is known, else "Thought · 96 words". Open: the text below in 13 / 20 italic `thinking`,
-behind a 2 pt `border_subtle` line, 14 from it; while streaming, its last 8 lines.
-"Show reasoning" (Ctrl+T, Settings › Appearance) decides whether rows start open.
+**Reasoning** (level 4 of 5.20). A disclosure row `tool_row` high: the `thought` icon and a
+label in `small`, both in `quiet`, then a chevron. Label: "Thinking · 96 words" while it
+streams (the count changes at most 4 times a second); afterwards one line, "Thought 14 s"
+when the duration is known, else "Thought · 96 words". While it streams and the row is
+closed, a two-line ticker shows its newest words, the upper line fading under a 48 pt
+veil. Open: the text below in `small` 12 / 16, upright, `quiet`, behind a 2 pt
+`border_subtle` line, 14 from it; while streaming, its last 8 lines. "Show reasoning"
+(Ctrl+T, Settings › Appearance) decides whether rows start open. No literal blur: the
+reasoning recedes by size, tone and the veil.
 
 **Notice.** A line from LOW itself, in `small`: information in `text_muted` with no icon;
-a warning in `text` after an `alert` icon 14 in `warning`. An **error** is a block: fill
-`error_soft`, radius `r.md`, padding 10 x 12, the `error` icon in `error`, the text in
-`ui` and `text`, and under it small buttons where an action exists ("Copy details", "Open
-model manager", "Open Providers", "Try again").
+a warning in `text` after an `alert` icon 14 in `warning`. The first two retries of a
+provider request are silent in the transcript (`limits.silent_retries`; the status line
+says them); the notice appears from the third.
+
+**Error.** The one loud thing, and only for an error the user must handle (a turn that
+ended in failure): a block with fill `surface`, radius `r.md`, padding 10 x 12, a 2 pt
+`error` rule at its left edge, the `error` icon 14 in `error`, a title in `ui_strong`
+`text_strong`, the text in `ui` `text_muted`, and under it small buttons where an action
+exists ("Copy details", "Open model manager", "Open Providers", "Try again"). No red fill.
+An error the agent handled is a trace row (5.20).
 
 **Divider.** A label in `micro` `text_muted` between two `border_subtle` lines: "context
 compacted · epoch 2", "context cleared", "rewound", "model changed", "reasoning level
@@ -1656,74 +1820,101 @@ the next user message is sent.
 starts with a centred ghost button: "Show 100 earlier messages", and "1,240 in all" in
 `small` `text_muted`.
 
-### 5.20 Tool rows and cards
+### 5.20 Steps and trace
 
-One row per tool call, quiet by default.
+The conversation reads as prose; what the agent did to get there recedes into a quiet trace
+beside it. Four levels:
+
+| Level | What | Type | Colour | Behaviour |
+|---|---|---|---|---|
+| 1 Prose | The user's message, LOW's answer | `body` 14 / 22 | `text` | Always open |
+| 2 Step | A titled step ("Checking how sessions are stored") | `ui_medium` 13 / 18 | `text_muted`; `text` while live or hovered | One line when done; open while live |
+| 3 Trace | Tool rows, their output, diffs in passing | `code_small` 12 / 18 | `quiet` | Hidden under a finished step; its last 3 rows while live (`limits.trace_live_rows`) |
+| 4 Reasoning | Reasoning summaries, when shown | `small` 12 / 16, upright | `quiet` | One line "Thought 14 s"; live: the two-line ticker (5.19) |
 
 ```
-[v] read   tests/parser.rs:1-150                 150 of 212 lines · 1.4K tok        >
-[x] bash   cargo test parser                     exit 101 · 3.2 s                   v
+|  I'll check how the lexer handles comments, then run the test.                |  prose
+|                                                                               |
+|  o  Checking the lexer's comment handling          3 actions · 0:08        >  |  a finished step
+|  |                                                                            |
+|  @  Fixing the token order                         live · 2 of 5           v  |  the live step
+|  |    edit  src/lexer.rs                           +2 −2                      |  trace rows, quiet
+|  |    $ cargo test parser                          0:04                       |
+|  |    thought 6 s                                                          >  |
 ```
 
-**Row.** Height `tool_row`. A glyph column 16 wide (5.9); 8; the verb in `code_small` at
-weight 600 and the `tool` colour; 8; the argument in `code_small` and `text`, on one line,
-cut with an ellipsis (paths in the middle); 8; details in `small` `text_muted`; and, when
-there is output to show, a chevron 12 in `text_disabled` at the right edge. The verb is
-the first word of the cell's title and the argument is the rest. Details come from the
-tool's summary, joined by " · ": its `detail`, its tokens when above 0 ("1.4K tok"), its
-time when 1 s or more ("3.2 s"), and "capped" when the output was cut. The row is a
-button: hover shows the `hover` layer (extended 6 beyond the column on both sides), and a
-click or Enter opens it.
+**Steps** (`low_view::group::steps`; parity `tests/fixtures/ui/steps.json`, Rust and
+`LowModels/Transcript/ToolSteps.swift`).
+
+- A step is a narration (a progress note, or assistant text followed by tool calls in the
+  same response) and the tool calls up to the next narration. Every tool call belongs to
+  a step.
+- Its title is the narration's first sentence, at most 80 characters
+  (`limits.step_title_chars`). With no narration it is made from the calls: "Explored 4
+  files, 2 searches", "Edited src/lexer.rs", "Ran cargo test".
+- While a to-do is in progress the step shows a chip "2 of 5" that opens the Plan tab.
+- A `task` row (a sub-agent) is a step of its own.
+- Steps are computed once per change of cells (cached by `generation`). The live step lays
+  out at most 3 rows; a folded step is one row of the virtual list.
+
+**The trace rail.** A 1 pt `border_subtle` line 8 pt inside the column's left edge joins
+the steps of one answer. Each step has a node 8 pt across: a ring when done, filled
+`accent` while live, a cross in `error_quiet` when the step's last action failed.
+
+**Step line.** `tool_row` high: the node, the title, then its meta in `micro` `text_muted`
+("3 actions · 0:08", "live · 2 of 5"), then a chevron. A click or Enter opens or folds it.
+Hovering or focusing a step lifts its rows from `quiet` to `text_muted` in 140 ms (the
+focus pull, 3.8 #20).
+
+**Trace row.** 22 [20] high: a glyph column 16 wide (5.9); 8; the verb in `code_small` at
+weight 600 in `tool` (a neutral); 8; the argument in `code_small` and `quiet`, cut with an
+ellipsis (paths in the middle); 8; details in `small` `text_muted`; and, when there is
+output to show, a chevron 12 in `text_disabled`. The verb is the first word of the cell's
+title, or the command's label (`bash`'s `description`) when there is one; the argument is
+the rest. Details come from the tool's summary, joined by " · ": its `detail`, its tokens
+when above 0 ("1.4K tok"), its time when 1 s or more ("3.2 s"), and "capped" when the
+output was cut. The row is a button: hover shows the `hover` layer, and a click or Enter
+opens it.
 
 | State | Glyph | Details |
 |---|---|---|
 | running | spinner (still) | the time so far, "0:03" |
 | waiting for approval | `diamond_filled`, `warning` | "waiting for approval" in `warning` |
-| done | `check`, `success` | as above |
-| failed | `cross`, `error` | in `error`, e.g. "exit 101 · 3.2 s" |
+| done | `check`, `success_quiet` | as above |
+| failed, and the turn went on | `cross` 12 in `error_quiet` | its detail ("exit 101") in `text_muted` |
 | denied or stopped | `dash`, `text_muted` | "denied" or "stopped" |
 
 A tool row is waiting for approval when its cell is still streaming and the session's
-first pending item is an approval.
+first pending item is an approval. A finished row's glyph cross-fades with a 1.15 to 1 pop
+(3.8 #10).
 
-**Card** (the open form). Radius `r.md`, fill `surface`, 1 pt `border_subtle`.
+**Card** (a trace row opened). A `raised` surface (3.7), radius `r.md`.
 
-- Header: the same row, 32 high, padding 0 10 0 6, with `chevron_down`.
-- Body: the output in `code_small` and `text_muted`, padding 8 12 10 30 so it starts under
-  the verb; at most 12 lines high, then it scrolls. For `edit` and `write`, when the
-  output is a diff, the body is a diff view (5.23).
+- Header: the same row, 32 high, padding 0 10 0 6, with the chevron turned down.
+- Body: the output in `code_small` and `quiet`, padding 8 12 10 30 so it starts under the
+  verb; at most 12 lines high, then it scrolls. For `edit` and `write`, when the output is
+  a diff, the body is a diff view (5.23).
 - Foot, when the output is longer than what is loaded or was capped: 28 high, a
   `border_subtle` line above, `small` `text_muted`, left padding 30: "212 lines · the last
   60 shown" and a link "Show all" (loads up to 64 KB); or "Capped to save context. Full
   output: spill/0003-bash.txt" with a small ghost "Copy path".
 
-What opens by itself:
+**The failure rule.** An error the agent handled is a log line; an error the user must
+handle is the only loud thing.
 
-- A running tool that prints output shows its card with the last 6 lines.
-- When it ends well, the card closes to a row, unless the user opened it.
-- When it fails, the card stays open with the last 12 lines.
-- `edit` and `write` stay closed; their details show the counts ("+18 −4").
-- Ctrl+O opens or closes the most recent tool.
+- A failed call inside a turn that goes on is a trace row with a cross in `error_quiet`,
+  and it stays closed with its step.
+- It opens by itself, with its last 12 lines (`limits.tool_failed_lines`), only when it is
+  the last action of a turn that ended in failure, or the user's own `!command`.
+- The turn's own error is the error block of 5.19.
 
-**Group.** Reading is frequent and dull, so read-only steps fold together. A run of two or
-more tool cells in a row whose verbs are all `read`, `glob`, `grep` or `fetch`, each
-finished without error, is drawn as one row:
+What else opens by itself: the live step, showing its last 3 trace rows; a running tool
+that prints output shows its card with the last 6 lines while it is one of them. When a
+step finishes it folds to its line (`base_ms`), unless the user opened it. Ctrl+O opens or
+closes the most recent tool.
 
-```
-[v] explored   4 files, 2 searches               6.3K tok · 51 s to read            >
-```
-
-- Verb "explored". Argument: counts by kind: files (`read`, distinct paths), searches
-  (`glob`, `grep`), pages (`fetch`); zero counts are left out.
-- Details: the sum of the steps' tokens, and for a local model with a known reading speed
-  the time those tokens take to read ("51 s to read").
-- While its newest step still runs: the spinner glyph, that step's title as the argument,
-  and "step 3" as details. The row never changes height while it grows.
-- A read-only step that fails is not folded: it ends the group and gets its own row.
-- Open: the steps are listed under the row, indented 24, each a normal tool row.
-
-Settings › Appearance › "Tool steps" chooses "Grouped" (default), "Each on its own row",
-or "Open" (every card open).
+Settings › Appearance › "Tool steps" chooses "Steps" (default), "Each on its own row", or
+"Open" (every card open).
 
 ### 5.21 Approval, plan and question cards
 
@@ -1743,9 +1934,15 @@ last block, never a window. Other sessions stay usable while one waits.
 |  120     -        kinds(&toks), vec![Ident, Comment, Ident, Newline]           |
 |      120 +        kinds(&toks), vec![Ident, Comment, Newline, Ident]           |
 +--------------------------------------------------------------------------------+
-| [Allow once  Mod+Enter] [Always allow edit(tests/*) v] [Deny…]    [Stop turn Esc] |  48
+| [Allow once  Mod+Enter] [Allow edits in tests/ for this session v] [Deny…] [Stop] |  48
 +--------------------------------------------------------------------------------+
+   menu:  This pattern: edit(tests/*)                                Mod+Shift+Enter
+          Every edit, this session
+          This pattern, for this project · saved to .low/settings.toml
 ```
+
+It arrives rising 12 pt (3.8 #17); on Allow it folds into its tool row, whose glyph
+pops.
 
 - **Header**, 40 high, side padding 12: the `shield` icon in `warning`; the question in
   `subheading` and `text_strong`, with the path or command in the mono font; at the right
@@ -1764,9 +1961,11 @@ last block, never a window. Other sessions stay usable while one waits.
   | Button | Kind | Sends |
   |---|---|---|
   | Allow once | primary | `Decision::AllowOnce` |
-  | Always allow `rule` | secondary with a menu; the rule (`suggested_rule`) in the mono font. Menu: "For this session" (`AllowSession`), "For this project · saved to .low/settings.toml" (`AllowProject`, when project rules are available). Without a suggested rule the button reads "Allow for this session" and has no menu. | as chosen |
+  | Allow … for this session | secondary with a menu. Its label names the default scope in words: "Allow `cargo test` for this session", "Allow edits in `src/a/` for this session". The menu lists exactly the request's `scopes`: "This pattern: `bash(cargo test*)`" (`AllowSession`, one rule per segment of a compound command), "Every bash command, this session" (`AllowTool`; offered on ordinary asks only, never on a risk), "This pattern, for this project · saved to .low/settings.toml" (`AllowProject`). Without a rule, "this pattern" is not offered. When only "once" is offered (a risk, a leave-the-sandbox ask, the user's own `ask` rule), the button is gone and a line under the header says why: "Asked every time: runs as administrator", "Your rule `bash(git push*)` asks every time". | as chosen |
   | Deny… | secondary | opens the deny form |
   | Stop turn | ghost danger, at the right | `Op::Interrupt` |
+
+  "Always allow" is not a label any more: every grant names how long it lasts.
 
 - **Deny form**, in place of the actions: a text field that fills the row ("What should
   LOW do instead? Optional."), then "Deny" (secondary, the default) and "Cancel" (ghost).
@@ -1780,9 +1979,9 @@ Keys:
 | Key | Where | Does |
 |---|---|---|
 | Mod+Enter | anywhere in the window when this session is shown and no dialog is open, unless the composer has focus and holds text | Allow once |
-| Mod+Shift+Enter | same | Always allow, for this session |
+| Mod+Shift+Enter | same | The default "for this session" scope |
 | Mod+Shift+Backspace | same | Open the deny form |
-| Y, A, N | when the card has focus | Allow once; always allow for this session; open the deny form (N again denies without a note) |
+| Y, A, T, N | when the card has focus | Allow once; this pattern for this session; the whole tool for this session (when offered); open the deny form (N again denies without a note) |
 | Esc | when the card has focus, or the composer is empty | Stop the turn |
 | Tab | in the card | Move through its buttons |
 
@@ -1830,7 +2029,9 @@ in the composer.
 
 ### 5.23 Diff view
 
-One component for the approval preview, edit tool cards and the Changes tab.
+One component for the approval preview, edit tool cards and the Review tab. In Review it
+also acts on what it shows: hunk actions and line comments (below). The approval preview
+uses it without them.
 
 ```
  old  new
@@ -1845,8 +2046,8 @@ One component for the approval preview, edit tool cards and the Changes tab.
   "−" in `diff_del`; then the code in `code`.
 - A view narrower than 420 has one number column, 36 wide: the new number, or the old one
   on removed lines.
-- Added lines are filled with `diff_add_bg`, removed lines with `diff_del_bg`, across the
-  whole width.
+- Added lines are filled with `diff_add_bg`, removed lines with `diff_del_bg` (0.10 dark,
+  0.08 light), across the whole width. The marker column keeps the full colour.
 - Hunk header: 24 high, side padding 12, the `hover` layer as fill, text in `text_muted`,
   cut with an ellipsis: `@@ -40,8 +40,10 @@ impl Lexer {`.
 - The `---` and `+++` lines are not shown; the path is in the surrounding header. "No
@@ -1859,10 +2060,36 @@ One component for the approval preview, edit tool cards and the Changes tab.
 - Keys, with focus in the view: Up and Down scroll a line, Page Up and Page Down a page,
   Left and Right sideways, N and P jump to the next and previous hunk.
 
+**In Review** (6.9):
+
+- **Hunk bar.** On hover or focus, the hunk header shows "Keep" (A) and "Revert" (X) at
+  its right. Keep marks the hunk reviewed and folds it to one line, "kept" with a `check`;
+  it is the user's note, kept with window state and cleared when the hunk's text changes
+  (hunks are known by their content's hash, not their index). Revert undoes that hunk alone:
+  `Op::RevertHunks { path, rev, hunks }`, where `rev` is the content hash the diff was made
+  from (`Event::Diff.rev`). If the file changed since, the engine answers with a fresh diff
+  and a notice and reverts nothing. During a turn the revert waits for the turn's end, and
+  the hunk shows "revert queued".
+- **Line comments.** On hover or focus the gutter shows a `(+)` button, or C comments on
+  the selected lines: an inline field opens under the line. Comments are drafts
+  (`low_view::app::review`, and its Swift mirror). "Send n comments to LOW" writes one
+  message, queued during a turn, in the shape `tests/fixtures/ui/review-message.json`
+  fixes:
+
+  ```
+  Review comments:
+  - src/lexer.rs:43 `let tok = self.scan()?;`: use peek_token here; scan() consumes whitespace
+  ```
+
 ### 5.24 To-do list
 
-The agent's plan, read-only. Each item is a row at least `row` high, padding 5 x 12: a
-glyph 12, level with the first line, 8, the text in `ui`.
+The agent's plan, which the user may edit (6.1.5, Plan). Each item is a row at least `row`
+high, padding 5 x 12: a glyph 12, level with the first line, 8, the text in `ui`; at the
+right, for a step that ran, its time and action count ("0:41 · 6"), and on hover a `more`
+button: Edit, Skip, Move up, Move down, Remove. A click on a row scrolls the transcript to
+where that step ran. Under the list, "+ Add a step…". An edit sends `Op::EditTodos
+{ todos }`; the engine replaces its list and tells the model, at the next step boundary
+during a turn.
 
 | Status | Glyph | Text |
 |---|---|---|
@@ -1875,10 +2102,24 @@ and a progress bar.
 
 ### 5.25 "Jump to latest"
 
-A pill that appears when the transcript is not at its end (7.6): 28 high, padding
-0 12 0 8, radius `r.pill`, fill `overlay`, 1 pt `border`, `overlay` shadow; the
+A pill that appears when what is below the view matters (7.6): 28 high, padding 0 12 0 8,
+radius `r.pill`, fill `overlay`, 1 pt `border`, the `highlight` edge, `overlay` shadow; the
 `arrow_down` icon at 14 and a label in `small` at weight 500. It is centred in the chat
-area, 12 above the plan strip or composer.
+area, 12 above the plan strip or composer. It rises 8 pt, fades and scales from 0.96 on
+`snappy`, and leaves in `fast_ms`.
+
+It shows only when one of these holds:
+
+- the end is more than `limits.pill_distance` below the view: the larger of 240 pt and
+  `pill_view_frac` (40 %) of the view's height;
+- an approval or a question waits below and its card is not fully in view;
+- following is paused and more than one view of new content has arrived.
+
+Once shown it stays until the end is back within `follow_threshold` (24), so it cannot
+flicker at the boundary. It never appears during a glide the app started, nor from an
+overscroll bounce at the end. `tests/fixtures/ui/follow.json` (events in; `following` and
+`pill` out) is read by `Follow` in egui's `transcript.rs` and by `FollowState` in
+`Follow.swift`.
 
 | Situation | Before the label | Label |
 |---|---|---|
@@ -1887,8 +2128,8 @@ area, 12 above the plan strip or composer.
 | An approval waits below | `diamond_filled` in `warning` | Approval needed |
 | A question waits below | `diamond_dot` in `warning` | Question waiting |
 
-A click, Enter on it, or the "Jump to latest" key (End; 7.1) scrolls to the end and
-follows again.
+A click, Enter on it, or the "Jump to latest" key (End; 7.1) glides to the end in at most
+`page_ms` (farther than three views, a 120 ms fade-through instead) and follows again.
 
 ## 6. Screens
 
@@ -1904,6 +2145,7 @@ The `workspace` route: sidebar, header, chat area, inspector (4.1).
 
 ```
 +----------------------------+
+| (mark) low                 |  brand row 36: the mark 20 wide, the wordmark
 | [+ New session       Mod+N]|  8 padding; button `control` high, full width
 | [(search) Search sessions ]|  8 below; small search field
 |                            |
@@ -1911,7 +2153,7 @@ The `workspace` route: sidebar, header, chat area, inspector (4.1).
 |  <> Fix flaky parser test  |  session rows 48
 |     Needs approval · edit… |
 |  (c) Add retry to the fetch|
-|     Queued for bonsai-2.5… |
+|     Queued                 |
 |  .  Upgrade dependencies   |
 |     Finished · 6 files …   |
 |     Show 7 more            |
@@ -1928,6 +2170,13 @@ The `workspace` route: sidebar, header, chat area, inspector (4.1).
 | (set)  Settings      Mod+, |
 +----------------------------+
 ```
+
+**Brand row.** 36 high, at the top (macOS: under the toolbar inset; egui: above "New
+session"): the mark 20 wide and the wordmark "low", drawn from their paths (3.9). The
+mark's hole is the app's status light: a ring at rest; filled `accent` while any session
+works; `warning` while one needs the user; `error` after a failure not yet seen. Its
+accessible name says the same ("LOW · 1 session needs you"). The new-session state shows
+the 2x dot map at 12 % opacity above its title.
 
 **Top.** "New session" is a secondary button, left-aligned, with the `plus` icon and its
 keycap at the right. It starts a session in the project of the selected session, or in the
@@ -1993,7 +2242,7 @@ Height `header`, side padding 8, 8 between groups, 4 between the controls at the
 | Separator | `chevron_right` at 12, `text_disabled`. | |
 | Session title | `ui_strong`, `text_strong`, cut with an ellipsis; "New session" until the session has a title. | Double click, or Enter with focus on it: rename in place (a small field; Enter saves, Esc cancels). |
 | View switch | Segmented control: "Rich" (`chat`), "Terminal" (`terminal`). | F2 (6.2) |
-| Changes chip | Shown when the session has changed files: `+18` in `diff_add` and `−4` in `diff_del`, `code_small` at weight 500, in a ghost button `control` high. | Opens the inspector on Changes; closes it when it is already there. Mod+Shift+D |
+| Review chip | Shown when the session has changed files: "Review · 5" (the number of files) in `small` at weight 500, in a ghost button `control` high; the counts are in its tooltip. | Opens the inspector on Review; closes it when it is already there. Mod+Shift+D |
 | Inspector toggle | Icon button `inspector`; pressed look while open. | ⌥⌘B, Ctrl+Shift+B |
 | More | Icon button `more`. | Menu: Rename, Copy resume command (`low --resume <id>`), Export…, Archive, and after a separator Delete… |
 
@@ -2024,52 +2273,62 @@ there are any. The "Jump to latest" pill floats 12 above the dock.
 
 #### 6.1.5 Inspector
 
-Four tabs: **Changes** (badge: number of changed files), **Plan** (badge: "3/5"),
-**Context**, **Model**. Each is in the palette; Changes also has its own key (7.1). The
-inspector's width and tab are remembered.
+Four tabs: **Review** (badge: number of changed files), **Plan** (badge: "3/5"),
+**Context**, **Model**. Each is in the palette; Review also has its own key (Mod+Shift+D,
+7.1). The inspector's width and tab are remembered; its tab content cross-fades
+(`fast_ms`) and its width moves on `smooth` (3.8).
 
-**Changes.** What this session did to files, measured from each file's content before the
-session first touched it.
+**Review.** What this session did to files, measured from each file's content before the
+session first touched it, and the place to keep or revert it hunk by hunk. (Changes are
+already on disk, so the words are Keep and Revert, not Accept and Reject.)
 
 ```
-+------------------------------------------+
-| 2 files changed  +42 -4      [Revert all…]|  36
-| [M] src/lexer.rs                 +18 -4   |  file rows 32; six at most, then the list scrolls
-| [A] tests/lexer_peek.rs          +24      |
-+------------------------------------------+
-| src/lexer.rs             (c) (cp) (^) (<) |  file header 36, fill `surface`
-+------------------------------------------+
-| @@ -40,8 +40,10 @@ impl Lexer {           |
-|  41      pub fn peek(&mut self) -> …      |  diff view, one number column, fills the rest
-|  43 -        let tok = self.next()?;      |
-|  43 +        let tok = self.scan()?;      |
-+------------------------------------------+
-| [ ] Mark as reviewed       0 of 2 reviewed|  40
-+------------------------------------------+
++------------------------------------------------------------------------------+
+| Review        2 of 5 hunks kept · 1 comment            [Keep all] [Revert all…]|
++------------------------------------------------------------------------------+
+| v src/lexer.rs                              +18 −4     [Keep file] [Revert…]  |  sticky file header
+|   @@ impl Lexer · peek                                   [Keep  A] [Revert X] |  hunk bar: on hover and focus
+|   41  41      pub fn peek(&mut self) -> Option<&Token> {                      |
+|   43      − (+)   let tok = self.next()?;                                     |  (+): comment on this line (C)
+|       43  +       let tok = self.scan()?;                                     |
+|         +- Comment ---------------------------------------------+             |
+|         | use peek_token here; scan() consumes whitespace       | [Save][x]   |
+|         +-------------------------------------------------------+             |
+|   @@ impl Lexer · next_token                                  kept (check)    |  a kept hunk folds to one line
+| > tests/lexer_peek.rs   new                 +24        [Keep file] [Delete…]  |
++------------------------------------------------------------------------------+
+| [Send 1 comment to LOW  Mod+Enter]                       N P hunks · O open   |
++------------------------------------------------------------------------------+
 ```
 
-- Summary row: "2 files changed" in `small` at weight 500, the totals in `code_small`, and
-  at the right a small ghost button "Revert all…".
-- File rows (5.13). Selecting one asks the engine for its diff (`Op::FileDiff`) and shows
-  it below. The first file is selected when the tab opens. While the diff is on its way,
-  after 150 ms: skeleton lines. If it fails: "Could not load the diff." and "Try again".
-- File header: the path in `code_small` at weight 500, cut in the middle; then small icon
-  buttons: `chat` "Comment to the agent", `copy` "Copy path", `external` "Open the file",
-  `undo` "Revert this file".
-- Diff view (5.23) on `surface`.
-- Foot: a checkbox "Mark as reviewed" for the shown file and, at the right, "0 of 2
-  reviewed" in `small` `text_muted`. The mark is the user's own note; it is kept with the
-  window state and cleared when the file changes again.
-- When a shown file changes again, the diff is asked for again and stays scrolled where it
-  was if that line still exists.
+- **One scroll of files and hunks**, windowed. A file's diff is asked for (`Op::FileDiff`)
+  when its section nears the view; while it is on its way, after 150 ms, skeleton lines;
+  if it fails, "Could not load the diff." and "Try again".
+- **File headers** stick to the top while their hunks scroll: the outlined kind mark
+  (5.13), the path in `code_small` at weight 500, cut in the middle, the counts, and "Keep
+  file" and "Revert…" (or "Delete…" for a created file).
+- **Hunks** are diff views (5.23) with their hunk bar and line comments.
+- **Everything visible acts.** The path opens the file at the line (`[app] editor = "code
+  -g {path}:{line}"`, else the system's default application). The counts filter to added
+  or removed lines. The summary's "kept" count jumps to the next hunk not yet kept.
+- **Keys**, with focus in the tab: N and P the next and previous hunk, Shift+N and Shift+P
+  the file, A keep, X revert, C comment, O open, Shift+A keep the file.
+- **Review mode.** A button in the tab bar gives Review the chat area's width; at 900 pt
+  and wider the diff is side by side. Esc returns.
+- When a shown file changes again, its diff is asked for again and stays scrolled where it
+  was if that line still exists; kept marks of hunks whose text changed are cleared.
 - Empty: the `diff` icon, "No changes yet", "Files this session edits appear here."
 
 Reverting and commenting are described in 6.9.
 
-**Plan.** "3 of 5 done" and a progress bar (padding 12), then the to-do list (5.24). In
-plan mode, a neutral line under the list: "Plan mode: nothing is changed until you approve
-a plan." Empty: the `plan` icon, "No plan yet", "When LOW makes a to-do list for a task,
-it appears here."
+**Plan.** Interactive. "3 of 5 done" and a progress bar (padding 12), then the to-do list
+(5.24) with each step's time and action count from the steps that ran while it was in
+progress; a click on a row scrolls the transcript there; hover offers Edit, Skip, Move up,
+Move down, Remove; "+ Add a step…" adds one; "Ask LOW to revise the plan…" at the foot.
+Edits send `Op::EditTodos`. In plan mode the tab also shows the plan card's two approve
+buttons, and a neutral line under the list: "Plan mode: nothing is changed until you
+approve a plan." Empty: the `plan` icon, "No plan yet", "When LOW makes a to-do list for a
+task, it appears here."
 
 **Context.** What fills the model's window, and what reading it costs.
 
@@ -2439,15 +2698,37 @@ Below 720 of width the three choice cards stack.
 | Text size | Segmented with six steps: 85 %, 92 %, 100 %, 110 %, 125 %, 150 %. | `[app] text_scale` |
 | Wide transcript | Toggle, off: the column is 960 instead of 760. | `[app] wide_transcript` |
 | Show reasoning | Toggle. | `ui.toml` `show_thinking` |
-| Tool steps | Picker: Grouped, Each on its own row, Open. | `[app] tool_steps` |
+| Tool steps | Picker: Steps, Each on its own row, Open (5.20). | `[app] tool_steps` |
 | Wrap code | Toggle, off. | `[app] wrap_code` |
 | Reduce motion | macOS: follows the system, shown as a fact. Elsewhere: toggle. | `[app] reduce_motion` |
+| Motion | Picker: Automatic, Full, Balanced, Reduced (3.8). Help: the tier in effect and why ("Balanced: a local model is loaded on this computer"). | `[app] motion` |
+| Launch animation | Picker: Every launch, Once, Never (6.14). | `[app] intro` |
 | Low-memory mode | Picker: Automatic, On, Off. Help: what it turns off (10.3), and the current state: "On: this computer has 8 GB of memory." | `[app] low_memory` |
 
-**Providers.** As in `mockups/settings-providers.html`.
+**Providers.** One card per provider, then a row of tiles to add one:
 
-- A card with one row per provider, 52 high: the name in `ui_medium`; a status line in
-  `small` with a glyph; actions at the right as small buttons.
+```
+ +----------------------------------------------------------------------------+
+ | [A]  Anthropic                 (dot) Connected · tested today, 420 ms       |
+ |      Key in the keychain · 14 models · caching 5 min / 1 h                  |
+ |      [Test]  [Replace key]  [Models v]  [Usage this month >]      [Remove…] |
+ +----------------------------------------------------------------------------+
+ | [C]  ChatGPT plan              (dot) Signed in as ada@example.com           |
+ |      6 models · usage included in your plan                                 |
+ |      [Manage usage]  [Models v]                                  [Sign out] |
+ +----------------------------------------------------------------------------+
+ | Add a provider                                                              |
+ | [ChatGPT plan] [Anthropic key] [OpenAI key] [OpenRouter] [A server I run]   |
+ +----------------------------------------------------------------------------+
+```
+
+- A card: a monogram tile (ink, one letter; no third-party logos), the name in
+  `ui_medium`, a state line with a dot and the status below, a line of facts in `small`
+  `text_muted`, and actions as small buttons. "Models" opens the provider's models, each
+  with a toggle (shown in the picker or not) and its price line. "Usage this month" opens
+  Usage filtered to it. Tests run only on a click; nothing polls.
+- "Add a provider" is a row of tiles; each opens its setup in place.
+- The status line of each state, with its actions:
 
   | Provider state | Status line | Actions |
   |---|---|---|
@@ -2559,33 +2840,81 @@ the licences of bundled components.
 
 ### 6.5 Model manager
 
-The `models` route (4.2). The sidebar stays; the page takes the rest.
+The `models` route (4.2). The sidebar stays; the page takes the rest. Three views:
+**Library** (what is installed and what runs, together), **Discover** (the catalog) and
+**Activity** (downloads, loads and benchmarks in time order).
 
 ```
-+--------------+---------------------------------------------------------------------+
-| SIDEBAR      | [=] Local models           [Installed 2|Catalog|Downloads 1|Running 1]|  44
-|              +---------------------------------------------------------------------+
-|              |   (chip) This computer  16 GB memory · Apple M5 · 10.6 GB…  [Check]  |  column 880
-|              |   +---------------------------------------------------------------+ |
-|              |   | bonsai-2.5-27b  (Running) (Default)   [Stop][Benchmark][Details]| |
-|              |   | Ternary-Bonsai-2.5-27B-Q2_0.gguf · 7.7 GB on disk · port 51234… | |
-|              |   | Memory                                          7.9 of 10.6 GB | |
-|              |   | [====== weights ======|== KV ==|c|                           ] | |
-|              |   | Reads 118 tok/s     Writes 12.4 tok/s     Sessions 2 · 1 waiting| |
-|              |   +---------------------------------------------------------------+ |
-+--------------+---------------------------------------------------------------------+
++----------+------------------------------------------------------------------------+
+| SIDEBAR  | Models                                  [Library 3|Discover|Activity 1] |
+|          +------------------------------------------------------------------------+
+|          | This Mac · Apple M5 · 16 GB        [####### 7.9 of 10.6 GB ######....]  |
+|          | llama.cpp b6123 (check)                                    [Check again]|
+|          | +---------------------------+ +---------------------------+ +---------+ |
+|          | | bonsai-2.5-27b   (@) Live | | granite-4.2-8b    Stopped | |    +    | |
+|          | | 7.7 GB · Q2_0 · 64K       | | 6.0 GB · Q4_K_M · Fits    | | Add a   | |
+|          | | [###### 7.9 GB ####..]    | | [...... would use 3.1 GB] | | model   | |
+|          | | reads 118 · writes 12.4   | | last used 2d              | |         | |
+|          | | 2 sessions · 1 waiting    | |                           | |         | |
+|          | | [Stop]        [Details >] | | [Run >] [Default] [...]   | |         | |
+|          | +---------------------------+ +---------------------------+ +---------+ |
+|          | Cloud                                                                   |
+|          |  Anthropic · key in keychain · 14 models   default: claude-opus-5-5 [v] |
+|          |  ChatGPT plan · ada@example.com · 6 models                              |
++----------+------------------------------------------------------------------------+
 ```
 
-- **Page head**, `header` high: the sidebar toggle, "Local models" in `subheading`, and at
-  the right a segmented control with the four views and their counts.
+- **Page head**, `header` high: the sidebar toggle, "Models" in `subheading`, and at the
+  right a segmented control with the three views and their counts.
 - **Body**: padding 24, one column of at most 880, 16 between blocks.
-- **Machine card**, on every view: `chip`, "This computer" in `ui_medium` `text_strong`,
-  then "16 GB memory · Apple M5 · 10.6 GB usable for models · llama.cpp b6123" in `ui`
-  `text_muted`, and a small ghost button "Check again" with `refresh`. While probing: the
-  spinner glyph and "Looking at this computer". llama.cpp missing: the card becomes a
+- **Machine line**, on every view: "This Mac · Apple M5 · 16 GB", one live memory rail with
+  a segment per running model, the llama.cpp version, and a small ghost "Check again".
+  While probing: the spinner glyph and "Looking at this computer". llama.cpp missing: a
   warning banner with "How to install", "Locate…", "Check again".
+- **Library.** Local models as cards, at least 280 wide, three across at 880, and an "Add a
+  model" card. A card opens a detail panel 420 wide, sliding in from the right
+  (`slow_ms`): the large memory-fit bar (5.10); a context-size control that redraws the fit
+  bar and the verdict as it moves (the host computes the plan; 150 ms debounce); the KV
+  cache type; read and write speeds over the last 20 turns as two sparklines; the sessions
+  using it; the server log; Benchmark; Remove. Below the cards, the cloud providers, one
+  line each, with their default model.
+- **Discover.** The catalog. Rows lead with the verdict ("Fits · 64K context · about 14
+  tok/s"). Filter chips: Fits this Mac, Small, Coding, Vision. The search field also takes
+  a Hugging Face address. The Download button becomes its own progress ring, then "Run".
+- **Activity.** Downloads, loads and benchmarks in time order. A download row: the name; a
+  thin bar with the transfer rate drawn as an area behind it (60 samples); "2.1 of 3.4 GB ·
+  14 MB/s · about 4 min left"; Pause and Cancel (`JobEvent::Progress.rate`).
 
-**Installed.** Downloads in progress first, as download rows in a card. Then one card per
+**The load sequence**, one component for the status line, the model card, the sidebar foot
+and the new-session state:
+
+```
+ Loading bonsai-2.5-27b · about 9 s left                                  [Cancel]
+ [ Start ####|# Read ####|## Load ###......|.. Warm .... ]
+ Memory  [##### weights ####...........|.. KV ..|c|              ]  5.1 of 7.9 GB
+```
+
+- Four stages: Start (the process), Read (the header; the projection is known), Load (the
+  weights), Warm (the prompt pre-warm). Then Ready. `LocalState::Loading` carries `stage`,
+  `progress` and `eta_ms`.
+- Progress in Load comes from llama-server's log when it prints progress. Otherwise from
+  this model's recorded load time: a bar eased towards 90 %, labelled with the time left.
+  Time is the unit; there is no false percentage.
+- The memory-fit bar fills as the stages pass: weights, then KV cache, then compute
+  buffers. Values move on `smooth` and change at most 4 times a second.
+
+**Sidebar foot.** One transfers row with a ring and a count ("2 downloads · 62 %") opens a
+popover tray, so watching a download needs no route change.
+
+**Model picker** (composer, 5.17). A popover with a filter field. Each row: the place icon,
+the name, a state or fit chip, and a hint ("$4 / $20", "Plan", "Local · 118 tok/s"). Recent
+models first.
+
+The parts below keep their content inside the three views: a model card's states and
+buttons are the Library's; the catalog's rows are Discover's; download rows are
+Activity's; a running model's sessions and log are in its detail panel.
+
+**Model cards** (Library). Downloads in progress first, as download rows in a card. Then one card per
 installed model (padding 16, 12 between its parts):
 
 - Title row: the model's id in `subheading`; chips: "Running" (ok, `ring_dot`), "Loading"
@@ -2618,7 +2947,7 @@ are kept in ~/.local/share/low/models." in `small` `text_muted`. Empty: the `chi
 "No local models yet", "Pick one from the catalog. LOW chooses the file that fits this
 computer.", a primary "Browse the catalog" and a secondary "Add a .gguf file…".
 
-**Catalog.** A card listing the suggested models, smallest first. Each row is 48 high:
+**Catalog rows** (Discover). A card listing the suggested models, smallest first. Each row is 48 high:
 
 | Column | Width | Content |
 |---|---|---|
@@ -2646,7 +2975,7 @@ a ghost "Show". Shown, their Download button is disabled with the reason in its 
 "Look up"; the answer is the same file table, then "Download". "Add a .gguf file…" opens
 the file chooser, then a dialog with the file's plan (thin fit bar, verdict) and "Add".
 
-**Downloads.** A card of rows; 74 high with a bar, 60 without. Left: the file name in
+**Download rows** (Activity). A card of rows; 74 high with a bar, 60 without. Left: the file name in
 `code_small` at weight 500 and the percentage; the progress bar; a line of facts. Right, a
 column 128 wide with small buttons.
 
@@ -2662,7 +2991,7 @@ column 128 wide with small buttons.
 Finished rows stay until LOW quits or "Clear finished" is pressed. Empty: "No downloads",
 "Models you download from the catalog appear here."
 
-**Running.** For each running model: its card as in Installed; then "Sessions using this
+**Running models** (Library, the detail panel). For each running model: its card; then "Sessions using this
 model", a card of rows 40 high with the session's status glyph, its title, its project in
 `text_muted`, and at the right, in `small` `text_muted`, "Has the model · waiting for
 approval" or "Waiting · will re-read 18K tokens, about 2.5 min" (a row opens its session);
@@ -2799,15 +3128,24 @@ The diff is seen in three places:
 
 1. **Before**, in the approval card (Ask mode): the proposed edit.
 2. **In passing**, in the tool row: the counts, and the edit's diff when the row is opened.
-3. **In total**, in the inspector's Changes tab: each file compared with its content
-   before the session first changed it. The header chip gives the totals and opens it.
+3. **In total**, in the inspector's Review tab: each file compared with its content before
+   the session first changed it. The header chip, "Review · 5", gives the count and opens
+   it.
 
-**Reviewing.** Select a file, read its diff, tick "Mark as reviewed". The mark is cleared
-if the file changes again.
+**Reviewing.** Read each hunk and keep it (A) or revert it (X); a kept hunk folds to one
+line. The mark is cleared if the hunk's text changes. "Keep file" and "Keep all" keep
+everything at once.
 
-**Commenting.** "Comment to the agent" puts `@src/lexer.rs:40-47` into the composer (the
-hunk under the pointer or with keyboard focus; just the path when there is none), moves
-focus there, and leaves the sentence to the user.
+**Commenting.** The gutter's `(+)` (or C with lines selected) opens a comment on those
+lines. Comments collect as drafts; "Send n comments to LOW" sends them as one message
+(5.23), queued during a turn.
+
+**Reverting one hunk.** "Revert" on the hunk bar, or X: `Op::RevertHunks { path, rev,
+hunks }`. The engine applies the inverse of those hunks, records it as a change (so a
+rewind undoes it), and tells the model ("The user reverted lines 40–47 of src/lexer.rs").
+If the file changed since the diff was made, it answers with a fresh diff and a notice, and
+reverts nothing. During a turn it waits for the turn's end; the hunk shows "revert
+queued".
 
 **Reverting one file.** The `undo` button in the file header or on the file's row opens a
 popover: "Revert src/lexer.rs? It goes back to its content before this session. LOW tells
@@ -2821,7 +3159,7 @@ toast confirms.
 to each ("restored", "deleted"), with "Cancel" (default) and a solid danger "Revert 2
 files". It sends one `Op::RevertFile` per file.
 
-Version 1 has no per-hunk revert, no staging and no commit; they are listed in 13.
+There is no staging and no commit; they are listed in 13.
 
 ### 6.10 Rewind
 
@@ -2863,7 +3201,7 @@ Going back to an earlier message, undoing what came after.
 
 **Afterwards.** The transcript ends before that message; a divider "rewound" follows; the
 message's text is put in the composer, unless a draft is there (then a toast offers
-"Insert the old message"); a toast reads "Rewound · 2 files restored"; the Changes tab
+"Insert the old message"); a toast reads "Rewound · 2 files restored"; the Review tab
 shows the new list.
 
 ### 6.11 When things go wrong
@@ -2948,55 +3286,60 @@ provider.
 - macOS: the same page in the main window, and View › Usage.
 
 ```
-+----------+----------------------------------------------------------------------+
-| SIDEBAR  | [=] Usage                              [Today|7 days|30 days|Year|All] |  44
-|          +----------------------------------------------------------------------+
-|          |  Cost          Tokens read        Tokens written    Requests    Time   |  column 880
-|          |  $7.41         4.1M               88.4K             412         1 h 25 |
-|          |  estimate      3.9M from cache    21K reasoning     3 retried          |
-|          |  ChatGPT plan: about $0.548 at API prices                              |
-|          |  (chip)  Local · 1.9M read, 88K written                                |
-|          |  (cloud) Included in your ChatGPT plan · 620K read, 41K written        |
-|          |          See your limits                                               |
-|          |  (info)  12 requests have no price · 120K tokens       [Add a price…]  |
-|          |                                                                        |
-|          |  [Cost|Tokens]                                             $1.92 max   |
-|          |   ▂ ▅ █ ▃ ▁ ▆ ▄                                                        |  chart 120 [96]
-|          |  23 Nov                                                        29 Nov  |
-|          |                                                                        |
-|          |  [All projects v][All models v][All providers v][All kinds v]          |
-|          |                              [ ] Current prices   (refresh)  [Export…] |
-|          |  [Model|Project|Provider|Day|Session]                                  |
-|          |  Name                     Requests    Read   Written    Time     Cost  |  rows 32
-|          |  (cloud) claude-opus-5-5       289    3.2M     61K     58 min   $7.41  |
-|          |  (cloud) gpt-6.2-sol            64    620K     41K     19 min   Plan · ~$0.548 |
-|          |  (chip)  bonsai-2.5-27b         47    1.9M     88K      8 min   Local  |
-|          |  (cloud) gpt-x                  12    120K      4K      2 min   no price |
-|          |  Costs are estimates from list prices as of 29 Nov 2026. …  [Prices…]  |
-+----------+----------------------------------------------------------------------+
++----------+----------------------------------------------------------------------------+
+| SIDEBAR  | Usage                       [Today|7 days|30 days|Year|All]      [Export…] |
+|          +----------------------------------------------------------------------------+
+|          | +-Spend-------+ +-Tokens------+ +-Cache--------+ +-Speed------+ +-Work-----+ |
+|          | | $7.41       | | 4.2M        | | 93 % cached  | | 41 tok/s   | | 412 req  | |
+|          | | ▁▂▅▃▁▆▄     | | ▁▂▅▃▁▆▄     | | saved $18.20 | | 1.2 s first| | 1 h 25   | |
+|          | +-------------+ +-------------+ +--------------+ +------------+ +----------+ |
+|          | [Cost|Tokens|Cache|Requests]        stack by [None|Model|Project|Kind]     |
+|          |        ▆                    ▇                                    $1.92     |
+|          |   ▃    █    ▂         ▅     █    ▄        hover: crosshair and tooltip     |
+|          |  23 Nov                          29 Nov   drag: select a range, Esc undoes |
+|          | +-Where it went------------------+ +-When you work-----------------------+ |
+|          | | claude-opus-5-5  ████████ $7.41| | a year of days as a grid of cells,  | |
+|          | | gpt-6.2-sol      ███  Plan ~$.5| | four strengths; a click picks a day | |
+|          | | bonsai-2.5-27b   ██     Local  | |                                     | |
+|          | +--------------------------------+ +-------------------------------------+ |
+|          | +-Cache health-----------------------------------------------------------+ |
+|          | | 93 % of input read from cache · 6 avoidable misses · $1.14 re-read     | |
+|          | | expired 4 · effort changed 1 · model changed 1         [What is this?] | |
+|          | +------------------------------------------------------------------------+ |
+|          | Table: the columns below, plus Cached and Per turn                         |
++----------+----------------------------------------------------------------------------+
 ```
 
-- **Page head**: the sidebar toggle, "Usage" in `subheading`, and a segmented control for
-  the range (Today, 7 days, 30 days, Year, All; radio group "Range").
-- **Totals card**: five cells (Cost, Tokens read, Tokens written, Requests, Time), the
-  value in `title` and its note in `small` `text_muted`, tabular.
-  - Cost is what is billed: metered requests at their price. Under it, when a ChatGPT plan
-    was used: "ChatGPT plan: about $0.548 at API prices", never added to the cost.
-  - Under the cells, one line per class that has usage: Local, the plan, and no price.
-    The plan line ends with the link "See your limits" (`CHATGPT_USAGE_URL`).
-  - "Add a price…" opens a popover with the `[[prices]]` snippet for the first model none
-    of whose requests has a price, else the first with an unpriced request, with "Copy"
-    and "Open config.toml".
-- **Chart**: bars per day up to 92 days, per ISO week up to two years, then per month.
-  - Cost: one `accent` bar per bucket.
-  - Tokens: three stacked segments 1 pt apart, with the memory-fit bar's legend (5.10):
-    cached read in `tool`, fresh input in `accent`, written in `user`. In `mono` the order
-    and the legend carry the meaning.
+- **Page head**: the sidebar toggle, "Usage" in `subheading`, a segmented control for the
+  range (Today, 7 days, 30 days, Year, All; radio group "Range"), and "Export…".
+- **Tiles**: five (Spend, Tokens, Cache, Speed, Work), each a value in `title`, a note in
+  `small` `text_muted`, and a sparkline of the range's series (at most 92 points); tabular.
+  A click sets the chart's metric.
+  - Spend is what is billed: metered requests at their price. Its note, when a ChatGPT
+    plan was used: "ChatGPT plan: about $0.548 at API prices", never added to the cost.
+    Under the tiles, one line per class that has usage: Local, the plan (ending with the
+    link "See your limits", `CHATGPT_USAGE_URL`), and no price, with "Add a price…" (a
+    popover with the `[[prices]]` snippet for the first model none of whose requests has a
+    price, else the first with an unpriced request, with "Copy" and "Open config.toml").
+  - Cache: the share of input read from cache and what it saved.
+- **Chart**: a metric (Cost, Tokens, Cache, Requests) and a stacking (None, Model, Project,
+  Kind: the top five and "Other", from `[chart] series` and `other`, with a legend that
+  also filters). Bars per day up to 92 days, per ISO week up to two years, then per month.
+  - Hover shows a crosshair and a tooltip with every series. A drag selects a range; Esc
+    undoes it. Clicking a bar narrows the range to it. One focus stop: Left and Right move,
+    Enter narrows.
+  - Bars grow from the baseline on first show and on a change of range (3.8 #18).
   - No grid. One max label at top right, and the first and last dates below.
-  - Clicking a bar narrows the range to it. One focus stop: Left and Right move, Enter
-    narrows.
   - Its accessible name is a sentence: "Cost per day, 23 to 29 Nov. Highest $0.534 on Wed
     25 Nov". The table carries the numbers.
+- **Where it went**: horizontal bars for the grouping, largest first. A click filters.
+- **When you work**: a calendar of days, 53 x 7, four strengths, for Year and All. A click
+  picks a day.
+- **Cache health**: the share of input read from cache, the avoidable misses and what
+  they re-read, by reason (`expired`, `effort`, `model`, `tools`, `system`, `epoch`,
+  `rewind`, `unknown`). "What is this?" opens `docs/caching.md`.
+- **Data**, all additive: `UsageQuery.series_by` and `.unit`; `UsageSummary.series_groups`
+  and `.cache_misses`; `UsageTotals.cache_expect`, `.saved_usd`, `.ttft_ms`, `.out_tps`.
 - **Filters**: four pickers (5.5); the toggle "Current prices" (the Cost column shows the
   figure at today's prices with the recorded one beside it in `text_muted`); `refresh`;
   "Export…" (a save dialog, then `usage.export`, CSV or JSON).
@@ -3008,12 +3351,15 @@ provider.
     sessions saved before LOW kept each request. Totals per turn; the day is the
     session's."
   - "not reported" replaces tokens where every record is `partial`.
-  - Windowed; 200 rows, then "Show more".
+  - Windowed; 200 rows, then "Show more". Columns Cached and Per turn join the others.
   - A Model, Project or Provider row sets that filter. A Day row sets the range. A Session
     row opens the drill-down.
 - **Session drill-down**, in place:
   - A back row "‹ Usage"; the title, project, models and the session's totals; "Open
     session" (disabled with a tooltip when its log is gone); "Copy resume command".
+  - A waterfall: one bar per request on the turn's time axis, split into cached, fresh,
+    written and output. A healthy session shows the cached part growing and the fresh part
+    staying small; a miss stands out.
   - One row per request: time, kind chip (Turn 6, Sub-agent, Compaction, Pre-warm),
     served model, read (fresh · cached · written to cache), written (reasoning), took (and
     time to first token), retries, cost.
@@ -3053,6 +3399,119 @@ into "Tokens".
 
 The data, the words and the outline are fixed by `tests/fixtures/ui/usage-summary.json`,
 `usage-format.json` and `outline-usage.txt`; the mockup is `mockups/usage.html`.
+
+### 6.14 Launch
+
+The launch is the one moving brand element, and the one transition longer than `page_ms`.
+The same pure function animates both apps and the terminal (`low_view::motion::intro`):
+the mark's lit dots leave the four corners and spiral clockwise into place, inner dots
+first (the algorithm and its constants are in `motion.rs`; `tests/fixtures/ui/
+intro-vectors.json` pins positions for 8 dots at 6 moments, which every port must match
+within 0.001).
+
+**The apps** (the 2x map, at the display's rate):
+
+| Phase | Time | What |
+|---|---|---|
+| Assemble | 0–1.10 s | 910 dots as circles. Pitch `min(w / 90, h / 40)`, so the mark is at most 520 pt wide. Each dot grows from 0.4 to 1.0 of its radius and fades in; colour `text_disabled` to `text_strong` |
+| Lock | 1.10–1.35 s | Radii grow until the gaps close, and the matrix cross-fades to the solid vector mark over 200 ms; the hole gives one ring pulse in `accent` |
+| Dock | 1.35–1.85 s | Mark and wordmark move and scale on `gentle` to the sidebar's brand row; the interface fades in beneath over 300 ms |
+
+- The intro's first frame is the app's first frame; the host connection and the session
+  index load behind it. It never delays readiness by more than its length. A click or a
+  key jumps to the docked state within 120 ms.
+- `[app] intro`: `"always"` (default: every cold launch, never on reopening a window),
+  `"once"`, `"never"`. Reduced tier: a 200 ms fade of the still mark. Low-memory mode:
+  nothing.
+- egui: `crates/low-app/src/ui/intro.rs`, painted as an overlay through the scheduler
+  (`Cause::Intro`). macOS: `LowUI/Shell/LaunchOverlay.swift`, a `Canvas` in a
+  `TimelineView(.animation)` that exists only while the intro runs, then
+  `matchedGeometryEffect` into the brand row.
+- `--self-test` skips the intro except in its `launch` case (10.5).
+
+**The terminal** (`crates/low-tui/src/intro.rs`, the 1x map, 30 frames a second, 60 frames;
+the alternate screen already entered):
+
+| Phase | Time | What |
+|---|---|---|
+| Assemble | 0–1.20 s | 219 dots leave the four corners and spiral in, each `·` below half way, `•` below 0.9, `●` after, with two trailing `·`; `text_disabled` to `text_muted` to `text` (with 16 colours: dim, normal, bold) |
+| Lock | 1.20–1.45 s | The mark steps from `text_muted` to `text_strong`; the hole's ring lights in `accent` |
+| Dock | 1.45–1.90 s | The mark travels to the header's place while shrinking, drawn on a Braille canvas (2 x 4 sub-dots a cell); "low" types in beside it |
+| Reveal | 1.90–2.00 s | The interface appears dim, then normal; the main loop takes over and no timer is left |
+
+- Any key ends it at once on its last frame: Esc, Enter and Space are consumed; any other
+  key and a paste go on to the composer, so typing is never lost. A resize ends it.
+- `[ui] intro`: `"once"` (default: once per LOW minor version), `"always"`, `"never"`;
+  `LOW_INTRO=0` turns it off. Not played with `-p`, when stdout is not a terminal, with
+  `TERM=dumb`, on `--resume` or `--continue` unless `"always"`, with reduce-motion, or in
+  the apps' terminal view. With `NO_COLOR`: one colour, dim, normal and bold. Smaller than
+  64 x 20: the header mark types in over 6 frames; smaller than 40 x 12: nothing. Over SSH:
+  15 frames a second, the same length.
+- At most 657 cell writes a frame, then the buffer's diff: under 0.3 ms a frame.
+
+### 6.15 Allow everything
+
+A fifth permission mode, `allow-all` (aliases `bypass`, `yolo`), at the top of the ladder:
+Plan · Ask · Accept edits · Auto · Allow everything. It allows without asking every edit
+inside the write roots, every command (classifier risks included), `fetch`, MCP tools and
+reads outside the workspace. What still stops or asks, and the dialog says so:
+
+| Guard | In Allow everything |
+|---|---|
+| Sensitive stores (`~/.ssh`, keychains, …) | Denied, as always |
+| The user's `deny` rules | Denied |
+| The user's `ask` rules | Still ask |
+| Edits outside the write roots | Denied |
+| The OS sandbox, when on | Commands still run inside it; leaving it still asks |
+| A short "cannot be undone" set: `rm` of `/`, `~` or `*` at a root; `mkfs`, `dd` to a device, `diskutil`, `fdisk`, `parted`; `shutdown`, `reboot`, `halt` | Still ask |
+| Pre-tool hooks | Still run and can block |
+| Questions and plan approvals | Still shown: they are not permissions |
+
+**Entering it is deliberate.** The mode picker lists it last, under a separator; it is in
+the palette and `/mode allow-all`; it is not in the Shift+Tab cycle. The first time in a
+project, a dialog (4.3):
+
+```
++----------------------------------------------------------+
+| Allow everything in api-server?                          |
+| LOW will edit files and run commands in this session     |
+| without asking.                                          |
+|                                                          |
+|  (shield) Sandbox on: commands can write only inside     |
+|           this project and cannot use the network.       |
+|           Leaving the sandbox still asks.                |
+|  (!)      Still asked: erasing a disk or your home       |
+|           folder; your 2 "ask first" rules.              |
+|  (x)      Still blocked: keys and credentials; your      |
+|           deny rules.                                    |
+|                                                          |
+| It lasts until you change the mode or this session       |
+| closes. It is never a default.                           |
+|                         [Cancel]  [Allow everything]     |
++----------------------------------------------------------+
+```
+
+- With the sandbox off, the first line is a warning strip, "Sandbox off: commands can
+  change anything you can", with a ghost "Turn on the sandbox".
+- Cancel is the default button; the scrim does not close the dialog.
+- The answer is kept per project in `<state>/acks.toml`; Settings › Permissions has
+  "Forget confirmations". The engine changes the mode only for an acknowledged project;
+  the model has no tool that changes it.
+- It lasts for the session in this run: it is never written to the session's log, so a
+  restart resumes in the default mode. It is never a default (`permissions.default_mode =
+  "allow-all"` is a config error). A headless run needs `--dangerously-allow-all`.
+
+**Indication**, the one place where salience is deliberate:
+
+| Where | Shown |
+|---|---|
+| Composer | The mode chip "Allow everything" with a filled `warning` dot; a 2 pt `warning` rail on the composer's top edge |
+| Header | A chip "Allow everything"; a click returns to Ask |
+| Sidebar row | A `warning` ring around the session's glyph |
+| Status line, idle | "Allow everything · sandbox on" |
+| Tool rows | Calls a lower mode would have asked about carry "allowed by mode" in `text_muted` |
+| End of turn | One notice: "Allow everything: 14 actions ran without asking, 2 of them flagged (runs as administrator; writes outside the workspace)" |
+| Terminal | Header block ` ALLOW ALL ` in `warning`, reversed; the composer's border in `warning`; a modal with the same three lines, `y` confirms |
 
 ## 7. Interaction
 
@@ -3206,16 +3665,21 @@ because they ask before acting.
 ### 7.6 Streaming and following
 
 - The transcript **follows** when its end is within 24 of the bottom of the view. While
-  following, new content keeps the end in view.
-- Any upward scroll by the user stops following at once. The "Jump to latest" pill
-  appears (5.25).
+  following, new content keeps the end in view: the view's offset springs to the end on
+  `smooth`, at most 3000 pt a second, rather than snapping a line at a time (3.8 #7). The
+  glide sets the base offset the scroll detector compares with, so it is never taken for
+  the user's scroll.
+- Any upward scroll by the user pauses following at once: what is being read must not
+  move. The "Jump to latest" pill shows only by the rules of 5.25, not on every upward
+  scroll.
 - Following resumes when the user scrolls back to within 24 of the end, uses the pill,
   presses End, or sends a message.
 - While not following, what the user is reading does not move: the top visible block
   stays where it is when blocks above or below change height, and new blocks are added
   out of sight. An approval or question that arrives does not scroll the view; the pill
   says so.
-- Streamed text is drawn at most 30 times a second, and only for the session on screen.
+- Streamed text is laid out at most 30 times a second, and only for the session on screen;
+  the ink edge moves between layouts (3.8 #6).
 - Each session keeps its scroll position and whether it was following for as long as it
   is in memory. A session opened afresh starts at its end, following.
 - Resizing the window keeps the end in view when following, else the top visible block.
@@ -3304,8 +3768,8 @@ The target is WCAG 2.2 level AA for the rich view on both platforms.
   an ellipsis and a tooltip; rows grow; the composer's controls fall back to icons before
   they would wrap.
 - **Targets**: at least 24 x 24, 4 apart.
-- **Motion**: nothing flashes; the only repeated movement is a stepped spinner; "Reduce
-  motion" removes all of it (3.8).
+- **Motion**: nothing flashes; the only repeated movement is the working indicator while
+  a turn runs; "Reduce motion" removes every transition and steps the indicator (3.8).
 
 ### 8.2 Without a pointer
 
@@ -3475,42 +3939,47 @@ bind the design as much as the code: a mockup that needs a blur is wrong.
 
 ### 10.1 What the design never uses
 
-1. **Blur and translucent materials**: no background blur, no vibrancy, no frosted
-   panels. The sidebar is opaque on every platform.
-2. **Large or stacked shadows**: one shadow of blur 12 or 24, under at most two floating
-   surfaces at a time, never under scrolling content.
-3. **Gradients, images, illustrations, avatars, animated pictures.** Fills are flat.
-   Icons are vectors of a few points.
-4. **Continuous animation**: no shimmer, pulse, marquee, typing dots, progress stripes or
-   animated gradients. The one spinner moves in 8 or 4 steps a second (3.8).
-5. **Layout animation** in the transcript, lists or panes' contents. Only opacity, a
-   floating surface's position, and the two side panes' width change over time.
-6. **Per-frame work**: nothing may ask for a redraw on every frame. No hover effect that
-   follows the pointer continuously (no spotlight, no parallax, no magnification).
-7. **Translucency over text** other than the state layers of 3.3, which are flat fills.
-8. **Timers while idle**: no blinking, no clock, no polling that redraws. Relative times
+Motion, depth and materials are allowed within 3.7 and 3.8. What stays forbidden:
+
+1. **Animation without a cause or without an end.** Every transition ends within
+   `page_ms` (the launch within `intro_max_ms`); the one ambient indicator lives only while
+   its cause does (3.8).
+2. **Large or stacked shadows**: one shadow per raised surface, of blur 3, 12 or 24, never
+   under scrolling content.
+3. **Images, illustrations, avatars, animated pictures** besides the mark and its launch
+   animation (3.9, 6.14). Icons are vectors of a few points. Gradients only as 3.7 allows
+   (two stops, 3 %).
+4. **Decorative pointer-following**: no spotlight, parallax or magnification. A pointer
+   effect must carry information (the chart's crosshair, the diff gutter's comment
+   button).
+5. **Translucency behind scrolling text.** System materials (macOS) and the state layers of
+   3.3 only, never behind text that scrolls.
+6. **Layout animation that moves what the user is reading**: above the reading anchor,
+   sizes change at once (3.8, principle 5).
+7. **Timers while idle**: no blinking, no clock, no polling that redraws. Relative times
    refresh when something else causes a redraw.
-9. **Wide repaint for a small change**: a streaming reply changes one block; a download
+8. **Wide repaint for a small change**: a streaming reply changes one block; a download
    changes one bar by whole points; a status change redraws one row.
-10. **Unbounded lists**: every list that can grow is windowed (the transcript, session
-    lists, logs, diffs, catalog files).
+9. **Unbounded lists**: every list that can grow is windowed (the transcript, session
+   lists, logs, diffs, catalog files).
+10. **Frames once nothing is live**: the scheduler asks for none (3.8).
 
 ### 10.2 Budgets
 
 | What | Limit | Token |
 |---|---|---|
-| Frames while nothing changes, window visible | 0 | n/a |
-| Frames while the window is hidden or covered | 0, also in the middle of a turn | n/a |
-| Redraws for streamed text | 30 a second | `motion.stream_fps` |
-| Redraws while a local model reads the prompt | 4 a second | `motion.spinner_fps_reading` |
-| Redraws for the spinner and elapsed time otherwise | 8 a second | `motion.spinner_fps` |
-| State changes drawn for background sessions | 4 a second, all together | `motion.status_fps_background` |
+| Frames while nothing changes, or while hidden or covered | 0; animations pause when hidden | n/a |
+| A transition | the display's rate for its length (balanced: at most 60 a second); ends within `page_ms` (the launch: 2200 ms) | `motion.page_ms`, `motion.intro_max_ms` |
+| Frames after the last event or input | 0 once `settle_ms` has passed | `motion.settle_ms` |
+| The ambient indicator | 30 a second, 15 balanced, and never more than `ambient_duty_pct` of one core | `motion.ambient_fps`, `ambient_fps_balanced`, `ambient_duty_pct` |
+| Text layouts for a stream | 30 a second, 20 in low-memory mode | `motion.stream_fps` |
+| Reading progress of a local model | the value at most 4 a second; the bar eases to it | `motion.spinner_fps_reading` |
+| Background sessions | 4 state changes a second, all together; no animation | `motion.status_fps_background` |
 | Redraws for a download | when the bar gains a point or the text changes; at most 2 a second | n/a |
-| Floating surfaces with a shadow at once | 2 | n/a |
 | Cells laid out in the transcript | those in view plus one screen above and below | n/a |
 | Cells kept per session on screen | 200, plus pages the user asked for | n/a |
 | Sessions kept ready for instant return | 3 | n/a |
-| Frame build time, 95th percentile, 10,000-cell session | 4 ms on the reference Mac; to be set for the 8 GB reference machine | n/a |
+| Frame build time, 95th percentile, 10,000-cell session | 4 ms; a frame that only animates (nothing laid out) 2 ms | n/a |
 
 Measured figures and the method are in `docs/app-perf.md`.
 
@@ -3524,9 +3993,11 @@ is a set of switches (`[low_memory]`), and the user is told once, by a neutral t
 |---|---|
 | Syntax colours in code blocks | Off: plain `code` colour |
 | Shadows under floating surfaces | Off: a `border_strong` outline instead |
-| Transitions (3.8) | Off; reduced motion is on |
-| The spinner rotates 8 times a second | 4 times a second |
-| Streamed text is drawn 30 times a second | 20 times a second |
+| Transitions (3.8) | Off: the reduced motion tier |
+| The working indicator glides | The stepped glyph, 4 times a second |
+| Streamed text is laid out 30 times a second | 20 times a second, no ink edge |
+| macOS system materials | Opaque fills |
+| The launch animation | A 200 ms fade of the still mark (`launch_fade_ms`); no particles |
 | 200 cells per session, 100 more per page | 100 cells, 50 per page |
 | 3 sessions kept ready | 1 |
 | Skeletons while loading | The word "Loading" |
@@ -3542,13 +4013,18 @@ them; the sum is in 12.7).
 
 **egui.**
 
-- Never call `Ui::spinner` or `Context::request_repaint` without a cause. Timed redraws go
-  through one scheduler that asks `request_repaint_after` for the nearest deadline only.
-- `visuals.text_cursor.blink = false`; `style.animation_time = 0.14`, and 0 with reduced
-  motion; `visuals.window_shadow` and `popup_shadow` set from `[elevation]`, or none.
+- Animation goes through the scheduler of 3.8 (`ui/motion.rs`): `Motion::value`,
+  `Motion::ambient` and `Motion::end_frame`, which asks for the next frame only while
+  something is live. Never call `Ui::spinner` or `Context::request_repaint` for animation
+  directly; repaints for layout causes keep their own calls.
+- `visuals.text_cursor.blink = false`; `style.animation_time = base_ms`, and 0 in the
+  reduced tier; `visuals.window_shadow` and `popup_shadow` set from `[elevation]`, or none.
+- egui does not slow an unfocused window: the scheduler drops ambient registrations when
+  the window is hidden or covered.
 - The transcript is the virtual list: heights cached by cell version, width, theme and
   text scale; only visible cells are laid out; `LayoutJob`s cached per cell version.
-- Icons and glyphs are tessellated once per size and colour and reused.
+- Icons and glyphs are tessellated once per size and colour and reused. Gradients are
+  `Shape::gradient_rect` (two stops); there are no radial ones.
 - A closed pane or a covered route is not laid out at all.
 - No images and no textures besides the font atlas.
 
@@ -3556,21 +4032,35 @@ them; the sum is in 12.7).
 
 - Each cell is its own observable object, so a streaming update re-evaluates one row.
 - `LazyVStack` in the transcript and lists; no `GeometryReader` inside rows.
-- No `.blur`, no `Material`, no `.shadow` except on the background shape of a floating
-  surface. `.drawingGroup` is not needed and not used.
-- No implicit animation: transcript and status updates run in a transaction with
-  animations disabled; `withAnimation` only for the cases of 3.8.
-- A `TimelineView` exists only while a turn runs. When the window is covered or
-  minimised, the app tells the host to stop sending updates.
+- `Material` only for the sidebar, the palette and popovers (3.7), opaque in low-memory
+  mode and under "Reduce transparency". `.shadow` only on a raised surface's background
+  shape. `.drawingGroup` is not needed and not used.
+- `withAnimation` and the springs of `Look.spring(_:)` for the interactions of 3.8; no
+  implicit animation on transcript and status updates.
+- The ambient indicator is a `CALayer` animation the render server runs; a `TimelineView`
+  exists only inside the launch overlay. When the window is covered or minimised, the app
+  tells the host to stop sending updates.
 
 ### 10.5 Checks
 
 `--self-test` on both apps (12.4) reports, and fails on: frames or host updates in two
 idle seconds, for each of: the workspace with the composer focused, the terminal view,
-the model manager with a paused download, the settings page, the Usage page, and the
-workspace while a background session runs a scripted turn (allowed: state changes only); redraws per second
-during a scripted stream (at most 30) and a scripted read (at most 4); the number of
-shadows drawn in low-memory mode (0); memory with one session; time to the first frame.
+the model manager with a paused download, the settings page, the Usage page, the
+workspace while a background session runs a scripted turn (allowed: state changes only),
+and these two:
+
+- `settle`: toggle a pane, show the pill, hover a row, wait `settle_ms`, then count two
+  seconds: 0. (Today the case toggles the inspector; the pill and the hover join with
+  their lanes.)
+- `launch`: the intro ends within 2200 ms (`launch_ms`), leaves `Motion::live() == 0`
+  (`launch_live`), and `first_frame_ms` is no worse than the recorded figure by more than
+  10 ms.
+
+Also: text layouts a second during a scripted stream (`stream_layouts_per_s`, at most 30;
+frames stop within `settle_ms` of the stream's end) and redraws during a scripted read (at
+most 4); the number of shadows drawn in low-memory mode (0); memory with one session; time
+to the first frame. A run in the reduced tier draws no animation frame. The report's
+fields are `low_view::selftest::Report` (`docs/app-perf.md`).
 
 ## 11. Implementation map
 
@@ -4033,10 +4523,10 @@ changing an answer changes the sections named.
    to be safe. (3.5)
 4. **Inspector opens by itself once**, the first time a session changes a file or makes a
    plan. Keep, or leave it closed until asked? (4.4)
-5. **The mark** (three bars, the lowest filled) is a placeholder. An application icon is
-   still needed for the Dock, the taskbar and the installers. (3.9)
-6. **Read-only steps are folded by default** ("explored 4 files, 2 searches"). People who
-   want every step can change "Tool steps". Is folded the right default? (5.20)
+5. **The mark.** Closed: the owner's mark (two bars and a light) is traced into
+   `docs/design/brand/mark.toml`, and the application icon is drawn from it (3.9).
+6. **Finished steps fold by default** to one titled line. People who want every step can
+   change "Tool steps". Is folded the right default? (5.20)
 7. **Approving from the keyboard**: Mod+Enter allows once from anywhere in the window
    unless the user is typing; Esc stops a turn without asking. Both follow other agent
    apps. Comfortable? (5.21, 7.1)
@@ -4048,9 +4538,9 @@ changing an answer changes the sections named.
    the largest visible loss. Keep the threshold, or make colours a separate switch? (10.3)
 10. **Minimum window size**: 480 x 360 in the egui app (panes become drawers), 640 x 400 on
     macOS (panes stay docked). (4.5)
-11. **Left out of version 1**: reverting single hunks, staging and committing, search
-    inside a conversation, images in messages, steering a running turn, reordering by
-    drag, translations and right-to-left layout. Any of these needed sooner?
+11. **Left out**: staging and committing, search inside a conversation, reordering by drag,
+    translations and right-to-left layout. Scheduled: reverting single hunks (the Review
+    tab, wave F3); steering a running turn and images in messages (F5).
 12. **Notifications carry no buttons**, so nothing is approved unseen. Keep? (6.7)
 
 ## Appendix A. Sources
