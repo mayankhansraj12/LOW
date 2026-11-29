@@ -13,14 +13,18 @@
 //!
 //! Wire rules (OpenAI's preview limitations for this route):
 //! - `store: false` and `stream: true` on every request; `input` is always an array;
-//! - the system prompt goes in `instructions`; a mid-conversation system message is a
-//!   `developer` message, never a `system` item;
+//! - the system prompt is the first `input` item, a `developer` message, never top-level
+//!   `instructions`: OpenAI's prompt-caching guide says "In the Responses API, models
+//!   starting with GPT-6.2 append top-level instructions after input and bill those tokens
+//!   at the uncached input rate, even on a cache hit. Put reusable instructions in the
+//!   first developer message in input." A mid-conversation system message is a
+//!   `developer` message too, never a `system` item;
 //! - no `previous_response_id`: the whole history is sent each time, and reasoning is
 //!   replayed from its encrypted content;
 //! - function tools sit inside a namespace; no hosted tool is ever sent.
 //!
 //! Caching: the route caches a request's prefix on its own, so the body is a pure
-//! function of the request (sorted keys, instructions and tools fixed for an epoch,
+//! function of the request (sorted keys, system prompt and tools fixed for an epoch,
 //! reasoning replayed byte for byte, no timestamps), and `prompt_cache_key` carries the
 //! session's [`ChatRequest::cache_key`] so its turns reach the same cache. On GPT-5.6 and
 //! later ([`explicit_cache`]) the request also sets `prompt_cache_options` in explicit
@@ -280,10 +284,18 @@ fn effort_word(l: ReasoningLevel) -> Option<&'static str> {
 pub fn build_body(req: &ChatRequest, opts: &BodyOptions) -> Value {
     let mut body = Map::new();
     body.insert("model".into(), json!(req.model));
+    // The system prompt opens `input` as a developer message, not top-level
+    // `instructions`: OpenAI's prompt-caching guide says models from GPT-6.2 append
+    // top-level instructions after input and bill them uncached even on a hit, and to
+    // "put reusable instructions in the first developer message in input". There it is
+    // part of the cached prefix, and of the leading tokens routing hashes.
+    let mut input = Vec::new();
     if !req.system.is_empty() {
-        body.insert("instructions".into(), json!(&*req.system));
+        input.push(json!({"type": "message", "role": "developer",
+            "content": [{"type": "input_text", "text": &*req.system}]}));
     }
-    body.insert("input".into(), Value::Array(input_items(req, opts)));
+    input.extend(input_items(req, opts));
+    body.insert("input".into(), Value::Array(input));
     if !req.tools.is_empty() {
         let tools: Vec<Value> = req
             .tools
@@ -393,10 +405,11 @@ impl Items<'_> {
 }
 
 /// The breakpoints of a request: the epoch's first user message with the stable
-/// lifetime (it closes the tools and instructions too), and with the tail's lifetime the
-/// newest item that can take one and the newest before the last message holding one,
+/// lifetime (it closes the tools and the system prompt too), and with the tail's lifetime
+/// the newest item that can take one and the newest before the last message holding one,
 /// where the previous request put its own (so the entry it wrote is found again). At
-/// most [`MAX_BREAKPOINTS`], by item index.
+/// most [`MAX_BREAKPOINTS`], by index into [`input_items`]: the system prompt's developer
+/// item goes in ahead of those in [`build_body`], unmarked and not counted here.
 fn breakpoints(slots: &[(usize, Slot)], plan: low_types::CachePlan) -> Vec<(usize, CacheTtl)> {
     let mut out: Vec<(usize, CacheTtl)> = Vec::new();
     if let Some(first) = slots.iter().position(|(_, s)| *s == Slot::UserText) {

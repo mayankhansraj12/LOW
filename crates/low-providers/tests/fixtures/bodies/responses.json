@@ -6,6 +6,16 @@
     {
       "content": [
         {
+          "text": "You are LOW, a coding agent.\n\nEnvironment: working directory /work; date 2026-11-29.",
+          "type": "input_text"
+        }
+      ],
+      "role": "developer",
+      "type": "message"
+    },
+    {
+      "content": [
+        {
           "prompt_cache_breakpoint": {
             "mode": "explicit",
             "ttl": "12h"
@@ -123,7 +133,6 @@
       "type": "function_call_output"
     }
   ],
-  "instructions": "You are LOW, a coding agent.\n\nEnvironment: working directory /work; date 2026-11-29.",
   "model": "gpt-6.2-sol",
   "prompt_cache_key": "low-7061255c654a48dc",
   "prompt_cache_options": {

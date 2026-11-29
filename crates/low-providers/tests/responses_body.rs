@@ -11,9 +11,8 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 /// The top-level fields LOW may send on this route.
-const ALLOWED: [&str; 10] = [
+const ALLOWED: [&str; 9] = [
     "model",
-    "instructions",
     "input",
     "tools",
     "reasoning",
@@ -243,15 +242,18 @@ fn no_system_role_item_anywhere() {
     for o in objects(&b) {
         assert_ne!(o.get("role"), Some(&json!("system")), "a system item: {b}");
     }
-    assert_eq!(b["instructions"], "You are LOW.");
-    // The mid-conversation system message is a developer message.
+    assert!(b.get("instructions").is_none());
+    // The system prompt and the mid-conversation system message are developer messages.
     let dev: Vec<&Value> = input(&b)
         .iter()
         .filter(|i| i["role"] == "developer")
         .collect();
     assert_eq!(
         dev,
-        [&json!({"type": "message", "role": "developer", "content": "Plan mode is on."})]
+        [
+            &system_item("You are LOW."),
+            &json!({"type": "message", "role": "developer", "content": "Plan mode is on."})
+        ]
     );
 }
 
@@ -262,6 +264,39 @@ fn empty_system_prompt_sends_no_instructions() {
         &BodyOptions::default(),
     );
     assert!(b.get("instructions").is_none());
+    assert!(!input(&b).iter().any(|i| i["role"] == "developer"), "{b}");
+}
+
+/// The developer message the system prompt `text` opens `input` with.
+fn system_item(text: &str) -> Value {
+    json!({"type": "message", "role": "developer",
+        "content": [{"type": "input_text", "text": text}]})
+}
+
+#[test]
+fn the_system_prompt_is_the_first_input_item_and_only_there() {
+    // OpenAI's prompt-caching guide: from GPT-6.2 top-level `instructions` come after
+    // `input` and are billed uncached even on a hit, so the prompt opens `input` instead.
+    let b = body();
+    assert!(b.get("instructions").is_none(), "{b}");
+    assert_eq!(input(&b)[0], system_item("You are LOW."));
+    assert_eq!(b.to_string().matches("You are LOW.").count(), 1, "{b}");
+
+    // Its bytes are the same on every request of the epoch: with or without breakpoints,
+    // as the history grows, after an effort change and whatever the tail's lifetime.
+    let first = serde_json::to_string(&input(&b)[0]).unwrap();
+    let mut longer_tail = full_request();
+    longer_tail.cache.tail_ttl = low_types::CacheTtl::Long;
+    for b in [
+        build_body(&full_request(), &plain()),
+        build_body(&next_turn(), &BodyOptions::default()),
+        build_body(&next_turn(), &plain()),
+        build_body(&with_effort_change("gpt-6.2-sol"), &BodyOptions::default()),
+        build_body(&longer_tail, &BodyOptions::default()),
+    ] {
+        assert_eq!(serde_json::to_string(&input(&b)[0]).unwrap(), first, "{b}");
+        assert!(b.get("instructions").is_none());
+    }
 }
 
 #[test]
@@ -344,50 +379,51 @@ fn plain() -> BodyOptions {
 fn history_becomes_input_items() {
     let b = build_body(&full_request(), &plain());
     let items = input(&b);
-    assert_eq!(items[0], json!({"role": "user", "content": "Read a.rs"}));
+    assert_eq!(items[0], system_item("You are LOW."));
+    assert_eq!(items[1], json!({"role": "user", "content": "Read a.rs"}));
     // This adapter's reasoning goes back as it came; the Anthropic blocks do not.
     assert_eq!(
-        items[1],
+        items[2],
         json!({"type": "reasoning", "summary": [{"type": "summary_text", "text": "Look first."}],
             "encrypted_content": "gAAAA-enc"})
     );
     assert_eq!(
-        items[2],
+        items[3],
         json!({"role": "assistant", "content": "Reading."})
     );
     assert_eq!(
-        items[3],
+        items[4],
         json!({"type": "function_call", "call_id": "call_1", "name": "read",
             "arguments": "{\"path\":\"a.rs\"}"})
     );
     assert_eq!(
-        items[4],
+        items[5],
         json!({"type": "function_call", "call_id": "call_2", "name": "grep",
             "arguments": "{\"path\":\"b.rs\"}"})
     );
     assert_eq!(
-        items[5],
+        items[6],
         json!({"type": "function_call_output", "call_id": "call_1", "output": "fn main() {}"})
     );
     assert_eq!(
-        items[6],
+        items[7],
         json!({"type": "function_call_output", "call_id": "call_2",
             "output": "Error: no such file"})
     );
     // The result's image follows the outputs as a user item.
     assert_eq!(
-        items[7],
+        items[8],
         json!({"role": "user", "content": [{"type": "input_image",
             "image_url": "data:image/png;base64,iVBOR", "detail": "auto"}]})
     );
-    assert_eq!(items[8]["role"], "developer");
+    assert_eq!(items[9]["role"], "developer");
     assert_eq!(
-        items[9],
+        items[10],
         json!({"role": "user", "content": [
             {"type": "input_text", "text": "What is this?"},
             {"type": "input_image", "image_url": "data:image/jpeg;base64,/9j/", "detail": "auto"}]})
     );
-    assert_eq!(items.len(), 10);
+    assert_eq!(items.len(), 11);
     let text = b.to_string();
     assert!(!text.contains("anthropic thought") && !text.contains("redacted_thinking"));
 }
@@ -644,19 +680,21 @@ fn explicit_breakpoints_mark_the_opening_and_the_newest_two_turns() {
         .enumerate()
         .filter_map(|(i, t)| Some((i, t.as_deref()?)))
         .collect();
-    // The opening user message for 12 hours (D9's stable prefix), and with the tail's 30
+    // The opening user message for 12 hours (D9's stable prefix, closing the system
+    // prompt's developer item before it, which takes none), and with the tail's 30
     // minutes the last item and the newest item of an earlier message (the tool result's
     // image, where the previous request put its own).
-    assert_eq!(at, [(0, "12h"), (7, "30m"), (9, "30m")], "{b}");
+    assert_eq!(at, [(1, "12h"), (8, "30m"), (10, "30m")], "{b}");
+    assert_eq!(input(&b)[0], system_item("You are LOW."));
     assert!(at.len() <= low_providers::responses::MAX_BREAKPOINTS);
     // Items that can take a breakpoint use the content-array form, marked or not.
     let items = input(&b);
     assert_eq!(
-        items[5]["output"],
+        items[6]["output"],
         json!([{"type": "input_text", "text": "fn main() {}"}])
     );
     assert_eq!(
-        items[0]["content"],
+        items[1]["content"],
         json!([{"type": "input_text", "text": "Read a.rs",
             "prompt_cache_breakpoint": {"mode": "explicit", "ttl": "12h"}}])
     );
@@ -667,7 +705,7 @@ fn explicit_breakpoints_mark_the_opening_and_the_newest_two_turns() {
     let m2 = marks(&two);
     let at2: Vec<usize> = (0..m2.len()).filter(|i| m2[*i].is_some()).collect();
     let last = input(&two).len() - 1;
-    assert_eq!(at2, [0, last - 1, last], "{two}");
+    assert_eq!(at2, [1, last - 1, last], "{two}");
     assert_eq!(input(&two)[last - 1]["call_id"], "call_3");
 
     // The lifetimes follow `[cache]`.
@@ -676,8 +714,8 @@ fn explicit_breakpoints_mark_the_opening_and_the_newest_two_turns() {
     r.cache.tail_ttl = low_types::CacheTtl::Long;
     let b = build_body(&r, &BodyOptions::default());
     assert_eq!(b["prompt_cache_options"]["ttl"], "12h");
-    assert_eq!(marks(&b)[0].as_deref(), Some("30m"));
-    assert_eq!(marks(&b)[9].as_deref(), Some("12h"));
+    assert_eq!(marks(&b)[1].as_deref(), Some("30m"));
+    assert_eq!(marks(&b)[10].as_deref(), Some("12h"));
 }
 
 #[test]
@@ -689,7 +727,7 @@ fn breakpoints_are_left_out_when_refused_or_before_gpt_5_6() {
         json!({"mode": "implicit", "ttl": "30m"})
     );
     assert!(!b.to_string().contains("prompt_cache_breakpoint"));
-    assert_eq!(input(&b)[0]["content"], "Read a.rs");
+    assert_eq!(input(&b)[1]["content"], "Read a.rs");
     // The options refused too: neither.
     let b = build_body(
         &full_request(),
