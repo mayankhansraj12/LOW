@@ -311,6 +311,9 @@ pub fn cell_lines(
                 if sum.elapsed_ms >= 1000 {
                     parts.push(format!("{:.1}s", sum.elapsed_ms as f64 / 1000.0));
                 }
+                if sum.allowed_by_mode {
+                    parts.push(low_view::format::ALLOWED_BY_MODE.into());
+                }
                 let more = if !cell.text.is_empty() && !cell.expanded {
                     " · ctrl+o"
                 } else {
