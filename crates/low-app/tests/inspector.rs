@@ -80,6 +80,11 @@ fn snapshot(changes: Vec<FileChangeSummary>) -> Snapshot {
 }
 
 fn harness_of(snap: Snapshot, tab: InspectorTab) -> Harness<'static, Fx> {
+    harness_stepping(snap, tab, 1.0 / 4.0)
+}
+
+/// [`harness_of`], drawing a frame every `dt` seconds.
+fn harness_stepping(snap: Snapshot, tab: InspectorTab, dt: f32) -> Harness<'static, Fx> {
     let fx = Fx {
         state: AppState::new(&snap, false),
         tab,
@@ -89,6 +94,7 @@ fn harness_of(snap: Snapshot, tab: InspectorTab) -> Harness<'static, Fx> {
     Harness::builder()
         .with_size(vec2(400.0, 900.0))
         .with_max_steps(24)
+        .with_step_dt(dt)
         .with_context_setup(|ctx| theme::apply(ctx, Look::new(&low_view::theme::low_dark())))
         .build_ui_state(
             |ui, f: &mut Fx| {
@@ -109,6 +115,25 @@ fn harness_of(snap: Snapshot, tab: InspectorTab) -> Harness<'static, Fx> {
 
 fn harness(changes: Vec<FileChangeSummary>) -> Harness<'static, Fx> {
     harness_of(snapshot(changes), InspectorTab::Changes)
+}
+
+/// Another tab's content fades in over `fast_ms` (plan-frontier 1.7 #13): frames run while
+/// it does and stop after; the first tab drawn, and reduced motion, show at once.
+#[test]
+fn another_tab_fades_in() {
+    let mut h = harness_stepping(snapshot(vec![lexer()]), InspectorTab::Changes, 1.0 / 60.0);
+    assert!(h.run() <= 2, "the first tab is at once");
+    h.state_mut().tab = InspectorTab::Plan;
+    let steps = h.run();
+    assert!(steps >= 5, "faded in over {steps} frames");
+    assert!(h.query_by_role_and_label(Role::TabPanel, "Plan").is_some());
+    theme::apply(
+        &h.ctx,
+        Look::new(&low_view::theme::low_dark()).with_reduce_motion(true),
+    );
+    h.run();
+    h.state_mut().tab = InspectorTab::Context;
+    assert!(h.run() <= 2, "reduced motion: at once");
 }
 
 /// The operations sent so far.

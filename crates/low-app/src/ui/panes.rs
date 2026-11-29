@@ -7,12 +7,14 @@
 //! and the line is drawn 2 pt in `accent`; dragging resizes within the pane's limits and a
 //! double click restores its default width.
 
+use crate::ui::motion::Motion;
 use crate::ui::theme::{self, look};
 use egui::{
     Context, CursorIcon, Frame, Id, Order, Rangef, Rect, Sense, Stroke, Ui, UiBuilder, pos2,
 };
 use low_view::app::UiAction;
 use low_view::group::Pane;
+use low_view::motion::{Settle, Spring};
 use low_view::tokens::Tokens;
 
 /// The id of a pane's region, for tests and for parenting its contents.
@@ -41,13 +43,12 @@ fn edge(ui: &Ui, x: f32, y: Rangef) {
     );
 }
 
-/// How far a docked pane is open, from 0 to 1, and the width it opens to. Opening slides
-/// over `slow_ms` (easing out), closing over `fast_ms` (ui-spec.md 3.8); with reduced motion
-/// or in low-memory mode it is at once. `width` is the docked width while it is docked (0
-/// otherwise): the pane closes from the width it had.
+/// How far a docked pane is open, from 0 to 1, and the width it opens to. Its width
+/// opens and closes on the `smooth` spring (plan-frontier 1.7 #13), registered with the
+/// frame scheduler so frames stop once it arrives; with reduced motion or in low-memory
+/// mode it is at once. `width` is the docked width while it is docked (0 otherwise): the
+/// pane closes from the width it had.
 pub fn slide(ctx: &Context, pane: Pane, docked: bool, width: f32) -> (f32, f32) {
-    let look = theme::look_of(ctx);
-    let m = &look.tokens().motion;
     let id = region_id(pane).with("slide");
     if docked && width > 0.0 {
         ctx.data_mut(|d| d.insert_temp(id.with("width"), width));
@@ -55,13 +56,9 @@ pub fn slide(ctx: &Context, pane: Pane, docked: bool, width: f32) -> (f32, f32) 
     let full = ctx
         .data(|d| d.get_temp::<f32>(id.with("width")))
         .unwrap_or(width);
-    let (time, easing): (f32, fn(f32) -> f32) = if docked {
-        (look.duration(m.slow_ms), egui::emath::easing::cubic_out)
-    } else {
-        (look.duration(m.fast_ms), egui::emath::easing::cubic_in)
-    };
-    let t = ctx.animate_bool_with_time_and_easing(id, docked, time, easing);
-    (t, full)
+    let target = if docked { 1.0 } else { 0.0 };
+    let t = Motion::spring(ctx, id, target, Spring::smooth(), Settle::UNIT);
+    (t.clamp(0.0, 1.0), full)
 }
 
 /// The rects of a docked pane: what shows of it, and where its contents are laid out (its

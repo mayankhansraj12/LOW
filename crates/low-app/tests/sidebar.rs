@@ -243,8 +243,8 @@ fn a_session_open_elsewhere_says_who_has_it_and_tries_again() {
     );
 }
 
-/// The sidebar slides closed and open again (ui-spec.md 3.8: `fast_ms` closing, `slow_ms`
-/// opening); with reduced motion it goes at once.
+/// The sidebar slides closed and open again, its width on the `smooth` spring
+/// (plan-frontier 1.7 #13); with reduced motion it goes at once.
 #[test]
 fn the_sidebar_slides_and_reduced_motion_makes_it_instant() {
     use low_view::app::UiAction;

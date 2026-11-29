@@ -27,6 +27,7 @@ pub use rewind::{RewindChoice, RewindDialog};
 
 use crate::ui::a11y::names;
 use crate::ui::icons::Icon;
+use crate::ui::motion::Motion;
 use crate::ui::theme::{Fit, Type, look};
 use crate::ui::widgets::{Badge, EmptyState, Tab, Tabs, tooltip};
 use egui::text::TextFormat;
@@ -37,6 +38,7 @@ use egui::{
 use low_types::{ItemId, Op, TodoStatus};
 use low_view::AppState;
 use low_view::app::{ModelsAction, UiAction};
+use low_view::motion::Curve;
 
 /// `inspector.changes` (ui-spec.md 7.1): ⇧⌘D on macOS, Ctrl+Shift+D elsewhere. A global
 /// key: the shell takes it before any widget sees it, wherever the focus is.
@@ -184,6 +186,10 @@ pub struct InspectorUi {
     last_pass: Option<u64>,
     /// The Model tab was the one drawn then.
     model_drawn: bool,
+    /// The tab drawn last, and how many times another replaced it: each change fades the
+    /// new tab's content in (plan-frontier 1.7 #13).
+    drawn_tab: Option<InspectorTab>,
+    tab_changes: u32,
 }
 
 impl InspectorUi {
@@ -225,11 +231,30 @@ pub fn inspector(
         out.push(InspectorAction::Ui(UiAction::Models(ModelsAction::Load)));
     }
     st.model_drawn = model_tab;
-    Tabs::panel(ui, tab.name(), |ui| match tab {
-        InspectorTab::Changes => changes::show(ui, input, &mut st.changes, out),
-        InspectorTab::Plan => plan::show(ui, input),
-        InspectorTab::Context => context::show(ui, input, out),
-        InspectorTab::Model => model::show(ui, input, &mut st.log_open, out),
+    // Another tab: its content fades in over `fast_ms` where the last one was (1.7 #13).
+    // The old content goes at once, so no control of it is drawn twice.
+    if st.drawn_tab.is_some_and(|t| t != tab) {
+        st.tab_changes = st.tab_changes.wrapping_add(1);
+    }
+    st.drawn_tab = Some(tab);
+    let fade = Motion::tween_from(
+        ui.ctx(),
+        ui.scope_id().with("low-tab-fade").with(st.tab_changes),
+        (st.tab_changes > 0).then_some(0.0),
+        1.0,
+        look(ui).tokens().motion.fast_ms,
+        Curve::enter(),
+    );
+    Tabs::panel(ui, tab.name(), |ui| {
+        if fade < 1.0 {
+            ui.multiply_opacity(fade);
+        }
+        match tab {
+            InspectorTab::Changes => changes::show(ui, input, &mut st.changes, out),
+            InspectorTab::Plan => plan::show(ui, input),
+            InspectorTab::Context => context::show(ui, input, out),
+            InspectorTab::Model => model::show(ui, input, &mut st.log_open, out),
+        }
     });
     changes::revert_all(ui.ctx(), input.state, &mut st.changes, out);
 }
