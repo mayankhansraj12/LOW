@@ -36,7 +36,11 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
     debug_assert!(matches!(cli.command, None | Some(Cmd::Tui)));
     // The sessions it opens are open in a terminal, as the app sees it.
     low_core::session::lock::set_program("terminal");
-    let first_run = !paths.config_file().exists()
+    // `LOW_MOCK_SCRIPT=<file>` (hidden, for `scripts/repro-t1.sh`): a scripted model that
+    // streams the file line by line, paced, with no network and no setup.
+    let mock = paced::from_env();
+    let first_run = mock.is_none()
+        && !paths.config_file().exists()
         && cli.model.is_none()
         && cli.base_url.is_none()
         && cli.resume.is_none()
@@ -74,12 +78,15 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
         cli.model = project_default_model(&cfg, &paths, &cwd);
     }
 
-    let target = rt.block_on(low_core::wiring::resolve(
-        &cli.model_request(),
-        &cfg,
-        &paths,
-        &crate::local_cmd::progress,
-    ))?;
+    let target = match mock {
+        Some(target) => target,
+        None => rt.block_on(low_core::wiring::resolve(
+            &cli.model_request(),
+            &cfg,
+            &paths,
+            &crate::local_cmd::progress,
+        ))?,
+    };
     let mut owned = target.owned_server.clone();
     let plans = plan_accounts(&cfg, &paths, &target);
     // With `[sandbox]` on and no cached answer, its check runs now (about a second, once),
@@ -300,6 +307,168 @@ pub fn plan_accounts(
         });
     }
     plans
+}
+
+/// The paced scripted model of `LOW_MOCK_SCRIPT` (plan 4.1, the real-terminal layer of
+/// T1's repro): every request is answered with the file's text, one line every
+/// `LOW_MOCK_PACE_MS` (40 by default), after a short reasoning block.
+mod paced {
+    use low_providers::mock::{MockProvider, MockReply};
+    use low_providers::{
+        CacheProfile, CancellationToken, ChatRequest, EventStream, Provider, ProviderError,
+    };
+    use low_types::{ModelInfo, ProviderKind, StreamEvent};
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    type Boxed<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+    pub struct Paced {
+        inner: MockProvider,
+        text: String,
+        pace: Duration,
+    }
+
+    /// The target `LOW_MOCK_SCRIPT` names, if it is set and readable.
+    pub fn from_env() -> Option<low_core::wiring::Target> {
+        let file = std::env::var_os("LOW_MOCK_SCRIPT")?;
+        let text = match std::fs::read_to_string(&file) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("low: LOW_MOCK_SCRIPT: {e}");
+                return None;
+            }
+        };
+        let pace = std::env::var("LOW_MOCK_PACE_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(40);
+        let provider = Paced {
+            inner: MockProvider::new([]),
+            text,
+            pace: Duration::from_millis(pace),
+        };
+        Some(low_core::wiring::Target {
+            provider: Arc::new(provider),
+            model: "paced".into(),
+            kind: ProviderKind::Mock,
+            label: "mock/paced".into(),
+            thinking: None,
+            sampling: Default::default(),
+            window: 131_072,
+            read_tps: None,
+            server: None,
+            owned_server: None,
+            pricing: None,
+        })
+    }
+
+    /// A text delta as one event a line, so the answer arrives the way a model streams.
+    fn by_line(ev: StreamEvent) -> Vec<StreamEvent> {
+        match ev {
+            StreamEvent::TextDelta { index, text } => text
+                .split_inclusive('\n')
+                .map(|l| StreamEvent::TextDelta {
+                    index,
+                    text: l.to_string(),
+                })
+                .collect(),
+            other => vec![other],
+        }
+    }
+
+    impl Provider for Paced {
+        fn id(&self) -> &str {
+            "mock"
+        }
+
+        fn kind(&self) -> ProviderKind {
+            ProviderKind::Mock
+        }
+
+        fn list_models<'a, 'b>(&'a self) -> Boxed<'b, Result<Vec<ModelInfo>, ProviderError>>
+        where
+            'a: 'b,
+            Self: 'b,
+        {
+            Box::pin(async move { Ok(vec![ModelInfo::simple("paced", 131_072)]) })
+        }
+
+        fn stream<'a, 'b>(
+            &'a self,
+            req: ChatRequest,
+            cancel: CancellationToken,
+        ) -> Boxed<'b, Result<EventStream, ProviderError>>
+        where
+            'a: 'b,
+            Self: 'b,
+        {
+            Box::pin(async move {
+                use futures_util::StreamExt;
+                self.inner.push(
+                    MockReply::text(self.text.clone())
+                        .with_thinking("Reading the script, then streaming it line by line."),
+                );
+                let events = self.inner.stream(req, cancel.clone()).await?;
+                let pace = self.pace;
+                let paced = events
+                    .flat_map(|ev| {
+                        futures_util::stream::iter(match ev {
+                            Ok(ev) => by_line(ev).into_iter().map(Ok).collect(),
+                            Err(e) => vec![Err(e)],
+                        })
+                    })
+                    .then(move |ev| async move {
+                        if matches!(ev, Ok(StreamEvent::TextDelta { .. })) {
+                            tokio::time::sleep(pace).await;
+                        }
+                        ev
+                    })
+                    .take_until(async move { cancel.cancelled().await });
+                Ok(Box::pin(paced) as EventStream)
+            })
+        }
+
+        fn cache_profile(&self) -> CacheProfile {
+            self.inner.cache_profile()
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use futures_util::StreamExt;
+
+        #[tokio::test]
+        async fn streams_the_script_a_line_at_a_time() {
+            let p = Paced {
+                inner: MockProvider::new([]),
+                text: "one\ntwo\nthree".into(),
+                pace: Duration::from_millis(1),
+            };
+            for _ in 0..2 {
+                let s = p
+                    .stream(
+                        ChatRequest::simple("paced", vec![low_types::Message::user_text("go")]),
+                        CancellationToken::new(),
+                    )
+                    .await
+                    .unwrap();
+                let lines: Vec<String> = s
+                    .filter_map(|e| async move {
+                        match e {
+                            Ok(StreamEvent::TextDelta { text, .. }) => Some(text),
+                            _ => None,
+                        }
+                    })
+                    .collect()
+                    .await;
+                assert_eq!(lines, ["one\n", "two\n", "three"]);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
