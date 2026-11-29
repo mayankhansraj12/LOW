@@ -568,21 +568,8 @@ struct TranscriptColumn: View {
                     railAbove: model.railFromAbove.contains(row.id),
                     railBelow: model.railToBelow.contains(row.id))
             }
-            if let approvals, approvals.current != nil {
-                // The card that waits, always the last block (5.21).
-                ApprovalsView(model: approvals, windowKeys: false)
-                    .padding(.top, firstID == nil ? 0 : look.size.blockGap)
-                    // Whether it waits below the view, for the pill (4.2).
-                    .onGeometryChange(for: Double.self) { geometry in
-                        Double(geometry.frame(in: .scrollView).maxY)
-                    } action: { bottom in
-                        model.cardMoved(bottom: bottom)
-                    }
-                    .onDisappear { model.cardMoved(bottom: nil) }
-                    .id(TranscriptScroll.cardID)
-                    // It arrives rising 12; answered, it folds up into its tool row, whose
-                    // glyph pops (1.7 #17).
-                    .transition(TranscriptColumn.cardTransition)
+            if let approvals {
+                CardSlot(model: model, approvals: approvals, below: firstID != nil)
             }
             Color.clear
                 .frame(height: TranscriptColumn.edge)
@@ -590,13 +577,42 @@ struct TranscriptColumn: View {
         }
         .padding(.top, TranscriptColumn.edge)
         .modifier(ColumnWidth())
-        .animation(look.animation(.base), value: approvals?.current?.id)
     }
+}
 
-    /// How the card that waits comes and goes.
-    static let cardTransition = AnyTransition.asymmetric(
+/// The card that waits, always the last block (5.21). It arrives rising 12; answered, it
+/// folds up into its tool row, whose glyph pops (1.7 #17). The animation is the card's
+/// alone, so the rows above it never move with it.
+private struct CardSlot: View {
+    let model: TranscriptModel
+    let approvals: ApprovalsModel
+    /// Blocks come before it: the block gap above it.
+    let below: Bool
+    @Environment(\.look) private var look
+
+    /// How the card comes and goes.
+    static let transition = AnyTransition.asymmetric(
         insertion: .opacity.combined(with: .offset(y: Tokens.Motion.rise)),
         removal: .opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if approvals.current != nil {
+                ApprovalsView(model: approvals, windowKeys: false)
+                    .padding(.top, below ? look.size.blockGap : 0)
+                    // Whether it waits below the view, for the pill (4.2).
+                    .onGeometryChange(for: Double.self) { geometry in
+                        Double(geometry.frame(in: .scrollView).maxY)
+                    } action: { bottom in
+                        model.cardMoved(bottom: bottom)
+                    }
+                    .onDisappear { model.cardMoved(bottom: nil) }
+                    .transition(CardSlot.transition)
+            }
+        }
+        .animation(look.animation(.base), value: approvals.current?.id)
+        .id(TranscriptScroll.cardID)
+    }
 }
 
 /// Centres the column: at most `layout.column` wide, with `column_pad` at each side, or
