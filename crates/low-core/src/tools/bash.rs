@@ -183,13 +183,17 @@ impl Tool for Bash {
             readers.push(tokio::spawn(async move {
                 let mut stream = stream;
                 let mut chunk = vec![0u8; 8192];
+                let mut shown = Strip::default();
                 loop {
                     match stream.read(&mut chunk).await {
                         Ok(0) | Err(_) => break,
                         Ok(n) => {
                             let s = String::from_utf8_lossy(&chunk[..n]).into_owned();
                             if let Some(l) = &live {
-                                let _ = l.send(s.clone());
+                                let clean = shown.push(&s);
+                                if !clean.is_empty() {
+                                    let _ = l.send(clean);
+                                }
                             }
                             let mut b = buf.lock().unwrap();
                             if b.len() < MAX_CAPTURE {
@@ -220,7 +224,9 @@ impl Tool for Bash {
         for r in readers {
             let _ = tokio::time::timeout(Duration::from_secs(2), r).await;
         }
-        let mut text = std::mem::take(&mut *buf.lock().unwrap());
+        // Colours, cursor moves and progress redraws are for a terminal: the model reads
+        // the text, and the apps show it as text.
+        let mut text = plain(&std::mem::take(&mut *buf.lock().unwrap()));
         if text.len() >= MAX_CAPTURE {
             text.push_str("\n… output capture limit reached");
         }
@@ -270,6 +276,122 @@ impl Tool for Bash {
     }
 }
 
+/// Terminal escape sequences taken out of a stream, which may cut one in two: what is left
+/// of an unfinished one waits for the next chunk.
+#[derive(Default)]
+struct Strip {
+    held: String,
+}
+
+impl Strip {
+    fn push(&mut self, chunk: &str) -> String {
+        let mut s = std::mem::take(&mut self.held);
+        s.push_str(chunk);
+        let (out, rest) = strip_escapes(&s, true);
+        self.held = rest;
+        out
+    }
+}
+
+/// Command output as text: escape sequences (CSI colours and cursor moves, OSC titles and
+/// links, two-character escapes) and control characters other than newline and tab taken
+/// out, `\r\n` as `\n`, and a line redrawn with `\r` (a progress bar) as its last state.
+pub(crate) fn plain(raw: &str) -> String {
+    let (text, _) = strip_escapes(raw, false);
+    let mut out = String::with_capacity(text.len());
+    for (i, line) in text.split('\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        let line = line.trim_end_matches('\r');
+        out.push_str(line.rsplit('\r').next().unwrap_or(line));
+    }
+    out
+}
+
+/// `s` without escape sequences, and (with `partial`) an unfinished one at its end.
+fn strip_escapes(s: &str, partial: bool) -> (String, String) {
+    let c: Vec<char> = s.chars().collect();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    let rest = |from: usize| c[from..].iter().collect::<String>();
+    while i < c.len() {
+        let ch = c[i];
+        if ch == '\x1b' || ch == '\u{9b}' {
+            let start = i;
+            let (kind, body) = if ch == '\u{9b}' {
+                ('[', i + 1)
+            } else {
+                match c.get(i + 1) {
+                    Some(&k) => (k, i + 2),
+                    None if partial => return (out, rest(start)),
+                    None => break,
+                }
+            };
+            let end = match kind {
+                // CSI: parameters and intermediates, then a final byte in @..~.
+                '[' => c[body..]
+                    .iter()
+                    .position(|x| ('@'..='~').contains(x))
+                    .map(|p| body + p + 1),
+                // OSC, DCS, SOS, PM, APC: to BEL or ST (ESC backslash).
+                ']' | 'P' | 'X' | '^' | '_' => (body..c.len()).find_map(|j| match c[j] {
+                    '\x07' => Some(j + 1),
+                    '\x1b' if c.get(j + 1) == Some(&'\\') => Some(j + 2),
+                    _ => None,
+                }),
+                // ESC, intermediates, a final byte: `ESC ( B`, `ESC =`.
+                _ => (i + 1..c.len())
+                    .find(|&j| !(' '..='/').contains(&c[j]))
+                    .map(|j| j + 1),
+            };
+            match end {
+                Some(e) => i = e,
+                None if partial => return (out, rest(start)),
+                None => break,
+            }
+            continue;
+        }
+        if (ch < ' ' && !matches!(ch, '\n' | '\t' | '\r')) || ch == '\x7f' {
+            i += 1;
+            continue;
+        }
+        out.push(ch);
+        i += 1;
+    }
+    (out, String::new())
+}
+
+#[cfg(test)]
+mod strip_tests {
+    use super::*;
+
+    #[test]
+    fn escapes_are_taken_out_and_redrawn_lines_keep_their_last_state() {
+        assert_eq!(
+            plain("\x1b[1;31merror\x1b[0m: bad\r\n\x1b]0;title\x07ok\n"),
+            "error: bad\nok\n"
+        );
+        assert_eq!(
+            plain("\x1b]8;;https://x.dev\x1b\\link\x1b]8;;\x1b\\ \x1b(Bdone\x08"),
+            "link done"
+        );
+        assert_eq!(plain("  10%\r  50%\r 100%\ncompiled"), " 100%\ncompiled");
+        assert_eq!(plain("tab\there\x07"), "tab\there");
+        assert_eq!(plain("cut \x1b[3"), "cut ");
+    }
+
+    #[test]
+    fn a_sequence_cut_between_chunks_is_held_for_the_next() {
+        let mut s = Strip::default();
+        assert_eq!(s.push("a\x1b"), "a");
+        assert_eq!(s.push("[3"), "");
+        assert_eq!(s.push("2mgreen\x1b[0m b"), "green b");
+        assert_eq!(s.push("\x1b]0;t"), "");
+        assert_eq!(s.push("itle\x07c"), "c");
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -296,6 +418,19 @@ mod tests {
             .await
             .unwrap();
         assert!(env.text.contains("key=none"), "{}", env.text);
+    }
+
+    #[tokio::test]
+    async fn colours_are_not_in_the_result() {
+        let d = tempdir("bash-ansi");
+        let out = Bash
+            .run(
+                json!({"command": "printf '\\033[32mok\\033[0m\\n50%%\\r100%%\\n'"}),
+                &cx(&d),
+            )
+            .await
+            .unwrap();
+        assert_eq!(out.text, "ok\n100%\n");
     }
 
     #[tokio::test]
