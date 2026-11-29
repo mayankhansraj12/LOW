@@ -481,6 +481,21 @@ command = "scripts/check-push.sh"
 timeout_secs = 30
 ```
 
+## `[secrets]`
+
+Where LOW keeps the API keys and sign-ins it saves (config.toml only).
+
+```toml
+[secrets]
+store = "keychain"   # the OS keychain (default); macOS may ask for your password
+# store = "file"     # credentials.toml in this folder, readable only by you; the keychain is never touched
+```
+
+With `"file"`, LOW never reads or writes the keychain, so it never asks for a password.
+Keys saved in the keychain earlier are not read any more: add them again (`low auth set
+<provider>`, or the app's Settings › Providers) and sign in to ChatGPT again.
+`LOW_KEYCHAIN=off` in the environment does the same for one run.
+
 ## `[sandbox]` (v0.2)
 
 ```toml
