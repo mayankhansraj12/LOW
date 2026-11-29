@@ -55,8 +55,7 @@ pointer move. On exit, and in the panic hook, LOW writes the `l` forms, because
 - `/mouse` switches reporting off and on for the session; `/mouse off` and `/mouse on`
   set it. `LOW_TUI_MOUSE=0` starts with it off. The first time reporting is on, the
   welcome says so once (a marker file `tui-mouse-note` next to `ui.toml`).
-- `[ui] mouse = false` in `config.toml` is planned. It needs a field in the configuration
-  schema, which this lane does not own. Until it lands, use `LOW_TUI_MOUSE=0`.
+- `[ui] mouse = false` in `config.toml` starts with it off ([config.md](config.md)).
 
 ## The header
 
@@ -150,17 +149,25 @@ screen scrolled out of sight (C1). Both are now handled. With reporting on, ever
 sends wheel reports, which LOW scrolls by itself. With reporting off (`/mouse off`), arrows
 in an empty box scroll while a turn runs, and arrows over a draft never lose it.
 
-### The matrix (the lead fills it in at the F1 gate)
+### The matrix
 
-Each "after" cell should read "scrolls, chat stays, draft kept".
+What each terminal is expected to do, from the facts above (R4). "Before" is the old
+`low`, with no mouse reporting; "after, mouse on" is reporting on (`CSI ?1000h`,
+`CSI ?1006h`); "after, `--no-mouse`" is reporting off with today's arrow and draft
+handling. A cell names its source. **UNCONFIRMED** means R4 found no source for that
+terminal, and the cell waits for a check by hand with `scripts/repro-t1.sh`. No cell has
+been checked by hand yet; a hand check should replace the cell's words with what it saw.
+
+The goal for every "after" cell is "scrolls, chat stays, draft kept".
 
 | Terminal | Before (old `low`) | After, mouse on | After, `--no-mouse` |
 |---|---|---|---|
-| Terminal.app | | | |
-| iTerm2 | | | |
-| Ghostty | | | |
-| kitty | | | |
-| WezTerm | | | |
-| VS Code terminal | | | |
-| tmux, `mouse on` | | | |
-| tmux, `mouse off` | | | |
+| Terminal.app | UNCONFIRMED | UNCONFIRMED (reporting is not described in Apple's guide) | UNCONFIRMED |
+| iTerm2 | with "alternate mouse scroll" on, the wheel sent arrows: it walked the history and could clear the draft (C3); default UNCONFIRMED (docs) | scrolls, chat stays, draft kept: the wheel is reported; Option selects (docs) | with alternate scroll on, arrows scroll 1 line while a turn runs or the view is held, draft kept; otherwise UNCONFIRMED |
+| Ghostty | with `mouse_alternate_scroll` on, arrows: history walk, draft lost (C3); default UNCONFIRMED (source) | scrolls, chat stays, draft kept: the wheel is reported unless the app has none (source); Shift selects (docs) | with alternate scroll on, arrows scroll while a turn runs, draft kept (source); otherwise UNCONFIRMED |
+| kitty | UNCONFIRMED | scrolls, chat stays, draft kept: kitty sends events when the program asks for them (docs); bypass modifier UNCONFIRMED | UNCONFIRMED |
+| WezTerm | 3 arrow presses a tick: history walk, draft lost (C3) (docs) | scrolls, chat stays, draft kept: the wheel is reported; Shift selects (docs) | 3 arrows a tick scroll 3 lines while a turn runs or the view is held, draft kept (docs) |
+| Alacritty (not in the plan's list) | arrows, on by default: history walk, draft lost (C3) (source) | scrolls, chat stays, draft kept; Shift selects (docs, source) | arrows scroll while a turn runs or the view is held, draft kept (source) |
+| VS Code terminal | no arrow conversion seen in xterm.js (source); what showed: UNCONFIRMED | scrolls, chat stays, draft kept: xterm.js reports the wheel under 1000 and 1006 (source); Alt selects on Windows and Linux (docs), macOS UNCONFIRMED | UNCONFIRMED (no conversion seen, so likely no scrolling at all) |
+| tmux, `mouse on` | UNCONFIRMED | UNCONFIRMED (tmux captures the mouse; whether it passes the wheel to a program that asked for reports was not in the part of the man page read) | UNCONFIRMED |
+| tmux, `mouse off` | UNCONFIRMED (the outer terminal's behaviour, through tmux) | UNCONFIRMED | UNCONFIRMED |
