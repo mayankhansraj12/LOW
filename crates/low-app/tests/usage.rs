@@ -149,7 +149,6 @@ struct Screen_ {
 }
 
 #[test]
-#[ignore = "F3 EGUI-U: outline-usage.txt has the page of frontier S3; un-ignore once drawn"]
 fn the_page_draws_outline_usage_txt() {
     let mut st = fixtures::screen(Screen::Models);
     shown(&mut st.model);
@@ -186,6 +185,90 @@ fn the_page_draws_outline_usage_txt() {
             w.get(i).copied().unwrap_or("(the end)"),
             g.get(i).copied().unwrap_or("(the end)")
         );
+    }
+}
+
+/// The page in the whole window: what the frame asks is reduced, as the shell does.
+struct Window {
+    model: AppModel,
+    cache: UiCache,
+    actions: Vec<UiAction>,
+}
+
+fn window() -> Harness<'static, Window> {
+    let mut st = fixtures::screen(Screen::Models);
+    shown(&mut st.model);
+    let (w, h) = Screen::Models.size();
+    let mut h = Harness::builder()
+        .with_size(vec2(w, h))
+        .with_max_steps(20)
+        .build_ui_state(
+            |ui, s: &mut Window| {
+                let out = low_app::ui::frame(ui, &s.model, &mut s.cache, None);
+                low_app::ui::end_frame(ui.ctx());
+                for a in &out {
+                    s.model.apply(AppAction::Ui(a.clone()));
+                }
+                s.actions.extend(out);
+            },
+            Window {
+                model: st.model,
+                cache: UiCache::default(),
+                actions: Vec::new(),
+            },
+        );
+    h.run();
+    h
+}
+
+/// Esc after a narrowing goes back to the range it replaced; another Esc leaves the page.
+#[test]
+fn esc_undoes_a_narrowing_before_it_leaves_the_page() {
+    let mut h = window();
+    h.state_mut()
+        .model
+        .apply(AppAction::Ui(UiAction::Usage(UsageAction::Bar(2))));
+    h.state_mut()
+        .model
+        .apply(answer(UsageOutcome::Summary(Ok(summary("by_model")))));
+    h.run();
+    assert!(h.state().model.usage.undo.is_some());
+    h.key_press(Key::Escape);
+    h.run();
+    assert_eq!(h.state().model.route, Route::Usage);
+    assert!(h.state().model.usage.undo.is_none());
+    assert_eq!(
+        h.state().model.usage.range(),
+        Some(low_types::UsageRange::Week)
+    );
+    h.state_mut()
+        .model
+        .apply(answer(UsageOutcome::Summary(Ok(summary("by_model")))));
+    h.run();
+    h.key_press(Key::Escape);
+    h.run();
+    assert_eq!(h.state().model.route, Route::Workspace);
+}
+
+/// A session clicked in the sidebar while the page is open goes back to its chat.
+#[test]
+fn a_session_in_the_sidebar_goes_back_to_the_chat() {
+    // The open session's row, and another's.
+    for row in ["Fix flaky parser test", "Add retry to the fetch client"] {
+        let mut h = window();
+        assert_eq!(h.state().model.route, Route::Usage);
+        h.query_all_by(|n| n.role() == Role::Row && n.label().as_deref() == Some(row))
+            .next()
+            .expect("the sidebar's row")
+            .click();
+        h.run();
+        let acts = &h.state().actions;
+        assert!(
+            acts.iter()
+                .any(|a| matches!(a, UiAction::SelectSession { .. })),
+            "{row}: {acts:?}"
+        );
+        assert_eq!(h.state().model.route, Route::Workspace, "{row}");
     }
 }
 
@@ -525,26 +608,262 @@ fn a_row_click_sets_its_filter() {
     assert!(v("gpt-x").ends_with("Cost no price"));
 }
 
+fn value_of(h: &Harness<'_, Page>, role: Role, name: &str) -> Option<String> {
+    let name = name.to_string();
+    h.query_all_by(move |n| n.role() == role && n.label().as_deref() == Some(&name))
+        .next()
+        .and_then(|n| n.accesskit_node().value())
+}
+
 #[test]
-fn the_totals_card_reads_each_cell_and_class() {
-    let h = page();
-    let named = |name: &str| -> Option<String> {
-        let name = name.to_string();
-        h.query_all_by(move |n| n.role() == Role::Label && n.label().as_deref() == Some(&name))
-            .next()
-            .and_then(|n| n.accesskit_node().value())
-    };
+fn the_tiles_read_their_value_and_note_and_set_the_chart() {
+    let mut h = page();
+    let cost = low_view::format::money(2.445);
     assert_eq!(
-        named("Tokens read").as_deref(),
-        Some("5.9M, 3.7M from cache")
+        value_of(&h, Role::Button, "Spend"),
+        Some(format!("{cost}, ChatGPT plan: about $0.548 at API prices"))
     );
-    assert_eq!(named("Requests").as_deref(), Some("412, 3 retried"));
-    assert_eq!(named("Local").as_deref(), Some("1.9M read, 88K written"));
     assert_eq!(
-        named("12 requests have no price").as_deref(),
+        value_of(&h, Role::Button, "Tokens").as_deref(),
+        Some("6.1M, 5.9M input · 185K output")
+    );
+    assert_eq!(
+        value_of(&h, Role::Button, "Cache").as_deref(),
+        Some("62 percent cached, saved $13.95")
+    );
+    assert_eq!(
+        value_of(&h, Role::Button, "Speed").as_deref(),
+        Some("27 tok/s, 1.4 s to first token")
+    );
+    assert_eq!(
+        value_of(&h, Role::Button, "Work").as_deref(),
+        Some("412 req, 1 h 27 · 3 retried")
+    );
+    assert_eq!(
+        value_of(&h, Role::Label, "Local").as_deref(),
+        Some("1.9M input, 88K output")
+    );
+    assert_eq!(
+        value_of(&h, Role::Label, "12 requests have no price").as_deref(),
         Some("124K tokens")
     );
-    assert!(has_value(&h, "ChatGPT plan: about $0.548 at API prices"));
+    // A tile sets the chart's metric; the chart's name follows.
+    click(&mut h, Role::Button, "Cache");
+    assert_eq!(
+        usage_actions(&h),
+        [UsageAction::Metric(low_view::usage::ChartMetric::Cache)]
+    );
+    assert!(
+        h.query_all_by(|n| n.role() == Role::Image
+            && n.label()
+                .is_some_and(|l| l.starts_with("Cache per day, 23 to 29 Nov")))
+            .next()
+            .is_some()
+    );
+    click(&mut h, Role::Button, "Work");
+    assert_eq!(
+        usage_actions(&h),
+        [UsageAction::Metric(low_view::usage::ChartMetric::Requests)]
+    );
+}
+
+#[test]
+fn stacking_draws_a_legend_that_filters() {
+    let mut h = page();
+    assert!(!has(&h, Role::List, "Legend"), "not stacked, no legend");
+    click(&mut h, Role::RadioButton, "Model");
+    let acts = usage_actions(&h);
+    assert_eq!(acts, [UsageAction::Stack(Some(low_types::SeriesBy::Model))]);
+    feed(
+        &mut h,
+        answer(UsageOutcome::Summary(Ok(summary("by_model_stacked")))),
+    );
+    assert!(has(&h, Role::List, "Legend"));
+    let toggled = |h: &Harness<'_, Page>, name: &str| {
+        let name = name.to_string();
+        h.query_all_by(move |n| n.role() == Role::Button && n.label().as_deref() == Some(&name))
+            .find(|n| n.accesskit_node().toggled().is_some())
+            .map(|n| n.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True))
+    };
+    assert_eq!(toggled(&h, "claude-opus-5-5"), Some(true));
+    // A click hides Claude: the toggle is off, the chart drawn anew without it.
+    let before = bars::geometry_builds();
+    clear(&mut h);
+    h.query_all_by(|n| {
+        n.role() == Role::Button
+            && n.label().as_deref() == Some("claude-opus-5-5")
+            && n.toggled().is_some()
+    })
+    .next()
+    .unwrap()
+    .click();
+    h.run();
+    assert_eq!(
+        usage_actions(&h),
+        [UsageAction::Series("anthropic/claude-opus-5-5".into())]
+    );
+    assert_eq!(toggled(&h, "claude-opus-5-5"), Some(false));
+    assert!(bars::geometry_builds() > before);
+    assert!(bars::last_painted() <= low_view::usage::CHART_RECTS);
+    idle(&mut h, "the stacked chart");
+}
+
+#[test]
+fn where_it_went_lists_the_rows_largest_first_and_filters() {
+    let mut h = page();
+    assert!(has(&h, Role::List, "Where it went"));
+    let cost = low_view::format::money(2.445);
+    assert_eq!(
+        value_of(&h, Role::Button, "claude-opus-5-5"),
+        Some(format!("{cost}, 100 percent"))
+    );
+    assert_eq!(
+        value_of(&h, Role::Button, "bonsai-2.5-27b").as_deref(),
+        Some("Local")
+    );
+    click(&mut h, Role::Button, "gpt-6.2-sol");
+    assert_eq!(
+        usage_actions(&h),
+        [UsageAction::Row("chatgpt/gpt-6.2-sol".into())]
+    );
+}
+
+#[test]
+fn cache_health_says_its_line_and_explains_itself() {
+    let mut h = page();
+    assert_eq!(
+        value_of(&h, Role::Group, "Cache health").as_deref(),
+        Some("62 percent of input read from cache, 6 avoidable misses, $1.08 re-read")
+    );
+    assert!(has_value(
+        &h,
+        "expired 4 · effort changed 1 · model changed 1"
+    ));
+    assert!(has_value(&h, "3,680,000"), "the cached tokens in full");
+    click(&mut h, Role::Button, usage::WHAT_IS_THIS);
+    assert!(has_value(&h, low_view::usage::CACHE_HELP[0]));
+    idle(&mut h, "the cache help");
+}
+
+#[test]
+fn the_table_has_exact_tokens_and_the_cached_share() {
+    let h = page();
+    assert!(has(&h, Role::ColumnHeader, "Input"));
+    assert!(has(&h, Role::ColumnHeader, "Output"));
+    assert!(has(&h, Role::ColumnHeader, "Cached"));
+    let v = value_of(&h, Role::Row, "claude-opus-5-5").unwrap();
+    assert!(v.contains("Input 3,281,000"), "{v}");
+    assert!(v.contains("Output 52,000"), "{v}");
+    assert!(v.contains("Cached 94 %"), "{v}");
+}
+
+#[test]
+fn a_year_draws_when_you_work_and_a_day_narrows_to_it() {
+    let mut m = AppModel::new(true);
+    shown(&mut m);
+    m.apply(AppAction::Ui(UiAction::Usage(UsageAction::Range(
+        low_types::UsageRange::Year,
+    ))));
+    let mut s = summary("by_model");
+    let day = s.series[0].clone();
+    let first = low_view::usage::day_number("2025-11-30").unwrap();
+    s.from = "2025-11-30".into();
+    s.series = (0..365)
+        .map(|i| low_types::UsagePoint {
+            key: low_view::usage::day_of_number(first + i),
+            ..day.clone()
+        })
+        .collect();
+    m.apply(answer(UsageOutcome::Summary(Ok(s))));
+    let mut h = harness(m);
+    assert!(has(&h, Role::Image, "When you work"));
+    assert!(
+        value_of(&h, Role::Image, "When you work")
+            .is_some_and(|v| v.starts_with("365 active days. Busiest: "))
+    );
+    // The chart draws the year by the week, within its rectangles.
+    assert!(
+        h.query_all_by(|n| n.role() == Role::Image
+            && n.label().is_some_and(|l| l.starts_with("Cost per week")))
+            .next()
+            .is_some()
+    );
+    assert!(bars::last_painted() <= low_view::usage::CHART_RECTS);
+    idle(&mut h, "a year with its calendar");
+    // Keys: focus it, Enter picks the busiest day, Esc goes back to the year.
+    clear(&mut h);
+    h.query_all_by(|n| n.role() == Role::Image && n.label().as_deref() == Some("When you work"))
+        .next()
+        .unwrap()
+        .focus();
+    h.run();
+    h.key_press(Key::ArrowLeft);
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    let acts = usage_actions(&h);
+    assert!(matches!(&acts[..], [UsageAction::Day(_)]), "{acts:?}");
+    assert!(h.state().model.usage.undo.is_some());
+}
+
+#[test]
+fn a_drag_over_the_bars_narrows_and_esc_undoes_it() {
+    let mut h = page();
+    let name = "Cost per day, 23 to 29 Nov. Highest $0.534 on Wed 25 Nov";
+    let r = h.get_by_label(name).accesskit_node().raw_bounds().unwrap();
+    let y = ((r.y0 + r.y1) / 2.0) as f32;
+    let at = |f: f64| egui::pos2((r.x0 + (r.x1 - r.x0) * f) as f32, y);
+    clear(&mut h);
+    h.hover_at(at(0.1));
+    h.run();
+    h.drag_at(at(0.1));
+    h.run();
+    h.hover_at(at(0.5));
+    h.run();
+    h.hover_at(at(0.6));
+    h.run();
+    h.drop_at(at(0.6));
+    h.run();
+    let acts = usage_actions(&h);
+    assert!(
+        matches!(&acts[..], [UsageAction::Span { first: 0, last: 4 }]),
+        "{acts:?}"
+    );
+    assert!(h.state().model.usage.undo.is_some());
+}
+
+#[test]
+fn the_drill_down_draws_the_waterfall_with_exact_figures() {
+    let mut m = AppModel::new(true);
+    let id = SessionId("20261129-0915-k3f9aq".into());
+    m.apply(AppAction::Ui(UiAction::Usage(UsageAction::Open {
+        range: None,
+        session: Some(id),
+    })));
+    m.apply(answer(UsageOutcome::Summary(Ok(summary("by_model")))));
+    m.apply(answer(UsageOutcome::Records(Ok(records("records")))));
+    let mut h = harness(m);
+    assert_eq!(
+        value_of(&h, Role::Image, "Requests of this session").as_deref(),
+        Some("5 requests. None missed the cache")
+    );
+    let row = h
+        .query_all_by(|n| n.role() == Role::Row)
+        .next()
+        .and_then(|n| n.accesskit_node().value())
+        .unwrap();
+    for part in [
+        "Input 50,100",
+        "Cached 48,000 · 95 %",
+        "Output 412",
+        "Took 8.4 s",
+        "First token 0.9 s",
+        "Speed 55 tok/s",
+        "Cost $0.027",
+    ] {
+        assert!(row.contains(part), "{part}: {row}");
+    }
+    idle(&mut h, "the waterfall");
 }
 
 #[test]
