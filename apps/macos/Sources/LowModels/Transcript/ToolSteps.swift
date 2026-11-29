@@ -457,3 +457,382 @@ public struct DiffCounts: Hashable, Sendable {
         return parts.joined(separator: " ")
     }
 }
+
+// MARK: Titled steps
+
+// The transcript as titled steps (ui-spec 5.20, plan-frontier 3.2), as `low-view`'s
+// `group::steps` makes them; `tests/fixtures/ui/steps.json` holds the cases both apps meet.
+
+/// What a step's narration is.
+public enum Narration: Hashable, Sendable {
+    /// A progress note: the step's line shows its first sentence and the note is not drawn
+    /// again; opened, the step shows the whole note above its trace when it says more.
+    case note(Int)
+    /// Assistant text written before the calls of the same answer: it stays prose, a row
+    /// of its own just above the step, whose title is its first sentence.
+    case text(Int)
+
+    /// The narrating cell.
+    public var cell: Int {
+        switch self {
+        case .note(let i), .text(let i): i
+        }
+    }
+}
+
+/// How a step's node and line look (5.20, the trace rail).
+public enum TraceStepState: String, Hashable, Sendable {
+    /// Being worked on: the node filled in `accent`, the step open on its last
+    /// `limits.trace_live_rows` trace rows, the meta "live".
+    case live
+    /// Live, and one of its calls waits for approval (the card is the loud thing).
+    case waiting
+    /// Finished: a ring, one line, folded.
+    case done
+    /// Finished, and its last call failed: a cross in `error_quiet`.
+    case failed
+
+    public var isLive: Bool { self == .live || self == .waiting }
+}
+
+/// A titled step: a narration and the tool calls up to the next narration, with the
+/// reasoning among them (`low_view::group::Step`).
+public struct TraceStep: Hashable, Sendable {
+    public var narration: Narration?
+    /// The trace, in order: tool cells and reasoning cells (never the narration).
+    public var cells: [Int]
+    /// The narration's first sentence, else made from the calls; a sub-agent's its
+    /// description; at most `limits.step_title_chars` characters.
+    public var title: String
+    /// The tool calls among `cells`.
+    public var actions: Int
+    /// What its finished calls and its reasoning took.
+    public var elapsedMs: Int
+    public var state: TraceStepState
+    /// A sub-agent's step: one `task` call.
+    public var task: Bool
+
+    public init(
+        narration: Narration?, cells: [Int], title: String, actions: Int, elapsedMs: Int,
+        state: TraceStepState, task: Bool = false
+    ) {
+        self.narration = narration
+        self.cells = cells
+        self.title = title
+        self.actions = actions
+        self.elapsedMs = elapsedMs
+        self.state = state
+        self.task = task
+    }
+
+    /// The line's meta: "live" while it is (with a to-do in progress "live · 2 of 5"),
+    /// else "3 actions · 0:08", "1 action"; the time left out under a second.
+    public func meta(todo: (Int, Int)? = nil) -> String {
+        if state.isLive {
+            guard let (n, of) = todo else { return "live" }
+            return "live · \(n) of \(of)"
+        }
+        var s = actions == 1 ? "1 action" : "\(actions) actions"
+        if elapsedMs >= 1000 { s += " · " + TranscriptFormat.elapsed(Double(elapsedMs) / 1000) }
+        return s
+    }
+
+    /// The trace rows a live step shows: its last `limits.trace_live_rows`.
+    public var liveRows: ArraySlice<Int> {
+        cells.suffix(TranscriptSteps.liveRows)
+    }
+
+    /// The cell that names the step for good: its narration, else its first trace cell.
+    public var key: Int { narration?.cell ?? cells.first ?? 0 }
+}
+
+/// One row of the transcript in the Steps view: a cell drawn as itself, or a step.
+public enum StepRow: Hashable, Sendable {
+    case cell(Int)
+    case step(TraceStep)
+}
+
+/// What `TranscriptSteps.steps` reads of a cell.
+public struct StepCell: Hashable, Sendable {
+    public var kind: CellKind
+    /// A note's text, or an assistant message's text (its blocks as plain text).
+    public var text: String
+    /// A tool's title (`edit src/lexer.rs`).
+    public var title: String
+    /// A command's label (`bash`'s `description`).
+    public var label: String?
+    public var streaming: Bool
+    /// How long reasoning took.
+    public var elapsedMs: Int?
+    public var summary: ToolSummary?
+
+    public init(
+        kind: CellKind, text: String = "", title: String = "", label: String? = nil,
+        streaming: Bool = false, elapsedMs: Int? = nil, summary: ToolSummary? = nil
+    ) {
+        self.kind = kind
+        self.text = text
+        self.title = title
+        self.label = label
+        self.streaming = streaming
+        self.elapsedMs = elapsedMs
+        self.summary = summary
+    }
+}
+
+public enum TranscriptSteps {
+    /// The trace rows a live step shows (`limits.trace_live_rows`; a UI test keeps it equal).
+    public static let liveRows = 3
+    /// The longest step title (`limits.step_title_chars`).
+    public static let titleChars = 80
+
+    /// The chip of the live step while a to-do is in progress: its place and the count
+    /// ("2 of 5"), which opens the Plan tab.
+    public static func todoChip(_ todos: [Todo]) -> (Int, Int)? {
+        guard let at = todos.firstIndex(where: { $0.status == .inProgress }) else { return nil }
+        return (at + 1, todos.count)
+    }
+
+    /// A narration's first sentence as a step's title: its first line up to the first `.`,
+    /// `!` or `?` followed by a space or the end, without backticks and `**`, a closing `.`
+    /// or `:` dropped, then cut (`cutTitle`).
+    public static func stepTitle(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let first = trimmed.split(separator: "\n", omittingEmptySubsequences: false).first ?? ""
+        let line = first.trimmingCharacters(in: .whitespaces)
+            .replacingOccurrences(of: "**", with: "")
+            .replacingOccurrences(of: "`", with: "")
+        let chars = Array(line)
+        var end = chars.count
+        for (i, c) in chars.enumerated() where c == "." || c == "!" || c == "?" {
+            if i + 1 == chars.count || chars[i + 1].isWhitespace {
+                end = i + 1
+                break
+            }
+        }
+        var sentence = String(chars[..<end])
+        while sentence.last?.isWhitespace == true { sentence.removeLast() }
+        if sentence.hasSuffix(".") || sentence.hasSuffix(":") { sentence.removeLast() }
+        while sentence.last?.isWhitespace == true { sentence.removeLast() }
+        return cutTitle(sentence)
+    }
+
+    /// At most `limits.step_title_chars` characters: a longer title is cut at the last
+    /// space in its second half, or else at the limit, and ends in `…`.
+    public static func cutTitle(_ s: String) -> String {
+        let max = Swift.max(titleChars, 2)
+        guard s.count > max else { return s }
+        var head = String(s.prefix(max - 1))
+        if let i = head.lastIndex(where: \.isWhitespace), head[..<i].count > max / 2 {
+            head = String(head[..<i])
+        }
+        while let last = head.last, [",", ";", ":", " "].contains(last) { head.removeLast() }
+        return head + "…"
+    }
+
+    /// A step's title from its calls, in the order each kind was first done: "Explored 2
+    /// files, 1 search", "edited src/lexer.rs", "ran cargo test" (a command's label when it
+    /// is the only one), "updated the plan", "used 2 tools", joined by commas, then cut.
+    public static func callsTitle(_ cells: [StepCell], calls: [Int]) -> String {
+        enum Part { case explored, edited, ran, used }
+        var order: [Part] = []
+        var paths: [String] = []
+        var searches = 0
+        var pages = 0
+        var edited: [String] = []
+        var ran: [StepCell] = []
+        var used: [String] = []
+        for i in calls {
+            let c = cells[i]
+            let (verb, arg) = ToolStep.verbAndArgument(c.title)
+            let part: Part
+            switch verb {
+            case "read":
+                let path = ToolGroup.stripLines(arg)
+                if !paths.contains(path) { paths.append(path) }
+                part = .explored
+            case "glob", "grep":
+                searches += 1
+                part = .explored
+            case "fetch":
+                pages += 1
+                part = .explored
+            case "edit", "write":
+                if !edited.contains(arg) { edited.append(arg) }
+                part = .edited
+            case "bash":
+                ran.append(c)
+                part = .ran
+            default:
+                let v = verb == "todo" ? "the plan" : verb == "ask" ? "a question" : verb
+                if !used.contains(v) { used.append(v) }
+                part = .used
+            }
+            if !order.contains(part) { order.append(part) }
+        }
+        let explored = ToolGroup(
+            cells: 0..<0, files: paths.count, searches: searches, pages: pages, tokens: 0,
+            running: false)
+        let words: [String] = order.map { part in
+            switch part {
+            case .explored:
+                return "Explored \(explored.counts)"
+            case .edited:
+                return edited.count == 1 ? "Edited \(edited[0])" : "Edited \(edited.count) files"
+            case .ran:
+                guard ran.count == 1 else { return "Ran \(ran.count) commands" }
+                let label = ran[0].label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                return label.isEmpty
+                    ? "Ran \(ToolStep.verbAndArgument(ran[0].title).argument)" : label
+            case .used:
+                switch used {
+                case ["the plan"]: return "Updated the plan"
+                case ["a question"]: return "Asked a question"
+                case let one where one.count == 1: return "Used \(one[0])"
+                default: return "Used \(used.count) tools"
+                }
+            }
+        }
+        var title = ""
+        for (n, w) in words.enumerated() {
+            if n > 0, let first = w.first {
+                title += ", " + first.lowercased() + w.dropFirst()
+            } else {
+                title += w
+            }
+        }
+        return cutTitle(title)
+    }
+
+    /// The next cell after `i` that is not reasoning (nor of a kind this app does not
+    /// know).
+    private static func next(_ cells: [StepCell], after i: Int) -> StepCell? {
+        cells[(i + 1)...].first { $0.kind != .thinking && $0.kind != .unknown }
+    }
+
+    /// Assistant text narrates when a tool call follows it in the same answer.
+    private static func narrates(_ cells: [StepCell], _ i: Int) -> Bool {
+        next(cells, after: i)?.kind == .tool
+    }
+
+    /// Reasoning belongs to the step of the calls after it: the next cell that is not
+    /// reasoning is a tool cell, or there is none yet (it streams).
+    private static func reasonsForCalls(_ cells: [StepCell], _ i: Int) -> Bool {
+        next(cells, after: i).map { $0.kind == .tool } ?? true
+    }
+
+    private struct Gathering {
+        var narration: Narration?
+        var cells: [Int]
+        var task = false
+    }
+
+    /// The transcript as steps (Settings › Tool steps › Steps, the default), the rule of
+    /// `low_view::group::steps`. Indices are into `cells`.
+    public static func steps(_ cells: [StepCell], firstPending: PendingView?, busy: Bool)
+        -> [StepRow]
+    {
+        var rows: [StepRow] = []
+        var open: Gathering?
+        var loose: [Int] = []
+        func close() {
+            if let g = open, let step = finish(cells, g, firstPending) { rows.append(.step(step)) }
+            open = nil
+        }
+        func flush() {
+            rows += loose.map(StepRow.cell)
+            loose.removeAll()
+        }
+        func take() -> [Int] {
+            defer { loose.removeAll() }
+            return loose
+        }
+        for (i, c) in cells.enumerated() {
+            switch c.kind {
+            case .note:
+                close()
+                open = Gathering(narration: .note(i), cells: take())
+            case .assistant where narrates(cells, i):
+                close()
+                rows.append(.cell(i))
+                open = Gathering(narration: .text(i), cells: take())
+            case .thinking:
+                if open != nil, reasonsForCalls(cells, i) {
+                    open?.cells.append(i)
+                } else {
+                    loose.append(i)
+                }
+            case .tool where ToolStep.verbAndArgument(c.title).verb == ToolStep.task:
+                close()
+                open = Gathering(narration: nil, cells: take() + [i], task: true)
+                close()
+            case .tool:
+                if open != nil {
+                    open?.cells.append(i)
+                } else {
+                    open = Gathering(narration: nil, cells: take() + [i])
+                }
+            case .user, .assistant, .notice, .report, .divider:
+                close()
+                flush()
+                rows.append(.cell(i))
+            case .unknown:
+                break
+            }
+        }
+        close()
+        flush()
+        if busy, case .step(var step) = rows.last, step.state != .waiting {
+            step.state = .live
+            rows[rows.count - 1] = .step(step)
+        }
+        return rows
+    }
+
+    /// A gathered step with its title, counts and state; nil for text that got no call.
+    private static func finish(_ cells: [StepCell], _ g: Gathering, _ firstPending: PendingView?)
+        -> TraceStep?
+    {
+        let calls = g.cells.filter { cells[$0].kind == .tool }
+        if calls.isEmpty {
+            switch g.narration {
+            case .text, nil: return nil
+            case .note: break
+            }
+        }
+        let title: String
+        if let n = g.narration {
+            title = stepTitle(cells[n.cell].text)
+        } else if g.task {
+            let arg = ToolStep.verbAndArgument(cells[calls[0]].title).argument
+            title = cutTitle(arg.isEmpty ? "Sub-agent" : arg)
+        } else {
+            title = callsTitle(cells, calls: calls)
+        }
+        let elapsed = g.cells.reduce(0) { sum, i in
+            let c = cells[i]
+            return sum + (c.kind == .tool ? (c.summary?.elapsedMs ?? 0) : (c.elapsedMs ?? 0))
+        }
+        let states = calls.map {
+            ToolCallState(
+                streaming: cells[$0].streaming, summary: cells[$0].summary,
+                firstPending: firstPending)
+        }
+        let streaming = ([g.narration?.cell].compactMap { $0 } + g.cells).contains {
+            cells[$0].streaming
+        }
+        let state: TraceStepState =
+            if states.contains(.waiting) {
+                .waiting
+            } else if streaming {
+                .live
+            } else if states.last == .failed {
+                .failed
+            } else {
+                .done
+            }
+        return TraceStep(
+            narration: g.narration, cells: g.cells, title: title, actions: calls.count,
+            elapsedMs: elapsed, state: state, task: g.task)
+    }
+}
