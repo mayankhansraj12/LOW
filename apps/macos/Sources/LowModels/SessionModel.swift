@@ -166,6 +166,10 @@ public enum AttachState: Equatable, Sendable {
         // "Comment to the agent": the reference, then the user's words.
         inspector.onComment = { [weak composer] in composer?.insertText($0 + " ") }
         inspector.onRewound = { [weak self] in self?.restore($0) }
+        // A Plan row's "Show in the conversation": the transcript scrolls to the cell.
+        inspector.onShowCell = { [weak self] cell in
+            self?.run { [weak self] in await self?.transcript.reveal(cell: cell) }
+        }
     }
 
     /// After a rewind the message goes back into an empty composer; over a draft the app

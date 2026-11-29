@@ -426,8 +426,8 @@ struct ReviewTests {
                 ]))
         #expect(inspector.facts(inspector.todos[0]) == "0:41 \u{00b7} 2")
         #expect(inspector.planActivity[1]?.cell == 4)
-        // A click scrolls the transcript there once something can.
-        #expect(inspector.cell(of: inspector.todos[0]) == nil)
+        // A click scrolls the session's transcript there (TranscriptRowsTests.reveal).
+        #expect(inspector.cell(of: inspector.todos[0]) == 4)
         var shown: [Int] = []
         inspector.onShowCell = { shown.append($0) }
         inspector.showStep(inspector.todos[0])

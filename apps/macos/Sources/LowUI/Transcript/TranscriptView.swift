@@ -284,10 +284,11 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
             .onChange(of: model.follow.following) { _, following in
                 if !following { stopGlides() }
             }
-            // ⌥↑ and ⌥↓: a message of the user's at the top of the view.
+            // ⌥↑ and ⌥↓: a message of the user's at the top of the view; the inspector's
+            // "Show in the conversation": the row that holds the cell.
             .onChange(of: model.cellRequest) { _, request in
                 guard let request else { return }
-                proxy.scrollTo(request.index, anchor: .top)
+                proxy.scrollTo(request.row, anchor: .top)
             }
             .onKeyPress(.end) {
                 model.jumpToLatest()

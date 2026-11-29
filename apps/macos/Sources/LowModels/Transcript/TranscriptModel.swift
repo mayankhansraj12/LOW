@@ -75,7 +75,8 @@ import Observation
     /// The user message that just went out: its bubble rises from the composer once
     /// (1.7 #5). Not observed; the bubble takes it as it first appears.
     @ObservationIgnored private var freshUser: Int?
-    /// A user message the view should scroll to, its top at the top (⌥↑, ⌥↓).
+    /// A row the view should scroll to, its top at the top: a user message (⌥↑, ⌥↓), or
+    /// the row that holds a cell the inspector shows (`reveal(cell:)`).
     public private(set) var cellRequest: CellRequest?
     /// The block that has the focus ring while the transcript has keyboard focus (6.1.3):
     /// Up and Down move it; `nil` until the first arrow.
@@ -626,6 +627,42 @@ import Observation
         cellRequest = CellRequest(index: index, serial: cellSerial)
     }
 
+    /// The inspector's "Show in the conversation" (a Plan row, plan-frontier 5.2): the row
+    /// that holds cell `index` at the view's top, its step or group opened so the cell is
+    /// drawn. Before the first cell held, earlier cells are fetched first; a cell the
+    /// transcript does not have moves nothing.
+    public func reveal(cell index: Int) async {
+        while row(holding: index) == nil, index < firstIndex, hasEarlier {
+            let before = firstIndex
+            try? await loadEarlier()
+            if firstIndex == before { break }
+        }
+        guard let row = row(holding: index) else { return }
+        switch row {
+        case .cell: break
+        case .group(let group): openGroups.insert(group.cells.lowerBound)
+        case .step(let step):
+            if step.cells.contains(index) { stepsOpened[step.key] = true }
+        }
+        userCursor = nil
+        handle(.leftEnd)
+        cellSerial &+= 1
+        cellRequest = CellRequest(index: index, row: row.id, serial: cellSerial)
+    }
+
+    /// The row that draws cell `index`: its own, its group's or its step's.
+    func row(holding index: Int) -> TranscriptRow? {
+        rows.first { row in
+            switch row {
+            case .cell(let i): i == index
+            case .group(let group): group.cells.contains(index)
+            case .step(let step):
+                step.cells.contains(index) || step.narration?.cell == index
+                    || step.key == index
+            }
+        }
+    }
+
     private func handle(_ event: FollowState.Event) {
         machine.handle(event)
         if machine.outward != follow.outward { follow = machine }
@@ -738,11 +775,16 @@ public struct TodoChip: Hashable, Sendable {
 
 /// A cell the transcript view scrolls to; `serial` tells two asks for the same cell apart.
 public struct CellRequest: Hashable, Sendable {
+    /// The cell asked for.
     public let index: Int
+    /// The id of the row that draws it (`TranscriptRow.id`), which the view scrolls to:
+    /// the cell's own row, or the group or step that holds it.
+    public let row: Int
     public let serial: Int
 
-    public init(index: Int, serial: Int) {
+    public init(index: Int, row: Int? = nil, serial: Int) {
         self.index = index
+        self.row = row ?? index
         self.serial = serial
     }
 }

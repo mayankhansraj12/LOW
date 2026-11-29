@@ -458,4 +458,40 @@ struct TranscriptRowsTests {
         #expect(step.cells == [1, 2] && step.title == "Explored 2 files")
         #expect(ms < 2000, "\(ms) ms")
     }
+
+    @Test("a cell the inspector shows: the row that draws it is the target, its step opened")
+    func reveal() async {
+        let model = SessionModel(id: "s", client: FakeHost(), env: .testing())
+        func read(_ i: Int) -> Cell {
+            Cell(
+                index: i, version: 1, kind: .tool, title: "read src/f\(i).rs",
+                summary: ToolSummary(ok: true, title: "read src/f\(i).rs", tokens: 10))
+        }
+        let cells = [
+            Cell(index: 0, version: 1, kind: .user, text: "first"), read(1), read(2),
+            Cell(index: 3, version: 1, kind: .user, text: "second"),
+        ]
+        model.reset(
+            SessionState(id: "s", cwd: "/p", totalCells: 4, cells: cells, status: Status(model: "m")))
+        let t = model.transcript
+        guard case .step(let step) = t.rows[1] else {
+            Issue.record("a step")
+            return
+        }
+        #expect(!t.isOpen(step: step) && t.follow.following)
+        // A Plan row's "Show in the conversation" goes through the session's wiring.
+        model.inspector.showStep(Todo(id: 0, text: "x", status: .pending))
+        #expect(t.cellRequest == nil)
+        model.inspector.onShowCell?(2)
+        await model.settle()
+        #expect(t.cellRequest?.index == 2 && t.cellRequest?.row == t.rows[1].id)
+        #expect(t.isOpen(step: step) && t.shownTrace(step) == [1, 2])
+        #expect(!t.follow.following)
+        // A cell with a row of its own is the row; one the transcript lacks moves nothing.
+        let serial = t.cellRequest?.serial
+        await t.reveal(cell: 3)
+        #expect(t.cellRequest?.row == 3 && t.cellRequest?.serial != serial)
+        await t.reveal(cell: 99)
+        #expect(t.cellRequest?.row == 3)
+    }
 }
