@@ -20,9 +20,9 @@ use low_core::models::Machine;
 use low_core::secrets::Keys;
 use low_core::wiring::{ModelRequest, Target};
 use low_types::{AppEvent, Level, ProjectId};
-use low_view::CellKind;
 use low_view::app::{AppAction, AppModel, PaletteAction, SavedState, UiAction};
 use low_view::selftest::{Case, IDLE_WINDOW_SECS};
+use low_view::{CellKind, Phase};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -73,6 +73,12 @@ fn machine() -> Machine {
 /// A host on a temporary LOW_HOME with the scripted model as every session's model, and
 /// the shell on it, in a harness.
 fn start(tag: &str) -> (Env, Harness<'static, App>) {
+    start_with(tag, FAST, LONG)
+}
+
+/// [`start`], the scripted model answering the first turn at `first` and the others at
+/// `later`.
+fn start_with(tag: &str, first: Pace, later: Pace) -> (Env, Harness<'static, App>) {
     let home = std::env::temp_dir().join(format!("low-app-selftest-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(home.join("project")).unwrap();
@@ -84,7 +90,7 @@ fn start(tag: &str) -> (Env, Harness<'static, App>) {
         .enable_all()
         .build()
         .unwrap();
-    let url = rt.block_on(selftest::serve_with(FAST, LONG)).unwrap();
+    let url = rt.block_on(selftest::serve_with(first, later)).unwrap();
     let mut hc = HostConfig::new(paths.clone());
     hc.targets = Some(Arc::new(move |_req: &ModelRequest| {
         Ok::<Target, anyhow::Error>(selftest::target(&url))
@@ -332,4 +338,98 @@ fn low_memory_mode_draws_no_shadow() {
     h.run_ok();
     h.step();
     assert_eq!(h.state().shadows, 0, "no shadow in low-memory mode");
+}
+
+/// Changes a second between the first and the last of `times`; 0 with fewer than two.
+fn per_second(times: &[Instant]) -> f64 {
+    match (times.first(), times.last()) {
+        (Some(a), Some(b)) if times.len() >= 2 && b > a => {
+            (times.len() - 1) as f64 / (*b - *a).as_secs_f64()
+        }
+        _ => 0.0,
+    }
+}
+
+/// Drawn 60 times a second, as the follow glide and the working indicator draw it, a reply
+/// read for a second and streamed for two is laid out at most 30 times a second
+/// (`motion.stream_fps`) and shows a new reading value at most 4 times a second
+/// (`motion.spinner_fps_reading`); the frames between reuse the laid-out text.
+#[test]
+fn motion_frames_lay_out_streamed_text_and_reading_no_more_often() {
+    let pace = Pace {
+        read: Duration::from_millis(1_000),
+        read_every: Duration::from_millis(20),
+        stream: Duration::from_millis(2_000),
+        word_every: Duration::from_millis(5),
+    };
+    let (env, mut h) = start_with("rates", pace, LONG);
+    h.state_mut()
+        .shell
+        .dispatch(AppAction::Ui(UiAction::NewSession(Some(
+            env.project.clone(),
+        ))));
+    until(
+        &mut h,
+        "the session to open",
+        Duration::from_secs(20),
+        |s| s.active_view().is_some(),
+    );
+    h.state_mut()
+        .shell
+        .active_view()
+        .unwrap()
+        .send_user_text(selftest::MESSAGE);
+
+    let frame = Duration::from_secs_f64(1.0 / 60.0);
+    let start = Instant::now();
+    let mut next = start;
+    let (mut reads, mut layouts) = (Vec::new(), Vec::new());
+    let (mut read_value, mut stream_frames) = (None, 0u32);
+    loop {
+        let now = Instant::now();
+        h.step();
+        let v = h.state_mut().shell.active_view().unwrap();
+        let s = &v.state;
+        if s.busy && s.phase == Phase::Reading {
+            let value = s.reading.as_ref().map(|r| r.processed);
+            if value.is_some() && value != read_value {
+                reads.push(now);
+            }
+            read_value = value;
+        } else if s
+            .cells
+            .iter()
+            .any(|c| c.streaming && c.kind == CellKind::Assistant)
+        {
+            stream_frames += 1;
+            if v.transcript().stats().fresh > 0 {
+                layouts.push(now);
+            }
+        }
+        if !s.busy && s.cells.iter().any(|c| c.kind == CellKind::Assistant) {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "the turn ended");
+        next += frame;
+        std::thread::sleep(next.saturating_duration_since(Instant::now()));
+    }
+
+    let (read, laid) = (per_second(&reads), per_second(&layouts));
+    let t = &low_view::Tokens::get().motion;
+    // A frame's own time moves where it is counted by a few milliseconds.
+    assert!(
+        read <= f64::from(t.spinner_fps_reading) + 0.5,
+        "{read:.1} reading updates a second"
+    );
+    assert!(reads.len() >= 2, "the reading progress shows: {reads:?}");
+    assert!(
+        laid <= f64::from(t.stream_fps) + 1.0,
+        "{laid:.1} text layouts a second"
+    );
+    assert!(laid >= 10.0, "and the text keeps coming: {laid:.1}");
+    assert!(
+        stream_frames as usize > layouts.len() + 10,
+        "frames between layouts reuse the text: {stream_frames} frames, {} layouts",
+        layouts.len()
+    );
 }
