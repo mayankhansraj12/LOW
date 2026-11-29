@@ -7,15 +7,21 @@
 //! 2. **Budget before bytes.** Every tool result is capped before it enters the transcript;
 //!    locally the cap is what the model can read in ~15 seconds. The rest is spilled to a file.
 //! 3. **Rewrites are explicit and priced.** Compaction or a model change starts a new epoch.
+//!
+//! What else a request carries is frozen per epoch too: the system prompt in its two cached
+//! parts, the reasoning display, the cache plan and the top-level effort. An effort change
+//! inside an epoch is an appended control message ([`ContextEngine::push_control`]) where
+//! the provider takes one (docs/caching.md).
 
 use crate::config::ContextConfig;
+use crate::prompt::System;
 use crate::tools::ToolOutput;
 use low_providers::ChatRequest;
 use low_providers::tokens::{self, Calibrator};
 use low_types::{
-    CallSummary, Categories, ContentBlock, ContextMeter, EpochReason, ItemId, Message, Origin,
-    ReasoningConfig, ResultPart, Role, Sampling, Shown, TokenCount, ToolSpec, TranscriptItem,
-    Usage,
+    CachePlan, CallSummary, Categories, ContentBlock, ContextMeter, Control, EpochReason, ItemId,
+    Message, Origin, ReasoningConfig, ReasoningLevel, ResultPart, Role, Sampling, Shown,
+    ThinkingDisplay, TokenCount, ToolSpec, TranscriptItem, Usage,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -106,12 +112,21 @@ impl ContextPolicy {
 pub struct Epoch {
     pub id: u32,
     pub reason: EpochReason,
-    pub system: Arc<str>,
+    /// The system prompt in its two cached parts.
+    pub system: System,
     pub tools: Arc<[ToolSpec]>,
     /// Frozen extra request fields (e.g. llama.cpp `chat_template_kwargs`).
     pub extra: serde_json::Map<String, serde_json::Value>,
     /// Index of the epoch's first item.
     pub first: usize,
+    /// What reasoning blocks bring back, for the whole epoch (a change can make the
+    /// provider read everything again, so it waits for the next one).
+    pub display: ThinkingDisplay,
+    /// How long the provider keeps the stable prefix and the tail.
+    pub cache: CachePlan,
+    /// The top-level effort, frozen by the epoch's first request ([`ContextEngine::
+    /// freeze_effort`]); `None` until then. Changes after it ride as control messages.
+    pub effort: Option<ReasoningConfig>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -148,6 +163,9 @@ pub struct ContextEngine {
     reminders: Vec<String>,
     spill_dir: PathBuf,
     spill_seq: u32,
+    /// The reasoning display and cache plan the next epoch takes.
+    next_display: ThinkingDisplay,
+    next_cache: CachePlan,
 }
 
 fn message_bytes(m: &Message, include_thinking: bool) -> usize {
@@ -192,13 +210,14 @@ fn message_bytes(m: &Message, include_thinking: bool) -> usize {
 impl ContextEngine {
     pub fn new(
         policy: ContextPolicy,
-        system: String,
+        system: impl Into<System>,
         tools: Vec<ToolSpec>,
         extra: serde_json::Map<String, serde_json::Value>,
         spill_dir: PathBuf,
     ) -> Self {
+        let system = system.into();
         let calib = Calibrator::default();
-        let system_tokens = tokens::estimate(&system, calib.ratio());
+        let system_tokens = tokens::estimate(&system.joined(), calib.ratio());
         let tools_tokens = tokens::estimate(
             &serde_json::to_string(&tools).unwrap_or_default(),
             calib.ratio(),
@@ -209,10 +228,13 @@ impl ContextEngine {
             epoch: Epoch {
                 id: 0,
                 reason: EpochReason::Start,
-                system: Arc::from(system),
+                system,
                 tools: Arc::from(tools),
                 extra,
                 first: 0,
+                display: ThinkingDisplay::default(),
+                cache: CachePlan::default(),
+                effort: None,
             },
             next_id: 1,
             turn: 0,
@@ -225,7 +247,49 @@ impl ContextEngine {
             reminders: Vec::new(),
             spill_dir,
             spill_seq: 0,
+            next_display: ThinkingDisplay::default(),
+            next_cache: CachePlan::default(),
         }
+    }
+
+    /// The reasoning display and cache plan requests take (`[ui] reasoning`, `[cache]`):
+    /// from the next epoch, or at once while nothing of this one was sent.
+    pub fn set_request_settings(&mut self, display: ThinkingDisplay, cache: CachePlan) {
+        self.next_display = display;
+        self.next_cache = cache;
+        if self.epoch_items().is_empty() {
+            self.epoch.display = display;
+            self.epoch.cache = cache;
+        }
+    }
+
+    /// Fix the epoch's top-level effort at what its first request sends; later calls keep
+    /// it. Returns the frozen value.
+    pub fn freeze_effort(&mut self, reasoning: ReasoningConfig) -> ReasoningConfig {
+        self.epoch.effort.get_or_insert(reasoning).clone()
+    }
+
+    /// Change the frozen top-level effort in place: the provider reads the conversation
+    /// again, so only where no control message can carry the change.
+    pub fn set_top_effort(&mut self, reasoning: ReasoningConfig) {
+        self.epoch.effort = Some(reasoning);
+    }
+
+    /// The effort the epoch's last control message set, if any.
+    pub fn control_effort(&self) -> Option<ReasoningLevel> {
+        self.epoch_items()
+            .iter()
+            .rev()
+            .find_map(|i| match i.message.control {
+                Some(Control::Effort { level }) => Some(level),
+                None => None,
+            })
+    }
+
+    /// Append a control message (an effort change from here on): an item of its own, so
+    /// everything before it stays byte for byte as it was sent.
+    pub fn push_control(&mut self, control: Control) -> TranscriptItem {
+        self.push(Origin::Control, Message::control(control))
     }
 
     pub fn items(&self) -> &[TranscriptItem] {
@@ -426,12 +490,11 @@ impl ContextEngine {
             .iter()
             .map(|i| i.message.clone())
             .collect();
+        let System { base, rest } = self.epoch.system.clone();
         ChatRequest {
             model: model.to_string(),
-            system: self.epoch.system.clone(),
-            // One block until the prompt is split into the profile's base and the rest
-            // (plan-frontier 3.4.1).
-            system_parts: [self.epoch.system.clone(), Arc::from("")],
+            system: self.epoch.system.joined(),
+            system_parts: [base, rest],
             tools: self.epoch.tools.clone(),
             messages: Arc::from(messages),
             max_output,
@@ -440,8 +503,8 @@ impl ContextEngine {
             echo_reasoning: self.policy.echo_reasoning,
             extra: self.epoch.extra.clone(),
             cache_key: None,
-            thinking_display: Default::default(),
-            cache: Default::default(),
+            thinking_display: self.epoch.display,
+            cache: self.epoch.cache,
         }
     }
 
@@ -605,6 +668,9 @@ impl ContextEngine {
         self.epoch.id += 1;
         self.epoch.reason = reason;
         self.epoch.first = self.items.len();
+        self.epoch.display = self.next_display;
+        self.epoch.cache = self.next_cache;
+        self.epoch.effort = None;
         self.last_prompt = 0;
         self.last_output = 0;
         self.last_len = 0;
@@ -617,16 +683,17 @@ impl ContextEngine {
 
     pub fn replace_system(
         &mut self,
-        system: String,
+        system: impl Into<System>,
         tools: Vec<ToolSpec>,
         extra: serde_json::Map<String, serde_json::Value>,
     ) {
-        self.system_tokens = tokens::estimate(&system, self.calib.ratio());
+        let system = system.into();
+        self.system_tokens = tokens::estimate(&system.joined(), self.calib.ratio());
         self.tools_tokens = tokens::estimate(
             &serde_json::to_string(&tools).unwrap_or_default(),
             self.calib.ratio(),
         );
-        self.epoch.system = Arc::from(system);
+        self.epoch.system = system;
         self.epoch.tools = Arc::from(tools);
         self.epoch.extra = extra;
     }
@@ -657,7 +724,7 @@ mod tests {
             ContextPolicy::new(local, 65_536, 8192, 118.0, &ContextConfig::default(), false);
         ContextEngine::new(
             policy,
-            "You are low.".into(),
+            "You are low.",
             Vec::new(),
             Default::default(),
             std::env::temp_dir().join("low-ctx-test"),

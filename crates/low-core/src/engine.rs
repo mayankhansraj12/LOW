@@ -564,7 +564,7 @@ fn system_prompt(
     memory: &str,
     extra: Option<&str>,
     child: bool,
-) -> String {
+) -> crate::prompt::System {
     if child {
         crate::prompt::build_child(profile, env, memory)
     } else {
@@ -632,7 +632,8 @@ impl Engine {
         let specs = tools::specs(&tools, profile);
         let reasoning = cfg.reasoning;
         let extra = Self::extra_for(&cfg, reasoning);
-        let ctx = ContextEngine::new(policy, system, specs, extra, session_dir.join("spill"));
+        let mut ctx = ContextEngine::new(policy, system, specs, extra, session_dir.join("spill"));
+        ctx.set_request_settings(cfg.config.ui.reasoning, cfg.config.cache);
         let mut perms =
             Permissions::new(&cfg.config.permissions, cfg.mode, &cfg.cwd, cfg.auto_basis);
         perms.add_readable(&session_dir);
@@ -783,8 +784,9 @@ impl Engine {
     }
 
     /// The tools of an engine for `profile`: the built-ins (a sub-agent's only those it is
-    /// given), `task` when sub-agents are offered, sorted by name; then the source's, in its
-    /// order. With the stamp the source's were read at.
+    /// given), `task` when sub-agents are offered, sorted by name; then the source's,
+    /// sorted by server and name, so a server that lists its tools in another order does
+    /// not change the cached prefix. With the stamp the source's were read at.
     fn load_tools(
         cfg: &EngineConfig,
         extras: &Extras,
@@ -803,8 +805,10 @@ impl Engine {
         tools.sort_by(|a, b| a.name().cmp(b.name()));
         let mut stamp = 0;
         if let Some(source) = extras.tools.as_ref().filter(|_| extras.child.is_none()) {
-            let set = source.tools(profile);
+            let mut set = source.tools(profile);
             stamp = set.stamp;
+            set.tools
+                .sort_by(|a, b| (a.server(), a.name()).cmp(&(b.server(), b.name())));
             tools.extend(set.tools);
         }
         (tools, stamp)
@@ -830,7 +834,7 @@ impl Engine {
         self.tools_checked = stamp;
         self.tools_noticed.clear();
         if *self.ctx.epoch().tools != *specs {
-            let system = self.ctx.epoch().system.to_string();
+            let system = self.ctx.epoch().system.clone();
             let extra = self.ctx.epoch().extra.clone();
             self.ctx.replace_system(system, specs, extra);
         }
@@ -1395,7 +1399,7 @@ impl Engine {
                     // Template kwargs change the rendered prompt: a new epoch, priced.
                     let secs = self.ctx.meter().full_reread_secs;
                     let extra = Self::extra_for(&self.cfg, level);
-                    let system = self.ctx.epoch().system.to_string();
+                    let system = self.ctx.epoch().system.clone();
                     let tools = self.ctx.epoch().tools.to_vec();
                     self.ctx.replace_system(system, tools, extra);
                     if self.ctx.epoch_items().is_empty() {
@@ -1462,7 +1466,7 @@ impl Engine {
     }
 
     /// Rebuild the system prompt from the memory files on disk.
-    fn rebuild_system(&self) -> String {
+    fn rebuild_system(&self) -> crate::prompt::System {
         let local = self.cfg.kind.is_local();
         let profile = if local { Profile::Lean } else { Profile::Full };
         let budget = if local {
@@ -1689,7 +1693,7 @@ impl Engine {
             }
             Command::MemoryReload => {
                 let system = self.rebuild_system();
-                if *system == *self.ctx.epoch().system {
+                if system == self.ctx.epoch().system {
                     self.notice(Level::Info, "memory files are unchanged");
                     return;
                 }
@@ -2625,7 +2629,7 @@ impl Engine {
             if extra != self.ctx.epoch().extra {
                 // Only when the server has just loaded (its cache is empty), so nothing that
                 // was read before is read again for it.
-                let system = self.ctx.epoch().system.to_string();
+                let system = self.ctx.epoch().system.clone();
                 let tools = self.ctx.epoch().tools.to_vec();
                 self.ctx.replace_system(system, tools, extra);
             }
@@ -2738,7 +2742,7 @@ impl Engine {
 
         // A local model gets the lean prompt and tools, a cloud one the full ones.
         let system = if local == was_local {
-            self.ctx.epoch().system.to_string()
+            self.ctx.epoch().system.clone()
         } else {
             self.rebuild_system()
         };

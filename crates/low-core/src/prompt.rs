@@ -1,8 +1,59 @@
 //! System prompts. The lean profile (local models) stays near 400 tokens because every
 //! token is re-read at the start of each epoch.
+//!
+//! A prompt comes in two parts, cached apart (plan-frontier 3.4.1, docs/caching.md):
+//! [`System::base`] (block A) is the profile's own text, the same for every project,
+//! session and day, so one cache entry serves them all; [`System::rest`] (block B) is the
+//! environment line, the extra instructions and memory, which change with the project,
+//! the day and a memory reload.
 
 use crate::tools::Profile;
 use std::path::Path;
+use std::sync::Arc;
+
+/// A system prompt in its two cached parts. Either may be empty.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct System {
+    /// Block A: the profile's base prompt (Anthropic breakpoint BP1).
+    pub base: Arc<str>,
+    /// Block B: the environment line, extra and memory (BP2).
+    pub rest: Arc<str>,
+}
+
+impl System {
+    pub fn new(base: impl Into<Arc<str>>, rest: impl Into<Arc<str>>) -> Self {
+        Self {
+            base: base.into(),
+            rest: rest.into(),
+        }
+    }
+
+    /// Both parts as one string, as a provider that takes one sends it.
+    pub fn joined(&self) -> Arc<str> {
+        low_providers::join_system(&self.base, &self.rest)
+    }
+
+    pub fn len(&self) -> usize {
+        self.base.len() + self.rest.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.base.is_empty() && self.rest.is_empty()
+    }
+}
+
+/// A prompt given whole (tests, a caller with one string) is all block A.
+impl From<String> for System {
+    fn from(s: String) -> Self {
+        Self::new(s, "")
+    }
+}
+
+impl From<&str> for System {
+    fn from(s: &str) -> Self {
+        Self::new(s, "")
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct PromptEnv {
@@ -42,7 +93,8 @@ Rules:
 - Before editing a file, read it. Make small, exact edits with the edit tool; keep the existing style.
 - Run commands with bash only when useful (build, test, git). Never run destructive commands unless asked.
 - If a tool result is truncated, the full output is in the file it names; read that file if you need more.
-- For multi-step work keep a todo list. When finished, answer briefly: what you found or changed.";
+- For multi-step work keep a todo list. When finished, answer briefly: what you found or changed.
+- Before each group of tool calls, say in a few words what you are about to do.";
 
 const FULL: &str = "You are LOW, an AI coding assistant that works in the user's project through tools.
 
@@ -55,6 +107,8 @@ How to work:
 - For tasks with several steps, keep a todo list with the `todo` tool and update it as you go.
 - If you are in plan mode, investigate and then present a plan with `exit_plan` before changing anything.
 - Ask the user only when a decision is genuinely theirs to make.
+
+Tell the user what you are doing. Before you start, say in one line what you are about to do. Give a short update before each new step: what you found, what comes next. Close with a recap that stands on its own.
 
 When you finish, reply concisely: what you changed or found, and anything the user must do next. Reference files as path:line.";
 
@@ -77,28 +131,28 @@ How to work:
 
 When you are done, answer with a report: what you found or concluded, with every file you rely on named as path:line. The other agent sees only that report, not your tool calls.";
 
-pub fn build(profile: Profile, env: &PromptEnv, memory: &str, extra: Option<&str>) -> String {
+pub fn build(profile: Profile, env: &PromptEnv, memory: &str, extra: Option<&str>) -> System {
     let base = match profile {
         Profile::Lean => LEAN,
         Profile::Full => FULL,
     };
-    compose(base, env, memory, extra)
+    System::new(base, rest(env, memory, extra))
 }
 
 /// A sub-agent's system prompt (`task`): one job, no user, no edits, a report at the end.
-pub fn build_child(profile: Profile, env: &PromptEnv, memory: &str) -> String {
+pub fn build_child(profile: Profile, env: &PromptEnv, memory: &str) -> System {
     let base = match profile {
         Profile::Lean => CHILD_LEAN,
         Profile::Full => CHILD_FULL,
     };
-    compose(base, env, memory, None)
+    System::new(base, rest(env, memory, None))
 }
 
-fn compose(base: &str, env: &PromptEnv, memory: &str, extra: Option<&str>) -> String {
-    let mut s = String::with_capacity(base.len() + memory.len() + 256);
-    s.push_str(base);
+/// Block B: the environment line, then the extra instructions and memory.
+fn rest(env: &PromptEnv, memory: &str, extra: Option<&str>) -> String {
+    let mut s = String::with_capacity(memory.len() + 256);
     s.push_str(&format!(
-        "\n\nEnvironment: working directory {}; OS {}; shell {}; date {}{}.",
+        "Environment: working directory {}; OS {}; shell {}; date {}{}.",
         env.cwd,
         env.os,
         env.shell,
@@ -133,10 +187,49 @@ mod tests {
             git_repo: true,
             shell: "bash".into(),
         };
-        let p = build(Profile::Lean, &env, "", None);
+        let p = build(Profile::Lean, &env, "", None).joined();
         let toks = low_providers::tokens::estimate(&p, 3.6);
         assert!(toks < 450, "lean prompt is {toks} tokens");
         assert!(p.contains("git repository"));
+        assert!(p.contains("say in a few words what you are about to do"));
+    }
+
+    #[test]
+    fn the_base_prompt_is_the_same_for_every_project_and_day() {
+        let env = |cwd: &str, date: &str| PromptEnv {
+            cwd: cwd.into(),
+            os: "macos".into(),
+            date: date.into(),
+            git_repo: true,
+            shell: "bash".into(),
+        };
+        for profile in [Profile::Lean, Profile::Full] {
+            let a = build(profile, &env("/p", "2026-11-27"), "", None);
+            let b = build(
+                profile,
+                &env("/q", "2026-11-28"),
+                "# Memory\nuse tabs",
+                Some("x"),
+            );
+            assert_eq!(a.base, b.base, "block A moves with the project");
+            assert_ne!(a.rest, b.rest);
+            assert!(!a.base.contains("/p") && !a.base.contains("2026"));
+            assert!(a.rest.starts_with("Environment: working directory /p;"));
+            assert!(b.rest.ends_with("x\n\n# Memory\nuse tabs"));
+            // Joined, it reads as the one prompt it was.
+            assert_eq!(&*a.joined(), &format!("{}\n\n{}", a.base, a.rest));
+        }
+        let full = build(Profile::Full, &env("/p", "d"), "", None);
+        assert!(
+            full.base
+                .contains("Before you start, say in one line what you are about to do.")
+        );
+        assert!(
+            full.base
+                .contains("Close with a recap that stands on its own.")
+        );
+        let child = build_child(Profile::Full, &env("/p", "d"), "");
+        assert!(!child.base.contains("Tell the user what you are doing"));
     }
 
     #[test]
@@ -148,12 +241,12 @@ mod tests {
             git_repo: false,
             shell: "bash".into(),
         };
-        let lean = build_child(Profile::Lean, &env, "# Memory\nuse tabs");
+        let lean = build_child(Profile::Lean, &env, "# Memory\nuse tabs").joined();
         let toks = low_providers::tokens::estimate(&lean, 3.6);
         assert!(toks < 300, "lean child prompt is {toks} tokens");
         assert!(lean.contains("sub-agent") && lean.contains("cannot edit"));
         assert!(lean.ends_with("use tabs"));
-        let full = build_child(Profile::Full, &env, "");
+        let full = build_child(Profile::Full, &env, "").joined();
         assert!(full.contains("path:line") && !full.contains("todo"));
         assert!(full.contains("working directory /p"));
     }
