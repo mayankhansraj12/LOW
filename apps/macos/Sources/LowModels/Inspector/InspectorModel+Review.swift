@@ -210,18 +210,22 @@ extension InspectorModel {
             path: path, line: line, end: end.flatMap { $0 > line ? $0 : nil }, side: side,
             code: code)
         composing = drafts.first { $0.id == place.id } ?? place
+        typed = nil
     }
 
-    /// The words typed into the open comment field.
+    /// The words typed into the open comment field. Kept aside, so a keystroke does not
+    /// draw the tab again.
     public func setCommentText(_ text: String) {
-        composing?.text = text
+        typed = text
     }
 
     /// "Save comment" (Cmd+Enter): the draft added, or put in place of the one at the same
     /// place; blank words drop it.
     public func saveComment() {
-        guard let comment = composing else { return }
+        guard var comment = composing else { return }
+        if let typed { comment.text = typed }
         composing = nil
+        typed = nil
         drafts.removeAll { $0.id == comment.id }
         guard !comment.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return
@@ -320,8 +324,9 @@ extension InspectorModel {
     public func open(_ path: String, line: Int? = nil) async {
         let line = line ?? files[path]?.hunks.first?.newStart
         let editor = (try? await client.settings())?.value("app.editor")?.stringValue
-        if let editor, let command = InspectorModel.editorCommand(
-            editor, path: url(of: path).path, line: line),
+        if let editor,
+            let command = InspectorModel.editorCommand(
+                editor, path: url(of: path).path, line: line),
             runEditor(command.program, command.arguments)
         {
             return

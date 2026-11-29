@@ -215,12 +215,14 @@ struct InspectorViewTests {
             InspectorDiffView.descriptor(path: "x.png", rows: binary).value == "Binary file changed"
         )
         let file = ReviewFile(Diff(path: "src/lexer.rs", lines: InspectorViewTests.lines))
-        #expect(file.hunks.map(\.label) == ["impl Lexer \u{00b7} peek", "impl Lexer \u{00b7} scan"])
+        #expect(
+            file.hunks.map(\.label) == ["impl Lexer \u{00b7} peek", "impl Lexer \u{00b7} scan"])
         #expect(file.hunks.map(\.range) == ["40\u{2013}45", "71\u{2013}74"])
         #expect(
             InspectorDiffView.descriptor(file.hunks[0], kept: true, queued: false)
                 == A11yDescriptor(
-                    .group, "Hunk at line 40", value: "impl Lexer \u{00b7} peek, lines 40\u{2013}45, kept"))
+                    .group, "Hunk at line 40",
+                    value: "impl Lexer \u{00b7} peek, lines 40\u{2013}45, kept"))
         let pairs = SideBySide.pairs(file.hunks[0].rows)
         #expect(pairs.map { [$0.left?.kind, $0.right?.kind] }.count == 4)
         #expect(pairs[2].left?.kind == .removed && pairs[2].right?.kind == .added)

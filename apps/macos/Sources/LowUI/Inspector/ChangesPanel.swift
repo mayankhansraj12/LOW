@@ -238,7 +238,8 @@ struct ChangesPanel: View {
             ) {
                 Task { await model.sendComments() }
             }
-            .keyboardShortcut(.return, modifiers: .command)
+            // Cmd+Enter while the tab has focus; the composer keeps its own.
+            .keyboardShortcut(focused ? KeyboardShortcut(.return, modifiers: .command) : nil)
             .accessibilityLabel(Text(A11y.sendComments))
             .help("\(A11y.sendComments) (\u{2318}\u{21a9})")
             Spacer(minLength: Tokens.Space.sp8)
@@ -278,9 +279,11 @@ struct ChangesPanel: View {
             model.commentOnSelection()
         case "o":
             guard let path = model.selectedPath else { return .ignored }
-            let line = model.lineSelection.flatMap { s in
-                model.files[s.path]?.hunk(key: s.key)?.rows.first { s.rows.contains($0.id) }?.new
-            } ?? model.focused?.hunk.newStart
+            let line =
+                model.lineSelection.flatMap { s in
+                    model.files[s.path]?.hunk(key: s.key)?.rows.first { s.rows.contains($0.id) }?
+                        .new
+                } ?? model.focused?.hunk.newStart
             Task { await model.open(path, line: line) }
         default:
             return .ignored
@@ -363,8 +366,10 @@ struct FileHeader: View {
 
     /// The header's group (8.3), named by the path.
     static func descriptor(_ file: ChangedFile, kept: Bool) -> A11yDescriptor {
-        var value = [file.created ? "created" : "changed", "\(file.added) added",
-            "\(file.removed) removed"]
+        var value = [
+            file.created ? "created" : "changed", "\(file.added) added",
+            "\(file.removed) removed",
+        ]
         if kept { value.append("kept") }
         return A11yDescriptor(.group, file.path, value: value.joined(separator: ", "))
     }
@@ -421,7 +426,9 @@ struct FileHeader: View {
                     }
                 }
             }
-            KeepButton(isKept: model.isFileKept(file.path), name: A11y.keepFile, keycap: "\u{21e7}A") {
+            KeepButton(
+                isKept: model.isFileKept(file.path), name: A11y.keepFile, keycap: "\u{21e7}A"
+            ) {
                 model.toggleKeepFile(file.path)
             }
             if model.queuedReverts.contains(file.path) {
@@ -462,7 +469,9 @@ struct FileHeader: View {
             Button(model.isFileKept(file.path) ? "Unkeep file" : "Keep file") {
                 model.toggleKeepFile(file.path)
             }
-            Button(file.created ? "Delete this file\u{2026}" : "Revert this file\u{2026}", action: onRevert)
+            Button(
+                file.created ? "Delete this file\u{2026}" : "Revert this file\u{2026}",
+                action: onRevert)
         }
         .accessibility(
             FileHeader.descriptor(file, kept: model.isFileKept(file.path)), grouping: .contain)
@@ -532,7 +541,8 @@ struct CountToggle: View {
                     .padding(.horizontal, Tokens.Space.sp4)
                     .frame(height: look.scaled(22))
                     .background {
-                        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.sm, style: .continuous)
+                        let shape = RoundedRectangle(
+                            cornerRadius: Tokens.Radius.sm, style: .continuous)
                         ZStack {
                             if isOn { shape.fill(look.layer(.selected)) }
                             if state.isPressed {
@@ -551,7 +561,8 @@ struct CountToggle: View {
         .focusEffectDisabled()
         .help(isOn ? "Show all lines" : "Show only the \(name.lowercased())")
         .accessibilityLabel(Text(name))
-        .accessibilityAddTraits(isOn ? [.isButton, .isToggle, .isSelected] : [.isButton, .isToggle])
+        .accessibilityAddTraits(
+            isOn ? [.isButton, .isToggle, .isSelected] : [.isButton, .isToggle])
     }
 }
 

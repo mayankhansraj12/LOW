@@ -157,6 +157,8 @@ public enum DiffLoad: Equatable, Sendable {
     /// The highest tool cell seen, so a call is counted for a to-do once.
     @ObservationIgnored var lastToolCell = -1
     @ObservationIgnored var scrollToken = 0
+    /// The words typed into the comment field so far.
+    @ObservationIgnored var typed: String?
     /// The provider whose key was asked about.
     @ObservationIgnored private var keyAsked: String?
 
@@ -573,7 +575,8 @@ public enum DiffLoad: Equatable, Sendable {
     public func reset(_ state: SessionState) {
         cwd = state.cwd
         todos = state.todos
-        lastToolCell = max(lastToolCell, state.cells.filter { $0.kind == .tool }.map(\.index).max() ?? -1)
+        lastToolCell = max(
+            lastToolCell, state.cells.filter { $0.kind == .tool }.map(\.index).max() ?? -1)
         status = state.status
         pins = state.pins
         queuedReverts = []

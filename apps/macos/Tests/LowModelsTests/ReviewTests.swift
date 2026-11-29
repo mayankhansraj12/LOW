@@ -56,7 +56,8 @@ struct ReviewTests {
             q.path == "src/lexer.rs"
                 ? ReviewTests.lexerDiff
                 : Diff(
-                    path: q.path, lines: [DiffLine(.hunk, "@@ -0,0 +1,2 @@"), DiffLine(.add, "a", n: 1)],
+                    path: q.path,
+                    lines: [DiffLine(.hunk, "@@ -0,0 +1,2 @@"), DiffLine(.add, "a", n: 1)],
                     rev: "absent")
         }
         return host
@@ -144,7 +145,10 @@ struct ReviewTests {
         let file = ReviewFile(Self.lexerDiff)
         #expect(file.rev == "5f1c2a9e07b3d468" && !file.isBinary)
         #expect(file.hunks.map(\.index) == [0, 1])
-        #expect(file.hunks.map(\.label) == ["impl Lexer \u{00b7} peek", "impl Lexer \u{00b7} next_token"])
+        #expect(
+            file.hunks.map(\.label) == [
+                "impl Lexer \u{00b7} peek", "impl Lexer \u{00b7} next_token",
+            ])
         #expect(file.hunks.map(\.range) == ["40\u{2013}47", "58\u{2013}64"])
         #expect(file.hunks.map(\.changedLines) == ["line 43", "lines 60\u{2013}62"])
         // The key is the fixture's for the same body (the first hunk of review-message.json
@@ -339,7 +343,9 @@ struct ReviewTests {
         let urls = try #require(env.urls as? RecordingURLOpener)
         #expect(urls.opened.map(\.path) == ["/Users/demo/code/parsekit/src/lexer.rs"])
         #expect(InspectorModel.editorCommand("  ", path: "/a", line: nil) == nil)
-        #expect(InspectorModel.editorCommand("vim +{line} {path}", path: "/a", line: nil)?.arguments == ["+1", "/a"])
+        #expect(
+            InspectorModel.editorCommand("vim +{line} {path}", path: "/a", line: nil)?.arguments
+                == ["+1", "/a"])
     }
 
     // MARK: Plan

@@ -231,8 +231,8 @@ struct InspectorDiffView: View {
                 }
             }
             // Comments whose lines the filter hides.
-            ForEach(drafts.filter { d in !rows.contains { InspectorDiffView.ends(d, at: $0) } })
-            { draft in
+            ForEach(drafts.filter { d in !rows.contains { InspectorDiffView.ends(d, at: $0) } }) {
+                draft in
                 CommentView(model: model, comment: draft)
             }
         }
@@ -243,8 +243,7 @@ struct InspectorDiffView: View {
     }
 
     /// The comment field and the saved comments that end at a row.
-    @ViewBuilder private func comments(after row: DiffRow?, drafts: [ReviewComment]) -> some View
-    {
+    @ViewBuilder private func comments(after row: DiffRow?, drafts: [ReviewComment]) -> some View {
         if let row {
             ForEach(drafts.filter { InspectorDiffView.ends($0, at: row) }) { draft in
                 if model.composing?.id != draft.id {
@@ -375,7 +374,8 @@ struct DiffMarker: View {
                     Interactive { state in
                         LowIcon(.plus, size: .mini)
                             .foregroundStyle(
-                                look.color(state.isPressed ? .onAccent : .accent))
+                                look.color(state.isPressed ? .onAccent : .accent)
+                            )
                             .frame(width: side - 2, height: side - 2)
                             .background(
                                 Circle().fill(
@@ -547,7 +547,8 @@ struct CommentEditor: View {
     /// "Line 43", "Lines 40–47", "Line 43, removed".
     static func place(_ c: ReviewComment) -> String {
         let lines =
-            (c.end ?? c.line) > c.line ? "Lines \(c.line)\u{2013}\(c.end ?? c.line)" : "Line \(c.line)"
+            (c.end ?? c.line) > c.line
+            ? "Lines \(c.line)\u{2013}\(c.end ?? c.line)" : "Line \(c.line)"
         return c.side == .old ? "\(lines), removed" : lines
     }
 
@@ -762,7 +763,8 @@ struct SmallAction: View {
                 }
                 .foregroundStyle(
                     look.color(
-                        danger && state.isHovered ? .error : state.isHovered ? .text : .textMuted))
+                        danger && state.isHovered ? .error : state.isHovered ? .text : .textMuted)
+                )
                 .padding(.horizontal, Tokens.Space.sp6)
                 .frame(height: look.scaled(22))
                 .background {

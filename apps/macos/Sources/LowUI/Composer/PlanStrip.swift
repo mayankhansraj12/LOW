@@ -100,7 +100,8 @@ struct PlanSegments: View {
                 Capsule()
                     .fill(
                         look.color(
-                            i < filled ? (filled == PlanSegments.count ? .success : .accent) : .border)
+                            i < filled
+                                ? (filled == PlanSegments.count ? .success : .accent) : .border)
                     )
                     .frame(width: look.scaled(6), height: look.scaled(3))
             }
