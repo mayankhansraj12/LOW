@@ -131,6 +131,10 @@ pub struct Shell {
     followed_theme: String,
     /// The launch animation while it runs, over everything else.
     intro: Option<crate::ui::intro::Intro>,
+    /// A theme change cross-fading the whole window (plan-frontier 1.7 #19): the palette
+    /// it fades from, and how many fades there were (each one's own tween).
+    theme_fade: Option<low_view::tokens::Palette>,
+    theme_fades: u32,
 }
 
 impl Shell {
@@ -170,6 +174,8 @@ impl Shell {
             title: String::new(),
             followed_theme: String::new(),
             intro,
+            theme_fade: None,
+            theme_fades: 0,
         }
     }
 
@@ -226,6 +232,53 @@ impl Shell {
         Look::configured(&self.theme, &self.exec.host().config().app, total_ram_mib())
     }
 
+    /// Apply the look after a change. A new palette cross-fades the whole window from the
+    /// colours on screen over `base_ms` (plan-frontier 1.7 #19): this frame keeps them, and
+    /// [`Self::fade_theme`] moves every colour on from the next. At once in the reduced
+    /// tier, and before the first frame.
+    fn restyle(&mut self, ctx: &egui::Context) {
+        let look = self.look();
+        let shown = theme::look_of(ctx).palette.clone();
+        if self.started && look.transitions() && shown != look.palette {
+            self.theme_fades = self.theme_fades.wrapping_add(1);
+            let mut kept = look;
+            kept.palette = shown.clone();
+            theme::apply(ctx, kept);
+            self.theme_fade = Some(shown);
+            crate::ui::motion::Motion::transition(ctx);
+        } else {
+            self.theme_fade = None;
+            theme::apply(ctx, look);
+        }
+    }
+
+    /// One frame of a theme cross-fade: every colour of the look moved towards the new
+    /// palette, on `in_out`. Registered with the scheduler while it runs; the last frame
+    /// applies the new look as it is.
+    fn fade_theme(&mut self, ctx: &egui::Context) {
+        let Some(from) = &self.theme_fade else {
+            return;
+        };
+        let look = self.look();
+        let t = crate::ui::motion::Motion::tween_from(
+            ctx,
+            egui::Id::unique("low-theme-fade").with(self.theme_fades),
+            Some(0.0),
+            1.0,
+            look.tokens().motion.base_ms,
+            low_view::motion::Curve::in_out(),
+        );
+        if t >= 1.0 || from == &look.palette {
+            self.theme_fade = None;
+            theme::apply(ctx, look);
+        } else {
+            let mut mixed = look;
+            mixed.palette = from.mix(&mixed.palette, f64::from(t));
+            theme::apply(ctx, mixed);
+        }
+        self.cache.clear();
+    }
+
     /// Draw one frame.
     pub fn show(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
@@ -276,6 +329,7 @@ impl Shell {
 
         self.sync_terminals(&ctx);
         self.read_server_log(now);
+        self.fade_theme(&ctx);
         let active = self.model.active.clone();
         let mut inspected = Vec::new();
         let view = active
@@ -309,7 +363,7 @@ impl Shell {
             for other in self.views.values_mut() {
                 other.ui.use_theme(self.theme.clone());
             }
-            theme::apply(&ctx, self.look());
+            self.restyle(&ctx);
             self.cache.clear();
             ctx.request_repaint();
         }
@@ -339,6 +393,14 @@ impl Shell {
             {
                 self.intro = None;
                 ctx.request_repaint();
+                // A cold launch's intro played: with `[app] intro = "once"` it is not due
+                // again until the next minor version (`ui.toml`'s `intro_seen`).
+                if self.options.intro {
+                    let app = &self.exec.host().config().app;
+                    if let Err(e) = crate::ui::intro::played(app, &self.options.prefs_file) {
+                        eprintln!("low-app: could not record that the launch played: {e}");
+                    }
+                }
             }
         }
         crate::ui::end_frame(&ctx);
@@ -494,7 +556,7 @@ impl Shell {
             v.ui.set_keymap(self.model.keymap.clone());
             v.feed.set_stream_fps(fps);
         }
-        theme::apply(ctx, self.look());
+        self.restyle(ctx);
         self.cache.clear();
     }
 
@@ -878,7 +940,7 @@ impl Shell {
                     v.ui.use_theme(theme.clone());
                 }
                 self.theme = theme;
-                theme::apply(ctx, self.look());
+                self.restyle(ctx);
                 self.cache.clear();
                 true
             }
@@ -915,7 +977,7 @@ impl Shell {
             .and_then(|()| host.reload_config().map_err(|e| e.to_string()));
         match written {
             Ok(()) => {
-                theme::apply(ctx, self.look());
+                self.restyle(ctx);
                 self.cache.clear();
             }
             Err(e) => self.notice(&format!("Could not change {key}: {e}"), ctx),

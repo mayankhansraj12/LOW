@@ -169,6 +169,17 @@ impl Env {
     }
 
     fn shell(&mut self, model: AppModel, picked: PathBuf, state_file: Option<PathBuf>) -> Shell {
+        self.shell_with(model, picked, state_file, false)
+    }
+
+    /// [`Env::shell`], with `intro` as a cold launch decides it.
+    fn shell_with(
+        &mut self,
+        model: AppModel,
+        picked: PathBuf,
+        state_file: Option<PathBuf>,
+        intro: bool,
+    ) -> Shell {
         // The same keychain as the host's, and no environment variables.
         let keys = Keys::with_store(&self.paths, Some(self.keychain.clone())).with_env(|_| None);
         Shell::new(
@@ -186,7 +197,7 @@ impl Env {
                     prefs: Default::default(),
                     prefs_file: self.home.join("ui.toml"),
                     auto_allowed: false,
-                    intro: false,
+                    intro,
                 },
                 state_file,
             },
@@ -528,6 +539,41 @@ fn the_launch_animation_runs_from_the_first_frame_and_ends() {
     );
 }
 
+/// A cold launch's intro, with `[app] intro = "once"`, records the minor version it
+/// played in `ui.toml`, so the next launch skips it; the self-test's replay records nothing.
+#[test]
+fn a_cold_launch_records_that_the_once_intro_played() {
+    for cold in [true, false] {
+        let mut env = Env::new("intro-once", Vec::new());
+        config::edit::set_string(&env.paths, Some("app"), "intro", "once").unwrap();
+        env.host.reload_config().unwrap();
+        let p = env.folder("intro-once-project");
+        let prefs_file = env.home.join("ui.toml");
+        let mut shell = env.shell_with(AppModel::new(true), p, None, cold);
+        if !cold {
+            shell.start_intro();
+        }
+        let mut h = sixty(shell);
+        h.step();
+        h.key_press(egui::Key::A);
+        let mut frames = 0;
+        while h.state().intro_live() {
+            h.step();
+            frames += 1;
+            assert!(frames <= 9, "{cold}: still running");
+        }
+        let prefs = low_view::UiPrefs::load(&prefs_file);
+        let seen = prefs.intro_seen.as_deref();
+        if cold {
+            let minor = low_view::prefs::minor_version(env!("CARGO_PKG_VERSION"));
+            assert_eq!(seen, Some(minor));
+            assert!(!low_app::ui::intro::due(&env.host.config().app, &prefs));
+        } else {
+            assert_eq!(seen, None, "the self-test's replay");
+        }
+    }
+}
+
 /// A key during the launch ends it within 120 ms (8 frames at 60 a second).
 #[test]
 fn a_key_ends_the_launch_animation_early() {
@@ -794,6 +840,55 @@ fn a_theme_chosen_in_settings_reaches_new_sessions() {
         h.state_mut().active_view().unwrap().theme().name,
         "low-light"
     );
+}
+
+/// A theme change cross-fades the whole window over `base_ms` (plan-frontier 1.7 #19):
+/// every colour on screen moves from the old palette to the new one, then frames stop.
+#[test]
+fn a_theme_change_cross_fades_the_window() {
+    use low_view::app::SettingsSection;
+    use low_view::tokens::Palette;
+    let mut env = Env::new("theme-fade", Vec::new());
+    let p = env.folder("fade");
+    let mut shell = env.shell(AppModel::new(true), p, None);
+    shell.dispatch(AppAction::Ui(UiAction::OpenSettings(
+        SettingsSection::Appearance,
+    )));
+    let mut h = sixty(shell);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !h.state().model().settings.loaded {
+        h.step();
+        assert!(Instant::now() < deadline, "Settings never loaded");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    for _ in 0..30 {
+        h.step();
+    }
+    let shown = |h: &Harness<'_, Shell>| low_app::ui::theme::look_of(&h.ctx).palette.clone();
+    let dark = Palette::resolve(&low_view::theme::low_dark());
+    let light = Palette::resolve(&low_view::theme::low_light());
+    assert_eq!(shown(&h), dark);
+    h.get_by_role_and_label(Role::RadioButton, "low-light")
+        .click();
+    let mut between = 0;
+    let mut frames = 0;
+    while shown(&h) != light {
+        h.step();
+        let now = shown(&h);
+        if now != dark && now != light {
+            between += 1;
+            frames += 1;
+            assert!(frames <= 20, "still fading after {frames} frames");
+        }
+        assert!(Instant::now() < deadline, "the theme never changed");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(between >= 5, "{between} frames between the two palettes");
+    for _ in 0..40 {
+        h.step();
+    }
+    assert_eq!(shown(&h), light);
+    assert_eq!(low_app::ui::motion::Motion::last_live(&h.ctx).count(), 0);
 }
 
 /// F6 and Shift+F6 move the focus through the panes in reading order, the sidebar's grip

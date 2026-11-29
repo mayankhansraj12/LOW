@@ -416,6 +416,76 @@ pub struct Palette {
 }
 
 impl Palette {
+    /// Every colour `t` of the way from this palette to `to` (0 is this one, 1 is `to`):
+    /// the frames of a theme cross-fade (plan-frontier 1.7 #19). Flags are `to`'s.
+    pub fn mix(&self, to: &Palette, t: f64) -> Palette {
+        let t = t.clamp(0.0, 1.0);
+        let layer = |a: Layer, b: Layer| Layer {
+            color: a.color.mix(b.color, t),
+            alpha: a.alpha + (b.alpha - a.alpha) * t as f32,
+        };
+        let (a, b) = (&self.base, &to.base);
+        Palette {
+            base: crate::theme::Colors {
+                background: a.background.mix(b.background, t),
+                surface: a.surface.mix(b.surface, t),
+                border: a.border.mix(b.border, t),
+                text: a.text.mix(b.text, t),
+                text_muted: a.text_muted.mix(b.text_muted, t),
+                accent: a.accent.mix(b.accent, t),
+                user: a.user.mix(b.user, t),
+                assistant: a.assistant.mix(b.assistant, t),
+                thinking: a.thinking.mix(b.thinking, t),
+                tool: a.tool.mix(b.tool, t),
+                success: a.success.mix(b.success, t),
+                warning: a.warning.mix(b.warning, t),
+                error: a.error.mix(b.error, t),
+                selection: a.selection.mix(b.selection, t),
+                code: a.code.mix(b.code, t),
+                diff_add: a.diff_add.mix(b.diff_add, t),
+                diff_del: a.diff_del.mix(b.diff_del, t),
+                meter_ok: a.meter_ok.mix(b.meter_ok, t),
+                meter_warn: a.meter_warn.mix(b.meter_warn, t),
+                meter_crit: a.meter_crit.mix(b.meter_crit, t),
+            },
+            sidebar: self.sidebar.mix(to.sidebar, t),
+            overlay: self.overlay.mix(to.overlay, t),
+            user_bubble: self.user_bubble.mix(to.user_bubble, t),
+            border_subtle: self.border_subtle.mix(to.border_subtle, t),
+            border_strong: self.border_strong.mix(to.border_strong, t),
+            text_strong: self.text_strong.mix(to.text_strong, t),
+            text_disabled: self.text_disabled.mix(to.text_disabled, t),
+            accent_hover: self.accent_hover.mix(to.accent_hover, t),
+            accent_pressed: self.accent_pressed.mix(to.accent_pressed, t),
+            on_accent: self.on_accent.mix(to.on_accent, t),
+            on_error: self.on_error.mix(to.on_error, t),
+            quiet: self.quiet.mix(to.quiet, t),
+            error_quiet: self.error_quiet.mix(to.error_quiet, t),
+            warning_quiet: self.warning_quiet.mix(to.warning_quiet, t),
+            success_quiet: self.success_quiet.mix(to.success_quiet, t),
+            diff_add_quiet: self.diff_add_quiet.mix(to.diff_add_quiet, t),
+            diff_del_quiet: self.diff_del_quiet.mix(to.diff_del_quiet, t),
+            primary: self.primary.mix(to.primary, t),
+            on_primary: self.on_primary.mix(to.on_primary, t),
+            raised: self.raised.mix(to.raised, t),
+            hover: layer(self.hover, to.hover),
+            pressed: layer(self.pressed, to.pressed),
+            selected: layer(self.selected, to.selected),
+            accent_soft: layer(self.accent_soft, to.accent_soft),
+            success_soft: layer(self.success_soft, to.success_soft),
+            warning_soft: layer(self.warning_soft, to.warning_soft),
+            error_soft: layer(self.error_soft, to.error_soft),
+            diff_add_bg: layer(self.diff_add_bg, to.diff_add_bg),
+            diff_del_bg: layer(self.diff_del_bg, to.diff_del_bg),
+            scrim: layer(self.scrim, to.scrim),
+            shadow: layer(self.shadow, to.shadow),
+            highlight: layer(self.highlight, to.highlight),
+            glow: layer(self.glow, to.glow),
+            high_contrast: to.high_contrast,
+            dark: to.dark,
+        }
+    }
+
     /// The names of the layers, in the order of the token file.
     pub const LAYERS: [&'static str; 13] = [
         "hover",
@@ -1286,6 +1356,26 @@ impl PathWords<'_> {
 mod tests {
     use super::*;
     use crate::theme::{self, BUILTIN};
+
+    #[test]
+    fn a_palette_mixes_towards_another() {
+        let dark = Palette::resolve(&theme::low_dark());
+        let light = Palette::resolve(&theme::low_light());
+        assert_eq!(
+            dark.mix(&light, 0.0),
+            Palette {
+                dark: false,
+                ..dark.clone()
+            }
+        );
+        assert_eq!(dark.mix(&light, 1.0), light);
+        let half = dark.mix(&light, 0.5);
+        assert_eq!(
+            half.base.background,
+            dark.base.background.mix(light.base.background, 0.5)
+        );
+        assert!(!half.dark, "flags are the target's");
+    }
 
     fn rgb(s: &str) -> Rgb {
         Rgb::parse(s).unwrap()
