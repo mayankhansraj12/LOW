@@ -1,0 +1,717 @@
+//! The standing cache check (plan-frontier 3.4.3, docs/caching.md).
+//!
+//! A scripted session runs through tool loops (parallel calls, reasoning with and without
+//! words), a permission-mode reminder, an effort change, a queued message and a rewind,
+//! with the real Responses (ChatGPT plan) and Anthropic adapters against a scripted
+//! server on 127.0.0.1. Every request body is captured, and for each consecutive pair:
+//!
+//! - the body without its growing list (`input`, `messages`) is byte-equal, cache markers
+//!   left out (breakpoints move to the newest item by design);
+//! - the old list is an item-for-item prefix of the new one;
+//! - the cache key (`prompt_cache_key`; Anthropic's `cache_control` markers) is present
+//!   and the same;
+//! - what the server says was written to its cache reaches `Event::Usage`.
+//!
+//! The server plays an ideal prompt cache: it answers each request with the longest prefix
+//! (tools and system, then whole items) it saw before as read. So the session's cached
+//! share is what LOW's bodies allow, and the usage records must show no `unknown` miss. A
+//! third case pins the Chat Completions builder on the same session's requests.
+//!
+//! No network beyond 127.0.0.1, a temporary `LOW_HOME`, a static token.
+
+mod cache_prefix {
+    use low_core::config::{Config, Paths};
+    use low_core::engine::{self, EngineHandle, Extras};
+    use low_core::usage::MemorySink;
+    use low_core::wiring::{SessionOptions, Target};
+    use low_providers::auth::StaticToken;
+    use low_providers::http::Secret;
+    use low_providers::mock::{MockProvider, MockReply};
+    use low_providers::openai_chat::{self, Dialect};
+    use low_types::{
+        CacheMiss, Event, ItemId, Op, Origin, PermissionMode, ProviderKind, ReasoningLevel, Usage,
+    };
+    use serde_json::{Map, Value, json};
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+    use tokio::sync::mpsc;
+
+    const PATIENCE: Duration = Duration::from_secs(30);
+
+    /// What request `k` answers.
+    #[derive(Clone, Copy)]
+    enum Plan {
+        /// Reasoning (with words or without), then calls to `read` these files.
+        Calls(bool, &'static [&'static str]),
+        Text(&'static str),
+    }
+
+    /// The session's requests, in order (see [`drive`]).
+    const PLANS: [Plan; 12] = [
+        // Turn 1: four requests, one with two calls at once and wordless reasoning.
+        Plan::Calls(true, &["a.txt"]),
+        Plan::Calls(false, &["b.txt", "c.txt"]),
+        Plan::Calls(true, &["d.txt"]),
+        Plan::Text("done one"),
+        // Turn 2.
+        Plan::Calls(true, &["a.txt"]),
+        Plan::Text("done two"),
+        // Turn 3, after a mode change (a reminder on the new message).
+        Plan::Calls(true, &["b.txt"]),
+        Plan::Text("done three"),
+        // Turn 4, after an effort change.
+        Plan::Text("done four"),
+        // Turns 5 and 6: the second message waits in the queue.
+        Plan::Text("done five"),
+        Plan::Text("done six"),
+        // Turn 7, after a rewind to turn 6's message.
+        Plan::Text("done seven"),
+    ];
+
+    /// The request whose list is cut by the rewind (0-based): it is not an extension of
+    /// the one before it.
+    const REWOUND: usize = 11;
+    /// The first request after the effort change.
+    const EFFORT: usize = 8;
+
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum Route {
+        Responses,
+        Anthropic,
+    }
+
+    impl Route {
+        /// The growing list of a body.
+        fn list(self) -> &'static str {
+            match self {
+                Route::Responses => "input",
+                Route::Anthropic => "messages",
+            }
+        }
+    }
+
+    /// `v` without cache markers, which move to the newest item by design.
+    fn unmarked(v: &Value) -> Value {
+        match v {
+            Value::Object(m) => Value::Object(
+                m.iter()
+                    .filter(|(k, _)| *k != "cache_control" && *k != "prompt_cache_breakpoint")
+                    .map(|(k, v)| (k.clone(), unmarked(v)))
+                    .collect::<Map<_, _>>(),
+            ),
+            Value::Array(a) => Value::Array(a.iter().map(unmarked).collect()),
+            other => other.clone(),
+        }
+    }
+
+    /// A body as the prefix cache sees it: everything but the list (tools, system and
+    /// settings, rendered first), then each item of the list.
+    fn segments(route: Route, body: &Value) -> Vec<String> {
+        let mut head = unmarked(body);
+        let list = head
+            .as_object_mut()
+            .unwrap()
+            .remove(route.list())
+            .unwrap_or(json!([]));
+        let mut out = vec![head.to_string()];
+        out.extend(list.as_array().unwrap().iter().map(Value::to_string));
+        out
+    }
+
+    /// An ideal prompt cache: the tokens (4 bytes each) of the longest prefix of `body`
+    /// that an earlier body had, and of the whole body.
+    fn ideal(route: Route, earlier: &[Value], body: &Value) -> (u64, u64) {
+        let now = segments(route, body);
+        let total: usize = now.iter().map(String::len).sum();
+        let best = earlier
+            .iter()
+            .map(|e| {
+                let then = segments(route, e);
+                now.iter()
+                    .zip(&then)
+                    .take_while(|(a, b)| a == b)
+                    .map(|(a, _)| a.len())
+                    .sum::<usize>()
+            })
+            .max()
+            .unwrap_or(0);
+        ((best / 4) as u64, (total / 4) as u64)
+    }
+
+    fn sse(v: Value) -> String {
+        format!("event: {}\ndata: {}\n\n", v["type"].as_str().unwrap(), v)
+    }
+
+    /// The Responses stream for request `k` (1-based), reading `cached` of `total` tokens
+    /// and writing `written`.
+    fn responses_stream(k: usize, plan: Plan, cached: u64, total: u64, written: u64) -> String {
+        let mut s = sse(json!({"type":"response.created","response":{"model":"gpt-6-luna"}}));
+        match plan {
+            Plan::Calls(words, files) => {
+                let summary = if words {
+                    json!([{"type":"summary_text","text":format!("thinking {k}")}])
+                } else {
+                    json!([])
+                };
+                s += &sse(json!({"type":"response.output_item.done","output_index":0,
+                    "item":{"id":format!("rs_{k}"),"type":"reasoning","summary":summary,
+                        "encrypted_content":format!("ENC{k}")}}));
+                for (i, path) in files.iter().enumerate() {
+                    let at = i + 1;
+                    let call = format!("call_{k}_{i}");
+                    let args = json!({ "path": path }).to_string();
+                    s += &sse(
+                        json!({"type":"response.output_item.added","output_index":at,
+                        "item":{"id":format!("fc_{k}_{i}"),"type":"function_call",
+                            "status":"in_progress","call_id":call,"name":"read","arguments":""}}),
+                    );
+                    s += &sse(json!({"type":"response.function_call_arguments.delta",
+                        "output_index":at,"delta":args}));
+                    s += &sse(json!({"type":"response.output_item.done","output_index":at,
+                        "item":{"id":format!("fc_{k}_{i}"),"type":"function_call",
+                            "status":"completed","call_id":call,"name":"read","arguments":args}}));
+                }
+            }
+            Plan::Text(t) => {
+                s += &sse(json!({"type":"response.output_text.delta","output_index":0,
+                    "content_index":0,"delta":t}));
+                s += &sse(json!({"type":"response.output_item.done","output_index":0,
+                    "item":{"id":format!("msg_{k}"),"type":"message","role":"assistant",
+                        "content":[{"type":"output_text","text":t}]}}));
+            }
+        }
+        let usage = json!({"input_tokens": total,
+            "input_tokens_details": {"cached_tokens": cached, "cache_write_tokens": written,
+                "cache_write_tokens_details": {"ttl_30m_tokens": written, "ttl_12h_tokens": 0}},
+            "output_tokens": 20, "output_tokens_details": {"reasoning_tokens": 5}});
+        s += &sse(json!({"type":"response.completed","response":{"usage":usage}}));
+        s
+    }
+
+    /// The Messages stream for request `k` (1-based).
+    fn anthropic_stream(k: usize, plan: Plan, cached: u64, total: u64, written: u64) -> String {
+        let usage = json!({"input_tokens": total - cached - written,
+            "cache_read_input_tokens": cached, "cache_creation_input_tokens": written,
+            "cache_creation": {"ephemeral_5m_input_tokens": written, "ephemeral_1h_input_tokens": 0},
+            "output_tokens": 1});
+        let mut s = sse(
+            json!({"type":"message_start","message":{"id":format!("msg_{k}"),
+            "type":"message","role":"assistant","model":"claude-opus-5-5","content":[],
+            "usage":usage}}),
+        );
+        let block = |s: &mut String, i: usize, start: Value, deltas: Vec<Value>| {
+            *s += &sse(json!({"type":"content_block_start","index":i,"content_block":start}));
+            for d in deltas {
+                *s += &sse(json!({"type":"content_block_delta","index":i,"delta":d}));
+            }
+            *s += &sse(json!({"type":"content_block_stop","index":i}));
+        };
+        let stop = match plan {
+            Plan::Calls(words, files) => {
+                let text = if words {
+                    format!("thinking {k}")
+                } else {
+                    String::new()
+                };
+                block(
+                    &mut s,
+                    0,
+                    json!({"type":"thinking","thinking":"","signature":""}),
+                    vec![
+                        json!({"type":"thinking_delta","thinking":text}),
+                        json!({"type":"signature_delta","signature":format!("sig{k}")}),
+                    ],
+                );
+                for (i, path) in files.iter().enumerate() {
+                    block(
+                        &mut s,
+                        i + 1,
+                        json!({"type":"tool_use","id":format!("toolu_{k}_{i}"),"name":"read","input":{}}),
+                        vec![json!({"type":"input_json_delta",
+                            "partial_json": json!({ "path": path }).to_string()})],
+                    );
+                }
+                "tool_use"
+            }
+            Plan::Text(t) => {
+                block(
+                    &mut s,
+                    0,
+                    json!({"type":"text","text":""}),
+                    vec![json!({"type":"text_delta","text":t})],
+                );
+                "end_turn"
+            }
+        };
+        s += &sse(json!({"type":"message_delta","delta":{"stop_reason":stop},
+            "usage":{"output_tokens":20}}));
+        s += &sse(json!({"type":"message_stop"}));
+        s
+    }
+
+    /// What the server saw and said of each request: its body, and the cache it reported
+    /// (read, prompt total, written).
+    #[derive(Clone, Debug)]
+    struct Seen {
+        body: Value,
+        cached: u64,
+        total: u64,
+        written: u64,
+    }
+
+    fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+        hay.windows(needle.len()).position(|w| w == needle)
+    }
+
+    /// A scripted server for `route` on 127.0.0.1 that plays an ideal prompt cache.
+    async fn serve(route: Route) -> (String, Arc<Mutex<Vec<Seen>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen = Arc::new(Mutex::new(Vec::<Seen>::new()));
+        let log = seen.clone();
+        tokio::spawn(async move {
+            loop {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut req = Vec::new();
+                let mut buf = vec![0u8; 256 * 1024];
+                let (head, body) = loop {
+                    let n = sock.read(&mut buf).await.unwrap();
+                    req.extend_from_slice(&buf[..n]);
+                    if let Some(pos) = find(&req, b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&req[..pos]).into_owned();
+                        let len = head
+                            .to_ascii_lowercase()
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length:").map(str::to_string))
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if req.len() >= pos + 4 + len {
+                            let b = String::from_utf8_lossy(&req[pos + 4..pos + 4 + len]);
+                            break (head, b.into_owned());
+                        }
+                    }
+                    if n == 0 {
+                        break (String::from_utf8_lossy(&req).into_owned(), String::new());
+                    }
+                };
+                let (ty, out) = if head.starts_with("POST") {
+                    let body: Value = serde_json::from_str(&body).unwrap();
+                    let mut log = log.lock().unwrap();
+                    let earlier: Vec<Value> = log.iter().map(|s| s.body.clone()).collect();
+                    let (cached, total) = ideal(route, &earlier, &body);
+                    let written = (total - cached) / 2;
+                    let k = log.len() + 1;
+                    let plan = PLANS.get(k - 1).copied().unwrap_or(Plan::Text("extra"));
+                    log.push(Seen {
+                        body,
+                        cached,
+                        total,
+                        written,
+                    });
+                    let stream = match route {
+                        Route::Responses => responses_stream(k, plan, cached, total, written),
+                        Route::Anthropic => anthropic_stream(k, plan, cached, total, written),
+                    };
+                    ("text/event-stream", stream)
+                } else {
+                    ("application/json", r#"{"models":[],"data":[]}"#.to_string())
+                };
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: {ty}\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{out}",
+                    out.len()
+                );
+                let _ = sock.write_all(reply.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            }
+        });
+        (format!("http://{addr}"), seen)
+    }
+
+    fn project(name: &str) -> (PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!(
+            "low-cache-prefix-{name}-{}-{}",
+            std::process::id(),
+            fastrand::u32(..)
+        ));
+        let (cwd, home) = (root.join("proj"), root.join("home"));
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        for (f, body) in [
+            ("a.txt", "alpha\n"),
+            ("b.txt", "bravo\n"),
+            ("c.txt", "charlie\n"),
+            ("d.txt", "delta\n"),
+        ] {
+            std::fs::write(cwd.join(f), body).unwrap();
+        }
+        (cwd, home)
+    }
+
+    fn paths(home: &Path) -> Paths {
+        let h = home.to_path_buf();
+        Paths::from_env(move |k| (k == "LOW_HOME").then(|| h.clone()), None)
+    }
+
+    async fn until_turns(rx: &mut mpsc::UnboundedReceiver<Event>, n: usize) -> Vec<Event> {
+        let mut seen = Vec::new();
+        let mut left = n;
+        tokio::time::timeout(PATIENCE, async {
+            while let Some(e) = rx.recv().await {
+                let done = matches!(e, Event::TurnFinished { .. });
+                seen.push(e);
+                if done {
+                    left -= 1;
+                    if left == 0 {
+                        break;
+                    }
+                }
+            }
+        })
+        .await
+        .expect("the turns end in time");
+        seen
+    }
+
+    /// The scripted session: seven turns, in [`PLANS`]' order. Returns every event.
+    async fn drive(handle: &EngineHandle, low: ReasoningLevel) -> Vec<Event> {
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        let mut all = Vec::new();
+        let say = |text: &str| {
+            handle.send(Op::UserMessage { text: text.into() });
+        };
+        say("read the four files");
+        all.extend(until_turns(&mut rx, 1).await);
+        say("again");
+        all.extend(until_turns(&mut rx, 1).await);
+        handle.send(Op::SetMode {
+            mode: PermissionMode::AcceptEdits,
+        });
+        say("third");
+        all.extend(until_turns(&mut rx, 1).await);
+        handle.send(Op::SetReasoning { level: Some(low) });
+        say("quickly now");
+        all.extend(until_turns(&mut rx, 1).await);
+        // The second waits in the queue while the first runs.
+        say("five");
+        say("six");
+        let two = until_turns(&mut rx, 2).await;
+        let six: ItemId = two
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                Event::ItemCommitted(i) if i.origin == Origin::User => Some(i.id),
+                _ => None,
+            })
+            .unwrap();
+        all.extend(two);
+        handle.send(Op::Rewind {
+            to: six,
+            conversation: true,
+            files: false,
+        });
+        say("seven instead");
+        all.extend(until_turns(&mut rx, 1).await);
+        handle.send(Op::Shutdown);
+        all
+    }
+
+    fn target(route: Route, base: &str) -> Target {
+        let (provider, model, kind): (Arc<dyn low_providers::Provider>, &str, ProviderKind) =
+            match route {
+                Route::Responses => (
+                    Arc::new(low_providers::responses::OpenAiResponses::new(
+                        "chatgpt",
+                        &format!("{base}/v1"),
+                        Arc::new(StaticToken(Secret::new("tok"))),
+                    )),
+                    "gpt-6-luna",
+                    ProviderKind::OpenAiResponses,
+                ),
+                Route::Anthropic => (
+                    Arc::new(low_providers::anthropic::Anthropic::new(
+                        "anthropic",
+                        Secret::new("sk-ant-test"),
+                        Some(base),
+                        false,
+                    )),
+                    "claude-opus-5-5",
+                    ProviderKind::Anthropic,
+                ),
+            };
+        Target {
+            provider,
+            model: model.into(),
+            kind,
+            label: format!("test/{model}"),
+            thinking: None,
+            sampling: Default::default(),
+            window: 272_000,
+            read_tps: None,
+            server: None,
+            owned_server: None,
+            pricing: None,
+        }
+    }
+
+    /// Run the session on `route`; return what the server saw, the events and the records.
+    async fn run(route: Route) -> (Vec<Seen>, Vec<Event>, Vec<low_types::UsageRecord>) {
+        let (cwd, home) = project(&format!("{route:?}"));
+        let (base, seen) = serve(route).await;
+        let target = target(route, &base);
+        let mut opts = SessionOptions::new(cwd.clone());
+        opts.mode = Some(PermissionMode::Ask);
+        let mut cfg = low_core::wiring::engine_config(
+            &opts,
+            &Config::default(),
+            &paths(&home),
+            &target,
+            None,
+        )
+        .unwrap();
+        cfg.headless = true;
+        let (high, low) = match route {
+            Route::Responses => (ReasoningLevel::Medium, ReasoningLevel::Low),
+            Route::Anthropic => (ReasoningLevel::High, ReasoningLevel::Low),
+        };
+        cfg.reasoning = Some(high);
+        let sink = Arc::new(MemorySink::default());
+        let handle = engine::spawn_with(
+            cfg,
+            Extras {
+                usage: Some(sink.clone()),
+                ..Default::default()
+            },
+        );
+        let events = drive(&handle, low).await;
+        handle.closed().await;
+        let seen = seen.lock().unwrap().clone();
+        let _ = std::fs::remove_dir_all(cwd.parent().unwrap());
+        (seen, events, sink.records())
+    }
+
+    /// The body without its list and markers.
+    fn head_of(route: Route, body: &Value) -> Value {
+        let mut v = unmarked(body);
+        v.as_object_mut().unwrap().remove(route.list());
+        v
+    }
+
+    fn list_of(route: Route, body: &Value) -> Vec<Value> {
+        unmarked(&body[route.list()]).as_array().unwrap().clone()
+    }
+
+    /// The pair checks, the cache share and the records, for either route.
+    fn check(route: Route, seen: &[Seen], events: &[Event], records: &[low_types::UsageRecord]) {
+        assert_eq!(seen.len(), PLANS.len(), "one request per plan");
+        for (n, w) in seen.windows(2).enumerate() {
+            let (old, new) = (&w[0].body, &w[1].body);
+            assert_eq!(
+                head_of(route, old).to_string(),
+                head_of(route, new).to_string(),
+                "{route:?}: request {} changed outside its {}",
+                n + 2,
+                route.list()
+            );
+            let (a, b) = (list_of(route, old), list_of(route, new));
+            if n + 1 == REWOUND {
+                // Cut back to before turn 6's message, then the new message.
+                assert_eq!(a[..a.len() - 1], b[..b.len() - 1], "{route:?}: the rewind");
+            } else {
+                assert!(b.len() > a.len());
+                assert_eq!(
+                    a[..],
+                    b[..a.len()],
+                    "{route:?}: request {} rewrote history",
+                    n + 2
+                );
+            }
+        }
+        // The cache key is present and the same on every request.
+        match route {
+            Route::Responses => {
+                let key = &seen[0].body["prompt_cache_key"];
+                assert!(key.as_str().is_some_and(|k| k.starts_with("low-")));
+                assert!(seen.iter().all(|s| s.body["prompt_cache_key"] == *key));
+            }
+            Route::Anthropic => {
+                let top = &seen[0].body["cache_control"];
+                assert_eq!(top["type"], "ephemeral");
+                for s in seen {
+                    assert_eq!(s.body["cache_control"], *top);
+                    let system = s.body["system"].as_array().unwrap();
+                    assert_eq!(system.len(), 2, "blocks A and B");
+                    assert!(system.iter().all(|b| b["cache_control"]["ttl"] == "1h"));
+                }
+            }
+        }
+        // The effort change rides in the list; the top keeps the epoch's effort.
+        let tail =
+            &list_of(route, &seen[EFFORT].body)[list_of(route, &seen[EFFORT - 1].body).len()..];
+        match route {
+            Route::Responses => {
+                assert_eq!(seen[EFFORT].body["reasoning"]["effort"], "medium");
+                assert!(
+                    tail.iter().any(|i| i["type"] == "configuration_update"
+                        && i["reasoning"]["effort"] == "low"),
+                    "{tail:?}"
+                );
+            }
+            Route::Anthropic => {
+                assert_eq!(seen[EFFORT].body["output_config"]["effort"], "high");
+                assert!(
+                    tail.iter()
+                        .any(|m| m["role"] == "system" && m["output_config"]["effort"] == "low"),
+                    "{tail:?}"
+                );
+            }
+        }
+        // What the server wrote reaches the usage events, request by request.
+        let told: Vec<Usage> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Usage { usage, .. } => Some(usage.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(told.len(), seen.len());
+        for (u, s) in told.iter().zip(seen) {
+            assert_eq!((u.cache_read, u.cache_write), (s.cached, s.written));
+            assert_eq!(u.prompt_total(), s.total);
+        }
+        assert!(seen[1..].iter().any(|s| s.written > 0));
+        // An ideal cache reads more every request, and nothing is a miss.
+        for w in seen.windows(2) {
+            assert!(w[1].cached >= w[0].cached, "{route:?}: cache reads shrank");
+        }
+        assert!(
+            records.iter().all(|r| r.cache_miss.is_none()),
+            "{records:?}"
+        );
+        assert!(
+            !records
+                .iter()
+                .any(|r| r.cache_miss == Some(CacheMiss::Unknown))
+        );
+        assert!(records[1..].iter().all(|r| r.cache_expect > 0));
+        let (cached, total) = seen
+            .iter()
+            .fold((0, 0), |(c, t), s| (c + s.cached, t + s.total));
+        let turns: Vec<u8> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::TurnFinished { stats, .. } => stats.cached_pct,
+                _ => None,
+            })
+            .collect();
+        eprintln!(
+            "{route:?}: {} requests, {cached} of {total} prompt tokens cached ({:.1} %); per turn {turns:?} %",
+            seen.len(),
+            cached as f64 * 100.0 / total as f64
+        );
+        assert!(
+            cached * 100 / total >= 80,
+            "the session reads most of its prompt back"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_chatgpt_route_only_ever_appends() {
+        let (seen, events, records) = run(Route::Responses).await;
+        check(Route::Responses, &seen, &events, &records);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_anthropic_route_only_ever_appends() {
+        let (seen, events, records) = run(Route::Anthropic).await;
+        check(Route::Anthropic, &seen, &events, &records);
+    }
+
+    /// The Chat Completions builder on the same session, through the mock: the messages
+    /// only grow, and the top changes only where the effort changed in place (a route
+    /// without control messages reads the conversation again there, priced and named).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_chat_completions_builder_only_ever_appends() {
+        let (cwd, home) = project("chat");
+        let replies = PLANS.iter().enumerate().map(|(k, p)| match p {
+            Plan::Calls(_, files) => MockReply {
+                blocks: files
+                    .iter()
+                    .enumerate()
+                    .map(|(i, f)| low_types::ContentBlock::ToolUse {
+                        id: format!("call_{k}_{i}"),
+                        name: "read".into(),
+                        raw: Some(json!({ "path": f }).to_string()),
+                        input: json!({ "path": f }),
+                    })
+                    .collect(),
+                stop: low_types::StopReason::ToolUse,
+            },
+            Plan::Text(t) => MockReply::text(*t),
+        });
+        let mock = Arc::new(MockProvider::new(replies.collect::<Vec<_>>()));
+        let target = Target {
+            provider: mock.clone(),
+            model: "gpt-5.5".into(),
+            kind: ProviderKind::OpenAiCompat,
+            label: "openrouter/gpt-5.5".into(),
+            thinking: None,
+            sampling: Default::default(),
+            window: 128_000,
+            read_tps: None,
+            server: None,
+            owned_server: None,
+            pricing: None,
+        };
+        let mut opts = SessionOptions::new(cwd.clone());
+        opts.mode = Some(PermissionMode::Ask);
+        let mut cfg = low_core::wiring::engine_config(
+            &opts,
+            &Config::default(),
+            &paths(&home),
+            &target,
+            None,
+        )
+        .unwrap();
+        cfg.headless = true;
+        cfg.reasoning = Some(ReasoningLevel::Medium);
+        let handle = engine::spawn(cfg);
+        drive(&handle, ReasoningLevel::Low).await;
+        handle.closed().await;
+        let bodies: Vec<Value> = mock
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|r| openai_chat::build_body(r, Dialect::OpenRouter))
+            .collect();
+        assert_eq!(bodies.len(), PLANS.len());
+        for (n, w) in bodies.windows(2).enumerate() {
+            let (a, b) = (
+                list_of(Route::Anthropic, &w[0]),
+                list_of(Route::Anthropic, &w[1]),
+            );
+            if n + 1 == REWOUND {
+                assert_eq!(a[..a.len() - 1], b[..b.len() - 1]);
+            } else {
+                assert_eq!(a[..], b[..a.len()], "request {} rewrote history", n + 2);
+            }
+            let (mut x, mut y) = (
+                head_of(Route::Anthropic, &w[0]),
+                head_of(Route::Anthropic, &w[1]),
+            );
+            if n + 1 == EFFORT {
+                assert_ne!(
+                    x["reasoning"], y["reasoning"],
+                    "the effort changes in place"
+                );
+                x.as_object_mut().unwrap().remove("reasoning");
+                y.as_object_mut().unwrap().remove("reasoning");
+            }
+            assert_eq!(x, y, "request {} changed outside its messages", n + 2);
+        }
+        let _ = std::fs::remove_dir_all(cwd.parent().unwrap());
+    }
+}
