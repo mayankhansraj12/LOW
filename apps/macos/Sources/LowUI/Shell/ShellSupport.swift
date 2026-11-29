@@ -8,13 +8,15 @@ import SwiftUI
 extension AppModel {
     /// The look of the window (12.3): the palette of the theme in effect (`env.info.theme`,
     /// which `/theme`, Settings and the palette's preview change), the density and text size
-    /// the user chose, and low-memory mode from `hello`.
+    /// the user chose, `[app] motion`, and low-memory mode from `hello`.
     public var look: Look {
         let theme = env.info.theme
-        return Look(
+        var look = Look(
             palette: Palette.resolved(theme, name: theme.name),
             density: display.compact ? .compact : .comfortable, textScale: display.textScale,
             lowMemory: env.info.lowMemory)
+        look.motionSetting = MotionSetting(rawValue: motionSetting) ?? .auto
+        return look
     }
 
     /// The chords in effect: the defaults of 7.1 with the user's bindings over them.
