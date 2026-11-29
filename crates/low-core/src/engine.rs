@@ -563,6 +563,19 @@ fn ttl_of(t: low_types::CacheTtl) -> Duration {
     }
 }
 
+/// The notice of a cache miss: `tokens` re-read (`48K`), `price` (`, $0.19`) or empty.
+fn miss_words(why: CacheMiss, tokens: &str, price: &str) -> String {
+    match why {
+        CacheMiss::Unknown => format!(
+            "The provider did not reuse the cached prompt this time (re-read {tokens} tokens{price})."
+        ),
+        _ => format!(
+            "Cache missed ({}): re-read {tokens} tok{price}",
+            why.words()
+        ),
+    }
+}
+
 /// Tokens in a notice's words: `950`, `48K`, `1.2M`.
 fn tok(n: u64) -> String {
     match n {
@@ -2592,23 +2605,24 @@ impl Engine {
     }
 
     /// One quiet notice per reason and session: "Cache missed (effort changed): re-read
-    /// 48K tok, $0.19".
+    /// 48K tok, $0.19". A miss nothing LOW did explains is said in plain words, and not at
+    /// all on the ChatGPT plan route, whose server-side routing misses now and then and LOW
+    /// cannot change that (the record still names it).
     fn tell_miss(&mut self, why: CacheMiss, missed: u64) {
-        if self.extras.child.is_some() || !self.misses_told.insert(why) {
+        if self.extras.child.is_some() {
+            return;
+        }
+        if why == CacheMiss::Unknown && self.cfg.provider.kind() == ProviderKind::OpenAiResponses {
+            return;
+        }
+        if !self.misses_told.insert(why) {
             return;
         }
         let price = self
             .reread_price(missed)
             .map(|p| format!(", {}", money(p)))
             .unwrap_or_default();
-        self.notice(
-            Level::Info,
-            format!(
-                "Cache missed ({}): re-read {} tok{price}",
-                why.words(),
-                tok(missed)
-            ),
-        );
+        self.notice(Level::Info, miss_words(why, &tok(missed), &price));
     }
 
     /// What reading `tokens` of prompt at the full input price costs on a metered model,

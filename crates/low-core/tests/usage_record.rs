@@ -875,7 +875,7 @@ mod usage_record {
         let second = turn(&handle, &mut rx, "and now?").await;
         assert_eq!(
             notices(&second),
-            ["Cache missed (unknown cause): re-read 1K tok, $0.001"]
+            ["The provider did not reuse the cached prompt this time (re-read 1K tokens, $0.001)."]
         );
         let third = turn(&handle, &mut rx, "once more").await;
         assert!(notices(&third).is_empty(), "{:?}", notices(&third));
@@ -927,6 +927,32 @@ mod usage_record {
                 .iter()
                 .all(|r| r.missed_cache() == r.cache_miss.is_some())
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// On the ChatGPT plan route a miss nothing LOW did explains is the server's routing:
+    /// it is recorded, and told to nobody.
+    #[tokio::test]
+    async fn the_plan_route_records_an_unknown_miss_without_a_notice() {
+        use low_types::CacheMiss;
+        let dir = tmp("cache-plan");
+        let mut model = Scripted::new([
+            Step::Reply(MockReply::text("one"), cached(1000, 0)),
+            Step::Reply(MockReply::text("two"), cached(1200, 0)),
+            Step::Reply(MockReply::text("three"), cached(100, 2300)),
+        ])
+        .cached();
+        model.kind = Some(ProviderKind::OpenAiResponses);
+        let sink = Arc::new(MemorySink::default());
+        let handle = with_sink(config(Arc::new(model), &dir), &sink);
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        turn(&handle, &mut rx, "first").await;
+        let second = turn(&handle, &mut rx, "second").await;
+        assert!(notices(&second).is_empty(), "{:?}", notices(&second));
+        turn(&handle, &mut rx, "third").await;
+        handle.send(Op::Shutdown);
+        let got: Vec<Option<CacheMiss>> = sink.records().iter().map(|r| r.cache_miss).collect();
+        assert_eq!(got, [None, Some(CacheMiss::Unknown), None]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
