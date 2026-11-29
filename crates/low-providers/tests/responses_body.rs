@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 /// The top-level fields LOW may send on this route.
-const ALLOWED: [&str; 9] = [
+const ALLOWED: [&str; 10] = [
     "model",
     "instructions",
     "input",
@@ -21,6 +21,7 @@ const ALLOWED: [&str; 9] = [
     "store",
     "stream",
     "prompt_cache_key",
+    "prompt_cache_options",
 ];
 
 fn tool(name: &str) -> ToolSpec {
@@ -330,9 +331,18 @@ fn no_defer_loading_tool_choice_or_parallel_calls() {
     assert!(b.get("parallel_tool_calls").is_none());
 }
 
+/// The plain item forms, without explicit breakpoints (a model before GPT-5.6, or the
+/// route refused them).
+fn plain() -> BodyOptions {
+    BodyOptions {
+        cache_breakpoints: false,
+        ..Default::default()
+    }
+}
+
 #[test]
 fn history_becomes_input_items() {
-    let b = body();
+    let b = build_body(&full_request(), &plain());
     let items = input(&b);
     assert_eq!(items[0], json!({"role": "user", "content": "Read a.rs"}));
     // This adapter's reasoning goes back as it came; the Anthropic blocks do not.
@@ -549,32 +559,218 @@ fn next_turn() -> ChatRequest {
     r
 }
 
+/// `v` without its cache breakpoints: what the route renders.
+fn unmarked(v: &Value) -> Value {
+    match v {
+        Value::Object(o) => Value::Object(
+            o.iter()
+                .filter(|(k, _)| k.as_str() != "prompt_cache_breakpoint")
+                .map(|(k, x)| (k.clone(), unmarked(x)))
+                .collect(),
+        ),
+        Value::Array(a) => Value::Array(a.iter().map(unmarked).collect()),
+        x => x.clone(),
+    }
+}
+
 #[test]
 fn consecutive_turns_share_a_byte_identical_prefix() {
-    let one = body();
+    for opts in [BodyOptions::default(), plain()] {
+        let one = unmarked(&build_body(&full_request(), &opts));
+        let two = unmarked(&build_body(&next_turn(), &opts));
+        // Everything but the conversation is the same, byte for byte.
+        let rest = |b: &Value| {
+            let mut b = b.clone();
+            b.as_object_mut().unwrap().remove("input");
+            serde_json::to_string(&b).unwrap()
+        };
+        assert_eq!(rest(&one), rest(&two));
+        // The first turn's items, replayed reasoning included, open the second's unchanged.
+        let (a, b) = (input(&one), input(&two));
+        assert!(b.len() > a.len());
+        for (x, y) in a.iter().zip(b) {
+            assert_eq!(
+                serde_json::to_string(x).unwrap(),
+                serde_json::to_string(y).unwrap()
+            );
+        }
+        assert!(b.iter().any(|i| i["encrypted_content"] == "gAAAA-two"));
+        // So the serialised bodies agree up to the end of the first turn's last item.
+        let s1 = serde_json::to_string(&one).unwrap();
+        let s2 = serde_json::to_string(&two).unwrap();
+        let items = serde_json::to_string(&one["input"]).unwrap();
+        let items = items.strip_suffix(']').unwrap();
+        let end = s1.find(items).unwrap() + items.len();
+        assert_eq!(s1[..end], s2[..end]);
+    }
+}
+
+/// Each item's breakpoint lifetime, by index: `None` for an unmarked item.
+fn marks(b: &Value) -> Vec<Option<String>> {
+    input(b)
+        .iter()
+        .map(|i| {
+            let parts = i
+                .get("output")
+                .or_else(|| i.get("content"))
+                .and_then(Value::as_array)?;
+            let marked: Vec<&Value> = parts
+                .iter()
+                .filter_map(|p| p.get("prompt_cache_breakpoint"))
+                .collect();
+            assert!(marked.len() <= 1, "one marker per item: {i}");
+            let m = marked.first()?;
+            assert_eq!(m["mode"], "explicit");
+            assert_eq!(
+                parts.last().unwrap().get("prompt_cache_breakpoint"),
+                Some(*m),
+                "on the item's last part"
+            );
+            Some(m["ttl"].as_str().unwrap().to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn explicit_breakpoints_mark_the_opening_and_the_newest_two_turns() {
+    let b = body();
+    assert_eq!(
+        b["prompt_cache_options"],
+        json!({"mode": "explicit", "ttl": "30m"})
+    );
+    let m = marks(&b);
+    let at: Vec<(usize, &str)> = m
+        .iter()
+        .enumerate()
+        .filter_map(|(i, t)| Some((i, t.as_deref()?)))
+        .collect();
+    // The opening user message for 12 hours (D9's stable prefix), and with the tail's 30
+    // minutes the last item and the newest item of an earlier message (the tool result's
+    // image, where the previous request put its own).
+    assert_eq!(at, [(0, "12h"), (7, "30m"), (9, "30m")], "{b}");
+    assert!(at.len() <= low_providers::responses::MAX_BREAKPOINTS);
+    // Items that can take a breakpoint use the content-array form, marked or not.
+    let items = input(&b);
+    assert_eq!(
+        items[5]["output"],
+        json!([{"type": "input_text", "text": "fn main() {}"}])
+    );
+    assert_eq!(
+        items[0]["content"],
+        json!([{"type": "input_text", "text": "Read a.rs",
+            "prompt_cache_breakpoint": {"mode": "explicit", "ttl": "12h"}}])
+    );
+
+    // The next turn moves the tail's two: to the new tool output (the last request's
+    // place is now the earlier message's newest item) and the new user message.
     let two = build_body(&next_turn(), &BodyOptions::default());
-    // Everything but the conversation is the same, byte for byte.
-    let rest = |b: &Value| {
-        let mut b = b.clone();
-        b.as_object_mut().unwrap().remove("input");
-        serde_json::to_string(&b).unwrap()
-    };
-    assert_eq!(rest(&one), rest(&two));
-    // The first turn's items, replayed reasoning included, open the second's unchanged.
-    let (a, b) = (input(&one), input(&two));
-    assert!(b.len() > a.len());
-    for (x, y) in a.iter().zip(b) {
-        assert_eq!(
-            serde_json::to_string(x).unwrap(),
-            serde_json::to_string(y).unwrap()
+    let m2 = marks(&two);
+    let at2: Vec<usize> = (0..m2.len()).filter(|i| m2[*i].is_some()).collect();
+    let last = input(&two).len() - 1;
+    assert_eq!(at2, [0, last - 1, last], "{two}");
+    assert_eq!(input(&two)[last - 1]["call_id"], "call_3");
+
+    // The lifetimes follow `[cache]`.
+    let mut r = full_request();
+    r.cache.stable_ttl = low_types::CacheTtl::Short;
+    r.cache.tail_ttl = low_types::CacheTtl::Long;
+    let b = build_body(&r, &BodyOptions::default());
+    assert_eq!(b["prompt_cache_options"]["ttl"], "12h");
+    assert_eq!(marks(&b)[0].as_deref(), Some("30m"));
+    assert_eq!(marks(&b)[9].as_deref(), Some("12h"));
+}
+
+#[test]
+fn breakpoints_are_left_out_when_refused_or_before_gpt_5_6() {
+    // Refused: implicit mode, string forms, no marker.
+    let b = build_body(&full_request(), &plain());
+    assert_eq!(
+        b["prompt_cache_options"],
+        json!({"mode": "implicit", "ttl": "30m"})
+    );
+    assert!(!b.to_string().contains("prompt_cache_breakpoint"));
+    assert_eq!(input(&b)[0]["content"], "Read a.rs");
+    // The options refused too: neither.
+    let b = build_body(
+        &full_request(),
+        &BodyOptions {
+            cache_options: false,
+            ..Default::default()
+        },
+    );
+    assert!(b.get("prompt_cache_options").is_none());
+    assert!(!b.to_string().contains("prompt_cache_breakpoint"));
+    // Models without explicit caching get neither.
+    for model in ["gpt-5.5", "o4-mini", "m"] {
+        let mut r = full_request();
+        r.model = model.into();
+        let b = build_body(&r, &BodyOptions::default());
+        assert!(b.get("prompt_cache_options").is_none(), "{model}");
+        assert!(
+            !b.to_string().contains("prompt_cache_breakpoint"),
+            "{model}"
         );
     }
-    assert!(b.iter().any(|i| i["encrypted_content"] == "gAAAA-two"));
-    // So the serialised bodies agree up to the end of the first turn's last item.
-    let s1 = serde_json::to_string(&one).unwrap();
-    let s2 = serde_json::to_string(&two).unwrap();
-    let items = serde_json::to_string(&one["input"]).unwrap();
-    let items = items.strip_suffix(']').unwrap();
-    let end = s1.find(items).unwrap() + items.len();
-    assert_eq!(s1[..end], s2[..end]);
+    use low_providers::responses::{configuration_updates, explicit_cache, gpt_version};
+    assert_eq!(gpt_version("gpt-6.2-sol"), Some((6, 2)));
+    assert_eq!(gpt_version("gpt-6-luna"), Some((6, 0)));
+    assert_eq!(gpt_version("gpt-5.6-terra"), Some((5, 6)));
+    assert!(explicit_cache("gpt-5.6-luna") && !explicit_cache("gpt-5.5"));
+    assert!(configuration_updates("gpt-6-luna") && !configuration_updates("gpt-5.6-sol"));
+}
+
+/// [`full_request`] with an effort change appended after its last user message.
+fn with_effort_change(model: &str) -> ChatRequest {
+    let mut r = full_request();
+    r.model = model.into();
+    let mut msgs = r.messages.to_vec();
+    msgs.push(Message::control(low_types::Control::Effort {
+        level: ReasoningLevel::Low,
+    }));
+    r.messages = Arc::from(msgs);
+    r
+}
+
+#[test]
+fn an_effort_change_is_a_configuration_update_on_gpt_6() {
+    let b = build_body(&with_effort_change("gpt-6.2-sol"), &BodyOptions::default());
+    let items = input(&b);
+    assert_eq!(
+        items.last().unwrap(),
+        &json!({"type": "configuration_update", "reasoning": {"effort": "low"}})
+    );
+    // The epoch's effort stays at the top, so the cached prefix does too.
+    assert_eq!(b["reasoning"]["effort"], "medium");
+    let before = build_body(&full_request(), &BodyOptions::default());
+    let rest = |b: &Value| {
+        let mut b = unmarked(b);
+        b.as_object_mut().unwrap().remove("input");
+        b
+    };
+    assert_eq!(rest(&b), rest(&before));
+
+    // Refused, or a model without it: no item, and the change replaces the top level.
+    for (model, opts) in [
+        (
+            "gpt-6.2-sol",
+            BodyOptions {
+                configuration_update: false,
+                ..Default::default()
+            },
+        ),
+        ("gpt-5.6-sol", BodyOptions::default()),
+    ] {
+        let b = build_body(&with_effort_change(model), &opts);
+        assert!(
+            !b.to_string().contains("configuration_update"),
+            "{model}: {b}"
+        );
+        assert_eq!(b["reasoning"]["effort"], "low", "{model}");
+        assert!(
+            !input(&b)
+                .iter()
+                .any(|i| i["role"] == "developer" && i["content"] == ""),
+            "no empty developer message"
+        );
+    }
 }

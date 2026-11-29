@@ -574,3 +574,138 @@ async fn a_refused_cache_key_is_dropped_once_with_a_note() {
         }
     }
 }
+
+/// A turn of `hello` with a tool call answered and an effort change after it.
+fn with_tool_and_effort() -> ChatRequest {
+    use low_types::{ContentBlock, Control, ReasoningLevel, ResultPart, Role};
+    let mut r = hello();
+    r.messages = Arc::from(vec![
+        Message::user_text("Read a.rs"),
+        Message::new(
+            Role::Assistant,
+            vec![ContentBlock::ToolUse {
+                id: "call_1".into(),
+                name: "read".into(),
+                input: serde_json::json!({"path": "a.rs"}),
+                raw: None,
+            }],
+        ),
+        Message::new(
+            Role::User,
+            vec![ContentBlock::ToolResult {
+                tool_use_id: "call_1".into(),
+                content: vec![ResultPart::text("fn main() {}")],
+                is_error: false,
+            }],
+        ),
+        Message::control(Control::Effort {
+            level: ReasoningLevel::Low,
+        }),
+    ]);
+    r.reasoning.level = Some(ReasoningLevel::Medium);
+    r
+}
+
+/// Run one request to its end and return the notes it finished with.
+async fn notes_of(p: &OpenAiResponses, req: ChatRequest) -> Vec<String> {
+    let mut stream = p.stream(req, CancellationToken::new()).await.unwrap();
+    let mut notes = Vec::new();
+    while let Some(ev) = stream.next().await {
+        if let StreamEvent::Finished { notes: n, .. } = ev.unwrap() {
+            notes = n.into_iter().map(|n| n.text).collect();
+        }
+    }
+    notes
+}
+
+#[tokio::test]
+async fn refused_cache_options_breakpoints_and_updates_are_each_dropped_once() {
+    let refuse = |param: &str| {
+        json_reply(
+            "400 Bad Request",
+            &format!(
+                r#"{{"error":{{"code":"subscription_sharing_unsupported_capability","message":"not supported","param":"{param}"}}}}"#
+            ),
+        )
+    };
+    let (base, seen) = serve(vec![
+        // The breakpoint on the tool output (the third item, in its array form).
+        refuse("input[2].output[0].prompt_cache_breakpoint"),
+        // The effort change, named by its item.
+        refuse("input[3].type"),
+        // The options themselves.
+        refuse("prompt_cache_options.ttl"),
+        sse(OK_STREAM),
+        sse(OK_STREAM),
+    ])
+    .await;
+    let p = provider(&base, Arc::new(Tokens::default()));
+    let notes = notes_of(&p, with_tool_and_effort()).await;
+    assert_eq!(notes.len(), 3, "{notes:?}");
+    assert!(notes[0].contains("`prompt_cache_breakpoint`"), "{notes:?}");
+    assert!(notes[1].contains("`configuration_update`"), "{notes:?}");
+    assert!(notes[1].contains("re-reads"), "{notes:?}");
+    assert!(notes[2].contains("`prompt_cache_options`"), "{notes:?}");
+    // The next request starts without all three, with no notice.
+    assert!(notes_of(&p, with_tool_and_effort()).await.is_empty());
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 5);
+    let b0 = seen[0].json();
+    assert_eq!(b0["prompt_cache_options"]["mode"], "explicit");
+    assert!(b0["input"][2]["output"][0]["prompt_cache_breakpoint"].is_object());
+    assert_eq!(b0["input"][3]["type"], "configuration_update");
+    assert_eq!(b0["reasoning"]["effort"], "medium");
+    // Breakpoints gone: implicit mode, the plain string forms.
+    let b1 = seen[1].json();
+    assert_eq!(b1["prompt_cache_options"]["mode"], "implicit");
+    assert!(!seen[1].body.contains("prompt_cache_breakpoint"));
+    assert_eq!(b1["input"][2]["output"], "fn main() {}");
+    assert_eq!(b1["input"][3]["type"], "configuration_update");
+    // The update gone: the change replaces the top-level effort.
+    let b2 = seen[2].json();
+    assert!(!seen[2].body.contains("configuration_update"));
+    assert_eq!(b2["reasoning"]["effort"], "low");
+    for r in &seen[3..] {
+        let b = r.json();
+        assert!(b.get("prompt_cache_options").is_none(), "{}", r.body);
+        assert!(!r.body.contains("prompt_cache_breakpoint"));
+        assert!(!r.body.contains("configuration_update"));
+        assert!(b.get("include").is_some(), "only the three were dropped");
+        assert_eq!(b["reasoning"]["effort"], "low");
+    }
+}
+
+#[tokio::test]
+async fn a_refusal_named_only_in_the_message_is_recognised() {
+    let (base, seen) = serve(vec![
+        json_reply(
+            "400 Bad Request",
+            r#"{"error":{"code":null,"type":"invalid_request_error","message":"Unknown parameter: 'prompt_cache_options'.","param":null}}"#,
+        ),
+        sse(OK_STREAM),
+    ])
+    .await;
+    let p = provider(&base, Arc::new(Tokens::default()));
+    let notes = notes_of(&p, hello()).await;
+    assert_eq!(notes.len(), 1);
+    assert!(
+        seen.lock().unwrap()[1]
+            .json()
+            .get("prompt_cache_options")
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn an_absent_cache_write_count_reads_as_zero() {
+    // The plan route leaves `cache_write_tokens` out (the raw object is logged at debug
+    // level to tell that from a 0); the usage still adds up.
+    let (base, _) = serve(vec![sse(CACHED_STREAM)]).await;
+    let p = provider(&base, Arc::new(Tokens::default()));
+    let (_, _, usage, _) = collect(start(&p).await.unwrap()).await.unwrap();
+    assert_eq!(
+        (usage.cache_read, usage.cache_write, usage.input),
+        (1024, 0, 176)
+    );
+}

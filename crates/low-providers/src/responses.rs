@@ -22,8 +22,15 @@
 //! Caching: the route caches a request's prefix on its own, so the body is a pure
 //! function of the request (sorted keys, instructions and tools fixed for an epoch,
 //! reasoning replayed byte for byte, no timestamps), and `prompt_cache_key` carries the
-//! session's [`ChatRequest::cache_key`] so its turns reach the same cache. That key is
-//! optional like `include`: refused once, it is left out from then on.
+//! session's [`ChatRequest::cache_key`] so its turns reach the same cache. On GPT-5.6 and
+//! later ([`explicit_cache`]) the request also sets `prompt_cache_options` in explicit
+//! mode with up to [`MAX_BREAKPOINTS`] `prompt_cache_breakpoint`s ([`BodyOptions`]); the
+//! items that can take one then always use the content-array form, so an item's bytes
+//! differ between requests only by the marker. On GPT-6 and later
+//! ([`configuration_updates`]) an effort change inside the epoch is a
+//! `configuration_update` item, so the top-level `reasoning.effort` (part of the cache
+//! key) stays. Each of these is optional like `include`: refused once, it is left out
+//! from then on, with a notice and a warning in the log, since the bodies change.
 
 use crate::auth::TokenSource;
 use crate::http::{self, Secret};
@@ -34,9 +41,9 @@ use crate::{
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use low_types::{
-    BlockKind, CHATGPT_USAGE_URL, Capabilities, ContentBlock, Message, ModelInfo, ProviderKind,
-    ProviderNote, ReasoningKind, ReasoningLevel, ResultPart, Role, StopReason, StreamEvent,
-    Timings, Usage, result_text,
+    BlockKind, CHATGPT_USAGE_URL, CacheTtl, Capabilities, ContentBlock, Control, Message,
+    ModelInfo, ProviderKind, ProviderNote, ReasoningKind, ReasoningLevel, ResultPart, Role,
+    StopReason, StreamEvent, Timings, Usage, result_text,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -79,6 +86,49 @@ pub const DEFAULT_CONTEXT_WINDOW: u32 = 128_000;
 const OPT_INCLUDE: &str = "include";
 const OPT_SUMMARY: &str = "reasoning.summary";
 const OPT_CACHE_KEY: &str = "prompt_cache_key";
+const OPT_CACHE_OPTIONS: &str = "prompt_cache_options";
+const OPT_BREAKPOINT: &str = "prompt_cache_breakpoint";
+const OPT_CONFIG_UPDATE: &str = "configuration_update";
+
+/// The most explicit breakpoints a request carries: four cache writes per request, and
+/// one kept free as the guide's implicit mode would.
+pub const MAX_BREAKPOINTS: usize = 3;
+
+/// A GPT model id's version, `gpt-6.2-sol` → `(6, 2)`, `gpt-6-luna` → `(6, 0)`.
+pub fn gpt_version(model: &str) -> Option<(u32, u32)> {
+    let rest = model.strip_prefix("openai/").unwrap_or(model);
+    let rest = rest.strip_prefix("gpt-")?;
+    let end = rest
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(rest.len());
+    let mut parts = rest[..end].split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = match parts.next() {
+        Some(m) => m.parse().ok()?,
+        None => 0,
+    };
+    Some((major, minor))
+}
+
+/// Whether `model` takes `prompt_cache_options` and explicit `prompt_cache_breakpoint`s
+/// (GPT-5.6 and later).
+pub fn explicit_cache(model: &str) -> bool {
+    gpt_version(model).is_some_and(|v| v >= (5, 6))
+}
+
+/// Whether `model` takes a `configuration_update` input item to change the effort inside
+/// the conversation without rewriting the prefix ("supported GPT-6 and later models").
+pub fn configuration_updates(model: &str) -> bool {
+    gpt_version(model).is_some_and(|v| v >= (6, 0))
+}
+
+/// The route's name for a cache lifetime: its default 30 minutes, or 12 hours.
+fn ttl_word(ttl: CacheTtl) -> &'static str {
+    match ttl {
+        CacheTtl::Short => "30m",
+        CacheTtl::Long => "12h",
+    }
+}
 
 /// A Responses API provider for one ChatGPT plan slot.
 pub struct OpenAiResponses {
@@ -108,6 +158,9 @@ impl OpenAiResponses {
             encrypted_reasoning: !dropped.contains(OPT_INCLUDE),
             reasoning_summary: !dropped.contains(OPT_SUMMARY),
             cache_key: !dropped.contains(OPT_CACHE_KEY),
+            cache_options: !dropped.contains(OPT_CACHE_OPTIONS),
+            cache_breakpoints: !dropped.contains(OPT_BREAKPOINT),
+            configuration_update: !dropped.contains(OPT_CONFIG_UPDATE),
         }
     }
 
@@ -142,6 +195,16 @@ pub struct BodyOptions {
     pub reasoning_summary: bool,
     /// `prompt_cache_key`, when the request has a [`ChatRequest::cache_key`].
     pub cache_key: bool,
+    /// `prompt_cache_options` (mode and the tail's lifetime), on [`explicit_cache`] models.
+    pub cache_options: bool,
+    /// Explicit `prompt_cache_breakpoint`s (needs `cache_options`): user messages and tool
+    /// outputs in their content-array form, the epoch's first user message marked with the
+    /// stable lifetime and the newest two turns' last items with the tail's. Off, the
+    /// cache options ask for implicit mode and the items keep their string form.
+    pub cache_breakpoints: bool,
+    /// Control messages as `configuration_update` items, on [`configuration_updates`]
+    /// models; off, the latest effort change replaces the top-level effort.
+    pub configuration_update: bool,
 }
 
 impl Default for BodyOptions {
@@ -150,7 +213,27 @@ impl Default for BodyOptions {
             encrypted_reasoning: true,
             reasoning_summary: true,
             cache_key: true,
+            cache_options: true,
+            cache_breakpoints: true,
+            configuration_update: true,
         }
+    }
+}
+
+impl BodyOptions {
+    /// Whether `model`'s request carries `prompt_cache_options`.
+    fn sends_cache_options(&self, model: &str) -> bool {
+        self.cache_options && explicit_cache(model)
+    }
+
+    /// Whether `model`'s request carries explicit breakpoints.
+    fn sends_breakpoints(&self, model: &str) -> bool {
+        self.sends_cache_options(model) && self.cache_breakpoints
+    }
+
+    /// Whether `model`'s request renders control messages.
+    fn sends_configuration_updates(&self, model: &str) -> bool {
+        self.configuration_update && configuration_updates(model)
     }
 }
 
@@ -191,9 +274,16 @@ pub fn build_body(req: &ChatRequest, opts: &BodyOptions) -> Value {
                 "description": NAMESPACE_DESCRIPTION, "tools": tools}]),
         );
     }
-    if req.reasoning.level != Some(ReasoningLevel::Off) {
+    // The epoch's effort, or, when control messages are not rendered, the latest change
+    // among them in its place (which rewrites the prefix: the route's cache key holds it).
+    let level = if opts.sends_configuration_updates(&req.model) {
+        req.reasoning.level
+    } else {
+        crate::openai_chat::latest_effort(&req.messages).or(req.reasoning.level)
+    };
+    if level != Some(ReasoningLevel::Off) {
         let mut reasoning = Map::new();
-        if let Some(word) = req.reasoning.level.and_then(effort_word) {
+        if let Some(word) = level.and_then(effort_word) {
             reasoning.insert("effort".into(), json!(word));
         }
         if opts.reasoning_summary {
@@ -210,6 +300,17 @@ pub fn build_body(req: &ChatRequest, opts: &BodyOptions) -> Value {
         && let Some(key) = req.cache_key.as_deref().filter(|k| !k.is_empty())
     {
         body.insert(OPT_CACHE_KEY.into(), json!(key));
+    }
+    if opts.sends_cache_options(&req.model) {
+        let mode = if opts.sends_breakpoints(&req.model) {
+            "explicit"
+        } else {
+            "implicit"
+        };
+        body.insert(
+            OPT_CACHE_OPTIONS.into(),
+            json!({"mode": mode, "ttl": ttl_word(req.cache.tail_ttl)}),
+        );
     }
     body.insert("store".into(), json!(false));
     body.insert("stream".into(), json!(true));
@@ -235,27 +336,146 @@ fn replayable_reasoning(raw: &str, opts: &BodyOptions) -> Option<Value> {
     ok.then_some(v)
 }
 
-fn input_items(req: &ChatRequest, opts: &BodyOptions) -> Vec<Value> {
-    let mut out = Vec::with_capacity(req.messages.len());
-    for m in req.messages.iter() {
-        message_items(m, req.echo_reasoning, opts, &mut out);
+/// Where an input item may take a breakpoint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Slot {
+    /// Not a place for one (assistant items, reasoning, developer messages, updates).
+    None,
+    /// A user message with the user's text: the first one is the epoch's opening.
+    UserText,
+    /// A tool output, or another user item (images).
+    Other,
+}
+
+/// The input items being built, each with the message it came from and its [`Slot`].
+struct Items<'a> {
+    opts: &'a BodyOptions,
+    /// Content-array forms, for breakpoints.
+    arrays: bool,
+    /// Control messages as `configuration_update` items.
+    updates: bool,
+    echo_reasoning: bool,
+    values: Vec<Value>,
+    slots: Vec<(usize, Slot)>,
+    message: usize,
+}
+
+impl Items<'_> {
+    fn push(&mut self, v: Value, slot: Slot) {
+        self.values.push(v);
+        self.slots.push((self.message, slot));
     }
-    // Reasoning with nothing after it answers nothing; the route wants it followed.
-    while out
-        .last()
-        .is_some_and(|v| v.get("type").and_then(Value::as_str) == Some("reasoning"))
-    {
-        out.pop();
+}
+
+/// The breakpoints of a request: the epoch's first user message with the stable
+/// lifetime (it closes the tools and instructions too), and with the tail's lifetime the
+/// newest item that can take one and the newest before the last message holding one,
+/// where the previous request put its own (so the entry it wrote is found again). At
+/// most [`MAX_BREAKPOINTS`], by item index.
+fn breakpoints(slots: &[(usize, Slot)], plan: low_types::CachePlan) -> Vec<(usize, CacheTtl)> {
+    let mut out: Vec<(usize, CacheTtl)> = Vec::new();
+    if let Some(first) = slots.iter().position(|(_, s)| *s == Slot::UserText) {
+        out.push((first, plan.stable_ttl));
     }
+    let able = |(_, s): &&(usize, Slot)| *s != Slot::None;
+    if let Some(last) = slots.iter().rposition(|s| able(&s)) {
+        let msg = slots[last].0;
+        let prev = slots
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, s)| s.0 < msg && able(s))
+            .map(|(i, _)| i);
+        for i in prev.into_iter().chain([last]) {
+            if !out.iter().any(|(j, _)| *j == i) {
+                out.push((i, plan.tail_ttl));
+            }
+        }
+    }
+    out.truncate(MAX_BREAKPOINTS);
     out
 }
 
-fn message_items(m: &Message, echo_reasoning: bool, opts: &BodyOptions, out: &mut Vec<Value>) {
+/// Mark the last content part of `item` (a user message's `content`, a tool output's
+/// `output`) as the end of a cached prefix.
+fn mark(item: &mut Value, ttl: CacheTtl) {
+    let key = if item.get("output").is_some() {
+        "output"
+    } else {
+        "content"
+    };
+    if let Some(part) = item
+        .get_mut(key)
+        .and_then(Value::as_array_mut)
+        .and_then(|a| a.last_mut())
+        .and_then(Value::as_object_mut)
+    {
+        part.insert(
+            OPT_BREAKPOINT.into(),
+            json!({"mode": "explicit", "ttl": ttl_word(ttl)}),
+        );
+    }
+}
+
+fn input_items(req: &ChatRequest, opts: &BodyOptions) -> Vec<Value> {
+    let mut items = Items {
+        opts,
+        arrays: opts.sends_breakpoints(&req.model),
+        updates: opts.sends_configuration_updates(&req.model),
+        echo_reasoning: req.echo_reasoning,
+        values: Vec::with_capacity(req.messages.len()),
+        slots: Vec::with_capacity(req.messages.len()),
+        message: 0,
+    };
+    for (i, m) in req.messages.iter().enumerate() {
+        items.message = i;
+        message_items(m, &mut items);
+    }
+    let Items {
+        mut values,
+        mut slots,
+        arrays,
+        ..
+    } = items;
+    // Reasoning with nothing after it answers nothing; the route wants it followed.
+    while values
+        .last()
+        .is_some_and(|v| v.get("type").and_then(Value::as_str) == Some("reasoning"))
+    {
+        values.pop();
+        slots.pop();
+    }
+    if arrays {
+        for (i, ttl) in breakpoints(&slots, req.cache) {
+            mark(&mut values[i], ttl);
+        }
+    }
+    values
+}
+
+fn message_items(m: &Message, items: &mut Items) {
+    let opts = items.opts;
+    let echo_reasoning = items.echo_reasoning;
+    if let Some(Control::Effort { level }) = m.control {
+        // Rendered where the model takes it; elsewhere folded into the top level.
+        if items.updates
+            && let Some(word) = effort_word(level)
+        {
+            items.push(
+                json!({"type": OPT_CONFIG_UPDATE, "reasoning": {"effort": word}}),
+                Slot::None,
+            );
+        }
+        return;
+    }
     match m.role {
         Role::System => {
             let text = m.text();
             if !text.is_empty() {
-                out.push(json!({"type": "message", "role": "developer", "content": text}));
+                items.push(
+                    json!({"type": "message", "role": "developer", "content": text}),
+                    Slot::None,
+                );
             }
         }
         Role::User => {
@@ -273,8 +493,19 @@ fn message_items(m: &Message, echo_reasoning: bool, opts: &BodyOptions, out: &mu
                         if *is_error && !text.starts_with("Error") {
                             text = format!("Error: {text}");
                         }
-                        out.push(json!({"type": "function_call_output",
-                            "call_id": tool_use_id, "output": text}));
+                        if items.arrays && !text.is_empty() {
+                            items.push(
+                                json!({"type": "function_call_output", "call_id": tool_use_id,
+                                    "output": [{"type": "input_text", "text": text}]}),
+                                Slot::Other,
+                            );
+                        } else {
+                            items.push(
+                                json!({"type": "function_call_output",
+                                    "call_id": tool_use_id, "output": text}),
+                                Slot::None,
+                            );
+                        }
                         for p in content {
                             if let ResultPart::Image { media_type, data } = p {
                                 result_images.push(image_part(media_type, data));
@@ -289,11 +520,25 @@ fn message_items(m: &Message, echo_reasoning: bool, opts: &BodyOptions, out: &mu
                 }
             }
             if !result_images.is_empty() {
-                out.push(json!({"role": "user", "content": result_images}));
+                items.push(
+                    json!({"role": "user", "content": result_images}),
+                    Slot::Other,
+                );
             }
+            let slot = if texts.is_empty() {
+                Slot::Other
+            } else {
+                Slot::UserText
+            };
             if images.is_empty() {
                 if !texts.is_empty() {
-                    out.push(json!({"role": "user", "content": texts.join("\n\n")}));
+                    let text = texts.join("\n\n");
+                    let content = if items.arrays {
+                        json!([{"type": "input_text", "text": text}])
+                    } else {
+                        json!(text)
+                    };
+                    items.push(json!({"role": "user", "content": content}), slot);
                 }
             } else {
                 let mut parts: Vec<Value> = texts
@@ -301,14 +546,14 @@ fn message_items(m: &Message, echo_reasoning: bool, opts: &BodyOptions, out: &mu
                     .map(|t| json!({"type": "input_text", "text": t}))
                     .collect();
                 parts.extend(images);
-                out.push(json!({"role": "user", "content": parts}));
+                items.push(json!({"role": "user", "content": parts}), slot);
             }
         }
         Role::Assistant => {
             for b in &m.content {
                 match b {
                     ContentBlock::Text { text } if !text.is_empty() => {
-                        out.push(json!({"role": "assistant", "content": text}));
+                        items.push(json!({"role": "assistant", "content": text}), Slot::None);
                     }
                     ContentBlock::ToolUse {
                         id,
@@ -319,8 +564,11 @@ fn message_items(m: &Message, echo_reasoning: bool, opts: &BodyOptions, out: &mu
                         let args = raw
                             .clone()
                             .unwrap_or_else(|| serde_json::to_string(input).unwrap_or_default());
-                        out.push(json!({"type": "function_call", "call_id": id,
-                            "name": name, "arguments": args}));
+                        items.push(
+                            json!({"type": "function_call", "call_id": id,
+                                "name": name, "arguments": args}),
+                            Slot::None,
+                        );
                     }
                     ContentBlock::Thinking {
                         signature: Some(raw),
@@ -332,7 +580,7 @@ fn message_items(m: &Message, echo_reasoning: bool, opts: &BodyOptions, out: &mu
                         raw,
                     } if echo_reasoning => {
                         if let Some(item) = replayable_reasoning(raw, opts) {
-                            out.push(item);
+                            items.push(item, Slot::None);
                         }
                     }
                     // Thinking of another origin, or reasoning not to be sent back.
@@ -435,6 +683,14 @@ impl ResponsesStream {
     /// `input_tokens` is the whole prompt: it holds the cached reads and the cache writes
     /// (`cache_write_tokens`, split by lifetime into 30 minutes and 12 hours).
     fn read_usage(&mut self, u: &Value) {
+        // The raw object (counts only, no content), so a route that leaves
+        // `cache_write_tokens` out can be told from one that reports 0.
+        tracing::debug!(
+            model = %self.model,
+            cache_write_reported = u.pointer("/input_tokens_details/cache_write_tokens").is_some(),
+            usage = %u,
+            "responses usage"
+        );
         let n = |p: &str| u.pointer(p).and_then(Value::as_u64);
         let input = n("/input_tokens").unwrap_or(0);
         let cached = n("/input_tokens_details/cached_tokens").unwrap_or(0);
@@ -870,23 +1126,68 @@ fn unsupported_param(body: &str) -> Option<String> {
         "unknown_parameter" | "unsupported_parameter" if !param.is_empty() => {
             Some(param.to_string())
         }
-        _ if param.is_empty() && str_of(err, "message").contains(OPT_CACHE_KEY) => {
-            Some(OPT_CACHE_KEY.to_string())
+        _ if param.is_empty() => {
+            let message = str_of(err, "message");
+            [
+                OPT_CACHE_KEY,
+                OPT_CACHE_OPTIONS,
+                OPT_BREAKPOINT,
+                OPT_CONFIG_UPDATE,
+            ]
+            .into_iter()
+            .find(|f| message.contains(f))
+            .map(str::to_string)
         }
         _ => None,
     }
 }
 
-/// Which of LOW's optional fields `param` names, if any.
-fn optional_field(param: &str) -> Option<&'static str> {
+/// Which of LOW's optional fields `param` names, if any. A parameter inside `input`
+/// (`input[4].output`, `input[7].type`) is looked up in the `body` that was sent: a
+/// `configuration_update` item, or an item in the content-array form that breakpoints
+/// need.
+fn optional_field(param: &str, body: &Value) -> Option<&'static str> {
     if param == OPT_INCLUDE || param.starts_with("include[") {
         Some(OPT_INCLUDE)
     } else if param == OPT_SUMMARY {
         Some(OPT_SUMMARY)
     } else if param == OPT_CACHE_KEY {
         Some(OPT_CACHE_KEY)
+    } else if param.starts_with(OPT_CACHE_OPTIONS) {
+        Some(OPT_CACHE_OPTIONS)
+    } else if param.contains(OPT_BREAKPOINT) {
+        Some(OPT_BREAKPOINT)
+    } else if param.contains(OPT_CONFIG_UPDATE) {
+        Some(OPT_CONFIG_UPDATE)
+    } else if let Some(rest) = param.strip_prefix("input[") {
+        let index: usize = rest.split(']').next()?.parse().ok()?;
+        let item = body.get("input")?.get(index)?;
+        if str_of(item, "type") == OPT_CONFIG_UPDATE {
+            Some(OPT_CONFIG_UPDATE)
+        } else if item.get("output").is_some_and(Value::is_array)
+            || item.to_string().contains(OPT_BREAKPOINT)
+        {
+            Some(OPT_BREAKPOINT)
+        } else {
+            None
+        }
     } else {
         None
+    }
+}
+
+/// What leaving `field` out changes, for the notice that says it was refused.
+fn dropped_meaning(field: &str) -> &'static str {
+    match field {
+        OPT_INCLUDE => "earlier reasoning is no longer sent back",
+        OPT_SUMMARY => "reasoning summaries are no longer shown",
+        OPT_CACHE_KEY => "requests are no longer routed to the session's cache",
+        OPT_CACHE_OPTIONS => "the route keeps cached prompts for its default time",
+        OPT_BREAKPOINT => "the route places its own cache breakpoint",
+        OPT_CONFIG_UPDATE => {
+            "an effort change now rewrites the request, so the next one re-reads the cache"
+        }
+        _ => "the request changes",
     }
 }
 
@@ -1137,17 +1438,24 @@ impl Provider for OpenAiResponses {
             let (status, text, retry, id) = error_of(resp).await;
             if status == 400
                 && let Some(param) = unsupported_param(&text)
-                && let Some(field) = optional_field(&param)
+                && let Some(field) = optional_field(&param, &body)
                 && self.drop_field(field)
             {
-                tracing::info!(
+                // A refused field changes every later body: the notice and the log keep
+                // that visible, so a prefix change is never silent.
+                tracing::warn!(
                     provider = %self.id,
+                    model = %req.model,
                     field,
+                    param = %param,
+                    request_id = id.as_deref().unwrap_or(""),
                     "the ChatGPT plan route refused an optional field; sending without it"
                 );
                 notes.push(ProviderNote {
                     text: format!(
-                        "The ChatGPT plan route does not support `{field}`; LOW no longer asks for it."
+                        "The ChatGPT plan route does not support `{field}`; LOW no longer asks \
+                         for it ({}).",
+                        dropped_meaning(field)
                     ),
                 });
                 continue;
