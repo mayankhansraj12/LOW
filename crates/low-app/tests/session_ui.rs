@@ -147,6 +147,14 @@ fn window_commands_go_to_the_shell() {
             low_view::keymap::Action::Quit
         ))]
     );
+    // `/mode allow-all` asks first, through the same confirmation as the mode menu.
+    let session = h.state().state.session.id.clone();
+    assert_eq!(
+        send(&mut h, "/mode allow-all"),
+        [SessionRequest::Ui(UiAction::Permissions(
+            low_view::app::permissions::PermissionsAction::Choose { session }
+        ))]
+    );
     assert!(rec.0.lock().unwrap().is_empty());
 }
 

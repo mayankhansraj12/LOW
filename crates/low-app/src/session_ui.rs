@@ -24,7 +24,7 @@ use crate::ui::session::transcript::{self, Action, Settings, Transcript};
 use crate::ui::theme::{self, Look};
 use low_core::commands::{self, UserCommand};
 use low_core::engine::EngineHandle;
-use low_types::{Event, Level, Op, Pending, Snapshot};
+use low_types::{Event, Level, Op, Pending, PermissionMode, Snapshot};
 use low_view::app::{InspectorTab, UiAction};
 use low_view::keymap::{Action as KeyAction, Keymap, Platform};
 use low_view::slash::{self, UiCommand};
@@ -419,6 +419,11 @@ impl SessionUi {
             return;
         }
         match slash::parse(&text) {
+            // Allow everything asks first: its dialog, once per project (plan-frontier
+            // 3.1.3). The confirmed switch comes back as the session's own `/mode allow-all`.
+            Some(UiCommand::Op(Op::SetMode {
+                mode: PermissionMode::AllowAll,
+            })) => self.ask(ctx, allow_everything(&self.state)),
             Some(UiCommand::Op(op)) => self.sink.send(op),
             // The list of shortcuts and commands: Settings › Keyboard shortcuts.
             Some(UiCommand::Help) => self.ask(
