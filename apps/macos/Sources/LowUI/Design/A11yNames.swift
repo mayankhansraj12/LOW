@@ -65,6 +65,10 @@ public enum A11y {
     public static let deny = "Deny"
     /// Approval card button.
     public static let stopTurn = "Stop turn"
+    /// An approval card's session button: its rule for this session (5.21).
+    public static let allowForSession = "Allow for this session"
+    /// The tool item of its menu: every call of the tool this session.
+    public static let allowToolTemplate = "Allow every {tool} call this session"
     /// Question card.
     public static let questionCardTemplate = "LOW asks: {question}"
     /// Question card option.
@@ -79,6 +83,10 @@ public enum A11y {
     public static let model = "Model"
     /// Composer control: the effort picker.
     public static let reasoningEffort = "Reasoning effort"
+    /// The mode menu's last item and the confirmation dialog's button (6.15).
+    public static let allowEverything = "Allow everything"
+    /// The header chip while the mode is on: a click returns to Ask.
+    public static let stopAllowingEverything = "Stop allowing everything"
     /// Send.
     public static let send = "Send"
     /// Stop.
@@ -143,6 +151,8 @@ public enum A11y {
     public static let about = "About"
     /// Settings search.
     public static let searchSettings = "Search settings"
+    /// Settings › Permissions: forget the Allow everything confirmations.
+    public static let forgetConfirmations = "Forget confirmations"
     /// Onboarding stepper.
     public static let stepperTemplate = "Step {n} of 3"
     /// Model manager view switch.
@@ -170,15 +180,17 @@ public enum A11y {
         resizeSidebar,
         resizeInspector, view, rich, terminal,
         changes, moreActions, conversation, you, low, reasoning, toolTemplate, explored,
-        approvalCardTemplate, allowOnce, alwaysAllow, deny, stopTurn, questionCardTemplate,
-        optionTemplate, message, add, permissionMode, model, reasoningEffort, send, stop, takeBack,
+        approvalCardTemplate, allowOnce, alwaysAllow, deny, stopTurn, allowForSession,
+        allowToolTemplate, questionCardTemplate, optionTemplate, message, add, permissionMode,
+        model, reasoningEffort, allowEverything, stopAllowingEverything, send, stop, takeBack,
         plan,
         textTemplate, context, jumpToLatest, approvalNeeded, questionWaiting, pathTemplate,
         revertThisFile, revertAll, markAsReviewed, diffTemplate, todoTemplate, memory,
         progressTemplate, working, fits, tight, tooBig, commandPalette, search, results,
         terminalView, backToSessions, general, appearance, providers, permissions, mcpServers,
         keybindings,
-        projects, advanced, about, searchSettings, stepperTemplate, localModelsView, installed,
+        projects, advanced, about, searchSettings, forgetConfirmations, stepperTemplate,
+        localModelsView, installed,
         catalog, downloads, running, thisComputer, modelCardTemplate, providerTemplate,
         useYourChatGPTPlan, remember,
     ]
@@ -204,6 +216,11 @@ public enum A11y {
     }
 
     /// An approval card: "Approval needed: edit tests/parser.rs".
+    /// The approval menu's tool item: "Allow every bash call this session".
+    public static func allowTool(_ tool: String) -> String {
+        fill(allowToolTemplate, ["tool": tool])
+    }
+
     public static func approvalCard(_ title: String) -> String {
         fill(approvalCardTemplate, ["title": title])
     }

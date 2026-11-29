@@ -3810,10 +3810,12 @@ Braces mark the parts that vary.
 | Group row | button, expandable | Explored | "4 files, 2 searches" |
 | Approval card | group | Approval needed: {title} | |
 | Its buttons | button (Always allow: button with menu) | Allow once; Always allow; Deny; Stop turn | the rule, for Always allow |
+| Its scope choices (5.21): the session button and the tool item of its menu | button; menu item | Allow for this session; Allow every {tool} call this session | the rule, for Allow for this session |
 | Question card | group | LOW asks: {question} | |
 | Its options | button | {n}: {option} | |
 | Composer text | multi-line text field | Message | |
 | Composer controls | button with menu | Add; Permission mode; Model; Reasoning effort | the current choice |
+| Allow everything (6.15): the mode menu's last item and the dialog's button; the header chip that returns to Ask | menu item, button; button | Allow everything; Stop allowing everything | |
 | Send, Stop | button | Send; Stop | disabled when so |
 | A queued message's remove button | button | Take back | |
 | Plan strip | button | Plan | "3 of 5 done. Now: {step}" |
@@ -3835,6 +3837,7 @@ Braces mark the parts that vary.
 | Terminal grid | text area | Terminal view | the visible text |
 | Settings navigation (6.4): "Back to sessions" (egui only), then the eleven sections (MCP servers from v0.2) | button | Back to sessions; General, Appearance, Providers, Local models, Permissions, MCP servers, Keybindings, Context, Projects, Advanced, About | selected |
 | Settings search | text field | Search settings | |
+| Settings › Permissions: forget the Allow everything confirmations (6.15) | button | Forget confirmations | |
 | Onboarding stepper | group | Step {n} of 3 | the steps, "Welcome done, Model current, Project next" |
 | Model manager view switch | radio group; radios | Local models view; Installed, Catalog, Downloads, Running | checked; the count, "2 models" |
 | Machine card (6.5) | group | This computer | its line, "16 GB memory · Apple M5 · 10.6 GB usable for models" |

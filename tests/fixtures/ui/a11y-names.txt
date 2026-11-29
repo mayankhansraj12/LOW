@@ -29,6 +29,8 @@ Allow once
 Always allow
 Deny
 Stop turn
+Allow for this session
+Allow every {tool} call this session
 LOW asks: {question}
 {n}: {option}
 Message
@@ -36,6 +38,8 @@ Add
 Permission mode
 Model
 Reasoning effort
+Allow everything
+Stop allowing everything
 Send
 Stop
 Take back
@@ -72,6 +76,7 @@ Projects
 Advanced
 About
 Search settings
+Forget confirmations
 Step {n} of 3
 Local models view
 Installed

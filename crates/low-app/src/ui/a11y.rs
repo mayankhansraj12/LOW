@@ -58,6 +58,10 @@ pub mod names {
     pub const ALWAYS_ALLOW: &str = "Always allow";
     pub const DENY: &str = "Deny";
     pub const STOP_TURN: &str = "Stop turn";
+    /// An approval card's session button: its rule for this session (5.21).
+    pub const ALLOW_FOR_SESSION: &str = "Allow for this session";
+    /// The tool item of its menu: every call of the tool this session.
+    pub const ALLOW_TOOL: &str = "Allow every {tool} call this session";
     /// The question card.
     pub const QUESTION_CARD: &str = "LOW asks: {question}";
     /// An option of the question card.
@@ -68,6 +72,10 @@ pub mod names {
     pub const PERMISSION_MODE: &str = "Permission mode";
     pub const MODEL: &str = "Model";
     pub const REASONING_EFFORT: &str = "Reasoning effort";
+    /// The mode menu's last item and the confirmation dialog's button (6.15).
+    pub const ALLOW_EVERYTHING: &str = "Allow everything";
+    /// The header chip while the mode is on: a click returns to Ask.
+    pub const STOP_ALLOWING_EVERYTHING: &str = "Stop allowing everything";
     pub const SEND: &str = "Send";
     pub const STOP: &str = "Stop";
     /// A queued message's button that takes it back before it is sent.
@@ -118,6 +126,8 @@ pub mod names {
     pub const ADVANCED: &str = "Advanced";
     pub const ABOUT: &str = "About";
     pub const SEARCH_SETTINGS: &str = "Search settings";
+    /// Settings › Permissions: forget the Allow everything confirmations.
+    pub const FORGET_CONFIRMATIONS: &str = "Forget confirmations";
     /// The onboarding stepper (a group).
     pub const STEPPER: &str = "Step {n} of 3";
     /// The model manager's view switch (a radio group) and its radios.
@@ -138,7 +148,7 @@ pub mod names {
     pub const REMEMBER: &str = "Remember";
 
     /// Every name, in the order of `tests/fixtures/ui/a11y-names.txt`.
-    pub const ALL: [&str; 85] = [
+    pub const ALL: [&str; 90] = [
         NEW_SESSION,
         SEARCH_SESSIONS,
         FILTER_SESSIONS,
@@ -170,6 +180,8 @@ pub mod names {
         ALWAYS_ALLOW,
         DENY,
         STOP_TURN,
+        ALLOW_FOR_SESSION,
+        ALLOW_TOOL,
         QUESTION_CARD,
         QUESTION_OPTION,
         MESSAGE,
@@ -177,6 +189,8 @@ pub mod names {
         PERMISSION_MODE,
         MODEL,
         REASONING_EFFORT,
+        ALLOW_EVERYTHING,
+        STOP_ALLOWING_EVERYTHING,
         SEND,
         STOP,
         TAKE_BACK,
@@ -213,6 +227,7 @@ pub mod names {
         ADVANCED,
         ABOUT,
         SEARCH_SETTINGS,
+        FORGET_CONFIRMATIONS,
         STEPPER,
         LOCAL_MODELS_VIEW,
         INSTALLED,
