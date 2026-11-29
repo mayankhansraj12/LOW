@@ -1348,3 +1348,35 @@ fn the_header_control_switches_and_ending_the_terminal_program_returns_to_rich()
         assert!(h.query_by_label("Send").is_some(), "the composer is back");
     }
 }
+
+/// The wheel over the grid scrolls the transcript through `TuiSession::on_scroll` (plan
+/// 4.1): following stops, and what is typed in the prompt stays as it was.
+#[test]
+fn the_wheel_scrolls_the_transcript_and_keeps_the_draft() {
+    let rec = Recorder::default();
+    let mut h = harness(&rec);
+    h.run_ok();
+    for i in 0..60 {
+        h.state_mut().apply(&low_types::Event::Notice {
+            level: low_types::Level::Info,
+            text: format!("line {i}"),
+        });
+    }
+    h.state_mut().set_draft("half a thought");
+    h.run_ok();
+    assert!(h.state().session().transcript_view().following);
+    h.hover_at(egui::pos2(300.0, 200.0));
+    for _ in 0..3 {
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, 3.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: Default::default(),
+        });
+        h.step();
+    }
+    h.run_ok();
+    assert!(!h.state().session().transcript_view().following);
+    assert_eq!(h.state().draft(), "half a thought");
+}

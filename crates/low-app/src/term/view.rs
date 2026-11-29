@@ -4,7 +4,7 @@ use super::grid::{self, CellSize, GridColors, Plan, Selection};
 use super::input::{TermInput, map_event, wheel_lines};
 use crate::session_ui::OpSink;
 use egui::{FontId, Pos2, Rect, Sense, Stroke, Vec2};
-use low_tui::{KeyCode, KeyEvent, KeyModifiers, TuiExit, TuiOptions, TuiSession};
+use low_tui::{KeyEvent, TuiExit, TuiOptions, TuiSession};
 use low_types::{Event, Snapshot};
 use low_view::termgrid::{self, GridSize};
 use low_view::{AppState, Phase, Theme};
@@ -154,6 +154,12 @@ impl TerminalView {
             inputs: 0,
             last_key: None,
         }
+    }
+
+    /// Where `/mode allow-all`'s confirmation goes: the host, which keeps it for the
+    /// project and lets the project's sessions take the mode ([`HostAllowAll`]).
+    pub fn set_allow_all(&mut self, hook: Box<dyn low_tui::AllowAll>) {
+        self.session.set_allow_all(hook);
     }
 
     /// An event from the engine.
@@ -523,7 +529,8 @@ impl TerminalView {
             self.plan = None;
         }
 
-        // The wheel scrolls the transcript three lines a step, like Ctrl+Up and Ctrl+Down.
+        // The wheel scrolls the transcript three lines a step (`TuiSession::on_scroll`, plan
+        // 4.1): never the message box.
         if response.hovered() {
             let lines: f32 = ui.input(|i| {
                 i.events
@@ -533,13 +540,11 @@ impl TerminalView {
             });
             self.wheel += lines;
             while self.wheel.abs() >= 3.0 {
-                let code = if self.wheel > 0.0 {
-                    KeyCode::Up
-                } else {
-                    KeyCode::Down
-                };
-                self.wheel -= 3.0 * self.wheel.signum();
-                self.key(KeyEvent::new(code, KeyModifiers::CONTROL));
+                let step = 3.0 * self.wheel.signum();
+                self.wheel -= step;
+                // Wheel lines are positive upward; `on_scroll` is positive toward the end.
+                self.session.on_scroll(-(step as i32));
+                self.dirty = true;
             }
         }
     }
@@ -602,5 +607,45 @@ impl TerminalView {
             );
         }
         Some(rect)
+    }
+}
+
+/// The host behind a terminal view's Allow everything confirmation (as the bridge's
+/// `HostAllowAll`): its project is the one whose folder is the session's. The shell installs
+/// it with [`TerminalView::set_allow_all`] when it opens a view (a request to the lead: the
+/// view is built in `ui/session/terminal.rs` from what `shell.rs` hands it).
+#[allow(dead_code)]
+pub struct HostAllowAll {
+    pub host: low_core::host::Host,
+    pub cwd: std::path::PathBuf,
+}
+
+#[allow(dead_code)]
+impl HostAllowAll {
+    fn project(&self) -> Result<low_types::ProjectId, String> {
+        let canonical = std::fs::canonicalize(&self.cwd).ok();
+        self.host
+            .projects()
+            .into_iter()
+            .find(|p| {
+                p.path == self.cwd
+                    || (canonical.is_some() && std::fs::canonicalize(&p.path).ok() == canonical)
+            })
+            .map(|p| p.id)
+            .ok_or_else(|| "this session's project is not in the app's list".to_string())
+    }
+}
+
+impl low_tui::AllowAll for HostAllowAll {
+    fn info(&self) -> Result<low_types::AllowAllInfo, String> {
+        self.host
+            .allow_all_info(&self.project()?)
+            .map_err(|e| e.to_string())
+    }
+
+    fn confirm(&self) -> Result<(), String> {
+        self.host
+            .ack_allow_all(&self.project()?)
+            .map_err(|e| e.to_string())
     }
 }
