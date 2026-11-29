@@ -15,9 +15,11 @@ import UniformTypeIdentifiers
 ///
 /// Each edit is shown at once and sent whole as `edit_todos`; rows slide to their new
 /// places on the snappy spring. In plan mode a neutral line says nothing changes until a
-/// plan is approved.
+/// plan is approved, and while a plan waits the plan card's two approve buttons follow it.
 struct PlanPanel: View {
     let model: InspectorModel
+    /// The session's approvals, for the plan card's approve buttons; `nil`: none.
+    var approvals: ApprovalsModel?
     /// The row whose text is being edited, by position.
     @State private var editing: Int?
     @State private var adding = false
@@ -59,6 +61,11 @@ struct PlanPanel: View {
                                 .foregroundStyle(look.color(.textMuted))
                                 .fixedSize(horizontal: false, vertical: true)
                                 .padding(Tokens.Space.sp12)
+                            if let approvals, PlanPanel.offersApproval(approvals) {
+                                approve(approvals)
+                                    .padding(.horizontal, Tokens.Space.sp12)
+                                    .padding(.bottom, Tokens.Space.sp12)
+                            }
                         }
                     }
                     .animation(look.spring(.snappy), value: model.todos)
@@ -69,6 +76,36 @@ struct PlanPanel: View {
             }
             .accessibilityLabel(Text(A11y.plan))
         }
+    }
+
+    /// Whether the plan card's approve buttons show: a plan waits for approval.
+    static func offersApproval(_ approvals: ApprovalsModel) -> Bool {
+        approvals.cardKind == .plan
+    }
+
+    /// The plan card's two approve buttons (5.21): "Approve and allow edits" allows edits
+    /// for the session, "Approve, ask before each edit" allows the plan once. Side by side
+    /// when they fit, else one under the other.
+    private func approve(_ approvals: ApprovalsModel) -> some View {
+        let buttons = Group {
+            approveButton(approvals, "Approve and allow edits", .allowSession, .primary)
+            approveButton(approvals, "Approve, ask before each edit", .allowOnce, .secondary)
+        }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: Tokens.Space.sp8) { buttons }
+            VStack(alignment: .leading, spacing: Tokens.Space.sp8) { buttons }
+        }
+    }
+
+    private func approveButton(
+        _ approvals: ApprovalsModel, _ title: String, _ action: ApprovalAction,
+        _ variant: ButtonVariant
+    ) -> some View {
+        let loading = approvals.answering == action
+        return LowButton(title, variant: variant, size: .small, isLoading: loading) {
+            approvals.perform(action)
+        }
+        .disabled(approvals.answering != nil && !loading)
     }
 
     private var head: some View {

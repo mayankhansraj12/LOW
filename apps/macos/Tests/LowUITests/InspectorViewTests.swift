@@ -125,6 +125,28 @@ struct InspectorViewTests {
         }
     }
 
+    @Test("in plan mode, while a plan waits, the Plan tab offers the plan card's approve buttons")
+    func planApproval() async throws {
+        var plan = state(todos: [Todo(text: "Read the parser", status: .pending)])
+        plan.status.mode = .plan
+        let (host, model) = try await inspector(plan, tab: .plan)
+        #expect(model.inspector.planMode && !PlanPanel.offersApproval(model.approvals))
+        let waiting = PendingView.approval(
+            PendingView.Approval(
+                id: 5, title: "plan", kind: .meta, previewKind: .text,
+                preview: [DiffLine(.ctx, "1. Read the parser")]))
+        model.apply(SessionUpdate(id: plan.id, seq: 1, pending: [waiting]))
+        #expect(PlanPanel.offersApproval(model.approvals))
+        #expect(renders(InspectorView(model: model.inspector, approvals: model.approvals)))
+        _ = hosted(InspectorView(model: model.inspector, approvals: model.approvals))
+        _ = hosted(InspectorView(model: model.inspector, approvals: model.approvals), width: 300)
+        // The main button is the plan card's: approve and allow edits for the session.
+        model.approvals.perform(.allowSession)
+        await model.approvals.settle()
+        let op = try #require(host.params(of: "session.op").last?["op"]).decode(Op.self)
+        #expect(op == .approval(request: 5, decision: .allowSession))
+    }
+
     @Test(
         "when another session is selected, its inspector comes on screen and the first one leaves")
     func switchingSessions() async throws {

@@ -9,14 +9,18 @@ import SwiftUI
 /// from here while it is open.
 public struct InspectorView: View {
     let model: InspectorModel
+    /// The session's approvals: in plan mode the Plan tab offers the plan card's two
+    /// approve buttons while a plan waits.
+    let approvals: ApprovalsModel?
     @State private var width = Tokens.Layout.inspectorDefault
     /// The session whose inspector is on screen: the view stays when another session is
     /// selected, so the models are told in turn.
     @State private var shown: InspectorModel?
     @Environment(\.look) private var look
 
-    public init(model: InspectorModel) {
+    public init(model: InspectorModel, approvals: ApprovalsModel? = nil) {
         self.model = model
+        self.approvals = approvals
     }
 
     /// The tabs and their badges (8.3: "Changes, Plan, Context, Model"; the badge as
@@ -70,7 +74,7 @@ public struct InspectorView: View {
                 Group {
                     switch model.tab {
                     case .changes: ChangesPanel(model: model, width: width, isReviewMode: false)
-                    case .plan: PlanPanel(model: model)
+                    case .plan: PlanPanel(model: model, approvals: approvals)
                     case .context: ContextPanel(model: model)
                     case .model: ModelPanel(model: model)
                     }

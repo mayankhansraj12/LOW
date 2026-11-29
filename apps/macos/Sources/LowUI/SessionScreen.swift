@@ -44,7 +44,7 @@ public struct SessionScreen: View {
             }
         }
         .inspector(isPresented: inspectorShown) {
-            InspectorView(model: model.inspector)
+            InspectorView(model: model.inspector, approvals: model.approvals)
                 // 300, 360 and 640 (4.4); the ideal is the width the window remembers.
                 .inspectorColumnWidth(
                     min: Tokens.Layout.inspectorMin,
