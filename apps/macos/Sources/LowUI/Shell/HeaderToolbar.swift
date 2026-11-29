@@ -3,7 +3,8 @@ import LowProtocol
 import SwiftUI
 
 // The header (6.1.2) as the window's unified toolbar (9.2): the system's sidebar toggle,
-// then project › title, and at the right the view switch, the changes chip, the inspector
+// then project › title, and at the right the Allow everything chip (while the session is in
+// that mode; a click returns it to Ask), the view switch, the changes chip, the inspector
 // toggle and More. With no session selected it holds only the sidebar toggle and the word
 // LOW; on the model manager's page, only the sidebar toggle.
 
@@ -63,6 +64,9 @@ enum HeaderContent: Equatable {
                 out.append(A11yDescriptor(.menuButton, name))
             }
             out.append(A11yDescriptor(.heading, SessionListRow.shownTitle(header.title)))
+            if view != nil, model.sessions.model(for: header.session)?.composer.mode == .allowAll {
+                out.append(AllowAllChip.descriptor)
+            }
             if let view {
                 let switcher = Segmented<ViewMode>.descriptor(
                     name: A11y.view, labels: [A11y.rich, A11y.terminal],
@@ -226,6 +230,9 @@ struct HeaderControls: View {
             let session = model.sessions.model(for: header.session)
         {
             HStack(spacing: Tokens.Space.sp4) {
+                if session.composer.mode == .allowAll {
+                    AllowAllChip { session.composer.setMode(.ask) }
+                }
                 Segmented(
                     A11y.view,
                     selection: Binding(
@@ -261,6 +268,23 @@ struct HeaderControls: View {
             .item(MenuItem("Copy resume command") { model.copyResumeCommand(id) }),
             .item(MenuItem("Archive") { Task { await model.requestArchive(id) } }),
         ]
+    }
+}
+
+/// The chip a session in Allow everything shows in the header (plan-frontier 3.1.3):
+/// "Allow everything" on `warning_soft` with the shield in `warning`. A click returns the
+/// session to Ask, which its name says.
+struct AllowAllChip: View {
+    let action: () -> Void
+
+    static let descriptor = Chip.descriptor(A11y.stopAllowingEverything, clickable: true)
+
+    var body: some View {
+        Chip(
+            A11y.allowEverything, variant: .warn, mark: .icon(.shield),
+            name: A11y.stopAllowingEverything, action: action
+        )
+        .lowHelp("Back to Ask")
     }
 }
 

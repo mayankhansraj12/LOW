@@ -45,6 +45,8 @@ public struct Chip: View {
     let isPreset: Bool
     let isSelected: Bool
     let action: (() -> Void)?
+    /// The accessible name, when it is not the label ("Stop allowing everything").
+    var name: String?
     @Environment(\.look) private var look
 
     /// A chip that states a fact.
@@ -54,14 +56,16 @@ public struct Chip: View {
             action: nil)
     }
 
-    /// A chip that can be clicked.
+    /// A chip that can be clicked. `name` is read in place of the label when what a click
+    /// does is not what the chip says.
     public init(
         _ label: String, variant: ChipVariant = .neutral, mark: ChipMark? = nil,
-        isSelected: Bool = false, action: @escaping () -> Void
+        isSelected: Bool = false, name: String? = nil, action: @escaping () -> Void
     ) {
         self.init(
             label, variant: variant, mark: mark, mono: false, isPreset: false,
             isSelected: isSelected, action: action)
+        self.name = name
     }
 
     private init(
@@ -153,7 +157,8 @@ public struct Chip: View {
             .buttonStyle(PressReporting())
             .focusEffectDisabled()
             .activatesOnEnter(action)
-            .accessibility(Chip.descriptor(label, clickable: true, isSelected: isSelected))
+            .accessibility(
+                Chip.descriptor(name ?? label, clickable: true, isSelected: isSelected))
         } else {
             content(.normal)
                 .accessibility(Chip.descriptor(label, clickable: false), grouping: .combine)
