@@ -465,10 +465,16 @@ public struct ToolSummary: Codable, Hashable, Sendable {
     public var elapsedMs: Int
     /// Where the full output was saved when it was capped.
     public var spilled: String?
+    /// Allow everything let the call through where the default mode would have asked: the
+    /// row says "allowed by mode", quietly. Left out on the wire when false.
+    public var allowedByMode: Bool
+    /// The user's own `!command`: a failure of it opens its card (the failure rule). Left
+    /// out on the wire when false.
+    public var byUser: Bool
 
     public init(
         ok: Bool, title: String, detail: String? = nil, tokens: Int = 0, elapsedMs: Int = 0,
-        spilled: String? = nil
+        spilled: String? = nil, allowedByMode: Bool = false, byUser: Bool = false
     ) {
         self.ok = ok
         self.title = title
@@ -476,6 +482,8 @@ public struct ToolSummary: Codable, Hashable, Sendable {
         self.tokens = tokens
         self.elapsedMs = elapsedMs
         self.spilled = spilled
+        self.allowedByMode = allowedByMode
+        self.byUser = byUser
     }
 
     enum CodingKeys: String, CodingKey {
@@ -485,6 +493,32 @@ public struct ToolSummary: Codable, Hashable, Sendable {
         case tokens
         case elapsedMs = "elapsed_ms"
         case spilled
+        case allowedByMode = "allowed_by_mode"
+        case byUser = "by_user"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try c.decode(Bool.self, forKey: .ok)
+        title = try c.decode(String.self, forKey: .title)
+        detail = try c.decodeIfPresent(String.self, forKey: .detail)
+        tokens = try c.decode(Int.self, forKey: .tokens)
+        elapsedMs = try c.decode(Int.self, forKey: .elapsedMs)
+        spilled = try c.decodeIfPresent(String.self, forKey: .spilled)
+        allowedByMode = try c.decodeIfPresent(Bool.self, forKey: .allowedByMode) ?? false
+        byUser = try c.decodeIfPresent(Bool.self, forKey: .byUser) ?? false
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(ok, forKey: .ok)
+        try c.encode(title, forKey: .title)
+        try c.encodeIfPresent(detail, forKey: .detail)
+        try c.encode(tokens, forKey: .tokens)
+        try c.encode(elapsedMs, forKey: .elapsedMs)
+        try c.encodeIfPresent(spilled, forKey: .spilled)
+        if allowedByMode { try c.encode(true, forKey: .allowedByMode) }
+        if byUser { try c.encode(true, forKey: .byUser) }
     }
 }
 

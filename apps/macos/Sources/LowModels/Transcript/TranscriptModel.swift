@@ -383,8 +383,9 @@ import Observation
             switch step.state(firstPending) {
             case .running: return true
             // The failure rule (5.20): a failed call the turn went on from is a log line;
-            // it opens by itself only as the last action of a turn that ended in failure.
-            case .failed: return endsFailedTurn(cell)
+            // it opens by itself only as the last action of a turn that ended in failure,
+            // or when it is the user's own `!command`.
+            case .failed: return cell.summary?.byUser == true || endsFailedTurn(cell)
             case .waiting, .done, .denied, .stopped: return false
             }
         default: return false

@@ -340,6 +340,7 @@ public enum ToolDetails {
         if let detail = summary.detail, !detail.isEmpty { parts.append(detail) }
         if summary.elapsedMs >= 1000 { parts.append(TranscriptFormat.took(summary.elapsedMs)) }
         if summary.spilled != nil { parts.append("capped") }
+        if summary.allowedByMode { parts.append(TranscriptFormat.allowedByMode) }
         return parts.joined(separator: " · ")
     }
 

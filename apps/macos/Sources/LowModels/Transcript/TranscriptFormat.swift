@@ -84,16 +84,21 @@ public enum TranscriptFormat {
     }
 
     /// The details of a finished tool call, joined by " · ": its detail, its tokens when
-    /// above 0 (`1.4K tok`), its time from 1 s (`3.2 s`), and `capped` when its output was
-    /// cut (5.20).
+    /// above 0 (`1.4K tok`), its time from 1 s (`3.2 s`), `capped` when its output was cut
+    /// (5.20), and "allowed by mode" when Allow everything let it through (3.1.3).
     public static func toolDetails(_ summary: ToolSummary) -> String {
         var parts: [String] = []
         if let detail = summary.detail, !detail.isEmpty { parts.append(detail) }
         if summary.tokens > 0 { parts.append("\(tokens(summary.tokens)) tok") }
         if summary.elapsedMs >= 1000 { parts.append(took(summary.elapsedMs)) }
         if summary.spilled != nil { parts.append("capped") }
+        if summary.allowedByMode { parts.append(allowedByMode) }
         return parts.joined(separator: " · ")
     }
+
+    /// What a tool row says last, in its quiet details, when Allow everything let the call
+    /// through where the default mode would have asked (`ToolSummary.allowedByMode`).
+    public static let allowedByMode = "allowed by mode"
 
     /// Tenths as a number with one decimal, `12.5`; a decimal of 0 is dropped (`12`)
     /// unless `keepZero`.

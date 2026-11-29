@@ -77,5 +77,12 @@ struct TranscriptFormatTests {
             (s(nil, 0, 999, nil), ""),
         ]
         for (summary, want) in cases { #expect(F.toolDetails(summary) == want) }
+        // Allow everything let it through: said last, in the same quiet details.
+        var byMode = s("exit 0", 0, 0, nil)
+        byMode.allowedByMode = true
+        #expect(F.toolDetails(byMode) == "exit 0 · allowed by mode")
+        byMode.detail = nil
+        #expect(F.toolDetails(byMode) == F.allowedByMode)
+        #expect(ToolDetails.taskDetails(byMode) == F.allowedByMode)
     }
 }

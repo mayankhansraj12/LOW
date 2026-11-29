@@ -166,15 +166,19 @@ struct TranscriptRowsTests {
 
     @Test("the failure rule: a failed call opens by itself only when its turn ended in failure")
     func failureRule() {
-        func tool(_ i: Int) -> Cell {
+        func tool(_ i: Int, byUser: Bool = false) -> Cell {
             Cell(
                 index: i, version: 1, kind: .tool, title: "bash cargo test", text: "FAILED\n",
-                summary: ToolSummary(ok: false, title: "bash cargo test", detail: "exit 101"))
+                summary: ToolSummary(
+                    ok: false, title: "bash cargo test", detail: "exit 101", byUser: byUser))
         }
-        func session(_ after: [Cell]) -> TranscriptModel {
+        func session(_ after: [Cell], byUser: Bool = false) -> TranscriptModel {
             let s = SessionModel(id: "s", client: FakeHost(), env: .testing())
             let cells =
-                [Cell(index: 0, version: 1, kind: .user, text: "go", item: 1), tool(1)]
+                [
+                    Cell(index: 0, version: 1, kind: .user, text: "go", item: 1),
+                    tool(1, byUser: byUser),
+                ]
                 + after
             s.reset(
                 SessionState(
@@ -196,6 +200,15 @@ struct TranscriptRowsTests {
             Cell(index: 3, version: 1, kind: .notice, level: .error, text: "turn failed"),
         ])
         #expect(failed.isOpen(try! #require(failed.cell(at: 1))))
+        // The user's own `!command` (its summary says so): it opens though the turn went on.
+        let mine = session(
+            [
+                Cell(
+                    index: 2, version: 1, kind: .assistant,
+                    blocks: [Block(.paragraph, [Span("ok")])])
+            ],
+            byUser: true)
+        #expect(mine.isOpen(try! #require(mine.cell(at: 1))))
     }
 
     @Test("an upward scroll stops following; new content, a question and sending say so")
