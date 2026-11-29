@@ -1854,6 +1854,12 @@ beside it. Four levels:
   files, 2 searches", "Edited src/lexer.rs", "Ran cargo test".
 - While a to-do is in progress the step shows a chip "2 of 5" that opens the Plan tab.
 - A `task` row (a sub-agent) is a step of its own.
+- Assistant text that narrates stays prose, a row of its own just above its step; a
+  progress note is drawn only as its step's title (opened, the whole note when it says
+  more). Reasoning followed by calls joins their step; reasoning before the answer is a
+  row of its own. The user's message, a notice, a report and a divider end a step.
+- The last step is live while the turn runs, also between requests; a step is failed when
+  its last call failed. `steps.json` holds the cases.
 - Steps are computed once per change of cells (cached by `generation`). The live step lays
   out at most 3 rows; a folded step is one row of the virtual list.
 

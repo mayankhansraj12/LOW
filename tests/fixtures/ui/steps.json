@@ -1,0 +1,721 @@
+{
+  "about": "The transcript's titled steps (ui-spec.md 5.20, plan-frontier 3.2): cells in, rows out, as low_view::group::steps gives them. A row is {\"cell\": i} (a cell drawn as itself) or {\"step\": …} with its narration ({\"note\": i} or {\"text\": i}, left out when titled from its calls), its trace cells, title, actions, elapsed_ms, state (live, waiting, done, failed), task (left out when false) and meta (Step::meta without a to-do). A case's cells give kind, text, title, label, streaming, elapsed_ms (reasoning) and summary ({ok, detail, elapsed_ms}, left out while a call runs or when it never finished); busy: the turn runs; approval: the session's first pending request is an approval. LowModels/Transcript/ToolSteps.swift is checked against it. Rows are written by low_view's steps_json test (LOW_BLESS=1).",
+  "cases": [
+    {
+      "about": "The workspace mockup's session (low_view::fixtures::session): four reads and a search before any narration, reasoning and text that narrate an edit and a failed test run, then text that narrates an edit waiting for approval while the turn runs.",
+      "approval": true,
+      "busy": true,
+      "cells": [
+        {
+          "kind": "user",
+          "text": "The parser test tokens_after_comment fails about one run in five. Find out why and fix it."
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "detail": "150 of 212 lines",
+            "elapsed_ms": 1200,
+            "ok": true
+          },
+          "title": "read tests/parser.rs:1-150"
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "detail": "9 matches in 3 files",
+            "elapsed_ms": 1200,
+            "ok": true
+          },
+          "title": "grep peek"
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "detail": "120 of 240 lines",
+            "elapsed_ms": 1200,
+            "ok": true
+          },
+          "title": "read src/lexer.rs:1-120"
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "detail": "121 of 240 lines",
+            "elapsed_ms": 1200,
+            "ok": true
+          },
+          "title": "read src/lexer.rs:120-240"
+        },
+        {
+          "elapsed_ms": 6000,
+          "kind": "thinking",
+          "text": "peek() fills the buffer with next(), and next() skips trivia twice when a comment ends the chunk."
+        },
+        {
+          "kind": "assistant",
+          "text": "The lexer's peek() calls next() to fill its buffer, and next() skips a comment that ends a chunk a second time. I'll make peek() scan one token without advancing, then run the parser tests."
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "detail": "22 lines changed",
+            "elapsed_ms": 1200,
+            "ok": true
+          },
+          "title": "edit src/lexer.rs"
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "detail": "exit 101",
+            "elapsed_ms": 1200,
+            "ok": false
+          },
+          "title": "bash cargo test parser"
+        },
+        {
+          "kind": "assistant",
+          "text": "The fix works: the newline now comes before the next identifier. The test still expects the old order, so I'll update its expectation."
+        },
+        {
+          "kind": "tool",
+          "streaming": true,
+          "title": "edit tests/parser.rs"
+        }
+      ],
+      "name": "workspace",
+      "rows": [
+        {
+          "cell": 0
+        },
+        {
+          "step": {
+            "actions": 4,
+            "cells": [
+              1,
+              2,
+              3,
+              4
+            ],
+            "elapsed_ms": 4800,
+            "meta": "4 actions · 0:04",
+            "state": "done",
+            "title": "Explored 2 files, 1 search"
+          }
+        },
+        {
+          "cell": 6
+        },
+        {
+          "step": {
+            "actions": 2,
+            "cells": [
+              5,
+              7,
+              8
+            ],
+            "elapsed_ms": 8400,
+            "meta": "2 actions · 0:08",
+            "narration": {
+              "text": 6
+            },
+            "state": "failed",
+            "title": "The lexer's peek() calls next() to fill its buffer, and next() skips a comment…"
+          }
+        },
+        {
+          "cell": 9
+        },
+        {
+          "step": {
+            "actions": 1,
+            "cells": [
+              10
+            ],
+            "elapsed_ms": 0,
+            "meta": "live",
+            "narration": {
+              "text": 9
+            },
+            "state": "waiting",
+            "title": "The fix works: the newline now comes before the next identifier"
+          }
+        }
+      ]
+    },
+    {
+      "about": "Progress notes title the steps of the calls after them; the note itself is not a row. The answer at the end is prose and ends the last step.",
+      "approval": false,
+      "busy": false,
+      "cells": [
+        {
+          "kind": "user",
+          "text": "Why does the parser reject 007?"
+        },
+        {
+          "kind": "note",
+          "text": "Checking how numbers are lexed. Then the parser's rules."
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "detail": "2 matches",
+            "elapsed_ms": 1200,
+            "ok": true
+          },
+          "title": "grep leading_zero"
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "detail": "31 lines",
+            "elapsed_ms": 1200,
+            "ok": true
+          },
+          "title": "read src/lexer.rs:30-60"
+        },
+        {
+          "kind": "note",
+          "text": "Found it: a leading zero is an error by design!"
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "detail": "4 lines changed",
+            "elapsed_ms": 90,
+            "ok": true
+          },
+          "title": "edit src/lexer.rs"
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "detail": "exit 101",
+            "elapsed_ms": 4100,
+            "ok": false
+          },
+          "title": "bash cargo test"
+        },
+        {
+          "kind": "assistant",
+          "text": "A leading zero was rejected on purpose; I allowed it for decimal literals."
+        }
+      ],
+      "name": "notes",
+      "rows": [
+        {
+          "cell": 0
+        },
+        {
+          "step": {
+            "actions": 2,
+            "cells": [
+              2,
+              3
+            ],
+            "elapsed_ms": 2400,
+            "meta": "2 actions · 0:02",
+            "narration": {
+              "note": 1
+            },
+            "state": "done",
+            "title": "Checking how numbers are lexed"
+          }
+        },
+        {
+          "step": {
+            "actions": 2,
+            "cells": [
+              5,
+              6
+            ],
+            "elapsed_ms": 4190,
+            "meta": "2 actions · 0:04",
+            "narration": {
+              "note": 4
+            },
+            "state": "failed",
+            "title": "Found it: a leading zero is an error by design!"
+          }
+        },
+        {
+          "cell": 7
+        }
+      ]
+    },
+    {
+      "about": "No narration: the title says what was explored, edited and run, in that order, the kinds after the first in lower case.",
+      "approval": false,
+      "busy": false,
+      "cells": [
+        {
+          "kind": "user",
+          "text": "Tidy up."
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "elapsed_ms": 1200,
+            "ok": true
+          },
+          "title": "read src/a.rs"
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "elapsed_ms": 1200,
+            "ok": true
+          },
+          "title": "glob **/*.rs"
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "elapsed_ms": 1200,
+            "ok": true
+          },
+          "title": "edit src/a.rs"
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "elapsed_ms": 1200,
+            "ok": true
+          },
+          "title": "edit src/a.rs"
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "elapsed_ms": 1200,
+            "ok": true
+          },
+          "title": "bash cargo fmt"
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "elapsed_ms": 1200,
+            "ok": true
+          },
+          "title": "todo (2 items)"
+        },
+        {
+          "kind": "assistant",
+          "text": "Done."
+        }
+      ],
+      "name": "titled from the calls",
+      "rows": [
+        {
+          "cell": 0
+        },
+        {
+          "step": {
+            "actions": 6,
+            "cells": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ],
+            "elapsed_ms": 7200,
+            "meta": "6 actions · 0:07",
+            "state": "done",
+            "title": "Explored 1 file, 1 search, edited src/a.rs, ran cargo fmt, updated the plan"
+          }
+        },
+        {
+          "cell": 7
+        }
+      ]
+    },
+    {
+      "about": "Several files edited and several commands run are counted; tools LOW does not know are used.",
+      "approval": false,
+      "busy": false,
+      "cells": [
+        {
+          "kind": "user",
+          "text": "Go."
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "elapsed_ms": 1200,
+            "ok": true
+          },
+          "title": "write src/new.rs"
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "elapsed_ms": 1200,
+            "ok": true
+          },
+          "title": "edit src/a.rs"
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "elapsed_ms": 1200,
+            "ok": true
+          },
+          "title": "bash cargo build"
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "elapsed_ms": 1200,
+            "ok": true
+          },
+          "title": "bash cargo test"
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "elapsed_ms": 1200,
+            "ok": true
+          },
+          "title": "mcp__docs__search tokio select"
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "elapsed_ms": 1200,
+            "ok": true
+          },
+          "title": "ask Which branch?"
+        }
+      ],
+      "name": "many of a kind",
+      "rows": [
+        {
+          "cell": 0
+        },
+        {
+          "step": {
+            "actions": 6,
+            "cells": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ],
+            "elapsed_ms": 7200,
+            "meta": "6 actions · 0:07",
+            "state": "done",
+            "title": "Edited 2 files, ran 2 commands, used 2 tools"
+          }
+        }
+      ]
+    },
+    {
+      "about": "A command alone in its step is titled by its label, the model's own words.",
+      "approval": false,
+      "busy": false,
+      "cells": [
+        {
+          "kind": "user",
+          "text": "Run the tests."
+        },
+        {
+          "kind": "tool",
+          "label": "Run the parser tests",
+          "summary": {
+            "elapsed_ms": 3200,
+            "ok": true
+          },
+          "title": "bash cargo test -p parser"
+        }
+      ],
+      "name": "a labelled command",
+      "rows": [
+        {
+          "cell": 0
+        },
+        {
+          "step": {
+            "actions": 1,
+            "cells": [
+              1
+            ],
+            "elapsed_ms": 3200,
+            "meta": "1 action · 0:03",
+            "state": "done",
+            "title": "Run the parser tests"
+          }
+        }
+      ]
+    },
+    {
+      "about": "A task call is a step of its own, titled by its description, between the steps around it; text that narrates only the task keeps its prose and gets no step of its own.",
+      "approval": false,
+      "busy": false,
+      "cells": [
+        {
+          "kind": "user",
+          "text": "Find where tokens are made."
+        },
+        {
+          "kind": "assistant",
+          "text": "I'll ask a sub-agent to look."
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "detail": "6 steps · 12K tok",
+            "elapsed_ms": 30000,
+            "ok": true
+          },
+          "title": "task Find where tokens are made"
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "elapsed_ms": 1200,
+            "ok": true
+          },
+          "title": "read src/token.rs"
+        },
+        {
+          "kind": "assistant",
+          "text": "Tokens are made in src/token.rs."
+        }
+      ],
+      "name": "a sub-agent",
+      "rows": [
+        {
+          "cell": 0
+        },
+        {
+          "cell": 1
+        },
+        {
+          "step": {
+            "actions": 1,
+            "cells": [
+              2
+            ],
+            "elapsed_ms": 30000,
+            "meta": "1 action · 0:30",
+            "state": "done",
+            "task": true,
+            "title": "Find where tokens are made"
+          }
+        },
+        {
+          "step": {
+            "actions": 1,
+            "cells": [
+              3
+            ],
+            "elapsed_ms": 1200,
+            "meta": "1 action · 0:01",
+            "state": "done",
+            "title": "Explored 1 file"
+          }
+        },
+        {
+          "cell": 4
+        }
+      ]
+    },
+    {
+      "about": "Reasoning before a narration joins its step; reasoning in a step stays in it; reasoning before the answer is a row of its own.",
+      "approval": false,
+      "busy": false,
+      "cells": [
+        {
+          "kind": "user",
+          "text": "Explain."
+        },
+        {
+          "elapsed_ms": 1500,
+          "kind": "thinking",
+          "text": "Look first."
+        },
+        {
+          "kind": "note",
+          "text": "Reading the docs."
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "elapsed_ms": 1200,
+            "ok": true
+          },
+          "title": "fetch https://docs.rs/tokio"
+        },
+        {
+          "elapsed_ms": 800,
+          "kind": "thinking",
+          "text": "Enough."
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "elapsed_ms": 1200,
+            "ok": true
+          },
+          "title": "read README.md"
+        },
+        {
+          "elapsed_ms": 400,
+          "kind": "thinking",
+          "text": "Now answer."
+        },
+        {
+          "kind": "assistant",
+          "text": "Here is how it works."
+        }
+      ],
+      "name": "reasoning",
+      "rows": [
+        {
+          "cell": 0
+        },
+        {
+          "step": {
+            "actions": 2,
+            "cells": [
+              1,
+              3,
+              4,
+              5
+            ],
+            "elapsed_ms": 4700,
+            "meta": "2 actions · 0:04",
+            "narration": {
+              "note": 2
+            },
+            "state": "done",
+            "title": "Reading the docs"
+          }
+        },
+        {
+          "cell": 6
+        },
+        {
+          "cell": 7
+        }
+      ]
+    },
+    {
+      "about": "Titles are the first sentence, without backticks and a closing period, cut at a word to 80 characters with an ellipsis.",
+      "approval": false,
+      "busy": false,
+      "cells": [
+        {
+          "kind": "user",
+          "text": "Go."
+        },
+        {
+          "kind": "note",
+          "text": "Reading `src/parser/expression.rs` and `src/parser/statement.rs` to see where precedence climbing starts and stops. Then tests."
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "elapsed_ms": 1200,
+            "ok": true
+          },
+          "title": "read src/parser/expression.rs"
+        }
+      ],
+      "name": "a long first sentence",
+      "rows": [
+        {
+          "cell": 0
+        },
+        {
+          "step": {
+            "actions": 1,
+            "cells": [
+              2
+            ],
+            "elapsed_ms": 1200,
+            "meta": "1 action · 0:01",
+            "narration": {
+              "note": 1
+            },
+            "state": "done",
+            "title": "Reading src/parser/expression.rs and src/parser/statement.rs to see where…"
+          }
+        }
+      ]
+    },
+    {
+      "about": "While the turn runs the last step is live even when none of its cells streams (the model is reading the results); a step with a streaming call is live.",
+      "approval": false,
+      "busy": true,
+      "cells": [
+        {
+          "kind": "user",
+          "text": "Go."
+        },
+        {
+          "kind": "note",
+          "text": "Checking the build"
+        },
+        {
+          "kind": "tool",
+          "summary": {
+            "elapsed_ms": 8000,
+            "ok": true
+          },
+          "title": "bash cargo build"
+        },
+        {
+          "kind": "note",
+          "text": "Running the tests"
+        },
+        {
+          "kind": "tool",
+          "streaming": true,
+          "title": "bash cargo test"
+        }
+      ],
+      "name": "live between requests",
+      "rows": [
+        {
+          "cell": 0
+        },
+        {
+          "step": {
+            "actions": 1,
+            "cells": [
+              2
+            ],
+            "elapsed_ms": 8000,
+            "meta": "1 action · 0:08",
+            "narration": {
+              "note": 1
+            },
+            "state": "done",
+            "title": "Checking the build"
+          }
+        },
+        {
+          "step": {
+            "actions": 1,
+            "cells": [
+              4
+            ],
+            "elapsed_ms": 0,
+            "meta": "live",
+            "narration": {
+              "note": 3
+            },
+            "state": "live",
+            "title": "Running the tests"
+          }
+        }
+      ]
+    }
+  ]
+}

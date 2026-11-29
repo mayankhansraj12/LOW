@@ -1,5 +1,6 @@
-//! What goes together and where: read-only tool steps folded into one row, and which tool
-//! row waits for approval (ui-spec.md, 5.20); which side panes a window of some width
+//! What goes together and where: the transcript's titled steps ([`steps`]), read-only
+//! tool steps folded into one row ([`rows`], the older grouping), and which tool row waits
+//! for approval (ui-spec.md, 5.20); which side panes a window of some width
 //! docks (4.5); how many terminal cells fit the chat area (6.2).
 
 use crate::format;
@@ -255,6 +256,459 @@ pub fn rows(cells: &[Cell], first_pending: Option<&Pending>) -> Vec<Row> {
 }
 
 // ---------------------------------------------------------------------------------------
+// Steps (5.20; plan-frontier 3.2)
+
+/// What a step's title comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Narration {
+    /// A progress note (a [`CellKind::Note`] cell): the step's line shows its first
+    /// sentence and the note is not drawn again; opened, the step shows the whole note
+    /// above its trace when it says more than the title.
+    Note(usize),
+    /// Assistant text written before the calls of the same answer: it stays prose, drawn
+    /// as its own row ([`StepRow::Cell`]) just before the step, whose title is its first
+    /// sentence.
+    Text(usize),
+}
+
+impl Narration {
+    /// The narrating cell.
+    pub fn cell(self) -> usize {
+        match self {
+            Narration::Note(i) | Narration::Text(i) => i,
+        }
+    }
+}
+
+/// How a step's node and line look (5.20, the trace rail).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepState {
+    /// Being worked on: the node filled in `accent`, the step open on its last
+    /// `limits.trace_live_rows` trace rows, the meta "live".
+    Live,
+    /// Live, and one of its calls waits for approval (the card is the loud thing).
+    Waiting,
+    /// Finished: a ring, one line, folded.
+    Done,
+    /// Finished, and its last call failed: a cross in `error_quiet`. It folds like a
+    /// finished step; the failure rule opens the call itself when the user must act.
+    Failed,
+}
+
+impl StepState {
+    pub fn is_live(self) -> bool {
+        matches!(self, StepState::Live | StepState::Waiting)
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StepState::Live => "live",
+            StepState::Waiting => "waiting",
+            StepState::Done => "done",
+            StepState::Failed => "failed",
+        }
+    }
+}
+
+/// A titled step: a narration and the tool calls up to the next narration, with the
+/// reasoning among them. Every tool call belongs to a step.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub narration: Option<Narration>,
+    /// The trace, in order: tool cells and reasoning cells (never the narration).
+    pub cells: Vec<usize>,
+    /// The line's title: the narration's first sentence ([`step_title`]), else made from
+    /// the calls ([`calls_title`]), a sub-agent's its description; at most
+    /// `limits.step_title_chars` characters.
+    pub title: String,
+    /// The tool calls among `cells` ("3 actions").
+    pub actions: usize,
+    /// What its finished calls and its reasoning took, in milliseconds.
+    pub elapsed_ms: u64,
+    pub state: StepState,
+    /// A sub-agent's step: one `task` call.
+    pub task: bool,
+}
+
+impl Step {
+    /// The line's meta: "live" while it is (with a to-do in progress "live · 2 of 5",
+    /// `todo` from [`todo_chip`]), else "3 actions · 0:08"; "1 action"; the time left out
+    /// under a second.
+    pub fn meta(&self, todo: Option<(usize, usize)>) -> String {
+        if self.state.is_live() {
+            return match todo {
+                Some((n, of)) => format!("live · {n} of {of}"),
+                None => "live".into(),
+            };
+        }
+        let mut s = match self.actions {
+            1 => "1 action".to_string(),
+            n => format!("{n} actions"),
+        };
+        if self.elapsed_ms >= 1000 {
+            s += &format!(" · {}", format::elapsed(self.elapsed_ms as f64 / 1000.0));
+        }
+        s
+    }
+
+    /// The trace rows a live step shows: its last `limits.trace_live_rows`.
+    pub fn live_rows(&self) -> &[usize] {
+        let n = Tokens::get().limits.trace_live_rows;
+        &self.cells[self.cells.len().saturating_sub(n)..]
+    }
+}
+
+/// One row of the transcript in the Steps view: a cell drawn as itself (the user's
+/// message, prose, a notice, a report, a divider, reasoning outside any step), or a step.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StepRow {
+    Cell(usize),
+    Step(Step),
+}
+
+/// The chip of the live step while a to-do is in progress: its place and the count
+/// (`(2, 5)`, "2 of 5"), which opens the Plan tab.
+pub fn todo_chip(todos: &[low_types::Todo]) -> Option<(usize, usize)> {
+    let at = todos
+        .iter()
+        .position(|t| t.status == low_types::TodoStatus::InProgress)?;
+    Some((at + 1, todos.len()))
+}
+
+/// A narration's first sentence as a step's title: its first line up to the first `.`,
+/// `!` or `?` followed by a space or the end, without backticks and `**`, a closing `.`
+/// or `:` dropped, then cut to `limits.step_title_chars` ([`cut_title`]).
+pub fn step_title(text: &str) -> String {
+    let line = text.trim().lines().next().unwrap_or("").trim();
+    let line = line.replace("**", "").replace('`', "");
+    let mut end = line.len();
+    let mut chars = line.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        if matches!(c, '.' | '!' | '?') && chars.peek().is_none_or(|(_, n)| n.is_whitespace()) {
+            end = i + c.len_utf8();
+            break;
+        }
+    }
+    let sentence = line[..end].trim_end();
+    let sentence = sentence
+        .strip_suffix('.')
+        .or_else(|| sentence.strip_suffix(':'))
+        .unwrap_or(sentence);
+    cut_title(sentence.trim_end())
+}
+
+/// At most `limits.step_title_chars` characters: a longer title is cut at the last space
+/// in its second half, or else at the limit, and ends in `…`.
+pub fn cut_title(s: &str) -> String {
+    let max = Tokens::get().limits.step_title_chars.max(2);
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let head: String = s.chars().take(max - 1).collect();
+    let head = match head.rfind(char::is_whitespace) {
+        Some(i) if head[..i].chars().count() > max / 2 => &head[..i],
+        _ => head.as_str(),
+    };
+    format!("{}…", head.trim_end_matches([',', ';', ':', ' ']))
+}
+
+/// A step's title from its calls, in the order each kind was first done: what was
+/// explored ("Explored 2 files, 1 search", as a group row counts), edited ("Edited
+/// src/lexer.rs", "Edited 3 files"), run ("Ran cargo test", a command's label when it is
+/// the only one, "Ran 3 commands") and used ("Updated the plan", "Asked a question", "Used
+/// mcp__docs__search", "Used 2 tools"), joined by commas, then cut to
+/// `limits.step_title_chars`.
+pub fn calls_title(cells: &[Cell], calls: &[usize]) -> String {
+    #[derive(PartialEq)]
+    enum Part {
+        Explored,
+        Edited,
+        Ran,
+        Used,
+    }
+    let mut order: Vec<Part> = Vec::new();
+    let mut explored = ToolGroup {
+        cells: 0..0,
+        files: 0,
+        searches: 0,
+        pages: 0,
+        tokens: 0,
+        running: false,
+    };
+    let mut paths: Vec<&str> = Vec::new();
+    let (mut edited, mut ran, mut used): (Vec<&str>, Vec<&Cell>, Vec<&str>) =
+        (Vec::new(), Vec::new(), Vec::new());
+    for &i in calls {
+        let c = &cells[i];
+        let (verb, arg) = verb_and_argument(&c.title);
+        let part = match verb {
+            "read" => {
+                let path = strip_lines(arg);
+                if !paths.contains(&path) {
+                    paths.push(path);
+                }
+                Part::Explored
+            }
+            "glob" | "grep" => {
+                explored.searches += 1;
+                Part::Explored
+            }
+            "fetch" => {
+                explored.pages += 1;
+                Part::Explored
+            }
+            "edit" | "write" => {
+                if !edited.contains(&arg) {
+                    edited.push(arg);
+                }
+                Part::Edited
+            }
+            "bash" => {
+                ran.push(c);
+                Part::Ran
+            }
+            v => {
+                let v = match v {
+                    "todo" => "the plan",
+                    "ask" => "a question",
+                    v => v,
+                };
+                if !used.contains(&v) {
+                    used.push(v);
+                }
+                Part::Used
+            }
+        };
+        if !order.contains(&part) {
+            order.push(part);
+        }
+    }
+    explored.files = paths.len();
+    let words: Vec<String> = order
+        .iter()
+        .map(|part| match part {
+            Part::Explored => format!("Explored {}", explored.counts()),
+            Part::Edited => match edited.as_slice() {
+                [one] => format!("Edited {one}"),
+                many => format!("Edited {} files", many.len()),
+            },
+            Part::Ran => match ran.as_slice() {
+                [one] => match one.label.as_deref().map(str::trim) {
+                    Some(label) if !label.is_empty() => label.to_string(),
+                    _ => format!("Ran {}", verb_and_argument(&one.title).1),
+                },
+                many => format!("Ran {} commands", many.len()),
+            },
+            Part::Used => match used.as_slice() {
+                ["the plan"] => "Updated the plan".into(),
+                ["a question"] => "Asked a question".into(),
+                [one] => format!("Used {one}"),
+                many => format!("Used {} tools", many.len()),
+            },
+        })
+        .collect();
+    let mut title = String::new();
+    for (n, w) in words.iter().enumerate() {
+        if n > 0 {
+            title += ", ";
+            let mut cs = w.chars();
+            if let Some(first) = cs.next() {
+                title.extend(first.to_lowercase());
+                title += cs.as_str();
+            }
+        } else {
+            title += w;
+        }
+    }
+    cut_title(&title)
+}
+
+/// Assistant text narrates when a tool call follows it in the same answer: the next cell
+/// that is not reasoning is a tool cell.
+fn narrates(cells: &[Cell], i: usize) -> bool {
+    cells[i + 1..]
+        .iter()
+        .find(|c| c.kind != CellKind::Thinking)
+        .is_some_and(|c| c.kind == CellKind::Tool)
+}
+
+/// Reasoning belongs to the step of the calls after it in the same answer: the next cell
+/// that is not reasoning is a tool cell, or there is none yet (it streams).
+fn reasons_for_calls(cells: &[Cell], i: usize) -> bool {
+    cells[i + 1..]
+        .iter()
+        .find(|c| c.kind != CellKind::Thinking)
+        .is_none_or(|c| c.kind == CellKind::Tool)
+}
+
+/// A step being gathered.
+struct Gathering {
+    narration: Option<Narration>,
+    cells: Vec<usize>,
+    task: bool,
+}
+
+/// The transcript as steps (Settings › Tool steps › Steps, the default; ui-spec.md 5.20).
+///
+/// - A progress note starts a step it titles. Assistant text followed by a tool call in
+///   the same answer stays prose and starts a step titled by its first sentence; other
+///   assistant text (the answer) is prose and ends the step before it.
+/// - Tool calls join the open step, or start one titled from the calls. A `task` call is
+///   a step of its own, titled by its description.
+/// - Reasoning followed by calls (or by nothing yet: it streams) joins the open step;
+///   reasoning before a narration joins the step that the narration starts; reasoning
+///   before the answer, or anything else, is a row of its own.
+/// - The user's message, a notice, a report and a divider end the open step and are rows
+///   of their own. A step narrated by text that got no call is dropped (its prose stays).
+/// - The last step is live while the session is `busy`, and any step is while one of its
+///   cells streams; waiting while one of its calls waits for approval (`first_pending`).
+///   A finished step whose last call failed is failed.
+///
+/// Computed once per change of cells (cache it by `AppState::generation`).
+pub fn steps(cells: &[Cell], first_pending: Option<&Pending>, busy: bool) -> Vec<StepRow> {
+    let mut rows: Vec<StepRow> = Vec::new();
+    let mut open: Option<Gathering> = None;
+    // Reasoning not yet in a step.
+    let mut loose: Vec<usize> = Vec::new();
+    let close = |open: &mut Option<Gathering>, rows: &mut Vec<StepRow>| {
+        if let Some(g) = open.take()
+            && let Some(step) = finish(cells, g, first_pending)
+        {
+            rows.push(StepRow::Step(step));
+        }
+    };
+    let flush = |loose: &mut Vec<usize>, rows: &mut Vec<StepRow>| {
+        rows.extend(loose.drain(..).map(StepRow::Cell));
+    };
+    for (i, c) in cells.iter().enumerate() {
+        match c.kind {
+            CellKind::Note => {
+                close(&mut open, &mut rows);
+                open = Some(Gathering {
+                    narration: Some(Narration::Note(i)),
+                    cells: std::mem::take(&mut loose),
+                    task: false,
+                });
+            }
+            CellKind::Assistant if narrates(cells, i) => {
+                close(&mut open, &mut rows);
+                rows.push(StepRow::Cell(i));
+                open = Some(Gathering {
+                    narration: Some(Narration::Text(i)),
+                    cells: std::mem::take(&mut loose),
+                    task: false,
+                });
+            }
+            CellKind::Thinking => match open.as_mut() {
+                Some(g) if reasons_for_calls(cells, i) => g.cells.push(i),
+                _ => loose.push(i),
+            },
+            CellKind::Tool if verb_and_argument(&c.title).0 == TASK => {
+                close(&mut open, &mut rows);
+                let mut trace = std::mem::take(&mut loose);
+                trace.push(i);
+                open = Some(Gathering {
+                    narration: None,
+                    cells: trace,
+                    task: true,
+                });
+                close(&mut open, &mut rows);
+            }
+            CellKind::Tool => match open.as_mut() {
+                Some(g) => g.cells.push(i),
+                None => {
+                    let mut trace = std::mem::take(&mut loose);
+                    trace.push(i);
+                    open = Some(Gathering {
+                        narration: None,
+                        cells: trace,
+                        task: false,
+                    });
+                }
+            },
+            CellKind::User
+            | CellKind::Assistant
+            | CellKind::Notice(_)
+            | CellKind::Report
+            | CellKind::Divider => {
+                close(&mut open, &mut rows);
+                flush(&mut loose, &mut rows);
+                rows.push(StepRow::Cell(i));
+            }
+        }
+    }
+    close(&mut open, &mut rows);
+    flush(&mut loose, &mut rows);
+    if busy
+        && let Some(StepRow::Step(step)) = rows.last_mut()
+        && step.state != StepState::Waiting
+    {
+        step.state = StepState::Live;
+    }
+    rows
+}
+
+/// A gathered step with its title, counts and state; `None` for text that got no call.
+fn finish(cells: &[Cell], g: Gathering, first_pending: Option<&Pending>) -> Option<Step> {
+    let calls: Vec<usize> = g
+        .cells
+        .iter()
+        .copied()
+        .filter(|&i| cells[i].kind == CellKind::Tool)
+        .collect();
+    if calls.is_empty() && matches!(g.narration, Some(Narration::Text(_)) | None) {
+        return None;
+    }
+    let title = match g.narration {
+        Some(n) => step_title(&cells[n.cell()].text),
+        None if g.task => {
+            let arg = verb_and_argument(&cells[calls[0]].title).1;
+            cut_title(if arg.is_empty() { "Sub-agent" } else { arg })
+        }
+        None => calls_title(cells, &calls),
+    };
+    let elapsed_ms = g
+        .cells
+        .iter()
+        .map(|&i| {
+            let c = &cells[i];
+            match c.kind {
+                CellKind::Tool => c.summary.as_ref().map_or(0, |s| s.elapsed_ms),
+                _ => c.elapsed_ms.unwrap_or(0),
+            }
+        })
+        .sum();
+    let states: Vec<ToolState> = calls
+        .iter()
+        .map(|&i| tool_state(&cells[i], first_pending))
+        .collect();
+    let streaming = g
+        .narration
+        .map(Narration::cell)
+        .into_iter()
+        .chain(g.cells.iter().copied())
+        .any(|i| cells[i].streaming);
+    let state = if states.contains(&ToolState::Waiting) {
+        StepState::Waiting
+    } else if streaming {
+        StepState::Live
+    } else if states.last() == Some(&ToolState::Failed) {
+        StepState::Failed
+    } else {
+        StepState::Done
+    };
+    Some(Step {
+        narration: g.narration,
+        cells: g.cells,
+        title,
+        actions: calls.len(),
+        elapsed_ms,
+        state,
+        task: g.task,
+    })
+}
+
+// ---------------------------------------------------------------------------------------
 // Panes (4.5)
 
 /// The classes of window width of 4.5, by the width of the window's content.
@@ -418,9 +872,9 @@ mod tests {
         AppState::new(&snap, false)
     }
 
-    /// Step outcomes: still running, finished well, failed, denied.
+    /// Outcome outcomes: still running, finished well, failed, denied.
     #[derive(Clone, Copy)]
-    enum Step {
+    enum Outcome {
         Runs,
         Ok(u32),
         Fails,
@@ -428,7 +882,7 @@ mod tests {
     }
 
     /// Cells as the session state builds them from events.
-    fn cells(steps: &[(&str, Step)]) -> Vec<Cell> {
+    fn cells(steps: &[(&str, Outcome)]) -> Vec<Cell> {
         let mut s = state();
         for (i, (title, step)) in steps.iter().enumerate() {
             if *title == "note" {
@@ -443,10 +897,10 @@ mod tests {
                 label: None,
             });
             let (ok, tokens, detail) = match step {
-                Step::Runs => continue,
-                Step::Ok(t) => (true, *t, None),
-                Step::Fails => (false, 0, Some("exit 2")),
-                Step::Denied => (false, 0, Some("denied")),
+                Outcome::Runs => continue,
+                Outcome::Ok(t) => (true, *t, None),
+                Outcome::Fails => (false, 0, Some("exit 2")),
+                Outcome::Denied => (false, 0, Some("denied")),
             };
             s.apply(&Event::ToolFinished {
                 call,
@@ -497,8 +951,8 @@ mod tests {
 
     #[test]
     fn read_only_steps_fold_as_section_5_20_says() {
-        use Step::*;
-        let cases: &[(&[(&str, Step)], &str)] = &[
+        use Outcome::*;
+        let cases: &[(&[(&str, Outcome)], &str)] = &[
             // Two or more finished read-only steps fold.
             (&[("read a.rs", Ok(10)), ("grep foo", Ok(5))], "g2"),
             (&[("read a.rs", Ok(10))], "c"),
@@ -548,13 +1002,16 @@ mod tests {
         }
     }
 
-    fn titles<'a>(steps: &[(&'a str, Step)]) -> Vec<&'a str> {
+    fn titles<'a>(steps: &[(&'a str, Outcome)]) -> Vec<&'a str> {
         steps.iter().map(|s| s.0).collect()
     }
 
     #[test]
     fn a_step_that_waits_for_approval_is_not_folded() {
-        let cells = cells(&[("read a.rs", Step::Ok(1)), ("fetch x.org", Step::Runs)]);
+        let cells = cells(&[
+            ("read a.rs", Outcome::Ok(1)),
+            ("fetch x.org", Outcome::Runs),
+        ]);
         let pending = approval();
         assert_eq!(shape(&rows(&cells, Some(&pending))), "c c");
         assert_eq!(tool_state(&cells[1], Some(&pending)), ToolState::Waiting);
@@ -572,7 +1029,7 @@ mod tests {
 
     #[test]
     fn groups_count_files_searches_and_pages() {
-        use Step::*;
+        use Outcome::*;
         let steps = cells(&[
             ("read src/lib.rs:1-150", Ok(1400)),
             ("read src/lib.rs:150-212", Ok(600)),
@@ -601,7 +1058,7 @@ mod tests {
         assert_eq!(g.counts(), "1 file, 1 search");
     }
 
-    fn cells_group(steps: &[(&str, Step)]) -> ToolGroup {
+    fn cells_group(steps: &[(&str, Outcome)]) -> ToolGroup {
         match rows(&cells(steps), None).remove(0) {
             Row::Group(g) => g,
             Row::Cell(_) => panic!("not a group"),
@@ -610,7 +1067,7 @@ mod tests {
 
     #[test]
     fn tool_rows_state_their_outcome() {
-        use Step::*;
+        use Outcome::*;
         let cells = cells(&[
             ("read a.rs", Ok(1432)),
             ("bash cargo test", Fails),
@@ -798,5 +1255,142 @@ mod tests {
                 "{area:?} {cell:?}"
             );
         }
+    }
+
+    // -- Steps ----------------------------------------------------------------------
+
+    fn steps_fixture_path() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/ui/steps.json")
+    }
+
+    /// A cell from a case of `steps.json`.
+    fn case_cell(v: &serde_json::Value) -> Cell {
+        let text = |k: &str| v[k].as_str().unwrap_or("").to_string();
+        let kind = match v["kind"].as_str().unwrap() {
+            "user" => CellKind::User,
+            "assistant" => CellKind::Assistant,
+            "thinking" => CellKind::Thinking,
+            "note" => CellKind::Note,
+            "tool" => CellKind::Tool,
+            "notice" => CellKind::Notice(Level::Info),
+            "report" => CellKind::Report,
+            "divider" => CellKind::Divider,
+            k => panic!("kind {k}"),
+        };
+        let mut c = Cell::new(kind, text("text"));
+        c.title = text("title");
+        c.label = v["label"].as_str().map(String::from);
+        c.streaming = v["streaming"].as_bool().unwrap_or(false);
+        c.elapsed_ms = v["elapsed_ms"].as_u64();
+        c.summary = v.get("summary").map(|s| ToolSummary {
+            ok: s["ok"].as_bool().unwrap(),
+            title: c.title.clone(),
+            detail: s["detail"].as_str().map(String::from),
+            elapsed_ms: s["elapsed_ms"].as_u64().unwrap_or(0),
+            ..Default::default()
+        });
+        c
+    }
+
+    fn row_json(r: &StepRow) -> serde_json::Value {
+        use serde_json::json;
+        match r {
+            StepRow::Cell(i) => json!({ "cell": i }),
+            StepRow::Step(s) => {
+                let mut v = json!({
+                    "cells": s.cells,
+                    "title": s.title,
+                    "actions": s.actions,
+                    "elapsed_ms": s.elapsed_ms,
+                    "state": s.state.as_str(),
+                    "meta": s.meta(None),
+                });
+                match s.narration {
+                    Some(Narration::Note(i)) => v["narration"] = json!({ "note": i }),
+                    Some(Narration::Text(i)) => v["narration"] = json!({ "text": i }),
+                    None => {}
+                }
+                if s.task {
+                    v["task"] = json!(true);
+                }
+                json!({ "step": v })
+            }
+        }
+    }
+
+    /// `tests/fixtures/ui/steps.json`: every case's rows are what `steps` gives for its
+    /// cells. `LOW_BLESS=1` writes them.
+    #[test]
+    fn steps_json() {
+        let path = steps_fixture_path();
+        let mut doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let bless = std::env::var_os("LOW_BLESS").is_some();
+        let mut wrong = Vec::new();
+        for case in doc["cases"].as_array_mut().unwrap() {
+            let cells: Vec<Cell> = case["cells"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(case_cell)
+                .collect();
+            let pending = case["approval"].as_bool().unwrap_or(false).then(approval);
+            let busy = case["busy"].as_bool().unwrap_or(false);
+            let rows: Vec<serde_json::Value> = steps(&cells, pending.as_ref(), busy)
+                .iter()
+                .map(row_json)
+                .collect();
+            let rows = serde_json::Value::Array(rows);
+            if bless {
+                case["rows"] = rows;
+            } else if case["rows"] != rows {
+                wrong.push(format!(
+                    "{}: want {}\n got {}",
+                    case["name"], case["rows"], rows
+                ));
+            }
+        }
+        if bless {
+            let text = serde_json::to_string_pretty(&doc).unwrap() + "\n";
+            std::fs::write(&path, text).unwrap();
+        }
+        assert!(
+            wrong.is_empty(),
+            "steps.json differs (LOW_BLESS=1 cargo test -p low-view steps_json):\n{}",
+            wrong.join("\n")
+        );
+    }
+
+    #[test]
+    fn titles_are_first_sentences_cut_at_a_word() {
+        assert_eq!(
+            step_title("Checking the lexer. Then tests."),
+            "Checking the lexer"
+        );
+        assert_eq!(step_title("Is it `peek()`? Maybe."), "Is it peek()?");
+        assert_eq!(
+            step_title("Reading src/lib.rs now"),
+            "Reading src/lib.rs now"
+        );
+        assert_eq!(step_title("Plan:\nfirst this"), "Plan");
+        assert_eq!(step_title("e.g. this"), "e.g");
+        let long = "word ".repeat(30);
+        let t = step_title(&long);
+        assert!(t.ends_with('…') && t.chars().count() <= 80, "{t}");
+        assert!(!t.contains("word…") || t.ends_with("word…"));
+    }
+
+    #[test]
+    fn the_chip_counts_the_to_do_in_progress() {
+        let todo = |s| low_types::Todo {
+            text: "x".into(),
+            status: s,
+        };
+        use low_types::TodoStatus::*;
+        assert_eq!(
+            todo_chip(&[todo(Done), todo(InProgress), todo(Pending)]),
+            Some((2, 3))
+        );
+        assert_eq!(todo_chip(&[todo(Done)]), None);
     }
 }

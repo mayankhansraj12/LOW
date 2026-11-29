@@ -111,7 +111,10 @@ pub fn clean(text: &str) -> Cow<'_, str> {
 }
 
 impl Cell {
-    fn new(kind: CellKind, text: impl Into<String>) -> Self {
+    /// A cell of `kind` with `text` as the views can show it ([`clean`]; a user's text is
+    /// kept as typed). Frontends get cells from [`AppState`]; this is for tests and
+    /// parity vectors.
+    pub fn new(kind: CellKind, text: impl Into<String>) -> Self {
         let mut text = text.into();
         if kind != CellKind::User
             && let Cow::Owned(t) = clean(&text)
