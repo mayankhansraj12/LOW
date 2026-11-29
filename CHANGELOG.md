@@ -54,6 +54,21 @@ All notable changes to LOW are documented here. The format follows
   `read_redraws_per_s`).
 
 ### Added
+- **Narration and caching, the groundwork.** The protocol carries progress notes (cells of
+  kind `note`, `Event::BlockStart.note`, `Shown.notes`) and command labels (`label` on
+  tool cells and `Event::ToolStarted`); usage records say what each request was expected
+  to read from the cache and why it missed (`cache_expect`, `cache_miss`), and a turn's
+  totals its cached share (`cached_pct`). Requests carry the system prompt in two cached
+  parts, the reasoning display and the cache plan, and a control message can change the
+  effort without touching the cached prefix. The transcript's titled steps are
+  `low_view::group::steps`, with the parity cases of `tests/fixtures/ui/steps.json`.
+- **New settings.** `[ui] reasoning` (`notes`, `summaries`, `off`), `[ui] intro` and
+  `[app] intro` (the launch animation: `once`, `always`, `never`), `[app] motion` (`auto`,
+  `full`, `balanced`, `reduced`), `[cache] stable_ttl` and `tail_ttl` (`5m`, `1h`), and
+  `[agent] narrate`; both apps' Settings show them. Tool steps' "Grouped" is now
+  "Steps".
+- **The brand row** at the top of both apps' sidebars, a status named "LOW" whose value is
+  its light in words ("1 session needs you").
 - **Allow everything, the groundwork.** A fifth permission mode, `allow-all` (aliases
   `bypass`, `yolo`), taken by a session only in a project where the user confirmed it
   once (kept in `<state>/acks.toml`), and never a default: `permissions.default_mode =
