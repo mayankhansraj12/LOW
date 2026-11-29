@@ -1,18 +1,26 @@
 //! Tool rows, cards and groups (ui-spec.md 5.20).
 //!
 //! A row is `tool_row` high: the state's glyph in a column 16 wide, the verb in
-//! `code_small` and the `tool` colour, the argument (cut in the middle when it is a path),
-//! the details, and a chevron when there is output to show. Open, it is a card: the row as
+//! `code_small` and the neutral `tool` colour, the argument in `quiet` (cut in the middle
+//! when it is a path), the details in `text_muted`, and a chevron when there is output to
+//! show. The log stays quiet (plan-frontier 1.2): a failure is a cross in `error_quiet`
+//! with its details in `text_muted`, and counts like `+18 −4` are in the quiet diff colours
+//! until the row is hovered. When a row's state changes on screen its glyph cross-fades
+//! with a 1.15 to 1 pop (1.7 #10); the chevron turns as the disclosure's does. Open, it is a card: the row as
 //! a header 32 high, the output in `code_small` `text_muted` (at most 12 lines high, then it
 //! scrolls), and a foot when only part of it shows or it was capped. A running tool that
-//! prints shows its last 6 lines; one that fails stays open with its last 12; `edit` and
-//! `write` stay closed. Read-only steps fold into an "explored" group row
+//! prints shows its last 6 lines. A failure stays closed while the turn goes on (the agent
+//! handled it); it opens by itself with its last 12 lines only when it is the last action of
+//! a turn that ended in failure, or the user's own `!` command (the failure rule of
+//! plan-frontier 1.2). `edit` and `write` stay closed. Read-only steps fold into an "explored" group row
 //! ([`low_view::group`]), which opens to list its steps, indented 24.
 
 use crate::ui::a11y::names;
-use crate::ui::icons::{self, Glyph, Icon};
+use crate::ui::icons::{self, Glyph};
+use crate::ui::motion::Motion;
 use crate::ui::theme::{self, Colors32, Fit, Look, Type};
 use crate::ui::widgets::diff::DiffView;
+use crate::ui::widgets::disclosure::paint_chevron;
 use crate::ui::widgets::{Button, focus_ring_inside, state};
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{
@@ -78,8 +86,15 @@ pub fn state_of(cell: &Cell, first_pending: Option<&low_types::Pending>) -> Tool
 }
 
 /// How much of a tool cell shows: the user's choice when they made one, else the rules of
-/// 5.20 for its state, and every card open with Settings › Tool steps › Open.
-pub fn open_of(cell: &Cell, state: ToolState, user: Option<bool>, steps: ToolSteps) -> Open {
+/// 5.20 for its state, and every card open with Settings › Tool steps › Open. `loud`: a
+/// failure here is the user's to handle ([`failure_is_loud`]), so it opens.
+pub fn open_of(
+    cell: &Cell,
+    state: ToolState,
+    user: Option<bool>,
+    steps: ToolSteps,
+    loud: bool,
+) -> Open {
     let output = !cell.text.trim().is_empty();
     match user {
         Some(true) if output => return Open::Full,
@@ -99,9 +114,42 @@ pub fn open_of(cell: &Cell, state: ToolState, user: Option<bool>, steps: ToolSte
     let l = &low_view::Tokens::get().limits;
     match state {
         ToolState::Running | ToolState::Waiting => Open::Tail(l.tool_live_lines),
-        ToolState::Failed => Open::Tail(l.tool_failed_lines),
+        ToolState::Failed if loud => Open::Tail(l.tool_failed_lines),
         _ => Open::Closed,
     }
+}
+
+/// Whether a failure of tool cell `i` is the user's to handle (plan-frontier 1.2): the
+/// user's own `!` command, or the last action of a turn that ended in failure (an error
+/// after it in its turn, or the session's problem after the last turn).
+pub fn failure_is_loud(i: usize, state: &low_view::AppState) -> bool {
+    let cells = &state.cells;
+    let Some(cell) = cells.get(i) else {
+        return false;
+    };
+    if cell
+        .call
+        .as_deref()
+        .is_some_and(|c| c.starts_with("user-shell-"))
+    {
+        return true;
+    }
+    let rest = &cells[i + 1..];
+    let end = rest
+        .iter()
+        .position(|c| c.kind == low_view::CellKind::User)
+        .unwrap_or(rest.len());
+    let turn = &rest[..end];
+    if turn.iter().any(|c| c.kind == low_view::CellKind::Tool) {
+        return false;
+    }
+    let last_turn = end == rest.len();
+    if last_turn && state.busy {
+        return false;
+    }
+    turn.iter()
+        .any(|c| c.kind == low_view::CellKind::Notice(low_types::Level::Error))
+        || (last_turn && state.problem.is_some())
 }
 
 /// What a card's foot says.
@@ -279,7 +327,55 @@ fn glyph_of(state: ToolState, c: &Colors32) -> (Glyph, Color32) {
         ToolState::Failed => W::Failed,
         ToolState::Denied | ToolState::Stopped => W::Stopped,
     };
-    w.glyph(c)
+    match state {
+        // A failure the agent handled is a log line, not an alarm (plan-frontier 1.2).
+        ToolState::Failed => (Glyph::Cross, c.error_quiet),
+        _ => w.glyph(c),
+    }
+}
+
+/// The glyph of a row whose state changed on screen: the old one fading out under the new
+/// one, which pops from 1.15 to 1 over `fast_ms` (1.7 #10). The first time a row is drawn
+/// its glyph is still.
+fn paint_glyph(ui: &Ui, p: &egui::Painter, id: Id, state: ToolState, at: egui::Pos2, size: f32) {
+    let ctx = ui.ctx();
+    let c = theme::look(ui).colors();
+    let m = &low_view::Tokens::get().motion;
+    let key = id.with("low-glyph");
+    let (mut prev, mut cur, mut n) = ctx
+        .data(|d| d.get_temp::<(ToolState, ToolState, u32)>(key))
+        .unwrap_or((state, state, 0));
+    if cur != state {
+        (prev, cur, n) = (cur, state, n + 1);
+        ctx.data_mut(|d| d.insert_temp(key, (prev, cur, n)));
+    } else if n == 0 {
+        ctx.data_mut(|d| d.insert_temp(key, (prev, cur, n)));
+    }
+    let v = Motion::tween(
+        ctx,
+        key,
+        n as f32,
+        m.fast_ms,
+        low_view::motion::Curve::enter(),
+    );
+    let k = (1.0 - (n as f32 - v)).clamp(0.0, 1.0);
+    if k < 1.0 && prev != cur {
+        let (g, color) = glyph_of(prev, &c);
+        let mut old = p.clone();
+        old.set_opacity(p.opacity() * (1.0 - k));
+        icons::paint(&old, g, at, size, color);
+    }
+    // The pop, in steps of 0.05 so the icon cache holds a few sizes only.
+    let pop = m.pop_scale - (m.pop_scale - 1.0) * k;
+    let pop = if n == 0 {
+        1.0
+    } else {
+        (pop * 20.0).round() / 20.0
+    };
+    let (g, color) = glyph_of(cur, &c);
+    let mut new = p.clone();
+    new.set_opacity(p.opacity() * if n == 0 { 1.0 } else { k });
+    icons::paint(&new, g, at, size * pop, color);
 }
 
 /// The state as a word, for the row's accessible value.
@@ -342,9 +438,8 @@ pub fn row_paint(ui: &mut Ui, rect: Rect, f: &RowFacts<'_>, header: bool, id: Id
     let y = rect.center().y;
     let left = rect.left() + if header { HEADER_PAD_LEFT } else { 0.0 };
     let right = rect.right() - if header { HEADER_PAD_RIGHT } else { 0.0 };
-    let (glyph, color) = glyph_of(f.glyph, &c);
     let gs = t.size.fixed.status_glyph;
-    icons::paint(&p, glyph, pos2(left + GLYPH_COL / 2.0, y), gs, color);
+    paint_glyph(ui, &p, id, f.glyph, pos2(left + GLYPH_COL / 2.0, y), gs);
     let mut x = left + GLYPH_COL + t.space.sp8;
     let verb = look.layout(ui.ctx(), f.verb, Type::CodeSmall, c.tool, Fit::Extend);
     p.galley(pos2(x, y - verb.size().y / 2.0), verb.clone(), c.tool);
@@ -354,7 +449,7 @@ pub fn row_paint(ui: &mut Ui, rect: Rect, f: &RowFacts<'_>, header: bool, id: Id
     } else {
         right
     };
-    let details = details_galley(ui.ctx(), &look, f.details, f.glyph);
+    let details = details_galley(ui.ctx(), &look, f.details, f.glyph, st.hovered);
     let arg_room = (end - x - details.size().x - t.space.sp8).max(0.0);
     let arg_text = if f.path {
         look.elide_path(ui.ctx(), f.argument, Type::CodeSmall, arg_room)
@@ -365,10 +460,10 @@ pub fn row_paint(ui: &mut Ui, rect: Rect, f: &RowFacts<'_>, header: bool, id: Id
         ui.ctx(),
         arg_text,
         Type::CodeSmall,
-        c.text,
+        c.quiet,
         Fit::Truncate(arg_room),
     );
-    p.galley(pos2(x, y - arg.size().y / 2.0), arg.clone(), c.text);
+    p.galley(pos2(x, y - arg.size().y / 2.0), arg.clone(), c.quiet);
     if !f.argument.is_empty() {
         x += arg.size().x + t.space.sp8;
     }
@@ -378,17 +473,19 @@ pub fn row_paint(ui: &mut Ui, rect: Rect, f: &RowFacts<'_>, header: bool, id: Id
         c.text_muted,
     );
     if f.chevron {
-        let icon = if f.open {
-            Icon::ChevronDown
-        } else {
-            Icon::ChevronRight
-        };
-        icons::paint(
+        let turn = Motion::tween(
+            ui.ctx(),
+            id.with("low-chevron"),
+            f32::from(u8::from(f.open)),
+            t.motion.fast_ms,
+            low_view::motion::Curve::in_out(),
+        );
+        paint_chevron(
             &p,
-            icon,
             pos2(right - CHEVRON / 2.0, y),
             CHEVRON,
             c.text_disabled,
+            turn,
         );
     }
     if st.ring {
@@ -409,22 +506,32 @@ pub fn row_paint(ui: &mut Ui, rect: Rect, f: &RowFacts<'_>, header: bool, id: Id
     f.chevron && (resp.clicked() || keys)
 }
 
-/// The details in `small`: `text_muted`, or the state's colour for a failure or a wait;
-/// counts like `+18 −4` in the diff colours.
-fn details_galley(ctx: &Context, look: &Look, text: &str, state: ToolState) -> Arc<Galley> {
+/// The details in `small`: `text_muted` (a failure's "exit 101" too), or `warning` for a
+/// wait; counts like `+18 −4` in the quiet diff colours, in full when `hovered`.
+fn details_galley(
+    ctx: &Context,
+    look: &Look,
+    text: &str,
+    state: ToolState,
+    hovered: bool,
+) -> Arc<Galley> {
     let c = look.colors();
     let base = match state {
-        ToolState::Failed => c.error,
         ToolState::Waiting => c.warning,
         _ => c.text_muted,
+    };
+    let (add, del) = if hovered {
+        (c.diff_add, c.diff_del)
+    } else {
+        (c.diff_add_quiet, c.diff_del_quiet)
     };
     let mut job = LayoutJob::default();
     let words: Vec<&str> = text.split(' ').collect();
     for (i, w) in words.iter().enumerate() {
         let color = if is_count(w, '+') {
-            c.diff_add
+            add
         } else if is_count(w, '−') || is_count(w, '-') {
-            c.diff_del
+            del
         } else {
             base
         };
@@ -751,29 +858,89 @@ mod tests {
         let g = ToolSteps::Grouped;
         let running = tool("bash cargo test", "a\nb\n", true, None);
         assert_eq!(
-            open_of(&running, ToolState::Running, None, g),
+            open_of(&running, ToolState::Running, None, g, false),
             Open::Tail(6)
         );
         let failed = tool("bash cargo test", "a\n", false, Some(false));
-        assert_eq!(open_of(&failed, ToolState::Failed, None, g), Open::Tail(12));
-        let done = tool("bash ls", "a\n", false, Some(true));
-        assert_eq!(open_of(&done, ToolState::Done, None, g), Open::Closed);
-        assert_eq!(open_of(&done, ToolState::Done, Some(true), g), Open::Full);
+        // A failure the agent handled stays closed; one the user must handle opens.
         assert_eq!(
-            open_of(&failed, ToolState::Failed, Some(false), g),
+            open_of(&failed, ToolState::Failed, None, g, false),
+            Open::Closed
+        );
+        assert_eq!(
+            open_of(&failed, ToolState::Failed, None, g, true),
+            Open::Tail(12)
+        );
+        let done = tool("bash ls", "a\n", false, Some(true));
+        assert_eq!(
+            open_of(&done, ToolState::Done, None, g, false),
+            Open::Closed
+        );
+        assert_eq!(
+            open_of(&done, ToolState::Done, Some(true), g, false),
+            Open::Full
+        );
+        assert_eq!(
+            open_of(&failed, ToolState::Failed, Some(false), g, true),
             Open::Closed
         );
         let edit = tool("edit src/a.rs", "@@ -1 +1 @@\n", false, Some(false));
-        assert_eq!(open_of(&edit, ToolState::Failed, None, g), Open::Closed);
         assert_eq!(
-            open_of(&done, ToolState::Done, None, ToolSteps::Open),
+            open_of(&edit, ToolState::Failed, None, g, true),
+            Open::Closed
+        );
+        assert_eq!(
+            open_of(&done, ToolState::Done, None, ToolSteps::Open, false),
             Open::Full
         );
         let quiet = tool("bash true", "", false, Some(true));
         assert_eq!(
-            open_of(&quiet, ToolState::Done, Some(true), g),
+            open_of(&quiet, ToolState::Done, Some(true), g, false),
             Open::Closed
         );
+    }
+
+    #[test]
+    fn a_failure_is_loud_only_when_the_user_must_handle_it() {
+        use low_types::{Event, Level, StopReason, TurnStats};
+        let started = |call: &str| Event::ToolStarted {
+            call: call.into(),
+            name: "bash".into(),
+            title: "bash cargo test".into(),
+        };
+        let failed = |call: &str| Event::ToolFinished {
+            call: call.into(),
+            summary: ToolSummary {
+                ok: false,
+                title: "bash cargo test".into(),
+                ..Default::default()
+            },
+        };
+        let end = Event::TurnFinished {
+            reason: StopReason::EndTurn,
+            stats: TurnStats::default(),
+        };
+        // The agent goes on after the failure: handled.
+        let mut s = low_view::AppState::new(&snapshot(), false);
+        s.apply(&started("a"));
+        s.apply(&failed("a"));
+        s.apply(&started("b"));
+        s.apply(&failed("b"));
+        assert!(!failure_is_loud(0, &s), "another action follows");
+        // The last action of a turn that ends in an error: the user's.
+        s.apply(&Event::Notice {
+            level: Level::Error,
+            text: "the model stopped".into(),
+        });
+        s.apply(&end);
+        assert!(failure_is_loud(1, &s));
+        assert!(!failure_is_loud(0, &s));
+        // The user's own `!` command: always theirs.
+        let mut s = low_view::AppState::new(&snapshot(), false);
+        s.busy = false;
+        s.apply(&started("user-shell-1"));
+        s.apply(&failed("user-shell-1"));
+        assert!(failure_is_loud(0, &s));
     }
 
     #[test]

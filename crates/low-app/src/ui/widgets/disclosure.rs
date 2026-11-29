@@ -21,7 +21,7 @@ const CHEVRON: f32 = 12.0;
 
 /// The chevron turned `turn` of the way from right (0) to down (1): `chevron_right`'s path
 /// on the 16 grid, rotated about its centre. At rest it is the icon itself.
-fn paint_chevron(p: &Painter, center: Pos2, size: f32, color: Color32, turn: f32) {
+pub(crate) fn paint_chevron(p: &Painter, center: Pos2, size: f32, color: Color32, turn: f32) {
     if turn <= 0.0 {
         return icons::paint(p, Icon::ChevronRight, center, size, color);
     }

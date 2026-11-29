@@ -422,9 +422,10 @@ fn a_chat_with_tools_and_approvals_has_the_expected_outline() {
         "item LOW",
     ];
     assert_eq!(got, want, "{got:#?}");
-    // The failed command's card stays open with its output; the edit's stays closed.
+    // The failed command was the agent's to handle (the turn went on to its answer): its
+    // row stays closed (plan-frontier 1.2), as the edit's does.
     let bash = h.get_by_role_and_label(Role::Button, "bash echo 1 failed; exit 101");
-    assert_eq!(bash.accesskit_node().data().is_expanded(), Some(true));
+    assert_eq!(bash.accesskit_node().data().is_expanded(), Some(false));
     let edit = h.get_by_role_and_label(Role::Button, "edit src/parse.rs");
     assert_eq!(edit.accesskit_node().data().is_expanded(), Some(false));
     // Opened, the edit's card shows its diff in the diff view (5.23).

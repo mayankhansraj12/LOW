@@ -1119,6 +1119,12 @@ impl Transcript {
             c.version.hash(&mut h);
             self.blocks.rev.get(&(r.first + i)).hash(&mut h);
         }
+        // A failure opens once its turn ends in failure, after it was laid out.
+        if let Row::Cell(i) = r.row
+            && cx.state.cells[i].kind == CellKind::Tool
+        {
+            tool::failure_is_loud(i, cx.state).hash(&mut h);
+        }
         matches!(cx.state.pending.front(), Some(Pending::Approval(_))).hash(&mut h);
         h.finish()
     }
@@ -1223,7 +1229,8 @@ impl Transcript {
             .get(&i)
             .copied()
             .or(c.expanded.then_some(true));
-        tool::open_of(c, st, user, steps)
+        let loud = st == group::ToolState::Failed && tool::failure_is_loud(i, state);
+        tool::open_of(c, st, user, steps, loud)
     }
 
     fn tool_layout(&self, i: usize, cx: &Cx<'_>, width: f32) -> tool::ToolLayout {
