@@ -11,9 +11,9 @@ use super::action::Effect;
 use super::model::{AppModel, Route};
 use crate::usage::{self as words, ChartMetric};
 use low_types::{
-    ExportFormat, ExportWhat, JobEvent, JobId, Level, PriceList, PricesUpdated, SessionId,
-    SessionStatus, UsageExported, UsageGroup, UsageKind, UsagePage, UsageQuery, UsageRange,
-    UsageRecordsQuery, UsageRow, UsageSummary,
+    ExportFormat, ExportWhat, JobEvent, JobId, Level, PriceList, PricesUpdated, SeriesBy,
+    SeriesUnit, SessionId, SessionStatus, UsageExported, UsageGroup, UsageKind, UsagePage,
+    UsageQuery, UsageRange, UsageRecordsQuery, UsageRow, UsageSummary,
 };
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -32,16 +32,19 @@ pub enum Column {
     Requests,
     Read,
     Written,
+    /// The share of the input read from the cache.
+    Cached,
     Time,
     Cost,
 }
 
 impl Column {
-    pub const ALL: [Column; 6] = [
+    pub const ALL: [Column; 7] = [
         Column::Name,
         Column::Requests,
         Column::Read,
         Column::Written,
+        Column::Cached,
         Column::Time,
         Column::Cost,
     ];
@@ -50,8 +53,9 @@ impl Column {
         match self {
             Column::Name => "Name",
             Column::Requests => "Requests",
-            Column::Read => "Read",
-            Column::Written => "Written",
+            Column::Read => "Input",
+            Column::Written => "Output",
+            Column::Cached => "Cached",
             Column::Time => "Time",
             Column::Cost => "Cost",
         }
@@ -176,6 +180,13 @@ pub struct UsageModel {
     pub records_loading: bool,
     /// The filters' choices seen so far.
     pub known: Known,
+    /// The stacked groups the legend hides, by key (`SeriesGroup::key`).
+    pub hidden: BTreeSet<String>,
+    /// The range before a bar, a drag or a day narrowed it: Esc goes back to it.
+    pub undo: Option<Narrowed>,
+    /// "All" by the day was refused (a history longer than the host draws by the day):
+    /// "All" is asked in the host's own unit from then on.
+    pub all_by_day_refused: bool,
     /// The question in flight, and whether another is due once it is answered.
     asked: Option<UsageQuery>,
     again: bool,
@@ -239,6 +250,14 @@ fn sort_value(r: &UsageRow, c: Column, now: bool) -> f64 {
         Column::Requests => t.requests as f64,
         Column::Read => t.usage.prompt_total() as f64,
         Column::Written => t.usage.output as f64,
+        Column::Cached => {
+            let p = t.usage.prompt_total();
+            if p == 0 {
+                -1.0
+            } else {
+                t.usage.cache_read as f64 / p as f64
+            }
+        }
         Column::Time => t.wall_ms as f64,
         Column::Cost => {
             let c = if now {
@@ -249,6 +268,15 @@ fn sort_value(r: &UsageRow, c: Column, now: bool) -> f64 {
             c.or(t.api_equiv_usd).unwrap_or(0.0)
         }
     }
+}
+
+/// The range a narrowing replaced.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Narrowed {
+    pub range: Option<UsageRange>,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub unit: Option<SeriesUnit>,
 }
 
 /// What the user did on the page, or how it was reached.
@@ -274,8 +302,22 @@ pub enum UsageAction {
     Kind(Option<UsageKind>),
     /// "Current prices".
     Reprice(bool),
-    /// The chart's Cost or Tokens.
+    /// The chart's metric: Cost, Tokens, Cache or Requests (also a tile's click).
     Metric(ChartMetric),
+    /// The chart's stacking; `None`: not stacked.
+    Stack(Option<SeriesBy>),
+    /// A legend entry: show or hide that group (`SeriesGroup::key`).
+    Series(String),
+    /// A drag over the bars, from one bucket to another (indices of
+    /// [`crate::usage::chart_series`]): the range narrows to them.
+    Span {
+        first: usize,
+        last: usize,
+    },
+    /// A day of "When you work" picked: the range narrows to it.
+    Day(String),
+    /// Esc after a narrowing: the range it replaced.
+    Undo,
     /// A header click.
     Sort(Column),
     /// "Show more".
@@ -410,6 +452,37 @@ pub(crate) fn reduce(m: &mut AppModel, a: UsageAction) -> Vec<Effect> {
             u.metric = metric;
             Vec::new()
         }
+        UsageAction::Stack(by) => {
+            u.hidden.clear();
+            filter(u, now, |q| q.series_by = by)
+        }
+        UsageAction::Series(key) => {
+            if !u.hidden.remove(&key) {
+                u.hidden.insert(key);
+            }
+            Vec::new()
+        }
+        UsageAction::Span { first, last } => {
+            let (a, b) = (first.min(last), first.max(last));
+            match bucket_span(u, a, b) {
+                Some((from, to)) => narrow(u, now, from, to),
+                None => Vec::new(),
+            }
+        }
+        UsageAction::Day(day) => match words::bucket_days(&day) {
+            Some((from, to)) => narrow(u, now, from, to),
+            None => Vec::new(),
+        },
+        UsageAction::Undo => match u.undo.take() {
+            Some(n) => {
+                u.query.range = n.range;
+                u.query.from = n.from;
+                u.query.to = n.to;
+                u.query.unit = n.unit;
+                ask(u, now)
+            }
+            None => Vec::new(),
+        },
         UsageAction::Sort(column) => {
             u.sort = match u.sort {
                 Some(s) if s.column == column => Some(Sort {
@@ -436,17 +509,10 @@ pub(crate) fn reduce(m: &mut AppModel, a: UsageAction) -> Vec<Effect> {
             Vec::new()
         }
         UsageAction::Row(key) => row(u, now, key),
-        UsageAction::Bar(i) => {
-            let key = u
-                .summary
-                .as_ref()
-                .and_then(|s| s.series.get(i))
-                .map(|p| p.key.clone());
-            match key.and_then(|k| words::bucket_days(&k)) {
-                Some((from, to)) => set_days(u, now, from, to),
-                None => Vec::new(),
-            }
-        }
+        UsageAction::Bar(i) => match bucket_span(u, i, i) {
+            Some((from, to)) => narrow(u, now, from, to),
+            None => Vec::new(),
+        },
         UsageAction::Back => {
             u.session = None;
             u.records = None;
@@ -511,17 +577,63 @@ pub(crate) fn reduce(m: &mut AppModel, a: UsageAction) -> Vec<Effect> {
     }
 }
 
+/// A range, and the bars it is asked by: hours for today, days for a year and for all
+/// (the calendar; the chart draws them as weeks), else the host's choice.
 fn set_range(u: &mut UsageModel, r: UsageRange) {
     u.query.range = Some(r);
     u.query.from = None;
     u.query.to = None;
+    u.query.unit = match r {
+        UsageRange::Day => Some(SeriesUnit::Hour),
+        UsageRange::Year => Some(SeriesUnit::Day),
+        UsageRange::All if !u.all_by_day_refused => Some(SeriesUnit::Day),
+        _ => None,
+    };
+    u.undo = None;
 }
 
+/// Days from `from` to `to`: by the hour up to two days.
 fn set_days(u: &mut UsageModel, now: f64, from: String, to: String) -> Vec<Effect> {
+    u.query.unit = match words::days_in(&from, &to) {
+        Some(1..=2) => Some(SeriesUnit::Hour),
+        _ => None,
+    };
     u.query.range = None;
     u.query.from = Some(from);
     u.query.to = Some(to);
     ask(u, now)
+}
+
+/// Narrow to the days `from` to `to`, keeping what it replaces for Esc (the first
+/// narrowing's: Esc goes back to where the narrowing started). The same days ask nothing.
+fn narrow(u: &mut UsageModel, now: f64, from: String, to: String) -> Vec<Effect> {
+    let same = u.query.from.as_deref() == Some(from.as_str())
+        && u.query.to.as_deref() == Some(to.as_str());
+    if same {
+        return Vec::new();
+    }
+    if u.undo.is_none() {
+        u.undo = Some(Narrowed {
+            range: u.query.range,
+            from: u.query.from.clone(),
+            to: u.query.to.clone(),
+            unit: u.query.unit,
+        });
+    }
+    set_days(u, now, from, to)
+}
+
+/// The first day of bucket `a` and the last of bucket `b` of the chart's series. None for
+/// hours: a range is whole days.
+fn bucket_span(u: &UsageModel, a: usize, b: usize) -> Option<(String, String)> {
+    let s = u.summary.as_ref()?;
+    let (series, unit) = words::chart_series(s);
+    if unit == SeriesUnit::Hour {
+        return None;
+    }
+    let (from, _) = words::bucket_days(&series.get(a)?.key)?;
+    let (_, to) = words::bucket_days(&series.get(b)?.key)?;
+    Some((from, to))
 }
 
 fn filter(u: &mut UsageModel, now: f64, set: impl FnOnce(&mut UsageQuery)) -> Vec<Effect> {
@@ -553,7 +665,7 @@ fn row(u: &mut UsageModel, now: f64, key: String) -> Vec<Effect> {
             filter(u, now, |q| q.kind = kind)
         }
         UsageGroup::Day | UsageGroup::Week | UsageGroup::Month => match words::bucket_days(&key) {
-            Some((from, to)) => set_days(u, now, from, to),
+            Some((from, to)) => narrow(u, now, from, to),
             None => Vec::new(),
         },
         UsageGroup::Session => {
@@ -614,7 +726,19 @@ pub(crate) fn done(m: &mut AppModel, o: UsageOutcome) -> Vec<Effect> {
                     u.error = None;
                     return start_import(u);
                 }
-                Err(e) => u.error = Some(e),
+                Err(e) => {
+                    // "All" by the day may be refused for a long history: ask it once more
+                    // in the host's unit, and so from now on.
+                    let all_by_day = asked.as_ref().is_some_and(|q| {
+                        q.range == Some(UsageRange::All) && q.unit == Some(SeriesUnit::Day)
+                    });
+                    if all_by_day && asked.as_ref() == Some(&u.query) {
+                        u.all_by_day_refused = true;
+                        u.query.unit = None;
+                        return ask(u, now);
+                    }
+                    u.error = Some(e)
+                }
             }
         }
         UsageOutcome::Records(r) => {
@@ -1155,6 +1279,118 @@ mod tests {
             m.toasts.back().map(|t| t.text.as_str()),
             Some("Exported 4 rows to /tmp/u.csv")
         );
+    }
+
+    #[test]
+    fn stacking_asks_by_group_and_the_legend_hides_without_asking() {
+        let mut m = shown();
+        let fx = act(&mut m, UsageAction::Stack(Some(SeriesBy::Model)));
+        assert_eq!(summaries(&fx)[0].series_by, Some(SeriesBy::Model));
+        answer(
+            &mut m,
+            UsageOutcome::Summary(Ok(summary("by_model_stacked"))),
+        );
+        assert_eq!(m.usage.summary.as_ref().unwrap().series_groups.len(), 4);
+        // The legend toggles a group, and asks nothing.
+        let key = "anthropic/claude-opus-5-5".to_string();
+        assert!(act(&mut m, UsageAction::Series(key.clone())).is_empty());
+        assert!(m.usage.hidden.contains(&key));
+        assert!(act(&mut m, UsageAction::Series(key.clone())).is_empty());
+        assert!(m.usage.hidden.is_empty());
+        // Another stacking shows every group again; the same asks nothing.
+        act(&mut m, UsageAction::Series(key.clone()));
+        let fx = act(&mut m, UsageAction::Stack(None));
+        assert_eq!(summaries(&fx)[0].series_by, None);
+        assert!(m.usage.hidden.is_empty());
+        answer(&mut m, UsageOutcome::Summary(Ok(summary("by_model"))));
+        assert!(act(&mut m, UsageAction::Stack(None)).is_empty());
+    }
+
+    #[test]
+    fn today_is_by_the_hour_and_a_year_by_the_day() {
+        let mut m = shown();
+        let fx = act(&mut m, UsageAction::Range(UsageRange::Day));
+        assert_eq!(summaries(&fx)[0].unit, Some(SeriesUnit::Hour));
+        answer(&mut m, UsageOutcome::Summary(Ok(summary("by_model"))));
+        let fx = act(&mut m, UsageAction::Range(UsageRange::Year));
+        assert_eq!(summaries(&fx)[0].unit, Some(SeriesUnit::Day));
+        answer(&mut m, UsageOutcome::Summary(Ok(summary("by_model"))));
+        let fx = act(&mut m, UsageAction::Range(UsageRange::Month));
+        assert_eq!(summaries(&fx)[0].unit, None);
+        answer(&mut m, UsageOutcome::Summary(Ok(summary("by_model"))));
+        // "All" by the day, refused for a long history: asked once more in the host's unit,
+        // and so from then on.
+        let fx = act(&mut m, UsageAction::Range(UsageRange::All));
+        assert_eq!(summaries(&fx)[0].unit, Some(SeriesUnit::Day));
+        let fx = answer(
+            &mut m,
+            UsageOutcome::Summary(Err(
+                "usage.summary: days need a range of at most 731 days".into()
+            )),
+        );
+        let q = &summaries(&fx)[0];
+        assert_eq!((q.range, q.unit), (Some(UsageRange::All), None));
+        assert!(m.usage.error.is_none());
+        answer(&mut m, UsageOutcome::Summary(Ok(summary("by_model"))));
+        act(&mut m, UsageAction::Range(UsageRange::Week));
+        answer(&mut m, UsageOutcome::Summary(Ok(summary("by_model"))));
+        let fx = act(&mut m, UsageAction::Range(UsageRange::All));
+        assert_eq!(summaries(&fx)[0].unit, None);
+        // Another failure is shown.
+        let fx = answer(&mut m, UsageOutcome::Summary(Err("disk".into())));
+        assert!(fx.is_empty());
+        assert_eq!(m.usage.error.as_deref(), Some("disk"));
+    }
+
+    #[test]
+    fn a_drag_narrows_to_its_bars_and_esc_goes_back() {
+        let mut m = shown();
+        let fx = act(&mut m, UsageAction::Span { first: 4, last: 1 });
+        let q = &summaries(&fx)[0];
+        assert_eq!(
+            (q.range, q.from.as_deref(), q.to.as_deref(), q.unit),
+            (None, Some("2026-11-24"), Some("2026-11-27"), None)
+        );
+        answer(&mut m, UsageOutcome::Summary(Ok(summary("by_model"))));
+        // A bar after it narrows further; Esc goes back to where narrowing started.
+        let fx = act(&mut m, UsageAction::Bar(2));
+        let q = &summaries(&fx)[0];
+        assert_eq!(
+            (q.from.as_deref(), q.unit),
+            (Some("2026-11-25"), Some(SeriesUnit::Hour))
+        );
+        answer(&mut m, UsageOutcome::Summary(Ok(summary("by_model"))));
+        let fx = act(&mut m, UsageAction::Undo);
+        let q = &summaries(&fx)[0];
+        assert_eq!((q.range, q.from.clone(), q.unit), (None, None, None));
+        assert_eq!(m.usage.range(), Some(UsageRange::Week));
+        assert!(m.usage.undo.is_none());
+        assert!(act(&mut m, UsageAction::Undo).is_empty());
+        answer(&mut m, UsageOutcome::Summary(Ok(summary("by_model"))));
+        // A day of the calendar narrows to it, by the hour.
+        let fx = act(&mut m, UsageAction::Day("2026-11-25".into()));
+        let q = &summaries(&fx)[0];
+        assert_eq!(
+            (q.from.as_deref(), q.to.as_deref(), q.unit),
+            (
+                Some("2026-11-25"),
+                Some("2026-11-25"),
+                Some(SeriesUnit::Hour)
+            )
+        );
+        // Choosing a range forgets the narrowing.
+        answer(&mut m, UsageOutcome::Summary(Ok(summary("by_model"))));
+        act(&mut m, UsageAction::Range(UsageRange::Month));
+        assert!(m.usage.undo.is_none());
+    }
+
+    #[test]
+    fn the_cached_column_sorts_by_the_share_read_from_the_cache() {
+        let mut m = shown();
+        act(&mut m, UsageAction::Sort(Column::Cached));
+        let names: Vec<String> = m.usage.rows().iter().map(|r| r.label.clone()).collect();
+        assert_eq!(names[..2], ["claude-opus-5-5", "gpt-6.2-sol"]);
+        assert_eq!(Column::Cached.label(), "Cached");
     }
 
     #[test]
