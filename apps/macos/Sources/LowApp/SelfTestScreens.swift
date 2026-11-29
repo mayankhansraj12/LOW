@@ -3,6 +3,7 @@ import Foundation
 import LowClient
 import LowModels
 import LowProtocol
+import LowUI
 
 // The cases of ui-spec 10.5 that `--case` asks for (`low_view::selftest::Case`): each puts
 // one screen up, lets it settle, then holds it still for two seconds and counts the host
@@ -53,6 +54,8 @@ extension SelfTest {
             case "settings": result = await settingsCase()
             case "background": result = await backgroundCase(session)
             case "usage": result = await usageCase()
+            case "settle": result = await settleCase(session)
+            case "launch": result = await launchCase(session)
             default: result = SelfTestCase(name: name, problem: "no such case")
             }
             result.name = name
@@ -91,6 +94,29 @@ extension SelfTest {
         result.input = input
         result.causes = causes.map { $0.1 > 1 ? "\($0.0) x\($0.1)" : $0.0 }
         return result
+    }
+
+    /// The workspace after things moved: the inspector opens and closes, then after
+    /// `settle_ms` nothing may change (3.8). SwiftUI ends its own transitions; the case
+    /// shows that nothing the app drives keeps going.
+    func settleCase(_ session: SessionModel) async -> SelfTestCase {
+        model.route = .workspace
+        model.setView(.rich, for: session.id)
+        model.toggleInspector()
+        try? await Task.sleep(for: .milliseconds(Tokens.Motion.slowMs))
+        model.toggleInspector()
+        try? await Task.sleep(for: .milliseconds(Tokens.Motion.settleMs))
+        try? await Task.sleep(for: Self.settle)
+        return await hold()
+    }
+
+    /// The workspace as the launch animation leaves it. There is no launch animation yet
+    /// (F2): the workspace as it opened.
+    func launchCase(_ session: SessionModel) async -> SelfTestCase {
+        model.route = .workspace
+        model.setView(.rich, for: session.id)
+        try? await Task.sleep(for: Self.settle)
+        return await hold()
     }
 
     /// The workspace with the session on screen and its composer focused.

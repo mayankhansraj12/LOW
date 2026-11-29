@@ -36,6 +36,8 @@ import LowProtocol
 /// - `jump_distance`, `jump_pill`: "Jump to latest" from the top of 400 rows of mixed
 ///   height (1.4): how far from the end the view landed (at most 1) and whether the pill
 ///   stayed (it must not).
+/// - `launch_ms`, `launch_live`: how long the launch animation ran and what it left live
+///   (`low_view::selftest::Report`); 0 and 0 until it exists.
 @MainActor final class SelfTest {
     let model: AppModel
     let options: LaunchOptions
@@ -116,6 +118,9 @@ import LowProtocol
         var shared = [
             ("first_frame_ms", number(firstFrameMs, digits: 0)),
             ("memory_mb", number(app1?.footprintMB, digits: 1)),
+            // No launch animation yet (F2): it takes nothing and leaves nothing live.
+            ("launch_ms", "0"),
+            ("launch_live", "0"),
         ]
         if !cases.isEmpty {
             let list = cases.map { $0.json(quoted: quoted) }.joined(separator: ",")

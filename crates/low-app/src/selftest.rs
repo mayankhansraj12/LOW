@@ -12,6 +12,10 @@
 //!   screen ([`Case`]), settled, and held still for two seconds.
 //! - Last, the palette and a toast are opened, and the shadows they cast are counted with
 //!   the look in low-memory mode (`low_memory_shadows`, 0 to pass).
+//! - `settle` opens and closes the inspector, waits [`SETTLE`] (at least `settle_ms`) and
+//!   holds still; `launch` is the workspace as the launch animation leaves it. Until the
+//!   motion lanes land the report says what the app does today: `launch_ms` 0,
+//!   `launch_live` 0, and `stream_layouts_per_s` equal to the stream's redraws.
 
 use crate::shell::Shell;
 use crate::ui::theme;
@@ -660,9 +664,14 @@ impl Driver {
             first_frame_ms: self.first_frame_ms.map(round1),
             memory_mb: self.memory_mb.map(round1),
             stream_redraws_per_s: self.stream.per_second().map(round1),
+            // Every stream redraw lays the text out today; the ink edge (F2) separates them.
+            stream_layouts_per_s: self.stream.per_second().map(round1),
             read_redraws_per_s: self.read.per_second().map(round1),
             low_memory_shadows: self.low_memory_shadows,
             frame_ms_p95: Some(round2(p95(&self.frame_ms))),
+            // No launch animation yet: it takes nothing and leaves nothing live.
+            launch_ms: Some(0.0),
+            launch_live: Some(0),
             cases: self.reports.clone(),
             problem: self.problem.clone(),
         };
@@ -744,7 +753,10 @@ impl Screens {
             model.route == Route::Usage && u.summary.is_some() && !u.loading && u.import.is_none();
         let downloads = model.models.downloads.len();
         match (case, step) {
-            (Case::Workspace | Case::Terminal | Case::Background, 0) => {
+            (
+                Case::Workspace | Case::Terminal | Case::Background | Case::Settle | Case::Launch,
+                0,
+            ) => {
                 if !on_workspace {
                     shell.dispatch(AppAction::Ui(UiAction::LeaveRoute));
                 }
@@ -762,7 +774,19 @@ impl Screens {
                         self.project.clone(),
                     ))));
                 }
+                if case == Case::Settle {
+                    // Something moves: the inspector opens, and closes on the next step.
+                    shell.dispatch(AppAction::Ui(UiAction::ToggleInspector));
+                }
                 Some(false)
+            }
+            (Case::Settle, 1) => {
+                shell.dispatch(AppAction::Ui(UiAction::ToggleInspector));
+                Some(false)
+            }
+            // The launch animation is not built yet (F2): the workspace as it opened.
+            (Case::Settle | Case::Launch, _) => {
+                (shows_first && first_view == ViewMode::Rich).then_some(true)
             }
             (Case::Workspace, _) => {
                 shell.view(&first)?.focus_composer(ctx);
@@ -881,6 +905,12 @@ mod tests {
             })
             .collect();
         assert!(text.starts_with(REPLY), "{text}");
+    }
+
+    #[test]
+    fn a_screen_settles_for_at_least_the_motion_tokens_settle_time() {
+        let settle_ms = low_view::Tokens::get().motion.settle_ms;
+        assert!(SETTLE >= Duration::from_millis(u64::from(settle_ms)));
     }
 
     #[test]

@@ -66,6 +66,8 @@ against the case.
 | `models` | the model manager with a download paused |
 | `settings` | the settings page |
 | `background` | the workspace while a session in the background runs a scripted turn; its sidebar row's state changes may be drawn, nothing else |
+| `settle` | the workspace after the inspector opened and closed, once `settle_ms` (450) has passed: every transition has ended (ui-spec.md 3.8) |
+| `launch` | the workspace as the launch animation leaves it; until the launch exists (F2), the workspace as it opened |
 
 Around the cases it measures the redraws a second while a scripted reply streams and
 while a scripted prompt is read (from one step into each phase: a reading step, a
@@ -82,9 +84,12 @@ app may add its own after these (egui's `renderer`, the macOS host's footprint).
 | `first_frame_ms` | from the process starting to the first frame on screen |
 | `memory_mb` | the app's memory with one session open (egui: resident set; macOS: physical footprint) |
 | `stream_redraws_per_s` | redraws a second while the scripted reply streamed; at most 30 |
+| `stream_layouts_per_s` | text layouts a second while the scripted reply streamed; at most 30 (`stream_fps`). egui today lays out on every redraw, so it equals the redraws; the macOS app does not report it yet |
 | `read_redraws_per_s` | redraws a second while the scripted prompt was read; at most 4 |
 | `low_memory_shadows` | shadows drawn in low-memory mode; must be 0 |
 | `frame_ms_p95` | the 95th percentile of the time to lay out and draw a frame, in ms |
+| `launch_ms` | how long the launch animation ran, in ms; at most 2200 (`intro_max_ms`). 0 until it exists |
+| `launch_live` | animations still live when it ended (`Motion::live()`); must be 0 |
 | `cases` | the cases that ran, in order (below) |
 | `problem` | why the self-test stopped before it finished |
 

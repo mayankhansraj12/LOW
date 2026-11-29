@@ -5,9 +5,16 @@
 //!
 //! A case is a screen held still for [`IDLE_WINDOW_SECS`] seconds, in which nothing may be
 //! drawn (egui: frames) or applied (macOS: host updates) that the user did not cause. The
-//! measurements around the cases are the redraws a second during a scripted stream and a
-//! scripted read, the shadows drawn in low-memory mode, memory with one session, and the
-//! time to the first frame.
+//! measurements around the cases are the redraws and text layouts a second during a
+//! scripted stream and a scripted read, the shadows drawn in low-memory mode, memory with
+//! one session, the time to the first frame, and the launch animation's length and what it
+//! leaves live.
+//!
+//! Two cases check the motion system (ui-spec.md 3.8, 10.5): [`Case::Settle`] moves things
+//! (a side pane opens and closes), waits `settle_ms`, and must then draw nothing;
+//! [`Case::Launch`] is the workspace as the launch animation leaves it. Until the motion
+//! lanes land, the apps report today's behaviour: no launch animation (`launch_ms` 0,
+//! nothing live after it) and one text layout per stream redraw.
 
 use serde::{Deserialize, Serialize};
 
@@ -15,6 +22,10 @@ use serde::{Deserialize, Serialize};
 pub const IDLE_WINDOW_SECS: u32 = 2;
 /// The most redraws a second while a scripted reply streams.
 pub const STREAM_MAX_PER_SEC: f64 = 30.0;
+/// The most text layouts a second while a scripted reply streams (`[motion] stream_fps`).
+pub const STREAM_LAYOUTS_MAX_PER_SEC: f64 = 30.0;
+/// The longest the launch animation may take, in milliseconds (`[motion] intro_max_ms`).
+pub const LAUNCH_MAX_MS: f64 = 2200.0;
 /// The most redraws a second while a scripted prompt is read (the reading progress).
 pub const READ_MAX_PER_SEC: f64 = 4.0;
 
@@ -35,17 +46,24 @@ pub enum Case {
     /// The workspace while a session in the background runs a scripted turn: its state
     /// changes may be drawn (the sidebar row), nothing else.
     Background,
+    /// The workspace after things moved (a side pane opened and closed), `settle_ms`
+    /// later: every transition has ended.
+    Settle,
+    /// The workspace as the launch animation leaves it.
+    Launch,
 }
 
 impl Case {
     /// Every case, in the order they run.
-    pub const ALL: [Case; 6] = [
+    pub const ALL: [Case; 8] = [
         Case::Workspace,
         Case::Terminal,
         Case::Models,
         Case::Settings,
         Case::Usage,
         Case::Background,
+        Case::Settle,
+        Case::Launch,
     ];
 
     /// Its name on the command line (`--case terminal`) and in the report.
@@ -57,6 +75,8 @@ impl Case {
             Case::Settings => "settings",
             Case::Usage => "usage",
             Case::Background => "background",
+            Case::Settle => "settle",
+            Case::Launch => "launch",
         }
     }
 
@@ -73,6 +93,8 @@ impl Case {
             Case::Settings => "the settings page",
             Case::Usage => "the Usage page",
             Case::Background => "the workspace while a background session runs a turn",
+            Case::Settle => "the workspace after a side pane opened and closed",
+            Case::Launch => "the workspace as the launch animation leaves it",
         }
     }
 }
@@ -114,6 +136,10 @@ pub struct Report {
     /// Redraws a second while the scripted reply streamed; at most [`STREAM_MAX_PER_SEC`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stream_redraws_per_s: Option<f64>,
+    /// Text layouts a second while the scripted reply streamed; at most
+    /// [`STREAM_LAYOUTS_MAX_PER_SEC`]. Between layouts the ink edge may still move.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_layouts_per_s: Option<f64>,
     /// Redraws a second while the scripted prompt was read; at most [`READ_MAX_PER_SEC`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read_redraws_per_s: Option<f64>,
@@ -123,6 +149,13 @@ pub struct Report {
     /// The p95 of the time to lay out and draw a frame, in milliseconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame_ms_p95: Option<f64>,
+    /// How long the launch animation ran, in milliseconds; at most [`LAUNCH_MAX_MS`]. 0
+    /// when there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch_ms: Option<f64>,
+    /// Animations still live once it ended (`Motion::live()`); 0 to pass.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch_live: Option<u32>,
     /// The cases that ran, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cases: Vec<CaseReport>,
@@ -155,6 +188,13 @@ impl Report {
                 "{n:.1} redraws a second while streaming (at most {STREAM_MAX_PER_SEC})"
             ));
         }
+        if let Some(n) = self.stream_layouts_per_s
+            && n > STREAM_LAYOUTS_MAX_PER_SEC
+        {
+            out.push(format!(
+                "{n:.1} text layouts a second while streaming (at most {STREAM_LAYOUTS_MAX_PER_SEC})"
+            ));
+        }
         if let Some(n) = self.read_redraws_per_s
             && n > READ_MAX_PER_SEC
         {
@@ -166,6 +206,18 @@ impl Report {
             && n > 0
         {
             out.push(format!("{n} shadows drawn in low-memory mode"));
+        }
+        if let Some(ms) = self.launch_ms
+            && ms > LAUNCH_MAX_MS
+        {
+            out.push(format!(
+                "the launch took {ms:.0} ms (at most {LAUNCH_MAX_MS})"
+            ));
+        }
+        if let Some(n) = self.launch_live
+            && n > 0
+        {
+            out.push(format!("{n} animations still live after the launch"));
         }
         out
     }
@@ -223,13 +275,23 @@ mod tests {
     }
 
     #[test]
+    fn the_limits_are_the_motion_tokens() {
+        let m = &crate::Tokens::get().motion;
+        assert_eq!(STREAM_LAYOUTS_MAX_PER_SEC, f64::from(m.stream_fps));
+        assert_eq!(LAUNCH_MAX_MS, f64::from(m.intro_max_ms));
+    }
+
+    #[test]
     fn failures_name_what_is_over_its_limit() {
         let mut r: Report = serde_json::from_str(EXAMPLE).unwrap();
         r.cases[1].idle_2s = 3;
         r.cases[2].problem = Some("the screen did not appear".into());
         r.stream_redraws_per_s = Some(41.0);
+        r.stream_layouts_per_s = Some(31.0);
         r.read_redraws_per_s = Some(4.0);
         r.low_memory_shadows = Some(2);
+        r.launch_ms = Some(2300.0);
+        r.launch_live = Some(1);
         r.settle();
         assert!(!r.ok);
         assert_eq!(
@@ -238,7 +300,10 @@ mod tests {
                 "terminal: 3 drawn in 2 idle seconds",
                 "models: the screen did not appear",
                 "41.0 redraws a second while streaming (at most 30)",
+                "31.0 text layouts a second while streaming (at most 30)",
                 "2 shadows drawn in low-memory mode",
+                "the launch took 2300 ms (at most 2200)",
+                "1 animations still live after the launch",
             ]
         );
     }
@@ -255,6 +320,10 @@ mod tests {
             cases_from(&names(&["scroll"]))
                 .unwrap_err()
                 .contains("workspace")
+        );
+        assert_eq!(
+            cases_from(&names(&["launch", "settle"])).unwrap(),
+            [Case::Settle, Case::Launch]
         );
         assert!(cases_from(&[]).unwrap().is_empty());
     }
