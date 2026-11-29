@@ -322,6 +322,10 @@ extension InspectorModel {
     /// {path}:{line}`), else with the system's default application. Without a line, the
     /// first changed line of the file's first hunk.
     public func open(_ path: String, line: Int? = nil) async {
+        guard fileExists(url(of: path)) else {
+            onToast?(InspectorModel.openFailed(path))
+            return
+        }
         let line = line ?? files[path]?.hunks.first?.newStart
         let editor = (try? await client.settings())?.value("app.editor")?.stringValue
         if let editor,
@@ -332,6 +336,12 @@ extension InspectorModel {
             return
         }
         openFile(path)
+    }
+
+    /// The toast when a file of the Review tab is gone (`low_app::fx_review::open`): "Could
+    /// not open src/lexer.rs: it is not there any more".
+    public nonisolated static func openFailed(_ path: String) -> String {
+        "Could not open \(path): it is not there any more"
     }
 
     /// The program and arguments `[app] editor` runs for `path` at `line`: the template

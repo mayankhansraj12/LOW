@@ -330,6 +330,7 @@ struct ReviewTests {
             ran.append([program] + args)
             return true
         }
+        inspector.fileExists = { _ in true }
         await inspector.open("src/lexer.rs", line: 43)
         await inspector.open("src/lexer.rs")
         #expect(
@@ -342,6 +343,13 @@ struct ReviewTests {
         await inspector.open("src/lexer.rs")
         let urls = try #require(env.urls as? RecordingURLOpener)
         #expect(urls.opened.map(\.path) == ["/Users/demo/code/parsekit/src/lexer.rs"])
+        // A file that is gone: a toast says so, and nothing is started.
+        var toasts: [String] = []
+        inspector.onToast = { toasts.append($0) }
+        inspector.fileExists = { _ in false }
+        await inspector.open("src/gone.rs", line: 3)
+        #expect(toasts == ["Could not open src/gone.rs: it is not there any more"])
+        #expect(urls.opened.count == 1)
         #expect(InspectorModel.editorCommand("  ", path: "/a", line: nil) == nil)
         #expect(
             InspectorModel.editorCommand("vim +{line} {path}", path: "/a", line: nil)?.arguments

@@ -127,6 +127,11 @@ public enum DiffLoad: Equatable, Sendable {
     /// could not start. Tests replace it.
     @ObservationIgnored public var runEditor: @MainActor (String, [String]) -> Bool =
         InspectorModel.spawn
+    /// Whether a file is there to open; a missing one is said in a toast instead. Tests
+    /// replace it.
+    @ObservationIgnored public var fileExists: @MainActor (URL) -> Bool = {
+        FileManager.default.fileExists(atPath: $0.path)
+    }
     /// "Open the model manager". The button is hidden until it is set.
     @ObservationIgnored public var onOpenModels: (@MainActor () -> Void)?
     /// The running server of a local model id (`granite-4.2-3b`) in the app's model
