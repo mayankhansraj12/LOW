@@ -29,6 +29,29 @@ All notable changes to LOW are documented here. The format follows
 - **The UI specification** is rewritten for the frontier round: depth with restraint,
   the motion system, steps and trace, Review with hunk actions, the launch (6.14) and
   Allow everything (6.15).
+- **A calmer transcript**, in both apps. Tool rows are quiet: a neutral verb, the argument
+  and details muted, `+18 −4` in quiet diff colours until hovered, and a glyph that pops
+  once when the call finishes. Read-only steps fold into one "explored" row. A failed call
+  stays a closed log line while the turn goes on (the agent handled it); its card opens by
+  itself only when it was the last thing a turn that failed did, or when it was your own
+  `!command`. Reasoning rows are quiet, errors are a calm block with what to do, and the
+  first two provider retries are silent. File changes are outlined marks with quiet
+  counts. Session rows no longer repeat the model on their second line; the tooltip says
+  it.
+- **Motion.** Hovers fade in, presses scale, focus rings grow, toggles and segmented
+  controls slide, disclosures turn their chevron and reveal by height. The transcript
+  glides to its end while following, and the jump pill appears only when the end is far
+  away (or something waits for you below), and stays until you are back. The one ambient
+  motion is the working indicator: LOW's mark with its light gliding along the lower bar,
+  on a `CALayer` on the Mac. Nothing is drawn once motion ends (the self-test's `settle`
+  case checks it).
+- **The terminal's header** draws LOW's mark and name, a light that says whether a turn
+  runs or something waits, and ` ALLOW ALL ` in `warning` with a warning border in that
+  mode.
+- **Self-test**: the stream's redraws are reported without a limit (motion may draw at the
+  display's rate; the text's own limit is `stream_layouts_per_s`), and the reading limit
+  applies to the reading progress's new values (`read_updates_per_s`, was
+  `read_redraws_per_s`).
 
 ### Added
 - **Allow everything, the groundwork.** A fifth permission mode, `allow-all` (aliases
@@ -39,7 +62,30 @@ All notable changes to LOW are documented here. The format follows
   The protocol gains `permissions.allow_all_info`, `permissions.ack_allow_all`,
   `permissions.forget_acks`, a status's `modes`, and an approval's `scopes`, `rules` and
   `why` with the `allow_tool` decision ("every bash call this session"; never offered for
-  a risky call). The apps' mode pickers do not offer it yet.
+  a risky call).
+- **Allow everything.** The fifth mode runs every edit inside the project, every command,
+  `fetch` and MCP tools without asking. Your `deny` rules, credential stores and edits
+  outside the project are still refused; your `ask` rules, leaving the sandbox and a short
+  set that cannot be undone (erasing a disk or your home folder, `mkfs`, `shutdown`, …)
+  still ask. It is the mode menu's last item, in the palette and in `/mode allow-all`,
+  never in the Shift+Tab cycle. The first time in a project a dialog (in the terminal, a
+  modal where `y` confirms) says what still asks and what is blocked, and whether the
+  sandbox is on; Cancel is the default and a click outside does not close it. While a
+  session is in it: a 2 pt warning rail on the composer, a header chip "Allow everything"
+  that returns to Ask, a warning ring on its sidebar row, "Allow everything · sandbox on"
+  on the idle status line, "allowed by mode" on each call a lower mode would have asked
+  about, and one notice at the end of the turn counting them. Settings › Permissions ›
+  "Forget confirmations" asks again. See `docs/permissions.md`.
+- **Approvals offer their scopes in words**: allow once, allow this pattern for this
+  session, "Allow every bash call this session", or this pattern for this project (saved
+  to `.low/settings.toml`), with a line saying why a request is asked every time. In the
+  terminal, `t` allows the whole tool.
+- **The mouse in the terminal.** The wheel scrolls the chat, 3 lines a notch, and a click
+  on "↓ 42 lines below · End" follows again. Hold Shift (Option in iTerm2) to select text.
+  `[ui] mouse = false`, `/mouse off` or `LOW_TUI_MOUSE=0` leave the mouse to the terminal.
+  `docs/tui.md` lists what each terminal does.
+- Host protocol: a tool summary's `allowed_by_mode` and `by_user` (the user's own
+  `!command`), each left out when false (`tool_flags.jsonl`); `PROTOCOL` stays 1.
 - **Derived colour roles** for custom themes, all mixed from the twenty base colours so
   existing themes need no change: `quiet` (trace and reasoning text), `error_quiet`,
   `warning_quiet`, `success_quiet`, `diff_add_quiet`, `diff_del_quiet`, `primary` and
@@ -236,6 +282,20 @@ All notable changes to LOW are documented here. The format follows
   `LOW.app`, and `low` is built without egui. `low gui` is now an alias of `low app`.
 
 ### Fixed
+- **Scrolling up while a chat ran could make it vanish in the terminal.** The terminal no
+  longer shows its own scrollback in place of LOW's screen, the view holds still on what
+  you are reading while lines arrive below (a label counts them), and the wheel or arrow
+  keys no longer replace or clear what you were typing: Up keeps your draft and Down past
+  the newest message brings it back. Only the lines in view are drawn, and a streaming
+  answer re-parses only its tail. Tool output and model text reach the screen without
+  escape sequences or control characters.
+- **Permissions asked too often, or too broadly.** A command is read part by part:
+  `cd sub && npm test` asks only about `npm test`, heredocs and `$(…)` are read for what
+  they run, `git commit -m "$(cat <<'EOF' …)"` is not flagged, and a command with several
+  new parts asks once. Your `deny` and `ask` rules match each part of a command. An `edit`
+  rule covers `write`. Answering "for the session" to a request with no pattern allows it
+  once instead of granting the whole tool. `bash` output loses colour codes and progress
+  redraws before the model reads it.
 - The Mac app now saves the context window you give a custom server's model. It used to
   send a value the host refused, and the error was hidden.
 - **A live session counted each request twice.** Its requests now match what the session
