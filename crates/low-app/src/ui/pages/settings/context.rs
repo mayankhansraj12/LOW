@@ -82,4 +82,13 @@ pub fn show(ui: &mut Ui, p: &mut Page) {
             &["memory.budget_local", "memory.budget_cloud"],
         ),
     );
+    gap(ui);
+    table_card(
+        ui,
+        p,
+        rows_of(
+            Section::Context,
+            &["cache.stable_ttl", "cache.tail_ttl", "agent.narrate"],
+        ),
+    );
 }

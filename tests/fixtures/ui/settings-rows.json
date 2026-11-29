@@ -885,7 +885,7 @@
             "value": "1h"
           }
         ],
-        "kind": "segmented"
+        "kind": "picker"
       },
       "detail": "How long the provider keeps the instructions and the conversation ready to read again cheaply. An hour costs more to write and saves the whole re-read after a pause. A change applies from a session's next context.",
       "group": "Prompt cache",
@@ -908,7 +908,7 @@
             "value": "1h"
           }
         ],
-        "kind": "segmented"
+        "kind": "picker"
       },
       "group": "Prompt cache",
       "id": "cache.tail_ttl",

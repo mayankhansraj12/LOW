@@ -504,10 +504,10 @@ public enum SettingsCatalog {
         SettingRow(
             "cache.stable_ttl", .context, group: "Prompt cache",
             label: "Keep the instructions cached for", detail: cacheHelp,
-            control: .segmented(ttlChoices), store: .config("cache.stable_ttl")),
+            control: .picker(ttlChoices), store: .config("cache.stable_ttl")),
         SettingRow(
             "cache.tail_ttl", .context, group: "Prompt cache",
-            label: "Keep the conversation cached for", control: .segmented(ttlChoices),
+            label: "Keep the conversation cached for", control: .picker(ttlChoices),
             store: .config("cache.tail_ttl")),
         SettingRow(
             "agent.narrate", .context, label: "Remind the model to say what it is doing",

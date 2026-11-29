@@ -430,6 +430,12 @@ fn every_row_writes_its_key_and_value() {
         ),
         (
             Section::Appearance,
+            "ui.reasoning",
+            vec![Pick("What reasoning shows", "Summaries")],
+            c("ui.reasoning", json!("summaries")),
+        ),
+        (
+            Section::Appearance,
             "app.wrap_code",
             vec![Toggle("Wrap code")],
             c("app.wrap_code", json!(true)),
@@ -439,6 +445,18 @@ fn every_row_writes_its_key_and_value() {
             "app.reduce_motion",
             vec![Toggle("Reduce motion")],
             c("app.reduce_motion", json!(true)),
+        ),
+        (
+            Section::Appearance,
+            "app.motion",
+            vec![Pick("Motion", "Reduced")],
+            c("app.motion", json!("reduced")),
+        ),
+        (
+            Section::Appearance,
+            "app.intro",
+            vec![Pick("Launch animation", "Never")],
+            c("app.intro", json!("never")),
         ),
         (
             Section::Appearance,
@@ -571,6 +589,24 @@ fn every_row_writes_its_key_and_value() {
             "memory.budget_cloud",
             vec![Number("Memory budget, cloud", "9000")],
             c("memory.budget_cloud", json!(9000)),
+        ),
+        (
+            Section::Context,
+            "cache.stable_ttl",
+            vec![Pick("Keep the instructions cached for", "5 minutes")],
+            c("cache.stable_ttl", json!("5m")),
+        ),
+        (
+            Section::Context,
+            "cache.tail_ttl",
+            vec![Pick("Keep the conversation cached for", "1 hour")],
+            c("cache.tail_ttl", json!("1h")),
+        ),
+        (
+            Section::Context,
+            "agent.narrate",
+            vec![Toggle("Remind the model to say what it is doing")],
+            c("agent.narrate", json!("off")),
         ),
         (
             Section::Permissions,
