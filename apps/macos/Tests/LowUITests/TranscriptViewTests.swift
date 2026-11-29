@@ -244,6 +244,82 @@ struct TranscriptViewTests {
         #expect(hosted.wait { hosted.distanceFromEnd <= 1 }, "\(hosted.distanceFromEnd)")
     }
 
+    @Test("the view glides: it follows a stream, a jump glides or fades, a scroll up wins")
+    func glides() throws {
+        let session = mixedHeights()
+        let t = session.transcript
+        let hosted = HostedView(
+            TranscriptView(model: t).environment(\.transcriptGlidesAnyway, true), height: 600,
+            onScreen: true)
+        defer { hosted.close() }
+        hosted.pump(20)
+        // Where the window draws, animations run; where it does not (a test host without a
+        // screen), completions never come and the fallbacks land each glide.
+        print("[transcript] glide test window drawing: \(hosted.isDrawing)")
+        #expect(hosted.wait { hosted.distanceFromEnd <= 1 }, "\(hosted.distanceFromEnd)")
+
+        // A stream grows the last cell: the follow glide reaches each new end, and the
+        // offsets it passes through change smoothly (no single step of a whole growth).
+        var seq = session.seq
+        var offsets: [CGFloat] = []
+        for i in 0..<12 {
+            seq += 1
+            let text = (0...(i * 3)).map { "streamed line \($0)" }.joined(separator: "\n")
+            session.apply(
+                SessionUpdate(
+                    id: session.id, seq: seq,
+                    cells: [
+                        .put(
+                            Cell(
+                                index: 399, version: 10 + seq, kind: .user, text: text,
+                                item: ItemID(399)))
+                    ]))
+            for _ in 0..<3 {
+                hosted.pump(1)
+                offsets.append(hosted.offset)
+            }
+        }
+        #expect(hosted.wait { hosted.distanceFromEnd <= 1 }, "\(hosted.distanceFromEnd)")
+        #expect(t.follow.following)
+        #expect(offsets == offsets.sorted(), "the view only moves down while it follows")
+
+        // Up a little: a jump glides back.
+        hosted.wheel(400, times: 2)
+        #expect(!t.follow.following)
+        t.jumpToLatest()
+        #expect(t.pill == nil)
+        #expect(hosted.wait { hosted.distanceFromEnd <= 1 }, "\(hosted.distanceFromEnd)")
+        #expect(t.follow.following)
+        #expect(hosted.wait(1) { !t.follow.gliding })
+
+        // A long way up: the jump fades through and lands at the end.
+        hosted.wheel(4000, times: 10)
+        #expect(t.pill != nil)
+        t.jumpToLatest()
+        #expect(hosted.wait(3) { hosted.distanceFromEnd <= 1 }, "\(hosted.distanceFromEnd)")
+        #expect(hosted.wait(1) { !t.follow.gliding })
+
+        // Scrolling up while it follows a stream: the view stays where the user took it.
+        seq += 1
+        session.apply(
+            SessionUpdate(
+                id: session.id, seq: seq,
+                cells: [
+                    .put(
+                        Cell(
+                            index: 399, version: 100 + seq, kind: .user,
+                            text: (0...120).map { "more \($0)" }.joined(separator: "\n"),
+                            item: ItemID(399)))
+                ]))
+        hosted.pump(2)
+        hosted.wheel(300, times: 2)
+        #expect(!t.follow.following)
+        let held = hosted.offset
+        hosted.pump(60)
+        #expect(!t.follow.following)
+        #expect(abs(hosted.offset - held) <= 1, "\(held) → \(hosted.offset)")
+    }
+
     /// 400 rows whose heights differ a lot: one-line notices and user messages of up to
     /// 30 lines, so the lazy stack's estimates for rows it has not laid out are wrong.
     func mixedHeights() -> SessionModel {

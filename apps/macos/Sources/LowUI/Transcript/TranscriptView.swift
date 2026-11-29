@@ -46,7 +46,7 @@ public struct TranscriptView: View {
 }
 
 /// The content's frame and the viewport's height, for the samples the follow machine reads
-/// (`ScrollSample`). Not observed: samples never redraw anything.
+/// (`ScrollSample`), and the glides under way. Not observed: samples never redraw anything.
 @MainActor final class ScrollTracker {
     var content: CGRect?
     var viewport: CGFloat?
@@ -54,6 +54,15 @@ public struct TranscriptView: View {
     /// height of rows below as it lays them out, so one scroll may stop short; each sample
     /// that finds the view short while it follows scrolls again, at most `maxPasses` times.
     var passes = 0
+    /// A jump's glide or fade-through runs: samples feed the model but move nothing.
+    var jumping = false
+    /// The content's height the follow glide in flight heads for; nil when none flies.
+    var followTarget: Double?
+    /// Follow glides started since the view was last at its end: a glide that keeps
+    /// landing short (rows below re-estimated) gives way to the passes.
+    var followGlides = 0
+    /// Counts jumps, so a fallback finds out whether its jump is still the one running.
+    var jumpSerial = 0
 
     static let maxPasses = 3
 
@@ -66,9 +75,42 @@ public struct TranscriptView: View {
     }
 }
 
+/// How the transcript moves its view to the end without snapping (3.8, 1.7 #7, #8): by
+/// `ScrollPosition`, whose scrolls run inside an animation, on macOS 15 and later.
+struct Glider {
+    /// Scrolls to the bottom edge inside `animation`; `done` runs when it is complete.
+    let glide: @MainActor (_ animation: Animation, _ done: @escaping @MainActor () -> Void) -> Void
+    /// Puts the view's top at `y` at once.
+    let jump: @MainActor (_ y: Double) -> Void
+
+    /// The farthest the follow glide starts from: a critically damped `smooth` spring from
+    /// rest peaks at `distance × ω / e`, which must stay under `follow_max_speed` (3000 pt
+    /// a second). Farther, the view first moves at once to this far from the end.
+    static var followReach: Double {
+        let spring = MotionSpring.smooth
+        return Double(Tokens.Motion.followMaxSpeed) * spring.response * M_E / (2 * Double.pi)
+    }
+
+    /// How long a jump glides: `distance` at `follow_max_speed`, at least `base_ms` and at
+    /// most `page_ms`.
+    static func jumpSeconds(_ distance: Double) -> Double {
+        min(MotionSpeed.page.seconds, max(MotionSpeed.base.seconds, distance / 3000))
+    }
+
+    /// Past the longest glide and a `smooth` spring's settling: a glide whose completion
+    /// has not come by then (its window does not draw) is taken as landed.
+    static var settleSeconds: Double { 1.2 }
+
+    /// A jump farther than `jump_views` views fades through instead of scrolling.
+    static func fadesThrough(distance: Double, view: Double) -> Bool {
+        view > 0 && distance > Double(Tokens.Motion.jumpViews) * view
+    }
+}
+
 /// The scrolling column and the "Jump to latest" pill over it. On macOS 15 and later the
-/// end is the scroll view's bottom edge (`ScrollPosition`), which needs no row laid out; on
-/// macOS 14 it is the last row, then the space under it once that row is laid out.
+/// end is the scroll view's bottom edge (`ScrollPosition`), which needs no row laid out, and
+/// the view glides there; on macOS 14 it is the last row, then the space under it once
+/// that row is laid out, and the view moves at once.
 struct TranscriptScroll: View {
     let model: TranscriptModel
     var approvals: ApprovalsModel? = nil
@@ -84,7 +126,9 @@ struct TranscriptScroll: View {
         if #available(macOS 15, *), !byRow {
             EdgeScroll(model: model, approvals: approvals)
         } else {
-            TranscriptScroller(model: model, approvals: approvals, position: EmptyModifier()) {
+            TranscriptScroller(
+                model: model, approvals: approvals, position: BottomAnchored(), glider: nil
+            ) {
                 proxy, jump in
                 if jump, let last = model.rows.last?.id {
                     // The space under the last block is laid out only once that block is.
@@ -96,9 +140,20 @@ struct TranscriptScroll: View {
             }
         }
     }
+
+    /// macOS 14: the view starts at the end and keeps it pinned when the content grows.
+    private struct BottomAnchored: ViewModifier {
+        func body(content: Content) -> some View {
+            content.defaultScrollAnchor(.bottom)
+        }
+    }
 }
 
 private struct ScrollsByRowKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private struct GlidesAnywayKey: EnvironmentKey {
     static let defaultValue = false
 }
 
@@ -108,19 +163,36 @@ extension EnvironmentValues {
         get { self[ScrollsByRowKey.self] }
         set { self[ScrollsByRowKey.self] = newValue }
     }
+
+    /// Glide although the window does not report itself drawing; for the tests, whose
+    /// windows never do.
+    var transcriptGlidesAnyway: Bool {
+        get { self[GlidesAnywayKey.self] }
+        set { self[GlidesAnywayKey.self] = newValue }
+    }
 }
 
-/// macOS 15 and later: a jump scrolls to the bottom edge; a pass after it, when the view
+/// macOS 15 and later: a jump glides to the bottom edge; a pass after it, when the view
 /// stopped short, scrolls to the space under the last block, which is laid out by then.
+/// The view starts at its end; when the content grows it stays where it is, and while it
+/// follows, the follow glide takes it to the new end (in the reduced tier the end stays
+/// pinned instead).
 @available(macOS 15, *)
 private struct EdgeScroll: View {
     let model: TranscriptModel
     let approvals: ApprovalsModel?
     @State private var position = ScrollPosition(idType: Int.self)
+    /// The window is on screen and drawing: only then do animations run and complete.
+    @State private var drawing = false
+    @Environment(\.look) private var look
+    @Environment(\.transcriptGlidesAnyway) private var glidesAnyway
 
     var body: some View {
+        let glides = (drawing || glidesAnyway) && !look.reducesMotion
         TranscriptScroller(
-            model: model, approvals: approvals, position: Positioned(position: $position)
+            model: model, approvals: approvals,
+            position: Positioned(position: $position, pinned: !glides),
+            glider: glides ? glider : nil
         ) {
             proxy, jump in
             if jump {
@@ -130,25 +202,53 @@ private struct EdgeScroll: View {
                 proxy.scrollTo(TranscriptScroll.endID, anchor: .bottom)
             }
         }
+        .background(WindowProbe { drawing = $0 })
+    }
+
+    private var glider: Glider {
+        let position = $position
+        return Glider(
+            glide: { animation, done in
+                withAnimation(animation, completionCriteria: .logicallyComplete) {
+                    position.wrappedValue.scrollTo(edge: .bottom)
+                } completion: {
+                    done()
+                }
+            },
+            jump: { y in
+                var t = Transaction(animation: nil)
+                t.disablesAnimations = true
+                withTransaction(t) { position.wrappedValue.scrollTo(y: CGFloat(y)) }
+            })
     }
 
     private struct Positioned: ViewModifier {
         @Binding var position: ScrollPosition
+        /// The end stays pinned as the content grows (no glide).
+        let pinned: Bool
 
         func body(content: Content) -> some View {
-            content.scrollPosition($position)
+            content
+                .scrollPosition($position)
+                .defaultScrollAnchor(.bottom, for: .initialOffset)
+                .defaultScrollAnchor(.bottom, for: .alignment)
+                .defaultScrollAnchor(pinned ? .bottom : .top, for: .sizeChanges)
         }
     }
 }
 
-/// The scroll view, its samples and the pill; `toEnd` scrolls to the end, for a jump
-/// (`true`) or for another pass after one (`false`).
+/// The scroll view, its samples and the pill; `toEnd` scrolls to the end at once, for a
+/// jump (`true`) or for another pass after one (`false`); `glider`, when there is one,
+/// glides instead.
 private struct TranscriptScroller<Position: ViewModifier>: View {
     let model: TranscriptModel
     let approvals: ApprovalsModel?
     let position: Position
+    let glider: Glider?
     let toEnd: @MainActor (ScrollViewProxy, _ jump: Bool) -> Void
     @State private var tracker = ScrollTracker()
+    /// The dip of a fade-through (1.7 #8): the column is hidden while the view moves.
+    @State private var faded = false
     /// F6 onto the transcript (7.2): the scroll view takes focus, so the arrow keys and
     /// Page Up and Down scroll it.
     @FocusState private var focused: Bool
@@ -164,9 +264,9 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
                         tracker.content = frame
                         measured(proxy)
                     }
+                    .opacity(faded ? 0 : 1)
             }
             .modifier(position)
-            .defaultScrollAnchor(.bottom)
             .onGeometryChange(for: CGFloat.self) { geometry in
                 geometry.size.height
             } action: { height in
@@ -178,12 +278,11 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
             }
             // The pill, End, ⌘↓ and a message sent all ask the model, which asks here.
             .onChange(of: model.endRequests) {
-                tracker.passes = 0
-                toEnd(proxy, true)
-                // Already at the end: nothing will move, so the glide is over.
-                if let sample = tracker.sample, sample.distanceFromEnd <= ScrollSample.epsilon {
-                    model.glideEnded()
-                }
+                jump(proxy)
+            }
+            // The user scrolled up: a follow glide in flight stops where the view is.
+            .onChange(of: model.follow.following) { _, following in
+                if !following { stopGlides() }
             }
             // ⌥↑ and ⌥↓: a message of the user's at the top of the view.
             .onChange(of: model.cellRequest) { _, request in
@@ -239,19 +338,181 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
     }
 
     /// A new sample: the model tells the user's scrolling from the scroll view's own, and
-    /// while it follows, the end is kept in view. A jump's glide ends at the end, or when
-    /// the passes run out.
+    /// while it follows, the end is kept in view: by the follow glide where there is one,
+    /// else at once. A jump's glide ends at the end, or when the passes run out.
     private func measured(_ proxy: ScrollViewProxy) {
         guard let sample = tracker.sample else { return }
         model.sampled(sample)
+        if tracker.jumping {
+            // A jump is over once the view is at the end, whenever its completion comes.
+            guard sample.distanceFromEnd <= ScrollSample.epsilon, !faded else { return }
+            tracker.jumping = false
+            tracker.jumpSerial &+= 1
+        }
         if sample.distanceFromEnd <= ScrollSample.epsilon {
             tracker.passes = 0
+            tracker.followTarget = nil
+            tracker.followGlides = 0
             if model.follow.gliding { model.glideEnded() }
+        } else if model.follow.following, !model.follow.gliding, let glider,
+            tracker.followGlides < ScrollTracker.maxPasses
+        {
+            follow(sample, glider, proxy)
         } else if model.follow.following && tracker.passes < ScrollTracker.maxPasses {
             tracker.passes += 1
             toEnd(proxy, false)
         } else if model.follow.gliding {
             model.glideEnded()
+        }
+    }
+
+    /// The follow glide (1.7 #7): the view springs to the new end on `smooth`, at most
+    /// `follow_max_speed`. A glide already heading for this end is left to fly; content
+    /// that grew retargets it, and the spring keeps its speed.
+    private func follow(_ sample: ScrollSample, _ glider: Glider, _ proxy: ScrollViewProxy) {
+        let content = sample.contentHeight
+        if let target = tracker.followTarget, content <= target + ScrollSample.epsilon { return }
+        tracker.followTarget = content
+        tracker.followGlides += 1
+        let reach = Glider.followReach
+        if sample.distanceFromEnd > reach {
+            glider.jump(content - sample.viewHeight - reach)
+        }
+        let spring = MotionSpring.smooth
+        let done = { @MainActor in
+            // Landed, or stopped short as the stack learned the rows' heights: look again.
+            guard tracker.followTarget == content else { return }
+            tracker.followTarget = nil
+            measured(proxy)
+        }
+        glider.glide(.spring(response: spring.response, dampingFraction: spring.dampingFraction))
+        {
+            done()
+        }
+        // A window that does not draw runs no animation and completes none.
+        after(Glider.settleSeconds, done)
+    }
+
+    /// Runs `body` once, `seconds` from now: a timer, not frames.
+    private func after(_ seconds: Double, _ body: @escaping @MainActor () -> Void) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(seconds))
+            body()
+        }
+    }
+
+    /// The user took the view: a glide in flight stops where the view is, and a jump's
+    /// fade-through comes back.
+    private func stopGlides() {
+        if tracker.jumping {
+            tracker.jumping = false
+            tracker.jumpSerial &+= 1
+            if faded { faded = false }
+        }
+        guard tracker.followTarget != nil, let glider, let sample = tracker.sample else { return }
+        tracker.followTarget = nil
+        glider.jump(sample.offset)
+    }
+
+    /// The pill, End, ⌘↓ or a message sent (1.7 #8): a glide of at most `page_ms` to the
+    /// end; farther than three views, a 120 ms fade-through; with no glider, at once.
+    private func jump(_ proxy: ScrollViewProxy) {
+        tracker.passes = 0
+        tracker.followTarget = nil
+        guard let glider, let sample = tracker.sample else {
+            toEnd(proxy, true)
+            // Already at the end: nothing will move, so the glide is over.
+            if let sample = tracker.sample, sample.distanceFromEnd <= ScrollSample.epsilon {
+                model.glideEnded()
+            }
+            return
+        }
+        let distance = sample.distanceFromEnd
+        guard distance > ScrollSample.epsilon else {
+            model.glideEnded()
+            return
+        }
+        tracker.jumping = true
+        tracker.jumpSerial &+= 1
+        let serial = tracker.jumpSerial
+        // A window that does not draw completes no animation: land anyway.
+        after(Glider.settleSeconds) {
+            guard tracker.jumping, tracker.jumpSerial == serial else { return }
+            faded = false
+            toEnd(proxy, false)
+            landed(proxy)
+        }
+        if Glider.fadesThrough(distance: distance, view: sample.viewHeight) {
+            let half = Double(Tokens.Motion.fadeThroughMs) / 2000
+            withAnimation(.linear(duration: half), completionCriteria: .logicallyComplete) {
+                faded = true
+            } completion: {
+                guard tracker.jumpSerial == serial else { return }
+                toEnd(proxy, true)
+                withAnimation(.linear(duration: half), completionCriteria: .logicallyComplete) {
+                    faded = false
+                } completion: {
+                    if tracker.jumpSerial == serial { landed(proxy) }
+                }
+            }
+        } else {
+            let e = Tokens.Motion.Easing.inOut
+            let curve = Animation.timingCurve(
+                e[0], e[1], e[2], e[3], duration: Glider.jumpSeconds(distance))
+            glider.glide(curve) { if tracker.jumpSerial == serial { landed(proxy) } }
+        }
+    }
+
+    /// A jump's glide or fade-through is over: at the end it ends; short of it (rows below
+    /// were estimated), the passes take the view the rest of the way.
+    private func landed(_ proxy: ScrollViewProxy) {
+        guard tracker.jumping else { return }
+        tracker.jumping = false
+        measured(proxy)
+    }
+}
+
+/// Says whether the window the view is in is on screen and drawing, when that changes:
+/// once on entering a window and on each change of its occlusion.
+private struct WindowProbe: NSViewRepresentable {
+    let drawing: @MainActor (Bool) -> Void
+
+    func makeNSView(context: Context) -> Probe {
+        let view = Probe()
+        view.report = drawing
+        return view
+    }
+
+    func updateNSView(_ view: Probe, context: Context) {
+        view.report = drawing
+    }
+
+    final class Probe: NSView {
+        var report: (@MainActor (Bool) -> Void)?
+        private var observer: NSObjectProtocol?
+        private var last: Bool?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+            observer = nil
+            guard let window else { return }
+            observer = NotificationCenter.default.addObserver(
+                forName: NSWindow.didChangeOcclusionStateNotification, object: window,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.update() }
+            }
+            update()
+        }
+
+        private func update() {
+            let now = window?.occlusionState.contains(.visible) ?? false
+            guard now != last else { return }
+            last = now
+            let report = report
+            // Not during the view update that moved it into the window.
+            DispatchQueue.main.async { report?(now) }
         }
     }
 }
@@ -267,10 +528,21 @@ private struct PillOverlay: View {
             if let pill = model.pill {
                 JumpPillButton(pill: pill, action: action)
                     .padding(.bottom, Tokens.Space.sp12)
-                    .transition(.opacity)
+                    .transition(PillOverlay.transition(look))
             }
         }
-        .animation(look.animation(.base), value: model.pill)
+        .animation(look.spring(.snappy), value: model.pill)
+    }
+
+    /// The pill rises 8 pt, fades in and scales from 0.96 on `snappy`; it leaves by fading
+    /// over `fast_ms` (1.7 #9).
+    static func transition(_ look: Look) -> AnyTransition {
+        .asymmetric(
+            insertion: .opacity
+                .combined(with: .scale(scale: Tokens.Motion.pillScale, anchor: .bottom))
+                .combined(with: .offset(y: Tokens.Motion.pillRise))
+                .animation(look.spring(.snappy)),
+            removal: .opacity.animation(look.exitAnimation))
     }
 }
 

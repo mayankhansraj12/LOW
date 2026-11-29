@@ -50,15 +50,20 @@ final class HostedView {
     let window: NSWindow
     let host: NSView
 
-    init(_ view: some View, width: CGFloat = 800, height: CGFloat = 600) {
+    /// - Parameter onScreen: order the window in, so it draws and runs animations.
+    init(_ view: some View, width: CGFloat = 800, height: CGFloat = 600, onScreen: Bool = false) {
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: width, height: height),
             styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         host = NSHostingView(rootView: view)
         window.contentView = host
+        if onScreen { window.orderFrontRegardless() }
         host.layoutSubtreeIfNeeded()
     }
+
+    /// The window is on screen and drawing.
+    var isDrawing: Bool { window.occlusionState.contains(.visible) }
 
     /// Let SwiftUI update and lay out, `turns` times 10 ms.
     func pump(_ turns: Int = 10) {
