@@ -139,6 +139,49 @@ struct LaunchDockTests {
         while !done() && Date() < end { try? await Task.sleep(for: .milliseconds(10)) }
     }
 
+    /// Whether the test's sidebar is shown.
+    @Observable @MainActor final class Shown {
+        var sidebar = true
+    }
+
+    /// The sidebar while `shown.sidebar`, beside an empty pane.
+    struct Closable: View {
+        let shown: Shown
+        let app: AppModel
+
+        var body: some View {
+            HStack(spacing: 0) {
+                if shown.sidebar { SidebarView(model: app).frame(width: 260) }
+                Color.clear
+            }
+        }
+    }
+
+    @Test("a sidebar that closes is no longer the dock's target")
+    func closedSidebar() async throws {
+        let stage = LaunchStage()
+        let shown = Shown()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640),
+            styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let app = AppModel(client: FakeHost(), env: .testing())
+        let root = Closable(shown: shown, app: app).lowRoot(Look()).environment(stage)
+        let host = NSHostingView(rootView: root)
+        window.contentView = host
+        window.orderFront(nil)
+        host.layoutSubtreeIfNeeded()
+        await until(2) { stage.dockFrame != nil }
+        #expect(stage.dockFrame != nil)
+        shown.sidebar = false
+        await until(2) {
+            host.layoutSubtreeIfNeeded()
+            return stage.dockFrame == nil
+        }
+        #expect(stage.dockFrame == nil)
+    }
+
     @Test("the lockup lands on the brand row's, within half a point, under a title bar")
     func lands() async throws {
         let stage = LaunchStage()

@@ -42,7 +42,8 @@ public struct SidebarView: View {
 /// itself), filled `accent` while a session works, `warning` while one needs the user,
 /// `error` after a failure not yet seen; a change cross-fades in `fast_ms`. Its accessible
 /// name is "LOW" and its value the light in words. The launch animation docks onto it, so
-/// the row hides its own lockup while the launch plays.
+/// the row hides its own lockup while the launch plays; while the row is not shown it is
+/// not the launch's target.
 struct BrandRow: View {
     let model: AppModel
     @Environment(\.look) private var look
@@ -67,6 +68,8 @@ struct BrandRow: View {
                 } action: {
                     launch?.dockFrame = $0
                 }
+                // A closed sidebar is no place to dock: the launch lands without it.
+                .onDisappear { launch?.dockFrame = nil }
                 .opacity(launch?.playing == true ? 0 : 1)
             Spacer(minLength: 0)
         }
