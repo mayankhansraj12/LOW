@@ -437,6 +437,10 @@ fn table(s: &UsageSummary, q: &UsageQuery, today: &str) -> String {
             }
         }
     }
+    if let Some(line) = cache_line(s) {
+        out.push_str(&line);
+        out.push('\n');
+    }
     if let Some(n) = s.skipped {
         out.push_str(&format!(
             "{n} {} of the ledger could not be read.\n",
@@ -447,6 +451,40 @@ fn table(s: &UsageSummary, q: &UsageQuery, today: &str) -> String {
         out.push_str(&format!("{}\n", words::estimate_foot(a)));
     }
     out
+}
+
+/// The Cache health card's line: "93 % of input read from cache · 6 avoidable misses ·
+/// $1.14 re-read". Left out when nothing was cached or expected to be (a local model).
+fn cache_line(s: &UsageSummary) -> Option<String> {
+    let t = &s.total;
+    if t.usage.cache_read == 0 && t.cache_expect.is_none() {
+        return None;
+    }
+    let pct = t.usage.cached_pct()?;
+    let misses: u64 = s.cache_misses.iter().map(|m| m.requests).sum();
+    let mut line = format!("{pct} % of input read from cache");
+    if misses == 0 {
+        line.push_str(" · no avoidable misses");
+        return Some(line);
+    }
+    line.push_str(&format!(
+        " · {} avoidable {}",
+        format::count(misses),
+        if misses == 1 { "miss" } else { "misses" }
+    ));
+    let cost = s
+        .cache_misses
+        .iter()
+        .filter_map(|m| m.cost_usd)
+        .reduce(|a, b| a + b);
+    match cost {
+        Some(c) => line.push_str(&format!(" · {} re-read", format::money(c))),
+        None => {
+            let tok: u64 = s.cache_misses.iter().map(|m| m.tokens).sum();
+            line.push_str(&format!(" · {} tok re-read", words::tokens(tok)));
+        }
+    }
+    Some(line)
 }
 
 /// The requests themselves, newest first.
@@ -601,4 +639,65 @@ fn rebuild(paths: &Paths, cfg: &Config, from_logs: bool) -> anyhow::Result<ExitC
             .unwrap_or_default()
     );
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use low_types::{CacheMiss, CacheMissRow, PricesInfo, Usage};
+
+    fn summary(cache_read: u64, expect: Option<u64>, misses: Vec<CacheMissRow>) -> UsageSummary {
+        let mut s = UsageSummary::empty(
+            "2026-11-29".into(),
+            "2026-11-29".into(),
+            UsageGroup::Model,
+            PricesInfo::default(),
+        );
+        s.total.usage = Usage {
+            input: 100_000 - cache_read,
+            cache_read,
+            ..Default::default()
+        };
+        s.total.cache_expect = expect;
+        s.cache_misses = misses;
+        s
+    }
+
+    fn miss(reason: CacheMiss, requests: u64, cost: Option<f64>) -> CacheMissRow {
+        CacheMissRow {
+            reason,
+            requests,
+            tokens: 24_000,
+            cost_usd: cost,
+        }
+    }
+
+    #[test]
+    fn the_cache_line_says_the_share_the_misses_and_their_cost() {
+        let s = summary(
+            93_000,
+            Some(99_000),
+            vec![
+                miss(CacheMiss::Expired, 4, Some(0.9)),
+                miss(CacheMiss::Effort, 1, Some(0.24)),
+                miss(CacheMiss::Model, 1, None),
+            ],
+        );
+        assert_eq!(
+            cache_line(&s).as_deref(),
+            Some("93 % of input read from cache · 6 avoidable misses · $1.14 re-read")
+        );
+        let plan = summary(50_000, Some(60_000), vec![miss(CacheMiss::Model, 1, None)]);
+        assert_eq!(
+            cache_line(&plan).as_deref(),
+            Some("50 % of input read from cache · 1 avoidable miss · 24K tok re-read")
+        );
+        let clean = summary(93_000, Some(93_000), Vec::new());
+        assert_eq!(
+            cache_line(&clean).as_deref(),
+            Some("93 % of input read from cache · no avoidable misses")
+        );
+        // A local model's range: nothing cached, nothing expected.
+        assert_eq!(cache_line(&summary(0, None, Vec::new())), None);
+    }
 }
