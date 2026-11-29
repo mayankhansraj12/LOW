@@ -1070,6 +1070,34 @@ fn type_in_composer(h: &mut Harness<'_, Shell>, text: &str) {
     h.run();
 }
 
+/// `/mode allow-all` in the app's terminal view asks the host: `y` in its confirmation
+/// records the project's confirmation there (`HostAllowAll`, installed when the view is
+/// built), and the session takes the mode.
+#[test]
+fn allow_everything_in_the_terminal_view_is_confirmed_through_the_host() {
+    let mut env = Env::new("allow-all", Vec::new());
+    let mut h = env.shell_with_session();
+    let id = h.state().model().active.clone().unwrap();
+    let project = h.state().model().current_project().cloned().unwrap();
+    assert!(!env.host.allow_all_info(&project).unwrap().acked);
+    h.key_press(Key::F2);
+    settle(&mut h);
+    assert_eq!(view_of(&h), ViewMode::Terminal);
+    type_in_grid(&mut h, "/mode allow-all");
+    h.key_press(Key::Enter);
+    settle(&mut h);
+    type_in_grid(&mut h, "y");
+    wait(&mut h, "the confirmation", |_| {
+        env.host.allow_all_info(&project).unwrap().acked
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while h.state_mut().view(&id).map(|v| v.state.mode) != Some(PermissionMode::AllowAll) {
+        assert!(Instant::now() < deadline, "timed out waiting for the mode");
+        settle(&mut h);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 fn type_in_grid(h: &mut Harness<'_, Shell>, text: &str) {
     for c in text.chars() {
         h.event(Event::Text(c.to_string()));

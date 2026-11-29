@@ -22,7 +22,7 @@
 
 use super::queued::dashed_rect;
 use crate::session_ui::{OpSink, SessionUi};
-use crate::term::{TerminalView, TuiOptions};
+use crate::term::{HostAllowAll, TerminalView, TuiOptions};
 use crate::ui::icons::Icon;
 use crate::ui::palette::chord_of;
 use crate::ui::theme::look;
@@ -38,6 +38,17 @@ use std::path::{Path, PathBuf};
 
 /// What the empty frame says when the area is too small for 20 x 5 cells.
 pub const TOO_SMALL: &str = "Make the window larger for the terminal view";
+
+/// What a new terminal view is built with ([`TerminalSlot::sync`]).
+pub struct TerminalOpen {
+    pub options: TuiOptions,
+    /// Where its operations go.
+    pub sink: Box<dyn OpSink>,
+    /// The files whose `[keys]` and commands it reads; `None`: the defaults, none.
+    pub paths: Option<low_core::config::Paths>,
+    /// The host behind `/mode allow-all`'s confirmation ([`HostAllowAll`]).
+    pub host: Option<low_core::host::Host>,
+}
 
 /// The terminal view of one session, held while its view mode is Terminal.
 #[derive(Default)]
@@ -67,15 +78,17 @@ impl TerminalSlot {
     /// builds the view from the rich view's state and carries the composer's draft into the
     /// terminal program's prompt; switching back hands the prompt's draft to the composer,
     /// drops what the terminal program answered from the rich view's waiting cards, and
-    /// drops the view. `open` gives the new view its options, where its operations go, and
-    /// the files whose `[keys]` and commands it reads (`None`: the defaults, none).
+    /// drops the view. `open` gives the new view its options, where its operations go, the
+    /// files whose `[keys]` and commands it reads (`None`: the defaults, none), and the host
+    /// that keeps `/mode allow-all`'s confirmation for the session's project (`None`: the
+    /// view's general wording, and the engine refuses an unconfirmed project).
     pub fn sync(
         &mut self,
         mode: ViewMode,
         on_screen: bool,
         rich: &mut SessionUi,
         ctx: &Context,
-        open: impl FnOnce() -> (TuiOptions, Box<dyn OpSink>, Option<low_core::config::Paths>),
+        open: impl FnOnce() -> TerminalOpen,
     ) {
         match (mode, &mut self.view) {
             (ViewMode::Terminal, Some(v)) => {
@@ -85,11 +98,19 @@ impl TerminalSlot {
                 }
             }
             (ViewMode::Terminal, None) if on_screen => {
-                let (options, sink, paths) = open();
+                let TerminalOpen {
+                    options,
+                    sink,
+                    paths,
+                    host,
+                } = open();
                 let mut v = TerminalView::from_state(rich.state.clone(), options, sink);
+                let cwd = std::path::PathBuf::from(&rich.state.session.cwd);
                 if let Some(paths) = paths {
-                    let cwd = std::path::PathBuf::from(&rich.state.session.cwd);
                     v.configure(&paths, &cwd);
+                }
+                if let Some(host) = host {
+                    v.set_allow_all(Box::new(HostAllowAll { host, cwd }));
                 }
                 v.set_font_size(look_term_size());
                 let draft = rich.draft().to_string();

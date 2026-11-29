@@ -618,7 +618,8 @@ impl Shell {
             .then(|| self.model.active.clone())
             .flatten();
         let (o, theme) = (&self.options, &self.theme);
-        let paths = self.exec.host().paths().clone();
+        let host = self.exec.host().clone();
+        let paths = host.paths().clone();
         for (id, v) in self.views.iter_mut() {
             let on_screen = shown.as_ref() == Some(id);
             let engine = &v.engine;
@@ -632,7 +633,12 @@ impl Shell {
                         auto_allowed: o.auto_allowed,
                         gui_available: true,
                     };
-                    (options, Box::new(engine.clone()), Some(paths.clone()))
+                    crate::ui::session::terminal::TerminalOpen {
+                        options,
+                        sink: Box::new(engine.clone()),
+                        paths: Some(paths.clone()),
+                        host: Some(host.clone()),
+                    }
                 });
         }
     }

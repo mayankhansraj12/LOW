@@ -611,16 +611,14 @@ impl TerminalView {
 }
 
 /// The host behind a terminal view's Allow everything confirmation (as the bridge's
-/// `HostAllowAll`): its project is the one whose folder is the session's. The shell installs
-/// it with [`TerminalView::set_allow_all`] when it opens a view (a request to the lead: the
-/// view is built in `ui/session/terminal.rs` from what `shell.rs` hands it).
-#[allow(dead_code)]
+/// `HostAllowAll`): its project is the one whose folder is the session's.
+/// `ui/session/terminal.rs` installs it with [`TerminalView::set_allow_all`] when it builds
+/// a view, from the host `shell.rs` hands it.
 pub struct HostAllowAll {
     pub host: low_core::host::Host,
     pub cwd: std::path::PathBuf,
 }
 
-#[allow(dead_code)]
 impl HostAllowAll {
     fn project(&self) -> Result<low_types::ProjectId, String> {
         let canonical = std::fs::canonicalize(&self.cwd).ok();

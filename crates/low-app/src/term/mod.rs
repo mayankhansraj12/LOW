@@ -11,4 +11,4 @@ pub mod input;
 mod view;
 
 pub use low_tui::{TuiExit, TuiOptions};
-pub use view::TerminalView;
+pub use view::{HostAllowAll, TerminalView};
