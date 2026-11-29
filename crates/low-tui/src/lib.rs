@@ -67,6 +67,24 @@ pub struct PlanAccount {
     pub account: Option<String>,
 }
 
+/// The transcript's window as last drawn ([`TuiSession::transcript_view`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TranscriptView {
+    /// Where the transcript was drawn.
+    pub area: ratatui::layout::Rect,
+    /// The window moves with the end as lines arrive.
+    pub following: bool,
+    /// Lines the transcript has at this width.
+    pub total: usize,
+    /// The first line shown.
+    pub top: usize,
+    /// Lines under the window (the "lines below" label says this many).
+    pub below: usize,
+    /// While not following: the cell and its line at the top of the window, which new
+    /// lines do not move.
+    pub anchor: Option<(usize, usize)>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TuiExit {
     Quit,
@@ -164,6 +182,12 @@ impl TuiSession {
     /// Draw the whole interface into the frame.
     pub fn draw(&mut self, frame: &mut Frame) {
         render::draw(frame, &mut self.app);
+    }
+
+    /// Where the transcript was at the last [`draw`](Self::draw): the window onto it and
+    /// whether it follows the end.
+    pub fn transcript_view(&self) -> TranscriptView {
+        self.app.view_info
     }
 
     /// Set once the user quit, or asked to switch to the graphical interface.

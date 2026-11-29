@@ -1,0 +1,547 @@
+//! Scrolling while a chat runs (plan 4.1, T1: "scrolling up makes the chat vanish").
+//!
+//! A [`TuiSession`] on a 100 x 30 test terminal is fed a long scripted session (three
+//! turns, reasoning, 12 tool calls with output, 400 streamed lines) interleaved with the
+//! user's input: the wheel, PgUp/PgDn, Ctrl+Up/Down, Up/Down, End, typing, sending and
+//! resizes. A seeded generator picks the steps; after every draw it checks:
+//!
+//! - **I1** the body is never empty when there is at least a body's worth of lines;
+//! - **I2** while not following, the top visible line does not move for events that only
+//!   append below the window;
+//! - **I3** the "lines below" label counts the lines under the window, so it grows by
+//!   exactly what arrived;
+//! - **I4** scrolling never changes what is typed, and Up/Down never lose a draft: Down
+//!   past the newest history entry brings it back.
+
+use low_tui::{
+    KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind, TuiOptions, TuiSession, UiPrefs,
+};
+use low_types::{
+    BlockKind, ContentBlock, ContextMeter, Event, ItemId, Message, ModelRef, Op, Origin,
+    PermissionMode, Role, SessionId, SessionInfo, SessionStats, Snapshot, StopReason, TokenCount,
+    ToolSummary, TranscriptItem, TurnStats,
+};
+use ratatui::{Terminal, backend::TestBackend};
+use std::cell::RefCell;
+
+fn snapshot() -> Snapshot {
+    Snapshot {
+        session: SessionInfo {
+            id: SessionId("scroll".into()),
+            cwd: "/work/parser".into(),
+            title: None,
+            created: "now".into(),
+        },
+        items: Vec::new(),
+        live: None,
+        pending: Vec::new(),
+        meter: ContextMeter::default(),
+        todos: Vec::new(),
+        changes: Vec::new(),
+        pins: Vec::new(),
+        queued: Vec::new(),
+        mode: PermissionMode::Ask,
+        model: ModelRef::new("mock", "paced"),
+        reasoning: None,
+        reasoning_control: None,
+        stats: SessionStats::default(),
+        server: None,
+        busy: false,
+        problem: None,
+        place: None,
+        auto_allowed: None,
+        modes: Vec::new(),
+        billing: None,
+        price: None,
+    }
+}
+
+fn options() -> TuiOptions {
+    let dir = std::env::temp_dir().join(format!("low-tui-scroll-{}", std::process::id()));
+    TuiOptions {
+        theme: low_view::theme::low_dark(),
+        themes_dir: dir.join("themes"),
+        prefs: UiPrefs::default(),
+        prefs_file: dir.join("ui.toml"),
+        auto_allowed: false,
+        gui_available: false,
+    }
+}
+
+fn item(id: u64, turn: u32, origin: Origin, message: Message) -> TranscriptItem {
+    TranscriptItem {
+        id: ItemId(id),
+        epoch: 0,
+        turn,
+        origin,
+        message,
+        tokens: TokenCount::default(),
+        shown: Default::default(),
+    }
+}
+
+/// The streamed lines of one answer: paragraphs, list items and a fenced code block, each
+/// delta a whole line (as a model streams them, give or take).
+fn answer_lines(turn: u32, n: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while out.len() < n {
+        let k = out.len();
+        let line = match i % 4 {
+            0 => format!(
+                "Turn {turn}, paragraph {k}: the parser reads tokens one at a time and keeps \
+                 the position of each, so errors can say where they are.\n\n"
+            ),
+            1 => format!("- item {k} of the list, with `code` in it\n"),
+            2 => format!("- item {k}, the second one\n\n"),
+            _ => {
+                out.push("```rust\n".to_string());
+                for j in 0..4 {
+                    if out.len() + 1 >= n {
+                        break;
+                    }
+                    out.push(format!("let line_{k}_{j} = parse(input)?;\n"));
+                }
+                format!("```\n\nAfter the code, line {k}.\n\n")
+            }
+        };
+        out.push(line);
+        i += 1;
+    }
+    out.truncate(n);
+    out
+}
+
+/// The scripted session: three turns, reasoning, 12 tool calls with output, 400 streamed
+/// lines of answer.
+fn script() -> Vec<Event> {
+    let mut ev = Vec::new();
+    let mut id = 1;
+    let mut call = 0;
+    for (turn, lines, tools) in [(1u32, 60usize, 6usize), (2, 100, 6), (3, 240, 0)] {
+        ev.push(Event::ItemCommitted(item(
+            id,
+            turn,
+            Origin::User,
+            Message::user_text(format!("question {turn}: how does the parser recover?")),
+        )));
+        id += 1;
+        ev.push(Event::TurnStarted { turn });
+        ev.push(Event::BlockStart {
+            index: 0,
+            kind: BlockKind::Thinking,
+        });
+        for w in 0..30 {
+            ev.push(Event::ThinkingDelta {
+                index: 0,
+                text: format!("considering step {w} of the recovery path. "),
+            });
+        }
+        for _ in 0..tools {
+            call += 1;
+            let c = format!("c{call}");
+            ev.push(Event::ToolStarted {
+                call: c.clone(),
+                name: "bash".into(),
+                title: format!("bash cargo test -p parser case_{call}"),
+            });
+            for chunk in 0..10 {
+                ev.push(Event::ToolOutput {
+                    call: c.clone(),
+                    chunk: format!(
+                        "test case_{call}_{chunk}a ... ok\ntest case_{call}_{chunk}b ... ok\n"
+                    ),
+                });
+            }
+            ev.push(Event::ToolFinished {
+                call: c.clone(),
+                summary: ToolSummary {
+                    ok: true,
+                    title: format!("bash cargo test -p parser case_{call}"),
+                    detail: Some("20 lines".into()),
+                    tokens: 120,
+                    ..Default::default()
+                },
+            });
+        }
+        ev.push(Event::BlockStart {
+            index: 1,
+            kind: BlockKind::Text,
+        });
+        let text = answer_lines(turn, lines);
+        for l in &text {
+            ev.push(Event::TextDelta {
+                index: 1,
+                text: l.clone(),
+            });
+        }
+        ev.push(Event::ItemCommitted(item(
+            id,
+            turn,
+            Origin::Assistant,
+            Message::new(
+                Role::Assistant,
+                vec![ContentBlock::Text {
+                    text: text.concat(),
+                }],
+            ),
+        )));
+        id += 1;
+        ev.push(Event::TurnFinished {
+            reason: StopReason::EndTurn,
+            stats: TurnStats::default(),
+        });
+    }
+    ev
+}
+
+/// Events that only add lines at the end, or change the last cells.
+fn appends(e: &Event) -> bool {
+    matches!(
+        e,
+        Event::TextDelta { .. }
+            | Event::ThinkingDelta { .. }
+            | Event::ToolOutput { .. }
+            | Event::ToolStarted { .. }
+            | Event::BlockStart { .. }
+            | Event::Notice { .. }
+    ) || matches!(e, Event::ItemCommitted(i) if i.origin == Origin::User)
+}
+
+/// xorshift64*: no dependency, the same steps for a seed everywhere.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+}
+
+fn key(code: KeyCode) -> KeyEvent {
+    KeyEvent::new(code, KeyModifiers::NONE)
+}
+
+fn ctrl(code: KeyCode) -> KeyEvent {
+    KeyEvent::new(code, KeyModifiers::CONTROL)
+}
+
+fn wheel(kind: MouseEventKind) -> MouseEvent {
+    MouseEvent {
+        kind,
+        column: 10,
+        row: 10,
+        modifiers: KeyModifiers::NONE,
+    }
+}
+
+fn rows(term: &Terminal<TestBackend>) -> Vec<String> {
+    let buf = term.backend().buffer();
+    (0..buf.area.height)
+        .map(|y| {
+            (0..buf.area.width)
+                .map(|x| buf[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect()
+}
+
+/// The number in the "↓ 42 lines below" label, if the body shows one.
+fn label(body: &[String]) -> Option<usize> {
+    body.iter().find_map(|r| {
+        let at = r.find("↓ ")?;
+        let rest = &r[at + "↓ ".len()..];
+        let n: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        rest[n.len()..]
+            .starts_with(" lines below")
+            .then(|| n.parse().ok())?
+    })
+}
+
+#[derive(Debug)]
+enum Step {
+    Event,
+    Wheel(bool),
+    Page(bool),
+    CtrlArrow(bool),
+    Arrow(bool),
+    End,
+    Type,
+    Send,
+    Resize,
+}
+
+fn pick(rng: &mut Rng) -> Step {
+    let up = rng.below(3) != 0; // reading back is what goes wrong
+    match rng.below(100) {
+        0..45 => Step::Event,
+        45..57 => Step::Wheel(up),
+        57..62 => Step::Page(up),
+        62..67 => Step::CtrlArrow(up),
+        67..79 => Step::Arrow(up),
+        79..84 => Step::End,
+        84..91 => Step::Type,
+        91..93 => Step::Send,
+        _ => Step::Resize,
+    }
+}
+
+struct Run {
+    tui: TuiSession,
+    term: Terminal<TestBackend>,
+    sent: RefCell<Vec<Op>>,
+    /// What the user typed last and has not sent.
+    typed: String,
+    /// What was sent, oldest first (the history Up walks).
+    history: Vec<String>,
+    words: usize,
+}
+
+impl Run {
+    fn new() -> Self {
+        Self {
+            tui: TuiSession::new(&snapshot(), options()),
+            term: Terminal::new(TestBackend::new(100, 30)).unwrap(),
+            sent: RefCell::new(Vec::new()),
+            typed: String::new(),
+            history: Vec::new(),
+            words: 0,
+        }
+    }
+
+    fn draw(&mut self) -> Vec<String> {
+        let tui = &mut self.tui;
+        self.term.draw(|f| tui.draw(f)).unwrap();
+        rows(&self.term)
+    }
+
+    fn key(&mut self, k: KeyEvent) {
+        let sent = &self.sent;
+        let sink = |op: Op| sent.borrow_mut().push(op);
+        self.tui.on_key(k, &sink);
+    }
+
+    fn mouse(&mut self, m: MouseEvent) {
+        let sent = &self.sent;
+        let sink = |op: Op| sent.borrow_mut().push(op);
+        self.tui.on_mouse(m, &sink);
+    }
+
+    /// Down until the history walk is over: the draft must be back.
+    fn restore(&mut self, ctx: &str) {
+        for _ in 0..self.history.len() + 2 {
+            self.key(key(KeyCode::Down));
+        }
+        assert_eq!(
+            self.tui.draft(),
+            self.typed,
+            "I4: Down past the newest entry brings the draft back ({ctx})"
+        );
+    }
+}
+
+fn fuzz(seed: u64, steps: usize) {
+    let script = script();
+    let mut rng = Rng(seed);
+    let mut run = Run::new();
+    let mut next = 0usize;
+    let mut before = run.draw();
+    let mut view = run.tui.transcript_view();
+    for n in 0..steps {
+        let step = pick(&mut rng);
+        let ctx = format!("seed {seed}, step {n}: {step:?}");
+        let draft = run.tui.draft();
+        let mut appended = false;
+        match step {
+            Step::Event => {
+                let e = &script[next % script.len()];
+                next += 1;
+                appended = appends(e);
+                run.tui.apply(e);
+            }
+            Step::Wheel(up) => run.mouse(wheel(if up {
+                MouseEventKind::ScrollUp
+            } else {
+                MouseEventKind::ScrollDown
+            })),
+            Step::Page(up) => run.key(key(if up {
+                KeyCode::PageUp
+            } else {
+                KeyCode::PageDown
+            })),
+            Step::CtrlArrow(up) => run.key(ctrl(if up { KeyCode::Up } else { KeyCode::Down })),
+            Step::Arrow(up) => run.key(key(if up { KeyCode::Up } else { KeyCode::Down })),
+            Step::End => run.key(key(KeyCode::End)),
+            Step::Type => {
+                run.words += 1;
+                for c in format!(" word{}", run.words).chars() {
+                    run.key(key(KeyCode::Char(c)));
+                }
+                run.typed = run.tui.draft();
+            }
+            Step::Send => {
+                let text = run.tui.draft();
+                run.key(key(KeyCode::Enter));
+                if !text.is_empty() {
+                    if run.history.last() != Some(&text) && !text.trim().is_empty() {
+                        run.history.push(text);
+                    }
+                    run.typed.clear();
+                }
+            }
+            Step::Resize => {
+                let w = 60 + rng.below(80) as u16;
+                let h = 14 + rng.below(30) as u16;
+                run.term.backend_mut().resize(w, h);
+            }
+        }
+        let after = run.draw();
+        let now = run.tui.transcript_view();
+        let area = now.area;
+        let body: Vec<String> = after[area.y as usize..(area.y + area.height) as usize].to_vec();
+        let h = area.height as usize;
+
+        // I1: a body's worth of lines fills the body.
+        if now.total >= h && h > 0 {
+            assert!(
+                now.top + h <= now.total,
+                "I1: the window runs past the end ({ctx}): {now:?}"
+            );
+            assert!(
+                body.iter().any(|r| !r.trim().is_empty()),
+                "I1: the body is empty ({ctx}): {now:?}\n{}",
+                after.join("\n")
+            );
+        }
+
+        // I3: the label counts the lines under the window.
+        if now.following {
+            assert_eq!(now.below, 0, "following shows the end ({ctx})");
+        } else {
+            assert_eq!(
+                label(&body),
+                Some(now.below),
+                "I3: the label says how many lines are below ({ctx}): {now:?}\n{}",
+                body.join("\n")
+            );
+        }
+
+        // I2: appending below the window moves nothing in it.
+        let same_size = matches!(step, Step::Event);
+        if same_size && appended && !view.following && view.below >= 8 && view.area == area {
+            assert!(!now.following, "I2: still scrolled up ({ctx})");
+            assert_eq!(now.top, view.top, "I2: the window moved ({ctx})");
+            assert_eq!(
+                after[area.y as usize], before[area.y as usize],
+                "I2: the top line changed ({ctx})"
+            );
+            assert_eq!(
+                now.below - view.below,
+                now.total - view.total,
+                "I3: the label grows by what arrived ({ctx})"
+            );
+        }
+
+        // I4: scrolling leaves what is typed alone; Up/Down never lose it.
+        match step {
+            Step::Wheel(_) | Step::Page(_) | Step::CtrlArrow(_) | Step::End | Step::Resize => {
+                assert_eq!(
+                    run.tui.draft(),
+                    draft,
+                    "I4: scrolling changed the draft ({ctx})"
+                )
+            }
+            Step::Event => assert_eq!(run.tui.draft(), draft, "I4: an event changed the draft"),
+            Step::Arrow(_) => {
+                let d = run.tui.draft();
+                assert!(
+                    d == run.typed || run.history.contains(&d),
+                    "I4: Up/Down showed neither the draft nor history ({ctx}): {d:?}"
+                );
+                if rng.below(4) == 0 {
+                    run.restore(&ctx);
+                }
+            }
+            Step::Type | Step::Send => {}
+        }
+
+        // The wheel up with more than a screen to read leaves the end.
+        if matches!(step, Step::Wheel(true)) && view.total > h + 6 && view.area == area {
+            assert!(!now.following, "the wheel scrolled up ({ctx}): {now:?}");
+        }
+
+        before = after;
+        view = now;
+    }
+}
+
+#[test]
+fn scroll_fuzz_keeps_the_view_the_label_and_the_draft() {
+    for seed in [0x5eed_0001, 0x5eed_0002, 0x0dd_ba11, 0xfeed_f00d] {
+        fuzz(seed, 2000);
+    }
+}
+
+/// The literal report: a long answer streams, the user scrolls up a few notches to read,
+/// and what they read stays put while the answer goes on below.
+#[test]
+fn scroll_up_while_streaming_holds_still() {
+    let mut run = Run::new();
+    let script = script();
+    let mut events = script.iter();
+    // Forty lines into the third turn's answer.
+    let (mut finished, mut lines) = (0, 0);
+    for e in events.by_ref() {
+        run.tui.apply(e);
+        match e {
+            Event::TurnFinished { .. } => finished += 1,
+            Event::TextDelta { .. } if finished == 2 => lines += 1,
+            _ => {}
+        }
+        if lines == 40 {
+            break;
+        }
+    }
+    assert_eq!(lines, 40);
+    run.draw();
+    run.typed = "half a thought".into();
+    run.tui.set_draft("half a thought");
+    for _ in 0..3 {
+        run.mouse(wheel(MouseEventKind::ScrollUp));
+    }
+    let first = run.draw();
+    let v = run.tui.transcript_view();
+    assert!(!v.following);
+    assert_eq!(v.below, 9, "three notches of three lines");
+    let top = first[v.area.y as usize].clone();
+    for e in events
+        .by_ref()
+        .take_while(|e| matches!(e, Event::TextDelta { .. }))
+        .take(30)
+    {
+        run.tui.apply(e);
+    }
+    let later = run.draw();
+    let w = run.tui.transcript_view();
+    assert_eq!(later[w.area.y as usize], top, "what is read does not move");
+    assert_eq!(w.top, v.top);
+    assert!(w.below > v.below, "the label counts what arrived");
+    assert_eq!(label(&later[w.area.y as usize..]), Some(w.below));
+    assert_eq!(run.tui.draft(), "half a thought");
+    // The wheel as arrows (alternate scroll): an empty or a typed box, the draft survives.
+    for _ in 0..5 {
+        run.key(key(KeyCode::Up));
+    }
+    run.restore("arrows after the wheel");
+    // End follows again.
+    run.tui.set_draft("");
+    run.key(key(KeyCode::End));
+    run.draw();
+    assert!(run.tui.transcript_view().following);
+}

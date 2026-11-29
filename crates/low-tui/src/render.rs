@@ -558,6 +558,14 @@ fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
     app.transcript_height = area.height;
     let visible: Vec<Line<'static>> = all[start..end].to_vec();
     f.render_widget(Paragraph::new(visible), area);
+    app.view_info = crate::TranscriptView {
+        area,
+        following: app.scroll == 0,
+        total,
+        top: start,
+        below: total - end,
+        anchor: None,
+    };
     if app.scroll > 0 {
         let label = format!(" ↓ {} more lines · End to follow ", app.scroll);
         let w = label.width() as u16;

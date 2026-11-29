@@ -93,6 +93,8 @@ pub struct App {
     pub keymap: Keymap,
     /// The user's own commands (`<config>/commands`, and the folder's when trusted).
     pub commands: Vec<UserCommand>,
+    /// The transcript's window as last drawn.
+    pub view_info: crate::TranscriptView,
 }
 
 impl App {
@@ -138,6 +140,7 @@ impl App {
             plans: Vec::new(),
             keymap: Keymap::new(Platform::current()),
             commands: Vec::new(),
+            view_info: Default::default(),
         }
     }
 
