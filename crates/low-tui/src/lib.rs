@@ -154,27 +154,27 @@ impl TuiSession {
     /// and the egui terminal view call this for their `scroll` input instead of
     /// synthesising Ctrl+Up/Down (plan 4.1). Never touches the message box.
     ///
-    /// Seam S1 stub: moves today's offset (lines above the bottom); lane TUI replaces it
-    /// with the anchored view.
+    /// The window then holds still while lines arrive below it, until it is scrolled back
+    /// to the end (or End, or a message is sent), when it follows the end again.
     pub fn on_scroll(&mut self, lines: i32) {
-        let by = lines.unsigned_abs() as usize;
-        self.app.scroll = if lines < 0 {
-            self.app.scroll.saturating_add(by)
-        } else {
-            self.app.scroll.saturating_sub(by)
-        };
+        self.app.scroll_by(i64::from(lines));
     }
 
     /// A mouse report (with [`mouse::EnableMouse`] on: buttons and the wheel, SGR
-    /// coordinates). The wheel scrolls the transcript ([`TuiSession::on_scroll`]); clicks
-    /// (the "lines below" label) go to `ops` when they act on the engine.
-    ///
-    /// Seam S1 stub: the wheel only; lane TUI adds the clicks.
+    /// coordinates). The wheel scrolls the transcript ([`TuiSession::on_scroll`]); a click
+    /// on the "lines below" label follows the end again. `ops` gets what acts on the
+    /// engine (nothing yet).
     pub fn on_mouse(&mut self, event: MouseEvent, ops: &dyn OpSender) {
         let _ = ops;
         match event.kind {
             MouseEventKind::ScrollUp => self.on_scroll(-mouse::WHEEL_LINES),
             MouseEventKind::ScrollDown => self.on_scroll(mouse::WHEEL_LINES),
+            MouseEventKind::Down(MouseButton::Left) => {
+                let at = ratatui::layout::Position::new(event.column, event.row);
+                if self.app.below_label.is_some_and(|r| r.contains(at)) {
+                    self.app.follow();
+                }
+            }
             _ => {}
         }
     }
@@ -440,27 +440,152 @@ mod tests {
         assert!(screen(&term).contains("message!"), "{}", screen(&term));
     }
 
-    #[test]
-    fn the_wheel_scrolls_and_never_touches_the_draft() {
+    /// A transcript of `n` numbered notices.
+    fn long(n: usize) -> TuiSession {
         let mut tui = TuiSession::new(&snapshot(), options());
-        tui.set_draft("half a message");
-        let wheel = |kind| MouseEvent {
+        for i in 0..n {
+            tui.apply(&Event::Notice {
+                level: low_types::Level::Info,
+                text: format!("line {i}"),
+            });
+        }
+        tui
+    }
+
+    fn wheel(kind: MouseEventKind) -> MouseEvent {
+        MouseEvent {
             kind,
             column: 0,
             row: 0,
             modifiers: KeyModifiers::NONE,
-        };
+        }
+    }
+
+    #[test]
+    fn the_wheel_scrolls_and_never_touches_the_draft() {
+        let mut tui = long(100);
+        let mut term = Terminal::new(TestBackend::new(60, 20)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        tui.set_draft("half a message");
         let sent = Sent::default();
         tui.on_mouse(wheel(MouseEventKind::ScrollUp), &sent);
         tui.on_mouse(wheel(MouseEventKind::ScrollUp), &sent);
-        assert_eq!(tui.app.scroll, 2 * mouse::WHEEL_LINES as usize);
+        term.draw(|f| tui.draw(f)).unwrap();
+        let v = tui.transcript_view();
+        assert!(!v.following);
+        assert_eq!(v.below, 2 * mouse::WHEEL_LINES as usize);
+        assert!(
+            screen(&term).contains("↓ 6 lines below · End"),
+            "{}",
+            screen(&term)
+        );
         tui.on_scroll(1);
         tui.on_mouse(wheel(MouseEventKind::ScrollDown), &sent);
-        assert_eq!(tui.app.scroll, 2);
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert_eq!(tui.transcript_view().below, 2);
+        assert!(screen(&term).contains("↓ 2 lines below"));
         tui.on_scroll(10);
-        assert_eq!(tui.app.scroll, 0, "back at the end");
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert!(tui.transcript_view().following, "back at the end");
+        assert!(!screen(&term).contains("below · End"));
         assert_eq!(tui.draft(), "half a message");
         assert!(sent.0.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_click_on_the_label_follows_the_end() {
+        let mut tui = long(100);
+        let mut term = Terminal::new(TestBackend::new(60, 20)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        tui.on_scroll(-30);
+        term.draw(|f| tui.draw(f)).unwrap();
+        let v = tui.transcript_view();
+        assert_eq!(v.below, 30);
+        let row = v.area.y + v.area.height - 1;
+        let click = |column| MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        };
+        // Beside the label: nothing.
+        tui.on_mouse(click(0), &Sent::default());
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert!(!tui.transcript_view().following);
+        tui.on_mouse(click(v.area.width - 4), &Sent::default());
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert!(tui.transcript_view().following);
+        assert!(screen(&term).contains("line 99"));
+    }
+
+    /// New lines do not move a window that was scrolled up; the label counts them.
+    #[test]
+    fn a_held_window_does_not_drift() {
+        let mut tui = long(100);
+        let mut term = Terminal::new(TestBackend::new(60, 20)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        tui.on_scroll(-20);
+        term.draw(|f| tui.draw(f)).unwrap();
+        let before = tui.transcript_view();
+        let top = screen(&term).lines().nth(1).unwrap().to_string();
+        for i in 0..50 {
+            tui.apply(&Event::Notice {
+                level: low_types::Level::Info,
+                text: format!("more {i}"),
+            });
+        }
+        term.draw(|f| tui.draw(f)).unwrap();
+        let after = tui.transcript_view();
+        assert_eq!(after.top, before.top);
+        assert_eq!(after.below, before.below + 50);
+        assert_eq!(screen(&term).lines().nth(1).unwrap(), top);
+        // End follows; so does sending a message.
+        tui.on_key(key(KeyCode::End), &Sent::default());
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert!(tui.transcript_view().following);
+        tui.on_scroll(-5);
+        tui.set_draft("next");
+        tui.on_key(key(KeyCode::Enter), &Sent::default());
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert!(tui.transcript_view().following);
+    }
+
+    /// Only the window's lines are drawn, whatever the transcript's length.
+    #[test]
+    fn only_the_window_is_copied() {
+        let mut tui = long(5000);
+        let mut term = Terminal::new(TestBackend::new(60, 20)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert_eq!(tui.transcript_view().total, 5000);
+        assert!(screen(&term).contains("line 4999"));
+        tui.on_scroll(-4000);
+        term.draw(|f| tui.draw(f)).unwrap();
+        let v = tui.transcript_view();
+        assert_eq!(v.top, 5000 - 4000 - v.area.height as usize);
+        assert!(screen(&term).contains(&format!("line {}", v.top)));
+    }
+
+    /// The arrows in an empty box scroll while a turn runs, so a terminal that sends the
+    /// wheel as arrows scrolls; with text typed they walk the history and keep it.
+    #[test]
+    fn arrows_scroll_an_empty_box_while_a_turn_runs() {
+        let mut tui = long(100);
+        let sent = Sent::default();
+        tui.set_draft("an earlier message");
+        tui.on_key(key(KeyCode::Enter), &sent);
+        let mut term = Terminal::new(TestBackend::new(60, 20)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        tui.apply(&Event::TurnStarted { turn: 1 });
+        tui.on_key(key(KeyCode::Up), &sent);
+        tui.on_key(key(KeyCode::Up), &sent);
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert_eq!(tui.transcript_view().below, 2);
+        assert_eq!(tui.draft(), "");
+        tui.set_draft("typed");
+        tui.on_key(key(KeyCode::Up), &sent);
+        assert_eq!(tui.draft(), "an earlier message");
+        tui.on_key(key(KeyCode::Down), &sent);
+        assert_eq!(tui.draft(), "typed");
     }
 
     #[test]

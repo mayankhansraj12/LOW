@@ -258,8 +258,8 @@ fn label(body: &[String]) -> Option<usize> {
         let at = r.find("↓ ")?;
         let rest = &r[at + "↓ ".len()..];
         let n: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-        rest[n.len()..]
-            .starts_with(" lines below")
+        let words = &rest[n.len()..];
+        (words.starts_with(" lines below") || words.starts_with(" line below"))
             .then(|| n.parse().ok())?
     })
 }
@@ -353,6 +353,8 @@ fn fuzz(seed: u64, steps: usize) {
     let mut next = 0usize;
     let mut before = run.draw();
     let mut view = run.tui.transcript_view();
+    // How often the conditional checks ran, so a change to the mix cannot skip them.
+    let (mut held, mut labelled) = (0, 0);
     for n in 0..steps {
         let step = pick(&mut rng);
         let ctx = format!("seed {seed}, step {n}: {step:?}");
@@ -376,7 +378,19 @@ fn fuzz(seed: u64, steps: usize) {
                 KeyCode::PageDown
             })),
             Step::CtrlArrow(up) => run.key(ctrl(if up { KeyCode::Up } else { KeyCode::Down })),
-            Step::Arrow(up) => run.key(key(if up { KeyCode::Up } else { KeyCode::Down })),
+            Step::Arrow(up) => {
+                run.key(key(if up { KeyCode::Up } else { KeyCode::Down }));
+                // I4: Up/Down show the draft or a sent message, and Down brings the
+                // draft back.
+                let d = run.tui.draft();
+                assert!(
+                    d == run.typed || run.history.contains(&d),
+                    "I4: Up/Down showed neither the draft nor history ({ctx}): {d:?}"
+                );
+                if rng.below(4) == 0 {
+                    run.restore(&ctx);
+                }
+            }
             Step::End => run.key(key(KeyCode::End)),
             Step::Type => {
                 run.words += 1;
@@ -424,6 +438,7 @@ fn fuzz(seed: u64, steps: usize) {
         if now.following {
             assert_eq!(now.below, 0, "following shows the end ({ctx})");
         } else {
+            labelled += 1;
             assert_eq!(
                 label(&body),
                 Some(now.below),
@@ -435,7 +450,12 @@ fn fuzz(seed: u64, steps: usize) {
         // I2: appending below the window moves nothing in it.
         let same_size = matches!(step, Step::Event);
         if same_size && appended && !view.following && view.below >= 8 && view.area == area {
-            assert!(!now.following, "I2: still scrolled up ({ctx})");
+            held += 1;
+            assert!(
+                !now.following,
+                "I2: still scrolled up ({ctx}): {:?}\nbefore {view:?}\nafter {now:?}",
+                script[(next - 1) % script.len()]
+            );
             assert_eq!(now.top, view.top, "I2: the window moved ({ctx})");
             assert_eq!(
                 after[area.y as usize], before[area.y as usize],
@@ -458,17 +478,7 @@ fn fuzz(seed: u64, steps: usize) {
                 )
             }
             Step::Event => assert_eq!(run.tui.draft(), draft, "I4: an event changed the draft"),
-            Step::Arrow(_) => {
-                let d = run.tui.draft();
-                assert!(
-                    d == run.typed || run.history.contains(&d),
-                    "I4: Up/Down showed neither the draft nor history ({ctx}): {d:?}"
-                );
-                if rng.below(4) == 0 {
-                    run.restore(&ctx);
-                }
-            }
-            Step::Type | Step::Send => {}
+            Step::Arrow(_) | Step::Type | Step::Send => {}
         }
 
         // The wheel up with more than a screen to read leaves the end.
@@ -479,6 +489,10 @@ fn fuzz(seed: u64, steps: usize) {
         before = after;
         view = now;
     }
+    assert!(
+        held >= 50 && labelled >= 200,
+        "seed {seed}: I2 ran {held} times, I3 {labelled}"
+    );
 }
 
 #[test]

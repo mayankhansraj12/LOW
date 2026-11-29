@@ -10,7 +10,6 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
-use std::collections::HashMap;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 const SPINNER: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -414,40 +413,106 @@ pub fn cell_lines(
     out
 }
 
+/// One cell's lines, wrapped at `width`.
+struct Wrapped {
+    version: u64,
+    width: u16,
+    show: bool,
+    lines: Vec<Line<'static>>,
+}
+
+/// Every cell's lines, wrapped once per change of the cell or the width, with each cell's
+/// first line in the whole transcript (prefix sums), so drawing copies only what the
+/// window shows and a line is found by a binary search.
 #[derive(Default)]
 pub struct RenderCache {
-    cells: HashMap<usize, (u64, u16, bool, Vec<Line<'static>>)>,
+    cells: Vec<Option<Wrapped>>,
+    /// `starts[i]`: the first line of cell `i`; the last entry is the total.
+    starts: Vec<usize>,
 }
 
 impl RenderCache {
     pub fn clear(&mut self) {
         self.cells.clear();
+        self.starts.clear();
     }
 
-    fn lines(
-        &mut self,
-        idx: usize,
-        cell: &Cell,
-        width: u16,
-        pal: &Palette,
-        show: bool,
-    ) -> &Vec<Line<'static>> {
-        let fresh = match self.cells.get(&idx) {
-            Some((v, w, sh, _)) => *v == cell.version && *w == width && *sh == show,
-            None => false,
-        };
-        if !fresh {
-            self.cells.insert(
-                idx,
-                (
-                    cell.version,
+    /// Bring every cell up to date (only changed cells are wrapped again) and recount.
+    pub fn sync(&mut self, cells: &[Cell], width: u16, pal: &Palette, show: bool) {
+        self.cells.truncate(cells.len());
+        self.cells.resize_with(cells.len(), || None);
+        self.starts.clear();
+        let mut at = 0;
+        for (slot, cell) in self.cells.iter_mut().zip(cells) {
+            let fresh = slot
+                .as_ref()
+                .is_some_and(|w| w.version == cell.version && w.width == width && w.show == show);
+            if !fresh {
+                *slot = Some(Wrapped {
+                    version: cell.version,
                     width,
                     show,
-                    cell_lines(cell, width, pal, show),
-                ),
-            );
+                    lines: cell_lines(cell, width, pal, show),
+                });
+            }
+            self.starts.push(at);
+            at += slot.as_ref().map_or(0, |w| w.lines.len());
         }
-        &self.cells[&idx].3
+        self.starts.push(at);
+    }
+
+    /// Lines in the transcript.
+    pub fn total(&self) -> usize {
+        self.starts.last().copied().unwrap_or(0)
+    }
+
+    /// Cells counted.
+    pub fn cells(&self) -> usize {
+        self.starts.len().saturating_sub(1)
+    }
+
+    /// The first line of `cell`.
+    pub fn start(&self, cell: usize) -> usize {
+        self.starts
+            .get(cell)
+            .copied()
+            .unwrap_or_else(|| self.total())
+    }
+
+    /// Lines of `cell`.
+    pub fn len(&self, cell: usize) -> usize {
+        self.start(cell + 1).saturating_sub(self.start(cell))
+    }
+
+    /// The cell `line` is in, and its line there (`line` below the total).
+    pub fn locate(&self, line: usize) -> (usize, usize) {
+        let n = self.cells();
+        // The last cell starting at or before `line`: an empty cell shares its start
+        // with the next, which then wins.
+        let i = self.starts[..n]
+            .partition_point(|s| *s <= line)
+            .saturating_sub(1);
+        (i, line - self.start(i))
+    }
+
+    /// `n` lines from `from`: only these are copied.
+    pub fn lines(&self, from: usize, n: usize) -> Vec<Line<'static>> {
+        let mut out = Vec::with_capacity(n);
+        if n == 0 || from >= self.total() {
+            return out;
+        }
+        let (mut cell, mut line) = self.locate(from);
+        while out.len() < n && cell < self.cells() {
+            if let Some(w) = &self.cells[cell]
+                && line < w.lines.len()
+            {
+                let take = (n - out.len()).min(w.lines.len().saturating_sub(line));
+                out.extend(w.lines[line..line + take].iter().cloned());
+            }
+            cell += 1;
+            line = 0;
+        }
+        out
     }
 }
 
@@ -521,64 +586,71 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
+/// The words of the label over the window's last row while it does not follow.
+pub fn below_label(n: usize) -> String {
+    let lines = if n == 1 { "line" } else { "lines" };
+    format!(" ↓ {n} {lines} below · End ")
+}
+
 fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
-    let width = area.width.saturating_sub(1);
-    let show = app.state.show_thinking;
-    let mut all: Vec<Line<'static>> = Vec::new();
-    if app.state.cells.is_empty() {
-        all.push(Line::from(""));
-        all.push(Line::from(vec![
-            s(
-                "  Welcome to LOW. ",
-                app.pal.accent().add_modifier(Modifier::BOLD),
-            ),
-            s("Ask anything about this project.", app.pal.text()),
-        ]));
-        all.push(Line::from(s(
-            "  Type / for commands, ? for keys. Shift+Tab switches plan / ask / accept-edits.",
-            app.pal.muted(),
-        )));
-    }
-    for (i, cell) in app.state.cells.iter().enumerate() {
-        all.extend(
-            app.cache
-                .lines(i, cell, width, &app.pal, show)
-                .iter()
-                .cloned(),
-        );
-    }
-    let h = area.height as usize;
-    let total = all.len();
-    let max_scroll = total.saturating_sub(h);
-    if app.scroll > max_scroll {
-        app.scroll = max_scroll;
-    }
-    let end = total - app.scroll;
-    let start = end.saturating_sub(h);
+    app.transcript_width = area.width.saturating_sub(1);
     app.transcript_height = area.height;
-    let visible: Vec<Line<'static>> = all[start..end].to_vec();
+    app.below_label = None;
+    if app.state.cells.is_empty() {
+        let welcome = vec![
+            Line::from(""),
+            Line::from(vec![
+                s(
+                    "  Welcome to LOW. ",
+                    app.pal.accent().add_modifier(Modifier::BOLD),
+                ),
+                s("Ask anything about this project.", app.pal.text()),
+            ]),
+            Line::from(s(
+                "  Type / for commands, ? for keys. Shift+Tab switches plan / ask / accept-edits.",
+                app.pal.muted(),
+            )),
+        ];
+        app.view = crate::app::View::FOLLOW;
+        f.render_widget(Paragraph::new(welcome), area);
+        app.view_info = crate::TranscriptView {
+            area,
+            following: true,
+            ..Default::default()
+        };
+        return;
+    }
+    app.sync_cache();
+    let h = area.height as usize;
+    let total = app.cache.total();
+    let top = app.window_top();
+    // Only the window's lines are copied out of the cache.
+    let visible = app.cache.lines(top, h);
+    let shown = visible.len();
     f.render_widget(Paragraph::new(visible), area);
+    let below = total.saturating_sub(top + shown);
     app.view_info = crate::TranscriptView {
         area,
-        following: app.scroll == 0,
+        following: app.view.follow,
         total,
-        top: start,
-        below: total - end,
-        anchor: None,
+        top,
+        below,
+        anchor: (!app.view.follow).then_some(app.view.top),
     };
-    if app.scroll > 0 {
-        let label = format!(" ↓ {} more lines · End to follow ", app.scroll);
-        let w = label.width() as u16;
+    if !app.view.follow {
+        let label = below_label(below);
+        let w = (label.width() as u16).min(area.width);
         let r = Rect {
             x: area.x + area.width.saturating_sub(w + 1),
             y: area.y + area.height.saturating_sub(1),
-            width: w.min(area.width),
-            height: 1,
+            width: w,
+            height: area.height.min(1),
         };
         f.render_widget(
             Paragraph::new(s(label, app.pal.accent().add_modifier(Modifier::REVERSED))),
             r,
         );
+        app.below_label = Some(r);
     }
 }
 

@@ -70,18 +70,38 @@ pub enum Modal {
     Help,
 }
 
+/// The transcript's window: at the end and moving with it, or held at a line of a cell,
+/// so lines that arrive below do not move what is being read (plan 4.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct View {
+    pub follow: bool,
+    /// While not following: the cell at the window's top, and its line there.
+    pub top: (usize, usize),
+}
+
+impl View {
+    pub const FOLLOW: View = View {
+        follow: true,
+        top: (0, 0),
+    };
+}
+
 pub struct App {
     pub state: AppState,
     pub composer: Composer,
     pub pal: Palette,
     pub cache: RenderCache,
-    /// Lines scrolled up from the bottom (0 = follow).
-    pub scroll: usize,
+    /// The transcript's window.
+    pub view: View,
     pub modal: Option<Modal>,
     pub spinner: usize,
     pub exit: Option<TuiExit>,
     pub cwd_label: String,
     pub transcript_height: u16,
+    /// The width the transcript was last wrapped at (0 before the first draw).
+    pub transcript_width: u16,
+    /// Where the "lines below" label was drawn, for a click.
+    pub below_label: Option<ratatui::layout::Rect>,
     pub themes_dir: PathBuf,
     pub prefs: UiPrefs,
     pub prefs_file: PathBuf,
@@ -126,12 +146,14 @@ impl App {
             composer: Composer::new(),
             pal,
             cache: RenderCache::default(),
-            scroll: 0,
+            view: View::FOLLOW,
             modal: None,
             spinner: 0,
             exit: None,
             cwd_label,
             transcript_height: 20,
+            transcript_width: 0,
+            below_label: None,
             themes_dir: opts.themes_dir.clone(),
             prefs: opts.prefs.clone(),
             prefs_file: opts.prefs_file.clone(),
@@ -142,6 +164,68 @@ impl App {
             commands: Vec::new(),
             view_info: Default::default(),
         }
+    }
+
+    /// Bring the transcript's wrapped lines up to date at the width last drawn.
+    pub fn sync_cache(&mut self) {
+        let show = self.state.show_thinking;
+        self.cache
+            .sync(&self.state.cells, self.transcript_width, &self.pal, show);
+    }
+
+    /// The window's first line, from the view and the cache as synced. A view held past
+    /// the last full window (the transcript shrank, the window grew) follows again.
+    pub fn window_top(&mut self) -> usize {
+        let h = self.transcript_height as usize;
+        let last = self.cache.total().saturating_sub(h);
+        if self.view.follow {
+            return last;
+        }
+        let (cell, line) = self.view.top;
+        if cell >= self.cache.cells() {
+            self.view = View::FOLLOW;
+            return last;
+        }
+        // A cell that shrank keeps the window on its last line.
+        let line = line.min(self.cache.len(cell).saturating_sub(1));
+        let top = self.cache.start(cell) + line;
+        if top >= last {
+            self.view = View::FOLLOW;
+            return last;
+        }
+        self.view.top = (cell, line);
+        top
+    }
+
+    /// Scroll the transcript by `delta` lines (negative: toward older lines). Reaching the
+    /// end follows it again.
+    pub fn scroll_by(&mut self, delta: i64) {
+        if self.state.cells.is_empty() || self.transcript_width == 0 {
+            return;
+        }
+        self.sync_cache();
+        let h = self.transcript_height as usize;
+        let last = self.cache.total().saturating_sub(h);
+        let top = self.window_top() as i64;
+        let to = (top + delta).clamp(0, last as i64) as usize;
+        self.view = if to >= last {
+            View::FOLLOW
+        } else {
+            View {
+                follow: false,
+                top: self.cache.locate(to),
+            }
+        };
+    }
+
+    /// Show the end and move with it again.
+    pub fn follow(&mut self) {
+        self.view = View::FOLLOW;
+    }
+
+    /// A page: the window less two lines of overlap.
+    fn page(&self) -> i64 {
+        (self.transcript_height as i64 - 2).max(1)
     }
 
     /// Run an action of the keymap the interface knows. `false` when it does nothing now,
@@ -167,7 +251,7 @@ impl App {
                 self.save_prefs();
             }
             Action::ToggleLastTool => self.state.toggle_last_tool(),
-            Action::JumpToLatest if self.composer.is_empty() => self.scroll = 0,
+            Action::JumpToLatest if self.composer.is_empty() => self.follow(),
             Action::Shortcuts => self.modal = Some(Modal::Help),
             _ => return false,
         }
@@ -327,22 +411,26 @@ impl App {
             KeyCode::Right => self.composer.right(),
             KeyCode::Home => self.composer.home(),
             KeyCode::End => self.composer.end(),
-            KeyCode::Up if ctrl => self.scroll += 3,
-            KeyCode::Down if ctrl => self.scroll = self.scroll.saturating_sub(3),
-            KeyCode::Up => {
-                self.composer.up();
+            KeyCode::Up if ctrl => self.scroll_by(-3),
+            KeyCode::Down if ctrl => self.scroll_by(3),
+            // In an empty box the arrows scroll while a turn runs or the view is held, so
+            // a terminal that turns the wheel into arrows scrolls too; otherwise they walk
+            // the history, which keeps a typed draft (plan 4.1).
+            KeyCode::Up | KeyCode::Down => {
+                let up = key.code == KeyCode::Up;
+                if self.composer.is_empty()
+                    && !self.composer.walking()
+                    && (self.state.busy || !self.view.follow)
+                {
+                    self.scroll_by(if up { -1 } else { 1 });
+                } else if up {
+                    self.composer.up();
+                } else {
+                    self.composer.down();
+                }
             }
-            KeyCode::Down => {
-                self.composer.down();
-            }
-            KeyCode::PageUp => {
-                self.scroll += (self.transcript_height as usize).saturating_sub(2).max(1)
-            }
-            KeyCode::PageDown => {
-                self.scroll = self
-                    .scroll
-                    .saturating_sub((self.transcript_height as usize).saturating_sub(2).max(1))
-            }
+            KeyCode::PageUp => self.scroll_by(-self.page()),
+            KeyCode::PageDown => self.scroll_by(self.page()),
             KeyCode::Tab => {
                 // Complete a slash command.
                 let t = self.composer.text();
@@ -364,7 +452,7 @@ impl App {
             return;
         }
         let text = self.composer.take();
-        self.scroll = 0;
+        self.follow();
         if let Some(Pending::Ask(q)) = self.state.pending.front().cloned() {
             h.send(Op::AskAnswer {
                 request: q.id,
