@@ -52,10 +52,8 @@ const READING_SPINNER_INTERVAL: Duration = Duration::from_millis(250);
 /// The largest grid: room for a 4K screen at a small font size.
 const MAX_COLS: u16 = 1000;
 const MAX_ROWS: u16 = 500;
-/// Lines one Ctrl+Up or Ctrl+Down scrolls the terminal interface's transcript.
-const SCROLL_STEP: i32 = 3;
-/// Scroll steps one `term.input` takes at most.
-const MAX_SCROLL_STEPS: i32 = 1000;
+/// Lines one `term.input` scrolls at most.
+const MAX_SCROLL: i32 = 3000;
 /// Events folded in before the task looks at its other inputs again.
 const DRAIN: usize = 512;
 /// [`TermRun::a`] bit for crossed-out text (proposed: `wire::attr` has the others).
@@ -420,8 +418,6 @@ struct TermView {
     /// A run of text or reasoning deltas not applied yet. The interface parses an answer's
     /// markdown again on every delta, so a run is applied once, before it draws.
     deferred: Option<Event>,
-    /// Scrolled lines not yet turned into Ctrl+Up or Ctrl+Down.
-    wheel: i32,
 }
 
 impl TermView {
@@ -442,7 +438,6 @@ impl TermView {
             views: ctx.views.clone(),
             screen: Screen::new(defaults),
             deferred: None,
-            wheel: 0,
         }
     }
 
@@ -487,20 +482,9 @@ impl TermView {
         match input {
             Input::Key(key) => self.key(key),
             Input::Paste(text) => self.tui.on_paste(&text),
-            Input::Scroll(lines) => {
-                let most = SCROLL_STEP * MAX_SCROLL_STEPS;
-                self.wheel = self.wheel.saturating_add(lines).clamp(-most, most);
-                // The interface scrolls three lines a step, as Ctrl+Up and Ctrl+Down do.
-                while self.wheel.abs() >= SCROLL_STEP {
-                    let code = if self.wheel > 0 {
-                        KeyCode::Up
-                    } else {
-                        KeyCode::Down
-                    };
-                    self.wheel -= SCROLL_STEP * self.wheel.signum();
-                    self.key(KeyEvent::new(code, KeyModifiers::CONTROL));
-                }
-            }
+            // Lines up on the wire; the interface counts toward the end. It holds the
+            // window while lines arrive, and never touches the message box (plan 4.1).
+            Input::Scroll(lines) => self.tui.on_scroll(-lines.clamp(-MAX_SCROLL, MAX_SCROLL)),
             Input::Nothing => {}
         }
         self.tui.exit()
