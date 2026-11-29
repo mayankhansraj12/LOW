@@ -88,13 +88,19 @@ Each request's usage record (docs/usage.md) carries:
 
 `unknown` is the alarm: nothing LOW did explains it. Inside a session, the first miss of
 each reason is one quiet notice: "Cache missed (effort changed): re-read 48K tok, $0.19".
-`low doctor` lists the last ten `unknown` misses of the usage history. A turn's stats
-carry its cached share (`cached_pct`), which the status lines show as "97 % cached".
+An `unknown` miss is said in plain words instead: "The provider did not reuse the cached
+prompt this time (re-read 48K tokens, $0.19)." `low doctor` lists the last ten `unknown`
+misses of the usage history. A turn's stats carry its cached share (`cached_pct`), which
+the reply's foot and the status lines show as "input 8.1K · output 412 · 97 % cached".
 
 On the ChatGPT plan, `unknown` misses happen without any change on LOW's side. Captured
 bodies are byte-stable; hits reuse entries written one to eleven requests earlier, and
 requests seconds apart miss everything. The server is not routing a session's requests to
-the machine that holds its entry. The plan route also reports no cache writes.
+the machine that holds its entry, and LOW cannot change that, so the plan route shows no
+notice for an `unknown` miss (the usage record still names it, and Cache health counts
+it). The plan route also reports no cache writes, and LOW sends it no cache options: no
+`prompt_cache_options`, explicit breakpoints or `configuration_update` items, which plan
+models refuse. It caches on its own (implicit mode, `prompt_cache_key`).
 
 ## The standing check
 
