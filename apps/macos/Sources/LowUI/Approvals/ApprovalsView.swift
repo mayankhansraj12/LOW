@@ -29,6 +29,7 @@ public struct ApprovalsView: View {
         switch characters.lowercased() {
         case "y": return .yes
         case "a": return .always
+        case "t": return .wholeTool
         case "n": return .no
         case "\u{1b}": return .escape
         default:

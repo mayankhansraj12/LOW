@@ -110,6 +110,53 @@ struct ApprovalsTests {
                 ])
     }
 
+    @Test("scopes in words: the default for this session, the menu of what is offered (5.21)")
+    func scopes() {
+        func approval(
+            _ title: String, scopes: [ApprovalScope], rules: [String] = [], why: String? = nil
+        ) -> PendingView.Approval {
+            PendingView.Approval(
+                id: 3, title: title, kind: .execute, previewKind: .command,
+                suggestedRule: rules.first, scopes: scopes, rules: rules, why: why)
+        }
+        let bash = ApprovalScopes(
+            approval(
+                "bash cargo test", scopes: [.once, .rule, .tool, .project],
+                rules: ["bash(cargo test*)"]))
+        #expect(bash.button == ("Allow ", "cargo test", " for this session"))
+        #expect(bash.sessionDefault == .allowSession)
+        #expect(
+            bash.menu.map(\.label) == [
+                "This pattern: bash(cargo test*)", "Every bash command, this session",
+                "This pattern, for this project · saved to .low/settings.toml",
+            ])
+        #expect(bash.menu.map(\.action) == [.allowSession, .allowTool, .allowProject])
+
+        let edit = ApprovalScopes(
+            approval("edit src/a/b.rs", scopes: [.once, .rule, .tool], rules: ["edit(src/a/*)"]))
+        #expect(edit.button == ("Allow edits in ", "src/a/", " for this session"))
+        #expect(edit.menu.map(\.label).last == "Every edit, this session")
+
+        // Without a rule, "this pattern" is not offered: the tool is the default.
+        let noRule = ApprovalScopes(approval("bash make", scopes: [.once, .tool]))
+        #expect(noRule.sessionDefault == .allowTool)
+        #expect(noRule.button.lead == "Allow every bash command this session")
+        #expect(noRule.menu.count == 1)
+
+        // Only once: no second button; the line says why.
+        let risky = ApprovalScopes(
+            approval(
+                "bash sudo rm x", scopes: [.once], why: "Asked every time: runs as administrator"))
+        #expect(risky.onlyOnce && risky.sessionDefault == nil)
+        #expect(risky.onceLine == "Asked every time: runs as administrator")
+        #expect(ApprovalScopes(approval("bash x", scopes: [.once])).onceLine == "Asked every time")
+
+        // An older host: its suggested rule, or the session grant, as before.
+        let old = ApprovalScopes(approval("bash ls", scopes: []))
+        #expect(old.sessionDefault == .allowSession && !old.onlyOnce)
+        #expect(ApprovalScopes.subject("bash(cargo test*)") == "cargo test")
+    }
+
     @Test("the fixture's decisions are sent exactly as recorded")
     func fixture() async throws {
         let (host, session) = try await Kit.session("chat_tools_approval", "20261127-0931-r7c2xd")

@@ -16,8 +16,11 @@ public enum ApprovalCardKind: Hashable, Sendable {
 /// What the user does with a card (5.21).
 public enum ApprovalAction: Hashable, Sendable {
     case allowOnce
+    /// "This pattern" for this session: the request's rules.
     case allowSession
-    /// "For this project · saved to .low/settings.toml".
+    /// "Every bash command, this session": the whole tool (3.1.2, D7).
+    case allowTool
+    /// "This pattern, for this project · saved to .low/settings.toml".
     case allowProject
     /// "Deny…" or "Keep planning…": the deny form opens in place of the actions.
     case openDeny
@@ -38,9 +41,11 @@ public enum ApprovalKey: Hashable, Sendable {
     case allowAlways
     /// Mod+Shift+Backspace.
     case deny
-    /// Y, A and N with focus on the card.
+    /// Y, A, T and N with focus on the card.
     case yes
     case always
+    /// T: the whole tool for this session, when offered.
+    case wholeTool
     case no
     /// Esc with focus on the card.
     case escape
@@ -113,6 +118,113 @@ public struct ApprovalPrompt: Hashable, Sendable {
             guard !argument.isEmpty else { return ApprovalPrompt(lead: "Allow \(trimmed)?") }
             return ApprovalPrompt(lead: "Allow \(verb) ", mono: argument, trail: "?")
         }
+    }
+}
+
+/// The scopes an approval offers, in words (3.1.2, ui-spec 5.21): the second button names
+/// the default "for this session" scope; its menu lists exactly the request's `scopes`.
+/// "Always allow" is not a label any more: every grant says how long it lasts. A request
+/// from an older host carries no scopes: its suggested rule (or none) stands in.
+public struct ApprovalScopes: Hashable, Sendable {
+    /// What the request offers, `once` included.
+    public var offered: [ApprovalScope]
+    /// The rules "this pattern" grants: one per segment of a compound command.
+    public var rules: [String]
+    /// The tool's verb: `bash`, `edit`, `mcp`.
+    public var verb: String
+    /// Why only "once" is offered, when it is.
+    public var why: String?
+    /// From an older host, which sends no scopes: its one session grant stands for
+    /// "this pattern", with or without a rule.
+    public var legacy: Bool
+
+    public init(_ approval: PendingView.Approval) {
+        rules = approval.rules.isEmpty ? approval.suggestedRule.map { [$0] } ?? [] : approval.rules
+        legacy = approval.scopes.isEmpty
+        if legacy {
+            // An older host: the suggested rule for the session (and the project), or the
+            // session grant it always offered.
+            offered = rules.isEmpty ? [.once, .rule] : [.once, .rule, .project]
+        } else {
+            offered = approval.scopes
+        }
+        let title = approval.title.trimmingCharacters(in: .whitespaces)
+        verb = String(title.split(separator: " ", maxSplits: 1).first ?? "")
+        why = approval.why
+    }
+
+    public var offersRule: Bool { offered.contains(.rule) && (!rules.isEmpty || legacy) }
+    public var offersTool: Bool { offered.contains(.tool) }
+    public var offersProject: Bool { offered.contains(.project) && !rules.isEmpty }
+    /// Only "once": the second button is gone and a line says why.
+    public var onlyOnce: Bool { !offersRule && !offersTool && !offersProject }
+
+    /// The default "for this session" scope (Mod+Shift+Enter): this pattern, else the tool.
+    public var sessionDefault: ApprovalAction? {
+        if offersRule { return .allowSession }
+        if offersTool { return .allowTool }
+        return nil
+    }
+
+    /// The line under the header when only "once" is offered.
+    public var onceLine: String {
+        guard let why, !why.isEmpty else { return "Asked every time" }
+        return why
+    }
+
+    /// What a rule is about, without its tool and wildcard: `bash(cargo test*)` gives
+    /// "cargo test", `edit(src/a/*)` gives "src/a/".
+    public static func subject(_ rule: String) -> String {
+        guard let open = rule.firstIndex(of: "("), rule.hasSuffix(")") else { return rule }
+        var inner = String(rule[rule.index(after: open)..<rule.index(before: rule.endIndex)])
+        while inner.hasSuffix("*") { inner.removeLast() }
+        return inner.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// The second button: the default scope in words, as (lead, mono, trail): "Allow ",
+    /// "cargo test", " for this session"; "Allow edits in ", "src/a/", " for this session";
+    /// "Allow every bash command this session".
+    public var button: (lead: String, mono: String, trail: String) {
+        if offersRule {
+            let subjects = rules.map(ApprovalScopes.subject).filter { !$0.isEmpty }
+            let subject = subjects.joined(separator: ", ")
+            if subject.isEmpty { return ("Allow for this session", "", "") }
+            switch verb {
+            case "edit", "write": return ("Allow edits in ", subject, " for this session")
+            default: return ("Allow ", subject, " for this session")
+            }
+        }
+        return (toolWords(sentence: true), "", "")
+    }
+
+    /// The whole tool, in words: "Every bash command, this session" in the menu; "Allow
+    /// every bash command this session" on the button.
+    func toolWords(sentence: Bool) -> String {
+        let what: String
+        switch verb {
+        case "bash": what = "bash command"
+        case "edit", "write": what = "edit"
+        case "": what = "call"
+        default: what = "\(verb) call"
+        }
+        return sentence ? "Allow every \(what) this session" : "Every \(what), this session"
+    }
+
+    /// The menu: exactly the offered scopes beyond "once", in words, with what each sends.
+    public var menu: [(label: String, action: ApprovalAction)] {
+        var out: [(String, ApprovalAction)] = []
+        if offersRule {
+            let label =
+                rules.isEmpty
+                ? "For this session" : "This pattern: " + rules.joined(separator: ", ")
+            out.append((label, .allowSession))
+        }
+        if offersTool { out.append((toolWords(sentence: false), .allowTool)) }
+        if offersProject {
+            out.append(
+                ("This pattern, for this project · saved to .low/settings.toml", .allowProject))
+        }
+        return out
     }
 }
 
@@ -227,6 +339,8 @@ extension PendingView.Approval {
             return .approval(request: a.id, decision: .allowSession)
         case (.allowProject, .approval(let a)?):
             return .approval(request: a.id, decision: .allowProject)
+        case (.allowTool, .approval(let a)?):
+            return .approval(request: a.id, decision: .allowTool)
         case (.deny(let feedback), .approval(let a)?):
             return .approval(request: a.id, decision: .deny(feedback: feedback))
         case (.option(let n), .ask(let q)?) where q.options.indices.contains(n - 1):
@@ -306,17 +420,29 @@ extension PendingView.Approval {
             if key == .allowOnce {
                 perform(isPlan ? .allowSession : .allowOnce)
             } else if key == .allowAlways {
-                perform(isPlan ? .allowOnce : .allowSession)
+                if isPlan {
+                    perform(.allowOnce)
+                } else if case .approval(let a) = current,
+                    let scope = ApprovalScopes(a).sessionDefault
+                {
+                    perform(scope)
+                }
             } else {
                 openDenyForm()
             }
             return true
-        case .yes, .always, .no:
+        case .yes, .always, .wholeTool, .no:
             guard isApproval, context.cardFocused else { return false }
+            var scopes: ApprovalScopes?
+            if case .approval(let a) = current { scopes = ApprovalScopes(a) }
             if key == .yes {
                 perform(.allowOnce)
             } else if key == .always {
+                guard isPlan || scopes?.offersRule == true else { return false }
                 perform(.allowSession)
+            } else if key == .wholeTool {
+                guard !isPlan, scopes?.offersTool == true else { return false }
+                perform(.allowTool)
             } else if denyFormOpen {
                 // N again denies without a note.
                 perform(.deny(feedback: nil))

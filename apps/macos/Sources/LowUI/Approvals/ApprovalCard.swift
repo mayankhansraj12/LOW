@@ -59,9 +59,10 @@ struct ApprovalRule: View {
 
 /// The approval card (5.21): the question built from the request's title, with the path or
 /// command in the mono font and the line counts of an edit; a strip per risk; the preview
-/// by its kind; and the actions: Allow once, Always allow (the rule shown, with a menu for
-/// this session or this project), Deny…, and Stop turn at the right, which moves to a
-/// second row when the card is narrower than 520.
+/// by its kind; and the actions: Allow once, the default "for this session" scope in words
+/// with a menu of the request's other scopes (none, and a line saying why, when only once
+/// is offered), Deny…, and Stop turn at the right, which moves to a second row when the
+/// card is narrower than 520.
 struct ApprovalCard: View {
     let approval: PendingView.Approval
     let model: ApprovalsModel
@@ -89,6 +90,15 @@ struct ApprovalCard: View {
             ForEach(approval.risk, id: \.self) { risk in
                 RiskStrip(text: risk)
             }
+            if ApprovalScopes(approval).onlyOnce {
+                // Only "once": the line says why (5.21).
+                Text(ApprovalScopes(approval).onceLine)
+                    .lowFont(.small)
+                    .foregroundStyle(look.color(.textMuted))
+                    .padding(.horizontal, Tokens.Space.sp12)
+                    .padding(.vertical, Tokens.Space.sp6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             ApprovalPreview(approval: approval, cwd: model.cwd)
             ApprovalRule()
             if model.denyFormOpen {
@@ -98,7 +108,9 @@ struct ApprovalCard: View {
             } else {
                 ApprovalActions(stop: stopButton) {
                     actionButton("Allow once", .allowOnce, variant: .primary, keycap: .allowOnce)
-                    AlwaysAllowButton(approval: approval, model: model)
+                    if !ApprovalScopes(approval).onlyOnce {
+                        SessionScopeButton(approval: approval, model: model)
+                    }
                     actionButton("Deny…", .openDeny, name: A11y.deny) { model.openDenyForm() }
                 }
                 .padding(.horizontal, Tokens.Space.sp12)
@@ -233,71 +245,68 @@ struct PreviewText: View {
     }
 }
 
-/// "Always allow `rule`" with its menu: "For this session", and "For this project · saved
-/// to .low/settings.toml" when project rules are available. Without a suggested rule it
-/// reads "Allow for this session" and has no menu.
-struct AlwaysAllowButton: View {
+/// The second button (5.21, 3.1.2): the default "for this session" scope in words ("Allow
+/// `cargo test` for this session"), with a menu of exactly the request's other scopes:
+/// "This pattern: `bash(cargo test*)`", "Every bash command, this session", "This
+/// pattern, for this project · saved to .low/settings.toml". A click on its label takes
+/// the default; the chevron opens the menu.
+struct SessionScopeButton: View {
     let approval: PendingView.Approval
     let model: ApprovalsModel
     @State private var isOpen = false
     @Environment(\.look) private var look
 
-    static func menu(projectRules: Bool, choose: @escaping @MainActor (ApprovalAction) -> Void)
-        -> [MenuEntry]
-    {
-        var entries: [MenuEntry] = [
-            .item(MenuItem("For this session", id: "session") { choose(.allowSession) })
-        ]
-        if projectRules {
-            entries.append(
-                .item(
-                    MenuItem("For this project · saved to .low/settings.toml", id: "project") {
-                        choose(.allowProject)
-                    }))
+    static func menu(
+        _ scopes: ApprovalScopes, projectRules: Bool,
+        choose: @escaping @MainActor (ApprovalAction) -> Void
+    ) -> [MenuEntry] {
+        scopes.menu.filter { projectRules || $0.action != .allowProject }.map { entry in
+            .item(MenuItem(entry.label, id: "\(entry.action)") { choose(entry.action) })
         }
-        return entries
     }
 
     var body: some View {
+        let scopes = ApprovalScopes(approval)
         let busy = model.answering != nil
-        let loading = model.answering == .allowSession || model.answering == .allowProject
-        if let rule = approval.suggestedRule {
-            Button {
+        let loading = [.allowSession, .allowTool, .allowProject].contains(model.answering)
+        let label = scopes.button
+        let entries = SessionScopeButton.menu(scopes, projectRules: model.projectRules) {
+            [model] in model.perform($0)
+        }
+        Button {
+            if entries.count > 1 {
                 isOpen = true
-            } label: {
-                HStack(spacing: Tokens.Space.sp6) {
-                    if loading { LowGlyph(.spinner, size: .large) }
-                    Text("Always allow")
-                    Text(rule).font(
+            } else if let scope = scopes.sessionDefault {
+                model.perform(scope)
+            }
+        } label: {
+            HStack(spacing: Tokens.Space.sp6) {
+                if loading { LowGlyph(.spinner, size: .large) }
+                (Text(label.lead)
+                    + Text(label.mono).font(
                         .system(
-                            size: look.fontSize(.codeSmall), weight: .medium, design: .monospaced)
-                    )
+                            size: look.fontSize(.codeSmall), weight: .medium, design: .monospaced))
+                    + Text(label.trail))
                     .lineLimit(1)
                     .truncationMode(.middle)
+                if entries.count > 1 {
                     LowIcon(.chevronDown, size: .mini).foregroundStyle(look.color(.textMuted))
                 }
             }
-            .lowButtonStyle(.secondary)
-            .activatesOnEnter { isOpen = true }
-            .disabled(busy && !loading)
-            .background {
-                if isOpen {
-                    NativeMenuHost(
-                        entries: AlwaysAllowButton.menu(projectRules: model.projectRules) {
-                            [model] in model.perform($0)
-                        }, above: false, look: look
-                    ) { isOpen = false }
-                }
-            }
-            .help("Always allow \(rule)")
-            .accessibility(
-                A11yDescriptor(
-                    .menuButton, A11y.alwaysAllow, value: rule, state: busy ? .disabled : []))
-        } else {
-            LowButton("Allow for this session", isLoading: loading) { model.perform(.allowSession) }
-                .disabled(busy && !loading)
-                .accessibilityLabel(Text(A11y.alwaysAllow))
         }
+        .lowButtonStyle(.secondary)
+        .disabled(busy && !loading)
+        .background {
+            if isOpen {
+                NativeMenuHost(entries: entries, above: false, look: look) { isOpen = false }
+            }
+        }
+        .help(label.lead + label.mono + label.trail)
+        .accessibility(
+            A11yDescriptor(
+                entries.count > 1 ? .menuButton : .button,
+                scopes.offersRule ? A11y.allowForSession : A11y.allowTool(scopes.verb),
+                value: scopes.rules.joined(separator: ", "), state: busy ? .disabled : []))
     }
 }
 
