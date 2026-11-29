@@ -448,12 +448,8 @@ impl Shell {
 
     /// How often streamed text is drawn at most: 30 a second, 20 in low-memory mode.
     fn stream_fps(&self) -> u32 {
-        let t = low_view::tokens::Tokens::get();
-        if self.look().low_memory {
-            t.low_memory.stream_fps
-        } else {
-            t.motion.stream_fps
-        }
+        let look = self.look();
+        look.motion.stream_layouts_per_s(look.low_memory)
     }
 
     /// config.toml changed: the look of `[app]` and `[low_memory]`, and the transcripts'
