@@ -223,6 +223,7 @@ fn pending(p: &Pending) -> PendingView {
         Pending::Approval(r) => PendingView::Approval {
             id: r.id,
             title: r.title.clone(),
+            label: r.label.clone(),
             kind: r.kind,
             preview_kind: r.preview_kind,
             preview: r.preview.as_deref().map(diff_lines).unwrap_or_default(),

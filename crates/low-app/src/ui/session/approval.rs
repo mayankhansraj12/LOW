@@ -1171,7 +1171,11 @@ fn approval_card(
         Some(server) if r.kind == ToolKind::Mcp => {
             ("MCP tool · ".to_string(), server.to_string(), String::new())
         }
-        _ => question(&r.title),
+        // A labelled command asks in the model's words: "Run the parser tests?"
+        _ => match format::label_question(r.label.as_deref()) {
+            Some(q) => (q, String::new(), String::new()),
+            None => question(&r.title),
+        },
     };
     let from = format::approval_from(r);
     let lines = (r.preview_kind == PreviewKind::Diff)

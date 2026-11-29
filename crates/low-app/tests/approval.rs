@@ -86,6 +86,7 @@ fn edit(id: u64, rule: Option<&str>) -> ApprovalRequest {
         },
         kind: ToolKind::Edit,
         title: "edit tests/parser.rs".into(),
+        label: None,
         preview: Some(DIFF.into()),
         preview_kind: PreviewKind::Diff,
         risk: vec!["Outside the project folder".into()],
@@ -107,6 +108,7 @@ fn command(id: u64) -> ApprovalRequest {
         },
         kind: ToolKind::Execute,
         title: "bash cargo test parser".into(),
+        label: None,
         preview: Some("cargo test parser".into()),
         preview_kind: PreviewKind::Command,
         risk: Vec::new(),
@@ -128,6 +130,7 @@ fn plan(id: u64) -> ApprovalRequest {
         },
         kind: ToolKind::Meta,
         title: "Plan ready: approve it?".into(),
+        label: None,
         preview: Some("## The plan\n\n- Make `peek()` scan\n- Update the test".into()),
         preview_kind: PreviewKind::Text,
         risk: Vec::new(),
@@ -476,6 +479,15 @@ fn the_card_asks_shows_the_risk_and_the_preview_and_is_announced() {
         button(&h, "Always allow").value().as_deref(),
         Some("bash(cargo test*)")
     );
+    // A command the model labelled asks in its words; the command stays under it.
+    decided(&mut h, 3, true);
+    h.state_mut().state.pending.clear();
+    let mut labelled = command(4);
+    labelled.label = Some("Run the parser tests.".into());
+    arrive(&mut h, labelled);
+    assert!(h.query_by_value("Run the parser tests?").is_some());
+    assert!(h.query_by_value("Allow this command?").is_none());
+    assert!(h.query_by_value("$ cargo test parser").is_some());
 }
 
 #[test]

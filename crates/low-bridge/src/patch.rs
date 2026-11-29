@@ -779,6 +779,7 @@ mod property {
                         },
                         kind: ToolKind::Edit,
                         title: "edit a.rs".into(),
+                        label: None,
                         preview: Some("--- a.rs\n+++ a.rs\n@@ -1,2 +1,2 @@\n a\n-b\n+c\n".into()),
                         preview_kind: PreviewKind::Diff,
                         risk: Vec::new(),

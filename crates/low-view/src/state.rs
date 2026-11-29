@@ -1502,6 +1502,7 @@ mod tests {
                 },
                 kind: low_types::ToolKind::Execute,
                 title: format!("bash {call}"),
+                label: None,
                 preview: None,
                 preview_kind: low_types::PreviewKind::Command,
                 risk: Vec::new(),

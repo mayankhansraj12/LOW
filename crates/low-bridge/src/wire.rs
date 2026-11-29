@@ -1142,6 +1142,10 @@ pub enum PendingView {
         id: RequestId,
         /// e.g. `edit src/lib.rs`, `bash cargo test`.
         title: String,
+        /// What the call does in the model's words ("Run the parser tests", from `bash`'s
+        /// `description`): the card asks "{label}?". Left out when the call has none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
         kind: ToolKind,
         preview_kind: PreviewKind,
         /// A diff for edits; the command or text, as `ctx` lines, otherwise.

@@ -722,6 +722,7 @@ fn the_status_line_follows_5_18_for_each_phase() {
             },
             kind: low_types::ToolKind::Execute,
             title: "bash cargo test parser".into(),
+            label: None,
             preview: Some("cargo test parser".into()),
             preview_kind: low_types::PreviewKind::Command,
             risk: Vec::new(),

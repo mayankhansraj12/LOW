@@ -150,6 +150,10 @@ pub struct ApprovalRequest {
     pub kind: ToolKind,
     /// e.g. `edit src/lib.rs` or `bash cargo test`
     pub title: String,
+    /// What the call does in the model's words (`bash`'s `description`, "Run the parser
+    /// tests"): the card asks "{label}?" instead of "Allow {title}?".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<String>,
     pub preview_kind: PreviewKind,

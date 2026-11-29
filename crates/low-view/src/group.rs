@@ -926,6 +926,7 @@ mod tests {
             },
             kind: ToolKind::Network,
             title: "fetch example.com".into(),
+            label: None,
             preview: None,
             preview_kind: PreviewKind::Text,
             risk: Vec::new(),

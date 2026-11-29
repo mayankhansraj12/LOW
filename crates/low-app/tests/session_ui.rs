@@ -260,6 +260,7 @@ fn a_session_waiting_for_approval_does_not_redraw() {
         },
         kind: ToolKind::Edit,
         title: "write notes.txt".into(),
+        label: None,
         preview: Some("+hi".into()),
         preview_kind: PreviewKind::Diff,
         risk: Vec::new(),

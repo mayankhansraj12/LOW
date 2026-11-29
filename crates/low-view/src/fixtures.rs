@@ -627,6 +627,7 @@ pub fn session_events() -> Vec<Event> {
             },
             kind: ToolKind::Edit,
             title: "edit tests/parser.rs".into(),
+            label: None,
             preview: Some(
                 "--- a/tests/parser.rs\n+++ b/tests/parser.rs\n\
                  @@ -118,7 +118,7 @@ fn tokens_after_comment() {\n \

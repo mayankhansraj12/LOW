@@ -708,6 +708,9 @@ public enum PendingView: Codable, Hashable, Sendable, Identifiable {
         public var id: RequestID
         /// e.g. `edit src/lib.rs`, `bash cargo test`.
         public var title: String
+        /// What the call does in the model's words ("Run the parser tests", from `bash`'s
+        /// `description`): the card asks "{label}?". `nil` when the call has none.
+        public var label: String?
         public var kind: ToolKind
         public var previewKind: PreviewKind
         /// A diff for edits; the command or text as `ctx` lines otherwise.
@@ -729,10 +732,11 @@ public enum PendingView: Codable, Hashable, Sendable, Identifiable {
             id: RequestID, title: String, kind: ToolKind, previewKind: PreviewKind,
             preview: [DiffLine] = [], risk: [String] = [], suggestedRule: String? = nil,
             scopes: [ApprovalScope] = [], rules: [String] = [], why: String? = nil,
-            agent: String? = nil
+            agent: String? = nil, label: String? = nil
         ) {
             self.id = id
             self.title = title
+            self.label = label
             self.kind = kind
             self.previewKind = previewKind
             self.preview = preview
@@ -747,6 +751,7 @@ public enum PendingView: Codable, Hashable, Sendable, Identifiable {
         enum CodingKeys: String, CodingKey {
             case id
             case title
+            case label
             case kind
             case previewKind = "preview_kind"
             case preview
@@ -762,6 +767,7 @@ public enum PendingView: Codable, Hashable, Sendable, Identifiable {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             id = try c.decode(RequestID.self, forKey: .id)
             title = try c.decode(String.self, forKey: .title)
+            label = try c.decodeIfPresent(String.self, forKey: .label)
             kind = try c.decode(ToolKind.self, forKey: .kind)
             previewKind = try c.decode(PreviewKind.self, forKey: .previewKind)
             preview = try c.decode([DiffLine].self, forKey: .preview)
@@ -777,6 +783,7 @@ public enum PendingView: Codable, Hashable, Sendable, Identifiable {
             var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encode(id, forKey: .id)
             try c.encode(title, forKey: .title)
+            try c.encodeIfPresent(label, forKey: .label)
             try c.encode(kind, forKey: .kind)
             try c.encode(previewKind, forKey: .previewKind)
             try c.encode(preview, forKey: .preview)

@@ -382,4 +382,17 @@ struct ApprovalsTests {
             ApprovalPrompt.of(title: "edit tests/parser.rs").text
                 == "Allow edit to tests/parser.rs?")
     }
+
+    @Test("a labelled call asks in the model's words")
+    func labelledPrompts() {
+        var r = PendingView.Approval(
+            id: RequestID(1), title: "bash cargo test parser", kind: .execute,
+            previewKind: .command, label: "Run the parser tests.")
+        #expect(r.prompt == ApprovalPrompt(lead: "Run the parser tests?"))
+        r.label = "  "
+        #expect(r.prompt == ApprovalPrompt(lead: "Allow this command?"))
+        r.label = nil
+        #expect(r.prompt == ApprovalPrompt(lead: "Allow this command?"))
+        #expect(ApprovalPrompt.question(label: "Run it?") == "Run it?")
+    }
 }

@@ -2484,6 +2484,7 @@ mod tests {
             },
             kind: low_types::ToolKind::Edit,
             title: "edit a.rs".into(),
+            label: None,
             preview: None,
             preview_kind: low_types::PreviewKind::Diff,
             risk: Vec::new(),

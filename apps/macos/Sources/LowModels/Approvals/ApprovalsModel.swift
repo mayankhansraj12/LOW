@@ -93,6 +93,15 @@ public struct ApprovalPrompt: Hashable, Sendable {
 
     public var text: String { lead + mono + trail }
 
+    /// A label as the card's question: trimmed, its closing `.`, `?` or `:` replaced by
+    /// one `?`. `nil` without a label (Rust `format::label_question`).
+    public static func question(label: String?) -> String? {
+        guard var l = label?.trimmingCharacters(in: .whitespaces) else { return nil }
+        while let last = l.last, ".?:".contains(last) { l.removeLast() }
+        l = l.trimmingCharacters(in: .whitespaces)
+        return l.isEmpty ? nil : l + "?"
+    }
+
     public static func of(title: String) -> ApprovalPrompt {
         let trimmed = title.trimmingCharacters(in: .whitespaces)
         let verb: Substring
@@ -236,10 +245,14 @@ extension PendingView.Approval {
     }
 
     /// The card's question: for an MCP tool's call "MCP tool · <server>", the server in
-    /// the mono font; else [`ApprovalPrompt.of(title:)`].
+    /// the mono font; a call the model labelled asks in its words, "Run the parser
+    /// tests?"; else [`ApprovalPrompt.of(title:)`].
     public var prompt: ApprovalPrompt {
         if kind == .mcp, let server = PendingView.Approval.mcpServer(title) {
             return ApprovalPrompt(lead: "MCP tool · ", mono: server)
+        }
+        if let question = ApprovalPrompt.question(label: label) {
+            return ApprovalPrompt(lead: question)
         }
         return ApprovalPrompt.of(title: title)
     }

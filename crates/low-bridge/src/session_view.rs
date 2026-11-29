@@ -163,6 +163,7 @@ pub(crate) fn pending_view(p: &Pending) -> PendingView {
         Pending::Approval(r) => PendingView::Approval {
             id: r.id,
             title: r.title.clone(),
+            label: r.label.clone(),
             kind: r.kind,
             preview_kind: r.preview_kind,
             preview: match (&r.preview, r.preview_kind) {

@@ -1039,6 +1039,7 @@ the requests its sub-agents recorded.
 |---|---|---|
 | `id` | int | Answer with `Op` `approval` and this `request`. |
 | `title` | string | e.g. `edit src/lib.rs`, `bash cargo test`. |
+| `label` | string? | What the call does in the model's words (`bash`'s `description`, "Run the parser tests"), as on its tool cell. The card asks "Run the parser tests?" instead of "Allow this command?", the command under it. Left out when the call has none (frontier F2). |
 | `kind` | `ToolKind` | `read_only`, `edit`, `execute`, `network`, `meta`, `mcp`. |
 | `preview_kind` | `diff`, `command`, `text` | |
 | `preview` | `[DiffLine]` | A diff for edits; the command or text as `ctx` lines otherwise. |
@@ -1522,7 +1523,7 @@ may come out of order (`errors.jsonl` shows it).
 | `errors.jsonl` | Every error kind (`locked` with its `data`), an unknown method, bad params, a protocol mismatch, `cancelled` at shutdown, out-of-order replies |
 | `mcp.jsonl` | `mcp.list` with a listed HTTP server (one tool rejected), a project server never listed, one turned off and one hidden by the user's; `mcp.refresh` of a legacy stdio server with `mcp_changed`; `mcp.set_key`, `mcp.remove_key`; the Enabled toggle by `settings.set` for a user server and, with `project`, a project's; `mcp.list` after; an unknown server. Replayed against the host by `crates/low-bridge/tests/mcp.rs`. |
 | `sandbox.jsonl` | `sandbox.status` and `sandbox.check` with the sandbox off, and the `sandbox` event |
-| `narration.jsonl` | A progress note cell (`put`, `append`, `meta`) and a tool cell with its `label` |
+| `narration.jsonl` | A progress note cell (`put`, `append`, `meta`), a tool cell with its `label`, and the approval it waits for with the same `label` |
 | `tool_flags.jsonl` | A tool summary with `allowed_by_mode` (a command Allow everything let through) and one with `by_user` (the user's own `!command` that failed) |
 | `permissions.jsonl` | The Allow everything confirmation: `permissions.allow_all_info` before and after `permissions.ack_allow_all`, `permissions.forget_acks`, and an unknown project. Replayed against the host by the golden test |
 | `updates.jsonl` | `app.check_updates` without a releases address; `app.diagnostics` (the golden test compares the report's section headings only, since the rest describes the machine) |

@@ -173,6 +173,45 @@ mod narration {
         assert_eq!(tool["label"], "Run the parser tests");
     }
 
+    /// A labelled command that needs approval asks in the model's words: the request
+    /// carries the label (wire `PendingView::Approval.label`).
+    #[tokio::test]
+    async fn an_approval_carries_the_commands_label() {
+        let dir = tmp("approval");
+        let mock = Arc::new(MockProvider::new([
+            MockReply::tool(
+                "c1",
+                "bash",
+                json!({"command": "rm -rf build", "description": "Clear the build folder"}),
+            ),
+            MockReply::text("Left it."),
+        ]));
+        let mut cfg = config(mock, &dir);
+        cfg.headless = false;
+        let handle = spawn(cfg);
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage {
+            text: "clean up".into(),
+        });
+        let asked = tokio::time::timeout(PATIENCE, async {
+            while let Some(e) = rx.recv().await {
+                if let Event::ApprovalRequested(r) = e {
+                    return r;
+                }
+            }
+            panic!("no approval");
+        })
+        .await
+        .expect("asked in time");
+        assert_eq!(asked.label.as_deref(), Some("Clear the build folder"));
+        assert!(asked.title.starts_with("bash"), "{}", asked.title);
+        handle.send(Op::Approval {
+            request: asked.id,
+            decision: low_types::Decision::Deny { feedback: None },
+        });
+        handle.send(Op::Shutdown);
+    }
+
     #[tokio::test]
     async fn summaries_and_other_models_have_no_notes() {
         for (model, display) in [

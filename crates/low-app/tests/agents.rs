@@ -140,6 +140,7 @@ fn request(id: u64, kind: ToolKind, title: &str, agent: Option<&str>) -> Approva
         },
         kind,
         title: title.into(),
+        label: None,
         preview: Some("{\n  \"query\": \"parser\"\n}".into()),
         preview_kind: PreviewKind::Text,
         risk: Vec::new(),

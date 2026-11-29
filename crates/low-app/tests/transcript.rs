@@ -183,6 +183,7 @@ fn approval(id: u64, call: &str, title: &str) -> ApprovalRequest {
         },
         kind: ToolKind::Edit,
         title: title.into(),
+        label: None,
         preview: Some("@@ -1 +1 @@\n-a\n+b".into()),
         preview_kind: PreviewKind::Diff,
         risk: Vec::new(),

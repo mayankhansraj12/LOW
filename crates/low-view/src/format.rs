@@ -715,6 +715,13 @@ pub fn approval_from(r: &ApprovalRequest) -> Option<String> {
         .map(|a| format!("From the sub-agent: {}", a.trim()))
 }
 
+/// An approval's question in the model's words, from the call's label: "Run the parser
+/// tests?". `None` without a label (the card asks from the title instead).
+pub fn label_question(label: Option<&str>) -> Option<String> {
+    let l = label?.trim().trim_end_matches(['.', '?', ':']).trim_end();
+    (!l.is_empty()).then(|| format!("{l}?"))
+}
+
 /// The server of an MCP tool's call from its title, `mcp <server>:<tool>`.
 pub fn mcp_server(title: &str) -> Option<&str> {
     let rest = title.trim().strip_prefix("mcp ")?;
@@ -874,6 +881,17 @@ pub fn diff_is_binary(unified: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_label_is_the_approval_question() {
+        assert_eq!(
+            label_question(Some(" Run the parser tests. ")).as_deref(),
+            Some("Run the parser tests?")
+        );
+        assert_eq!(label_question(Some("Run it?")).as_deref(), Some("Run it?"));
+        assert_eq!(label_question(Some("  ")), None);
+        assert_eq!(label_question(None), None);
+    }
 
     #[test]
     fn the_price_of_a_switch_to_a_local_model() {
@@ -1555,6 +1573,7 @@ mod tests {
             },
             kind: ToolKind::Mcp,
             title: "mcp github:search_issues".into(),
+            label: None,
             preview: None,
             preview_kind: PreviewKind::Text,
             risk: Vec::new(),

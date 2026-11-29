@@ -1365,19 +1365,19 @@ fn draw_pending(f: &mut Frame, app: &App, body: Rect, p: &Pending) {
                 keys.push("[esc] stop".into());
                 keys.join("   ")
             };
-            // A command the model labelled asks in its words: "Run the parser tests?"
-            let label = app
-                .state
-                .cells
-                .iter()
-                .rev()
-                .find(|c| c.call.as_deref() == Some(r.call.id.as_str()))
-                .and_then(|c| c.label.as_deref())
-                .map(str::trim)
-                .filter(|l| !l.is_empty());
-            let question = match label {
+            // A command the model labelled asks in its words: "Run the parser tests?" The
+            // request carries the label; an older engine's only in the tool cell.
+            let label = r.label.as_deref().or_else(|| {
+                app.state
+                    .cells
+                    .iter()
+                    .rev()
+                    .find(|c| c.call.as_deref() == Some(r.call.id.as_str()))
+                    .and_then(|c| c.label.as_deref())
+            });
+            let question = match low_view::format::label_question(label) {
                 _ if is_plan => r.title.clone(),
-                Some(l) => format!("{}?", l.trim_end_matches(['.', '?'])),
+                Some(q) => q,
                 None => format!("Allow {}?", r.title),
             };
             (format!(" {question} "), footer)
@@ -1800,6 +1800,7 @@ mod tests {
             },
             kind,
             title: title.into(),
+            label: None,
             preview: (kind == ToolKind::Mcp).then(|| "{\"query\": \"parser\"}".to_string()),
             preview_kind: low_types::PreviewKind::Text,
             risk: Vec::new(),
