@@ -329,6 +329,12 @@ wins over allow. Some things are never allowed whatever the rules say: reading o
 `~/.ssh`, `~/.aws`, `~/.gnupg`, the keychain and similar credential stores. Touching a
 `.env` file asks unless an allow rule names it.
 
+`default_mode` can never be `allow-all` (Allow everything): a config that names it does
+not read. That mode is chosen in a session, after a one-time confirmation per project
+(kept in `<state>/acks.toml`; Settings › Permissions › "Forget confirmations" clears
+them), and lasts only for that session. A headless run (`low -p --mode allow-all`) needs
+`--dangerously-allow-all`, which also implies `--dangerously-auto`.
+
 ### Rules for one project: `.low/settings.toml`
 
 A project can keep its own rules in `.low/settings.toml` inside its folder, for example to
