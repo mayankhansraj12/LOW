@@ -71,6 +71,8 @@ fn more_id(row: egui::Id) -> egui::Id {
 
 /// A chevron of a row.
 const CHEVRON: f32 = 12.0;
+/// The width of the selected session row's `accent` rail.
+const SELECTED_RAIL: f32 = 2.0;
 
 fn ring(reach: Reach, focused_ring: bool) -> bool {
     match reach {
@@ -263,6 +265,14 @@ impl Widget for SessionRow<'_> {
         if ui.is_rect_visible(rect) {
             let p = painter(ui);
             paint_row(&p, &look, rect, self.selected, st.hovered, st.pressed);
+            if self.selected {
+                // The selected session's 2 pt rail in `accent` at its left edge (5.13).
+                let rail = Rect::from_min_max(
+                    rect.left_top(),
+                    pos2(rect.left() + SELECTED_RAIL, rect.bottom()),
+                );
+                p.rect_filled(rail, theme::corner(SELECTED_RAIL / 2.0), c.accent);
+            }
             let glyph_x = rect.left() + left + t.size.fixed.icon / 2.0;
             if self.allow_all {
                 p.circle_stroke(

@@ -12,6 +12,7 @@ use super::UiCache;
 use super::a11y::names;
 use super::frame::{self, Ask};
 use super::icons::Icon;
+use super::intro;
 use super::theme::{self, Fit, Type, look};
 use super::widgets::{
     self, Button, IconButton, Menu, MenuEntry, MenuItem, ProjectRow, SessionRow, SessionState,
@@ -24,6 +25,7 @@ use egui::{
 };
 use low_types::{PermissionMode, Project, ProjectId, SessionId};
 use low_view::app::{AppModel, ProjectEntry, RowState, SessionEntry, SidebarFilter, UiAction};
+use low_view::brand::Light;
 use low_view::tokens::Tokens;
 use std::collections::HashMap;
 
@@ -118,30 +120,56 @@ pub fn show(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<Ui
 /// The brand row's height (ui-spec.md 6.1.1).
 const BRAND_ROW: f32 = 36.0;
 
-/// The brand row at the top: the mark and "low", the mark's hole the app's status light
-/// (ui-spec.md 6.1.1). Its accessible name is "LOW" and its value the light in words.
-/// Seam S2 draws the mark and the word plainly; the EGUI lane draws the row of 6.1.1 with
-/// its light.
+/// The brand row at the top: the mark and the wordmark "low", drawn from the brand's
+/// vectors, the mark's hole the app's status light (ui-spec.md 6.1.1): a ring at rest,
+/// filled in `accent` while a session works, `warning` when one needs the user, `error`
+/// after a failure not yet seen. Its accessible name is "LOW" and its value the light in
+/// words. While the launch animation docks into it, the animation draws the mark.
 fn brand_row(ui: &mut Ui, model: &AppModel) {
     let look = look(ui);
     let c = look.colors();
     let rect = ui.max_rect();
     let resp = ui.allocate_rect(rect, Sense::hover());
     let pad = look.tokens().space.sp8;
-    let mark = pos2(rect.left() + pad + 10.0, rect.center().y);
-    super::icons::paint(ui.painter(), Icon::Logo, mark, 20.0, c.text_strong);
-    let word = look.layout(ui.ctx(), "low", Type::UiStrong, c.text_strong, Fit::Extend);
-    ui.painter().galley(
-        pos2(mark.x + 16.0, rect.center().y - word.size().y / 2.0),
-        word,
-        c.text_strong,
+    let centre = pos2(rect.left() + pad + BRAND_MARK / 2.0, rect.center().y);
+    // The icon's box: the mark's 16 grid at 20 pt, on whole pixels as the icon draws it.
+    let ppp = ui.ctx().pixels_per_point();
+    let snap = |v: f32| (v * ppp).round() / ppp;
+    let origin = pos2(
+        snap(centre.x - BRAND_MARK / 2.0),
+        snap(centre.y - BRAND_MARK / 2.0),
     );
+    intro::set_dock(ui.ctx(), origin, BRAND_MARK);
+    if !intro::hides_brand(ui.ctx()) {
+        let place = intro::Place {
+            origin,
+            scale: BRAND_MARK / 16.0,
+        };
+        super::icons::paint(ui.painter(), Icon::Logo, centre, BRAND_MARK, c.text_strong);
+        intro::paint_wordmark(ui.painter(), place, c.text_strong);
+        if let Some(light) = light_color(model.brand_light(), &c) {
+            intro::paint_light(ui.painter(), place, light);
+        }
+    }
     let value = model.brand_light().words();
     resp.widget_info(|| WidgetInfo {
         label: Some(names::BRAND.to_string()),
         current_text_value: value.clone(),
         ..WidgetInfo::new(Role::Status)
     });
+}
+
+/// The brand mark's width in the brand row.
+const BRAND_MARK: f32 = 20.0;
+
+/// The colour the brand row's light is filled with, `None` at rest (a ring).
+pub fn light_color(light: Light, c: &theme::Colors32) -> Option<egui::Color32> {
+    match light {
+        Light::Rest => None,
+        Light::Working(_) => Some(c.accent),
+        Light::NeedsYou(_) => Some(c.warning),
+        Light::Failed(_) => Some(c.error),
+    }
 }
 
 fn top_part(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<UiAction>) {
@@ -732,4 +760,20 @@ fn list_part(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<U
 
 fn foot_part(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {
     super::sidebar_foot::sidebar_foot(ui, model, out);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::theme::Look;
+    use low_view::theme::low_dark;
+
+    #[test]
+    fn the_brand_light_is_a_ring_at_rest_and_filled_by_state() {
+        let c = Look::new(&low_dark()).colors();
+        assert_eq!(light_color(Light::Rest, &c), None);
+        assert_eq!(light_color(Light::Working(2), &c), Some(c.accent));
+        assert_eq!(light_color(Light::NeedsYou(1), &c), Some(c.warning));
+        assert_eq!(light_color(Light::Failed(1), &c), Some(c.error));
+    }
 }
