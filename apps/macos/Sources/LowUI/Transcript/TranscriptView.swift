@@ -580,6 +580,9 @@ struct TranscriptColumn: View {
                     }
                     .onDisappear { model.cardMoved(bottom: nil) }
                     .id(TranscriptScroll.cardID)
+                    // It arrives rising 12; answered, it folds up into its tool row, whose
+                    // glyph pops (1.7 #17).
+                    .transition(TranscriptColumn.cardTransition)
             }
             Color.clear
                 .frame(height: TranscriptColumn.edge)
@@ -587,7 +590,13 @@ struct TranscriptColumn: View {
         }
         .padding(.top, TranscriptColumn.edge)
         .modifier(ColumnWidth())
+        .animation(look.animation(.base), value: approvals?.current?.id)
     }
+
+    /// How the card that waits comes and goes.
+    static let cardTransition = AnyTransition.asymmetric(
+        insertion: .opacity.combined(with: .offset(y: Tokens.Motion.rise)),
+        removal: .opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
 }
 
 /// Centres the column: at most `layout.column` wide, with `column_pad` at each side, or
