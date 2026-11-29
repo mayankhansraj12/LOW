@@ -6,23 +6,26 @@
 //! ```
 //!
 //! The sidebar toggle; the project (a menu) and the session's title (double click or Enter
-//! renames it in place); the view switch; the changes chip, shown when the session changed
-//! files; the inspector toggle; More. With no session on screen it holds the sidebar toggle
-//! and the word LOW. Below 640 wide the project and the chip give way.
+//! renames it in place); the Allow everything chip while the session runs in that mode (a
+//! click returns it to Ask, plan-frontier 3.1.3); the view switch; the changes chip, shown
+//! when the session changed files; the inspector toggle; More. With no session on screen it
+//! holds the sidebar toggle and the word LOW. Below 640 wide the project and the changes
+//! chip give way; the Allow everything chip stays.
 
 use super::UiCache;
 use super::a11y::names;
 use super::frame;
 use super::icons::{self, Icon};
 use super::theme::{Fit, Type, look};
-use super::widgets::{self, IconButton, Keys, Menu, MenuEntry, Segmented, TextField};
+use super::widgets::{self, Chip, IconButton, Keys, Menu, MenuEntry, Segmented, TextField};
 use egui::accesskit::HasPopup;
 use egui::os::OperatingSystem;
 use egui::{
     Align, Id, Key, KeyboardShortcut, Layout, Modifiers, Rect, Response, Role, Sense, Ui,
     UiBuilder, WidgetInfo, pos2, vec2,
 };
-use low_types::SessionId;
+use low_types::{PermissionMode, SessionId};
+use low_view::app::permissions::PermissionsAction;
 use low_view::app::{AppModel, SessionFacts, UiAction, ViewMode};
 use low_view::group::{Pane, WidthClass};
 
@@ -74,6 +77,16 @@ fn switch_width(ui: &Ui) -> f32 {
 /// The changes chip's two numbers: "+18" and "−4".
 fn counts(f: &SessionFacts) -> (String, String) {
     (format!("+{}", f.added), format!("\u{2212}{}", f.removed))
+}
+
+/// The chip a session in Allow everything shows: "Allow everything" on `warning_soft` with
+/// the shield in `warning`; its name says what a click does.
+fn allow_all_chip() -> Chip<'static> {
+    Chip::new(names::ALLOW_EVERYTHING)
+        .warn()
+        .icon(Icon::Shield)
+        .clickable()
+        .name(names::STOP_ALLOWING_EVERYTHING)
 }
 
 fn chip_width(ui: &Ui, f: &SessionFacts) -> f32 {
@@ -255,6 +268,7 @@ pub fn show(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<Ui
         .map(|s| model.facts(&s.id))
         .unwrap_or_default();
     let show_chip = facts.files > 0 && !compact;
+    let allow_all = (facts.mode == PermissionMode::AllowAll).then(allow_all_chip);
     // The controls at the right, measured first so the title gets what is left; drawn
     // after it, so Tab follows reading order.
     let right_w = if session.is_some() {
@@ -262,6 +276,9 @@ pub fn show(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<Ui
         let mut w = switch_width(ui) + gap + look.size.control + gap + look.size.control;
         if show_chip {
             w += chip_width(ui, &facts) + gap;
+        }
+        if let Some(chip) = &allow_all {
+            w += chip.width(ui) + gap;
         }
         w
     } else {
@@ -366,6 +383,15 @@ pub fn show(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<Ui
     let right = Rect::from_min_max(pos2(inner.right() - right_w, inner.top()), inner.max);
     let mut r = row(ui, right);
     r.spacing_mut().item_spacing.x = t.space.sp4;
+    if let Some(chip) = allow_all {
+        let resp = r.add(chip);
+        widgets::tooltip::show(&resp, "Back to Ask", None);
+        if resp.clicked() {
+            out.push(UiAction::Permissions(PermissionsAction::Stop {
+                session: id.clone(),
+            }));
+        }
+    }
     let mut view = match model.view(&id) {
         ViewMode::Rich => 0,
         ViewMode::Terminal => 1,

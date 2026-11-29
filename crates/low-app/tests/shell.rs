@@ -1486,6 +1486,57 @@ fn toggled(h: &Harness<'_, Screen>, name: &str) -> Option<Toggled> {
     toggle(h, name).accesskit_node().toggled()
 }
 
+/// A session in Allow everything shows it in the header: a chip "Allow everything" whose
+/// click returns the session to Ask (plan-frontier 3.1.3); its sidebar row knows the mode
+/// (the warning ring).
+#[test]
+fn the_header_chip_of_allow_everything_returns_to_ask() {
+    let mut m = every_state();
+    let facts = m.facts(&sid("a1"));
+    m.apply(AppAction::SessionFacts {
+        id: sid("a1"),
+        facts: SessionFacts {
+            mode: low_types::PermissionMode::AllowAll,
+            ..facts
+        },
+    });
+    let entry = m
+        .sidebar()
+        .into_iter()
+        .flat_map(|p| p.sessions)
+        .find(|s| s.id == sid("a1"))
+        .unwrap();
+    assert_eq!(entry.mode, low_types::PermissionMode::AllowAll);
+    let mut h = screen(m, 1280.0);
+    h.run();
+    let chip = h.get_by_role_and_label(Role::Button, "Stop allowing everything");
+    chip.click();
+    h.run();
+    assert!(
+        h.state().effects.iter().any(|e| matches!(
+            e,
+            Effect::Request(low_view::app::Request::Slash { session, line })
+                if *session == sid("a1") && line == "/mode ask"
+        )),
+        "{:?}",
+        h.state().effects
+    );
+    // In another mode, no chip.
+    let facts = h.state().model.facts(&sid("a1"));
+    h.state_mut().model.apply(AppAction::SessionFacts {
+        id: sid("a1"),
+        facts: SessionFacts {
+            mode: low_types::PermissionMode::Ask,
+            ..facts
+        },
+    });
+    h.run();
+    assert!(
+        h.query_by_label("Stop allowing everything").is_none(),
+        "the chip is gone"
+    );
+}
+
 /// 12.4 E2: the sidebar and inspector keys toggle (Mod+B, Ctrl+Shift+B), and so do the
 /// header's buttons and the changes chip.
 #[test]

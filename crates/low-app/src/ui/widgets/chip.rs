@@ -298,6 +298,9 @@ pub struct Chip<'a> {
     enabled: bool,
     spinner: bool,
     preview: Option<Preview>,
+    /// Its accessible name, when it is not the label (a chip that acts: "Stop allowing
+    /// everything" on the "Allow everything" chip).
+    name: Option<Cow<'a, str>>,
 }
 
 impl<'a> Chip<'a> {
@@ -314,7 +317,32 @@ impl<'a> Chip<'a> {
             enabled: true,
             spinner: false,
             preview: None,
+            name: None,
         }
+    }
+
+    /// Its accessible name, read in place of the label.
+    pub fn name(mut self, name: impl Into<Cow<'a, str>>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// Its width as drawn (height 20 aside): padding 6, the 12 mark and 4 when it has one,
+    /// the label.
+    pub fn width(&self, ui: &Ui) -> f32 {
+        let look = look(ui);
+        let t = look.tokens();
+        let ty = if self.mono {
+            Type::CodeSmall
+        } else {
+            Type::Small
+        };
+        let lead = if self.mark.is_some() || self.spinner {
+            t.size.fixed.status_glyph + t.space.sp4
+        } else {
+            0.0
+        };
+        2.0 * t.space.sp6 + lead + look.text_width(ui.ctx(), self.label.as_ref(), ty)
     }
 
     /// A file chip: neutral, the `file` icon and the path in the monospace face.
@@ -497,7 +525,7 @@ impl Widget for Chip<'_> {
             p.galley(super::text_pos(x, y, galley.size().y), galley.clone(), text);
             motion::focus_ring(&p, resp.id, rect, t.radius.xs, &look, st.ring);
         }
-        let label = self.label.to_string();
+        let label = self.name.unwrap_or(self.label).to_string();
         if self.clickable {
             resp.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &label));
             if self.selected {
