@@ -493,7 +493,7 @@ impl Shell {
                     }
                 }
                 // Until the shell can open a file, this does nothing.
-                InspectorAction::OpenFile(_) => {}
+                InspectorAction::OpenFile(_) | InspectorAction::Reveal(_) => {}
             }
         }
     }

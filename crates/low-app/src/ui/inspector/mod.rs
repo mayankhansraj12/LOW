@@ -23,20 +23,22 @@ pub mod rewind;
 
 pub use changes::{ChangesUi, FileVersion};
 pub use model::{MemoryView, ServerInfo, ServerMemory, ServerState, memory_view};
+pub use plan::PlanUi;
 pub use rewind::{RewindChoice, RewindDialog};
 
 use crate::ui::a11y::names;
 use crate::ui::icons::Icon;
 use crate::ui::motion::Motion;
 use crate::ui::theme::{Fit, Type, look};
-use crate::ui::widgets::{Badge, EmptyState, Tab, Tabs, tooltip};
+use crate::ui::widgets::{Badge, EmptyState, IconButton, Keys, Tab, Tabs, tooltip};
 use egui::text::TextFormat;
 use egui::{
-    Color32, Context, Key, KeyboardShortcut, Modifiers, Response, Role, Sense, Ui, WidgetInfo,
-    pos2, vec2,
+    Color32, Context, Key, KeyboardShortcut, Modifiers, Rect, Response, Role, Sense, Ui, UiBuilder,
+    WidgetInfo, pos2, vec2,
 };
 use low_types::{ItemId, Op, TodoStatus};
 use low_view::AppState;
+use low_view::app::review::{ReviewAction, SessionReview};
 use low_view::app::{ModelsAction, UiAction};
 use low_view::motion::Curve;
 
@@ -119,6 +121,11 @@ pub struct InspectorInput<'a> {
     /// How many open sessions use the session's model, this one included: the Model tab's
     /// Stop asks first when any does.
     pub sessions: usize,
+    /// What the user noted in the Review tab (`AppModel::review` of the session): kept
+    /// hunks and comment drafts. `None`: nothing yet.
+    pub review: Option<&'a SessionReview>,
+    /// Review mode is on (`ReviewState::mode`): the tab bar's toggle shows it pressed.
+    pub review_mode: bool,
 }
 
 impl<'a> InspectorInput<'a> {
@@ -135,6 +142,8 @@ impl<'a> InspectorInput<'a> {
             server_log: None,
             key_source: None,
             sessions: 0,
+            review: None,
+            review_mode: false,
         }
     }
 }
@@ -173,12 +182,15 @@ pub enum InspectorAction {
     StopModel(String),
     /// "Open the log file" of the local server.
     OpenServerLog,
+    /// Scroll the transcript to this cell (a Plan row: where its step ran).
+    Reveal(usize),
 }
 
 /// What the inspector keeps between frames for one session.
 #[derive(Debug, Default)]
 pub struct InspectorUi {
     pub changes: ChangesUi,
+    pub plan: PlanUi,
     pub rewind: RewindDialog,
     /// The Model tab's "Server log" is open.
     pub log_open: bool,
@@ -251,7 +263,7 @@ pub fn inspector(
         }
         match tab {
             InspectorTab::Review => changes::show(ui, input, &mut st.changes, out),
-            InspectorTab::Plan => plan::show(ui, input),
+            InspectorTab::Plan => plan::show(ui, input, &mut st.plan, out),
             InspectorTab::Context => context::show(ui, input, out),
             InspectorTab::Model => model::show(ui, input, &mut st.log_open, out),
         }
@@ -294,7 +306,7 @@ fn tab_bar(
         }
     });
     let mut index = input.tab.index();
-    ui.add(
+    let bar = ui.add(
         Tabs::new(names::INSPECTOR, &mut index, tabs)
             .id(tabs_id())
             .header_band()
@@ -306,6 +318,31 @@ fn tab_bar(
         .unwrap_or(InspectorTab::Review);
     if tab != input.tab {
         out.push(InspectorAction::Tab(tab));
+    }
+    // Review mode, at the bar's right while Review is shown: the tab takes the chat
+    // area's width (6.1.5); Esc returns.
+    if tab == InspectorTab::Review {
+        let t = look(ui).tokens();
+        let size = t.size.fixed.hit_min;
+        let at = Rect::from_center_size(
+            pos2(
+                bar.rect.right() - t.space.sp8 - size / 2.0,
+                bar.rect.center().y,
+            ),
+            vec2(size, size),
+        );
+        let mut slot = ui.new_child(UiBuilder::new().max_rect(at));
+        let on = input.review_mode;
+        let resp = slot.add(
+            IconButton::new(Icon::Inspector, names::REVIEW_MODE)
+                .toggled(on)
+                .shortcut(Keys::words(&["Esc"])),
+        );
+        if resp.clicked() {
+            out.push(InspectorAction::Ui(UiAction::Review(ReviewAction::Mode(
+                !on,
+            ))));
+        }
     }
     tab
 }
