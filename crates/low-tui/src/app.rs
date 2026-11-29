@@ -314,14 +314,19 @@ impl App {
             return;
         }
 
-        // Approval prompts take the keyboard.
+        // Approval prompts take the keyboard: `y` once, `a` this pattern, `t` the whole
+        // tool (when offered), `n` deny (plan 3.1.2).
         if let Some(Pending::Approval(r)) = self.state.pending.front().cloned() {
             let is_plan = r.kind == low_types::ToolKind::Meta;
+            let offers = Offers::of(&r);
             let decision = match key.code {
                 KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
                     Some(Decision::AllowOnce)
                 }
-                KeyCode::Char('a') | KeyCode::Char('A') => Some(Decision::AllowSession),
+                KeyCode::Char('a') | KeyCode::Char('A') if offers.rule => {
+                    Some(Decision::AllowSession)
+                }
+                KeyCode::Char('t') | KeyCode::Char('T') if offers.tool => Some(Decision::AllowTool),
                 KeyCode::Char('n') | KeyCode::Char('N') => Some(Decision::Deny { feedback: None }),
                 KeyCode::Esc => {
                     h.send(Op::Interrupt);
@@ -337,12 +342,13 @@ impl App {
             };
             if let Some(d) = decision {
                 let label = match (&d, is_plan) {
-                    (Decision::AllowOnce, false) => "allowed once",
-                    (Decision::AllowSession, false) => "allowed for this session",
-                    (Decision::Deny { .. }, false) => "denied",
-                    (Decision::Deny { .. }, true) => "keep planning",
-                    (_, true) => "plan approved",
-                    _ => "",
+                    (Decision::AllowOnce, false) => "allowed once".to_string(),
+                    (Decision::AllowSession, false) => "allowed for this session".to_string(),
+                    (Decision::AllowTool, false) => format!("allowed {}", tool_scope(&r)),
+                    (Decision::Deny { .. }, false) => "denied".to_string(),
+                    (Decision::Deny { .. }, true) => "keep planning".to_string(),
+                    (_, true) => "plan approved".to_string(),
+                    _ => String::new(),
                 };
                 let from = r
                     .agent
@@ -582,6 +588,43 @@ impl App {
                 h.send(Op::UserMessage { text });
             }
         }
+    }
+}
+
+/// Which longer grants an approval offers: `a` (its rules, for the session) and `t` (the
+/// whole tool). A request without scopes (an older engine, a plan) offers `a` as before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Offers {
+    pub rule: bool,
+    pub tool: bool,
+}
+
+impl Offers {
+    pub fn of(r: &low_types::ApprovalRequest) -> Self {
+        use low_types::ApprovalScope;
+        if r.scopes.is_empty() {
+            return Self {
+                rule: true,
+                tool: false,
+            };
+        }
+        Self {
+            rule: r.scopes.contains(&ApprovalScope::Rule),
+            tool: r.scopes.contains(&ApprovalScope::Tool),
+        }
+    }
+}
+
+/// What `t` grants, in words: "every bash call this session"; edits grant every edit, an
+/// MCP call its server's tools.
+pub fn tool_scope(r: &low_types::ApprovalRequest) -> String {
+    match r.kind {
+        low_types::ToolKind::Edit => "every edit this session".into(),
+        low_types::ToolKind::Mcp => match low_view::format::mcp_server(&r.title) {
+            Some(server) => format!("every {server} call this session"),
+            None => format!("every {} call this session", r.call.name),
+        },
+        _ => format!("every {} call this session", r.call.name),
     }
 }
 

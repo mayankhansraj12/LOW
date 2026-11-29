@@ -952,15 +952,46 @@ fn draw_pending(f: &mut Frame, app: &App, body: Rect, p: &Pending) {
                 }
             }
             let is_plan = r.kind == low_types::ToolKind::Meta;
+            let offers = crate::app::Offers::of(r);
             let footer = if is_plan {
                 "[a] approve, allow edits   [y] approve, ask per edit   [n] keep planning   [esc] stop".to_string()
-            } else {
+            } else if r.scopes.is_empty() {
                 let always = r
                     .suggested_rule
                     .as_ref()
                     .map(|x| format!("[a] always ({x})"))
                     .unwrap_or_else(|| "[a] allow for this session".into());
                 format!("[y] yes   {always}   [n] no   [esc] stop")
+            } else {
+                // The line under the prompt says what `a` grants, or why only once.
+                let rules = if r.rules.is_empty() {
+                    r.suggested_rule.iter().cloned().collect()
+                } else {
+                    r.rules.clone()
+                };
+                let scope = if offers.rule && !rules.is_empty() {
+                    format!("[a] allows {} for this session", rules.join(", "))
+                } else if offers.rule {
+                    "[a] allows this for the session".to_string()
+                } else if offers.tool {
+                    format!("[t] allows {}", crate::app::tool_scope(r))
+                } else {
+                    r.why.clone().unwrap_or_else(|| {
+                        "Asked every time: it cannot be allowed for longer".into()
+                    })
+                };
+                lines.push(Line::from(""));
+                lines.push(Line::from(s(scope, pal.muted())));
+                let mut keys = vec!["[y] once".to_string()];
+                if offers.rule {
+                    keys.push("[a] this pattern".into());
+                }
+                if offers.tool {
+                    keys.push(format!("[t] {}", crate::app::tool_scope(r)));
+                }
+                keys.push("[n] no".into());
+                keys.push("[esc] stop".into());
+                keys.join("   ")
             };
             (
                 format!(

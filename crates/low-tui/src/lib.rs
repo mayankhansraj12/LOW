@@ -451,9 +451,9 @@ pub async fn run_with(
 mod tests {
     use super::*;
     use low_types::{
-        BlockKind, ContentBlock, ContextMeter, ItemId, Message, ModelRef, Origin, PermissionMode,
-        Role, SessionId, SessionInfo, SessionStats, StopReason, TokenCount, ToolSummary,
-        TranscriptItem, TurnStats,
+        BlockKind, ContentBlock, ContextMeter, Decision, ItemId, Message, ModelRef, Origin,
+        PermissionMode, Role, SessionId, SessionInfo, SessionStats, StopReason, TokenCount,
+        ToolSummary, TranscriptItem, TurnStats,
     };
     use ratatui::{Terminal, backend::TestBackend};
     use std::cell::RefCell;
@@ -839,6 +839,125 @@ mod tests {
         let border = &buf[(0, 8)];
         assert_eq!(border.symbol(), "┌", "{}", screen(&term));
         assert_eq!(border.fg, tui.app.pal.warning().fg.unwrap());
+    }
+
+    fn approval(
+        id: u64,
+        scopes: Vec<low_types::ApprovalScope>,
+        rules: &[&str],
+        why: Option<&str>,
+    ) -> Event {
+        Event::ApprovalRequested(low_types::ApprovalRequest {
+            id: low_types::RequestId(id),
+            call: low_types::ToolCall {
+                id: format!("c{id}"),
+                name: "bash".into(),
+                input: Default::default(),
+            },
+            title: "bash cargo test".into(),
+            kind: low_types::ToolKind::Execute,
+            preview: Some("cargo test".into()),
+            preview_kind: low_types::PreviewKind::Command,
+            risk: Vec::new(),
+            suggested_rule: rules.first().map(|r| r.to_string()),
+            scopes,
+            rules: rules.iter().map(|r| r.to_string()).collect(),
+            why: why.map(String::from),
+            agent: None,
+        })
+    }
+
+    /// `y` once, `a` the request's rules for the session, `t` the whole tool when offered;
+    /// the line under the prompt says what `a` grants, or why only once.
+    #[test]
+    fn the_approval_prompt_offers_its_scopes() {
+        use low_types::ApprovalScope::{Once, Project, Rule, Tool};
+        let mut tui = TuiSession::new(&snapshot(), options());
+        tui.apply(&approval(
+            1,
+            vec![Once, Rule, Tool, Project],
+            &["bash(cargo test*)"],
+            None,
+        ));
+        let mut term = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        let s = screen(&term);
+        assert!(
+            s.contains("[a] allows bash(cargo test*) for this session"),
+            "{s}"
+        );
+        assert!(
+            s.contains("[y] once   [a] this pattern   [t] every bash call this session   [n] no"),
+            "{s}"
+        );
+        let sent = Sent::default();
+        tui.on_key(key(KeyCode::Char('t')), &sent);
+        assert!(matches!(
+            sent.0.borrow()[..],
+            [Op::Approval {
+                decision: Decision::AllowTool,
+                ..
+            }]
+        ));
+
+        // A risk: only once, and the reason.
+        tui.apply(&approval(
+            2,
+            vec![Once],
+            &[],
+            Some("Asked every time: runs as administrator"),
+        ));
+        term.draw(|f| tui.draw(f)).unwrap();
+        let s = screen(&term);
+        assert!(s.contains("Asked every time: runs as administrator"), "{s}");
+        assert!(
+            !s.contains("[a] this pattern") && !s.contains("[t] every"),
+            "{s}"
+        );
+        let sent = Sent::default();
+        tui.on_key(key(KeyCode::Char('a')), &sent);
+        tui.on_key(key(KeyCode::Char('t')), &sent);
+        assert!(sent.0.borrow().is_empty(), "not offered");
+        tui.on_key(key(KeyCode::Char('y')), &sent);
+        assert!(matches!(
+            sent.0.borrow()[..],
+            [Op::Approval {
+                decision: Decision::AllowOnce,
+                ..
+            }]
+        ));
+
+        // No rule: once or the whole tool.
+        tui.apply(&approval(3, vec![Once, Tool], &[], None));
+        term.draw(|f| tui.draw(f)).unwrap();
+        let s = screen(&term);
+        assert!(s.contains("[t] allows every bash call this session"), "{s}");
+        let sent = Sent::default();
+        tui.on_key(key(KeyCode::Char('a')), &sent);
+        assert!(sent.0.borrow().is_empty());
+        tui.on_key(key(KeyCode::Char('n')), &sent);
+        assert!(matches!(
+            sent.0.borrow()[..],
+            [Op::Approval {
+                decision: Decision::Deny { .. },
+                ..
+            }]
+        ));
+
+        // An older engine's request (no scopes): `a` as before.
+        tui.apply(&approval(4, Vec::new(), &["bash(cargo test*)"], None));
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert!(screen(&term).contains("[a] always (bash(cargo test*))"));
+        let sent = Sent::default();
+        tui.on_key(key(KeyCode::Char('t')), &sent);
+        tui.on_key(key(KeyCode::Char('a')), &sent);
+        assert!(matches!(
+            sent.0.borrow()[..],
+            [Op::Approval {
+                decision: Decision::AllowSession,
+                ..
+            }]
+        ));
     }
 
     #[test]
