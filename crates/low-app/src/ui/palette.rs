@@ -9,13 +9,19 @@
 //! [`PaletteAction`]s. Keys: Up and Down move round the ends, Page Up and Page Down by a
 //! page, Enter runs the current row, Esc closes, Backspace in the empty input leaves a
 //! step. [`keys`] takes the shortcut that opens and closes it before any widget sees it.
+//!
+//! Motion (plan-frontier 1.7 #14): it opens from 0.98 of its size as it fades in, over
+//! `base_ms` on `enter`, and the current row's highlight slides between rows on `snappy`.
 
 use super::UiCache;
 use super::a11y::names;
 use super::icons::{self, Icon};
+use super::motion::Motion;
 use super::theme::{self, Elevation, Fit, Look, Type, look_of};
 use super::widgets::Chip;
 use super::widgets::chip::{KeycapOn, Keys, keycaps_width, paint_keycaps};
+use egui::emath::TSTransform;
+use egui::layers::ShapeIdx;
 use egui::os::OperatingSystem;
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{
@@ -24,6 +30,7 @@ use egui::{
 };
 use low_view::app::{AppModel, PaletteAction, UiAction};
 use low_view::keymap::{self, Action, Chord, Platform};
+use low_view::motion::{Curve, Settle, Spring};
 use low_view::palette::{self, Choice, Hint, Results, Row, Step, Target};
 use std::sync::Arc;
 
@@ -176,6 +183,8 @@ struct PaletteCache {
     current: Option<usize>,
     /// While themes are previewed: the look to give back, and the theme shown.
     preview: Option<(Arc<Look>, String)>,
+    /// How many times it has opened: each opening's motion starts afresh.
+    opens: u64,
 }
 
 fn input_id() -> Id {
@@ -267,10 +276,18 @@ pub fn palette(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec
         .accessible_name(names::COMMAND_PALETTE)
         .role(Role::Dialog);
     let first = !st.shown;
+    if first {
+        st.opens += 1;
+    }
+    let opens = st.opens;
     let scroll = st.current != Some(shown_row);
+    // The shapes of the modal's frame and content, to scale them as it opens.
+    let mut shapes = (0usize, Rect::NOTHING);
     let mut clicked: Option<Target> = None;
     let mut list_rows = 0usize;
     let shown = modal.show(&ctx, |ui| {
+        // The frame's background was put down just before its content.
+        shapes.0 = next_shape(ui.ctx(), ui.layer_id()).saturating_sub(1);
         ui.set_width(inner_w);
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         input_row(ui, &look, model, first, out);
@@ -290,13 +307,41 @@ pub fn palette(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing = Vec2::ZERO;
-                            list(ui, &look, model, &results, shown_row, scroll, &mut clicked);
+                            let sel = Id::unique(("low-palette-selection", opens));
+                            list(
+                                ui,
+                                &look,
+                                model,
+                                &results,
+                                (shown_row, sel),
+                                scroll,
+                                &mut clicked,
+                            );
                         });
                 });
         });
         list_rows = (list_max / look.size.palette_row).floor() as usize;
         foot(ui, &look);
+        shapes.1 = ui.min_rect();
     });
+    let scale = Motion::tween_from(
+        &ctx,
+        Id::unique(("low-palette-scale", opens)),
+        Some(t.motion.palette_scale),
+        1.0,
+        t.motion.base_ms,
+        Curve::enter(),
+    );
+    if scale < 1.0 {
+        let layer = shown.response.layer_id;
+        let end = next_shape(&ctx, layer);
+        let c = shapes.1.center().to_vec2();
+        let about = TSTransform::new(c * (1.0 - scale), scale);
+        ctx.graphics_mut(|g| {
+            g.entry(layer)
+                .transform_range(ShapeIdx(shapes.0), ShapeIdx(end), about)
+        });
+    }
     st.page = list_rows;
     st.current = Some(shown_row);
     st.shown = true;
@@ -319,6 +364,11 @@ pub fn palette(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec
     } else if esc || scrim {
         out.push(UiAction::Palette(PaletteAction::Close));
     }
+}
+
+/// The index the next shape painted on `layer` will have.
+fn next_shape(ctx: &Context, layer: egui::LayerId) -> usize {
+    ctx.graphics(|g| g.get(layer).map_or(0, |l| l.next_idx().0))
 }
 
 /// Show a built-in theme while it is the current row of "Switch theme".
@@ -433,11 +483,15 @@ fn list(
     look: &Look,
     model: &AppModel,
     results: &Results,
-    current: usize,
+    (current, sel): (usize, Id),
     scroll: bool,
     clicked: &mut Option<Target>,
 ) {
     let c = look.colors();
+    // The current row's highlight, under the rows, put down once its place is known.
+    let slot = ui.painter().add(egui::Shape::Noop);
+    let top = ui.min_rect().top();
+    let mut on_rect = None;
     let w = ui.available_width();
     if let Some(text) = &results.nothing {
         let (rect, resp) = ui.allocate_exact_size(vec2(w, look.size.palette_row), Sense::hover());
@@ -471,6 +525,9 @@ fn list(
         for r in &part.rows {
             let on = i == current;
             let resp = row(ui, look, model, r, on, i);
+            if on {
+                on_rect = Some(resp.rect);
+            }
             if on && scroll {
                 resp.scroll_to_me(None);
             }
@@ -479,6 +536,30 @@ fn list(
             }
             i += 1;
         }
+    }
+    if let Some(rect) = on_rect {
+        // It slides from row to row in the list's own coordinates, so scrolling does not
+        // move it.
+        let y = Motion::spring(
+            ui.ctx(),
+            sel,
+            rect.top() - top,
+            Spring::snappy(),
+            Settle::POINTS,
+        );
+        let rect = rect.translate(vec2(0.0, y + top - rect.top()));
+        let t = look.tokens();
+        let radius = theme::corner(t.radius.sm);
+        let mut shapes = vec![egui::Shape::rect_filled(rect, radius, c.selected)];
+        if look.palette.high_contrast {
+            shapes.push(egui::Shape::rect_stroke(
+                rect,
+                radius,
+                Stroke::new(t.stroke.hairline, c.border),
+                egui::StrokeKind::Inside,
+            ));
+        }
+        ui.painter().set(slot, egui::Shape::Vec(shapes));
     }
 }
 
@@ -536,17 +617,8 @@ fn row(ui: &mut Ui, look: &Look, model: &AppModel, r: &Row, on: bool, i: usize) 
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
         let radius = theme::corner(t.radius.sm);
-        if on {
-            p.rect_filled(rect, radius, c.selected);
-            if look.palette.high_contrast {
-                p.rect_stroke(
-                    rect,
-                    radius,
-                    Stroke::new(t.stroke.hairline, c.border),
-                    egui::StrokeKind::Inside,
-                );
-            }
-        } else if resp.hovered() {
+        // The current row's highlight is the list's, which slides (see `list`).
+        if !on && resp.hovered() {
             p.rect_filled(rect, radius, c.hover);
         }
         let y = rect.center().y;
