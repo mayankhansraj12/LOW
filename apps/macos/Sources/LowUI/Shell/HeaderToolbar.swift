@@ -224,6 +224,12 @@ struct SessionTitle: View {
 /// 4 between the controls at the right.
 struct HeaderControls: View {
     let model: AppModel
+    @Environment(\.look) private var look
+
+    /// A side pane opens and closes by its width on `smooth` (1.7 #13).
+    private func paned(_ change: () -> Void) {
+        withAnimation(look.spring(.smooth), change)
+    }
 
     var body: some View {
         if case .session(let header, let view?, let changes) = HeaderContent(model),
@@ -245,13 +251,13 @@ struct HeaderControls: View {
                 .lowHelp("Terminal view", shortcut: .viewTerminal)
                 .padding(.trailing, Tokens.Space.sp4)
                 if let changes {
-                    ChangesChip(totals: changes) { model.toggleChanges() }
+                    ChangesChip(totals: changes) { paned { model.toggleChanges() } }
                 }
                 IconButton(
                     .inspector, name: A11y.inspector,
                     isOn: Binding(
                         get: { model.window.inspectorOpen },
-                        set: { model.window.setInspector($0) }),
+                        set: { open in paned { model.window.setInspector(open) } }),
                     shortcut: .inspector)
                 IconButton(.more, name: A11y.moreActions, menu: moreMenu(session.id))
             }
