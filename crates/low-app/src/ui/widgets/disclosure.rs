@@ -1,16 +1,43 @@
 //! The disclosure (ui-spec.md 5.14): a row that opens to show more below it, with a chevron
-//! at 12 (`chevron_right` closed, `chevron_down` open: the glyph is swapped, not rotated).
-//! The contents appear at once, fading in over `base_ms`. Enter or Space toggles; Right
-//! opens, Left closes.
+//! at 12 that turns 90° between `chevron_right` (closed) and `chevron_down` (open) over
+//! `fast_ms`. The contents reveal by height and opacity over `base_ms` on `enter`, and
+//! close in `fast_ms` on `exit` (1.7 #4); in the reduced tier both happen at once. Enter or
+//! Space toggles; Right opens, Left closes.
 
 use super::{Preview, allocate, focus_ring_inside, painter, sense, state, text_pos};
 use crate::ui::icons::{self, Icon};
+use crate::ui::motion::Motion;
 use crate::ui::theme::{self, Fit, Type, look};
-use egui::{Color32, EventFilter, Key, Modifiers, Response, Role, Ui, WidgetInfo, pos2, vec2};
+use egui::{
+    Color32, EventFilter, Key, Modifiers, Painter, Pos2, Rect, Response, Role, Sense, Stroke, Ui,
+    UiBuilder, WidgetInfo, pos2, vec2,
+};
+use low_view::motion::Curve;
 use std::borrow::Cow;
+use std::f32::consts::FRAC_PI_2;
 
 /// The chevron of a disclosure row.
 const CHEVRON: f32 = 12.0;
+
+/// The chevron turned `turn` of the way from right (0) to down (1): `chevron_right`'s path
+/// on the 16 grid, rotated about its centre. At rest it is the icon itself.
+fn paint_chevron(p: &Painter, center: Pos2, size: f32, color: Color32, turn: f32) {
+    if turn <= 0.0 {
+        return icons::paint(p, Icon::ChevronRight, center, size, color);
+    }
+    if turn >= 1.0 {
+        return icons::paint(p, Icon::ChevronDown, center, size, color);
+    }
+    let (sin, cos) = (turn * FRAC_PI_2).sin_cos();
+    let k = size / 16.0;
+    let pts = [(-2.0, -4.5), (2.5, 0.0), (-2.0, 4.5)].map(|(x, y): (f32, f32)| {
+        pos2(
+            center.x + (x * cos - y * sin) * k,
+            center.y + (x * sin + y * cos) * k,
+        )
+    });
+    p.line(pts.to_vec(), Stroke::new(1.5 * k, color));
+}
 
 /// A disclosure row over `open`, with its contents.
 pub struct Disclosure<'a> {
@@ -118,19 +145,15 @@ impl<'a> Disclosure<'a> {
             let y = rect.center().y;
             let pad = t.space.sp8;
             let mut x = rect.left() + pad;
-            let chevron = if *self.open {
-                Icon::ChevronDown
-            } else {
-                Icon::ChevronRight
-            };
+            let turn = Motion::tween(
+                ui.ctx(),
+                resp.id.with("low-chevron"),
+                f32::from(u8::from(*self.open)),
+                t.motion.fast_ms,
+                Curve::in_out(),
+            );
             if !self.after {
-                icons::paint(
-                    &p,
-                    chevron,
-                    pos2(x + CHEVRON / 2.0, y),
-                    CHEVRON,
-                    c.text_muted,
-                );
+                paint_chevron(&p, pos2(x + CHEVRON / 2.0, y), CHEVRON, c.text_muted, turn);
                 x += CHEVRON + t.space.sp4;
             }
             if let Some(i) = self.icon {
@@ -163,12 +186,12 @@ impl<'a> Disclosure<'a> {
                 x += t.space.sp8 + g.size().x;
             }
             if self.after {
-                icons::paint(
+                paint_chevron(
                     &p,
-                    chevron,
                     pos2(x + t.space.sp8 + CHEVRON / 2.0, y),
                     CHEVRON,
                     c.text_muted,
+                    turn,
                 );
             }
             if st.ring {
@@ -179,18 +202,46 @@ impl<'a> Disclosure<'a> {
         resp.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &label));
         ui.ctx()
             .accesskit_node_builder(resp.id, |n| n.set_expanded(open));
-        let opacity = ui.ctx().animate_bool_with_time(
-            resp.id.with("open"),
-            *self.open,
-            look.duration(t.motion.base_ms),
+        let open = *self.open;
+        let (ms, curve) = if open {
+            (t.motion.base_ms, Curve::enter())
+        } else {
+            (t.motion.fast_ms, Curve::exit())
+        };
+        let shown = Motion::tween(
+            ui.ctx(),
+            resp.id.with("low-reveal"),
+            f32::from(u8::from(open)),
+            ms,
+            curve,
         );
-        let inner = (*self.open).then(|| {
-            ui.scope(|ui| {
-                ui.multiply_opacity(opacity);
-                contents(ui)
-            })
-            .inner
-        });
-        (resp, inner)
+        let full_id = resp.id.with("low-reveal-h");
+        if open && shown >= 1.0 {
+            let r = ui.scope(contents);
+            let h = r.response.rect.height();
+            ui.ctx().data_mut(|d| d.insert_temp(full_id, h));
+            return (resp, Some(r.inner));
+        }
+        if shown <= 0.0 {
+            return (resp, None);
+        }
+        // Opening or closing: the contents drawn whole in a child, clipped to the part
+        // shown, and only that part's height taken from the layout.
+        let top = ui.cursor().min;
+        let w = ui.available_width();
+        let mut child = ui.new_child(
+            UiBuilder::new()
+                .max_rect(Rect::from_min_size(top, vec2(w, f32::INFINITY)))
+                .layout(*ui.layout()),
+        );
+        let full: f32 = ui.ctx().data(|d| d.get_temp(full_id)).unwrap_or(0.0);
+        let clip = Rect::from_min_size(top, vec2(w, full * shown)).intersect(ui.clip_rect());
+        child.set_clip_rect(clip);
+        child.multiply_opacity(shown);
+        let inner = contents(&mut child);
+        let h = child.min_rect().height();
+        ui.ctx().data_mut(|d| d.insert_temp(full_id, h));
+        ui.allocate_exact_size(vec2(w, h * shown), Sense::hover());
+        (resp, open.then_some(inner))
     }
 }
