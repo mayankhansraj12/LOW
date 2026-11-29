@@ -3305,8 +3305,8 @@ provider.
 | SIDEBAR  | Usage                       [Today|7 days|30 days|Year|All]      [Export…] |
 |          +----------------------------------------------------------------------------+
 |          | +-Spend-------+ +-Tokens------+ +-Cache--------+ +-Speed------+ +-Work-----+ |
-|          | | $7.41       | | 4.2M        | | 93 % cached  | | 41 tok/s   | | 412 req  | |
-|          | | ▁▂▅▃▁▆▄     | | ▁▂▅▃▁▆▄     | | saved $18.20 | | 1.2 s first| | 1 h 25   | |
+|          | | $7.41       | | 4.2M        | | 93 % cached  | | 41 tok/s   | | 412 requ…| |
+|          | | ▁▂▅▃▁▆▄     | | ▁▂▅▃▁▆▄     | | saved $18.20 | | 1.2 s to f…| | 1 h 25 m…| |
 |          | +-------------+ +-------------+ +--------------+ +------------+ +----------+ |
 |          | [Cost|Tokens|Cache|Requests]        stack by [None|Model|Project|Kind]     |
 |          |        ▆                    ▇                                    $1.92     |
@@ -3318,25 +3318,32 @@ provider.
 |          | | bonsai-2.5-27b   ██     Local  | |                                     | |
 |          | +--------------------------------+ +-------------------------------------+ |
 |          | +-Cache health-----------------------------------------------------------+ |
-|          | | 93 % of input read from cache · 6 avoidable misses · $1.14 re-read     | |
-|          | | expired 4 · effort changed 1 · model changed 1         [What is this?] | |
+|          | | 93 % of input cached · 6 avoidable misses · $1.14 re-read              | |
+|          | | Expired  4 requests · 192K tok re-read · $0.864        [What is this?] | |
 |          | +------------------------------------------------------------------------+ |
-|          | Table: the columns below, plus Cached and Per turn                         |
+|          | Table: Name, Requests, Input, Cached, Output, Time, Cost (Per turn later)  |
 +----------+----------------------------------------------------------------------------+
 ```
 
 - **Page head**: the sidebar toggle, "Usage" in `subheading`, a segmented control for the
   range (Today, 7 days, 30 days, Year, All; radio group "Range"), and "Export…".
-- **Tiles**: five (Spend, Tokens, Cache, Speed, Work), each a value in `title`, a note in
-  `small` `text_muted`, and a sparkline of the range's series (at most 92 points); tabular.
-  A click sets the chart's metric.
+- **Tiles**: five (Spend, Tokens, Cache, Speed, Work), each a button with a value in
+  `title`, a note in `small` `text_muted`, and a sparkline of the range's series (at most
+  92 points); tabular. A click sets the chart's metric, and the metric's tile shows pressed.
+  Speed has no metric: its click opens a popover, "Speed by who pays", a line each
+  ("Metered · 39 tok/s · 1.4 s to first token"), and the chart stays as it is. The hover
+  lists the range's exact figures. Every word of the tiles is
+  `low_view::usage::tiles`' (`tests/fixtures/ui/usage-format.json`, `tiles`): "$2.45",
+  "6.1M" with "5.9M input · 185K output", "62 % cached" with "saved $13.95" (else "3.7M
+  cached", else "nothing cached"), "27 tok/s" with "1.4 s to first token" ("Not
+  measured" without a speed), "412 requests" with "1 h 27 min · 3 retried".
   - Spend is what is billed: metered requests at their price. Its note, when a ChatGPT
     plan was used: "ChatGPT plan: about $0.548 at API prices", never added to the cost.
     Under the tiles, one line per class that has usage: Local, the plan (ending with the
     link "See your limits", `CHATGPT_USAGE_URL`), and no price, with "Add a price…" (a
     popover with the `[[prices]]` snippet for the first model none of whose requests has a
     price, else the first with an unpriced request, with "Copy" and "Open config.toml").
-  - Cache: the share of input read from cache and what it saved.
+  - Cache: the share of input cached and what it saved.
 - **Chart**: a metric (Cost, Tokens, Cache, Requests) and a stacking (None, Model, Project,
   Kind: the top five and "Other", from `[chart] series` and `other`, with a legend that
   also filters). Bars per day up to 92 days, per ISO week up to two years, then per month.
@@ -3350,34 +3357,48 @@ provider.
 - **Where it went**: horizontal bars for the grouping, largest first. A click filters.
 - **When you work**: a calendar of days, 53 x 7, four strengths, for Year and All. A click
   picks a day.
-- **Cache health**: the share of input read from cache, the avoidable misses and what
-  they re-read, by reason (`expired`, `effort`, `model`, `tools`, `system`, `epoch`,
-  `rewind`, `unknown`). "What is this?" opens `docs/caching.md`.
+- **Cache health**: "62 % of input cached · 6 avoidable misses · $1.08 re-read" (a
+  miss's cost is what it re-read); a bar of the range's input (cached, uncached input,
+  cache writes) with the exact figures; "3.7M of the 3.9M tokens expected from the cache
+  were cached (95 %)"; "Saved $13.95 against uncached prices"; then a row a reason
+  (`expired`, `effort`, `model`, `tools`, `system`, `epoch`, `rewind`, `unknown`):
+  "Expired · 4 requests · 192K tok re-read · $0.864", an unknown cause with the warning
+  glyph and "nothing LOW did explains it". "What is this?" says `docs/caching.md` in
+  short. `low usage` prints the same first line.
 - **Data**, all additive: `UsageQuery.series_by` and `.unit`; `UsageSummary.series_groups`
   and `.cache_misses`; `UsageTotals.cache_expect`, `.saved_usd`, `.ttft_ms`, `.out_tps`.
 - **Filters**: four pickers (5.5); the toggle "Current prices" (the Cost column shows the
   figure at today's prices with the recorded one beside it in `text_muted`); `refresh`;
   "Export…" (a save dialog, then `usage.export`, CSV or JSON).
 - **Table**: a segmented control for the grouping (radio group "Group by").
-  - Columns are tabular and right-aligned. A header click sorts.
+  - Columns (`low_view::usage::TABLE_COLUMNS`): Name, Requests, Input, Cached (the share
+    of the input that was cached, "94 %"), Output, Time ("58 min", "1 h 27 min"), Cost.
+    They are tabular and right-aligned; a header click sorts; a header's tooltip says what
+    it counts. A row's hover lists its exact figures; its accessible value is every
+    figure, "Requests 289, Input 3,281,000, Cached 94 %, Output 52,000, Time 58 min,
+    Cost $2.45".
   - The Cost cell uses the words of 7.9: "$7.41", "no price", "Local", and for the plan
     "Plan · ~$0.548" (or "ChatGPT plan" without an API price).
   - A quiet chip "Approximate" marks rows that hold `approx` records. Tooltip: "From
     sessions saved before LOW kept each request. Totals per turn; the day is the
     session's."
   - "not reported" replaces tokens where every record is `partial`.
-  - Windowed; 200 rows, then "Show more". Columns Cached and Per turn join the others.
+  - Windowed; 200 rows, then "Show more". A Per turn column is for later: counting
+    distinct turns through the daily rollups is not cheap.
   - A Model, Project or Provider row sets that filter. A Day row sets the range. A Session
     row opens the drill-down.
 - **Session drill-down**, in place:
   - A back row "‹ Usage"; the title, project, models and the session's totals; "Open
     session" (disabled with a tooltip when its log is gone); "Copy resume command".
-  - A waterfall: one bar per request on the turn's time axis, split into cached, fresh,
-    written and output. A healthy session shows the cached part growing and the fresh part
-    staying small; a miss stands out.
-  - One row per request: time, kind chip (Turn 6, Sub-agent, Compaction, Pre-warm),
-    served model, read (fresh · cached · written to cache), written (reasoning), took (and
-    time to first token), retries, cost.
+  - A waterfall: one bar per request on the turn's time axis, split into cached tokens,
+    uncached input tokens, cache writes and output tokens. A healthy session shows the
+    cached part growing and the uncached part staying small; a miss stands out. Its
+    title is "Requests", or "The latest 78 of 140 requests".
+  - One row per request, named by its kind and model ("Turn 4 · claude-opus-5-5"), in the
+    columns of `low_view::usage::REQUEST_COLUMNS`: Time, Kind (Turn 6, Sub-agent,
+    Compaction, Pre-warm, Benchmark), Model (the served model), Input, Cached ("48,000 ·
+    95 %"), Output, Reasoning, Took, First token, Speed, Retries, Cost. Its accessible
+    value is every figure.
   - 100 a page, with "Show earlier".
 - **Foot**: "Costs are estimates from list prices as of 29 Nov 2026. Your provider's
   invoice is what you pay. Usage is kept on this computer." Then "Prices…" and "Open
@@ -3398,8 +3419,9 @@ provider.
 | Importing | A neutral banner with a thin progress bar and Cancel: "Reading 212 older sessions · 64 %. Totals grow until it ends." (the `usage_import` job, started the first time the page opens) |
 | Failed | "Could not read the usage history." and "Try again" |
 
-**Narrow windows.** Columns go in this order: Time, Requests, then Read and Written merge
-into "Tokens".
+**Narrow windows.** Columns go in this order: Time, Requests, then Input and Output merge
+into "Tokens" ("3,281,000 / 52,000"). The drill-down drops Retries, Reasoning, Speed,
+First token, then Took.
 
 **Cheap by rule (section 10):**
 
@@ -3407,7 +3429,7 @@ into "Tokens".
   `refresh`, when the import job ends, and when a session's status leaves "running" while
   the page is the route (at most once every 5 seconds).
 - No timers, no animation, no polling.
-- The chart is at most 315 flat rectangles (105 weekly bars of three segments) with whole-point heights. Its geometry is cached
+- The chart is at most 400 flat rectangles with whole-point heights. Its geometry is cached
   by data version, width, metric and theme. The tooltip repaints only when the hovered bar
   changes. egui: `painter.rect_filled`; SwiftUI: one `Canvas`, no Swift Charts, no implicit
   animation.
@@ -3873,13 +3895,15 @@ Braces mark the parts that vary.
 | Provider row (6.4), named by its provider (ChatGPT plan, Anthropic, OpenAI, OpenRouter, a server's name); the ChatGPT offer card | group | {provider}; Use your ChatGPT plan | its status line, "Key in the keychain" |
 | An approval card's diff preview | text area, read-only | Diff of {path} | as the diff view |
 | Send, for a `# ` note | button | Remember | |
-| Usage tiles (6.13) | button | Spend; Tokens; Cache; Speed; Work | the value and its note, "$7.41, ChatGPT plan: about $0.548 at API prices"; pressed for the chart's metric |
+| Usage tiles (6.13) | button | Spend; Tokens; Cache; Speed; Work | the value and its note, "$7.41, ChatGPT plan: about $0.548 at API prices"; pressed for the chart's metric (Speed has none: it opens "Speed by who pays") |
 | The chart's metric | radio group; radios | Chart; Cost, Tokens, Cache, Requests | checked |
 | The chart's stacking | radio group; radios | Stack by; None, Model, Project, Kind | checked |
 | The chart's legend, which also filters | list; toggle button | Legend; {series} | pressed while shown |
 | Where it went | list; button | Where it went; {label} | its value, "$7.41, 76 percent" |
 | When you work: one focus stop, arrows move, Enter picks the day | image | When you work | "212 active days. Busiest: Wed 25 Nov, $0.534" |
-| Cache health | group | Cache health | its first line, "93 percent of input read from cache, 6 avoidable misses, $1.14 re-read" |
+| Cache health | group | Cache health | its first line, "93 percent of input cached, 6 avoidable misses, $1.14 re-read" |
+| Usage table row | row | {label} | every figure, "Requests 289, Input 3,281,000, Cached 94 %, Output 52,000, Time 58 min, Cost $2.45" |
+| A session's request row | row | {kind} · {model}, "Turn 4 · claude-opus-5-5" | every figure, "Time 09:30, Input 50,100, Cached 48,000 · 95 %, Output 412, Took 8.4 s, …, Cost $0.027" |
 | A session's waterfall | image | Requests of this session | "14 requests. Request 6 missed the cache: expired" |
 
 The chat status line's name, `{its text}`, is the words of the "Text" column of 5.18
