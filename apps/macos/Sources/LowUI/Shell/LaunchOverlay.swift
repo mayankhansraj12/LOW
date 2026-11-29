@@ -65,7 +65,7 @@ public struct LaunchOverlay: View {
     @ObservationIgnored private var waiters: [CheckedContinuation<Void, Never>] = []
     /// Ends it even if its overlay never comes on screen (a hidden or minimised window),
     /// so the brand row always shows again.
-    @ObservationIgnored private var fallback: DispatchWorkItem?
+    @ObservationIgnored private var fallback: Timer?
 
     public init() {}
 
@@ -75,12 +75,8 @@ public struct LaunchOverlay: View {
         lastMs = nil
         began = nil
         playing = true
-        let item = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated { self?.skip() }
-        }
-        fallback = item
         let limit = Double(Tokens.Motion.introMaxMs) / 1000 + LaunchStage.grace
-        DispatchQueue.main.asyncAfter(deadline: .now() + limit, execute: item)
+        fallback = Timer.once(after: limit) { [weak self] in self?.skip() }
     }
 
     /// How long past `intro_max_ms` the fallback waits.
@@ -114,7 +110,7 @@ public struct LaunchOverlay: View {
 
     func end() {
         guard playing else { return }
-        fallback?.cancel()
+        fallback?.invalidate()
         fallback = nil
         if let began { lastMs = (CACurrentMediaTime() - began) * 1000 }
         playing = false
@@ -284,7 +280,7 @@ final class LaunchLayerView: NSView {
     private let word = CAShapeLayer()
     private var built: CGSize?
     private var t0: CFTimeInterval = 0
-    private var timers: [DispatchWorkItem] = []
+    private var timers: [Timer] = []
     private var monitor: Any?
     private var finished = false
     /// Where the mark stands in the middle, and its width there.
@@ -606,14 +602,12 @@ final class LaunchLayerView: NSView {
 
     /// Runs `body` once, `seconds` after the first frame was built: a timer, not frames.
     private func after(_ seconds: Double, _ body: @escaping @MainActor () -> Void) {
-        let item = DispatchWorkItem { MainActor.assumeIsolated { body() } }
-        timers.append(item)
         let elapsed = (layer?.convertTime(CACurrentMediaTime(), from: nil) ?? t0) - t0
-        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, seconds - elapsed), execute: item)
+        timers.append(Timer.once(after: max(0, seconds - elapsed), body))
     }
 
     private func cancelTimers() {
-        for item in timers { item.cancel() }
+        for timer in timers { timer.invalidate() }
         timers.removeAll()
     }
 
@@ -631,5 +625,19 @@ final class LaunchLayerView: NSView {
             finished = true
             stage.end()
         }
+    }
+}
+
+extension Timer {
+    /// A one-shot timer on the main run loop in its common modes, so it fires while the run
+    /// loop runs nested (a menu tracking, a modal session) as well as at rest.
+    @MainActor static func once(after seconds: Double, _ body: @escaping @MainActor () -> Void)
+        -> Timer
+    {
+        let timer = Timer(timeInterval: seconds, repeats: false) { _ in
+            MainActor.assumeIsolated { body() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        return timer
     }
 }
