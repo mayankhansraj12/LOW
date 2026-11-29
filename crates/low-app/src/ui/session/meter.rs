@@ -513,7 +513,7 @@ mod tests {
     #[test]
     fn crossing_a_mark_upwards_pulses_once() {
         let ctx = egui::Context::default();
-        let id = Id::new("meter");
+        let id = Id::unique("meter");
         let frame = |state: MeterState| {
             let mut v = 0.0;
             let input = egui::RawInput {

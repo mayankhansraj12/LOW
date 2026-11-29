@@ -221,11 +221,12 @@ async fn started_tells_notes_only_when_updates_were_really_sent() {
     // Refused, asked again for summaries: no notes, then or later.
     assert!(!started_notes(&p, hi()).await, "after the fallback");
     assert!(!started_notes(&p, hi()).await, "remembered");
-    let seen = seen.lock().unwrap();
-    assert_eq!(seen[0].json()["thinking"]["display"], "updates");
-    assert_eq!(seen[3].json()["thinking"]["display"], "summarized");
+    {
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen[0].json()["thinking"]["display"], "updates");
+        assert_eq!(seen[3].json()["thinking"]["display"], "summarized");
+    }
     // A model that writes no updates is never told to expect notes.
-    drop(seen);
     let (base, _) = serve(vec![ok()]).await;
     let p = Anthropic::new("anthropic", Secret::new("k"), Some(&base), false);
     let old = ChatRequest::simple("claude-haiku-4-5", vec![Message::user_text("hi")]);
