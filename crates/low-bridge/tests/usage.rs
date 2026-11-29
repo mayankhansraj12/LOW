@@ -724,3 +724,245 @@ async fn prices_are_asked_for_only_when_the_user_does() {
     );
     c.shutdown().await;
 }
+
+fn fixture_named(name: &str) -> Vec<Line> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/bridge")
+        .join(name);
+    std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| {
+            let v: Value = serde_json::from_str(l).unwrap();
+            Line {
+                dir: v["dir"].as_str().unwrap().to_string(),
+                msg: v["msg"].clone(),
+            }
+        })
+        .collect()
+}
+
+/// [`norm`], and an hour's key (`2026-11-29T09`) keeps only its hour.
+fn norm_hours(v: &Value, root: &str) -> Value {
+    match v {
+        Value::String(s) if s.len() == 13 && s.as_bytes()[10] == b'T' && is_date(&s[..10]) => {
+            Value::String(format!("DATE{}", &s[10..]))
+        }
+        Value::Array(a) => Value::Array(a.iter().map(|x| norm_hours(x, root)).collect()),
+        Value::Object(o) => Value::Object(
+            o.iter()
+                .map(|(k, x)| (k.clone(), norm_hours(x, root)))
+                .collect(),
+        ),
+        other => norm(other, root),
+    }
+}
+
+/// Unix ms of `hour`:10 today, local (from the local midnight: every offset is a
+/// multiple of 15 minutes).
+fn today_at(hour: i64) -> i64 {
+    let today = low_core::usage::today();
+    let step = 15 * 60_000;
+    let mut midnight = low_core::usage::now_ms() / step * step;
+    while low_core::usage::day_of(midnight - 1) == today {
+        midnight -= step;
+    }
+    midnight + hour * 3_600_000 + 10 * 60_000
+}
+
+/// The week of `usage_cache.jsonl`'s first answer: a priced model that reads from the
+/// cache and missed it twice (expired, effort), a plan model that missed it once (model),
+/// a local and an unpriced model, each with a first token. Two days before today the
+/// unpriced model's one request is counted as local, as the fixture has that day.
+fn seed_cache_week(home: &Home) {
+    let sink = LedgerSink::new(home.paths.usage_dir());
+    let project = home.folder("code/parsekit").display().to_string();
+    let mut seq = 0;
+    for n in (0..7).rev() {
+        let day = ago(n);
+        let mut put = |v: Value| {
+            seq += 1;
+            let mut r = json!({"at_ms": at_of(n) + seq * 1000, "day": day, "project": project,
+                "kind": "turn", "wall_ms": 9000, "ttft_ms": 1200,
+                "session": "20261123-0900-weekly", "seq": seq, "turn": 1});
+            for (k, x) in v.as_object().unwrap() {
+                r[k] = x.clone();
+            }
+            sink.record(&record(r));
+        };
+        for i in 0..2 {
+            let miss = match (n, i) {
+                (5, 1) => json!({"cache_read": 0, "cache_miss": "expired"}),
+                (3, 1) => json!({"cache_read": 0, "input": 30000, "cache_miss": "effort"}),
+                _ => json!({}),
+            };
+            let mut usage = json!({"input": 1200, "cache_read": 48000, "cache_write": 900,
+                "output": 412, "reasoning": 100});
+            for (k, x) in miss.as_object().unwrap() {
+                if k != "cache_miss" {
+                    usage[k] = x.clone();
+                }
+            }
+            let mut r = json!({"provider": "anthropic", "model": "claude-opus-5-5",
+                "billing": "metered", "usage": usage, "cost_usd": 0.0271,
+                "price": "shipped:2026-11-29:434e229b", "cache_expect": 50000,
+                "retries": u32::from(n == 4)});
+            if let Some(m) = miss.get("cache_miss") {
+                r["cache_miss"] = m.clone();
+            }
+            put(r);
+        }
+        for i in 0..3 {
+            let mut r = json!({"provider": "chatgpt", "model": "gpt-6.2-sol", "billing": "plan",
+                "usage": {"input": 600, "cache_read": 9000, "cache_write": 0, "output": 640, "reasoning": 180},
+                "api_equiv_usd": 0.0085, "cache_expect": 9500});
+            if (n, i) == (1, 0) {
+                r["usage"]["cache_read"] = json!(0);
+                r["cache_miss"] = json!("model");
+            }
+            put(r);
+        }
+        for _ in 0..2 {
+            put(
+                json!({"provider": "local", "model": "bonsai-2.5-27b", "billing": "local",
+                "usage": {"input": 40000, "cache_read": 0, "cache_write": 0, "output": 1900}}),
+            );
+        }
+        put(json!({"provider": "openai", "model": "gpt-x",
+            "billing": if n == 2 { "local" } else { "metered" },
+            "usage": {"input": 10000, "cache_read": 0, "cache_write": 0, "output": 330}}));
+    }
+    std::fs::write(home.paths.usage_dir().join("import.json"), "{}").unwrap();
+}
+
+/// Today by the hour of `usage_cache.jsonl`'s second answer: the priced model alone, at
+/// 09, 10, 11 and 14, with one expired miss at 11.
+fn seed_cache_day(home: &Home) {
+    let sink = LedgerSink::new(home.paths.usage_dir());
+    let project = home.folder("code/parsekit").display().to_string();
+    let day = low_core::usage::today();
+    for (seq, (hour, miss)) in [
+        (9, false),
+        (10, false),
+        (11, false),
+        (11, true),
+        (14, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut r = json!({"at_ms": today_at(hour), "day": day, "project": project,
+            "kind": "turn", "wall_ms": 9000, "ttft_ms": 1300,
+            "session": "20261129-0900-hourly", "seq": seq + 1, "turn": 1,
+            "provider": "anthropic", "model": "claude-opus-5-5", "billing": "metered",
+            "usage": {"input": 1200, "cache_read": 48000, "cache_write": 900, "output": 412},
+            "cost_usd": 0.0271, "price": "shipped:2026-11-29:434e229b", "cache_expect": 50000});
+        if miss {
+            r["usage"]["cache_read"] = json!(0);
+            r["cache_miss"] = json!("expired");
+        }
+        sink.record(&record(r));
+    }
+    std::fs::write(home.paths.usage_dir().join("import.json"), "{}").unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_usage_cache_fixture_replays_against_the_host() {
+    let week = Home::new("usage-cache-week");
+    seed_cache_week(&week);
+    let today = Home::new("usage-cache-day");
+    seed_cache_day(&today);
+    let mut a = host(&week, None);
+    a.hello().await;
+    let mut b = host(&today, None);
+    b.hello().await;
+    let lines = fixture_named("usage_cache.jsonl");
+    let mut diffs = Vec::new();
+    for line in lines.iter().filter(|l| l.dir == "c2h") {
+        let id = line.msg["id"].as_u64().unwrap();
+        let method = line.msg["method"].as_str().unwrap();
+        let c = if id == 1 { &mut a } else { &mut b };
+        let root = if id == 1 { &week.root } else { &today.root }
+            .display()
+            .to_string();
+        c.send_as(id, method, line.msg["params"].clone()).await;
+        let got = match c.reply(id).await {
+            Ok(r) => json!({"result": r}),
+            Err(e) => json!({"error": e}),
+        };
+        let want = &lines
+            .iter()
+            .find(|l| l.dir == "h2c" && l.msg["id"] == id)
+            .unwrap()
+            .msg;
+        let want = json!({"result": want.get("result"), "error": want.get("error")});
+        let got = json!({"result": got.get("result"), "error": got.get("error")});
+        let mut d = Vec::new();
+        diff(
+            "",
+            &norm_hours(&want, &root),
+            &norm_hours(&got, &root),
+            &mut d,
+        );
+        diffs.extend(d.into_iter().map(|x| format!("{id} {x}")));
+        // Figures the normalising hides, checked here.
+        let r = &got["result"];
+        match id {
+            1 => {
+                let groups: Vec<&str> = r["series_groups"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|g| g["key"].as_str().unwrap())
+                    .collect();
+                assert_eq!(
+                    groups,
+                    [
+                        "anthropic/claude-opus-5-5",
+                        "chatgpt/gpt-6.2-sol",
+                        "local/bonsai-2.5-27b",
+                        "openai/gpt-x"
+                    ]
+                );
+                for p in r["series"].as_array().unwrap() {
+                    let parts: u64 = p["groups"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|g| g["requests"].as_u64().unwrap())
+                        .sum();
+                    assert_eq!(Some(parts), p["requests"].as_u64(), "{p}");
+                }
+                let reasons: Vec<&str> = r["cache_misses"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|m| m["reason"].as_str().unwrap())
+                    .collect();
+                assert_eq!(reasons, ["expired", "effort", "model"]);
+                assert_eq!(r["cache_misses"][0]["tokens"], 50000);
+                assert_eq!(r["total"]["ttft_ms"], 1200);
+            }
+            2 => {
+                let busy: Vec<&str> = r["series"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|p| p["requests"].as_u64() > Some(0))
+                    .map(|p| &p["key"].as_str().unwrap()[10..])
+                    .collect();
+                assert_eq!(busy, ["T09", "T10", "T11", "T14"]);
+                assert_eq!(r["series"][11]["requests"], 2);
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(
+        diffs,
+        Vec::<String>::new(),
+        "the host and usage_cache.jsonl differ"
+    );
+    a.shutdown().await;
+    b.shutdown().await;
+}
