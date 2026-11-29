@@ -188,13 +188,17 @@ struct TraceViewTests {
         }
     }
 
-    @Test("the latest turn's foot says how much of the prompt came from the cache")
-    func cached() {
+    @Test("the latest turn's foot is the shared turn foot, cached share and cost included")
+    func foot() {
         var turn = TurnStats()
-        #expect(ReplyLine.cached(turn) == nil)
-        turn.cachedPct = 0
-        #expect(ReplyLine.cached(turn) == nil)
+        turn.wallMs = 42_000
+        turn.usage.input = 200
+        turn.usage.cacheRead = 7900
+        turn.usage.output = 412
+        #expect(ReplyLine.stats(nil) == nil)
+        #expect(ReplyLine.stats(turn) == "0:42 · input 8.1K · output 412 · 97 % cached")
         turn.cachedPct = 97
-        #expect(ReplyLine.cached(turn) == "97 % cached")
+        turn.costUsd = 0.042
+        #expect(ReplyLine.stats(turn) == "0:42 · input 8.1K · output 412 · 97 % cached · $0.042")
     }
 }

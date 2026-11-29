@@ -440,23 +440,14 @@ public struct ContextSummary: Hashable, Sendable {
         return status.server != nil || ModelPlace.of(status.model) == .computer
     }
 
-    /// The right side before the meter: for a local model with known speeds "read 118
-    /// tok/s · wrote 12.4 tok/s"; for a cloud model who pays (7.9): "$0.042", "$0.042 +"
+    /// The right side before the meter: for a local model with known speeds "input 118
+    /// tok/s · output 12.4 tok/s"; for a cloud model who pays (7.9): "$0.042", "$0.042 +"
     /// when some requests had no price, "no price", "ChatGPT plan". An older host, which
     /// does not say who pays, gets the cost when there is one.
     public var rates: String? {
         guard let status else { return nil }
         let stats = status.stats
-        let speeds: String? = {
-            var parts: [String] = []
-            if let read = stats.lastReadTps, read > 0 {
-                parts.append("read " + StatusFormat.speed(read))
-            }
-            if let wrote = stats.lastGenTps, wrote > 0 {
-                parts.append("wrote " + StatusFormat.speed(wrote))
-            }
-            return parts.isEmpty ? nil : parts.joined(separator: " · ")
-        }()
+        let speeds = StatusFormat.speeds(input: stats.lastReadTps, output: stats.lastGenTps)
         if status.billing == nil || status.billing == .unknown {
             if isLocal { return speeds }
             return stats.costUsd > 0 ? StatusFormat.money(stats.costUsd) : nil

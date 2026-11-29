@@ -143,13 +143,67 @@ public enum StatusFormat {
         }
     }
 
-    /// The totals of a turn: `0:42 · read 8.1K tok, 7.9K from cache · wrote 412 tok`.
+    /// The totals of a turn: `0:42 · input 8.1K · output 412 · 97 % cached`
+    /// (`low_view::format::turn_summary`).
     public static func turnSummary(_ stats: TurnStats) -> String {
+        "\(elapsed(Double(stats.wallMs) / 1000)) · \(turnTokens(stats))"
+    }
+
+    /// A turn's tokens: `input 8.1K · output 412 · 97 % cached`. The cached share is the
+    /// turn's `cachedPct` (worked out from its usage for an older engine), left out when
+    /// nothing was cached and the engine did not say (`low_view::format::turn_tokens`).
+    public static func turnTokens(_ stats: TurnStats) -> String {
         let u = stats.usage
-        var s = "\(elapsed(Double(stats.wallMs) / 1000)) · read "
-        s += "\(tokens(u.input + u.cacheRead + u.cacheWrite)) tok"
-        if u.cacheRead > 0 { s += ", \(tokens(u.cacheRead)) from cache" }
-        return s + " · wrote \(tokens(u.output)) tok"
+        let total = u.input + u.cacheRead + u.cacheWrite
+        var s = "input \(tokens(total)) · output \(tokens(u.output))"
+        let pct =
+            stats.cachedPct
+            ?? (u.cacheRead > 0 && total > 0 ? min(100, u.cacheRead * 100 / total) : nil)
+        if let pct { s += " · \(pct) % cached" }
+        return s
+    }
+
+    /// The foot under a turn's last reply: its totals, then its cost when it had one,
+    /// `0:42 · input 8.1K · output 412 · 97 % cached · $0.042`
+    /// (`low_view::format::turn_foot`).
+    public static func turnFoot(_ stats: TurnStats) -> String {
+        var s = turnSummary(stats)
+        if let cost = stats.costUsd, cost > 0 { s += " · " + money(cost) }
+        return s
+    }
+
+    /// A local model's last speeds as the status line says them: `input 118 tok/s · output
+    /// 12.4 tok/s`; `nil` when neither is known (`low_view::format::speeds`).
+    public static func speeds(input: Double?, output: Double?) -> String? {
+        let parts = speedFacts(input: input, output: output).map {
+            "\($0.label.lowercased()) \($0.value)"
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// A local model's last speeds as the Model tab and the model cards list them:
+    /// `("Input", "118 tok/s")`, `("Output", "12.4 tok/s")` (`low_view::format::speed_facts`).
+    public static func speedFacts(input: Double?, output: Double?) -> [(
+        label: String, value: String
+    )] {
+        [("Input", input), ("Output", output)].compactMap { label, tps in
+            guard let tps, tps > 0 else { return nil }
+            return (label, speed(tps))
+        }
+    }
+
+    /// A session's tokens as the Model tab lists them: "Input tokens" with the part the
+    /// cache served (`49.8K · 48K cached`), "Output tokens", then "Cache writes" and
+    /// "Reasoning tokens" when there are some (`low_view::format::token_facts`).
+    public static func tokenFacts(_ u: Usage) -> [(label: String, value: String)] {
+        let total = u.input + u.cacheRead + u.cacheWrite
+        var rows: [(label: String, value: String)] = [
+            ("Input tokens", "\(tokens(total)) · \(tokens(u.cacheRead)) cached"),
+            ("Output tokens", tokens(u.output)),
+        ]
+        if u.cacheWrite > 0 { rows.append(("Cache writes", tokens(u.cacheWrite))) }
+        if let r = u.reasoning, r > 0 { rows.append(("Reasoning tokens", tokens(r))) }
+        return rows
     }
 
     private static func pad(_ n: Int, _ width: Int) -> String {

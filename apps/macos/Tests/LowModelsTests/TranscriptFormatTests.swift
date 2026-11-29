@@ -58,9 +58,9 @@ struct TranscriptFormatTests {
         stats.usage.input = 200
         stats.usage.cacheRead = 7900
         stats.usage.output = 412
-        #expect(F.turnSummary(stats) == "0:42 · read 8.1K tok, 7.9K from cache · wrote 412 tok")
+        #expect(StatusFormat.turnSummary(stats) == "0:42 · input 8.1K · output 412 · 97 % cached")
         stats.usage.cacheRead = 0
-        #expect(F.turnSummary(stats) == "0:42 · read 200 tok · wrote 412 tok")
+        #expect(StatusFormat.turnSummary(stats) == "0:42 · input 200 · output 412")
 
         func s(_ detail: String?, _ tokens: Int, _ ms: Int, _ spilled: String?) -> ToolSummary {
             ToolSummary(

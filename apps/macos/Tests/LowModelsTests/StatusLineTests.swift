@@ -36,7 +36,7 @@ struct StatusLineTests {
             ),
             (
                 .done(turn()), 0, nil, "",
-                "Last turn 0:42 · read 8.1K tok, 7.9K from cache · wrote 412 tok", false
+                "Last turn 0:42 · input 8.1K · output 412 · 97 % cached", false
             ),
             (
                 .loading(model: "bonsai-2.5-27b", needsMib: 8090, budgetMib: 10_854), 1, .spinner,
@@ -120,10 +120,10 @@ struct StatusLineTests {
         // Idle after the turn: no glyph, no time, the turn's totals.
         let line = try #require(status.line(at: since().addingTimeInterval(5)))
         #expect(line.glyph == nil && !status.ticks)
-        #expect(line.detail == "Last turn 0:05 · read 6.1K tok, 6K from cache · wrote 220 tok")
+        #expect(line.detail == "Last turn 0:05 · input 6.1K · output 220 · 97 % cached")
         // Local speeds on the right, and the meter.
         #expect(status.isLocal)
-        #expect(status.rates == "read 400 tok/s · wrote 47 tok/s")
+        #expect(status.rates == "input 400 tok/s · output 47 tok/s")
         #expect(status.meter?.state == .ok)
 
         // Mid-turn: waiting for approval, the time counting.

@@ -299,20 +299,10 @@ struct ReplyLine: View {
     @FocusState private var focused: Bool
     @Environment(\.look) private var look
 
-    /// The latest turn's numbers: `0:42 · read 8.1K tok, 7.9K from cache · wrote 412 tok`,
-    /// and `· $0.012` for a cloud model.
-    static func stats(_ turn: TurnStats?, local: Bool) -> String? {
-        guard let turn else { return nil }
-        var s = TranscriptFormat.turnSummary(turn)
-        if !local, let cost = turn.costUsd { s += " · " + TranscriptFormat.money(cost) }
-        return s
-    }
-
-    /// The latest turn's share of its prompt read from the cache, at the line's end (5.1):
-    /// "97 % cached"; nothing when none was.
-    static func cached(_ turn: TurnStats?) -> String? {
-        guard let pct = turn?.cachedPct, pct > 0 else { return nil }
-        return "\(pct) % cached"
+    /// The latest turn's foot: `0:42 · input 8.1K · output 412 · 97 % cached · $0.042`
+    /// (`low_view::format::turn_foot`).
+    static func stats(_ turn: TurnStats?) -> String? {
+        turn.map(StatusFormat.turnFoot)
     }
 
     var body: some View {
@@ -322,7 +312,7 @@ struct ReplyLine: View {
             }
             .focused($focused)
             .opacity(latest || hovering || focused ? 1 : 0)
-            if latest, let stats = ReplyLine.stats(model.lastTurn, local: model.isLocal) {
+            if latest, let stats = ReplyLine.stats(model.lastTurn) {
                 Text(stats)
                     .lowFont(.small, tabular: true)
                     .foregroundStyle(look.color(.textMuted))
@@ -330,13 +320,6 @@ struct ReplyLine: View {
                     .truncationMode(.tail)
             }
             Spacer(minLength: 0)
-            if latest, let cached = ReplyLine.cached(model.lastTurn) {
-                Text(cached)
-                    .lowFont(.small, tabular: true)
-                    .foregroundStyle(look.color(.textMuted))
-                    .lineLimit(1)
-                    .fixedSize()
-            }
         }
         .frame(height: look.scaled(24))
         .contentShape(Rectangle())

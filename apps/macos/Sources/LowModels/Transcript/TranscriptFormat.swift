@@ -74,15 +74,6 @@ public enum TranscriptFormat {
         n == 1 ? "1 word" : "\(n) words"
     }
 
-    /// The totals of a turn: `0:42 · read 8.1K tok, 7.9K from cache · wrote 412 tok`.
-    public static func turnSummary(_ stats: TurnStats) -> String {
-        let u = stats.usage
-        let read = u.input + u.cacheRead + u.cacheWrite
-        var s = "\(elapsed(Double(stats.wallMs) / 1000)) · read \(tokens(read)) tok"
-        if u.cacheRead > 0 { s += ", \(tokens(u.cacheRead)) from cache" }
-        return s + " · wrote \(tokens(u.output)) tok"
-    }
-
     /// The details of a finished tool call, joined by " · ": its detail, its tokens when
     /// above 0 (`1.4K tok`), its time from 1 s (`3.2 s`), `capped` when its output was cut
     /// (5.20), and "allowed by mode" when Allow everything let it through (3.1.3).
