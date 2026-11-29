@@ -29,10 +29,14 @@ pub fn prefs_file(paths: &Paths) -> std::path::PathBuf {
 
 /// Whether the terminal's launch animation is due (ui-spec.md 6.14): `[ui] intro` and
 /// `ui.toml`'s `intro_seen`; never with `LOW_INTRO=0` or `TERM=dumb`; on a resumed session
-/// only with `"always"`. The interface checks the terminal's size and reduce motion itself.
+/// only with `"always"`; never with reduce motion (`[app] reduce_motion`, or `[app] motion =
+/// "reduced"`). The interface checks the terminal's size itself.
 fn intro_due(cfg: &config::Config, prefs: &UiPrefs, resumed: bool) -> bool {
     let off = std::env::var("LOW_INTRO").is_ok_and(|v| v.trim() == "0")
-        || std::env::var("TERM").is_ok_and(|t| t == "dumb");
+        || std::env::var("TERM").is_ok_and(|t| t == "dumb")
+        // Reduce motion: the terminal has no system setting, so the user's own.
+        || cfg.app.reduce_motion
+        || cfg.app.motion == low_types::MotionSetting::Reduced;
     let setting = cfg.ui.intro;
     !off && (!resumed || setting == low_types::IntroSetting::Always)
         && prefs.intro_due(setting, env!("CARGO_PKG_VERSION"))
