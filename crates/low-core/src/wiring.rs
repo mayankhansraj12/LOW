@@ -23,6 +23,11 @@ pub struct ModelRequest {
     pub base_url: Option<String>,
     /// Environment variable holding the key for `base_url`.
     pub api_key_env: Option<String>,
+    /// Ask no network for a ChatGPT plan model's window: when neither the config nor the
+    /// plan's model list as last read names it, the session opens on a provisional one
+    /// and settles it before its first request ([`chatgpt_window`]). The app's sessions
+    /// open this way, so a slow network never holds up showing one.
+    pub window_later: bool,
 }
 
 /// Progress from a local model's server while it starts.
@@ -87,12 +92,16 @@ const CHATGPT_DEFAULT_WINDOW: u32 = 128_000;
 
 /// A ChatGPT plan slot as a target. Bails, without the network, when the slot is not
 /// signed in or its plan use is off. An empty `model` is the first one the plan lists.
+/// The window is the config's, else the one the plan's model list (as last read) names;
+/// failing both, the list is asked for now, unless `later` (see
+/// [`ModelRequest::window_later`]).
 async fn chatgpt_target(
     id: &str,
     model: String,
     pc: Option<&ProviderConfig>,
     keys: &Keys,
     ep: &AuthEndpoints,
+    later: bool,
 ) -> anyhow::Result<Target> {
     use crate::auth::chatgpt::{self, ChatGptAuth};
     use low_types::SignInState;
@@ -114,13 +123,24 @@ async fn chatgpt_target(
              --consent`, or use an API key"
         );
     }
-    let configured = |m: &str| {
-        pc.and_then(|pc| pc.models.iter().find(|c| c.id == m))
-            .and_then(|c| c.context_window)
-    };
-    let mut window = (!model.is_empty()).then(|| configured(&model)).flatten();
+    let mut window = (!model.is_empty())
+        .then(|| configured_window(pc, &model))
+        .flatten();
     let mut model = model;
-    if model.is_empty() || window.is_none() {
+    if (model.is_empty() || window.is_none())
+        && let Some(v) = chatgpt::cached_catalog(keys.paths(), id)
+    {
+        if model.is_empty()
+            && let Some(first) = chatgpt::listed(&v).into_iter().next()
+        {
+            model = first.id;
+            window = configured_window(pc, &model);
+        }
+        if !model.is_empty() && window.is_none() {
+            window = chatgpt::window_in(&v, &model);
+        }
+    }
+    if model.is_empty() || (window.is_none() && !later) {
         // The plan's catalog: its first model, and the window it names.
         match chatgpt::catalog(&auth, ep).await {
             Ok(v) => {
@@ -130,15 +150,10 @@ async fn chatgpt_target(
                         .next()
                         .map(|m| m.id)
                         .with_context(|| format!("the ChatGPT plan of `{id}` lists no models"))?;
-                    window = configured(&model);
+                    window = configured_window(pc, &model);
                 }
                 if window.is_none() {
-                    window = v["models"]
-                        .as_array()
-                        .and_then(|ms| ms.iter().find(|m| m["slug"].as_str() == Some(&model)))
-                        .and_then(|m| m["context_window"].as_u64())
-                        .and_then(|w| u32::try_from(w).ok())
-                        .filter(|w| *w > 0);
+                    window = chatgpt::window_in(&v, &model);
                 }
             }
             Err(e) if model.is_empty() => bail!("cannot list the ChatGPT plan's models: {e}"),
@@ -160,6 +175,43 @@ async fn chatgpt_target(
         // Plan usage: there is nothing to price.
         pricing: None,
     })
+}
+
+/// The window config.toml gives model `model` of a provider.
+fn configured_window(pc: Option<&ProviderConfig>, model: &str) -> Option<u32> {
+    pc.and_then(|pc| pc.models.iter().find(|c| c.id == model))
+        .and_then(|c| c.context_window)
+}
+
+/// The window of ChatGPT plan model `model` under slot `slot`: the config's, else the one
+/// the plan's model list as last read names, else the one it names when asked now (which
+/// keeps the list for next time). `None` when the plan does not say or cannot be asked.
+/// For a session that opened on a provisional window ([`ModelRequest::window_later`]),
+/// before its first request.
+pub async fn chatgpt_window(
+    cfg: &Config,
+    keys: &Keys,
+    ep: &AuthEndpoints,
+    slot: &str,
+    model: &str,
+) -> Option<u32> {
+    use crate::auth::chatgpt::{self, ChatGptAuth};
+    if let Some(w) = configured_window(cfg.providers.get(slot), model) {
+        return Some(w);
+    }
+    if let Some(w) =
+        chatgpt::cached_catalog(keys.paths(), slot).and_then(|v| chatgpt::window_in(&v, model))
+    {
+        return Some(w);
+    }
+    let auth = ChatGptAuth::new(slot, keys.clone(), keys.paths(), ep.clone());
+    match chatgpt::catalog(&auth, ep).await {
+        Ok(v) => chatgpt::window_in(&v, model),
+        Err(e) => {
+            tracing::debug!("no window from the ChatGPT catalog: {e}");
+            None
+        }
+    }
 }
 
 /// [`resolve_in`] with the process's default keychain and the production sign-in
@@ -248,7 +300,8 @@ pub async fn resolve_in(
                 );
             }
             ProviderType::Chatgpt => {
-                return chatgpt_target(&r.provider, r.model, Some(pc), keys, ep).await;
+                return chatgpt_target(&r.provider, r.model, Some(pc), keys, ep, req.window_later)
+                    .await;
             }
         };
         let url = pc
@@ -330,7 +383,7 @@ pub async fn resolve_in(
             Ok(t)
         }
         "anthropic" => anthropic_target("anthropic", r.model, None, None, cfg, keys),
-        "chatgpt" => chatgpt_target("chatgpt", r.model, None, keys, ep).await,
+        "chatgpt" => chatgpt_target("chatgpt", r.model, None, keys, ep, req.window_later).await,
         other => {
             bail!("unknown provider `{other}`; add it under [providers.{other}] in config.toml")
         }
@@ -657,6 +710,26 @@ mod tests {
         assert_eq!(t.window, 400_000);
         let t = resolve(&cfg, "chatgpt/unlisted").await.unwrap();
         assert_eq!(t.window, 128_000);
+
+        // The list as it was last read answers without the network, and `window_later`
+        // asks nothing for a window it does not name.
+        let seen = fake.requests_to("/v1/models").len();
+        let t = resolve(&cfg, "chatgpt/gpt-6.2-sol").await.unwrap();
+        assert_eq!(t.window, 400_000);
+        let later = ModelRequest {
+            window_later: true,
+            ..req("chatgpt/unlisted")
+        };
+        let t = resolve_in(&later, &cfg, &paths, &|_| {}, &keys, &ep)
+            .await
+            .unwrap();
+        assert_eq!(t.window, 128_000, "provisional");
+        assert_eq!(fake.requests_to("/v1/models").len(), seen);
+        assert_eq!(
+            chatgpt_window(&cfg, &keys, &ep, "chatgpt", "gpt-6.1-sol").await,
+            Some(200_000)
+        );
+        assert_eq!(fake.requests_to("/v1/models").len(), seen);
 
         // A window from the config wins, without asking the catalog.
         let seen = fake.requests_to("/v1/models").len();

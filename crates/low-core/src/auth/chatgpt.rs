@@ -686,9 +686,73 @@ pub(crate) async fn catalog(auth: &ChatGptAuth, ep: &AuthEndpoints) -> Result<Va
                 "OpenAI refused the model list (HTTP {status}{code}{rid})"
             ));
         }
-        return serde_json::from_str(&text)
-            .map_err(|_| "OpenAI's model list does not parse".to_string());
+        let v: Value = serde_json::from_str(&text)
+            .map_err(|_| "OpenAI's model list does not parse".to_string())?;
+        save_catalog(auth.store.paths(), &auth.slot, &v);
+        return Ok(v);
     }
+}
+
+/// `<cache>/chatgpt-models.json`: the model list each slot's plan gave last, by slot.
+fn catalog_file(paths: &Paths) -> std::path::PathBuf {
+    paths.cache.join("chatgpt-models.json")
+}
+
+fn read_catalogs(paths: &Paths) -> serde_json::Map<String, Value> {
+    std::fs::read_to_string(catalog_file(paths))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+/// Keep what a `/models` answer says of each model that LOW reads (its slug, name,
+/// visibility and window), for [`cached_catalog`].
+fn save_catalog(paths: &Paths, slot: &str, v: &Value) {
+    let models: Vec<Value> = v["models"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .map(|m| {
+            let keys = ["slug", "display_name", "visibility", "context_window"];
+            Value::Object(
+                keys.iter()
+                    .filter(|k| !m[**k].is_null())
+                    .map(|k| (k.to_string(), m[*k].clone()))
+                    .collect(),
+            )
+        })
+        .collect();
+    let mut all = read_catalogs(paths);
+    all.insert(slot.to_string(), serde_json::json!({ "models": models }));
+    let f = catalog_file(paths);
+    if let Some(dir) = f.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(text) = serde_json::to_string_pretty(&all) {
+        let tmp = f.with_extension(format!("json.{}", std::process::id()));
+        if std::fs::write(&tmp, text).is_ok() {
+            let _ = std::fs::rename(&tmp, &f);
+        }
+    }
+}
+
+/// The model list `slot`'s plan gave when it was last read ([`catalog`] keeps it), in the
+/// shape of a `/models` answer. Reads no network, so opening a session can learn its
+/// model's window at once.
+pub(crate) fn cached_catalog(paths: &Paths, slot: &str) -> Option<Value> {
+    read_catalogs(paths).remove(slot)
+}
+
+/// The context window a `/models` answer gives `model`.
+pub(crate) fn window_in(v: &Value, model: &str) -> Option<u32> {
+    v["models"]
+        .as_array()?
+        .iter()
+        .find(|m| m["slug"].as_str() == Some(model))
+        .and_then(|m| m["context_window"].as_u64())
+        .and_then(|w| u32::try_from(w).ok())
+        .filter(|w| *w > 0)
 }
 
 /// The models of a `/models` answer meant for a picker (`visibility: "list"`), in the

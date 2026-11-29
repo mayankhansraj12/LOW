@@ -275,6 +275,7 @@ impl Cli {
             model: self.model.clone(),
             base_url: self.base_url.clone(),
             api_key_env: self.api_key_env.clone(),
+            ..Default::default()
         }
     }
 
