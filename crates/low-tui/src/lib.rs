@@ -8,6 +8,7 @@
 
 mod app;
 mod composer;
+pub mod mouse;
 mod render;
 mod style;
 
@@ -22,6 +23,8 @@ use std::time::{Duration, Instant};
 
 /// The key types [`TuiSession::on_key`] takes, so an embedder needs no crossterm of its own.
 pub use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+/// The mouse types [`TuiSession::on_mouse`] takes.
+pub use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 pub use low_view::UiPrefs;
 
 /// Where the interface sends engine operations: an [`EngineHandle`], or any `Fn(Op)` (an
@@ -126,6 +129,36 @@ impl TuiSession {
     /// Pasted text, inserted into the message box as typed.
     pub fn on_paste(&mut self, text: &str) {
         self.app.on_paste(text);
+    }
+
+    /// Scroll the transcript by `lines`: negative toward older lines (the wheel up),
+    /// positive toward the end. The wheel sends [`mouse::WHEEL_LINES`] a notch. The bridge
+    /// and the egui terminal view call this for their `scroll` input instead of
+    /// synthesising Ctrl+Up/Down (plan 4.1). Never touches the message box.
+    ///
+    /// Seam S1 stub: moves today's offset (lines above the bottom); lane TUI replaces it
+    /// with the anchored view.
+    pub fn on_scroll(&mut self, lines: i32) {
+        let by = lines.unsigned_abs() as usize;
+        self.app.scroll = if lines < 0 {
+            self.app.scroll.saturating_add(by)
+        } else {
+            self.app.scroll.saturating_sub(by)
+        };
+    }
+
+    /// A mouse report (with [`mouse::EnableMouse`] on: buttons and the wheel, SGR
+    /// coordinates). The wheel scrolls the transcript ([`TuiSession::on_scroll`]); clicks
+    /// (the "lines below" label) go to `ops` when they act on the engine.
+    ///
+    /// Seam S1 stub: the wheel only; lane TUI adds the clicks.
+    pub fn on_mouse(&mut self, event: MouseEvent, ops: &dyn OpSender) {
+        let _ = ops;
+        match event.kind {
+            MouseEventKind::ScrollUp => self.on_scroll(-mouse::WHEEL_LINES),
+            MouseEventKind::ScrollDown => self.on_scroll(mouse::WHEEL_LINES),
+            _ => {}
+        }
     }
 
     /// Draw the whole interface into the frame.
@@ -381,6 +414,29 @@ mod tests {
         let mut term = Terminal::new(TestBackend::new(60, 12)).unwrap();
         term.draw(|f| tui.draw(f)).unwrap();
         assert!(screen(&term).contains("message!"), "{}", screen(&term));
+    }
+
+    #[test]
+    fn the_wheel_scrolls_and_never_touches_the_draft() {
+        let mut tui = TuiSession::new(&snapshot(), options());
+        tui.set_draft("half a message");
+        let wheel = |kind| MouseEvent {
+            kind,
+            column: 0,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        };
+        let sent = Sent::default();
+        tui.on_mouse(wheel(MouseEventKind::ScrollUp), &sent);
+        tui.on_mouse(wheel(MouseEventKind::ScrollUp), &sent);
+        assert_eq!(tui.app.scroll, 2 * mouse::WHEEL_LINES as usize);
+        tui.on_scroll(1);
+        tui.on_mouse(wheel(MouseEventKind::ScrollDown), &sent);
+        assert_eq!(tui.app.scroll, 2);
+        tui.on_scroll(10);
+        assert_eq!(tui.app.scroll, 0, "back at the end");
+        assert_eq!(tui.draft(), "half a message");
+        assert!(sent.0.borrow().is_empty());
     }
 
     #[test]
