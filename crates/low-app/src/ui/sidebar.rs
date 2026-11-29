@@ -22,7 +22,7 @@ use egui::{
     EventFilter, Id, Key, KeyboardShortcut, Modifiers, Rect, Response, Role, Sense, Ui, UiBuilder,
     WidgetInfo, pos2, vec2,
 };
-use low_types::{Project, ProjectId, SessionId};
+use low_types::{PermissionMode, Project, ProjectId, SessionId};
 use low_view::app::{AppModel, ProjectEntry, RowState, SessionEntry, SidebarFilter, UiAction};
 use low_view::tokens::Tokens;
 use std::collections::HashMap;
@@ -616,6 +616,7 @@ fn list_part(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<U
                                     .project(p.name.as_str())
                                     .detail(s.detail.as_deref())
                                     .model(s.model.as_str())
+                                    .allow_all(s.mode == PermissionMode::AllowAll)
                                     .selected(s.active)
                                     .list_item(is_current)
                                     .menu(&entries, &mut pick),

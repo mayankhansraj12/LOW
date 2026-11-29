@@ -98,6 +98,8 @@ pub struct SessionRow<'a> {
     preview: Option<Preview>,
     /// The title's letters a search matched (char positions), drawn in `text_strong`.
     matched: &'a [usize],
+    /// The session runs in Allow everything: a `warning` ring around its glyph.
+    allow_all: bool,
 }
 
 impl<'a> SessionRow<'a> {
@@ -122,7 +124,15 @@ impl<'a> SessionRow<'a> {
             menu: None,
             preview: None,
             matched: &[],
+            allow_all: false,
         }
+    }
+
+    /// The session runs in Allow everything: a hairline `warning` ring, the size of an
+    /// icon, around its glyph (plan-frontier 3.1.3).
+    pub fn allow_all(mut self, on: bool) -> Self {
+        self.allow_all = on;
+        self
     }
 
     /// The title's letters the sidebar search matched (char positions): drawn in
@@ -254,6 +264,13 @@ impl Widget for SessionRow<'_> {
             let p = painter(ui);
             paint_row(&p, &look, rect, self.selected, st.hovered, st.pressed);
             let glyph_x = rect.left() + left + t.size.fixed.icon / 2.0;
+            if self.allow_all {
+                p.circle_stroke(
+                    pos2(glyph_x, line1_y),
+                    t.size.fixed.icon / 2.0 - t.stroke.hairline / 2.0,
+                    egui::Stroke::new(t.stroke.hairline, c.warning),
+                );
+            }
             if let Some(g) = self.state.glyph() {
                 icons::paint(
                     &p,
@@ -325,6 +342,7 @@ impl Widget for SessionRow<'_> {
         if let Some(d) = &self.detail {
             value.push(d.to_string());
         }
+
         if !self.project.is_empty() {
             value.push(self.project.to_string());
         }
