@@ -485,9 +485,18 @@ fn an_idle_shell_requests_no_repaint() {
     );
 }
 
-/// The launch hook (ui-spec.md 6.14): the shell starts with the launch animation when told
-/// to, draws it over its first frames and drops it when it ends (the stub ends on its first
-/// frame), leaving no repaint asked for.
+/// The shell in a harness drawing 60 frames a second, as a display does.
+fn sixty(shell: Shell) -> Harness<'static, Shell> {
+    Harness::builder()
+        .with_size(egui::vec2(1200.0, 800.0))
+        .with_step_dt(1.0 / 60.0)
+        .with_max_steps(1)
+        .build_ui_state(|ui, s: &mut Shell| s.show(ui), shell)
+}
+
+/// The launch (ui-spec.md 6.14): the shell starts with the launch animation when told to,
+/// draws it over its first frames at the display's rate, and drops it when it ends, within
+/// `intro_max_ms`, leaving nothing live.
 #[test]
 fn the_launch_animation_runs_from_the_first_frame_and_ends() {
     let mut env = Env::new("intro", Vec::new());
@@ -496,9 +505,47 @@ fn the_launch_animation_runs_from_the_first_frame_and_ends() {
     assert!(!shell.intro_live());
     shell.start_intro();
     assert!(shell.intro_live(), "it runs before the first frame");
-    let mut h = harness(shell);
-    h.run();
-    assert!(!h.state().intro_live(), "the stub ends on its first frame");
+    let mut h = sixty(shell);
+    // 60 frames a second (the harness's clock): it ends by the launch's budget.
+    let budget = (low_view::selftest::LAUNCH_MAX_MS / 1000.0 * 60.0) as usize;
+    let mut frames = 0;
+    while h.state().intro_live() {
+        h.step();
+        frames += 1;
+        assert!(frames <= budget, "still running after {frames} frames");
+    }
+    assert!(
+        frames > 60,
+        "it plays for more than a second ({frames} frames)"
+    );
+    h.step();
+    assert_eq!(low_app::ui::motion::Motion::last_live(&h.ctx).count(), 0);
+    assert!(
+        h.query_all_by_role_and_label(Role::Status, "LOW")
+            .next()
+            .is_some(),
+        "the brand row it docked into"
+    );
+}
+
+/// A key during the launch ends it within 120 ms (8 frames at 60 a second).
+#[test]
+fn a_key_ends_the_launch_animation_early() {
+    let mut env = Env::new("intro-key", Vec::new());
+    let p = env.folder("intro-key-project");
+    let mut shell = env.shell(AppModel::new(true), p, None);
+    shell.start_intro();
+    let mut h = sixty(shell);
+    for _ in 0..10 {
+        h.step();
+    }
+    h.key_press(egui::Key::A);
+    let mut frames = 0;
+    while h.state().intro_live() {
+        h.step();
+        frames += 1;
+        assert!(frames <= 9, "still running {frames} frames after the key");
+    }
 }
 
 /// "Rewind to here" opens the one rewind dialog, the inspector's; rewinding over a draft

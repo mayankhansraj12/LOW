@@ -16,8 +16,10 @@
 //! - `settle` opens and closes the inspector and brings the jump pill in and out (each
 //!   with its motion), waits [`SETTLE`] (at least `settle_ms`) and holds still: frames
 //!   must have stopped. The native window cannot move the pointer, so its hover step is the
-//!   headless test's (`tests/selftest.rs`). `launch` is the workspace as the launch
-//!   animation leaves it (none yet: `launch_ms` 0, `launch_live` 0).
+//!   headless test's (`tests/selftest.rs`). `launch` plays the launch animation over the
+//!   workspace, as a cold launch does ([`Shell::start_intro`]), and waits for it to end:
+//!   `launch_ms` is how long it ran (at most `LAUNCH_MAX_MS`), `launch_live` what was
+//!   still moving once it ended and the screen settled (0).
 //! - `stream_layouts_per_s` counts the frames that laid out streamed text, apart from the
 //!   frames the follow glide and the working indicator draw between them
 //!   (`stream_redraws_per_s`, reported with no limit); `read_updates_per_s` counts the
@@ -530,6 +532,10 @@ impl Driver {
                         {
                             problem = Some("the background turn ended before the window".into());
                         }
+                        if case == Case::Launch {
+                            let live = crate::ui::motion::Motion::last_live(ctx).count();
+                            self.screens.launch_live = Some(live as u32);
+                        }
                         self.reports.push(CaseReport {
                             case: case.name().into(),
                             idle_2s: window.idle,
@@ -687,9 +693,9 @@ impl Driver {
             read_updates_per_s: self.read.per_second().map(round1),
             low_memory_shadows: self.low_memory_shadows,
             frame_ms_p95: Some(round2(p95(&self.frame_ms))),
-            // No launch animation yet: it takes nothing and leaves nothing live.
-            launch_ms: Some(0.0),
-            launch_live: Some(0),
+            // Without the launch case: no launch animation, nothing left live.
+            launch_ms: Some(self.screens.launch_ms.map_or(0.0, round1)),
+            launch_live: Some(self.screens.launch_live.unwrap_or(0)),
             cases: self.reports.clone(),
             problem: self.problem.clone(),
         };
@@ -736,6 +742,12 @@ pub struct Screens {
     pub first: Option<SessionId>,
     /// The session [`Case::Background`] runs a turn in.
     pub background: Option<SessionId>,
+    /// When [`Case::Launch`] started the launch animation.
+    pub launch_started: Option<Instant>,
+    /// How long it ran, in milliseconds, once it ended.
+    pub launch_ms: Option<f64>,
+    /// What was still live once the launch case's screen had settled.
+    pub launch_live: Option<u32>,
 }
 
 impl Screens {
@@ -744,6 +756,9 @@ impl Screens {
             project,
             first: None,
             background: None,
+            launch_started: None,
+            launch_ms: None,
+            launch_live: None,
         }
     }
 
@@ -806,7 +821,15 @@ impl Screens {
                 crate::ui::session::transcript::preview_pill(ctx, false);
                 Some(false)
             }
-            // The launch animation is not built yet (F2): the workspace as it opened.
+            // The launch animation over the workspace, as at a cold launch, to its end.
+            (Case::Launch, 2..) => {
+                if shell.intro_live() {
+                    return None;
+                }
+                let started = self.launch_started?;
+                self.launch_ms = Some(started.elapsed().as_secs_f64() * 1000.0);
+                Some(true)
+            }
             (Case::Settle | Case::Launch, _) => {
                 // The background case's turn may still be running: its events would count
                 // as idle frames here, so these cases wait for it to end.
@@ -815,7 +838,14 @@ impl Screens {
                     .clone()
                     .and_then(|id| shell.view(&id))
                     .is_none_or(|v| !v.state.busy);
-                (shows_first && first_view == ViewMode::Rich && background_done).then_some(true)
+                let ready = shows_first && first_view == ViewMode::Rich && background_done;
+                if case == Case::Launch {
+                    ready.then_some(())?;
+                    shell.start_intro();
+                    self.launch_started = Some(Instant::now());
+                    return Some(false);
+                }
+                ready.then_some(true)
             }
             (Case::Workspace, _) => {
                 shell.view(&first)?.focus_composer(ctx);
