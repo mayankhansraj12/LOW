@@ -323,8 +323,170 @@ fn code_block(lang: String, code: &str) -> MdBlock {
     }
 }
 
+/// Where [`parse_tail`] left a growing text: the blocks before `bytes` will not change as
+/// text is appended, so only what follows is parsed again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tail {
+    /// The text before this is parsed for good...
+    bytes: usize,
+    /// ...into this many blocks.
+    blocks: usize,
+    /// A link reference definition was seen (it can change any earlier link): parse the
+    /// whole text each time.
+    whole: bool,
+}
+
+/// [`parse`] for a text that only grows (an answer while it streams): `blocks` and `tail`
+/// hold what this made of the text before, and become what [`parse`] makes of `text`,
+/// parsing again only from the last point after which nothing before can change (plan
+/// 4.1). A text that did not grow from the one before is parsed whole.
+pub fn parse_tail(text: &str, blocks: &mut Vec<MdBlock>, tail: &mut Tail) {
+    if tail.bytes > text.len() || !text.is_char_boundary(tail.bytes) || tail.blocks > blocks.len() {
+        *tail = Tail::default();
+    }
+    if tail.whole {
+        *blocks = parse(text);
+        return;
+    }
+    // A definition anywhere after the cut can change a link before it.
+    if text[tail.bytes..].lines().any(is_reference_definition) {
+        tail.whole = true;
+        *blocks = parse(text);
+        return;
+    }
+    let split = stable_end(text, tail.bytes);
+    if split > tail.bytes {
+        let fresh = &text[tail.bytes..split];
+        blocks.truncate(tail.blocks);
+        blocks.extend(parse(fresh));
+        tail.blocks = blocks.len();
+        tail.bytes = split;
+    }
+    blocks.truncate(tail.blocks);
+    blocks.extend(parse(&text[split..]));
+}
+
+/// `[label]: destination`, which defines a link for the whole text.
+fn is_reference_definition(line: &str) -> bool {
+    let t = line.trim_start();
+    line.len() - t.len() <= 3 && t.starts_with('[') && t.contains("]:")
+}
+
+/// The last offset at or after `from` where the text can be cut in two and parsed in two
+/// halves exactly as it parses whole: the start of a complete line after a blank one,
+/// outside a code fence, that cannot continue anything before it (not indented, not a
+/// list item, quote, table row, HTML or a definition). `from` is such a point already.
+fn stable_end(text: &str, from: usize) -> usize {
+    let mut best = from;
+    let mut fence: Option<(char, usize)> = None;
+    let mut blank_before = true;
+    let mut at = from;
+    for line in text[from..].split_inclusive('\n') {
+        let start = at;
+        at += line.len();
+        let complete = line.ends_with('\n');
+        let body = line.trim_end_matches(['\n', '\r']);
+        let trimmed = body.trim_start();
+        let indent = body.len() - trimmed.len();
+        // A fence opens or closes: three or more backticks or tildes, indented at most 3.
+        let run = |c: char| trimmed.chars().take_while(|x| *x == c).count();
+        let marker = if indent <= 3 {
+            ['`', '~']
+                .into_iter()
+                .find(|c| run(*c) >= 3)
+                .map(|c| (c, run(c)))
+        } else {
+            None
+        };
+        match (fence, marker) {
+            (None, Some(m)) => {
+                if blank_before && complete && start > from && indent == 0 {
+                    best = start;
+                }
+                fence = Some(m);
+                blank_before = false;
+                continue;
+            }
+            (Some((c, n)), Some((c2, n2)))
+                if c == c2 && n2 >= n && trimmed.trim_end().chars().all(|x| x == c) =>
+            {
+                fence = None;
+                blank_before = false;
+                continue;
+            }
+            (Some(_), _) => continue,
+            (None, None) => {}
+        }
+        if trimmed.is_empty() {
+            blank_before = true;
+            continue;
+        }
+        if blank_before && complete && start > from && indent == 0 && starts_fresh(trimmed) {
+            best = start;
+        }
+        blank_before = false;
+    }
+    best
+}
+
+/// A line that, after a blank line, starts a block of its own whatever came before.
+fn starts_fresh(line: &str) -> bool {
+    let first = line.chars().next().unwrap_or(' ');
+    if matches!(first, '-' | '*' | '+' | '_' | '>' | '|' | '<' | '[' | '=') {
+        return false;
+    }
+    // An ordered list item: digits, then `.` or `)`.
+    let digits = line.chars().take_while(char::is_ascii_digit).count();
+    !(digits > 0 && matches!(line[digits..].chars().next(), Some('.' | ')')))
+}
+
 #[cfg(test)]
 mod tests {
+    /// Streaming a text in small pieces, the tail parse always equals the whole parse.
+    #[test]
+    fn the_tail_parse_equals_the_whole_parse() {
+        let samples = [
+            "# Title\n\nA paragraph with **bold** and `code`.\n\nAnother one\nwith a soft break.\n\n",
+            "- one\n- two\n\n- three, loose\n\nAfter the list.\n\n1. first\n2. second\n\n3. third\n\nEnd.\n",
+            "Text\n\n```rust\nfn main() {\n\n    let x = 1;\n}\n```\n\nAfter the code.\n\n~~~\nraw\n~~~\n\nDone.\n",
+            "> quoted\n\n> again\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nAfter the table.\n\nSetext\n===\n\nPara\n\n---\n\nLast.\n",
+            "See [the docs][d].\n\nMore text.\n\n[d]: https://example.com\n\nTail.\n",
+            "- item\n\n  continued in the item\n\n    indented code?\n\nOut.\n\n2026 was a year.\n\n7) seven\n\nend\n",
+            "    indented code\n\nnot code\n\n<div>\nhtml\n\n</div>\n\nafter\n",
+        ];
+        for sample in samples {
+            for step in [1, 2, 3, 7, 16] {
+                let mut blocks = Vec::new();
+                let mut tail = Tail::default();
+                let chars: Vec<char> = sample.chars().collect();
+                let mut text = String::new();
+                for piece in chars.chunks(step) {
+                    text.extend(piece);
+                    parse_tail(&text, &mut blocks, &mut tail);
+                    assert_eq!(blocks, parse(&text), "step {step}, text {text:?}");
+                }
+            }
+        }
+    }
+
+    /// Only the tail is parsed again: the cut moves forward as blocks complete.
+    #[test]
+    fn the_cut_moves_forward() {
+        let mut blocks = Vec::new();
+        let mut tail = Tail::default();
+        let mut text = String::new();
+        for i in 0..50 {
+            text.push_str(&format!("Paragraph {i} of the answer.\n\n"));
+            parse_tail(&text, &mut blocks, &mut tail);
+        }
+        assert_eq!(blocks.len(), 50);
+        assert!(tail.blocks >= 48, "{tail:?}");
+        assert!(text.len() - tail.bytes < 60, "{tail:?}");
+        // A text that did not grow from the last is parsed whole.
+        parse_tail("Something else.", &mut blocks, &mut tail);
+        assert_eq!(blocks, parse("Something else."));
+    }
+
     use super::*;
 
     #[test]
