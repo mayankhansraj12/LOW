@@ -739,23 +739,10 @@ fn lexer_after() -> String {
     )
 }
 
-/// A diff's lines as the replay compares them: the headers, and each added or removed
-/// line with its numbers. Context lines and the hunks' own words are LOW's (three lines of
-/// context, no section names), so only the hunks' count is kept of them.
-fn diff_shape(lines: &Value) -> Value {
-    let lines = lines.as_array().unwrap();
-    let hunks = lines.iter().filter(|l| l["k"] == "hunk").count();
-    let kept: Vec<&Value> = lines
-        .iter()
-        .filter(|l| matches!(l["k"].as_str(), Some("meta" | "add" | "del")))
-        .collect();
-    json!({"hunks": hunks, "lines": kept})
-}
-
 /// `review.jsonl` against the host: the agent's edits and plan, then the Review tab's
 /// diffs and hunk reverts (one that applies, one against a diff the file moved on from)
 /// and the Plan tab's edit. Revs are the host's own, the session id and the cells' places
-/// are normalised, and the diff is compared by [`diff_shape`].
+/// are normalised, and the diffs' lines are compared exactly.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_review_fixture_replays_against_the_host() {
     let home = Home::new("changes-review");
@@ -859,11 +846,7 @@ async fn the_review_fixture_replays_against_the_host() {
                         revs.push((f, h));
                     }
                     fail(format!("{rid} path"), &want["path"], &got["path"]);
-                    fail(
-                        format!("{rid} lines"),
-                        &diff_shape(&want["lines"]),
-                        &diff_shape(&got["lines"]),
-                    );
+                    fail(format!("{rid} lines"), &want["lines"], &got["lines"]);
                 } else {
                     fail(format!("{rid} result"), &want, &got);
                 }
