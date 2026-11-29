@@ -308,6 +308,13 @@ struct ReplyLine: View {
         return s
     }
 
+    /// The latest turn's share of its prompt read from the cache, at the line's end (5.1):
+    /// "97 % cached"; nothing when none was.
+    static func cached(_ turn: TurnStats?) -> String? {
+        guard let pct = turn?.cachedPct, pct > 0 else { return nil }
+        return "\(pct) % cached"
+    }
+
     var body: some View {
         HStack(spacing: Tokens.Space.sp8) {
             IconButton(.copy, name: TranscriptA11y.copyReply, size: .small) {
@@ -323,6 +330,13 @@ struct ReplyLine: View {
                     .truncationMode(.tail)
             }
             Spacer(minLength: 0)
+            if latest, let cached = ReplyLine.cached(model.lastTurn) {
+                Text(cached)
+                    .lowFont(.small, tabular: true)
+                    .foregroundStyle(look.color(.textMuted))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
         }
         .frame(height: look.scaled(24))
         .contentShape(Rectangle())

@@ -175,4 +175,14 @@ struct TraceViewTests {
             #expect(faded == !reduced)
         }
     }
+
+    @Test("the latest turn's foot says how much of the prompt came from the cache")
+    func cached() {
+        var turn = TurnStats()
+        #expect(ReplyLine.cached(turn) == nil)
+        turn.cachedPct = 0
+        #expect(ReplyLine.cached(turn) == nil)
+        turn.cachedPct = 97
+        #expect(ReplyLine.cached(turn) == "97 % cached")
+    }
 }
