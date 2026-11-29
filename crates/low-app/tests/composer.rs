@@ -1264,3 +1264,30 @@ fn a_queued_session_says_whom_it_waits_behind() {
     host(&mut h, queue(Some(&me), vec![]));
     assert_eq!(status(&h), "Waiting for the model · 0:00");
 }
+
+/// Allow everything is the mode menu's last item, under a separator (plan-frontier 3.1.3):
+/// choosing it sends no mode but asks for its confirmation; in the mode, the chip says so.
+#[test]
+fn allow_everything_is_last_and_asks_first() {
+    let mut h = harness(Session::new(snapshot(false)));
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Permission mode")
+        .click();
+    h.run();
+    h.get_by_role_and_label(Role::MenuItemRadio, "Allow everything")
+        .click();
+    h.run();
+    assert!(h.state().sink.take().is_empty(), "no mode is sent");
+    assert!(h.state().dock.contains(&DockAction::AllowEverything));
+    // In the mode: the chip names it.
+    h.state_mut().state.apply(&Event::ModeChanged {
+        mode: PermissionMode::AllowAll,
+    });
+    h.run();
+    assert_eq!(
+        h.get_by_role_and_label(Role::Button, "Permission mode")
+            .value()
+            .as_deref(),
+        Some("Allow everything")
+    );
+}

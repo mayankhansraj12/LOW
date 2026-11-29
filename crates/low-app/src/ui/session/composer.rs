@@ -211,6 +211,9 @@ pub enum DockAction {
     Model(ModelAction),
     /// `@` completion wants the project's files.
     WantFiles,
+    /// The mode picker's Allow everything: its confirmation first
+    /// (`UiAction::Permissions(Choose)`, plan-frontier 3.1.3).
+    AllowEverything,
 }
 
 /// The transcript's column for a chat area this wide (ui-spec.md 4.4): min(760, width − 48),
@@ -516,6 +519,15 @@ pub fn composer_area(
         Stroke::new(border, outline),
         StrokeKind::Inside,
     );
+    // Allow everything: a 2 pt `warning` rail on the box's top edge (plan-frontier 3.1.3).
+    if state.mode == PermissionMode::AllowAll {
+        let inset = t.radius.xl;
+        let rail = Rect::from_min_size(
+            pos2(rect.left() + inset, rect.top()),
+            vec2((rect.width() - 2.0 * inset).max(0.0), 2.0),
+        );
+        p.rect_filled(rail, theme::corner(1.0), c.warning);
+    }
     if props.dragged_files > 0 {
         queued::dashed_rect(
             &p,
@@ -624,14 +636,20 @@ pub fn composer_area(
         Some(AddAction::Effort(level)) => sink.send(Op::SetReasoning { level }),
         None => {}
     }
-    pickers::mode_picker(
+    // Allow everything is offered when the engine lists it (or says nothing of its modes).
+    let allow_all = state.modes.is_empty() || state.modes.contains(&PermissionMode::AllowAll);
+    let (_, all) = pickers::mode_picker(
         &mut row,
         state.mode,
         props.auto_allowed,
+        allow_all,
         compact_window,
         enabled,
         sink,
     );
+    if all {
+        out.push(DockAction::AllowEverything);
+    }
     let (_, model) = pickers::model_picker(
         &mut row,
         &state.model,

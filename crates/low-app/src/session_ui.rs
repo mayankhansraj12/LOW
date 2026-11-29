@@ -626,6 +626,7 @@ impl SessionUi {
                     self.ask(&ctx, UiAction::ShowInspector(InspectorTab::Context))
                 }
                 DockAction::WantFiles => self.want_files = true,
+                DockAction::AllowEverything => self.ask(&ctx, allow_everything(&self.state)),
                 DockAction::Model(ModelAction::Use { model }) => self.use_model(&model),
                 DockAction::Model(ModelAction::Manage) => {
                     self.requests.push(SessionRequest::ManageModels);
@@ -708,4 +709,11 @@ fn file_url(cwd: &str, path: &str) -> String {
 /// The transcript's settings from `[app]`, for the shell to hand on.
 pub fn transcript_settings(app: &low_core::config::AppConfig) -> Settings {
     transcript::Settings::of(app)
+}
+
+/// The mode picker's Allow everything for this session: its confirmation first.
+fn allow_everything(state: &AppState) -> UiAction {
+    UiAction::Permissions(low_view::app::permissions::PermissionsAction::Choose {
+        session: state.session.id.clone(),
+    })
 }

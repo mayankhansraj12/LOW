@@ -1816,3 +1816,59 @@ fn the_look_follows_config_written_during_onboarding() {
     h.run();
     assert_eq!(density(&h), low_view::Density::Compact);
 }
+
+/// The Allow everything confirmation (plan-frontier 3.1.3): once the host has answered for
+/// a project that is not confirmed, the dialog says what still asks and what is blocked;
+/// Cancel is the default, and "Allow everything" confirms.
+#[test]
+fn the_allow_everything_dialog_confirms_or_cancels() {
+    use low_app::ui::session::allow_all;
+    use low_view::app::permissions::{AllowAllAsk, PermissionsAction};
+    let mut m = AppModel::new(true);
+    m.permissions.asking = Some(AllowAllAsk {
+        session: low_types::SessionId("s1".into()),
+        project: low_types::ProjectId("p1".into()),
+        info: Some(low_types::AllowAllInfo {
+            acked: false,
+            sandbox: true,
+            network: false,
+            ask_rules: vec!["bash(git push*)".into()],
+            deny_rules: Vec::new(),
+        }),
+        confirming: false,
+    });
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(900.0, 700.0))
+        .build_ui_state(
+            |ui, s: &mut (AppModel, Vec<UiAction>)| {
+                let (m, out) = s;
+                allow_all::show(ui.ctx(), m, out);
+            },
+            (m, Vec::new()),
+        );
+    h.run();
+    assert!(
+        h.query_by_label("Allow everything in this project?")
+            .is_some()
+    );
+    assert!(
+        h.query_by_label(
+            "Still asked: erasing a disk or your home folder; your \"ask first\" rule."
+        )
+        .is_some()
+    );
+    h.get_by_role_and_label(Role::Button, "Allow everything")
+        .click();
+    h.run();
+    assert_eq!(
+        h.state().1,
+        [UiAction::Permissions(PermissionsAction::Confirm)]
+    );
+    h.state_mut().1.clear();
+    h.get_by_role_and_label(Role::Button, "Cancel").click();
+    h.run();
+    assert_eq!(
+        h.state().1,
+        [UiAction::Permissions(PermissionsAction::Cancel)]
+    );
+}

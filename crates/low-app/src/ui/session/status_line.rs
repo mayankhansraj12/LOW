@@ -53,7 +53,30 @@ pub enum StatusAction {
 /// The line's left side for a session's state: the text of 5.18, as `format` gives it.
 pub fn line(props: &StatusProps<'_>) -> StatusLine {
     let activity = props.activity.unwrap_or_else(|| Activity::of(props.state));
-    format::status_line(activity, props.state.phase_since.elapsed().as_secs_f64())
+    let l = format::status_line(activity, props.state.phase_since.elapsed().as_secs_f64());
+    allow_all(props.state, activity, l)
+}
+
+/// An idle session in Allow everything says so first (plan-frontier 3.1.3): "Allow
+/// everything", then what the line said.
+fn allow_all(state: &AppState, activity: Activity<'_>, l: StatusLine) -> StatusLine {
+    let idle = matches!(activity, Activity::Fresh | Activity::Done(_));
+    if !idle || state.mode != low_types::PermissionMode::AllowAll {
+        return l;
+    }
+    let rest = format!("{}{}", l.text, l.detail);
+    StatusLine {
+        glyph: None,
+        text: "Allow everything".into(),
+        detail: if rest.trim().is_empty() {
+            String::new()
+        } else if rest.starts_with(" · ") {
+            rest
+        } else {
+            format!(" · {rest}")
+        },
+        stops: false,
+    }
 }
 
 /// Whether the line shows a time that changes once a second (`phase_since`). A session
@@ -109,6 +132,7 @@ pub fn status_line(
     let compact = ctx.content_rect().width() < t.layout.breakpoint_compact;
     let activity = props.activity.unwrap_or_else(|| Activity::of(props.state));
     let l = format::status_line(activity, props.state.phase_since.elapsed().as_secs_f64());
+    let l = allow_all(props.state, activity, l);
     // The line's node before the meter's: it is read first, as it is drawn left of it. Its
     // name is what the session does ("Waiting for your approval"); the clock, speeds and
     // the rest are its value (ui-spec.md 8.3, 12.5).

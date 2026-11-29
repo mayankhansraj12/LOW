@@ -2,6 +2,7 @@
 //! that wait for the user (ui-spec.md 6.1.3, 5.17 to 5.25), and the terminal view in its
 //! place (6.2).
 
+pub mod allow_all;
 pub mod approval;
 pub mod cells;
 pub mod code;

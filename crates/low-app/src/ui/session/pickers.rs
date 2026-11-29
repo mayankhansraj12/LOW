@@ -2,9 +2,11 @@
 //! pickers. Their menus always open above.
 //!
 //! - **Add** (`plus`): "Mention a file @", "Command /", "Remember a note in LOW.md #".
-//! - **Mode**: `shield` and the permission mode, its label coloured by how much LOW may do
-//!   unasked (Plan `accent`, Ask `text`, Accept edits `warning`, Auto `error`); items with a
-//!   description, Auto only when allowed, and "Shift+Tab cycles" last. Sends `Op::SetMode`.
+//! - **Mode**: `shield` and the permission mode, a neutral label with a state dot on the
+//!   shield (Plan a filled `accent` dot, Ask none, Accept edits a hollow `warning` dot, Auto
+//!   and Allow everything a filled `warning` dot; plan-frontier 3.1.3); items with a
+//!   description, Auto only when allowed, Allow everything last under a separator (it asks
+//!   first: the caller opens its dialog), and "Shift+Tab cycles" last. Sends `Op::SetMode`.
 //! - **Model**: where the model runs (`chip`, `cloud`, `server`) and its name; every model
 //!   of `models.list`, grouped as it says ("Local models" with each one's state or fit,
 //!   "ChatGPT plan · <account>", the providers with a key, the servers), then "Manage
@@ -19,7 +21,7 @@ use crate::ui::a11y::names;
 use crate::ui::icons::Icon;
 use crate::ui::widgets::picker::Tone;
 use crate::ui::widgets::{IconButton, Keys, Menu, MenuEntry, MenuItem, Picker};
-use egui::{Response, Ui};
+use egui::{Response, Ui, pos2};
 use low_types::{ContextMeter, Op, PermissionMode, ReasoningControl, ReasoningLevel};
 use low_view::format;
 use std::borrow::Cow;
@@ -60,44 +62,90 @@ pub fn mode_label(mode: PermissionMode) -> &'static str {
         .map_or("Ask", |(_, l, _)| l)
 }
 
-/// The colour of the mode picker's label: how much LOW may do unasked.
-pub fn mode_tone(mode: PermissionMode) -> Tone {
+/// The colour of the mode picker's label: neutral for every mode; the dot tells it apart.
+pub fn mode_tone(_mode: PermissionMode) -> Tone {
+    Tone::Text
+}
+
+/// A mode's state dot: filled or hollow, in which colour; Ask has none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModeDot {
+    Accent,
+    HollowWarning,
+    Warning,
+}
+
+pub fn mode_dot(mode: PermissionMode) -> Option<ModeDot> {
     match mode {
-        PermissionMode::Plan => Tone::Accent,
-        PermissionMode::Ask => Tone::Text,
-        PermissionMode::AcceptEdits => Tone::Warning,
-        // As auto until the lane gives it its filled `warning` dot (plan 3.1.3).
-        PermissionMode::Auto | PermissionMode::AllowAll => Tone::Error,
+        PermissionMode::Plan => Some(ModeDot::Accent),
+        PermissionMode::Ask => None,
+        PermissionMode::AcceptEdits => Some(ModeDot::HollowWarning),
+        PermissionMode::Auto | PermissionMode::AllowAll => Some(ModeDot::Warning),
     }
 }
 
-/// The modes the picker offers: Auto only when it is allowed.
+/// Paint `mode`'s dot, 6 across, at the lower right of a shield centred on `shield`.
+pub fn paint_mode_dot(ui: &Ui, shield: egui::Pos2, mode: PermissionMode) {
+    let Some(dot) = mode_dot(mode) else { return };
+    let c = crate::ui::theme::look(ui).colors();
+    let at = pos2(shield.x + 5.0, shield.y + 4.0);
+    let p = ui.painter();
+    // A ring of the background around it, so it reads on the shield.
+    p.circle_filled(at, 4.0, c.background);
+    match dot {
+        ModeDot::Accent => {
+            p.circle_filled(at, 3.0, c.accent);
+        }
+        ModeDot::Warning => {
+            p.circle_filled(at, 3.0, c.warning);
+        }
+        ModeDot::HollowWarning => {
+            p.circle_stroke(at, 2.5, egui::Stroke::new(1.0, c.warning));
+        }
+    }
+}
+
+/// The modes the picker offers above its separator: Auto only when it is allowed. Allow
+/// everything is offered after them ([`mode_picker`]).
 pub fn modes(auto_allowed: bool) -> Vec<(PermissionMode, &'static str, &'static str)> {
     MODES
         .iter()
         .copied()
         .filter(|(m, _, _)| *m != PermissionMode::Auto || auto_allowed)
-        // Allow everything joins the menu with its dialog (lane EGUI, plan 7.2).
         .filter(|(m, _, _)| *m != PermissionMode::AllowAll)
         .collect()
 }
 
-/// The mode picker. A choice sends `Op::SetMode`. `icon_only` in a compact window.
+/// The mode picker. A choice sends `Op::SetMode`, except Allow everything (offered with
+/// `allow_all`, last, under a separator): it returns `true`, and the caller opens its
+/// confirmation (`UiAction::Permissions`). `icon_only` in a compact window.
 pub fn mode_picker(
     ui: &mut Ui,
     mode: PermissionMode,
     auto_allowed: bool,
+    allow_all: bool,
     icon_only: bool,
     enabled: bool,
     sink: &dyn OpSink,
-) -> Response {
-    let offered = modes(auto_allowed);
-    let entries: Vec<MenuEntry> = offered
+) -> (Response, bool) {
+    let mut offered: Vec<Option<(PermissionMode, &str, &str)>> =
+        modes(auto_allowed).into_iter().map(Some).collect();
+    let mut entries: Vec<MenuEntry> = offered
         .iter()
+        .flatten()
         .map(|(_, label, description)| MenuItem::new(*label).description(*description).into())
-        .chain([MenuEntry::note(MODE_NOTE)])
         .collect();
-    let mut value = offered.iter().position(|(m, _, _)| *m == mode).unwrap_or(0);
+    if allow_all && let Some(all) = MODES.iter().find(|m| m.0 == PermissionMode::AllowAll) {
+        entries.push(MenuEntry::Separator);
+        offered.push(None);
+        entries.push(MenuItem::new(all.1).description(all.2).into());
+        offered.push(Some(*all));
+    }
+    entries.push(MenuEntry::note(MODE_NOTE));
+    let mut value = offered
+        .iter()
+        .position(|m| m.is_some_and(|(m, _, _)| m == mode))
+        .unwrap_or(0);
     let shown = value;
     let label = if icon_only { "" } else { mode_label(mode) };
     let resp = ui.add(
@@ -112,12 +160,23 @@ pub fn mode_picker(
         ui.ctx()
             .accesskit_node_builder(resp.id, |n| n.set_value(current));
     }
+    // The shield sits 8 in, 14 across.
+    paint_mode_dot(
+        ui,
+        pos2(resp.rect.left() + 8.0 + 7.0, resp.rect.center().y),
+        mode,
+    );
+    let mut all = false;
     if value != shown
-        && let Some((m, _, _)) = offered.get(value)
+        && let Some(Some((m, _, _))) = offered.get(value)
     {
-        sink.send(Op::SetMode { mode: *m });
+        if *m == PermissionMode::AllowAll {
+            all = true;
+        } else {
+            sink.send(Op::SetMode { mode: *m });
+        }
     }
-    resp
+    (resp, all)
 }
 
 /// Where a model runs, which its icon tells.
@@ -486,10 +545,15 @@ mod tests {
         let labels: Vec<&str> = modes(false).iter().map(|m| m.1).collect();
         assert_eq!(labels, ["Plan", "Ask", "Accept edits"]);
         assert_eq!(modes(true).len(), 4);
-        assert_eq!(mode_tone(PermissionMode::Plan), Tone::Accent);
-        assert_eq!(mode_tone(PermissionMode::Ask), Tone::Text);
-        assert_eq!(mode_tone(PermissionMode::AcceptEdits), Tone::Warning);
-        assert_eq!(mode_tone(PermissionMode::Auto), Tone::Error);
+        // Neutral chips; the dot tells the modes apart (plan-frontier 3.1.3).
+        assert_eq!(mode_tone(PermissionMode::Auto), Tone::Text);
+        assert_eq!(mode_dot(PermissionMode::Plan), Some(ModeDot::Accent));
+        assert_eq!(mode_dot(PermissionMode::Ask), None);
+        assert_eq!(
+            mode_dot(PermissionMode::AcceptEdits),
+            Some(ModeDot::HollowWarning)
+        );
+        assert_eq!(mode_dot(PermissionMode::AllowAll), Some(ModeDot::Warning));
         assert_eq!(mode_label(PermissionMode::AcceptEdits), "Accept edits");
     }
 
