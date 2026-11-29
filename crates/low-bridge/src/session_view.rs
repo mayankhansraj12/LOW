@@ -88,9 +88,12 @@ fn streaming(c: &vs::Cell, ov: &Overlay) -> bool {
 }
 
 fn elapsed(c: &vs::Cell, ov: &Overlay) -> Option<u64> {
-    (c.kind == vs::CellKind::Thinking)
-        .then_some(ov.elapsed)
-        .flatten()
+    reasoning(c.kind).then_some(ov.elapsed).flatten()
+}
+
+/// A cell a thinking block streams into: reasoning, or a progress note.
+fn reasoning(kind: vs::CellKind) -> bool {
+    matches!(kind, vs::CellKind::Thinking | vs::CellKind::Note)
 }
 
 /// The wire form of a cell, with version 0 (the caller sets it).
@@ -99,6 +102,7 @@ fn wire_cell(index: usize, c: &vs::Cell, ov: &Overlay) -> Cell {
         vs::CellKind::User => (CellKind::User, None),
         vs::CellKind::Assistant => (CellKind::Assistant, None),
         vs::CellKind::Thinking => (CellKind::Thinking, None),
+        vs::CellKind::Note => (CellKind::Note, None),
         vs::CellKind::Tool => (CellKind::Tool, None),
         vs::CellKind::Notice(l) => (CellKind::Notice, Some(l)),
         vs::CellKind::Report => (CellKind::Report, None),
@@ -131,6 +135,7 @@ fn wire_cell(index: usize, c: &vs::Cell, ov: &Overlay) -> Cell {
         // call ends: while it streams the count changes with every line.
         lines: (kind == CellKind::Tool && !streaming(c, ov) && c.text.len() > TOOL_TEXT_TAIL)
             .then_some(c.lines),
+        label: c.label.clone(),
     }
 }
 
@@ -295,7 +300,7 @@ fn restore_reasoning(state: &AppState, overlay: &mut [Overlay], snap: &Snapshot)
         .flat_map(reasoning_times)
         .collect();
     let cells: Vec<usize> = (0..state.cells.len())
-        .filter(|&i| state.cells[i].kind == vs::CellKind::Thinking && !state.cells[i].streaming)
+        .filter(|&i| reasoning(state.cells[i].kind) && !state.cells[i].streaming)
         .collect();
     if cells.len() != times.len() {
         return;
@@ -375,7 +380,7 @@ impl SessionView {
         restore_items(&mut state, snap);
         let n = state.cells.len();
         let live = (0..n)
-            .filter(|&i| state.cells[i].kind == vs::CellKind::Thinking && state.cells[i].streaming)
+            .filter(|&i| reasoning(state.cells[i].kind) && state.cells[i].streaming)
             .collect();
         let mut view = SessionView {
             id: snap.session.id.clone(),
@@ -520,7 +525,7 @@ impl SessionView {
                 let streamed: Vec<usize> = (0..self.state.cells.len())
                     .filter(|&i| {
                         let c = &self.state.cells[i];
-                        c.kind == vs::CellKind::Thinking && c.streaming
+                        reasoning(c.kind) && c.streaming
                     })
                     .collect();
                 Some((item, streamed, self.state.cells.len()))
@@ -580,7 +585,7 @@ impl SessionView {
         let times = reasoning_times(item);
         let cells = if streamed.is_empty() {
             (before..self.state.cells.len())
-                .filter(|&i| self.state.cells[i].kind == vs::CellKind::Thinking)
+                .filter(|&i| reasoning(self.state.cells[i].kind))
                 .collect()
         } else {
             streamed
@@ -660,7 +665,7 @@ impl SessionView {
         while self.overlay.len() < n {
             let i = self.overlay.len();
             let c = &self.state.cells[i];
-            let live = c.kind == vs::CellKind::Thinking && c.streaming;
+            let live = reasoning(c.kind) && c.streaming;
             self.overlay.push(Overlay {
                 since: live.then_some(now),
                 ..Default::default()
@@ -1285,6 +1290,48 @@ mod tests {
             .map(|c| c.elapsed_ms)
             .collect();
         assert_eq!(times, [Some(1400), Some(2600), None]);
+    }
+
+    #[test]
+    fn a_replayed_note_goes_out_as_a_note_cell_with_its_time_and_a_tool_with_its_label() {
+        let mut a = answer(
+            1,
+            vec![
+                thinking("Checking the lexer."),
+                thinking("reasoning"),
+                ContentBlock::ToolUse {
+                    id: "c1".into(),
+                    name: "bash".into(),
+                    input: serde_json::json!({"command": "cargo test"}),
+                    raw: None,
+                },
+            ],
+            vec![300, 2000],
+        );
+        a.shown.notes = vec![0];
+        a.shown.tools = vec![low_types::CallSummary {
+            call: "c1".into(),
+            summary: low_types::ToolSummary {
+                ok: true,
+                title: "bash cargo test".into(),
+                ..Default::default()
+            },
+            label: Some("Run the tests".into()),
+        }];
+        let (_, state) = SessionView::new(&snapshot(vec![a]), 100);
+        let cells: Vec<(CellKind, Option<u64>, Option<&str>)> = state
+            .cells
+            .iter()
+            .map(|c| (c.kind, c.elapsed_ms, c.label.as_deref()))
+            .collect();
+        assert_eq!(
+            cells,
+            [
+                (CellKind::Note, Some(300), None),
+                (CellKind::Thinking, Some(2000), None),
+                (CellKind::Tool, None, Some("Run the tests")),
+            ]
+        );
     }
 
     #[test]

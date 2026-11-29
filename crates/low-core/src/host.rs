@@ -2371,6 +2371,7 @@ mod tests {
             call: "user-shell-1".into(),
             name: "bash".into(),
             title: "bash ls".into(),
+            label: None,
         };
         let done = Event::ToolFinished {
             call: "user-shell-1".into(),
@@ -2582,6 +2583,7 @@ mod tests {
             call: "c1".into(),
             name: "x".into(),
             title: title.into(),
+            label: None,
         };
         let done = Event::ToolFinished {
             call: "c1".into(),
@@ -2767,6 +2769,7 @@ mod tests {
             call: call.into(),
             name: "bash".into(),
             title: title.into(),
+            label: None,
         };
         let approval = |id, call: &str, title: &str| {
             Event::ApprovalRequested(low_types::ApprovalRequest {
@@ -2853,6 +2856,7 @@ mod tests {
             Event::BlockStart {
                 index: 0,
                 kind: low_types::BlockKind::Text,
+                note: false,
             },
         ];
         let finished = Event::CompactionFinished {

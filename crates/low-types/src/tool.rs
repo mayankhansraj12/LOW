@@ -62,6 +62,10 @@ pub struct ToolSummary {
 pub struct CallSummary {
     pub call: ToolCallId,
     pub summary: ToolSummary,
+    /// The call's label, as [`crate::Event::ToolStarted`] gave it, so a transcript rebuilt
+    /// later labels the row as it was labelled live. Left out when there was none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 /// A tool call's title, as transcripts and status lines show it: `read src/lib.rs:1-150`,

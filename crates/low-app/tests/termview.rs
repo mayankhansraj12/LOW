@@ -120,6 +120,7 @@ fn reply(text: &str, mode: PermissionMode) -> Vec<low_types::Event> {
         E::BlockStart {
             index: 0,
             kind: BlockKind::Text,
+            note: false,
         },
         E::TextDelta {
             index: 0,

@@ -907,6 +907,11 @@ pub struct Cell {
     /// when `text` holds only its tail. Left out when not known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lines: Option<u32>,
+    /// Tool cells: what the call does in the model's words (`bash`'s `description`, 5 to
+    /// 10 words): the row's label and the approval's question, with `title` as the line
+    /// under it. Left out when the call has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -915,6 +920,9 @@ pub enum CellKind {
     User,
     Assistant,
     Thinking,
+    /// A progress note the model wrote between tool calls: narration, which titles the
+    /// step of the calls after it. `text` is the note; it streams like a thinking cell.
+    Note,
     Tool,
     Notice,
     Report,

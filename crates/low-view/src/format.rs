@@ -1332,17 +1332,20 @@ mod tests {
         s.apply(&Event::BlockStart {
             index: 0,
             kind: BlockKind::Thinking,
+            note: false,
         });
         assert_eq!(Activity::of(&s), Activity::Thinking);
         s.apply(&Event::BlockStart {
             index: 1,
             kind: BlockKind::Text,
+            note: false,
         });
         assert_eq!(Activity::of(&s), Activity::Writing(None));
         s.apply(&Event::ToolStarted {
             call: "c1".into(),
             name: "bash".into(),
             title: "bash ls".into(),
+            label: None,
         });
         assert_eq!(Activity::of(&s), Activity::Tool("bash ls"));
         s.apply(&Event::AskRequested(AskRequest {

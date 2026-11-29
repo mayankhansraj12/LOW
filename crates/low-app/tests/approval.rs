@@ -208,6 +208,7 @@ fn arrive(h: &mut Harness<'_, Session>, r: ApprovalRequest) {
         call: r.call.id.clone(),
         name: r.call.name.clone(),
         title: r.title.clone(),
+        label: None,
     });
     h.state_mut().state.apply(&Event::ApprovalRequested(r));
     h.run();

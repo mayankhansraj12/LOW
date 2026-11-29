@@ -281,6 +281,16 @@ pub fn cell_lines(
                 out.push(Line::from(s(label, pal.thinking())));
             }
         }
+        // A progress note: narration in its own colour, until steps draw it as a title.
+        CellKind::Note => {
+            out.push(Line::from(""));
+            out.extend(wrap(
+                vec![s(cell.text.trim().to_string(), pal.muted())],
+                width,
+                vec![s("  ", pal.muted())],
+                vec![s("  ", pal.muted())],
+            ));
+        }
         CellKind::Tool => {
             let title_style = pal.tool();
             out.extend(wrap(
@@ -1454,6 +1464,7 @@ mod tests {
             call: "t1".into(),
             name: "task".into(),
             title: "task Find the parser".into(),
+            label: None,
         });
         app.state.apply(&Event::ApprovalRequested(request(
             1,

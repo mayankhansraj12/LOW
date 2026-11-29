@@ -440,6 +440,7 @@ mod tests {
                 call: call.clone(),
                 name: verb_and_argument(title).0.into(),
                 title: title.to_string(),
+                label: None,
             });
             let (ok, tokens, detail) = match step {
                 Step::Runs => continue,
@@ -642,6 +643,7 @@ mod tests {
                 call: call.into(),
                 name: verb_and_argument(title).0.into(),
                 title: title.into(),
+                label: None,
             })
         };
         let out = |s: &mut AppState, chunk: &str| {

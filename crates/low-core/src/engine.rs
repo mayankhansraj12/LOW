@@ -2222,7 +2222,7 @@ impl Engine {
                             if kind == BlockKind::Thinking {
                                 thinking_since = Some(Instant::now());
                             }
-                            self.emit(Event::BlockStart { index, kind });
+                            self.emit(Event::BlockStart { index, kind, note: false });
                         }
                         StreamEvent::TextDelta { .. }
                         | StreamEvent::ThinkingDelta { .. }
@@ -3264,6 +3264,7 @@ impl Engine {
             call: call.id.clone(),
             name: call.name.clone(),
             title: title.clone(),
+            label: None,
         });
         // A frontend attaching now sees which call runs (those after it have not started).
         self.live = Some(LiveTurn {
@@ -3302,12 +3303,14 @@ impl Engine {
                 item: answer,
                 call: call.id.clone(),
                 summary: summary.clone(),
+                label: None,
             });
             this.ctx.note_tool(
                 answer,
                 low_types::CallSummary {
                     call: call.id.clone(),
                     summary,
+                    label: None,
                 },
             );
             text
@@ -4272,6 +4275,7 @@ impl Engine {
             call: call.id.clone(),
             name: call.name.clone(),
             title: title.clone(),
+            label: None,
         });
         let started = Instant::now();
         let cancel = CancellationToken::new();

@@ -130,6 +130,7 @@ fn script() -> Vec<Event> {
         ev.push(Event::BlockStart {
             index: 0,
             kind: BlockKind::Thinking,
+            note: false,
         });
         for w in 0..30 {
             ev.push(Event::ThinkingDelta {
@@ -144,6 +145,7 @@ fn script() -> Vec<Event> {
                 call: c.clone(),
                 name: "bash".into(),
                 title: format!("bash cargo test -p parser case_{call}"),
+                label: None,
             });
             for chunk in 0..10 {
                 ev.push(Event::ToolOutput {
@@ -167,6 +169,7 @@ fn script() -> Vec<Event> {
         ev.push(Event::BlockStart {
             index: 1,
             kind: BlockKind::Text,
+            note: false,
         });
         let text = answer_lines(turn, lines);
         for l in &text {

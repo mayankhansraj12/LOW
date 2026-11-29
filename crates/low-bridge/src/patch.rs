@@ -232,6 +232,8 @@ fn head_hash(cell: &Cell) -> u64 {
     };
     h.write_u8(level);
     cell.title.hash(&mut h);
+    // A label (`bash`'s description) comes with the call; one that changes puts the cell.
+    cell.label.hash(&mut h);
     cell.item.hash(&mut h);
     for a in &cell.attachments {
         a.path.hash(&mut h);
@@ -377,6 +379,7 @@ mod tests {
             elapsed_ms: None,
             attachments: Vec::new(),
             lines: None,
+            label: None,
         }
     }
 
@@ -694,10 +697,12 @@ mod property {
                 4 => Event::BlockStart {
                     index: 0,
                     kind: StreamBlock::Thinking,
+                    note: false,
                 },
                 5 => Event::BlockStart {
                     index: 1,
                     kind: StreamBlock::Text,
+                    note: false,
                 },
                 6..=8 => Event::TextDelta {
                     index: 1,
@@ -726,6 +731,7 @@ mod property {
                         call: c,
                         name: name.into(),
                         title: format!("{name} {}", self.rng.u8(..9)),
+                        label: self.rng.bool().then(|| "Run the parser tests".into()),
                     }
                 }
                 13..=15 => Event::ToolOutput {

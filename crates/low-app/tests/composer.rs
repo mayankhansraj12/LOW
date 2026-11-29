@@ -687,6 +687,7 @@ fn the_status_line_follows_5_18_for_each_phase() {
         Event::BlockStart {
             index: 0,
             kind: BlockKind::Thinking,
+            note: false,
         },
     );
     assert_eq!(status(&h), "Thinking · 0:00");
@@ -696,6 +697,7 @@ fn the_status_line_follows_5_18_for_each_phase() {
         Event::BlockStart {
             index: 1,
             kind: BlockKind::Text,
+            note: false,
         },
     );
     assert_eq!(status(&h), "Writing · 0:00");
@@ -705,6 +707,7 @@ fn the_status_line_follows_5_18_for_each_phase() {
             call: "c1".into(),
             name: "bash".into(),
             title: "bash cargo test parser".into(),
+            label: None,
         },
     );
     assert_eq!(status(&h), "Running cargo test parser · 0:00");
@@ -836,6 +839,7 @@ fn a_compaction_says_compacting_with_its_clock() {
         Event::BlockStart {
             index: 0,
             kind: BlockKind::Text,
+            note: false,
         },
     );
     assert_eq!(status(&h), "Compacting · 0:00");

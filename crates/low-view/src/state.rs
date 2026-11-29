@@ -18,6 +18,10 @@ pub enum CellKind {
     User,
     Assistant,
     Thinking,
+    /// A progress note the model wrote between tool calls (a thinking block the engine
+    /// marked as one, plan-frontier 3.2): narration, which titles a step
+    /// ([`crate::group::steps`]). Shown whatever `show_thinking` says.
+    Note,
     Tool,
     Notice(Level),
     Report,
@@ -49,6 +53,9 @@ pub struct Cell {
     /// Tool cells: how many lines the whole output has, also past what `text` keeps
     /// ("212 lines · last 60 shown").
     pub lines: u32,
+    /// Tool cells: what the call does in the model's words (`bash`'s `description`), the
+    /// row's label in place of its title's verb and argument. `None` when it has none.
+    pub label: Option<String>,
     /// The output so far ends inside a line (counted in `lines`).
     open_line: bool,
     /// Assistant cells while they stream: how far `md` is parsed for good, so a delta
@@ -125,6 +132,7 @@ impl Cell {
             attachments: Vec::new(),
             elapsed_ms: None,
             lines: 0,
+            label: None,
             open_line: false,
             md_tail: markdown::Tail::default(),
         }
@@ -368,12 +376,16 @@ impl AppState {
             )),
             Origin::Assistant => {
                 let mut timed = item.shown.reasoning_ms.iter().copied();
-                for b in &item.message.content {
+                for (at, b) in item.message.content.iter().enumerate() {
                     match b {
                         ContentBlock::Thinking { text, .. } => {
                             let ms = timed.next();
                             if !text.trim().is_empty() {
-                                let mut c = Cell::new(CellKind::Thinking, text.clone());
+                                let kind = match item.shown.is_note(at) {
+                                    true => CellKind::Note,
+                                    false => CellKind::Thinking,
+                                };
+                                let mut c = Cell::new(kind, text.clone());
                                 c.elapsed_ms = ms;
                                 self.push(c);
                             }
@@ -393,6 +405,7 @@ impl AppState {
                                 |t| t.summary.title.clone(),
                             );
                             c.summary = kept.map(|t| t.summary.clone());
+                            c.label = kept.and_then(|t| t.label.clone());
                             c.call = Some(id.clone());
                             self.push(c);
                         }
@@ -476,6 +489,13 @@ impl AppState {
             .rposition(|c| c.kind == kind && c.streaming)
     }
 
+    /// The reasoning or note cell that streams now: thinking deltas go to it.
+    fn streaming_thinking(&self) -> Option<usize> {
+        self.cells
+            .iter()
+            .rposition(|c| matches!(c.kind, CellKind::Thinking | CellKind::Note) && c.streaming)
+    }
+
     pub fn apply(&mut self, ev: &Event) {
         self.generation += 1;
         match ev {
@@ -497,6 +517,18 @@ impl AppState {
                 });
             }
             Event::TextDelta { .. } | Event::ThinkingDelta { .. } if self.compaction.is_some() => {}
+            Event::BlockStart {
+                kind: BlockKind::Thinking,
+                note: true,
+                ..
+            } => {
+                // A progress note: narration, written as text is.
+                self.reading = None;
+                let mut c = Cell::new(CellKind::Note, "");
+                c.streaming = true;
+                self.push(c);
+                self.set_phase(Phase::Writing);
+            }
             Event::BlockStart { kind, .. } => {
                 self.reading = None;
                 match kind {
@@ -529,7 +561,7 @@ impl AppState {
                 self.bump(i);
             }
             Event::ThinkingDelta { text, .. } => {
-                let i = match self.streaming_index(CellKind::Thinking) {
+                let i = match self.streaming_thinking() {
                     Some(i) => i,
                     None => {
                         let mut c = Cell::new(CellKind::Thinking, "");
@@ -559,7 +591,7 @@ impl AppState {
                         if self.cells[i].streaming
                             && matches!(
                                 self.cells[i].kind,
-                                CellKind::Assistant | CellKind::Thinking
+                                CellKind::Assistant | CellKind::Thinking | CellKind::Note
                             )
                         {
                             if self.cells[i].kind == CellKind::Assistant {
@@ -567,7 +599,7 @@ impl AppState {
                             } else {
                                 self.cells[i].elapsed_ms = timed.next();
                             }
-                            saw_thinking |= self.cells[i].kind == CellKind::Thinking;
+                            saw_thinking |= self.cells[i].kind != CellKind::Assistant;
                             self.cells[i].streaming = false;
                             self.bump(i);
                         }
@@ -583,13 +615,26 @@ impl AppState {
                         self.bump(i);
                     }
                     if !saw_thinking {
-                        let th = item.message.thinking();
+                        // Reasoning in one cell for every block (they took as long
+                        // together), then each progress note as its own.
+                        let (mut th, mut notes) = (String::new(), Vec::new());
+                        for (at, b) in item.message.content.iter().enumerate() {
+                            if let ContentBlock::Thinking { text, .. } = b {
+                                match item.shown.is_note(at) {
+                                    true if !text.trim().is_empty() => notes.push(text.clone()),
+                                    true => {}
+                                    false => th.push_str(text),
+                                }
+                            }
+                        }
                         if !th.trim().is_empty() {
-                            // One cell for every block: they took as long together.
                             let mut c = Cell::new(CellKind::Thinking, th);
                             let ms = &item.shown.reasoning_ms;
                             c.elapsed_ms = (!ms.is_empty()).then(|| ms.iter().sum());
                             self.push(c);
+                        }
+                        for note in notes {
+                            self.push(Cell::new(CellKind::Note, note));
                         }
                     }
                     if !saw_text && !text.trim().is_empty() {
@@ -616,7 +661,9 @@ impl AppState {
                 call,
                 allowed,
             } => self.decided(*request, call, *allowed),
-            Event::ToolStarted { call, title, .. } => {
+            Event::ToolStarted {
+                call, title, label, ..
+            } => {
                 if !self.busy {
                     // Outside a turn: the user's own `!` command.
                     self.busy = true;
@@ -624,6 +671,7 @@ impl AppState {
                 }
                 let mut c = Cell::new(CellKind::Tool, "");
                 c.title = title.clone();
+                c.label = label.clone();
                 c.call = Some(call.clone());
                 c.streaming = true;
                 self.push(c);
@@ -953,6 +1001,7 @@ mod tests {
         s.apply(&Event::BlockStart {
             index: 0,
             kind: BlockKind::Thinking,
+            note: false,
         });
         s.apply(&Event::ThinkingDelta {
             index: 0,
@@ -961,6 +1010,7 @@ mod tests {
         s.apply(&Event::BlockStart {
             index: 1,
             kind: BlockKind::Text,
+            note: false,
         });
         s.apply(&Event::TextDelta {
             index: 1,
@@ -979,6 +1029,7 @@ mod tests {
             call: "c1".into(),
             name: "read".into(),
             title: "read a.rs".into(),
+            label: None,
         });
         s.apply(&Event::ToolFinished {
             call: "c1".into(),
@@ -1148,6 +1199,7 @@ mod tests {
         answer.shown.tools = vec![low_types::CallSummary {
             call: "r1".into(),
             summary: kept.clone(),
+            label: None,
         }];
         sn.items = vec![answer, results];
         let s = AppState::new(&sn, false);
@@ -1167,6 +1219,7 @@ mod tests {
                 detail: Some("0/2 done".into()),
                 ..Default::default()
             },
+            label: None,
         }];
         let mut sn = snap();
         sn.busy = true;
@@ -1210,6 +1263,7 @@ mod tests {
             call: "r1".into(),
             name: "read".into(),
             title: "read src/lib.rs:40-52".into(),
+            label: None,
         });
         let calls: Vec<Option<&str>> = s.cells.iter().map(|c| c.call.as_deref()).collect();
         assert_eq!(calls, [None, Some("t1"), Some("r1")]);
@@ -1222,6 +1276,7 @@ mod tests {
             call: call.into(),
             name: "bash".into(),
             title: "bash ls".into(),
+            label: None,
         };
         let finished = |call: &str| Event::ToolFinished {
             call: call.into(),
@@ -1260,6 +1315,7 @@ mod tests {
             call: "c1".into(),
             name: "bash".into(),
             title: "bash cargo test".into(),
+            label: None,
         });
         let out = |chunk: &str| Event::ToolOutput {
             call: "c1".into(),
@@ -1431,6 +1487,7 @@ mod tests {
             call: call.into(),
             name: "bash".into(),
             title: title.into(),
+            label: None,
         };
         let approval = |id, call: &str| {
             Event::ApprovalRequested(low_types::ApprovalRequest {
@@ -1505,11 +1562,13 @@ mod tests {
         s.apply(&Event::BlockStart {
             index: 0,
             kind: BlockKind::Thinking,
+            note: false,
         });
         assert_eq!(s.phase, Phase::Thinking);
         s.apply(&Event::BlockStart {
             index: 1,
             kind: BlockKind::Text,
+            note: false,
         });
         assert_eq!(s.phase, Phase::Writing);
         // Deltas the engine does not send while compacting change nothing either.
@@ -1608,6 +1667,7 @@ mod tests {
         s.apply(&Event::BlockStart {
             index: 0,
             kind: BlockKind::Text,
+            note: false,
         });
         assert!(s.cells.is_empty());
         s.apply(&Event::CompactionFinished {
@@ -1725,6 +1785,7 @@ mod tests {
             s.apply(&Event::BlockStart {
                 index: i as u32,
                 kind,
+                note: false,
             });
             let text = format!("piece {i}");
             s.apply(&match i {
@@ -1768,6 +1829,7 @@ mod tests {
         s.apply(&Event::BlockStart {
             index: 0,
             kind: BlockKind::Text,
+            note: false,
         });
         let mut text = String::new();
         for i in 0..40 {
@@ -1805,6 +1867,7 @@ mod tests {
             call: "c".into(),
             name: "bash".into(),
             title: "bash ls".into(),
+            label: None,
         });
         s.apply(&Event::ToolOutput {
             call: "c".into(),
@@ -1815,11 +1878,105 @@ mod tests {
         s.apply(&Event::BlockStart {
             index: 0,
             kind: BlockKind::Text,
+            note: false,
         });
         s.apply(&Event::TextDelta {
             index: 0,
             text: "a\u{8}b\u{1b}[2Jc".into(),
         });
         assert_eq!(s.cells.last().unwrap().text, "abc");
+    }
+
+    /// An answer of a progress note, reasoning and a labelled command, as committed.
+    fn narrated() -> TranscriptItem {
+        let thinking = |text: &str| ContentBlock::Thinking {
+            text: text.into(),
+            signature: None,
+            origin: low_types::ProviderKind::Anthropic,
+        };
+        let mut answer = item(
+            Origin::Assistant,
+            Message::new(
+                Role::Assistant,
+                vec![
+                    thinking("Checking how the lexer handles comments."),
+                    thinking("hidden reasoning"),
+                    ContentBlock::ToolUse {
+                        id: "c1".into(),
+                        name: "bash".into(),
+                        input: serde_json::json!({"command": "cargo test parser"}),
+                        raw: None,
+                    },
+                ],
+            ),
+        );
+        answer.shown.notes = vec![0];
+        answer.shown.reasoning_ms = vec![300, 2000];
+        answer.shown.tools = vec![low_types::CallSummary {
+            call: "c1".into(),
+            summary: ToolSummary {
+                ok: true,
+                title: "bash cargo test parser".into(),
+                ..Default::default()
+            },
+            label: Some("Run the parser tests".into()),
+        }];
+        answer
+    }
+
+    #[test]
+    fn a_progress_note_streams_into_a_note_cell_and_a_label_into_its_tool_cell() {
+        let mut s = AppState::new(&snap(), false);
+        s.apply(&Event::TurnStarted { turn: 1 });
+        s.apply(&Event::BlockStart {
+            index: 0,
+            kind: BlockKind::Thinking,
+            note: true,
+        });
+        s.apply(&Event::ThinkingDelta {
+            index: 0,
+            text: "Checking how the lexer handles comments.".into(),
+        });
+        s.apply(&Event::BlockStart {
+            index: 1,
+            kind: BlockKind::Thinking,
+            note: false,
+        });
+        s.apply(&Event::ThinkingDelta {
+            index: 1,
+            text: "hidden reasoning".into(),
+        });
+        s.apply(&Event::ItemCommitted(narrated()));
+        s.apply(&Event::ToolStarted {
+            call: "c1".into(),
+            name: "bash".into(),
+            title: "bash cargo test parser".into(),
+            label: Some("Run the parser tests".into()),
+        });
+        let kinds: Vec<CellKind> = s.cells.iter().map(|c| c.kind).collect();
+        assert_eq!(kinds, [CellKind::Note, CellKind::Thinking, CellKind::Tool]);
+        assert_eq!(s.cells[0].text, "Checking how the lexer handles comments.");
+        assert!(!s.cells[0].streaming && !s.cells[1].streaming);
+        assert_eq!(
+            (s.cells[0].elapsed_ms, s.cells[1].elapsed_ms),
+            (Some(300), Some(2000))
+        );
+        assert_eq!(s.cells[2].label.as_deref(), Some("Run the parser tests"));
+    }
+
+    #[test]
+    fn a_replayed_answer_keeps_its_notes_and_labels() {
+        let mut sn = snap();
+        sn.items = vec![narrated()];
+        let s = AppState::new(&sn, false);
+        let kinds: Vec<CellKind> = s.cells.iter().map(|c| c.kind).collect();
+        assert_eq!(kinds, [CellKind::Note, CellKind::Thinking, CellKind::Tool]);
+        assert_eq!(s.cells[2].label.as_deref(), Some("Run the parser tests"));
+
+        // Committed without streaming first: the reasoning in one cell, then the note.
+        let mut s = AppState::new(&snap(), false);
+        s.apply(&Event::ItemCommitted(narrated()));
+        let kinds: Vec<CellKind> = s.cells.iter().map(|c| c.kind).collect();
+        assert_eq!(kinds, [CellKind::Thinking, CellKind::Note]);
     }
 }

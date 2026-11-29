@@ -680,7 +680,8 @@ struct CellView: View {
             ReasoningRow(model: model, cell: cell)
         case .tool:
             ToolCellView(model: model, cell: cell)
-        case .notice:
+        // A progress note, as a quiet line until steps title with it (F2).
+        case .notice, .note:
             NoticeView(model: model, cell: cell)
         case .report:
             ReportCard(model: model, cell: cell)

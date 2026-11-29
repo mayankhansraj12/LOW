@@ -895,7 +895,7 @@ Rules:
 |---|---|---|
 | `index` | int | Position in the session, from 0. Stable: only `truncate` removes cells. |
 | `version` | int | Changes with every change to the cell; renderers cache by it. |
-| `kind` | `user`, `assistant`, `thinking`, `tool`, `notice`, `report`, `divider` | |
+| `kind` | `user`, `assistant`, `thinking`, `note`, `tool`, `notice`, `report`, `divider` | `note`: a progress note the model wrote between tool calls, which titles the step of the calls after it (`[ui] reasoning = "notes"`). Clients that do not know a kind skip the cell. |
 | `level` | `info`, `warn`, `error`? | Notice cells only. |
 | `title` | string | Tool cells: e.g. `bash cargo test`. Report cells: e.g. `Context`. Otherwise `""`. |
 | `text` | string | See below. |
@@ -906,6 +906,7 @@ Rules:
 | `summary` | `ToolSummary`? | Tool cells, once the call finished. A cell replayed from a session log has the summary the call had live, and the same `title`. From a log written before LOW kept summaries it has only `ok` and `title`: `detail` and `spilled` are left out and `tokens` and `elapsed_ms` are 0. |
 | `elapsed_ms` | int? | How long the cell streamed ("thought for 4 s"), once it stopped; left out when not known. A cell replayed from a session log has the time the engine recorded (`reasoning_ms`). |
 | `lines` | int? | Tool cells: how many lines the whole output has, for "212 lines · last 60 shown" when `text` holds only its tail. Sent only once the call has ended and only when `text` is a tail (the full output is longer than 4096 bytes): left out while the cell streams (the count changes with every line) and when `text` holds the whole output (the app counts its lines itself) (W3 DATA). |
+| `label` | string? | Tool cells: what the call does in the model's words, 5 to 10 words (`bash`'s `description`): the row's words and the approval's question ("Run the parser tests?"), with `title` as the line under it. Left out when the call has none. It comes with the cell's `put` and does not change. |
 | `attachments` | `[Attachment]`? | User cells: the files and lines the message's `@` mentions attached, in the order typed, for its file chips (`{"path":"src/lexer.rs","range":[40,52],"lines":13}`). Left out when there are none. |
 
 What `text` holds:
@@ -915,6 +916,7 @@ What `text` holds:
 | `user` | The message as typed. The model also reads the files its `@` mentions attached, after it; `attachments` lists them, and a notice cell after the message says what was attached. |
 | `assistant` | `""`: the content is in `blocks`, the markdown source via `session.cell_text`. |
 | `thinking` | The reasoning, growing by `append`. |
+| `note` | The progress note, growing by `append`; `meta` stops it as for `thinking`. A note never folds into "Thought for N s": it is narration. |
 | `tool` | The last 4096 bytes of output (see `append`); all of it via `session.cell_text`. |
 | `notice` | The notice. |
 | `report` | Preformatted text (aligned columns): show it in a monospaced font. |
@@ -1520,6 +1522,7 @@ may come out of order (`errors.jsonl` shows it).
 | `errors.jsonl` | Every error kind (`locked` with its `data`), an unknown method, bad params, a protocol mismatch, `cancelled` at shutdown, out-of-order replies |
 | `mcp.jsonl` | `mcp.list` with a listed HTTP server (one tool rejected), a project server never listed, one turned off and one hidden by the user's; `mcp.refresh` of a legacy stdio server with `mcp_changed`; `mcp.set_key`, `mcp.remove_key`; the Enabled toggle by `settings.set` for a user server and, with `project`, a project's; `mcp.list` after; an unknown server. Replayed against the host by `crates/low-bridge/tests/mcp.rs`. |
 | `sandbox.jsonl` | `sandbox.status` and `sandbox.check` with the sandbox off, and the `sandbox` event |
+| `narration.jsonl` | A progress note cell (`put`, `append`, `meta`) and a tool cell with its `label` |
 | `tool_flags.jsonl` | A tool summary with `allowed_by_mode` (a command Allow everything let through) and one with `by_user` (the user's own `!command` that failed) |
 | `permissions.jsonl` | The Allow everything confirmation: `permissions.allow_all_info` before and after `permissions.ack_allow_all`, `permissions.forget_acks`, and an unknown project. Replayed against the host by the golden test |
 | `updates.jsonl` | `app.check_updates` without a releases address; `app.diagnostics` (the golden test compares the report's section headings only, since the rest describes the machine) |

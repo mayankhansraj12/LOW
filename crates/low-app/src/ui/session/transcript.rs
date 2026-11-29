@@ -1203,6 +1203,10 @@ impl Transcript {
                     CellKind::Notice(level) => {
                         Laid::Notice(cells::notice_layout(ctx, look, level, &c.text, w))
                     }
+                    // A progress note, as a quiet line until steps title with it (F2).
+                    CellKind::Note => {
+                        Laid::Notice(cells::notice_layout(ctx, look, Level::Info, &c.text, w))
+                    }
                     CellKind::Report => Laid::Report(cells::report_layout(
                         ctx,
                         look,
@@ -1264,7 +1268,7 @@ impl Transcript {
                     CellKind::Assistant => lines(&c.text, w, 7.0) * body,
                     CellKind::Thinking | CellKind::Tool => look.size.tool_row,
                     CellKind::Notice(Level::Error) => lines(&c.text, w - 48.0, 6.5) * 18.0 + 52.0,
-                    CellKind::Notice(_) => lines(&c.text, w, 6.5) * 16.0,
+                    CellKind::Notice(_) | CellKind::Note => lines(&c.text, w, 6.5) * 16.0,
                     CellKind::Report => 34.0 + lines(&c.text, f32::INFINITY, 7.0) * 18.0 + 22.0,
                     CellKind::Divider => 14.0,
                 }

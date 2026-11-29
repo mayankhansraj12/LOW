@@ -139,6 +139,7 @@ fn cell(index: usize, c: &vs::Cell) -> Cell {
         vs::CellKind::User => (CellKind::User, None),
         vs::CellKind::Assistant => (CellKind::Assistant, None),
         vs::CellKind::Thinking => (CellKind::Thinking, None),
+        vs::CellKind::Note => (CellKind::Note, None),
         vs::CellKind::Tool => (CellKind::Tool, None),
         vs::CellKind::Notice(l) => (CellKind::Notice, Some(l)),
         vs::CellKind::Report => (CellKind::Report, None),
@@ -168,6 +169,7 @@ fn cell(index: usize, c: &vs::Cell) -> Cell {
         elapsed_ms: c.elapsed_ms,
         attachments: c.attachments.clone(),
         lines: None,
+        label: c.label.clone(),
     }
 }
 

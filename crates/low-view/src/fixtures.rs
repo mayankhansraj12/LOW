@@ -465,6 +465,7 @@ pub fn session_events() -> Vec<Event> {
                 call: call.into(),
                 name: name.into(),
                 title: title.into(),
+                label: None,
             },
             Event::ToolFinished {
                 call: call.into(),
@@ -555,6 +556,7 @@ pub fn session_events() -> Vec<Event> {
         Event::BlockStart {
             index: 0,
             kind: BlockKind::Thinking,
+            note: false,
         },
         Event::ThinkingDelta {
             index: 0,
@@ -565,6 +567,7 @@ pub fn session_events() -> Vec<Event> {
         Event::BlockStart {
             index: 1,
             kind: BlockKind::Text,
+            note: false,
         },
         Event::TextDelta {
             index: 1,
@@ -598,6 +601,7 @@ pub fn session_events() -> Vec<Event> {
         Event::BlockStart {
             index: 0,
             kind: BlockKind::Text,
+            note: false,
         },
         Event::TextDelta {
             index: 0,
@@ -608,6 +612,7 @@ pub fn session_events() -> Vec<Event> {
             call: "c7".into(),
             name: "edit".into(),
             title: "edit tests/parser.rs".into(),
+            label: None,
         },
         Event::ApprovalRequested(ApprovalRequest {
             id: RequestId(1),

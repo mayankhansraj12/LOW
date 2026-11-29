@@ -120,7 +120,7 @@ public enum TranscriptA11y {
         case .assistant: assistant(MarkdownText.plain(cell.blocks))
         case .thinking: reasoning(words: cell.shownWords, isOpen: model.isOpen(cell))
         case .tool: ToolRowInfo(model, cell, now: now).map(tool)
-        case .notice: notice(cell.level, cell.text)
+        case .notice, .note: notice(cell.level, cell.text)
         case .report: report(cell.title, isOpen: model.isOpen(cell))
         case .divider: divider(cell.text)
         case .unknown: nil

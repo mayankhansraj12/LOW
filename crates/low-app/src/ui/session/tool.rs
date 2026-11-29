@@ -826,6 +826,7 @@ pub(crate) mod tests {
             call: "c".into(),
             name: "x".into(),
             title: title.into(),
+            label: None,
         });
         if !text.is_empty() {
             s.apply(&low_types::Event::ToolOutput {
@@ -903,6 +904,7 @@ pub(crate) mod tests {
             call: call.into(),
             name: "bash".into(),
             title: "bash cargo test".into(),
+            label: None,
         };
         let failed = |call: &str| Event::ToolFinished {
             call: call.into(),

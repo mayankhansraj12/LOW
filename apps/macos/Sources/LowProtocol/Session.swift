@@ -138,6 +138,9 @@ public enum CellKind: String, WireEnum {
     case user
     case assistant
     case thinking
+    /// A progress note the model wrote between tool calls: narration, which titles the
+    /// step of the calls after it. `text` is the note; it streams like a thinking cell.
+    case note
     case tool
     case notice
     case report
@@ -180,6 +183,9 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
     /// Tool cells: how many lines the whole output has ("212 lines · last 60 shown");
     /// `nil` when not known.
     public var lines: Int?
+    /// Tool cells: what the call does in the model's words (`bash`'s `description`), the
+    /// row's label and the approval's question, with `title` under it; `nil` when none.
+    public var label: String?
 
     public var id: Int { index }
 
@@ -187,7 +193,7 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         index: Int, version: Int, kind: CellKind, level: Level? = nil, title: String = "",
         text: String = "", textLen: Int? = nil, blocks: [Block] = [], streaming: Bool = false,
         item: ItemID? = nil, summary: ToolSummary? = nil, elapsedMs: Int? = nil,
-        attachments: [Attachment]? = nil, lines: Int? = nil
+        attachments: [Attachment]? = nil, lines: Int? = nil, label: String? = nil
     ) {
         self.index = index
         self.version = version
@@ -203,6 +209,7 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         self.elapsedMs = elapsedMs
         self.attachments = attachments
         self.lines = lines
+        self.label = label
     }
 
     enum CodingKeys: String, CodingKey {
@@ -220,6 +227,7 @@ public struct Cell: Codable, Hashable, Sendable, Identifiable {
         case elapsedMs = "elapsed_ms"
         case attachments
         case lines
+        case label
     }
 }
 

@@ -474,6 +474,7 @@ fn started(s: &mut SessionUi, call: &str, title: &str) {
         call: call.into(),
         name: title.split(' ').next().unwrap().into(),
         title: title.into(),
+        label: None,
     });
 }
 
@@ -1067,12 +1068,14 @@ fn streaming_lays_out_once_a_piece_and_glides_between_without_layouts() {
     h.state_mut().apply(&Event::BlockStart {
         index: 0,
         kind: BlockKind::Thinking,
+        note: false,
     });
     for i in 0..400 {
         let ev = if i == 100 {
             Event::BlockStart {
                 index: 1,
                 kind: BlockKind::Text,
+                note: false,
             }
         } else if i < 100 {
             Event::ThinkingDelta {
@@ -1141,6 +1144,7 @@ fn streamed_text_is_drawn_at_most_30_times_a_second() {
     h.state_mut().apply(&Event::BlockStart {
         index: 0,
         kind: BlockKind::Text,
+        note: false,
     });
     h.run_ok();
     let feed = Feed::default();
@@ -1461,6 +1465,7 @@ fn at_the_end_a_transcript_that_gets_shorter_keeps_following() {
     h.state_mut().apply(&Event::BlockStart {
         index: 0,
         kind: BlockKind::Thinking,
+        note: false,
     });
     let thought: String = (0..40)
         .map(|i| format!("a line of thought {i}\n"))
@@ -1472,6 +1477,7 @@ fn at_the_end_a_transcript_that_gets_shorter_keeps_following() {
     h.state_mut().apply(&Event::BlockStart {
         index: 1,
         kind: BlockKind::Text,
+        note: false,
     });
     h.state_mut().apply(&Event::TextDelta {
         index: 1,

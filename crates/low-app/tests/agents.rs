@@ -104,6 +104,7 @@ fn started(s: &mut SessionUi, call: &str, title: &str) {
         call: call.into(),
         name: title.split(' ').next().unwrap().into(),
         title: title.into(),
+        label: None,
     });
 }
 

@@ -347,6 +347,11 @@ pub struct Shown {
     /// 11.4 D5).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reasoning_ms: Vec<u64>,
+    /// An answer's thinking blocks that are progress notes ([`Event::BlockStart::note`]),
+    /// by their index in the message's content, ascending: frontends rebuild them as
+    /// narration. They still count among `reasoning_ms`'s blocks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<u32>,
 }
 
 impl Shown {
@@ -355,6 +360,12 @@ impl Shown {
             && self.attachments.is_empty()
             && self.tools.is_empty()
             && self.reasoning_ms.is_empty()
+            && self.notes.is_empty()
+    }
+
+    /// The content block at `index` is a progress note.
+    pub fn is_note(&self, index: usize) -> bool {
+        u32::try_from(index).is_ok_and(|i| self.notes.binary_search(&i).is_ok())
     }
 }
 
@@ -649,6 +660,12 @@ pub enum Event {
     BlockStart {
         index: u32,
         kind: BlockKind,
+        /// A thinking block that is a progress note the model wrote between tool calls
+        /// (`ThinkingDisplay::Notes`, plan-frontier 3.2): frontends show its text as
+        /// narration, not as reasoning. The block is still echoed back to the model as the
+        /// thinking block it is. Left out when false.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        note: bool,
     },
     TextDelta {
         index: u32,
@@ -677,6 +694,11 @@ pub enum Event {
         call: ToolCallId,
         name: String,
         title: String,
+        /// What the call does in the model's words, 5 to 10 words (`bash`'s `description`,
+        /// plan-frontier 3.2 layer 3): the row's label and the approval's question, with
+        /// the title as the line under it. Left out when the call has none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
     },
     ToolOutput {
         call: ToolCallId,

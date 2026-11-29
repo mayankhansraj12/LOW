@@ -768,6 +768,7 @@ mod tests {
             call: "c1".into(),
             name: "glob".into(),
             title: "glob *.rs".into(),
+            label: None,
         });
         tui.apply(&Event::ToolFinished {
             call: "c1".into(),
@@ -782,6 +783,7 @@ mod tests {
         tui.apply(&Event::BlockStart {
             index: 0,
             kind: BlockKind::Text,
+            note: false,
         });
         tui.apply(&Event::TextDelta {
             index: 0,

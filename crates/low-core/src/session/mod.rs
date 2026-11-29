@@ -78,6 +78,9 @@ pub enum Record {
         item: ItemId,
         call: String,
         summary: ToolSummary,
+        /// The call's label ([`low_types::Event::ToolStarted::label`]); left out when none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
     },
     /// "Always allow" for the rest of the session: the rule the user allowed, as
     /// `bash(cargo test*)` or a bare tool name, so a resumed session (after hibernation or
@@ -267,9 +270,14 @@ pub fn load(path: &Path) -> std::io::Result<LoadedSession> {
                 item,
                 call,
                 summary,
+                label,
             } => {
                 if let Some(it) = s.items.iter_mut().rev().find(|i| i.id == item) {
-                    it.shown.tools.push(CallSummary { call, summary });
+                    it.shown.tools.push(CallSummary {
+                        call,
+                        summary,
+                        label,
+                    });
                 }
             }
             Record::Allow { rule } => {
@@ -637,6 +645,7 @@ mod tests {
             item: ItemId(item),
             call: "call_0".into(),
             summary: summary(title, tokens),
+            label: None,
         };
         let s = serde_json::to_string(&tool(2, "read a.rs", 40)).unwrap();
         assert_eq!(
