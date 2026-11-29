@@ -120,6 +120,7 @@ fn shell_options(paths: &Paths, cfg: &config::Config) -> ShellOptions {
     ShellOptions {
         theme,
         themes_dir: paths.themes_dir(),
+        intro: crate::ui::intro::due(&cfg.app, &prefs),
         prefs,
         prefs_file,
         auto_allowed: false,
@@ -258,7 +259,11 @@ fn self_test(
                 }),
             ),
             picker: Arc::new(crate::effects::NoPicker),
-            options: shell_options(&paths, &cfg),
+            // The self-test plays the launch animation only in its `launch` case.
+            options: ShellOptions {
+                intro: false,
+                ..shell_options(&paths, &cfg)
+            },
             state_file: Some(persist::path(&paths)),
         },
     );

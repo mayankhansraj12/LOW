@@ -259,6 +259,7 @@ fn the_palettes_action_opens_about_and_checks_once() {
                 prefs: Default::default(),
                 prefs_file: home.join("ui.toml"),
                 auto_allowed: false,
+                intro: false,
             },
             state_file: None,
         },

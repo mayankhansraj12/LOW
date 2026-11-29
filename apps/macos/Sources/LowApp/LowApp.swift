@@ -10,6 +10,8 @@ import SwiftUI
 struct LowApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model: AppModel
+    /// The launch animation runs (ui-spec 6.14), over the window from its first frame.
+    @State private var launching: Bool
     private let selfTest: SelfTest?
 
     init() {
@@ -25,6 +27,15 @@ struct LowApp: App {
             model.sidebar.folderExists = { FileManager.default.fileExists(atPath: $0) }
         }
         _model = State(initialValue: model)
+        // Decided before the host answers (MAC keeps `[app] intro` and `once`'s version in
+        // the defaults); the self-test starts it in its `launch` case.
+        let version =
+            Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+            ?? "0.0"
+        _launching = State(
+            initialValue: LaunchIntro.isDue(
+                setting: nil, seen: nil, version: version, lowMemory: false,
+                selfTest: options.selfTest || options.demo))
         selfTest = options.selfTest ? SelfTest(model: model, options: options) : nil
         // Full screen yes, window tabs no (9.2).
         NSWindow.allowsAutomaticWindowTabbing = false
@@ -33,6 +44,9 @@ struct LowApp: App {
     var body: some Scene {
         Window("LOW", id: "main") {
             RootView(model: model)
+                .overlay {
+                    if launching { LaunchOverlay { launching = false } }
+                }
                 // `low://` links (Info.plist registers the scheme).
                 .onOpenURL { model.openLink($0) }
                 .onAppear {

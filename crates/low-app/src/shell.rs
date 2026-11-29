@@ -49,6 +49,9 @@ pub struct ShellOptions {
     pub prefs: UiPrefs,
     pub prefs_file: PathBuf,
     pub auto_allowed: bool,
+    /// Play the launch animation from the first frame (ui-spec.md 6.14): the caller
+    /// decides with [`crate::ui::intro::due`]; low-memory mode leaves it out.
+    pub intro: bool,
 }
 
 /// Everything the shell runs against.
@@ -126,6 +129,8 @@ pub struct Shell {
     title: String,
     /// The theme of Settings › Appearance last followed.
     followed_theme: String,
+    /// The launch animation while it runs, over everything else.
+    intro: Option<crate::ui::intro::Intro>,
 }
 
 impl Shell {
@@ -147,6 +152,7 @@ impl Shell {
         // events keep it current).
         model.settings.facts.sandbox = Some(exec.host().sandbox_status());
         let queued = model.start(saved);
+        let intro = parts.options.intro.then(crate::ui::intro::Intro::new);
         Self {
             model,
             cache: UiCache::default(),
@@ -163,6 +169,7 @@ impl Shell {
             started: false,
             title: String::new(),
             followed_theme: String::new(),
+            intro,
         }
     }
 
@@ -194,6 +201,18 @@ impl Shell {
         self.views.len()
     }
 
+    /// The launch animation runs (the self-test's `launch` case reads it).
+    pub fn intro_live(&self) -> bool {
+        self.intro.is_some()
+    }
+
+    /// Start the launch animation on the next frame, as a cold launch does (the
+    /// self-test's `launch` case).
+    pub fn start_intro(&mut self) {
+        self.intro = Some(crate::ui::intro::Intro::new());
+        self.bus.waker().now();
+    }
+
     /// Feed an action from outside the frame loop (start-up arguments, tests). Its effects
     /// run on the next frame.
     pub fn dispatch(&mut self, action: AppAction) {
@@ -218,6 +237,8 @@ impl Shell {
             let low_memory = look.low_memory;
             theme::apply(&ctx, look);
             if low_memory {
+                // No launch animation in low-memory mode (ui-spec.md 10.3).
+                self.intro = None;
                 // Told once, ever (ui-spec.md 10.3).
                 let fx = self.model.tell_low_memory();
                 self.queued.extend(fx);
@@ -309,6 +330,16 @@ impl Shell {
         if title != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.title = title;
+        }
+        // The launch animation, over everything, until it ends.
+        if self.intro.is_some() {
+            let look = self.look();
+            if let Some(intro) = self.intro.as_mut()
+                && !intro.show(ui, &look)
+            {
+                self.intro = None;
+                ctx.request_repaint();
+            }
         }
         crate::ui::end_frame(&ctx);
         // Last: whether, and when, the next frame is drawn (ui-spec.md 3.8).

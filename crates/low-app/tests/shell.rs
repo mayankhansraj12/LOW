@@ -186,6 +186,7 @@ impl Env {
                     prefs: Default::default(),
                     prefs_file: self.home.join("ui.toml"),
                     auto_allowed: false,
+                    intro: false,
                 },
                 state_file,
             },
@@ -482,6 +483,22 @@ fn an_idle_shell_requests_no_repaint() {
             .is_some(),
         "the Changes tab of this session"
     );
+}
+
+/// The launch hook (ui-spec.md 6.14): the shell starts with the launch animation when told
+/// to, draws it over its first frames and drops it when it ends (the stub ends on its first
+/// frame), leaving no repaint asked for.
+#[test]
+fn the_launch_animation_runs_from_the_first_frame_and_ends() {
+    let mut env = Env::new("intro", Vec::new());
+    let p = env.folder("intro-project");
+    let mut shell = env.shell(AppModel::new(true), p, None);
+    assert!(!shell.intro_live());
+    shell.start_intro();
+    assert!(shell.intro_live(), "it runs before the first frame");
+    let mut h = harness(shell);
+    h.run();
+    assert!(!h.state().intro_live(), "the stub ends on its first frame");
 }
 
 /// "Rewind to here" opens the one rewind dialog, the inspector's; rewinding over a draft

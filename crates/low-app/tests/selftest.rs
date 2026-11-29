@@ -117,6 +117,7 @@ fn start_with(tag: &str, first: Pace, later: Pace) -> (Env, Harness<'static, App
                 prefs: Default::default(),
                 prefs_file: home.join("ui.toml"),
                 auto_allowed: false,
+                intro: false,
             },
             state_file: None,
         },

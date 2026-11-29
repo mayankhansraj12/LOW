@@ -237,6 +237,7 @@ impl Env {
                     prefs: Default::default(),
                     prefs_file: self.home.join("ui.toml"),
                     auto_allowed: false,
+                    intro: false,
                 },
                 state_file: None,
             },
