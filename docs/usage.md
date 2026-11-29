@@ -114,8 +114,7 @@ Local: 1.9M read, 88K written
 ```
 
 "Input" counts every input token (uncached, cached and cache writes); "Cached" is the part
-that was cached; "Output" is output, reasoning included. (The plan's and the local lines
-still say "read" and "written" for input and output.)
+that was cached; "Output" is output, reasoning included.
 
 The cache line is the Usage screen's Cache health card, in the same words
 (`low_view::usage::cache_health`): the share of the range's input that was cached (cached
