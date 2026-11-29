@@ -2331,7 +2331,10 @@ already on disk, so the words are Keep and Revert, not Accept and Reject.)
 - **Keys**, with focus in the tab: N and P the next and previous hunk, Shift+N and Shift+P
   the file, A keep, X revert, C comment, O open, Shift+A keep the file.
 - **Review mode.** A button in the tab bar gives Review the chat area's width; at 900 pt
-  and wider the diff is side by side. Esc returns.
+  and wider the diff is side by side (each side one number column; a run of removed lines
+  pairs with the added lines after it, row by row). Esc returns. egui draws the tab in the
+  chat area's place and the inspector's pane gives its room back; the Mac opens the tab as
+  a sheet at the window's size.
 - When a shown file changes again, its diff is asked for again and stays scrolled where it
   was if that line still exists; kept marks of hunks whose text changed are cleared.
 - Empty: the `diff` icon, "No changes yet", "Files this session edits appear here."
