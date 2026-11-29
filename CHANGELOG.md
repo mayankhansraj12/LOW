@@ -31,6 +31,15 @@ All notable changes to LOW are documented here. The format follows
   Allow everything (6.15).
 
 ### Added
+- **Allow everything, the groundwork.** A fifth permission mode, `allow-all` (aliases
+  `bypass`, `yolo`), taken by a session only in a project where the user confirmed it
+  once (kept in `<state>/acks.toml`), and never a default: `permissions.default_mode =
+  "allow-all"` does not read. A headless run needs `--dangerously-allow-all`, which also
+  implies `--dangerously-auto`. Until its own rules land it allows what auto mode allows.
+  The protocol gains `permissions.allow_all_info`, `permissions.ack_allow_all`,
+  `permissions.forget_acks`, a status's `modes`, and an approval's `scopes`, `rules` and
+  `why` with the `allow_tool` decision ("every bash call this session"; never offered for
+  a risky call). The apps' mode pickers do not offer it yet.
 - **Derived colour roles** for custom themes, all mixed from the twenty base colours so
   existing themes need no change: `quiet` (trace and reasoning text), `error_quiet`,
   `warning_quiet`, `success_quiet`, `diff_add_quiet`, `diff_del_quiet`, `primary` and
