@@ -10,7 +10,8 @@ enum SquareButtonKind: Hashable {
 
 /// Send and Stop (5.17), each `control` square with radius `r.sm`: Send without text is
 /// disabled on the `hover` layer; with text it is filled with `accent`. Stop is filled with
-/// `overlay` inside a 1 pt `border_strong` line.
+/// `overlay` inside a 1 pt `border_strong` line. When a turn starts, Stop arrives by a
+/// cross-fade and a 0.9 to 1 scale (1.7 #5), and leaves the same way.
 struct SendStopButtons: View {
     let controls: ComposerControls
     let send: () -> Void
@@ -39,6 +40,7 @@ struct SendStopButtons: View {
             if controls.stop {
                 square(.stop, icon: .stop, name: A11y.stop) { stop() }
                     .help(IconButton.tooltip(A11y.stop, shortcut: keymap.chord(.stopTurn)))
+                    .transition(SendStopButtons.morph)
             }
             if let button = controls.send {
                 // "Send", or "Remember" while the composer holds a `# ` note (8.3).
@@ -46,9 +48,15 @@ struct SendStopButtons: View {
                 square(.send(enabled: button.enabled), icon: .arrowUp, name: name) { send() }
                     .disabled(!button.enabled)
                     .help(button.tooltip)
+                    .transition(SendStopButtons.morph)
             }
         }
+        .animation(look.animation(.base), value: controls.stop)
+        .animation(look.animation(.base), value: controls.send == nil)
     }
+
+    /// A cross-fade with a 0.9 to 1 scale.
+    static let morph = AnyTransition.opacity.combined(with: .scale(scale: 0.9))
 
     private func square(
         _ kind: SquareButtonKind, icon: Icon, name: String, action: @escaping () -> Void

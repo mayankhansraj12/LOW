@@ -101,6 +101,12 @@ struct UserMessageView: View {
                     .fill(look.color(.userBubble)))
         }
         .onHover { hovering = $0 }
+        // Just sent: it rises from the composer (1.7 #5).
+        .modifier(
+            RiseIn(fresh: model.isFresh(cell.index)) { [model, index = cell.index] in
+                model.takeFresh(index)
+            }
+        )
         .lowContextMenu(menu(user))
         .accessibilityElement(children: .contain)
         .accessibility(TranscriptA11y.user(user.typed))
@@ -170,5 +176,31 @@ struct FileChip: View {
                 .item(MenuItem(TranscriptA11y.copyPath) { model.copy(file) }),
                 .item(MenuItem("Mention in the composer") { model.mention(file) }),
             ])
+    }
+}
+
+/// A message the user just sent rises `rise` (12) from the composer and fades in over
+/// `base_ms` (1.7 #5), once: the first time its row appears. Scrolled back into view later,
+/// it is simply there.
+struct RiseIn: ViewModifier {
+    /// Asks the model whether this is the first time, and takes the answer.
+    let take: () -> Bool
+    @State private var risen: Bool
+    @Environment(\.look) private var look
+
+    init(fresh: Bool, take: @escaping () -> Bool) {
+        self.take = take
+        _risen = State(initialValue: !fresh)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .offset(y: risen ? 0 : Tokens.Motion.rise)
+            .opacity(risen ? 1 : 0)
+            .onAppear {
+                guard !risen else { return }
+                let animation = take() ? look.animation(.base) : nil
+                withAnimation(animation) { risen = true }
+            }
     }
 }
