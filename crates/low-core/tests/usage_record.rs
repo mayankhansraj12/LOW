@@ -51,6 +51,8 @@ mod usage_record {
         kind: Option<ProviderKind>,
         /// The pre-warms seen (one output token).
         prewarms: Mutex<u32>,
+        /// A provider-side prompt cache (the engine judges what each request read back).
+        cached: bool,
     }
 
     impl Scripted {
@@ -68,6 +70,11 @@ mod usage_record {
 
         fn local(mut self) -> Self {
             self.kind = Some(ProviderKind::LlamaServer);
+            self
+        }
+
+        fn cached(mut self) -> Self {
+            self.cached = true;
             self
         }
     }
@@ -143,7 +150,11 @@ mod usage_record {
             }
         }
         fn cache_profile(&self) -> CacheProfile {
-            MockProvider::new([]).cache_profile()
+            let mut mock = MockProvider::new([]);
+            if self.cached {
+                mock.cache = low_providers::CacheKind::AutoPrefix;
+            }
+            mock.cache_profile()
         }
     }
 
@@ -807,6 +818,206 @@ mod usage_record {
         assert!(body.contains("output tokens 200 (120 reasoning)"), "{body}");
         // 1000 + 4000 + 500 in at $1 a million, 200 out at $2: $0.0059.
         assert!(body.ends_with("\ncost $0.006"), "{body}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn cached(input: u64, cache_read: u64) -> Option<Usage> {
+        Some(Usage {
+            input,
+            cache_read,
+            output: 10,
+            ..Default::default()
+        })
+    }
+
+    fn notices(events: &[Event]) -> Vec<String> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Notice { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Each request expects to read back what the one before it sent (same epoch and
+    /// model); one that reads less than 80 % of that says why, `unknown` when nothing
+    /// LOW did explains it, and the first miss of each reason is told once.
+    #[tokio::test]
+    async fn each_request_records_what_it_expected_from_the_cache_and_why_it_missed() {
+        use low_types::CacheMiss;
+        let dir = tmp("cache");
+        std::fs::write(dir.join("notes.txt"), "the secret is 42\n").unwrap();
+        let model = Arc::new(
+            Scripted::new([
+                Step::Reply(
+                    MockReply::tool("c1", "read", json!({"path": "notes.txt"})),
+                    cached(1000, 0),
+                ),
+                Step::Reply(MockReply::text("It is 42."), cached(100, 1000)),
+                // Nothing changed, yet nothing was read back: the alarm.
+                Step::Reply(MockReply::text("Still 42."), cached(1200, 0)),
+                Step::Reply(MockReply::text("Again 42."), cached(100, 1200)),
+                // After a top-level effort change.
+                Step::Reply(MockReply::text("Low 42."), cached(1400, 0)),
+                // After a rewind.
+                Step::Reply(MockReply::text("Back."), cached(900, 0)),
+            ])
+            .cached(),
+        );
+        let sink = Arc::new(MemorySink::default());
+        let mut cfg = config(model, &dir);
+        cfg.reasoning = Some(low_types::ReasoningLevel::High);
+        let handle = with_sink(cfg, &sink);
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        turn(&handle, &mut rx, "what is the secret?").await;
+        let second = turn(&handle, &mut rx, "and now?").await;
+        assert_eq!(
+            notices(&second),
+            ["Cache missed (unknown cause): re-read 1K tok, $0.001"]
+        );
+        let third = turn(&handle, &mut rx, "once more").await;
+        assert!(notices(&third).is_empty(), "{:?}", notices(&third));
+        handle.send(Op::SetReasoning {
+            level: Some(low_types::ReasoningLevel::Low),
+        });
+        let fourth = turn(&handle, &mut rx, "quickly").await;
+        let told = notices(&fourth);
+        assert!(
+            told[0].starts_with("Effort changed: this model reads the whole conversation again"),
+            "{told:?}"
+        );
+        assert_eq!(
+            told[1],
+            "Cache missed (effort changed): re-read 1K tok, $0.001"
+        );
+        let user = fourth
+            .iter()
+            .find_map(|e| match e {
+                Event::ItemCommitted(i) if i.origin == low_types::Origin::User => Some(i.id),
+                _ => None,
+            })
+            .unwrap();
+        handle.send(Op::Rewind {
+            to: user,
+            conversation: true,
+            files: false,
+        });
+        turn(&handle, &mut rx, "instead").await;
+        handle.send(Op::Shutdown);
+        let got: Vec<(u64, Option<CacheMiss>)> = sink
+            .records()
+            .iter()
+            .map(|r| (r.cache_expect, r.cache_miss))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (0, None),
+                (1000, None),
+                (1100, Some(CacheMiss::Unknown)),
+                (1200, None),
+                (1300, Some(CacheMiss::Effort)),
+                (1400, Some(CacheMiss::Rewind)),
+            ]
+        );
+        assert!(
+            sink.records()
+                .iter()
+                .all(|r| r.missed_cache() == r.cache_miss.is_some())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A local server's KV cache serves whoever else uses it: nothing is expected of it.
+    #[tokio::test]
+    async fn a_local_model_expects_nothing_of_its_cache() {
+        let dir = tmp("cache-local");
+        let model = Arc::new(Scripted::new([
+            Step::Reply(MockReply::text("one"), cached(1000, 0)),
+            Step::Reply(MockReply::text("two"), cached(1200, 0)),
+        ]));
+        let sink = Arc::new(MemorySink::default());
+        let handle = with_sink(config(model, &dir), &sink);
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        turn(&handle, &mut rx, "a").await;
+        turn(&handle, &mut rx, "b").await;
+        handle.send(Op::Shutdown);
+        assert!(
+            sink.records()
+                .iter()
+                .all(|r| r.cache_expect == 0 && r.cache_miss.is_none())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// On a model that takes per-message effort, a change rides as a control message right
+    /// after the next user message: the top-level effort stays as the epoch froze it, and
+    /// every earlier message is sent as it was.
+    #[tokio::test]
+    async fn an_effort_change_rides_as_a_control_message_and_keeps_the_prefix() {
+        use low_types::{Control, ReasoningLevel, Role};
+        let dir = tmp("effort");
+        let mut mock = MockProvider::new([
+            MockReply::text("one"),
+            MockReply::text("two"),
+            MockReply::text("three"),
+        ])
+        .with_usage([500, 600, 700].map(|read| Usage {
+            input: 100,
+            cache_read: read - 100,
+            output: 10,
+            ..Default::default()
+        }));
+        mock.cache = low_providers::CacheKind::Explicit;
+        let mock = Arc::new(mock);
+        let sink = Arc::new(MemorySink::default());
+        let mut cfg = config(mock.clone(), &dir);
+        cfg.kind = ProviderKind::Anthropic;
+        cfg.model = "claude-opus-5-5".into();
+        cfg.reasoning = Some(ReasoningLevel::High);
+        let handle = with_sink(cfg, &sink);
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        turn(&handle, &mut rx, "a").await;
+        handle.send(Op::SetReasoning {
+            level: Some(ReasoningLevel::Low),
+        });
+        let second = turn(&handle, &mut rx, "b").await;
+        assert!(notices(&second).is_empty(), "{:?}", notices(&second));
+        let control = second.iter().find_map(|e| match e {
+            Event::ItemCommitted(i) if i.origin == low_types::Origin::Control => Some(i.clone()),
+            _ => None,
+        });
+        assert!(
+            control.is_some(),
+            "the control item is committed (and logged)"
+        );
+        // The same level again adds nothing.
+        handle.send(Op::SetReasoning {
+            level: Some(ReasoningLevel::Low),
+        });
+        turn(&handle, &mut rx, "c").await;
+        handle.send(Op::Shutdown);
+        let reqs = mock.requests.lock().unwrap();
+        assert!(
+            reqs.iter()
+                .all(|r| r.reasoning.level == Some(ReasoningLevel::High)),
+            "the top-level effort stays frozen"
+        );
+        let m1 = &reqs[1].messages;
+        assert_eq!(m1.len(), 4);
+        assert_eq!(m1[2].role, Role::User);
+        assert_eq!(
+            m1[3].control,
+            Some(Control::Effort {
+                level: ReasoningLevel::Low
+            })
+        );
+        for w in reqs.windows(2) {
+            assert_eq!(w[0].messages[..], w[1].messages[..w[0].messages.len()]);
+        }
+        let controls = reqs[2].messages.iter().filter(|m| m.is_control()).count();
+        assert_eq!(controls, 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
