@@ -1235,18 +1235,7 @@ fn draw_help(f: &mut Frame, app: &App, body: Rect) {
             c.description.as_deref().unwrap_or("your command"),
         )
     });
-    // `/mouse` is the terminal's own.
-    let own = [(
-        "/mouse",
-        "on|off",
-        "the wheel scrolls the chat, or the terminal selects",
-    )];
-    for (c, a, d) in low_view::slash::COMMANDS
-        .iter()
-        .copied()
-        .chain(own)
-        .chain(user)
-    {
+    for (c, a, d) in low_view::slash::COMMANDS.iter().copied().chain(user) {
         lines.push(Line::from(vec![
             s(
                 format!(

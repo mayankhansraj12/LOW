@@ -323,9 +323,6 @@ impl App {
             .iter()
             .map(|c| c.0.to_string())
             .collect();
-        if "/mouse".starts_with(prefix) {
-            out.push("/mouse".into());
-        }
         // Built-in names are not among the user's (`TuiSession::set_commands`).
         out.extend(
             self.commands

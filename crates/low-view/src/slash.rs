@@ -70,6 +70,11 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
         "",
         "show or hide the model's reasoning (Ctrl+T)",
     ),
+    (
+        "/mouse",
+        "on|off",
+        "the wheel scrolls the chat, or the terminal selects",
+    ),
     ("/app", "", "switch to the app (/tui switches back)"),
     ("/quit", "", "exit (Ctrl+D)"),
 ];
@@ -102,6 +107,7 @@ pub const BUILTIN: &[&str] = &[
     "/memory",
     "/theme",
     "/thinking",
+    "/mouse",
     "/rewind",
     "/undo",
     "/app",
@@ -276,6 +282,11 @@ pub fn parse(input: &str) -> Option<UiCommand> {
         // `/app` from the terminal interface hands the session to the app; `/gui` is its
         // old name.
         "/app" | "/gui" | "/tui" => Some(UiCommand::SwitchUi),
+        // The terminal interface reads `/mouse` itself (`low-tui`); the apps always
+        // scroll with the wheel.
+        "/mouse" => Some(UiCommand::Note(
+            "/mouse is the terminal's: in the app the wheel always scrolls the chat".into(),
+        )),
         other => Some(UiCommand::Note(format!(
             "unknown command {other} (type /help)"
         ))),
@@ -307,6 +318,8 @@ mod tests {
             Some(UiCommand::Theme(Some("low-light".into())))
         );
         assert!(matches!(parse("/frob"), Some(UiCommand::Note(_))));
+        assert!(matches!(parse("/mouse off"), Some(UiCommand::Note(_))));
+        assert!(is_builtin("/mouse on"));
         assert_eq!(completions("/co").len(), 2);
         assert_eq!(
             parse("# always run cargo fmt"),
