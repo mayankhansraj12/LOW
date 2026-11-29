@@ -96,15 +96,21 @@ extension SelfTest {
         return result
     }
 
-    /// The workspace after things moved: the inspector opens and closes, then after
-    /// `settle_ms` nothing may change (3.8). SwiftUI ends its own transitions; the case
-    /// shows that nothing the app drives keeps going.
+    /// The workspace after things moved: the inspector opens and closes, the jump pill
+    /// comes in and goes with a jump (its glide), then after `settle_ms` nothing may change
+    /// (3.8). SwiftUI ends its own transitions; the case shows that nothing the app drives
+    /// keeps going. (Hovering a row is not driven: the case sends no pointer events.)
     func settleCase(_ session: SessionModel) async -> SelfTestCase {
         model.route = .workspace
         model.setView(.rich, for: session.id)
         model.toggleInspector()
         try? await Task.sleep(for: .milliseconds(Tokens.Motion.slowMs))
         model.toggleInspector()
+        try? await Task.sleep(for: .milliseconds(Tokens.Motion.slowMs))
+        // Far from the end: the pill rises in; the jump glides back and it leaves.
+        session.transcript.userScrolled(.up, distanceFromEnd: 2 * FollowState.pillDistance)
+        try? await Task.sleep(for: .milliseconds(Tokens.Motion.baseMs))
+        session.transcript.jumpToLatest()
         try? await Task.sleep(for: .milliseconds(Tokens.Motion.settleMs))
         try? await Task.sleep(for: Self.settle)
         return await hold()
