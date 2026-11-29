@@ -11,7 +11,7 @@
 //! | Assemble | 0–1.20 s | `·` below half way, `•` below 0.9, `●` after, with two trailing `·`; `text_disabled` → `text_muted` → `text` |
 //! | Lock | 1.20–1.45 s | Every dot `●`, stepping `text_muted` → `text` → `text_strong`; the hole's ring lights in `accent` half way |
 //! | Dock | 1.45–1.90 s | On a Braille canvas (2 x 4 sub-dots a cell) each dot glides on `in_out` to its place in the header's mark, in the header's colours, the ring into the light; "low" types in beside it; the last tenth holds the header's mark itself, cell for cell |
-//! | Reveal | 1.90–2.00 s | The interface, dim, then normal on the last frame |
+//! | Reveal | 1.90–2.00 s | The interface, dim, then normal on the last frame; the header's mark stays as it is |
 //!
 //! 30 frames a second (15 over SSH), 60 frames (30). Smaller than 64 x 20: the mini form,
 //! the header's mark typing in over 6 frames on the interface. Smaller than 40 x 12:
@@ -369,11 +369,16 @@ impl Intro {
                     self.draw_dock(&mut out, pal, (t - LOCK) / (DOCK - LOCK));
                 }
             }
-            // The reveal: dim until the last frame.
+            // The reveal: dim until the last frame, but for the header's mark, which the
+            // dock landed on its cells and which stays steady.
             Form::Full => {
                 if t < LENGTH - 1e-4 {
                     out.buf
                         .set_style(area, Style::new().add_modifier(Modifier::DIM));
+                    let n = self.header(pal).len() as u16;
+                    let mark = Rect::new(area.x, area.y, n.min(area.width), 1.min(area.height));
+                    out.buf
+                        .set_style(mark, Style::new().remove_modifier(Modifier::DIM));
                 }
             }
             Form::Mini => self.draw_mini(&mut out, self.frame + 1),
@@ -846,7 +851,7 @@ mod tests {
     }
 
     /// From the hold on, the header's mark cells are the header's, glyph and style: the
-    /// reveal only dims them, and the interface's own header row is the same cells.
+    /// reveal does not dim them, and the interface's own header row is the same cells.
     #[test]
     fn the_hold_is_the_header_cell_for_cell() {
         let pal = Palette::new(low_view::theme::low_dark());

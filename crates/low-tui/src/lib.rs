@@ -1588,16 +1588,18 @@ mod tests {
         term.draw(|f| tui.draw(f)).unwrap();
         assert_eq!(buffer(&term), last, "the last frame is the interface");
         assert!(screen(&term).starts_with(" ⠭⠭⠭⠤⠤◦ low "));
-        // The reveal's first frames are dim.
+        // The reveal's first frames are dim, but for the header's mark, which stays steady.
         let mut tui2 = TuiSession::new(&snapshot(), options());
         tui2.start_intro_with(80, 24, intro_env());
         assert!(tui2.intro_at(Duration::from_millis(1920)));
         term.draw(|f| tui2.draw(f)).unwrap();
-        assert!(
-            buffer(&term)[(5, 0)]
+        let dim = |x: u16, y: u16| {
+            buffer(&term)[(x, y)]
                 .modifier
                 .contains(ratatui::style::Modifier::DIM)
-        );
+        };
+        assert!(!dim(5, 0), "the mark is not dimmed");
+        assert!(dim(5, 2) && dim(40, 0), "the interface is");
         // Over SSH: 30 frames, the same length.
         let mut tui3 = TuiSession::new(&snapshot(), options());
         tui3.start_intro_with(
