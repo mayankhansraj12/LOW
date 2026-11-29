@@ -7,6 +7,25 @@ All notable changes to LOW are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- **Tokens are input, output and cached**, never "read" and "wrote", everywhere they are
+  counted: the foot under a reply ("0:42 · input 8.1K · output 412 · 97 % cached ·
+  $0.012"), the idle status line ("Last turn …"), a local model's speeds ("input 118 tok/s
+  · output 12.4 tok/s"), the Model tab ("Input tokens", "Output tokens", "Cache writes")
+  and the model cards, the terminal's status line, the Usage page and `low usage`. The words
+  come from `low_view::format` and are checked by both apps against `usage-format.json`.
+- **LOW knows who it is.** The system prompt says it is LOW, a general agent harness, and
+  names the session's model and provider ("You are running as LOW on the model gpt-6-luna
+  through the ChatGPT plan (provider chatgpt)."), so asked who it is, the model says so.
+  This changes the prompt's first bytes once: the first request of each conversation after
+  you upgrade misses the cache, as with any prompt change.
+- **On the ChatGPT plan route the system prompt is a developer message**, the first input
+  item, instead of top-level `instructions`, which that route appends after the
+  conversation and never caches (`af34ab4`). The route also gets no cache options
+  (`prompt_cache_options`, explicit breakpoints, `configuration_update` items), which plan
+  models refuse; it caches on its own. A miss there that nothing LOW did explains shows no
+  notice any more: the server's routing causes it and LOW cannot change that (the usage
+  record and Cache health still count it). Elsewhere such a miss is said plainly: "The
+  provider did not reuse the cached prompt this time (re-read 48K tokens, $0.19)."
 - **The inspector's Changes tab is now Review**, in both apps, the palette ("Open the
   Review tab") and the View menu. A saved window that was on Changes opens on Review.
   Charts get their own colours per built-in theme, checked for colour-blind readers, so
@@ -65,6 +84,33 @@ All notable changes to LOW are documented here. The format follows
   `read_redraws_per_s`).
 
 ### Added
+- **Review**, the inspector's tab for what the agent changed, in both apps: one scroll of
+  files and hunks; Keep folds a hunk you have checked (kept marks survive a restart, and a
+  hunk whose text changes is not kept any more); Revert undoes one hunk alone, guarded by
+  the file's content hash, so a file that moved on since its diff is refreshed instead of
+  reverted, and during a turn it waits for the turn's end; line comments, sent as one
+  message ("Review comments: …"); the path opens the file at its line (`[app] editor`, or a
+  toast says why it could not); keys N/P, Shift+N/P, A, X, C, O and Shift+A. Review mode
+  gives the tab the chat area's width (in egui; a sheet on the Mac), with hunks side by
+  side from 900 pt. Host protocol: `revert_hunks`, `Diff.rev`.
+- **Plan**, the inspector's tab for the agent's to-do list: progress, each step's time and
+  actions, a click on a row scrolls the conversation to where it ran; edit, skip, move,
+  remove or add steps (`edit_todos`; during a turn it applies at the next step), and "Ask
+  LOW to revise the plan…". In plan mode it also shows the plan's two approve buttons. The
+  plan strip above the composer shows five progress segments.
+- **The Usage page, rebuilt**, in both apps: five tiles (Spend, Tokens, Cache, Speed, Work;
+  each a button that sets the chart's metric, Speed opens the speeds by who pays); a chart
+  stacked by model, project or kind with a legend that filters, a crosshair and a tooltip
+  with every series, and a drag that narrows the range (Esc undoes it); Where it went; a
+  calendar of days for Year and All; Cache health (the cached share, avoidable misses by
+  reason and what they cost, "What is this?"); and a waterfall of a session's requests.
+  `low usage` prints the cache line. Host protocol: `UsageQuery.series_by` and `.unit`
+  (hour bars over at most two days), `UsageSummary.series_groups` and `.cache_misses`,
+  `UsageTotals.cache_expect`, `.saved_usd`, `.ttft_ms` and `.out_tps`. Both apps' words are
+  locked by `usage-format.json`.
+- **`[secrets] store = "file"`**: keep API keys and sign-ins in `credentials.toml`, readable
+  only by you, and never touch the OS keychain (so macOS never asks for a password). Keys
+  saved in the keychain before must be added again.
 - **`[app] editor`**: the command the Review tab opens a changed file at a line with
   (`"code -g {path}:{line}"`); without it, the system's default application.
 - **The agent says what it is doing.** On the Claude models that write progress notes
