@@ -4,7 +4,9 @@ import LowProtocol
 import SwiftUI
 
 /// An assistant message (ui-spec 5.19): the full column, no bubble, no name; its markdown
-/// in `body` and the `assistant` colour. While it streams, a still block ends its last line.
+/// in `body` and the `assistant` colour. While it streams, the ink edge reveals the newest
+/// text (1.7 #6); in the reduced tier, where nothing glides, a still block ends its last
+/// line instead.
 struct AssistantMessageView: View {
     let model: TranscriptModel
     let cell: CellModel
@@ -15,8 +17,13 @@ struct AssistantMessageView: View {
         // Read first: the view redraws when the throttle says the text grew.
         let _ = cell.displayVersion
         let _ = probe?.drew(cell.index)
-        MarkdownView(model: model, cell: cell, blocks: cell.blocks, streaming: cell.streaming)
-            .accessibility(
+        let edge = InkEdge.on(look)
+        MarkdownView(
+            model: model, cell: cell, blocks: cell.blocks, streaming: cell.streaming,
+            caret: !edge
+        )
+        .modifier(InkEdge(streaming: cell.streaming && edge))
+        .accessibility(
                 TranscriptA11y.assistant(MarkdownText.plain(cell.blocks)), grouping: .contain)
     }
 }
@@ -27,20 +34,23 @@ struct MarkdownView: View {
     let cell: CellModel
     let blocks: [Block]
     let streaming: Bool
+    /// While it streams, a still block ends the last line (the reduced tier).
+    var caret = true
     @Environment(\.look) private var look
 
     var body: some View {
         let renderer = MarkdownRenderer(look: look)
+        let caret = streaming && self.caret
         let segments = renderer.segments(blocks, streaming: streaming)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(segments.enumerated()), id: \.offset) { i, segment in
                 SegmentView(
                     model: model, cell: cell, segment: segment,
-                    caret: streaming && i == segments.count - 1
+                    caret: caret && i == segments.count - 1
                 )
                 .padding(.top, i == 0 ? 0 : renderer.gap(after: segments[i - 1], before: segment))
             }
-            if streaming && segments.isEmpty {
+            if caret && segments.isEmpty {
                 StreamCaret.caret(look)
             }
         }
@@ -87,6 +97,87 @@ struct SegmentView: View {
         case .rule:
             Rectangle().fill(look.color(.borderSubtle)).frame(height: Tokens.Stroke.hairline)
                 .accessibilityHidden(true)
+        }
+    }
+}
+
+/// The ink edge (ui-spec 5.19, 3.8; plan-frontier 1.7 #6): while a reply streams, a veil
+/// `veil` (48) high over its newest text, fading from clear into the background, with the
+/// background below it. Text is laid out at most 30 times a second; between layouts the
+/// veil glides to the new end on `snappy`, so new lines are revealed rather than popping
+/// in. It fades out over `stream_reveal_ms` once the stream ends, then leaves the view
+/// tree, so nothing is left to draw. Off in the reduced tier.
+struct InkEdge: ViewModifier {
+    let streaming: Bool
+    @State private var edge: CGFloat = 0
+    @State private var shown = false
+    @State private var opacity: Double = 1
+    @Environment(\.look) private var look
+
+    /// Whether the tier draws it.
+    static func on(_ look: Look) -> Bool { !look.reducesMotion }
+
+    /// How far below the edge the veil reaches: past what one layout can add.
+    static let below: CGFloat = 480
+    /// The veil turns solid this far past the text's end, below its last line's descent.
+    static let past: CGFloat = 6
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                guard shown, height != edge else {
+                    edge = height
+                    return
+                }
+                withAnimation(look.spring(.snappy)) { edge = height }
+            }
+            .overlay(alignment: .top) {
+                if shown {
+                    veil
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .clipped()
+                        .opacity(opacity)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .onAppear { if streaming { start() } }
+            .onChange(of: streaming) { _, now in
+                if now { start() } else { end() }
+            }
+    }
+
+    private var veil: some View {
+        let background = look.color(.background)
+        let height = CGFloat(Tokens.Motion.veil)
+        return VStack(spacing: 0) {
+            // Soft over the newest line, solid just past the text's end.
+            LinearGradient(
+                stops: [
+                    .init(color: background.opacity(0), location: 0),
+                    .init(color: background.opacity(0.2), location: 0.55),
+                    .init(color: background, location: 1),
+                ], startPoint: .top, endPoint: .bottom
+            )
+            .frame(height: height)
+            background.frame(height: InkEdge.below)
+        }
+        .offset(y: edge + InkEdge.past - height)
+    }
+
+    private func start() {
+        opacity = 1
+        shown = true
+    }
+
+    /// Gone `stream_reveal_ms` after the stream ends.
+    private func end() {
+        guard shown else { return }
+        let fade = Double(Tokens.Motion.streamRevealMs) / 1000
+        withAnimation(.linear(duration: fade), completionCriteria: .logicallyComplete) {
+            opacity = 0
+        } completion: {
+            if !streaming { shown = false }
         }
     }
 }
