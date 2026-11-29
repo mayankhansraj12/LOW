@@ -363,9 +363,9 @@ fn table(s: &UsageSummary, q: &UsageQuery, today: &str) -> String {
     let mut lines: Vec<[String; 7]> = vec![[
         group_name(q.group).to_string(),
         "Requests".into(),
-        "Read".into(),
+        "Input".into(),
         "Cached".into(),
-        "Written".into(),
+        "Output".into(),
         "Time".into(),
         if q.reprice { "Cost now" } else { "Cost" }.into(),
     ]];
@@ -491,7 +491,7 @@ fn records_table(
             let served = r.served.as_deref().unwrap_or(&r.model);
             writeln!(
                 out,
-                "{} {}  {:<12} {}/{}  read {}  written {}  {}  {}",
+                "{} {}  {:<12} {}/{}  input {}  output {}  {}  {}",
                 r.day,
                 words::clock_time(r.at_ms, local_offset(r.at_ms)),
                 words::kind_chip(r),

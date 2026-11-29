@@ -687,7 +687,7 @@ pub fn kind_name(k: UsageKind) -> &'static str {
     }
 }
 
-/// What a request read: "1.2K · 48K cached · 900 written to cache".
+/// A request's input: "1.2K · 48K cached · 900 cache writes".
 pub fn record_read(r: &UsageRecord) -> String {
     if r.partial && r.usage.is_empty() {
         return NOT_REPORTED.into();
@@ -698,12 +698,12 @@ pub fn record_read(r: &UsageRecord) -> String {
         s.push_str(&format!(" · {} cached", tokens(u.cache_read)));
     }
     if u.cache_write > 0 {
-        s.push_str(&format!(" · {} written to cache", tokens(u.cache_write)));
+        s.push_str(&format!(" · {} cache writes", tokens(u.cache_write)));
     }
     s
 }
 
-/// What a request wrote: "412", "1.9K · 120 reasoning".
+/// A request's output: "412", "1.9K · 120 reasoning".
 pub fn record_written(r: &UsageRecord) -> String {
     if r.partial && r.usage.is_empty() {
         return NOT_REPORTED.into();
@@ -3403,10 +3403,7 @@ mod tests {
         assert_eq!(kind_chip(&r[0]), "Turn 4");
         assert_eq!(kind_chip(&r[1]), "Sub-agent");
         assert_eq!(kind_chip(&r[2]), "Compaction");
-        assert_eq!(
-            record_read(&r[0]),
-            "1.2K · 48K cached · 900 written to cache"
-        );
+        assert_eq!(record_read(&r[0]), "1.2K · 48K cached · 900 cache writes");
         assert_eq!(record_written(&r[0]), "412");
         let c = request_cells(&r[0], 0);
         assert_eq!(
