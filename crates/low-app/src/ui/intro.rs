@@ -6,8 +6,11 @@
 //! |---|---|---|
 //! | Assemble | 0–1.10 s | The dots leave the window's corners and spiral in, inner first; each grows from 0.4 to 1.0 of its radius and fades in, `text_disabled` to `text_strong` |
 //! | Lock | 1.10–1.35 s | The radii grow until the gaps close and the matrix cross-fades to the solid mark; the hole gives one ring pulse in `accent` |
-//! | Dock | 1.35–1.85 s | The mark and the wordmark move and scale on `gentle` to the brand row; the interface fades in beneath over 300 ms |
+//! | Dock | 1.35–1.85 s | The mark and the wordmark move and scale on `gentle` to the brand row's own place, landing exactly; the interface fades in beneath over 300 ms |
+//! | Hand-off | 1.85–2.00 s | The brand row draws its own lockup beneath, and the launch's copy fades out over it |
 //!
+//! The dock's target is where the sidebar drew the brand row's mark this frame. With no
+//! brand row on screen (the sidebar is closed), the lockup fades where it is.
 //! Its first frame is the app's first frame (the host and the session index load behind
 //! it). A key, typed text or a click jumps to the docked state and ends it within 120 ms;
 //! the key still reaches what has the focus. The reduced tier is a 200 ms fade of the
@@ -50,8 +53,14 @@ pub fn played(app: &AppConfig, prefs_file: &Path) -> std::io::Result<()> {
 pub const ASSEMBLE: f32 = 1.10;
 /// The end of the lock phase.
 pub const LOCK: f32 = 1.35;
-/// The end of the dock phase: the animation is over.
+/// The end of the dock phase: the lockup has landed on the brand row's.
 pub const DOCK: f32 = 1.85;
+/// Then the hand-off: the brand row draws its own lockup, and after a frame or two (so it
+/// is surely there beneath) the launch's copy fades out over it.
+const HANDOFF_DELAY: f32 = 0.03;
+const HANDOFF: f32 = 0.12;
+/// The end of the hand-off: the animation is over.
+pub const END: f32 = DOCK + HANDOFF_DELAY + HANDOFF;
 /// The cross-fade from dots to the solid mark, from `LOCK_FADE_AT`.
 const LOCK_FADE_AT: f32 = 1.15;
 const LOCK_FADE: f32 = 0.20;
@@ -179,13 +188,16 @@ impl Intro {
         }
         let painter = ctx.layer_painter(LayerId::new(Order::Debug, Id::unique("low-intro")));
         let reduced = look.motion == Tier::Reduced || !look.transitions();
-        let more = if reduced {
+        let step = if reduced {
             self.reduced(&painter, look, e)
         } else {
             self.full(&ctx, &painter, look, e)
         };
-        if more {
+        if step == Step::Playing {
             brand_hidden(&ctx);
+        }
+        let more = step != Step::Over;
+        if more {
             if reduced {
                 // The reduced tier's scheduler draws no frames for transitions: the fade
                 // asks for its own, for its 200 ms.
@@ -198,40 +210,53 @@ impl Intro {
     }
 
     /// The reduced tier: the still mark, centred, fading out with the veil.
-    fn reduced(&self, painter: &Painter, look: &Look, e: f32) -> bool {
+    fn reduced(&self, painter: &Painter, look: &Look, e: f32) -> Step {
         let fade = look.tokens().low_memory.launch_fade_ms.max(1) as f32 / 1000.0;
         let a = 1.0 - (e / fade).clamp(0.0, 1.0);
         if a <= 0.0 {
-            return false;
+            return Step::Over;
         }
         let c = look.colors();
         let f = self.flights.as_ref().expect("made above");
         painter.rect_filled(f.screen, 0.0, c.background.gamma_multiply(a));
         paint_mark(painter, f.big(), c.text_strong.gamma_multiply(a));
-        true
+        Step::Playing
     }
 
-    fn full(&self, ctx: &Context, painter: &Painter, look: &Look, e: f32) -> bool {
+    fn full(&self, ctx: &Context, painter: &Painter, look: &Look, e: f32) -> Step {
         let c = look.colors();
         let f = self.flights.as_ref().expect("made above");
         let big = f.big();
         let dock = dock_target(ctx);
-        let docked = dock.unwrap_or_else(|| fallback(f.screen));
-        // A skip: the docked state at once, the veil fading out.
+        // A skip: from where it is to the docked state in `SKIP`, the veil fading out.
         if let Some(at) = self.skipped {
             let k = ((e - at) / SKIP).clamp(0.0, 1.0);
             if k >= 1.0 {
-                return false;
+                return Step::Over;
             }
             let veil = veil(at) * (1.0 - k);
             painter.rect_filled(f.screen, 0.0, c.background.gamma_multiply(veil));
-            if dock.is_some() {
-                paint_lockup(painter, docked, c.text_strong, 1.0);
+            match dock {
+                Some(docked) => {
+                    let from = Place::lerp(big, docked, dock_progress(at.min(DOCK) - LOCK));
+                    let place = Place::lerp(from, docked, Curve::exit().at(k));
+                    paint_lockup(painter, place, c.text_strong, 1.0);
+                }
+                None => paint_mark(painter, big, c.text_strong.gamma_multiply(veil)),
             }
-            return true;
+            return Step::Playing;
         }
-        let end = e >= DOCK;
-        let e = e.min(DOCK);
+        if e >= END {
+            return Step::Over;
+        }
+        // Landed: the brand row draws its own lockup beneath; this copy fades out over it.
+        if e >= DOCK {
+            if let Some(docked) = dock {
+                let a = 1.0 - ((e - DOCK - HANDOFF_DELAY) / HANDOFF).clamp(0.0, 1.0);
+                paint_lockup(painter, docked, c.text_strong.gamma_multiply(a), 1.0);
+            }
+            return Step::HandingOff;
+        }
         painter.rect_filled(f.screen, 0.0, c.background.gamma_multiply(veil(e)));
         let solid = ((e - LOCK_FADE_AT) / LOCK_FADE).clamp(0.0, 1.0);
         // The dots, until the solid mark covers them.
@@ -253,13 +278,11 @@ impl Intro {
                 painter.circle_filled(f.at(s.pos), r, ink.gamma_multiply(fade_in));
             }
         }
-        // The solid mark and, once it docks, the wordmark beside it.
-        let k = dock_progress(e - LOCK);
-        let place = Place::lerp(big, docked, k);
-        let fading = if dock.is_some() {
-            1.0
-        } else {
-            (1.0 - k).max(0.0)
+        // The solid mark and, once it docks, the wordmark beside it; with nowhere to dock,
+        // it fades where it is, with the veil.
+        let (place, fading) = match dock {
+            Some(docked) => (Place::lerp(big, docked, dock_progress(e - LOCK)), 1.0),
+            None => (big, veil(e)),
         };
         if solid > 0.0 {
             let word = ((e - LOCK) / 0.25).clamp(0.0, 1.0);
@@ -278,7 +301,7 @@ impl Intro {
             let w = (h.r * place.scale * 0.35).max(1.5);
             painter.circle_stroke(centre, r, Stroke::new(w, c.accent.gamma_multiply(a)));
         }
-        !end
+        Step::Playing
     }
 
     /// Jump to the docked state (a click or a key, ui-spec.md 6.14).
@@ -297,6 +320,17 @@ impl Intro {
     }
 }
 
+/// What a frame of the launch left the brand row to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// The launch draws the brand row's lockup: the row leaves its own out.
+    Playing,
+    /// The row draws its own lockup beneath the launch's fading copy.
+    HandingOff,
+    /// It has ended.
+    Over,
+}
+
 /// How opaque the veil over the interface is `e` seconds in: whole until the dock, then
 /// gone over `REVEAL`.
 fn veil(e: f32) -> f32 {
@@ -304,20 +338,31 @@ fn veil(e: f32) -> f32 {
 }
 
 /// How far the dock has gone `e` seconds into it, 0 to 1: a `gentle` spring from rest.
+/// `gentle` has not quite settled when the dock ends (about 0.6 % over); that rest is taken
+/// up evenly along the way, so the dock lands exactly on its target, with no jump.
 pub fn dock_progress(e: f32) -> f32 {
+    let d = DOCK - LOCK;
     if e <= 0.0 {
         return 0.0;
     }
-    if e >= DOCK - LOCK {
+    if e >= d {
         return 1.0;
     }
+    let u = e / d;
+    spring(e) + (1.0 - spring(d)) * u * u * (3.0 - 2.0 * u)
+}
+
+/// The shared `gentle` spring from 0 towards 1 after `e` seconds, never snapped.
+fn spring(e: f32) -> f32 {
+    let never = Settle {
+        distance: 0.0,
+        speed: 0.0,
+    };
     let mut s = SpringState::at(0.0);
     let mut left = e;
     while left > 0.0 {
         let h = left.min(1.0 / 120.0);
-        if s.step(Spring::gentle(), 1.0, h, Settle::UNIT) {
-            break;
-        }
+        s.step(Spring::gentle(), 1.0, h, never);
         left -= h;
     }
     s.x
@@ -336,14 +381,6 @@ fn skip_input(ctx: &Context) -> bool {
             )
         })
     })
-}
-
-/// Without the sidebar on screen the mark shrinks to the top-left corner and fades.
-fn fallback(screen: Rect) -> Place {
-    Place {
-        origin: screen.min + vec2(12.0, 6.0),
-        scale: 20.0 / GRID,
-    }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -621,7 +658,29 @@ mod tests {
         assert_eq!(veil(0.0), 1.0);
         assert_eq!(veil(LOCK), 1.0);
         assert_eq!(veil(LOCK + REVEAL), 0.0);
-        assert!(DOCK * 1000.0 <= low_view::Tokens::get().motion.intro_max_ms as f32);
+        assert!(END * 1000.0 <= low_view::Tokens::get().motion.intro_ms as f32);
+    }
+
+    #[test]
+    fn the_dock_lands_exactly_with_no_jump() {
+        let d = DOCK - LOCK;
+        assert_eq!(dock_progress(d), 1.0);
+        assert!(
+            (spring(d) - 1.0).abs() > 1e-4,
+            "gentle has not settled: the rest is taken up"
+        );
+        let mut last = 0.0f32;
+        for n in 1..=240 {
+            let k = dock_progress(n as f32 / 240.0 * d);
+            assert!((k - last).abs() < 0.03, "step {n}: {last} to {k}");
+            assert!(k <= 1.01, "{k}");
+            last = k;
+        }
+        let before = dock_progress(d - 1.0 / 120.0);
+        assert!(
+            (1.0 - before).abs() < 0.002,
+            "the last frame's step: {before}"
+        );
     }
 
     use crate::ui::theme;
@@ -742,6 +801,120 @@ mod tests {
             }
         }
         panic!("the fade did not end");
+    }
+
+    /// The filled shapes' bounds in a frame's output: the mark's pieces (the wordmark's
+    /// fill is a mesh, its edges hairlines).
+    fn filled_bounds(shapes: &[egui::epaint::ClippedShape]) -> Rect {
+        let mut r = Rect::NOTHING;
+        for s in shapes {
+            if let egui::Shape::Path(p) = &s.shape
+                && p.fill != Color32::TRANSPARENT
+            {
+                r = r.union(s.shape.visual_bounding_rect());
+            }
+        }
+        r
+    }
+
+    /// Where the sidebar's brand row draws its mark (as `sidebar::brand_row` does), its
+    /// bounds as the icon paints it.
+    fn brand_mark(ctx: &Context, centre: Pos2) -> Rect {
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let p = ui.ctx().layer_painter(LayerId::background());
+            crate::ui::icons::paint(
+                &p,
+                crate::ui::icons::Icon::Logo,
+                centre,
+                20.0,
+                Color32::WHITE,
+            );
+        });
+        out.textures_delta.clear();
+        filled_bounds(&out.shapes)
+    }
+
+    #[test]
+    fn the_mark_lands_on_the_brand_row_s_within_half_a_point_and_hands_over() {
+        let ctx = ctx_with(Tier::Full);
+        let centre = pos2(22.0, 58.0);
+        let want = brand_mark(&ctx, centre);
+        assert!(want.width() > 19.0 && want.width() <= 20.5, "{want:?}");
+        let origin = pos2(centre.x - 10.0, centre.y - 10.0);
+        let mut intro = Intro::new();
+        let mut landed = None;
+        let mut hidden_after = Vec::new();
+        for n in 0..200u32 {
+            let input = egui::RawInput {
+                time: Some(f64::from(n) / 60.0),
+                predicted_dt: 1.0 / 60.0,
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
+                ..Default::default()
+            };
+            let mut more = false;
+            let mut hides = false;
+            let mut out = ctx.run_ui(input, |ui| {
+                Motion::begin_frame(ui.ctx());
+                // The sidebar comes first in a frame.
+                hides = hides_brand(ui.ctx());
+                set_dock(ui.ctx(), origin, 20.0);
+                let look = theme::look(ui);
+                more = intro.show(ui, &look);
+                Motion::end_frame(ui.ctx());
+            });
+            out.textures_delta.clear();
+            let e = n as f32 / 60.0;
+            if e >= DOCK && landed.is_none() {
+                landed = Some(filled_bounds(&out.shapes));
+            }
+            if e >= DOCK {
+                hidden_after.push(hides);
+            }
+            if !more {
+                break;
+            }
+        }
+        let got = landed.expect("it reached the dock's end");
+        for (a, b) in [(got.min, want.min), (got.max, want.max)] {
+            assert!(
+                (a - b).length() <= 0.5,
+                "landed {got:?}, the row's {want:?}"
+            );
+        }
+        // The first frame of the hand-off still hides the row's mark (it was hidden the
+        // frame before); after it the row draws its own beneath the fading copy.
+        assert_eq!(hidden_after.first(), Some(&true));
+        assert!(hidden_after.len() > 2 && hidden_after[1..].iter().all(|h| !h));
+    }
+
+    #[test]
+    fn without_a_brand_row_it_fades_where_it_is() {
+        let ctx = ctx_with(Tier::Full);
+        let mut intro = Intro::new();
+        let mut last = Rect::NOTHING;
+        for n in 0..200u32 {
+            let input = egui::RawInput {
+                time: Some(f64::from(n) / 60.0),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
+                ..Default::default()
+            };
+            let mut more = false;
+            let mut out = ctx.run_ui(input, |ui| {
+                let look = theme::look(ui);
+                more = intro.show(ui, &look);
+            });
+            out.textures_delta.clear();
+            let b = filled_bounds(&out.shapes);
+            if n as f32 / 60.0 > LOCK + 0.1 && b.is_positive() {
+                assert!(b.width() > 100.0, "it stays big: {b:?}");
+                assert!((b.center() - pos2(640.0, 400.0)).length() < 60.0, "{b:?}");
+                last = b;
+            }
+            if !more {
+                break;
+            }
+        }
+        assert!(last.is_positive(), "it was drawn while it faded");
     }
 
     #[test]
