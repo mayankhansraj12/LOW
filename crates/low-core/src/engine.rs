@@ -704,6 +704,18 @@ fn system_prompt(
     }
 }
 
+/// Block B's sentence of where the model runs ([`crate::prompt::identity`]).
+fn identity_of(cfg: &EngineConfig) -> String {
+    let via = if cfg.kind == ProviderKind::OpenAiResponses {
+        "through the ChatGPT plan"
+    } else if cfg.kind.is_local() {
+        "on this computer"
+    } else {
+        ""
+    };
+    crate::prompt::identity(&cfg.model_ref.model, &cfg.model_ref.provider, via)
+}
+
 pub fn spawn(cfg: EngineConfig) -> EngineHandle {
     spawn_with(cfg, Extras::default())
 }
@@ -752,7 +764,7 @@ impl Engine {
             mem_budget,
             cfg.trusted,
         );
-        let env = crate::prompt::PromptEnv::detect(&cfg.cwd);
+        let env = crate::prompt::PromptEnv::detect(&cfg.cwd).with_identity(identity_of(&cfg));
         let system = system_prompt(
             profile,
             &env,
@@ -1647,7 +1659,8 @@ impl Engine {
             budget,
             self.cfg.trusted,
         );
-        let env = crate::prompt::PromptEnv::detect(&self.cfg.cwd);
+        let env =
+            crate::prompt::PromptEnv::detect(&self.cfg.cwd).with_identity(identity_of(&self.cfg));
         system_prompt(
             profile,
             &env,
@@ -3166,12 +3179,10 @@ impl Engine {
         let reasoning_changed = level != self.reasoning;
         self.reasoning = level;
 
-        // A local model gets the lean prompt and tools, a cloud one the full ones.
-        let system = if local == was_local {
-            self.ctx.epoch().system.clone()
-        } else {
-            self.rebuild_system()
-        };
+        // A local model gets the lean prompt and tools, a cloud one the full ones; block B
+        // names the model either way. Another model reads no cache of the old one's, so
+        // the new prompt costs nothing more.
+        let system = self.rebuild_system();
         let tools = self.ctx.epoch().tools.to_vec();
         let extra = Self::extra_for(&self.cfg, self.reasoning);
         self.ctx.set_policy(policy_for(&self.cfg, None));

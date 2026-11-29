@@ -62,6 +62,8 @@ pub struct PromptEnv {
     pub date: String,
     pub git_repo: bool,
     pub shell: String,
+    /// Who the model runs as, for block B ([`identity`]); empty: left out.
+    pub identity: String,
 }
 
 impl PromptEnv {
@@ -81,11 +83,31 @@ impl PromptEnv {
             date,
             git_repo,
             shell,
+            identity: String::new(),
         }
+    }
+
+    /// With the session's [`identity`] sentence.
+    pub fn with_identity(mut self, identity: String) -> Self {
+        self.identity = identity;
+        self
     }
 }
 
-const LEAN: &str = "You are LOW, a coding assistant working in the user's project through tools.
+/// The sentence of block B that says where the model runs: "You are running as LOW on the
+/// model gpt-6-luna through the ChatGPT plan (provider chatgpt)." `via` is how the model is
+/// reached ("through the ChatGPT plan", "on this computer"), or empty. Block A stays the
+/// same for every model; a model switch rebuilds block B.
+pub fn identity(model: &str, provider: &str, via: &str) -> String {
+    let via = if via.is_empty() {
+        String::new()
+    } else {
+        format!(" {via}")
+    };
+    format!("You are running as LOW on the model {model}{via} (provider {provider}).")
+}
+
+const LEAN: &str = "You are LOW, an AI agent harness that works on the user's computer through tools: in their project, on code, files, research and other tasks. When asked who you are, say you are LOW, running on the model named below.
 
 Rules:
 - Look before you answer: read files and search with grep/glob instead of guessing.
@@ -96,7 +118,7 @@ Rules:
 - For multi-step work keep a todo list. When finished, answer briefly: what you found or changed.
 - Before each group of tool calls, say in a few words what you are about to do.";
 
-const FULL: &str = "You are LOW, an AI coding assistant that works in the user's project through tools.
+const FULL: &str = "You are LOW, an AI agent harness that works on the user's computer through tools: in their project, on code, files, research and other tasks. When asked who you are, say you are LOW, running on the model named below.
 
 How to work:
 - Investigate before answering: read the relevant files and search with grep and glob rather than guessing. Prefer targeted reads (offset/limit) over reading whole large files.
@@ -163,6 +185,10 @@ fn rest(env: &PromptEnv, memory: &str, extra: Option<&str>) -> String {
             ""
         }
     ));
+    if !env.identity.is_empty() {
+        s.push('\n');
+        s.push_str(&env.identity);
+    }
     if let Some(x) = extra.filter(|x| !x.trim().is_empty()) {
         s.push_str("\n\n");
         s.push_str(x.trim());
@@ -186,6 +212,7 @@ mod tests {
             date: "2026-11-27".into(),
             git_repo: true,
             shell: "bash".into(),
+            identity: String::new(),
         };
         let p = build(Profile::Lean, &env, "", None).joined();
         let toks = low_providers::tokens::estimate(&p, 3.6);
@@ -202,6 +229,7 @@ mod tests {
             date: date.into(),
             git_repo: true,
             shell: "bash".into(),
+            identity: String::new(),
         };
         for profile in [Profile::Lean, Profile::Full] {
             let a = build(profile, &env("/p", "2026-11-27"), "", None);
@@ -233,6 +261,52 @@ mod tests {
     }
 
     #[test]
+    fn block_b_names_the_model_and_block_a_stays_the_same_across_models() {
+        let env = |cwd: &str, model: &str, provider: &str, via: &str| PromptEnv {
+            cwd: cwd.into(),
+            os: "macos".into(),
+            date: "2026-11-29".into(),
+            git_repo: false,
+            shell: "bash".into(),
+            identity: identity(model, provider, via),
+        };
+        assert_eq!(
+            identity("gpt-6-luna", "chatgpt", "through the ChatGPT plan"),
+            "You are running as LOW on the model gpt-6-luna through the ChatGPT plan (provider chatgpt)."
+        );
+        assert_eq!(
+            identity("claude-opus-5-5", "anthropic", ""),
+            "You are running as LOW on the model claude-opus-5-5 (provider anthropic)."
+        );
+        for profile in [Profile::Lean, Profile::Full] {
+            let a = build(
+                profile,
+                &env("/p", "gpt-6-luna", "chatgpt", "through the ChatGPT plan"),
+                "",
+                None,
+            );
+            let b = build(
+                profile,
+                &env("/q", "claude-opus-5-5", "anthropic", ""),
+                "# Memory\nuse tabs",
+                None,
+            );
+            assert_eq!(a.base, b.base, "block A is the same for every model");
+            assert!(a.base.starts_with("You are LOW, an AI agent harness"));
+            assert!(a.base.contains("When asked who you are, say you are LOW"));
+            assert!(!a.base.contains("gpt-6-luna") && !b.base.contains("claude"));
+            assert!(a.rest.contains(
+                "\nYou are running as LOW on the model gpt-6-luna through the ChatGPT plan (provider chatgpt)."
+            ));
+            assert!(
+                b.rest
+                    .contains("on the model claude-opus-5-5 (provider anthropic).")
+            );
+            assert!(a.rest.starts_with("Environment: working directory /p;"));
+        }
+    }
+
+    #[test]
     fn a_sub_agents_prompt_is_its_own_and_stays_small_when_lean() {
         let env = PromptEnv {
             cwd: "/p".into(),
@@ -240,6 +314,7 @@ mod tests {
             date: "2026-11-27".into(),
             git_repo: false,
             shell: "bash".into(),
+            identity: String::new(),
         };
         let lean = build_child(Profile::Lean, &env, "# Memory\nuse tabs").joined();
         let toks = low_providers::tokens::estimate(&lean, 3.6);
