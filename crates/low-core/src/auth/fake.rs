@@ -5,7 +5,8 @@
 //! [`AuthorizeScript`]), the token endpoint (PKCE checked, refresh tokens rotating, errors
 //! scripted with [`FakeOpenAi::fail_token`] and [`FakeOpenAi::fail_refresh`]), revocation,
 //! `GET /v1/models` and `POST /v1/responses` (scripted with [`FakeOpenAi::push_response`]).
-//! Every request is recorded ([`FakeOpenAi::requests`]).
+//! Every request is recorded ([`FakeOpenAi::requests`]); [`FakeOpenAi::set_delay`] makes a
+//! path's answers slow.
 //!
 //! The "browser" is [`FakeOpenAi::browse`]: it opens the start page a sign-in reports and
 //! follows the redirects through the fake authorize page back to LOW's loopback listener.
@@ -239,6 +240,8 @@ struct State {
     models: String,
     responses: VecDeque<Reply>,
     seen: Vec<Recorded>,
+    /// Path → how long its answers take.
+    delays: BTreeMap<String, std::time::Duration>,
 }
 
 /// The fake OpenAI. Dropping it leaves the server running until the runtime ends.
@@ -428,6 +431,7 @@ impl FakeOpenAi {
             models: FAKE_MODELS.into(),
             responses: VecDeque::new(),
             seen: Vec::new(),
+            delays: BTreeMap::new(),
         }));
         let fake = Self { url, st };
         let server = fake.clone();
@@ -532,6 +536,11 @@ impl FakeOpenAi {
         let live: Vec<String> = st.refresh.keys().cloned().collect();
         st.revoked.extend(live);
         st.refresh.clear();
+    }
+
+    /// Answers to `path` take `delay` from now on (a slow network).
+    pub fn set_delay(&self, path: &str, delay: std::time::Duration) {
+        self.state().delays.insert(path.into(), delay);
     }
 
     /// The `/v1/models` body from now on.
@@ -648,11 +657,15 @@ impl FakeOpenAi {
             headers,
             body,
         };
-        let reply = {
+        let (reply, delay) = {
             let mut st = self.state();
             st.seen.push(req.clone());
-            self.handle(&mut st, &req)
+            let delay = st.delays.get(&req.path).copied();
+            (self.handle(&mut st, &req), delay)
         };
+        if let Some(d) = delay {
+            tokio::time::sleep(d).await;
+        }
         let mut out = format!("HTTP/1.1 {} Fake\r\n", reply.status);
         for (k, v) in &reply.headers {
             out.push_str(&format!("{k}: {v}\r\n"));
