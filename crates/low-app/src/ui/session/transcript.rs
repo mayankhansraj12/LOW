@@ -89,12 +89,27 @@ pub enum Action {
 // ---------------------------------------------------------------------------------------
 // Following (7.6)
 
-/// Whether the transcript follows new content (ui-spec.md 7.6), and whether new content
-/// arrived while it did not.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Whether the transcript follows new content, and whether the "Jump to latest" pill shows
+/// (ui-spec.md 5.25, 7.6; plan-frontier 4.2; `tests/fixtures/ui/follow.json`).
+///
+/// Events change following; [`Follow::place`], called after them with the view's geometry,
+/// decides the pill: never while a glide the app started runs; otherwise when the end is
+/// more than `max(pill_distance, pill_view_frac × view)` below the view, a waiting card is
+/// below and not fully in view, or following is paused and more than a view of content has
+/// arrived since. Once shown it stays until the end is back within `follow_threshold`, so
+/// it cannot flicker at the boundary.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Follow {
     following: bool,
+    pill: bool,
+    /// Points of content arrived since following paused.
+    arrived: f32,
+    /// A block arrived since following paused (the pill's dot).
     unseen: bool,
+    /// A waiting card is below the view and not fully in it.
+    waiting: bool,
+    /// A glide the app started runs (to the end after a jump, or following).
+    gliding: bool,
 }
 
 /// What happens to a transcript that [`Follow`] decides on.
@@ -103,10 +118,15 @@ pub enum FollowEvent {
     /// The user scrolled `by` points (negative: up), leaving the end `from_end` points
     /// below the bottom of the view.
     Scrolled { by: f32, from_end: f32 },
-    /// A block was added or grew (an approval or a question included).
-    Content,
-    /// The pill, the "Jump to latest" key (End), or a message sent.
+    /// A block was added or grew (an approval or a question included), by `by` points.
+    Grew { by: f32 },
+    /// A waiting card is below the view and not fully in it (`true`), or not.
+    Waiting(bool),
+    /// The pill, the "Jump to latest" key (End), or a message sent: following at once, and
+    /// a glide to the end starts.
     Jump,
+    /// The app's glide (or the follow spring) runs (`true`) or has landed (`false`).
+    Glide(bool),
     /// Everything fits in the view: there is nothing to scroll to.
     Fits,
 }
@@ -122,8 +142,22 @@ impl Follow {
     pub fn new() -> Follow {
         Follow {
             following: true,
+            pill: false,
+            arrived: 0.0,
             unseen: false,
+            waiting: false,
+            gliding: false,
         }
+    }
+
+    /// A view whose end is `from_end` below it: following when that is within the
+    /// threshold, the pill as [`Follow::place`] says.
+    pub fn at(from_end: f32, view: f32) -> Follow {
+        let near = Tokens::get().limits.follow_threshold;
+        let mut f = Follow::new();
+        f.following = from_end <= near;
+        f.place(from_end, view);
+        f
     }
 
     pub fn following(&self) -> bool {
@@ -135,33 +169,73 @@ impl Follow {
         self.unseen
     }
 
+    /// A glide the app started runs.
+    pub fn gliding(&self) -> bool {
+        self.gliding
+    }
+
+    /// Whether the pill shows (whatever it says).
+    pub fn shows_pill(&self) -> bool {
+        self.pill
+    }
+
     pub fn apply(&mut self, e: FollowEvent) {
         let near = Tokens::get().limits.follow_threshold;
         match e {
-            // Any upward scroll stops following at once; scrolling back to within the
-            // threshold of the end resumes it.
-            FollowEvent::Scrolled { by, .. } if by < 0.0 => self.following = false,
+            // Any upward scroll stops following at once (and the glide with it); scrolling
+            // back to within the threshold of the end resumes it.
+            FollowEvent::Scrolled { by, .. } if by < 0.0 => {
+                if self.following {
+                    self.arrived = 0.0;
+                    self.unseen = false;
+                }
+                self.following = false;
+                self.gliding = false;
+            }
             FollowEvent::Scrolled { by, from_end } if by > 0.0 && from_end <= near => {
-                self.following = true;
-                self.unseen = false;
+                self.resume();
             }
             FollowEvent::Scrolled { .. } => {}
-            FollowEvent::Content => {
+            FollowEvent::Grew { by } => {
                 if !self.following {
+                    self.arrived += by.max(0.0);
                     self.unseen = true;
                 }
             }
-            FollowEvent::Jump | FollowEvent::Fits => {
-                self.following = true;
-                self.unseen = false;
+            FollowEvent::Waiting(w) => self.waiting = w,
+            FollowEvent::Jump => {
+                self.resume();
+                self.gliding = true;
             }
+            FollowEvent::Glide(on) => self.gliding = on && self.following,
+            FollowEvent::Fits => self.resume(),
         }
     }
 
-    /// The pill to show (none while following): what waits below, else whether new content
-    /// arrived (ui-spec.md 5.25).
+    fn resume(&mut self) {
+        self.following = true;
+        self.arrived = 0.0;
+        self.unseen = false;
+    }
+
+    /// The pill's rule, after the events of a frame: the end is `from_end` below a view
+    /// `view` high.
+    pub fn place(&mut self, from_end: f32, view: f32) {
+        if self.gliding {
+            self.pill = false;
+            return;
+        }
+        let l = &Tokens::get().limits;
+        let far = from_end > l.pill_distance.max(l.pill_view_frac * view);
+        let a_view_arrived = !self.following && self.arrived > view;
+        self.pill =
+            (self.pill && from_end > l.follow_threshold) || far || self.waiting || a_view_arrived;
+    }
+
+    /// The pill to show, if any: what waits below, else whether new content arrived
+    /// (ui-spec.md 5.25).
     pub fn pill(&self, waiting: Option<&Pending>) -> Option<Pill> {
-        if self.following {
+        if !self.pill {
             return None;
         }
         Some(match waiting {
@@ -171,6 +245,13 @@ impl Follow {
             None => Pill::Latest,
         })
     }
+}
+
+/// The user's scroll between the offset a frame set (`base`) and the one egui ended it at,
+/// both clamped to `[0, max_off]`: an overscroll bounce at either end moves neither, so it
+/// is never mistaken for a scroll (follow.json `bounce`).
+pub fn scrolled_by(base: f32, now: f32, max_off: f32) -> f32 {
+    now.clamp(0.0, max_off) - base.clamp(0.0, max_off)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -346,6 +427,10 @@ pub struct Transcript {
     scroll_id: Option<egui::Id>,
     /// Cells, the newest version and pending requests, as last seen.
     stamp: (usize, u64, usize),
+    /// New content was seen this frame (its growth is measured once laid out).
+    grew: bool,
+    /// The content's height last frame.
+    last_total: f32,
     generation: u64,
     look: Option<Arc<Look>>,
     look_rev: u64,
@@ -393,6 +478,8 @@ impl Transcript {
             egui_offset: None,
             scroll_id: None,
             stamp: (0, 0, 0),
+            grew: false,
+            last_total: 0.0,
             generation: 0,
             look: None,
             look_rev: 0,
@@ -593,6 +680,12 @@ impl Transcript {
         }
         let (pos, total, pending_y) = self.positions(&look, has_pending, pending_h);
         let max_off = (total - view_h).max(0.0);
+        if std::mem::take(&mut self.grew) {
+            self.follow.apply(FollowEvent::Grew {
+                by: total - self.last_total,
+            });
+        }
+        self.last_total = total;
         if max_off <= 0.0 && !self.follow.following() {
             self.follow.apply(FollowEvent::Fits);
         }
@@ -685,7 +778,7 @@ impl Transcript {
         // What the user did to the offset.
         let now_off = output.state.unclamped_offset().y;
         let clamped = output.state.clamped_offset().y;
-        let by = now_off - base;
+        let by = scrolled_by(base, now_off, max_off);
         if by.abs() > 0.5 {
             let from_end = max_off - clamped;
             // A widget that scrolled itself into view (the waiting card does when it takes
@@ -731,7 +824,15 @@ impl Transcript {
         // Layouts of rows far from the view go.
         let frame = self.frame;
         self.cache.retain(|_, c| c.frame + 1 >= frame);
-        // The pill.
+        // The pill: a waiting card below the view and not wholly in it, then the rule.
+        let waiting = has_pending
+            && !state.pending.is_empty()
+            && pending_y.is_some_and(|y| {
+                let h = self.pending_h.map_or(pending_h, |p| p.1);
+                y + h > clamped + view_h + 0.5
+            });
+        self.follow.apply(FollowEvent::Waiting(waiting));
+        self.follow.place(max_off - clamped, view_h);
         if let Some(pill) = self.follow.pill(state.pending.front())
             && jump::show(ui, area, pill, id.with("pill"))
         {
@@ -858,8 +959,8 @@ impl Transcript {
         }
     }
 
-    /// New content and rewinds: the follow state machine hears of the first, and what
-    /// belonged to cells that are gone goes.
+    /// New content and rewinds: the first is told to the follow state machine once its
+    /// growth is measured, and what belonged to cells that are gone goes.
     fn detect_content(&mut self, state: &AppState) {
         if state.generation == self.generation && self.stamp.0 == state.cells.len() {
             return;
@@ -874,7 +975,7 @@ impl Transcript {
             self.cache.retain(|k, _| *k < stamp.0);
             self.anchor.cell = self.anchor.cell.min(stamp.0.saturating_sub(1));
         } else if stamp.0 > len || stamp.1 > version || stamp.2 > pending {
-            self.follow.apply(FollowEvent::Content);
+            self.grew = true;
         }
         self.stamp = stamp;
     }
@@ -1801,27 +1902,38 @@ mod tests {
 
     #[test]
     fn following_follows_section_7_6() {
+        let view = 600.0;
         let mut f = Follow::new();
         assert!(f.following(), "a session opened afresh follows");
         assert_eq!(f.pill(None), None);
-        f.apply(FollowEvent::Content);
+        f.apply(FollowEvent::Grew { by: 40.0 });
+        f.place(0.0, view);
         assert!(f.following() && !f.unseen());
-        // Any upward scroll stops following at once, even a small one.
+        // Any upward scroll stops following at once, even a small one; near the end there
+        // is no pill.
         f.apply(up(-3.0, 3.0));
+        f.place(3.0, view);
         assert!(!f.following());
+        assert_eq!(f.pill(None), None);
+        // Far from the end: the pill; new content arrives out of sight, and it says so.
+        f.apply(up(-400.0, 403.0));
+        f.place(403.0, view);
         assert_eq!(f.pill(None), Some(Pill::Latest));
-        // New content arrives out of sight; the pill says so.
-        f.apply(FollowEvent::Content);
+        f.apply(FollowEvent::Grew { by: 10.0 });
+        f.place(413.0, view);
         assert_eq!(f.pill(None), Some(Pill::NewContent));
-        // Scrolling down, still far from the end, does not follow.
-        f.apply(up(40.0, 200.0));
-        assert!(!f.following());
+        // Scrolling down, still far from the end, does not follow; the pill stays.
+        f.apply(up(300.0, 113.0));
+        f.place(113.0, view);
+        assert!(!f.following() && f.shows_pill());
         // Within 24 of the end, it follows again.
-        f.apply(up(176.0, 24.0));
-        assert!(f.following() && !f.unseen());
-        // An approval that arrives does not scroll a view that does not follow.
+        f.apply(up(89.0, 24.0));
+        f.place(24.0, view);
+        assert!(f.following() && !f.unseen() && !f.shows_pill());
+        // An approval waiting below, not wholly in view: the pill says so.
         f.apply(up(-100.0, 100.0));
-        f.apply(FollowEvent::Content);
+        f.apply(FollowEvent::Waiting(true));
+        f.place(100.0, view);
         let approval = Pending::Approval(low_types::ApprovalRequest {
             id: low_types::RequestId(1),
             call: low_types::ToolCall {
@@ -1847,13 +1959,119 @@ mod tests {
             options: Vec::new(),
         });
         assert_eq!(f.pill(Some(&ask)), Some(Pill::Question));
-        // The pill, End, or sending a message follows again.
+        // The pill, End, or sending a message follows again, and no pill shows during
+        // the glide that starts.
         f.apply(FollowEvent::Jump);
-        assert!(f.following());
+        f.place(100.0, view);
+        assert!(f.following() && f.gliding());
         assert_eq!(f.pill(Some(&approval)), None);
+        f.apply(FollowEvent::Glide(false));
+        f.apply(FollowEvent::Waiting(false));
+        f.place(0.0, view);
+        assert!(!f.gliding() && !f.shows_pill());
         // Content that fits the view follows.
         f.apply(up(-1.0, 1.0));
         f.apply(FollowEvent::Fits);
         assert!(f.following());
+    }
+
+    /// `tests/fixtures/ui/follow.json` (plan-frontier 4.2), replayed against [`Follow`] with
+    /// the transcript's part played by a small geometry model: following keeps the end in
+    /// view unless a glide runs, a bounce moves the offset past the end and back (which
+    /// [`scrolled_by`] sees as no scroll), and a glide is the app's own offset change.
+    #[test]
+    fn the_follow_vectors_hold() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/ui/follow.json"
+        );
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let limits = &Tokens::get().limits;
+        assert_eq!(
+            v["follow_threshold"].as_f64(),
+            Some(f64::from(limits.follow_threshold))
+        );
+        assert_eq!(
+            v["pill_distance"].as_f64(),
+            Some(f64::from(limits.pill_distance))
+        );
+        let cases = v["cases"].as_array().unwrap();
+        assert!(cases.len() >= 10);
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let view = case["view"].as_f64().unwrap() as f32;
+            let mut content = case["content"].as_f64().unwrap() as f32;
+            let max = |content: f32| (content - view).max(0.0);
+            let mut offset = case["offset"].as_f64().map_or(max(content), |o| o as f32);
+            let mut f = Follow::at(content - offset - view, view);
+            let check =
+                |f: &Follow, offset: f32, content: f32, want: &serde_json::Value, at: &str| {
+                    assert_eq!(
+                        want["following"].as_bool(),
+                        Some(f.following()),
+                        "{at}: following"
+                    );
+                    assert_eq!(want["pill"].as_bool(), Some(f.shows_pill()), "{at}: pill");
+                    let from_end = content - offset - view;
+                    assert_eq!(
+                        want["from_end"].as_f64(),
+                        Some(f64::from(from_end)),
+                        "{at}: from_end"
+                    );
+                };
+            check(
+                &f,
+                offset,
+                content,
+                &case["start"],
+                &format!("{name} start"),
+            );
+            for (i, step) in case["steps"].as_array().unwrap().iter().enumerate() {
+                let (kind, arg) = step["event"].as_object().unwrap().iter().next().unwrap();
+                let n = arg.as_f64().unwrap_or(0.0) as f32;
+                match kind.as_str() {
+                    "grow" => {
+                        content += n;
+                        f.apply(FollowEvent::Grew { by: n });
+                        if f.following() && !f.gliding() {
+                            offset = max(content);
+                        }
+                    }
+                    "scroll" => {
+                        let base = offset;
+                        offset = (offset + n).clamp(0.0, max(content));
+                        let by = scrolled_by(base, offset, max(content));
+                        let from_end = max(content) - offset;
+                        f.apply(FollowEvent::Scrolled { by, from_end });
+                    }
+                    "bounce" => {
+                        // Past the end and back: two offset changes egui clamps.
+                        let m = max(content);
+                        for (base, now) in [(offset, offset + n), (offset + n, offset)] {
+                            let by = scrolled_by(base, now, m);
+                            if by.abs() > 0.5 {
+                                f.apply(FollowEvent::Scrolled {
+                                    by,
+                                    from_end: m - now,
+                                });
+                            }
+                        }
+                    }
+                    "pending" => f.apply(FollowEvent::Waiting(
+                        arg["below"].as_bool().unwrap() && !arg["in_view"].as_bool().unwrap(),
+                    )),
+                    "jump" => f.apply(FollowEvent::Jump),
+                    "glide" => offset = (offset + n).clamp(0.0, max(content)),
+                    "glide_end" => {
+                        offset = max(content);
+                        f.apply(FollowEvent::Glide(false));
+                    }
+                    other => panic!("unknown event `{other}`"),
+                }
+                f.place(content - offset - view, view);
+                check(&f, offset, content, step, &format!("{name} step {i}"));
+            }
+        }
     }
 }

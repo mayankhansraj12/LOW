@@ -1703,3 +1703,25 @@ fn a_fold_of_the_top_row_keeps_the_view_on_its_group() {
     );
     assert!(!h.state().transcript().follow().following());
 }
+
+/// The pill of plan-frontier 4.2: a small scroll up pauses following but shows no pill;
+/// far from the end it shows, and stays while the user scrolls back short of the end.
+#[test]
+fn the_pill_shows_only_far_from_the_end_and_stays_until_back() {
+    let rec = Recorder::default();
+    let mut h = recorded(false, &rec);
+    long_chat(&mut h, 40);
+    h.run_ok();
+    assert!(h.state().transcript().follow().following());
+    wheel(&mut h, 100.0);
+    assert!(!h.state().transcript().follow().following());
+    assert!(!pill(&h), "100 points up: no pill");
+    wheel(&mut h, 400.0);
+    assert!(pill(&h), "500 points up: the pill");
+    wheel(&mut h, -440.0);
+    assert!(end_of(&h) - offset(&h) > 24.0);
+    assert!(pill(&h), "back short of the end: the pill stays");
+    wheel(&mut h, -200.0);
+    assert!(h.state().transcript().follow().following());
+    assert!(!pill(&h));
+}
