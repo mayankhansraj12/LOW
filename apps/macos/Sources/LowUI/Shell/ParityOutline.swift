@@ -183,6 +183,7 @@ public enum ParityOutline {
     @MainActor static func sidebar(_ model: AppModel, keymap: Keymap) -> [Line] {
         let connected = model.host == .connected
         var out = canonical([
+            BrandRow.descriptor(model.sidebar.brandLight),
             SidebarTop.newSessionDescriptor(keymap, enabled: connected),
             SearchField.descriptor(A11y.searchSessions, value: model.sidebar.search),
             SidebarTop.filterDescriptor(model.sidebar),

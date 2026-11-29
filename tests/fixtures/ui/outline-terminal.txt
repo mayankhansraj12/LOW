@@ -11,6 +11,7 @@
 # the dialog alone.
 
 # Sidebar
+status LOW
 button New session
 text-field Search sessions
 menu-button Filter sessions

@@ -569,6 +569,11 @@ impl AppModel {
             .or_else(|| self.projects.first().map(|p| &p.id))
     }
 
+    /// The brand row's status light (ui-spec.md 6.1.1): from every session's state.
+    pub fn brand_light(&self) -> crate::brand::Light {
+        crate::brand::Light::of(self.statuses.values().copied())
+    }
+
     /// How many sessions need the user: it prefixes the window title (ui-spec.md 6.7).
     pub fn need_you(&self) -> usize {
         self.statuses.values().filter(|s| s.needs_user()).count()

@@ -92,9 +92,10 @@ pub fn show(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<Ui
     let pad = t.space.sp8;
     let full = ui.max_rect();
     let foot_h = super::sidebar_foot::height(ui, model);
-    let top_h = pad + s.control + t.space.sp8 + s.control;
+    let brand = Rect::from_min_size(full.min, vec2(full.width(), BRAND_ROW));
+    let top_h = BRAND_ROW + pad + s.control + t.space.sp8 + s.control;
     let top = Rect::from_min_max(
-        pos2(full.left() + pad, full.top() + pad),
+        pos2(full.left() + pad, brand.bottom() + pad),
         pos2(full.right() - pad, full.top() + top_h),
     );
     let foot = Rect::from_min_max(pos2(full.left(), full.bottom() - foot_h), full.max);
@@ -102,6 +103,7 @@ pub fn show(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<Ui
         pos2(full.left(), top.bottom()),
         pos2(full.right(), foot.top()),
     );
+    ui.scope_builder(UiBuilder::new().max_rect(brand), |ui| brand_row(ui, model));
     ui.scope_builder(UiBuilder::new().max_rect(top), |ui| {
         top_part(ui, model, cache, out)
     });
@@ -110,6 +112,35 @@ pub fn show(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<Ui
     });
     ui.scope_builder(UiBuilder::new().max_rect(foot), |ui| {
         foot_part(ui, model, out)
+    });
+}
+
+/// The brand row's height (ui-spec.md 6.1.1).
+const BRAND_ROW: f32 = 36.0;
+
+/// The brand row at the top: the mark and "low", the mark's hole the app's status light
+/// (ui-spec.md 6.1.1). Its accessible name is "LOW" and its value the light in words.
+/// Seam S2 draws the mark and the word plainly; the EGUI lane draws the row of 6.1.1 with
+/// its light.
+fn brand_row(ui: &mut Ui, model: &AppModel) {
+    let look = look(ui);
+    let c = look.colors();
+    let rect = ui.max_rect();
+    let resp = ui.allocate_rect(rect, Sense::hover());
+    let pad = look.tokens().space.sp8;
+    let mark = pos2(rect.left() + pad + 10.0, rect.center().y);
+    super::icons::paint(ui.painter(), Icon::Logo, mark, 20.0, c.text_strong);
+    let word = look.layout(ui.ctx(), "low", Type::UiStrong, c.text_strong, Fit::Extend);
+    ui.painter().galley(
+        pos2(mark.x + 16.0, rect.center().y - word.size().y / 2.0),
+        word,
+        c.text_strong,
+    );
+    let value = model.brand_light().words();
+    resp.widget_info(|| WidgetInfo {
+        label: Some(names::BRAND.to_string()),
+        current_text_value: value.clone(),
+        ..WidgetInfo::new(Role::Status)
     });
 }
 

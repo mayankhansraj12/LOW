@@ -94,6 +94,7 @@ fn role_of<'t>(n: &impl NodeT<'t>) -> Option<&'static str> {
         Role::Dialog | Role::AlertDialog => "dialog",
         Role::Image => "image",
         Role::ProgressIndicator => "progress",
+        Role::Status => "status",
         _ => return None,
     })
 }

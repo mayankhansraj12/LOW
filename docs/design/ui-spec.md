@@ -2180,8 +2180,10 @@ The `workspace` route: sidebar, header, chat area, inspector (4.1).
 **Brand row.** 36 high, at the top (macOS: under the toolbar inset; egui: above "New
 session"): the mark 20 wide and the wordmark "low", drawn from their paths (3.9). The
 mark's hole is the app's status light: a ring at rest; filled `accent` while any session
-works; `warning` while one needs the user; `error` after a failure not yet seen. Its
-accessible name says the same ("LOW · 1 session needs you"). The new-session state shows
+works; `warning` while one needs the user; `error` after a failure not yet seen; needing
+the user wins over a failure, and a failure over work (`low_view::brand::Light`). It is a
+status named "LOW" whose value says the same ("1 session needs you", "2 sessions working",
+"1 session failed"; none at rest). The new-session state shows
 the 2x dot map at 12 % opacity above its title.
 
 **Top.** "New session" is a secondary button, left-aligned, with the `plus` icon and its
@@ -3811,9 +3813,11 @@ Braces mark the parts that vary.
 | Transcript | list (a log) | Conversation | |
 | User message | item | You | {text} |
 | Assistant message | item | LOW | {text} |
+| Brand row (6.1.1) | status | LOW | the light in words: "1 session needs you", "2 sessions working", "1 session failed"; none at rest |
 | Reasoning row | button, expandable | Reasoning | "{n} words"; expanded or collapsed |
 | Tool row | button, expandable | {verb} {argument} | "{state}, {details}" |
 | Group row | button, expandable | Explored | "4 files, 2 searches" |
+| Step line (5.20) | button, expandable | {title} | its meta, "3 actions, 0:08" or "live, 2 of 5"; expanded or collapsed |
 | Approval card | group | Approval needed: {title} | |
 | Its buttons | button (Always allow: button with menu) | Allow once; Always allow; Deny; Stop turn | the rule, for Always allow |
 | Its scope choices (5.21): the session button and the tool item of its menu | button; menu item | Allow for this session; Allow every {tool} call this session | the rule, for Allow for this session |

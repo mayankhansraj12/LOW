@@ -42,6 +42,7 @@ enum WorkspaceOutline {
     {
         let connected = model.host == .connected
         var out = [
+            BrandRow.descriptor(model.sidebar.brandLight),
             SidebarTop.newSessionDescriptor(keymap, enabled: connected),
             SearchField.descriptor(A11y.searchSessions, value: model.sidebar.search),
             SidebarTop.filterDescriptor(model.sidebar),

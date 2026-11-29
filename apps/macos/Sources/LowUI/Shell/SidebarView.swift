@@ -17,6 +17,7 @@ public struct SidebarView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
+            BrandRow(model: model)
             SidebarTop(model: model)
             SidebarList(model: model)
             SidebarFoot(model: model)
@@ -33,6 +34,35 @@ public struct SidebarView: View {
             Task { for folder in folders { await model.addProject(path: folder.path) } }
             return true
         }
+    }
+}
+
+/// The brand row at the top (6.1.1): the mark 20 wide and the wordmark, 36 high, the
+/// mark's hole the app's status light. Its accessible name is "LOW" and its value the light
+/// in words. Seam S2 draws the mark and the word plainly; the MAC lane draws the row of
+/// 6.1.1 with its light, and the launch animation docks into it.
+struct BrandRow: View {
+    let model: AppModel
+    @Environment(\.look) private var look
+
+    /// Role, name and value (8.3).
+    static func descriptor(_ light: BrandLight) -> A11yDescriptor {
+        A11yDescriptor(.status, A11y.brand, value: light.words ?? "")
+    }
+
+    var body: some View {
+        HStack(spacing: Tokens.Space.sp6) {
+            BrandMark()
+                .fill(look.color(.textStrong), style: Brand.fill)
+                .frame(width: 20, height: 20 * Brand.aspect)
+            Text("low")
+                .font(look.font(.uiStrong))
+                .foregroundStyle(look.color(.textStrong))
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Tokens.Space.sp8)
+        .frame(height: 36)
+        .accessibility(Self.descriptor(model.sidebar.brandLight), grouping: .combine)
     }
 }
 

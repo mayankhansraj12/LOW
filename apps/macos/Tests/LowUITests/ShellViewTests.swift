@@ -67,9 +67,11 @@ private func app(_ client: any LowClient, now date: Date) async -> AppModel {
 }
 
 /// The sidebar's top, list role and foot, around the rows between.
-private func sidebar(_ rows: [String], newSession: String = "button | New session") -> [String] {
+private func sidebar(
+    _ rows: [String], newSession: String = "button | New session", light: String = "status | LOW"
+) -> [String] {
     [
-        newSession, "text field | Search sessions",
+        light, newSession, "text field | Search sessions",
         "button with menu | Filter sessions | Grouped by project", "list | Sessions",
     ]
         + rows + [localModel, "button | Local models", "button | Usage", "button | Settings"]
@@ -81,6 +83,9 @@ private let localModel =
     "button | Local model granite-4.2-3b | Stopped, starts when a session needs it"
 
 private let noSession = ["toggle button | Sidebar | pressed", "text | LOW"]
+
+/// The brand row while two sessions wait for the user (the light's words, 6.1.1).
+private let needYou = "status | LOW | 2 sessions need you"
 
 @MainActor
 @Suite("Shell: the workspace's outline, states, menus and the palette's routes")
@@ -164,7 +169,7 @@ struct ShellViewTests {
                     "row | Upgrade dependencies | Finished, 6 files changed, notes-site, 2h",
                     "row | Draft the changelog | Failed, model ran out of memory, notes-site, 2m",
                     "row | Tidy the readme | Idle, notes-site, 3d",
-                ]) + noSession + pick + ["button | New session"])
+                ], light: needYou) + noSession + pick + ["button | New session"])
         // The engine down: the error banner, every row Disconnected, nothing to start.
         app.apply([.disconnected(reason: "gone", stderrTail: [])])
         #expect(
@@ -181,7 +186,7 @@ struct ShellViewTests {
                         "row | Upgrade dependencies | Disconnected, notes-site, 2h",
                         "row | Draft the changelog | Disconnected, notes-site, 2m",
                         "row | Tidy the readme | Disconnected, notes-site, 3d",
-                    ], newSession: "button | New session | disabled")
+                    ], newSession: "button | New session | disabled", light: needYou)
                 + noSession + pick + ["button | New session | disabled"])
     }
 

@@ -1117,6 +1117,7 @@ fn outline<S>(h: &Harness<'_, S>) -> String {
 }
 
 const OUTLINE_NO_PROJECTS: &str = "\
+Status LOW
 Button New session
 TextInput Search sessions
 Button Filter sessions = Grouped by project
@@ -1134,6 +1135,7 @@ Label = LOW works inside a folder: it reads, edits and runs code there. You can 
 Button Add a project…";
 
 const OUTLINE_ONE_IDLE_SESSION: &str = "\
+Status LOW
 Button New session
 TextInput Search sessions
 Button Filter sessions = Grouped by project
@@ -1150,6 +1152,7 @@ Label = Start a session in api-server
 Button New session";
 
 const OUTLINE_EVERY_STATE: &str = "\
+Status LOW = 2 sessions need you
 Button New session
 TextInput Search sessions
 Button Filter sessions = Grouped by project

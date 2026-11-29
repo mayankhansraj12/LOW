@@ -47,6 +47,9 @@ pub mod names {
     pub const YOU: &str = "You";
     /// An assistant message.
     pub const LOW: &str = "LOW";
+    /// The sidebar's brand row (a status): its value is the light in words
+    /// (`low_view::brand::Light::words`).
+    pub const BRAND: &str = LOW;
     pub const REASONING: &str = "Reasoning";
     /// A tool row.
     pub const TOOL: &str = "{verb} {argument}";

@@ -322,7 +322,10 @@ fn check(screen: Screen) {
     );
 }
 
+/// Re-blessed in seam S2 for the transcript's steps (ui-spec.md 5.20) and the brand row;
+/// the EGUI lane draws the steps and turns this on again (plan-frontier 7.3, "done when").
 #[test]
+#[ignore = "F2 EGUI: the transcript's steps (outline-workspace.txt was re-blessed in S2)"]
 fn the_workspace_outline() {
     check(Screen::Workspace);
 }

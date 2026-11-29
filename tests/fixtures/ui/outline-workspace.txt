@@ -12,6 +12,7 @@
 # the dialog alone.
 
 # Sidebar
+status LOW
 button New session
 text-field Search sessions
 menu-button Filter sessions
@@ -43,15 +44,16 @@ button Changes
 toggle Inspector
 menu-button More actions
 
-# Chat area: the transcript, then the dock
+# Chat area: the transcript as steps (low_view::group::steps; steps.json's "workspace"
+# case): a step line is a button named by its title; finished steps are folded, the live
+# one shows its trace rows. Then the dock.
 list Conversation
   item You
-  button Explored
-  button Reasoning
+  button Explored 2 files, 1 search
   item LOW
-  button edit src/lexer.rs
-  button bash cargo test parser
+  button The lexer's peek() calls next() to fill its buffer, and next() skips a comment…
   item LOW
+  button The fix works: the newline now comes before the next identifier
   button edit tests/parser.rs
   group Approval needed: edit tests/parser.rs
     text-area Diff of tests/parser.rs

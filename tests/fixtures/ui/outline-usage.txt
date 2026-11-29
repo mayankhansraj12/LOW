@@ -4,6 +4,7 @@
 # the page to this outline; neither app is checked against it until they land.
 
 # Sidebar
+status LOW
 button New session
 text-field Search sessions
 menu-button Filter sessions

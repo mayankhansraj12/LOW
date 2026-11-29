@@ -454,6 +454,62 @@ fn simplify(mut pts: Vec<[f32; 2]>) -> Vec<[f32; 2]> {
     pts
 }
 
+// ---------------------------------------------------------------------------------------
+// The status light (ui-spec.md 6.1.1, 5.9)
+
+/// The mark's hole as the app's status light, in the sidebar's brand row and the terminal
+/// header: a ring at rest, filled `accent` while a session works, `warning` while one
+/// needs the user, `error` after a failure not yet seen. Needing the user wins over a
+/// failure, and a failure over work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Light {
+    Rest,
+    /// This many sessions work (starting, running or queued for a local model).
+    Working(usize),
+    /// This many wait for an approval or an answer.
+    NeedsYou(usize),
+    /// This many ended their last turn with an error the user has not seen.
+    Failed(usize),
+}
+
+impl Light {
+    /// The light for the sessions' states (the sidebar rows').
+    pub fn of(statuses: impl IntoIterator<Item = low_types::SessionStatus>) -> Light {
+        use low_types::SessionStatus as S;
+        let (mut working, mut needs, mut failed) = (0, 0, 0);
+        for s in statuses {
+            match s {
+                S::NeedsApproval | S::Asked => needs += 1,
+                S::Failed => failed += 1,
+                S::Starting | S::Running | S::Queued => working += 1,
+                S::Idle | S::Finished => {}
+            }
+        }
+        match (needs, failed, working) {
+            (n, _, _) if n > 0 => Light::NeedsYou(n),
+            (_, n, _) if n > 0 => Light::Failed(n),
+            (_, _, n) if n > 0 => Light::Working(n),
+            _ => Light::Rest,
+        }
+    }
+
+    /// The brand row's accessible value (its name is "LOW", ui-spec.md 8.3): "1 session
+    /// needs you", "2 sessions working", "1 session failed"; `None` at rest.
+    pub fn words(self) -> Option<String> {
+        let sessions = |n: usize| match n {
+            1 => "1 session".to_string(),
+            n => format!("{n} sessions"),
+        };
+        match self {
+            Light::Rest => None,
+            Light::Working(n) => Some(format!("{} working", sessions(n))),
+            Light::NeedsYou(1) => Some("1 session needs you".into()),
+            Light::NeedsYou(n) => Some(format!("{} need you", sessions(n))),
+            Light::Failed(n) => Some(format!("{} failed", sessions(n))),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -536,5 +592,34 @@ mod tests {
             }
         }
         assert!(checked > 20_000);
+    }
+
+    #[test]
+    fn the_light_says_who_needs_you_first_then_failures_then_work() {
+        use low_types::SessionStatus as S;
+        assert_eq!(Light::of([S::Idle, S::Finished]), Light::Rest);
+        assert_eq!(Light::of([S::Running, S::Queued]), Light::Working(2));
+        assert_eq!(Light::of([S::Running, S::Failed]), Light::Failed(1));
+        assert_eq!(
+            Light::of([S::Running, S::Failed, S::Asked]),
+            Light::NeedsYou(1)
+        );
+        assert_eq!(Light::Rest.words(), None);
+        assert_eq!(
+            Light::NeedsYou(1).words().as_deref(),
+            Some("1 session needs you")
+        );
+        assert_eq!(
+            Light::NeedsYou(2).words().as_deref(),
+            Some("2 sessions need you")
+        );
+        assert_eq!(
+            Light::Working(2).words().as_deref(),
+            Some("2 sessions working")
+        );
+        assert_eq!(
+            Light::Failed(1).words().as_deref(),
+            Some("1 session failed")
+        );
     }
 }

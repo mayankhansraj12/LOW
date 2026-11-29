@@ -49,6 +49,9 @@ public enum A11y {
     public static let you = "You"
     /// Assistant message.
     public static let low = "LOW"
+    /// The sidebar's brand row (a status): its value is the light in words
+    /// (`BrandLight.words`).
+    public static let brand = low
     /// Reasoning row.
     public static let reasoning = "Reasoning"
     /// Tool row.
