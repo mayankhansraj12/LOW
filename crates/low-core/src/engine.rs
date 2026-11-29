@@ -449,6 +449,9 @@ struct Engine {
     next_request: u64,
     stats: SessionStats,
     todos: Vec<Todo>,
+    /// The user's edit of the list while a turn runs (`Op::EditTodos`): it is applied at
+    /// the next step boundary (with the tool results), or when the turn ends.
+    edited_todos: Option<Vec<Todo>>,
     live: Option<LiveTurn>,
     pending: Vec<Pending>,
     busy: bool,
@@ -877,6 +880,7 @@ impl Engine {
             next_request: 1,
             stats: SessionStats::default(),
             todos: Vec::new(),
+            edited_todos: None,
             live: None,
             pending: Vec::new(),
             busy: false,
@@ -1398,6 +1402,10 @@ impl Engine {
 
     async fn run(mut self) {
         while !self.shutdown {
+            // An edit that came while a turn ran and found no step boundary before its end.
+            if let Some(todos) = self.edited_todos.take() {
+                self.edit_todos(todos);
+            }
             let next = if self.held {
                 None
             } else {
@@ -1448,6 +1456,8 @@ impl Engine {
             Op::FileDiff { path } => self.file_diff(&path),
             Op::RewindPreview { to } => self.rewind_preview(to),
             Op::Unqueue { id } => self.unqueue(id),
+            // The newest list wins; it goes in at the next step boundary.
+            Op::EditTodos { todos } => self.edited_todos = Some(todos),
             // A pre-warm while a turn runs is pointless: the turn reads the prefix itself.
             Op::Interrupt | Op::Approval { .. } | Op::AskAnswer { .. } | Op::Prewarm => {}
             other => {
@@ -1587,12 +1597,8 @@ impl Engine {
                 files,
             } => self.rewind(to, conversation, files),
             Op::RevertFile { path } => self.revert_file(&path),
-            // Seam S3: the CORE lane applies these (plan-frontier 5.2, 7.4).
-            Op::RevertHunks { path, .. } => self.notice(
-                Level::Warn,
-                format!("reverting single hunks of {path} is not supported yet"),
-            ),
-            Op::EditTodos { .. } => {}
+            Op::RevertHunks { path, rev, hunks } => self.revert_hunks(&path, &rev, &hunks),
+            Op::EditTodos { todos } => self.edit_todos(todos),
             Op::FileDiff { path } => self.file_diff(&path),
             Op::RewindPreview { to } => self.rewind_preview(to),
             Op::Unqueue { id } => self.unqueue(id),
@@ -2100,6 +2106,113 @@ impl Engine {
             Level::Info,
             format!("reverted {shown} to its state before this session"),
         );
+    }
+
+    /// `Op::RevertHunks`: undo some hunks of a changed file's diff, the one made when the
+    /// file was at `rev`. A file that changed since is left alone: the user is told, and
+    /// gets the list and the diff again.
+    fn revert_hunks(&mut self, path: &str, rev: &str, hunks: &[u32]) {
+        let full = tools::resolve(&self.cfg.cwd, path);
+        let shown = tools::display(&full, &self.cfg.cwd);
+        let Some(file) = self.changed(&full) else {
+            self.notice(
+                Level::Warn,
+                format!("{shown} has no changes from this session to revert"),
+            );
+            return;
+        };
+        let now = crate::changes::current(&full);
+        if crate::changes::rev(now.as_deref()) != rev {
+            self.notice(
+                Level::Warn,
+                format!("{shown} changed since its diff was made; nothing was reverted"),
+            );
+            let files = self.change_summaries();
+            self.emit(Event::Changes { files });
+            self.file_diff(&shown);
+            return;
+        }
+        let store = self.snapshot_dir();
+        let before = match crate::changes::stored(&store, file.base.as_deref()) {
+            Ok(b) => b,
+            Err(e) => {
+                self.notice(Level::Error, format!("cannot revert {shown}: {e}"));
+                return;
+            }
+        };
+        let undone = match crate::changes::revert_hunks(before.as_deref(), now.as_deref(), hunks) {
+            Ok(u) => u,
+            Err(e) => {
+                self.notice(Level::Warn, format!("cannot revert hunks of {shown}: {e}"));
+                return;
+            }
+        };
+        // Back to where the session found it: a revert of the whole file.
+        let whole = match &before {
+            Some(b) => undone.content == *b,
+            None => undone.content.is_empty(),
+        };
+        let lines = crate::changes::lines_words(&undone.lines);
+        // What is there now is saved first, so a rewind past this revert brings it back.
+        let done = crate::changes::save(&store, &full).and_then(|pre| {
+            let content = if whole {
+                before.as_deref()
+            } else {
+                Some(undone.content.as_slice())
+            };
+            crate::changes::put_back(&full, content)?;
+            Ok(pre)
+        });
+        let pre = match done {
+            Ok(pre) => pre,
+            Err(e) => {
+                self.notice(Level::Error, format!("cannot revert {shown}: {e}"));
+                return;
+            }
+        };
+        self.tool_state
+            .lock()
+            .unwrap()
+            .changes
+            .push(crate::tools::FileChange {
+                path: full.clone(),
+                pre,
+                call_id: "revert".into(),
+                revert: whole,
+            });
+        self.forget_reads(&full);
+        self.log_changes();
+        self.ctx.queue_reminder(format!(
+            "The user reverted {lines} of {shown}. Read it again before you edit it."
+        ));
+        if whole {
+            self.emit(Event::FileReverted {
+                path: shown.clone(),
+            });
+        } else {
+            let files = self.change_summaries();
+            self.emit(Event::Changes { files });
+            self.file_diff(&shown);
+        }
+        self.notice(Level::Info, format!("reverted {lines} of {shown}"));
+    }
+
+    /// `Op::EditTodos`: the user's list replaces the model's; new items are numbered, and
+    /// the model hears of it with its next request.
+    fn edit_todos(&mut self, mut todos: Vec<Todo>) {
+        crate::tools::todo_number(&mut todos, &self.todos);
+        if todos == self.todos {
+            return;
+        }
+        self.tool_state.lock().unwrap().todos = todos.clone();
+        self.todos = todos.clone();
+        let list = crate::tools::todo_render(&todos);
+        self.ctx.queue_reminder(if list.is_empty() {
+            "The user cleared the todo list.".to_string()
+        } else {
+            format!("The user edited the todo list:\n{list}")
+        });
+        self.emit(Event::Todos { todos });
     }
 
     /// `Op::FileDiff`: a changed file from before the session first changed it to now.
@@ -3476,6 +3589,10 @@ impl Engine {
                 self.ctx.queue_reminder(NARRATE_NUDGE);
                 quiet = 0;
                 nudged += 1;
+            }
+            // The step's boundary: the user's edit of the plan rides with its results.
+            if let Some(todos) = self.edited_todos.take() {
+                self.edit_todos(todos);
             }
             let item = self.ctx.push_tool_results(results);
             self.emit(Event::ItemCommitted(item));
