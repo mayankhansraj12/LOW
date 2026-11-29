@@ -4,9 +4,10 @@
 //!
 //! - A scripted model ([`serve`]) on 127.0.0.1 answers like an OpenAI-compatible server
 //!   that reads the prompt for a while (`prompt_progress`) and then streams its reply word
-//!   by word, so the redraws a second while reading and while streaming can be counted.
+//!   by word, so the reading updates and the redraws a second while streaming can be
+//!   counted.
 //! - The first session sends a message and the reply is read and streamed: the frames
-//!   drawn in each phase give `read_redraws_per_s` and `stream_redraws_per_s`.
+//!   drawn in each phase give `read_updates_per_s` and `stream_redraws_per_s`.
 //! - Then the workspace is held still for two seconds (the fields `idle_frames_2s`,
 //!   `input_frames_2s` and `idle_causes`), and each case asked for with `--case` is put on
 //!   screen ([`Case`]), settled, and held still for two seconds.
@@ -19,8 +20,8 @@
 //!   animation leaves it (none yet: `launch_ms` 0, `launch_live` 0).
 //! - `stream_layouts_per_s` counts the frames that laid out streamed text, apart from the
 //!   frames the follow glide and the working indicator draw between them
-//!   (`stream_redraws_per_s`); `read_redraws_per_s` counts the frames that showed a new
-//!   reading value, apart from the indicator's.
+//!   (`stream_redraws_per_s`, reported with no limit); `read_updates_per_s` counts the
+//!   frames that showed a new reading value, apart from the indicator's.
 
 use crate::shell::Shell;
 use crate::ui::theme;
@@ -683,7 +684,7 @@ impl Driver {
             memory_mb: self.memory_mb.map(round1),
             stream_redraws_per_s: self.stream.per_second().map(round1),
             stream_layouts_per_s: self.layouts.per_second().map(round1),
-            read_redraws_per_s: self.read.per_second().map(round1),
+            read_updates_per_s: self.read.per_second().map(round1),
             low_memory_shadows: self.low_memory_shadows,
             frame_ms_p95: Some(round2(p95(&self.frame_ms))),
             // No launch animation yet: it takes nothing and leaves nothing live.

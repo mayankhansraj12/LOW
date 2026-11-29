@@ -20,13 +20,13 @@ use serde::{Deserialize, Serialize};
 
 /// How long each case is held still, in seconds.
 pub const IDLE_WINDOW_SECS: u32 = 2;
-/// The most redraws a second while a scripted reply streams.
-pub const STREAM_MAX_PER_SEC: f64 = 30.0;
 /// The most text layouts a second while a scripted reply streams (`[motion] stream_fps`).
 pub const STREAM_LAYOUTS_MAX_PER_SEC: f64 = 30.0;
 /// The longest the launch animation may take, in milliseconds (`[motion] intro_max_ms`).
 pub const LAUNCH_MAX_MS: f64 = 2200.0;
-/// The most redraws a second while a scripted prompt is read (the reading progress).
+/// The most times a second the reading progress shows a new value while a scripted prompt
+/// is read (`[motion] spinner_fps_reading`). Frames the working indicator draws between
+/// them are not counted.
 pub const READ_MAX_PER_SEC: f64 = 4.0;
 
 /// A screen the self-test holds still and counts what is drawn on (ui-spec.md 10.5).
@@ -133,16 +133,19 @@ pub struct Report {
     /// The app's memory with one session open (egui: resident set; macOS: footprint).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_mb: Option<f64>,
-    /// Redraws a second while the scripted reply streamed; at most [`STREAM_MAX_PER_SEC`].
+    /// Redraws a second while the scripted reply streamed: the text, the follow glide and
+    /// the working indicator together. Reported, with no limit: the motion system may draw
+    /// at the display's rate, and the text's own limit is [`STREAM_LAYOUTS_MAX_PER_SEC`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stream_redraws_per_s: Option<f64>,
     /// Text layouts a second while the scripted reply streamed; at most
     /// [`STREAM_LAYOUTS_MAX_PER_SEC`]. Between layouts the ink edge may still move.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stream_layouts_per_s: Option<f64>,
-    /// Redraws a second while the scripted prompt was read; at most [`READ_MAX_PER_SEC`].
+    /// New reading values shown a second while the scripted prompt was read; at most
+    /// [`READ_MAX_PER_SEC`]. The indicator's frames between them are not counted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub read_redraws_per_s: Option<f64>,
+    pub read_updates_per_s: Option<f64>,
     /// Shadows drawn in low-memory mode; 0 to pass.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub low_memory_shadows: Option<u32>,
@@ -181,13 +184,6 @@ impl Report {
                 ));
             }
         }
-        if let Some(n) = self.stream_redraws_per_s
-            && n > STREAM_MAX_PER_SEC
-        {
-            out.push(format!(
-                "{n:.1} redraws a second while streaming (at most {STREAM_MAX_PER_SEC})"
-            ));
-        }
         if let Some(n) = self.stream_layouts_per_s
             && n > STREAM_LAYOUTS_MAX_PER_SEC
         {
@@ -195,11 +191,11 @@ impl Report {
                 "{n:.1} text layouts a second while streaming (at most {STREAM_LAYOUTS_MAX_PER_SEC})"
             ));
         }
-        if let Some(n) = self.read_redraws_per_s
+        if let Some(n) = self.read_updates_per_s
             && n > READ_MAX_PER_SEC
         {
             out.push(format!(
-                "{n:.1} redraws a second while reading (at most {READ_MAX_PER_SEC})"
+                "{n:.1} reading updates a second (at most {READ_MAX_PER_SEC})"
             ));
         }
         if let Some(n) = self.low_memory_shadows
@@ -279,6 +275,7 @@ mod tests {
         let m = &crate::Tokens::get().motion;
         assert_eq!(STREAM_LAYOUTS_MAX_PER_SEC, f64::from(m.stream_fps));
         assert_eq!(LAUNCH_MAX_MS, f64::from(m.intro_max_ms));
+        assert_eq!(READ_MAX_PER_SEC, f64::from(m.spinner_fps_reading));
     }
 
     #[test]
@@ -288,7 +285,7 @@ mod tests {
         r.cases[2].problem = Some("the screen did not appear".into());
         r.stream_redraws_per_s = Some(41.0);
         r.stream_layouts_per_s = Some(31.0);
-        r.read_redraws_per_s = Some(4.0);
+        r.read_updates_per_s = Some(4.5);
         r.low_memory_shadows = Some(2);
         r.launch_ms = Some(2300.0);
         r.launch_live = Some(1);
@@ -299,8 +296,8 @@ mod tests {
             [
                 "terminal: 3 drawn in 2 idle seconds",
                 "models: the screen did not appear",
-                "41.0 redraws a second while streaming (at most 30)",
                 "31.0 text layouts a second while streaming (at most 30)",
+                "4.5 reading updates a second (at most 4)",
                 "2 shadows drawn in low-memory mode",
                 "the launch took 2300 ms (at most 2200)",
                 "1 animations still live after the launch",
