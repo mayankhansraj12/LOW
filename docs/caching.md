@@ -52,7 +52,8 @@ end off, and everything before the cut stays cached.
 Changing the effort at the top of a request makes the provider read the whole
 conversation again (Anthropic documents it, and OpenAI's guide says the same of
 `reasoning.effort`). So inside an epoch, LOW sends the change as a **control message**
-right after your next message, and the top stays as it was:
+just before your next message, and the top stays as it was. It stays in that place in
+every later request, so the conversation is replayed exactly as it was sent:
 
 | Route | Control message | Models |
 |---|---|---|

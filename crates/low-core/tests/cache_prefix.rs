@@ -547,27 +547,28 @@ mod cache_prefix {
                 }
             }
         }
-        // The effort change rides in the list; the top keeps the epoch's effort.
+        // The effort change rides in the list, just before the message it applies to
+        // (OpenAI: "before the next user message"); the top keeps the epoch's effort.
         let tail =
             &list_of(route, &seen[EFFORT].body)[list_of(route, &seen[EFFORT - 1].body).len()..];
-        match route {
+        let at = match route {
             Route::Responses => {
                 assert_eq!(seen[EFFORT].body["reasoning"]["effort"], "medium");
-                assert!(
-                    tail.iter().any(|i| i["type"] == "configuration_update"
-                        && i["reasoning"]["effort"] == "low"),
-                    "{tail:?}"
-                );
+                tail.iter().position(|i| {
+                    i["type"] == "configuration_update" && i["reasoning"]["effort"] == "low"
+                })
             }
             Route::Anthropic => {
                 assert_eq!(seen[EFFORT].body["output_config"]["effort"], "high");
-                assert!(
-                    tail.iter()
-                        .any(|m| m["role"] == "system" && m["output_config"]["effort"] == "low"),
-                    "{tail:?}"
-                );
+                tail.iter()
+                    .position(|m| m["role"] == "system" && m["output_config"]["effort"] == "low")
             }
-        }
+        };
+        let at = at.unwrap_or_else(|| panic!("no control item in {tail:?}"));
+        assert_eq!(tail[at + 1]["role"], "user", "{tail:?}");
+        let new_input = |v: &Value| v.to_string().contains("quickly now");
+        assert!(new_input(&tail[at + 1]), "{tail:?}");
+        assert!(!tail[..at].iter().any(new_input), "{tail:?}");
         // What the server wrote reaches the usage events, request by request.
         let told: Vec<Usage> = events
             .iter()

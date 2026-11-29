@@ -2646,7 +2646,7 @@ impl Engine {
 
     /// The control message that brings the epoch to the session's effort, when the model
     /// works at another one and the change can ride ([`Self::effort_rides`]). Placed right
-    /// after a user message, it applies to the answer to it.
+    /// before a user message, it applies to the answer to it and every later one.
     fn effort_control(&self) -> Option<Control> {
         let frozen = self.ctx.epoch().effort.as_ref()?;
         let level = self.reasoning?;
@@ -3246,6 +3246,10 @@ impl Engine {
         self.note_tool_changes();
 
         let mentioned = self.expand_mentions(&text).await;
+        // An effort change rides just before the message it applies to (OpenAI's
+        // `configuration_update` guide; Claude applies it from the next turn with new
+        // input, which is this one), so replay finds it in its original position.
+        let control = self.effort_control().map(|c| self.ctx.push_control(c));
         let item = self.ctx.push_user_shown(mentioned.text, mentioned.shown);
         let n_changes = self.tool_state.lock().unwrap().changes.len();
         self.checkpoints.push((item.id, n_changes));
@@ -3260,11 +3264,10 @@ impl Engine {
             self.log(crate::session::Record::Title { title: t });
         }
         let turn = self.ctx.turn;
-        self.emit(Event::ItemCommitted(item));
-        if let Some(c) = self.effort_control() {
-            let control = self.ctx.push_control(c);
+        if let Some(control) = control {
             self.emit(Event::ItemCommitted(control));
         }
+        self.emit(Event::ItemCommitted(item));
         // What the mentions attached, or why not, under the message.
         for (level, text) in mentioned.notices {
             self.notice(level, text);

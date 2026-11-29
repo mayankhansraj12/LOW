@@ -952,7 +952,7 @@ mod usage_record {
     }
 
     /// On a model that takes per-message effort, a change rides as a control message right
-    /// after the next user message: the top-level effort stays as the epoch froze it, and
+    /// before the next user message: the top-level effort stays as the epoch froze it, and
     /// every earlier message is sent as it was.
     #[tokio::test]
     async fn an_effort_change_rides_as_a_control_message_and_keeps_the_prefix() {
@@ -1006,13 +1006,14 @@ mod usage_record {
         );
         let m1 = &reqs[1].messages;
         assert_eq!(m1.len(), 4);
-        assert_eq!(m1[2].role, Role::User);
         assert_eq!(
-            m1[3].control,
+            m1[2].control,
             Some(Control::Effort {
                 level: ReasoningLevel::Low
             })
         );
+        assert_eq!(m1[3].role, Role::User);
+        assert!(!m1[3].is_control());
         for w in reqs.windows(2) {
             assert_eq!(w[0].messages[..], w[1].messages[..w[0].messages.len()]);
         }

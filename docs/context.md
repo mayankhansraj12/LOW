@@ -32,7 +32,7 @@ every project, session and day, so one cache entry serves them all. The second h
 environment line (working directory, OS, shell, date), extra instructions and memory. What
 reasoning shows (`[ui] reasoning`), the cache lifetimes (`[cache]`) and the top-level
 effort are fixed for the epoch too. An effort change inside it rides as a control message
-after the next user message, on the models that take one; elsewhere it changes the top of
+just before the next user message, on the models that take one; elsewhere it changes the top of
 the request, and LOW says once that the conversation will be read again.
 
 Notes for the model, such as a permission-mode change, a new pin, a line added to
