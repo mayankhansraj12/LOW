@@ -72,6 +72,10 @@ impl Tool for Bash {
             "cwd": {"type": "string", "description": "Directory to run in (default: working directory)"}
         });
         if profile == Profile::Full {
+            properties["description"] = json!({
+                "type": "string",
+                "description": "What this command does, 5 to 10 words, active voice (\"Run the parser tests\"). The user sees it in place of the command."
+            });
             properties["outside_sandbox"] = json!({
                 "type": "boolean",
                 "description": "Run outside the OS sandbox, which keeps commands from writing outside the project and from using the network. The user is asked every time; use it only when the sandbox stopped something the task needs."
@@ -93,6 +97,9 @@ impl Tool for Bash {
             .and_then(Value::as_str)
             .map(|d| vec![resolve(cwd, d)])
             .unwrap_or_default()
+    }
+    fn label(&self, input: &Value) -> Option<String> {
+        super::label_of(input.get("description").and_then(Value::as_str)?)
     }
     fn preview(&self, input: &Value, _cx: &ToolCx) -> Option<(PreviewKind, String)> {
         Some((
@@ -396,6 +403,37 @@ mod strip_tests {
 mod tests {
     use super::*;
     use crate::tools::testutil::{cx, tempdir};
+
+    #[test]
+    fn a_command_is_labelled_by_its_description() {
+        let full = Bash.spec(Profile::Full).input_schema;
+        assert!(
+            full["properties"]["description"]["description"]
+                .as_str()
+                .unwrap()
+                .starts_with("What this command does, 5 to 10 words")
+        );
+        assert_eq!(
+            full["required"],
+            json!(["command"]),
+            "the label is optional"
+        );
+        let lean = Bash.spec(Profile::Lean).input_schema;
+        assert!(lean["properties"].get("description").is_none());
+        let call =
+            json!({"command": "cargo test -p parser", "description": "  Run the\nparser tests "});
+        assert_eq!(Bash.label(&call).as_deref(), Some("Run the parser tests"));
+        assert_eq!(
+            Bash.label(&json!({"command": "ls", "description": " "})),
+            None
+        );
+        assert_eq!(Bash.label(&json!({"command": "ls"})), None);
+        let long = "word ".repeat(40);
+        let cut = Bash
+            .label(&json!({"command": "ls", "description": long}))
+            .unwrap();
+        assert!(cut.ends_with("word…") && cut.chars().count() <= 80, "{cut}");
+    }
 
     #[tokio::test]
     async fn runs_commands_reports_exit_codes_and_scrubs_secrets() {

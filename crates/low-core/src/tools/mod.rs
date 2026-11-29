@@ -208,6 +208,11 @@ pub trait Tool: Send + Sync {
     fn title(&self, input: &Value) -> String {
         low_types::tool_title(self.name(), input)
     }
+    /// What the model said the call does, in its own words ("Run the parser tests"): the
+    /// row's label, with the title under it. `None` for a tool that takes no such words.
+    fn label(&self, _input: &Value) -> Option<String> {
+        None
+    }
     /// Paths this call touches, for the permission path guard.
     fn paths(&self, _input: &Value, _cwd: &Path) -> Vec<PathBuf> {
         Vec::new()
@@ -269,6 +274,26 @@ pub fn registry() -> Vec<Arc<dyn Tool>> {
     ];
     v.sort_by(|a, b| a.name().cmp(b.name()));
     v
+}
+
+/// The longest label kept, in characters; a longer one is cut at a word, with "…".
+pub const LABEL_CHARS: usize = 80;
+
+/// `text` as a call's label: one line, trimmed, at most [`LABEL_CHARS`]; `None` when empty.
+pub fn label_of(text: &str) -> Option<String> {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.is_empty() {
+        return None;
+    }
+    if line.chars().count() <= LABEL_CHARS {
+        return Some(line);
+    }
+    let cut: String = line.chars().take(LABEL_CHARS - 1).collect();
+    let cut = match cut.rfind(' ') {
+        Some(i) if i > LABEL_CHARS / 2 => &cut[..i],
+        _ => &cut[..],
+    };
+    Some(format!("{}…", cut.trim_end()))
 }
 
 pub fn specs(tools: &[Arc<dyn Tool>], profile: Profile) -> Vec<ToolSpec> {
