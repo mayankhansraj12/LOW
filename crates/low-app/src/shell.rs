@@ -488,6 +488,10 @@ impl Shell {
                 v.ui.apply(&e);
                 v.term.apply(&e);
             }
+            // Text or reading progress that came too soon after the last is drawn when due.
+            if let Some(d) = v.feed.held() {
+                ctx.request_repaint_after(d);
+            }
             if v.ui.state.model != v.plan_for {
                 switched.push((id.clone(), v.ui.state.model.clone()));
             }

@@ -3,7 +3,8 @@
 //! - Host events and effect results go into one inbox and wake the window. Status changes
 //!   of sessions wake it at most 4 times a second.
 //! - Each open session's events are held in its own [`Feed`]. Only the session on screen
-//!   wakes the window: streamed text at most every 33 ms, anything else at once. A session
+//!   wakes the window: streamed text at most every 33 ms, anything else at once. Frames the
+//!   window draws for its own motion in between leave that text waiting. A session
 //!   in the background keeps running and its events wait, with consecutive text merged,
 //!   until it is shown or the window draws for another reason.
 
@@ -177,11 +178,13 @@ pub struct Feed {
     stream_frame_us: AtomicU64,
 }
 
-/// When the window last took the events (a frame), and the frame asked for since.
+/// When the window last took events, the frame asked for since, and when the events a
+/// frame left waiting are due.
 #[derive(Default)]
 struct Frames {
     taken: Option<Instant>,
     asked: Option<Instant>,
+    held: Option<Instant>,
 }
 
 impl Feed {
@@ -229,8 +232,8 @@ impl Feed {
     }
 
     /// [`Feed::push`] at a given time. Anything but streamed text is drawn at once.
-    /// Streamed text is drawn no sooner than [`Feed::stream_frame`] after the last frame
-    /// (ui-spec.md 7.6), counted from that frame rather than from the text, and one request
+    /// Streamed text is drawn no sooner than [`Feed::stream_frame`] after the events were
+    /// last taken (ui-spec.md 7.6), counted from that frame rather than from the text, and one request
     /// covers all the text that arrives before the frame it asked for.
     pub fn push_at(&self, ev: Event, now: Instant) -> Option<Duration> {
         let delta = is_delta(&ev);
@@ -264,15 +267,48 @@ impl Feed {
         self.take_at(Instant::now())
     }
 
-    /// [`Feed::take`] at a given time: the window draws a frame now.
+    /// [`Feed::take`] at a given time: the window draws a frame now. On screen, streamed
+    /// text and reading progress are taken no sooner than their frame after the events
+    /// last taken, however often the window draws for its own motion (the follow glide,
+    /// the working indicator): those frames reuse the text laid out. Anything else takes
+    /// the whole queue at once, in order. [`Feed::held`] says when what waits is due.
     pub fn take_at(&self, now: Instant) -> Vec<Event> {
+        let mut queue = self.queue.lock().unwrap();
         let mut f = self.frames.lock().unwrap();
-        f.taken = Some(now);
         if f.asked.is_some_and(|a| a <= now) {
             f.asked = None;
         }
-        drop(f);
-        std::mem::take(&mut *self.queue.lock().unwrap())
+        f.held = None;
+        if queue.is_empty() {
+            return Vec::new();
+        }
+        if self.visible.load(Ordering::Relaxed)
+            && queue.iter().all(is_delta)
+            && let Some(taken) = f.taken
+        {
+            let reading = queue.iter().all(|e| matches!(e, Event::ReadProgress(_)));
+            let frame = if reading {
+                read_frame()
+            } else {
+                self.stream_frame()
+            };
+            if now < taken + frame {
+                f.held = Some(taken + frame);
+                return Vec::new();
+            }
+        }
+        f.taken = Some(now);
+        std::mem::take(&mut *queue)
+    }
+
+    /// How long until the events the last take left waiting are due; `None` when none wait.
+    pub fn held(&self) -> Option<Duration> {
+        self.held_at(Instant::now())
+    }
+
+    pub fn held_at(&self, now: Instant) -> Option<Duration> {
+        let due = self.frames.lock().unwrap().held?;
+        Some(due.saturating_duration_since(now))
     }
 
     pub fn set_visible(&self, on: bool) {
@@ -396,6 +432,82 @@ mod tests {
         }
         assert!(frames <= 8, "{frames} frames in 2 s");
         assert!(frames >= 7, "and the progress keeps showing: {frames}");
+    }
+
+    /// A window that draws 60 times a second for its own motion (the follow glide, the
+    /// working indicator) takes streamed text at most 30 times a second and reading
+    /// progress at most 4, and says when what it left waiting is due.
+    #[test]
+    fn frames_for_motion_take_text_and_progress_no_more_often() {
+        let f = Feed::default();
+        f.set_visible(true);
+        let start = Instant::now();
+        let mut text_takes: Vec<Instant> = Vec::new();
+        let mut read_takes = 0u32;
+        for t in 0..4000u64 {
+            let now = start + Duration::from_millis(t);
+            if t < 2000 && t % 10 == 0 {
+                let read = Event::ReadProgress(low_types::ReadProgressInfo {
+                    processed: t as u32,
+                    total: 2000,
+                    cached: 0,
+                    tok_per_s: 100.0,
+                });
+                f.push_at(read, now);
+            }
+            if t >= 2000 && t % 5 == 0 {
+                f.push_at(text(0, "x"), now);
+            }
+            if t % 16 == 0 {
+                let got = f.take_at(now);
+                if got.is_empty() {
+                    if t > 0 {
+                        assert!(f.held_at(now).is_some(), "what waits is due later");
+                    }
+                } else if t < 2000 {
+                    read_takes += 1;
+                } else {
+                    text_takes.push(now);
+                }
+            }
+        }
+        assert!(read_takes <= 8, "{read_takes} reading updates in 2 s");
+        assert!(
+            read_takes >= 6,
+            "and the progress keeps showing: {read_takes}"
+        );
+        for w in text_takes.windows(2) {
+            assert!(w[1] - w[0] >= STREAM_FRAME, "{:?} apart", w[1] - w[0]);
+        }
+        let per_second = text_takes.len() as f64 / 2.0;
+        assert!(per_second <= 30.5, "{per_second} text takes a second");
+        assert!(
+            per_second >= 15.0,
+            "and the text keeps coming: {per_second}"
+        );
+    }
+
+    /// Anything but text and progress is taken at once, with the text before it; a session
+    /// in the background holds nothing back.
+    #[test]
+    fn other_events_and_background_sessions_take_everything() {
+        let f = Feed::default();
+        f.set_visible(true);
+        let t0 = Instant::now();
+        f.push_at(text(0, "a"), t0);
+        assert_eq!(f.take_at(t0).len(), 1);
+        let soon = t0 + Duration::from_millis(5);
+        f.push_at(text(0, "b"), soon);
+        assert!(f.take_at(soon).is_empty(), "too soon after the last text");
+        let due = f.held_at(soon).unwrap();
+        assert!(due <= STREAM_FRAME && due + Duration::from_millis(5) >= STREAM_FRAME);
+        f.push_at(Event::TurnStarted { turn: 1 }, soon);
+        assert_eq!(f.take_at(soon).len(), 2, "the text, then the event");
+        assert_eq!(f.held_at(soon), None);
+        f.set_visible(false);
+        let later = soon + Duration::from_millis(1);
+        f.push_at(text(0, "c"), later);
+        assert_eq!(f.take_at(later).len(), 1, "not on screen: nothing waits");
     }
 
     #[test]
