@@ -207,6 +207,7 @@ impl Shell {
     /// Draw one frame.
     pub fn show(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        crate::ui::motion::Motion::begin_frame(&ctx);
         if !self.started {
             self.started = true;
             self.bus.waker().set(&ctx);
@@ -307,6 +308,8 @@ impl Shell {
             self.title = title;
         }
         crate::ui::end_frame(&ctx);
+        // Last: whether, and when, the next frame is drawn (ui-spec.md 3.8).
+        crate::ui::motion::Motion::end_frame(&ctx);
     }
 
     /// The server log of the session on screen's local model, read again every 2 s while

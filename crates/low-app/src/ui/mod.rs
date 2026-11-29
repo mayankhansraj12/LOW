@@ -20,6 +20,7 @@ pub mod frame;
 pub mod header;
 pub mod icons;
 pub mod inspector;
+pub mod motion;
 pub mod pages;
 pub mod palette;
 pub mod panes;
