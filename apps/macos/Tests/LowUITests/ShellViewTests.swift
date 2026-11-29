@@ -158,18 +158,19 @@ struct ShellViewTests {
         let pick = ["group | Start a session in api-server"]
         #expect(
             WorkspaceOutline.lines(app, keymap: keymap)
-                == sidebar([
-                    "row | api-server, project | 2 need you | expanded",
-                    "row | Fix flaky parser test | Needs approval, edit tests/parser.rs, "
-                        + "api-server, 2m",
-                    "row | Pick a runner | Asked a question, api-server, 5m",
-                    "row | Add retry | Working, Running cargo test, api-server, 10m",
-                    "row | Load the big model | Starting, api-server, 20m",
-                    "row | notes-site, project | expanded",
-                    "row | Upgrade dependencies | Finished, 6 files changed, notes-site, 2h",
-                    "row | Draft the changelog | Failed, model ran out of memory, notes-site, 2m",
-                    "row | Tidy the readme | Idle, notes-site, 3d",
-                ], light: needYou) + noSession + pick + ["button | New session"])
+                == sidebar(
+                    [
+                        "row | api-server, project | 2 need you | expanded",
+                        "row | Fix flaky parser test | Needs approval, edit tests/parser.rs, "
+                            + "api-server, 2m",
+                        "row | Pick a runner | Asked a question, api-server, 5m",
+                        "row | Add retry | Working, Running cargo test, api-server, 10m",
+                        "row | Load the big model | Starting, api-server, 20m",
+                        "row | notes-site, project | expanded",
+                        "row | Upgrade dependencies | Finished, 6 files changed, notes-site, 2h",
+                        "row | Draft the changelog | Failed, model ran out of memory, notes-site, 2m",
+                        "row | Tidy the readme | Idle, notes-site, 3d",
+                    ], light: needYou) + noSession + pick + ["button | New session"])
         // The engine down: the error banner, every row Disconnected, nothing to start.
         app.apply([.disconnected(reason: "gone", stderrTail: [])])
         #expect(
