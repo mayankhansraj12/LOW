@@ -232,6 +232,7 @@ async fn a_full_frame_is_the_terminal_interface_as_a_test_backend_draws_it() {
             prefs_file: paths.state.join("ui.toml"),
             auto_allowed: false,
             gui_available: true,
+            intro: false,
         },
     );
     tui.set_truecolor(true);

@@ -1,6 +1,7 @@
 //! UI preferences LOW keeps in `<state>/ui.toml`, shared by the TUI and the GUI
 //! (separate from the user's own `config.toml`, which LOW never rewrites).
 
+use low_types::IntroSetting;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -10,9 +11,49 @@ pub struct UiPrefs {
     pub theme: Option<String>,
     #[serde(default)]
     pub show_thinking: bool,
+    /// The LOW minor version (`0.9`) whose launch animation was last played, for
+    /// `intro = "once"` (ui-spec.md 6.14): the terminal and the apps share it, so the mark
+    /// assembles once per release wherever it is first seen. Left out until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intro_seen: Option<String>,
+}
+
+/// A LOW version's minor version, which `intro = "once"` plays once for: `0.9.3` and
+/// `0.9.0-beta.1` are `0.9`.
+pub fn minor_version(version: &str) -> &str {
+    let mut dots = version.match_indices('.').map(|(i, _)| i);
+    let _major = dots.next();
+    match dots.next() {
+        Some(second) => &version[..second],
+        None => version.split(['-', '+']).next().unwrap_or(version),
+    }
 }
 
 impl UiPrefs {
+    /// Whether the launch animation is due under `setting` for LOW `version`: always,
+    /// never, or once per minor version ([`UiPrefs::intro_seen`]). The caller still checks
+    /// what rules it out whatever the setting says (ui-spec.md 6.14: `LOW_INTRO=0`, `-p`,
+    /// no terminal, `TERM=dumb`, a resumed session unless `always`, reduce motion, the
+    /// apps' terminal view, a small window; in the apps low-memory mode and `--self-test`).
+    pub fn intro_due(&self, setting: IntroSetting, version: &str) -> bool {
+        match setting {
+            IntroSetting::Always => true,
+            IntroSetting::Never => false,
+            IntroSetting::Once => self.intro_seen.as_deref() != Some(minor_version(version)),
+        }
+    }
+
+    /// Note in `path` that `version`'s launch animation played, leaving the rest as it is.
+    pub fn mark_intro_seen(path: &Path, version: &str) -> std::io::Result<()> {
+        let mut prefs = UiPrefs::load(path);
+        prefs.intro_seen = Some(minor_version(version).to_string());
+        let text = toml::to_string(&prefs).map_err(std::io::Error::other)?;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, text)
+    }
+
     pub fn load(path: &Path) -> Self {
         std::fs::read_to_string(path)
             .ok()
@@ -44,6 +85,7 @@ impl UiPrefs {
             UiPrefs {
                 theme: None,
                 show_thinking: show_thinking_now,
+                intro_seen: None,
             }
         };
         if let Some(name) = theme {
@@ -57,5 +99,35 @@ impl UiPrefs {
             std::fs::create_dir_all(dir)?;
         }
         std::fs::write(path, text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_intro_plays_once_per_minor_version_and_is_remembered_with_the_rest() {
+        assert_eq!(minor_version("0.9.3"), "0.9");
+        assert_eq!(minor_version("1.0.0-beta.1"), "1.0");
+        assert_eq!(minor_version("2"), "2");
+        let dir = std::env::temp_dir().join(format!("low-prefs-intro-{}", std::process::id()));
+        let path = dir.join("ui.toml");
+        let _ = std::fs::remove_file(&path);
+        UiPrefs::change(&path, true, Some("low-light".into()), None).unwrap();
+        let prefs = UiPrefs::load(&path);
+        assert!(prefs.intro_due(IntroSetting::Once, "0.9.3"));
+        assert!(prefs.intro_due(IntroSetting::Always, "0.9.3"));
+        assert!(!prefs.intro_due(IntroSetting::Never, "0.9.3"));
+        UiPrefs::mark_intro_seen(&path, "0.9.3").unwrap();
+        let prefs = UiPrefs::load(&path);
+        assert_eq!(prefs.theme.as_deref(), Some("low-light"));
+        assert!(prefs.show_thinking);
+        assert!(!prefs.intro_due(IntroSetting::Once, "0.9.4"));
+        assert!(prefs.intro_due(IntroSetting::Once, "0.10.0"));
+        // Choosing a theme keeps it.
+        UiPrefs::change(&path, true, Some("mono".into()), None).unwrap();
+        assert_eq!(UiPrefs::load(&path).intro_seen.as_deref(), Some("0.9"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

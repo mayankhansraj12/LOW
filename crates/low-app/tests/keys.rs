@@ -78,6 +78,7 @@ fn tui(paths: &Paths, home: &std::path::Path) -> TuiSession {
             prefs_file: home.join("ui-test.toml"),
             auto_allowed: false,
             gui_available: false,
+            intro: false,
         },
     );
     t.configure(paths, home);

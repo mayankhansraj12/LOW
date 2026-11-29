@@ -55,6 +55,12 @@ pub struct TuiOptions {
     pub auto_allowed: bool,
     /// The binary was built with the GUI (so `/gui` can switch).
     pub gui_available: bool,
+    /// Play the launch animation (ui-spec.md 6.14) before the main loop, if the terminal
+    /// is large enough for it. The embedder decides from what it knows (`[ui] intro` with
+    /// [`UiPrefs::intro_due`], `LOW_INTRO`, `TERM`, a resumed session); the apps' terminal
+    /// view always passes `false`. Whoever plays it notes it with
+    /// [`UiPrefs::mark_intro_seen`].
+    pub intro: bool,
 }
 
 /// A provider whose requests use the user's ChatGPT plan (Sign in with ChatGPT). While the
@@ -529,6 +535,7 @@ mod tests {
             prefs_file: std::env::temp_dir().join("low-ui-test.toml"),
             auto_allowed: false,
             gui_available: false,
+            intro: false,
         }
     }
 

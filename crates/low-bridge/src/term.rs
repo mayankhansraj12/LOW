@@ -225,6 +225,7 @@ fn options(ctx: &Ctx) -> TuiOptions {
         prefs_file,
         auto_allowed: ctx.auto_allowed(),
         gui_available: true,
+        intro: false,
     }
 }
 
@@ -1278,6 +1279,7 @@ mod tests {
             prefs_file: std::env::temp_dir().join("low-bridge-term-test-ui.toml"),
             auto_allowed: false,
             gui_available: true,
+            intro: false,
         };
         let mut tui = TuiSession::new(&snapshot(), opts);
         tui.set_truecolor(true);

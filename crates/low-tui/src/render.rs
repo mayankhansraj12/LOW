@@ -1426,6 +1426,7 @@ mod tests {
             prefs_file: std::env::temp_dir().join("low-ui-agents-test.toml"),
             auto_allowed: false,
             gui_available: false,
+            intro: false,
         };
         let pal = crate::style::Palette::new(opts.theme.clone());
         let mut app = App::new(&snap, pal, &opts);

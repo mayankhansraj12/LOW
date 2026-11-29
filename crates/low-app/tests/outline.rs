@@ -98,6 +98,7 @@ fn terminal_view(state: AppState) -> TerminalView {
             prefs_file: dir.join("ui.toml"),
             auto_allowed: false,
             gui_available: true,
+            intro: false,
         },
         Box::new(Discard),
     )

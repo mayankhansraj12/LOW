@@ -27,6 +27,17 @@ pub fn prefs_file(paths: &Paths) -> std::path::PathBuf {
     paths.state.join("ui.toml")
 }
 
+/// Whether the terminal's launch animation is due (ui-spec.md 6.14): `[ui] intro` and
+/// `ui.toml`'s `intro_seen`; never with `LOW_INTRO=0` or `TERM=dumb`; on a resumed session
+/// only with `"always"`. The interface checks the terminal's size and reduce motion itself.
+fn intro_due(cfg: &config::Config, prefs: &UiPrefs, resumed: bool) -> bool {
+    let off = std::env::var("LOW_INTRO").is_ok_and(|v| v.trim() == "0")
+        || std::env::var("TERM").is_ok_and(|t| t == "dumb");
+    let setting = cfg.ui.intro;
+    !off && (!resumed || setting == low_types::IntroSetting::Always)
+        && prefs.intro_due(setting, env!("CARGO_PKG_VERSION"))
+}
+
 pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::Result<ExitCode> {
     let mut cfg = config::load_user(&paths)?;
     // `[ui] frontend = "app"` (or `"gui"`): `low` acts as `low app`.
@@ -57,6 +68,7 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
         }
     }
     let resume = crate::sessions_cmd::resume_target(&cli, &paths)?;
+    let resumed = resume.is_some();
     if let Some(r) = &resume
         && cli.model.is_none()
         && cli.base_url.is_none()
@@ -121,6 +133,8 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
             .unwrap_or_else(|_| low_view::theme::low_dark())
     };
 
+    // The launch animation plays at most once a run, on the first interface.
+    let mut intro = intro_due(&cfg, &UiPrefs::load(&prefs_path), resumed);
     let outcome: anyhow::Result<()> = loop {
         let prefs = UiPrefs::load(&prefs_path);
         let app = rt.block_on(app_cmd::plan(&paths));
@@ -131,6 +145,7 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
             prefs_file: prefs_path.clone(),
             auto_allowed: cli.dangerously_auto || cli.dangerously_allow_all,
             gui_available: !app.is_nothing(),
+            intro: std::mem::take(&mut intro),
         };
         let extras = RunExtras {
             plans: plans.clone(),

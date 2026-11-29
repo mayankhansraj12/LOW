@@ -637,6 +637,7 @@ impl Shell {
                         prefs_file: o.prefs_file.clone(),
                         auto_allowed: o.auto_allowed,
                         gui_available: true,
+                        intro: false,
                     };
                     crate::ui::session::terminal::TerminalOpen {
                         options,
