@@ -232,9 +232,6 @@ fn word(ui: &mut Ui) {
 
 /// Draw the header into `ui`, the band above the chat area.
 pub fn show(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<UiAction>) {
-    // The Allow everything confirmation is a modal: drawn from here, the one part of the
-    // workspace always on screen with the app's model, until the frame draws it itself.
-    crate::ui::session::allow_all::show(ui.ctx(), model, out);
     let look = look(ui);
     let t = look.tokens();
     let band = ui.max_rect();

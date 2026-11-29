@@ -278,6 +278,7 @@ pub fn frame(
         }
     }
     dialogs(&ctx, model, cache, &mut out);
+    super::session::allow_all::show(&ctx, model, &mut out);
     plan_welcome(&ctx, model, &mut out);
     super::trust::dialog(&ctx, model, &mut out);
     out
