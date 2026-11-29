@@ -1,5 +1,8 @@
+import AppKit
 import Foundation
 import LowClient
+import LowModels
+import SwiftUI
 import Testing
 
 @testable import LowUI
@@ -65,5 +68,123 @@ struct LaunchTests {
             #expect(flight.delay(i) + flight.travelTime <= t + 1e-4)
             #expect(flight.position(i, at: t) == flight.dots[i].target)
         }
+    }
+}
+
+/// The launch's dock (6.14): it lands exactly on the brand row's lockup, wherever the row
+/// is laid out in the window, and hands over to it with no jump.
+@MainActor
+@Suite("The launch's dock")
+struct LaunchDockTests {
+    @Test("the dock's spring starts at rest and ends exactly at 1, with no jump")
+    func progress() {
+        let d = LaunchTimeline.dock
+        #expect(LaunchDock.progress(0, duration: d) == 0)
+        #expect(LaunchDock.progress(d, duration: d) == 1)
+        #expect(LaunchDock.progress(d + 1, duration: d) == 1)
+        // `gentle` itself is not quite settled when the dock ends: that is what is taken up.
+        #expect(abs(LaunchDock.spring(d) - 1) > 1e-4)
+        var last = 0.0
+        var steepest = 0.0
+        for n in 1...240 {
+            let k = LaunchDock.progress(Double(n) / 240 * d, duration: d)
+            steepest = max(steepest, abs(k - last))
+            #expect(k <= 1.01, "it overshoots a little at most")
+            last = k
+        }
+        // At 240 a dock, no step is more than a few hundredths: no jump, at the end either.
+        #expect(steepest < 0.03, "\(steepest)")
+        let end = 1 - LaunchDock.progress(d * 239 / 240, duration: d)
+        #expect(abs(end) < 0.002, "the last step: \(end)")
+    }
+
+    @Test("the dock's last place is the target exactly, the scale in proportion")
+    func place() {
+        let from = (centre: CGPoint(x: 735, y: 420), scale: CGFloat(1))
+        let to = (centre: CGPoint(x: 37.075, y: 70), scale: CGFloat(50.15 / 1304))
+        let end = LaunchDock.place(from: from, to: to, k: 1)
+        #expect(abs(end.centre.x - to.centre.x) < 1e-9 && abs(end.centre.y - to.centre.y) < 1e-9)
+        #expect(abs(end.scale - to.scale) < 1e-12)
+        let mid = LaunchDock.place(from: from, to: to, k: 0.5)
+        #expect(abs(mid.scale - sqrt(to.scale)) < 1e-9, "it shrinks evenly")
+    }
+
+    /// The real brand row in the sidebar, in a window whose content runs under its title
+    /// bar (a safe area at the top, as the app's toolbar makes), and the overlay over it as
+    /// the app puts it.
+    private func window(stage: LaunchStage, sidebar: Bool = true) -> (NSWindow, NSView) {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640),
+            styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let app = AppModel(client: FakeHost(), env: .testing())
+        let look = Look()
+        let root = HStack(spacing: 0) {
+            if sidebar {
+                SidebarView(model: app).frame(width: 260)
+            }
+            Color.clear
+        }
+        .lowRoot(look)
+        .environment(stage)
+        .overlay { LaunchOverlay(stage: stage, look: look) }
+        let host = NSHostingView(rootView: root)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        return (window, host)
+    }
+
+    private func until(_ seconds: Double, _ done: () -> Bool) async {
+        let end = Date().addingTimeInterval(seconds)
+        while !done() && Date() < end { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    @Test("the lockup lands on the brand row's, within half a point, under a title bar")
+    func lands() async throws {
+        let stage = LaunchStage()
+        stage.start()
+        let (window, host) = window(stage: stage)
+        defer { window.close() }
+        await until(2) { stage.view?.layer?.sublayers?.isEmpty == false && stage.dockFrame != nil }
+        let view = try #require(stage.view)
+        // Where the brand row is, by AppKit's own measure: below the safe area at the top,
+        // `sp12` in, centred in its 36 high row.
+        let size = BrandLockup.size(markWidth: BrandRow.markWidth)
+        let top = host.safeAreaInsets.top
+        #expect(top > 20, "the content runs under the title bar: \(top)")
+        let row = CGRect(
+            x: Tokens.Space.sp12, y: top + (36 - size.height) / 2, width: size.width,
+            height: size.height)
+        stage.skip()
+        let landed = try #require(view.landed)
+        let inHost = host.convert(landed, from: view)
+        func near(_ a: CGRect, _ b: CGRect) -> Bool {
+            abs(a.minX - b.minX) <= 0.5 && abs(a.minY - b.minY) <= 0.5
+                && abs(a.width - b.width) <= 0.5 && abs(a.height - b.height) <= 0.5
+        }
+        #expect(near(inHost, row), "landed \(inHost), the row's \(row)")
+        let mark = BrandLockup.markRect(in: inHost)
+        #expect(near(mark, BrandLockup.markRect(in: row)), "the mark \(mark)")
+        // Once it has landed the row shows its own lockup; what is on screen is the target.
+        await until(2) { !stage.playing }
+        #expect(!stage.playing && stage.lastMs != nil)
+        #expect(near(host.convert(view.lockupOnScreen, from: view), row))
+        await until(2) { stage.live == 0 }
+        #expect(stage.live == 0 && !stage.shown)
+    }
+
+    @Test("with the sidebar closed it fades where it is, and ends")
+    func noRow() async throws {
+        let stage = LaunchStage()
+        stage.start()
+        let (window, _) = window(stage: stage, sidebar: false)
+        defer { window.close() }
+        await until(2) { stage.view?.layer?.sublayers?.isEmpty == false }
+        let view = try #require(stage.view)
+        #expect(view.dockRect() == nil)
+        stage.skip()
+        #expect(view.landed == nil)
+        await until(2) { stage.live == 0 }
+        #expect(!stage.playing && stage.live == 0)
     }
 }
