@@ -8,6 +8,7 @@
 
 mod app;
 mod composer;
+mod mark;
 pub mod mouse;
 mod render;
 mod style;
@@ -123,6 +124,24 @@ impl TuiSession {
 
     /// An event from the engine.
     pub fn apply(&mut self, event: &Event) {
+        // The header's light turns red after a failed turn, until the next one.
+        match event {
+            Event::TurnStarted { .. } => self.app.failed = false,
+            Event::TurnFinished { reason, .. } => {
+                use low_types::StopReason as R;
+                if matches!(
+                    reason,
+                    R::Other { .. } | R::ContextOverflow | R::Refusal { .. }
+                ) {
+                    self.app.failed = true;
+                }
+            }
+            Event::Notice {
+                level: low_types::Level::Error,
+                ..
+            } if self.app.state.busy => self.app.failed = true,
+            _ => {}
+        }
         self.app.state.apply(event);
     }
 
@@ -761,7 +780,12 @@ mod tests {
         let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
         term.draw(|f| tui.draw(f)).unwrap();
         let s = screen(&term);
-        assert!(s.contains(" LOW "), "{s}");
+        let mark = if tui.app.ascii {
+            "=-o low"
+        } else {
+            "⠭⠭⠭⠤⠤◦ low"
+        };
+        assert!(s.starts_with(&format!(" {mark}  local/bonsai")), "{s}");
         assert!(s.contains("local/bonsai"), "{s}");
         assert!(s.contains(" ask "), "{s}");
         assert!(s.contains("› list the rust files"), "{s}");
@@ -771,6 +795,50 @@ mod tests {
         assert!(s.contains("• main.rs"), "{s}");
         assert!(s.contains("18.2K/65.5K"), "{s}");
         assert!(s.contains("cached 17.9K"), "{s}");
+    }
+
+    /// The header's mark: the bars from the brand, the light by state, ASCII on request;
+    /// Allow everything in reverse warning.
+    #[test]
+    fn the_header_mark_lights_up() {
+        let mut tui = TuiSession::new(&snapshot(), options());
+        tui.app.ascii = false;
+        let mut term = Terminal::new(TestBackend::new(80, 12)).unwrap();
+        let header = |tui: &mut TuiSession, term: &mut Terminal<TestBackend>| {
+            term.draw(|f| tui.draw(f)).unwrap();
+            let buf = term.backend().buffer().clone();
+            (screen(term).lines().next().unwrap().to_string(), buf)
+        };
+        let (h, buf) = header(&mut tui, &mut term);
+        assert!(h.starts_with(" ⠭⠭⠭⠤⠤◦ low "), "{h}");
+        let pal = &tui.app.pal;
+        assert_eq!(buf[(6, 0)].fg, pal.muted().fg.unwrap());
+        tui.apply(&Event::TurnStarted { turn: 1 });
+        let (h, buf) = header(&mut tui, &mut term);
+        assert!(h.starts_with(" ⠭⠭⠭⠤⠤● low "), "{h}");
+        assert_eq!(buf[(6, 0)].fg, tui.app.pal.accent().fg.unwrap());
+        tui.apply(&Event::TurnFinished {
+            reason: StopReason::Other {
+                detail: "the server went away".into(),
+            },
+            stats: TurnStats::default(),
+        });
+        let (_, buf) = header(&mut tui, &mut term);
+        assert_eq!(buf[(6, 0)].fg, tui.app.pal.error().fg.unwrap());
+        tui.app.ascii = true;
+        tui.apply(&Event::ModeChanged {
+            mode: PermissionMode::AllowAll,
+        });
+        let (h, buf) = header(&mut tui, &mut term);
+        assert!(h.starts_with(" =-* low "), "{h}");
+        assert!(h.ends_with(" ALLOW ALL "), "{h}");
+        let chip = &buf[(75, 0)];
+        assert_eq!(chip.fg, tui.app.pal.warning().fg.unwrap());
+        assert!(chip.modifier.contains(ratatui::style::Modifier::REVERSED));
+        // The composer's border too.
+        let border = &buf[(0, 8)];
+        assert_eq!(border.symbol(), "┌", "{}", screen(&term));
+        assert_eq!(border.fg, tui.app.pal.warning().fg.unwrap());
     }
 
     #[test]

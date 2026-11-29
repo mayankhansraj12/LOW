@@ -33,7 +33,7 @@ pub fn wrap(
     };
     for seg in segs {
         let style = seg.style;
-        let text = seg.content.into_owned();
+        let text = untab(seg.content.into_owned());
         for (li, logical) in text.split('\n').enumerate() {
             if li > 0 {
                 push_line(&mut lines, &mut cur);
@@ -90,7 +90,16 @@ pub fn wrap(
 }
 
 fn s(text: impl Into<String>, style: Style) -> Span<'static> {
-    Span::styled(text.into(), style)
+    Span::styled(untab(text.into()), style)
+}
+
+/// A tab as four spaces: the terminal would drop it (the state keeps tabs for the apps).
+fn untab(text: String) -> String {
+    if text.contains('\t') {
+        text.replace('\t', "    ")
+    } else {
+        text
+    }
 }
 
 fn md_lines(blocks: &[MdBlock], width: usize, pal: &Palette) -> Vec<Line<'static>> {
@@ -129,7 +138,7 @@ fn md_lines(blocks: &[MdBlock], width: usize, pal: &Palette) -> Vec<Line<'static
                     if sp.style.link {
                         st = pal.accent().add_modifier(Modifier::UNDERLINED);
                     }
-                    Span::styled(sp.text.clone(), st)
+                    Span::styled(untab(sp.text.clone()), st)
                 })
                 .collect()
         };
@@ -558,30 +567,54 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 }
 
 fn draw_header(f: &mut Frame, app: &App, area: Rect) {
+    use crate::mark::{self, Light};
     let pal = &app.pal;
+    let st = &app.state;
+    let light = if !st.pending.is_empty() {
+        Light::Waiting
+    } else if st.busy {
+        Light::Busy
+    } else if app.failed {
+        Light::Failed
+    } else {
+        Light::Idle
+    };
+    let light_style = match light {
+        Light::Idle => pal.muted(),
+        Light::Busy => pal.accent(),
+        Light::Waiting => pal.warning(),
+        Light::Failed => pal.error(),
+    };
+    let bars = if app.ascii {
+        mark::ASCII_BARS.to_string()
+    } else {
+        mark::bars(mark::CELLS)
+    };
     let mut spans = vec![
-        s(
-            " LOW ",
-            pal.accent()
-                .add_modifier(Modifier::BOLD | Modifier::REVERSED),
-        ),
-        s(format!(" {} ", app.state.model), pal.text()),
+        s(" ", pal.text()),
+        s(bars, pal.text()),
+        s(mark::light(light, app.ascii), light_style),
+        s(" low ", pal.text().add_modifier(Modifier::BOLD)),
+        s(format!(" {} ", st.model), pal.text()),
         s(format!("· {} ", app.cwd_label), pal.muted()),
     ];
-    if let Some(r) = app.state.reasoning {
+    if let Some(r) = st.reasoning {
         spans.push(s(format!("· effort {r} "), pal.muted()));
     }
     let used: usize = spans.iter().map(|s| s.content.width()).sum();
-    let mode = format!(" {} ", app.state.mode);
+    let (mode, mode_style) = match st.mode {
+        low_types::PermissionMode::Plan => (format!(" {} ", st.mode), pal.accent()),
+        low_types::PermissionMode::Ask => (format!(" {} ", st.mode), pal.muted()),
+        low_types::PermissionMode::AcceptEdits => (format!(" {} ", st.mode), pal.warning()),
+        low_types::PermissionMode::Auto => (format!(" {} ", st.mode), pal.error()),
+        // The one place where salience is deliberate (plan 3.1.3).
+        low_types::PermissionMode::AllowAll => (
+            " ALLOW ALL ".to_string(),
+            pal.warning().add_modifier(Modifier::BOLD),
+        ),
+    };
     let pad = (area.width as usize).saturating_sub(used + mode.width());
     spans.push(s(" ".repeat(pad), pal.text()));
-    let mode_style = match app.state.mode {
-        low_types::PermissionMode::Plan => pal.accent(),
-        low_types::PermissionMode::Ask => pal.muted(),
-        low_types::PermissionMode::AcceptEdits => pal.warning(),
-        // Allow everything draws as auto until the TUI lane's ` ALLOW ALL ` block.
-        low_types::PermissionMode::Auto | low_types::PermissionMode::AllowAll => pal.error(),
-    };
     spans.push(s(mode, mode_style.add_modifier(Modifier::REVERSED)));
     f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
@@ -734,10 +767,12 @@ fn draw_composer(f: &mut Frame, app: &App, area: Rect) {
     };
     let block = Block::new()
         .borders(Borders::ALL)
-        .border_style(if app.state.pending.is_empty() || asking {
-            pal.accent()
-        } else {
+        .border_style(if !app.state.pending.is_empty() && !asking {
             pal.border()
+        } else if app.state.mode == low_types::PermissionMode::AllowAll {
+            pal.warning()
+        } else {
+            pal.accent()
         })
         .title(s(title, pal.muted()));
     let inner = block.inner(area);
@@ -1306,6 +1341,13 @@ mod tests {
         assert!(s.contains("MCP tool · github"), "{s}");
         assert!(s.contains("\"query\": \"parser\""), "{s}");
         assert!(!s.contains("From the sub-agent"), "{s}");
+    }
+
+    #[test]
+    fn tabs_draw_as_four_spaces() {
+        let lines = wrap(vec![s("a\tb", Style::new())], 40, vec![], vec![]);
+        assert_eq!(text(&lines), vec!["a    b"]);
+        assert_eq!(s("\tx", Style::new()).content, "    x");
     }
 
     #[test]

@@ -119,6 +119,10 @@ pub struct App {
     pub mouse: bool,
     /// A line the welcome shows under its own (the mouse note, the first time).
     pub welcome_note: Option<&'static str>,
+    /// Draw the header's mark in ASCII (`LOW_ASCII=1`, a locale that is not UTF-8).
+    pub ascii: bool,
+    /// The last turn failed: the header's light is red until the next one starts.
+    pub failed: bool,
 }
 
 impl App {
@@ -169,6 +173,8 @@ impl App {
             view_info: Default::default(),
             mouse: true,
             welcome_note: None,
+            ascii: crate::mark::ascii_from_env(|k| std::env::var(k).ok()),
+            failed: false,
         }
     }
 
