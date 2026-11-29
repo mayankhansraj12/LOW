@@ -134,7 +134,7 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
         };
         let extras = RunExtras {
             plans: plans.clone(),
-            mouse: None,
+            mouse: Some(cfg.ui.mouse),
             allow_all: Some(Box::new(allow_all.clone())),
         };
         match rt.block_on(low_tui::run_with(handle.clone(), opts, extras)) {

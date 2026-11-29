@@ -352,7 +352,8 @@ pub fn config() -> Value {
     json!({
         "default_model": DEFAULT_MODEL, "default_effort": null,
         "ui": {"frontend": "app", "theme": "low-dark", "show_thinking": false,
-               "follow_system": false, "theme_light": "low-light", "theme_dark": "low-dark"},
+               "follow_system": false, "theme_light": "low-light", "theme_dark": "low-dark",
+               "mouse": true},
         "app": {"default_view": "rich", "on_start": "reopen", "send_key": "enter",
                 "density": "comfortable", "text_scale": 100, "wide_transcript": false,
                 "tool_steps": "grouped", "wrap_code": false, "reduce_motion": false,

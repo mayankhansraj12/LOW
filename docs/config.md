@@ -65,7 +65,12 @@ show_thinking = false     # show the model's reasoning by default
 follow_system = false     # follow the system's light or dark appearance with the two below
 theme_light = "low-light" # the theme in light mode, when follow_system is on
 theme_dark = "low-dark"   # the theme in dark mode
+mouse = true              # the terminal's wheel scrolls the chat; false leaves the mouse to the terminal
 ```
+
+With `mouse = true` the terminal interface reads the wheel and clicks: the wheel scrolls
+the chat, and Shift (Option in Terminal and iTerm2) still selects text. `/mouse on|off`
+switches it for the run, and `LOW_TUI_MOUSE=0` turns it off. See [tui.md](tui.md).
 
 Switching theme or reasoning display in the app (`/theme`, Ctrl+T) is remembered in the
 state folder's `ui.toml`, which wins over these defaults. See [themes.md](themes.md).

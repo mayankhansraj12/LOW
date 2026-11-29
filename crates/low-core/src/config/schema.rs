@@ -65,6 +65,10 @@ pub struct UiConfig {
     pub follow_system: bool,
     pub theme_light: String,
     pub theme_dark: String,
+    /// The terminal interface takes the wheel and clicks (mouse reporting), so the wheel
+    /// scrolls the chat; off, the terminal selects text and PgUp/PgDn scroll. `/mouse`
+    /// switches it for a run; `LOW_TUI_MOUSE=0` turns it off.
+    pub mouse: bool,
 }
 
 impl Default for UiConfig {
@@ -76,6 +80,7 @@ impl Default for UiConfig {
             follow_system: false,
             theme_light: "low-light".into(),
             theme_dark: "low-dark".into(),
+            mouse: true,
         }
     }
 }
@@ -920,6 +925,7 @@ top_k = 20
         assert!(!c.ui.follow_system);
         assert_eq!(c.ui.theme_light, "low-light");
         assert_eq!(c.ui.theme_dark, "low-dark");
+        assert!(c.ui.mouse);
         assert_eq!(c.default_effort, None);
     }
 
@@ -933,6 +939,7 @@ default_effort = "xhigh"
 follow_system = true
 theme_light = "paper"
 theme_dark = "ink"
+mouse = false
 
 [app]
 default_view = "terminal"
@@ -963,6 +970,7 @@ sound = true
             (c.ui.theme_light.as_str(), c.ui.theme_dark.as_str()),
             ("paper", "ink")
         );
+        assert!(!c.ui.mouse);
         let a = &c.app;
         assert_eq!(a.default_view, DefaultView::Terminal);
         assert_eq!(a.on_start, OnStart::New);
