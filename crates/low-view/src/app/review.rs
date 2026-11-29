@@ -13,6 +13,7 @@ use super::action::Effect;
 use super::model::AppModel;
 use low_types::SessionId;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 /// The first line of the message "Send n comments to LOW" sends.
 pub const MESSAGE_HEAD: &str = "Review comments:";
@@ -178,6 +179,140 @@ fn plural(n: usize, one: &'static str, many: &'static str) -> &'static str {
     if n == 1 { one } else { many }
 }
 
+/// One hunk of a file's diff, as the Review tab shows, keeps and reverts it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hunk {
+    /// Its 0-based position among the diff's `@@` hunks: what `Op::RevertHunks` names.
+    pub index: u32,
+    pub old_start: u32,
+    pub old_lines: u32,
+    pub new_start: u32,
+    pub new_lines: u32,
+    /// What follows the second `@@`, trimmed: the enclosing item ("impl Lexer {"), often
+    /// empty.
+    pub context: String,
+    /// Its body in [`crate::format::diff_lines`] of the same diff: the lines after its
+    /// header, up to the next one.
+    pub lines: Range<usize>,
+    /// [`hunk_key`] of its body.
+    pub key: String,
+    pub added: u32,
+    pub removed: u32,
+}
+
+impl Hunk {
+    /// The line "Hunk at line {n}" names: its first line in the file as it is now, or in
+    /// the file before when nothing is left of it.
+    pub fn line(&self) -> u32 {
+        if self.new_start > 0 {
+            self.new_start
+        } else {
+            self.old_start
+        }
+    }
+
+    /// The lines it spans in the file as it is now, as the notices say them: "lines
+    /// 40–47", "line 3"; a hunk that only removes names the lines it took away.
+    pub fn span(&self) -> String {
+        let (start, n) = if self.new_lines > 0 {
+            (self.new_start, self.new_lines)
+        } else {
+            (self.old_start, self.old_lines)
+        };
+        match n {
+            0 | 1 => format!("line {start}"),
+            n => format!("lines {start}\u{2013}{}", start + n - 1),
+        }
+    }
+}
+
+/// `-a[,b] +c[,d] @@ context` of a hunk header: starts, counts and the context.
+fn header(line: &str) -> Option<([u32; 4], &str)> {
+    let rest = line.strip_prefix("@@ -")?;
+    let (ranges, context) = rest.split_once(" @@")?;
+    let (old, new) = ranges.split_once(" +")?;
+    let range = |r: &str| -> Option<(u32, u32)> {
+        match r.split_once(',') {
+            Some((start, n)) => Some((start.parse().ok()?, n.parse().ok()?)),
+            None => Some((r.parse().ok()?, 1)),
+        }
+    };
+    let (a, b) = range(old)?;
+    let (c, d) = range(new)?;
+    Some(([a, b, c, d], context.trim()))
+}
+
+/// The hunks of a unified diff, in order. Each key is [`hunk_key`] of its body as
+/// [`crate::format::diff_lines`] reads it: every context, added and removed line with its
+/// prefix (` `, `+`, `-`; an empty context line is a lone space), "\ No newline at end of
+/// file" left out.
+pub fn hunks(unified: &str) -> Vec<Hunk> {
+    use crate::format::{DiffKind, diff_lines};
+    let lines = diff_lines(unified);
+    let mut out: Vec<Hunk> = Vec::new();
+    let mut body: Vec<String> = Vec::new();
+    let finish = |out: &mut Vec<Hunk>, body: &mut Vec<String>, end: usize| {
+        if let Some(h) = out.last_mut() {
+            h.lines.end = end;
+            h.key = hunk_key(body.iter().map(String::as_str));
+        }
+        body.clear();
+    };
+    for (i, l) in lines.iter().enumerate() {
+        match l.kind {
+            DiffKind::Hunk => {
+                finish(&mut out, &mut body, i);
+                let ([a, b, c, d], context) = header(l.text).unwrap_or(([0; 4], ""));
+                out.push(Hunk {
+                    index: out.len() as u32,
+                    old_start: a,
+                    old_lines: b,
+                    new_start: c,
+                    new_lines: d,
+                    context: context.to_string(),
+                    lines: i + 1..i + 1,
+                    key: String::new(),
+                    added: 0,
+                    removed: 0,
+                });
+            }
+            DiffKind::NoNewline => {}
+            kind => {
+                let prefix = match kind {
+                    DiffKind::Added => '+',
+                    DiffKind::Removed => '-',
+                    _ => ' ',
+                };
+                if let Some(h) = out.last_mut() {
+                    match kind {
+                        DiffKind::Added => h.added += 1,
+                        DiffKind::Removed => h.removed += 1,
+                        _ => {}
+                    }
+                }
+                body.push(format!("{prefix}{}", l.text));
+            }
+        }
+    }
+    finish(&mut out, &mut body, lines.len());
+    out
+}
+
+/// A file section's value for assistive technology (ui-spec.md 8.3): "changed, 18 added,
+/// 4 removed, 2 of 3 hunks kept"; "created, …" for a file the session made. The hunks are
+/// left out until its diff is known.
+pub fn file_value(created: bool, added: u32, removed: u32, kept: usize, hunks: usize) -> String {
+    let kind = if created { "created" } else { "changed" };
+    let mut s = format!("{kind}, {added} added, {removed} removed");
+    if hunks > 0 {
+        s.push_str(&format!(
+            ", {kept} of {hunks} {} kept",
+            plural(hunks, "hunk", "hunks")
+        ));
+    }
+    s
+}
+
 /// A hunk, as kept marks name it: its file and [`hunk_key`].
 pub type HunkId = (String, String);
 
@@ -196,6 +331,17 @@ pub struct ReviewState {
     pub sessions: BTreeMap<SessionId, SessionReview>,
     /// Review mode: the tab takes the chat area's width; Esc returns (not kept).
     pub mode: bool,
+}
+
+impl SessionReview {
+    pub fn is_kept(&self, path: &str, key: &str) -> bool {
+        self.kept.contains(&(path.to_string(), key.to_string()))
+    }
+
+    /// The drafts on a file, in line order.
+    pub fn drafts_of<'a>(&'a self, path: &'a str) -> impl Iterator<Item = &'a ReviewComment> {
+        self.drafts.iter().filter(move |c| c.path == path)
+    }
 }
 
 impl ReviewState {
@@ -292,7 +438,28 @@ pub(crate) fn reduce(m: &mut AppModel, a: ReviewAction) -> Vec<Effect> {
             };
             match drafts.iter().position(same) {
                 Some(i) => drafts[i] = comment,
-                None => drafts.push(comment),
+                // Files in the order they were first commented on, lines in order.
+                None => {
+                    let at = match drafts.iter().rposition(|c| c.path == comment.path) {
+                        Some(last) => drafts[..=last]
+                            .iter()
+                            .rposition(|c| {
+                                c.path == comment.path
+                                    && (c.line, c.side) < (comment.line, comment.side)
+                            })
+                            .map_or_else(
+                                || {
+                                    drafts
+                                        .iter()
+                                        .position(|c| c.path == comment.path)
+                                        .unwrap_or(last + 1)
+                                },
+                                |i| i + 1,
+                            ),
+                        None => drafts.len(),
+                    };
+                    drafts.insert(at, comment);
+                }
             }
         }
         ReviewAction::DropComment {
@@ -429,6 +596,94 @@ mod tests {
         assert!(text.starts_with("Review comments:\n- src/lexer.rs:43 `let tok"));
         assert!(m.review.of(&s).unwrap().drafts.is_empty());
         assert!(reduce(&mut m, ReviewAction::Send { session: s }).is_empty());
+    }
+
+    #[test]
+    fn hunks_are_read_from_a_diff_with_the_fixture_s_keys() {
+        let doc = fixture();
+        let cases = doc["hunk_keys"].as_array().unwrap();
+        let body = |i: usize| -> Vec<String> {
+            cases[i]["body"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|l| l.as_str().unwrap().to_string())
+                .collect()
+        };
+        let unified = format!(
+            "--- a/src/lexer.rs\n+++ b/src/lexer.rs\n@@ -40,5 +40,5 @@ impl Lexer {{\n{}\n\
+             @@ -60,0 +61,3 @@\n{}\n\\ No newline at end of file\n",
+            body(0).join("\n"),
+            body(1).join("\n")
+        );
+        let h = hunks(&unified);
+        assert_eq!(h.len(), 2);
+        assert_eq!(h[0].key, cases[0]["key"].as_str().unwrap());
+        assert_eq!(h[1].key, cases[1]["key"].as_str().unwrap());
+        assert_eq!(
+            (h[0].index, h[0].line(), h[0].context.as_str()),
+            (0, 40, "impl Lexer {")
+        );
+        assert_eq!((h[0].added, h[0].removed), (1, 1));
+        assert_eq!((h[1].index, h[1].line(), h[1].added), (1, 61, 3));
+        assert_eq!(h[0].span(), "lines 40\u{2013}44");
+        assert_eq!(h[1].span(), "lines 61\u{2013}63");
+        // The bodies are the diff view's lines after each header.
+        let lines = crate::format::diff_lines(&unified);
+        assert_eq!(h[0].lines, 1..7);
+        assert_eq!(h[1].lines, 8..12);
+        assert_eq!(lines[h[1].lines.start].text, "if self.at_comment() {");
+        assert!(hunks("").is_empty());
+        let one = hunks("--- a/a.rs\n+++ b/a.rs\n@@ -3 +3 @@\n-a\n+b\n");
+        assert_eq!(
+            (one.len(), one[0].line(), one[0].span()),
+            (1, 3, "line 3".into())
+        );
+        assert_eq!(
+            file_value(false, 18, 4, 0, 1),
+            "changed, 18 added, 4 removed, 0 of 1 hunk kept"
+        );
+        assert_eq!(
+            file_value(true, 24, 0, 0, 0),
+            "created, 24 added, 0 removed"
+        );
+    }
+
+    #[test]
+    fn drafts_stay_in_file_then_line_order() {
+        let mut m = AppModel::new(true);
+        let s = SessionId("s1".into());
+        let c = |path: &str, line: u32| ReviewComment {
+            path: path.into(),
+            line,
+            text: format!("{path}:{line}"),
+            ..Default::default()
+        };
+        for (p, l) in [
+            ("b.rs", 9),
+            ("a.rs", 5),
+            ("b.rs", 2),
+            ("a.rs", 7),
+            ("b.rs", 4),
+        ] {
+            reduce(
+                &mut m,
+                ReviewAction::Comment {
+                    session: s.clone(),
+                    comment: c(p, l),
+                },
+            );
+        }
+        let order: Vec<String> = m
+            .review
+            .of(&s)
+            .unwrap()
+            .drafts
+            .iter()
+            .map(|d| d.text.clone())
+            .collect();
+        assert_eq!(order, ["b.rs:2", "b.rs:4", "b.rs:9", "a.rs:5", "a.rs:7"]);
+        assert_eq!(m.review.of(&s).unwrap().drafts_of("a.rs").count(), 2);
     }
 
     #[test]
