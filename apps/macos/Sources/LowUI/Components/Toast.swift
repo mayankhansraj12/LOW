@@ -156,18 +156,25 @@ public struct ToastStack: View {
         Array(toasts.suffix(Tokens.Layout.toastMax))
     }
 
+    /// How far a toast slides in from the right (plan-frontier 1.7 #15).
+    static let slide: CGFloat = 16
+
     public var body: some View {
+        let shown = ToastStack.shown(toasts)
         VStack(alignment: .trailing, spacing: Tokens.Space.sp8) {
-            ForEach(ToastStack.shown(toasts)) { toast in
+            ForEach(shown) { toast in
                 ToastView(toast, onClose: { onClose(toast.id) }, onHover: { onHover(toast.id, $0) })
-                    // Entering: opacity and 4 pt of travel over `slow_ms`; leaving: `fast_ms`.
+                    // Entering: it slides in 16 pt from the right and fades in over
+                    // `slow_ms`; leaving: it fades in `fast_ms` (1.7 #15).
                     .transition(
                         .asymmetric(
-                            insertion: .opacity.combined(with: .offset(y: Tokens.Space.sp4))
+                            insertion: .opacity.combined(with: .offset(x: ToastStack.slide))
                                 .animation(look.animation(.slow)),
                             removal: .opacity.animation(look.exitAnimation)))
             }
         }
+        // The others reflow on `smooth` when one comes or goes.
+        .animation(look.spring(.smooth), value: shown.map(\.id))
         .padding(Tokens.Space.sp16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
     }
