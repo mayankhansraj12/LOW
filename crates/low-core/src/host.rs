@@ -2512,7 +2512,7 @@ mod tests {
             unreachable!()
         };
         assert!(ok, "{message}");
-        assert_eq!(message, "Reads 400.0 tokens a second, writes 40.0");
+        assert_eq!(message, "Input 400.0 tokens a second, output 40.0");
         let r: low_types::BenchResult = serde_json::from_value(data.unwrap()).unwrap();
         assert_eq!((r.read_tps, r.gen_tps), (400.0, 40.0));
         assert!(listed, "the model list is read again");

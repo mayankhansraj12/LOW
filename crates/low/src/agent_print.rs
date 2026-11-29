@@ -77,14 +77,14 @@ fn stats_line(label: &str, s: &TurnStats) -> String {
         ),
     ];
     parts.push(format!(
-        "read {} tok ({} cached) in {:.1}s",
+        "input {} tok ({} cached) in {:.1}s",
         s.usage.prompt_total(),
         s.usage.cache_read,
         s.read_ms / 1000.0
     ));
     if s.gen_ms > 0.0 {
         parts.push(format!(
-            "wrote {} tok at {:.1}/s",
+            "output {} tok at {:.1}/s",
             s.usage.output,
             s.usage.output as f64 / (s.gen_ms / 1000.0)
         ));

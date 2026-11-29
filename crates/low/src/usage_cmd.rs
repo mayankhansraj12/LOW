@@ -413,7 +413,7 @@ fn table(s: &UsageSummary, q: &UsageQuery, today: &str) -> String {
         let t = &b.totals;
         match b.billing {
             Billing::Plan => out.push_str(&format!(
-                "{}: {} read, {} written{}\n",
+                "{}: {} input, {} output{}\n",
                 words::PLAN,
                 words::tokens(t.usage.prompt_total()),
                 words::tokens(t.usage.output),
@@ -422,7 +422,7 @@ fn table(s: &UsageSummary, q: &UsageQuery, today: &str) -> String {
                     .unwrap_or_default()
             )),
             Billing::Local => out.push_str(&format!(
-                "{}: {} read, {} written\n",
+                "{}: {} input, {} output\n",
                 words::LOCAL,
                 words::tokens(t.usage.prompt_total()),
                 words::tokens(t.usage.output)

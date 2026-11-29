@@ -301,11 +301,11 @@ pub fn stats_line(
     if let Some(t) = timings {
         let read = match t.read_tps() {
             Some(tps) => format!(
-                "read {} tok in {:.1}s ({tps:.0}/s)",
+                "input {} tok in {:.1}s ({tps:.0}/s)",
                 t.prompt_n,
                 t.prompt_ms / 1000.0
             ),
-            None => format!("read {} tok", t.prompt_n),
+            None => format!("input {} tok", t.prompt_n),
         };
         parts.push(if t.cache_n > 0 {
             format!("{read}, {} cached", t.cache_n)
@@ -313,7 +313,7 @@ pub fn stats_line(
             read
         });
         if let Some(g) = t.gen_tps() {
-            parts.push(format!("wrote {} tok at {g:.1}/s", t.predicted_n));
+            parts.push(format!("output {} tok at {g:.1}/s", t.predicted_n));
         }
     } else {
         parts.push(format!(

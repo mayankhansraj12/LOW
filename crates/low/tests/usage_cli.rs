@@ -144,7 +144,7 @@ fn usage_as_a_table_json_and_csv() {
     );
     assert!(
         table.contains(
-            "Included in your ChatGPT plan: 100K read, 824 written · about $1.00 at API prices"
+            "Included in your ChatGPT plan: 100K input, 824 output · about $1.00 at API prices"
         ),
         "{table}"
     );

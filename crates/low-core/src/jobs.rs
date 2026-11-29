@@ -747,7 +747,7 @@ impl Jobs {
             Ok(r) => Outcome {
                 ok: true,
                 message: format!(
-                    "Reads {:.1} tokens a second, writes {:.1}",
+                    "Input {:.1} tokens a second, output {:.1}",
                     r.read_tps, r.gen_tps
                 ),
                 data: serde_json::to_value(&r).ok(),
