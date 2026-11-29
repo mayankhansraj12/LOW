@@ -2,9 +2,19 @@
 //!
 //! Wire rules (API version `2026-10-21`):
 //! - never send `temperature` / `top_p` / `top_k` (400 on this version);
-//! - adaptive thinking with summarised display; depth via `output_config.effort`;
+//! - adaptive thinking; its `display` from [`ChatRequest::thinking_display`]: progress
+//!   notes (`"updates"`, beta [`DISPLAY_BETA`]) on the models that write them
+//!   ([`writes_updates`]), else summaries, or `"omitted"`; a model that refuses
+//!   `"updates"` is asked for summaries from then on;
+//! - depth via `output_config.effort` at the top, frozen for an epoch; a change inside it
+//!   is a control message rendered as `{"role":"system","content":[],"output_config":…}`
+//!   (beta [`MESSAGE_EFFORT_BETA`]) on the models that take it ([`per_message_effort`]);
+//!   elsewhere, or once refused, the latest change replaces the top-level effort;
 //! - `eager_input_streaming` on every tool (inputs are validated by the engine);
-//! - prompt caching: a breakpoint on the system prompt plus top-level auto placement;
+//! - prompt caching: breakpoints BP1 and BP2 on the two system blocks
+//!   ([`ChatRequest::system_blocks`], `cache.stable_ttl`) and the top-level automatic one
+//!   on the growing tail (`cache.tail_ttl`); a one-hour entry always precedes a
+//!   five-minute one, so a longer tail lifts the stable lifetime to match;
 //! - history is append-only; thinking blocks (with signatures) and `fallback` blocks are
 //!   replayed unchanged, and blocks the API does not want back are dropped at assembly;
 //! - check `stop_reason == "refusal"` before using content (partial output is discarded).
@@ -17,16 +27,71 @@ use crate::{
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use low_types::{
-    BlockKind, Capabilities, ContentBlock, ModelInfo, ProviderKind, ProviderNote, ReasoningKind,
-    ReasoningLevel, ResultPart, Role, StopReason, StreamEvent, Timings, Usage,
+    BlockKind, CacheTtl, Capabilities, ContentBlock, Control, ModelInfo, ProviderKind,
+    ProviderNote, ReasoningKind, ReasoningLevel, ResultPart, Role, StopReason, StreamEvent,
+    ThinkingDisplay, Timings, Usage,
 };
 use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 pub const API_VERSION: &str = "2026-10-21";
 pub const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
+/// The beta that lets `thinking.display` be `"updates"` (progress notes).
+pub const DISPLAY_BETA: &str = "thinking-display-updates-2026-08-18";
+/// The beta that lets a `role: "system"` message carry `output_config.effort`.
+pub const MESSAGE_EFFORT_BETA: &str = "mid-conversation-output-config-2026-07-01";
 pub const DEFAULT_MODEL: &str = "claude-opus-5-5";
+
+/// The models that write short progress updates between tool calls, which
+/// `display: "updates"` returns as readable thinking blocks (the thinking page,
+/// "Progress updates between tool calls").
+pub const UPDATES_MODELS: [&str; 7] = [
+    "claude-fable-5-2",
+    "claude-mythos-5-2",
+    "claude-fable-5-1",
+    "claude-mythos-5-1",
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "claude-fable-5",
+];
+
+/// The models that take an effort change in a `role: "system"` message (the per-message
+/// effort page); Claude Fable 5 answers it with a 400.
+pub const MESSAGE_EFFORT_MODELS: [&str; 8] = [
+    "claude-fable-5-2",
+    "claude-mythos-5-2",
+    "claude-fable-5-1",
+    "claude-mythos-5-1",
+    "claude-opus-5-5",
+    "claude-opus-5",
+    "claude-sonnet-5-5",
+    "claude-haiku-5-5",
+];
+
+/// Whether `model` is one of `ids`, or one of them with a date suffix
+/// (`claude-opus-5-5-20261001`).
+fn listed(ids: &[&str], model: &str) -> bool {
+    ids.iter().any(|id| {
+        model == *id
+            || model
+                .strip_prefix(id)
+                .and_then(|r| r.strip_prefix('-'))
+                .is_some_and(|d| d.len() >= 8 && d.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
+/// Whether `model` writes progress notes for `display: "updates"`.
+pub fn writes_updates(model: &str) -> bool {
+    listed(&UPDATES_MODELS, model)
+}
+
+/// Whether `model` takes a per-message effort change ([`Control::Effort`]).
+pub fn per_message_effort(model: &str) -> bool {
+    listed(&MESSAGE_EFFORT_MODELS, model)
+}
 
 /// Built-in model table. Prices live in `low-core`'s price book (`prices.toml`).
 pub fn models() -> Vec<ModelInfo> {
@@ -96,12 +161,41 @@ fn effort_word(l: ReasoningLevel) -> &'static str {
     }
 }
 
+/// The beta features a request body may use, turned off per model when the API refuses
+/// one (a 400), and remembered for the run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BodyOptions {
+    /// `thinking.display: "updates"` for [`ThinkingDisplay::Notes`]; off, summaries.
+    pub updates: bool,
+    /// Control messages as `role: "system"` messages; off, the latest effort change
+    /// replaces the top-level effort.
+    pub message_effort: bool,
+}
+
+impl Default for BodyOptions {
+    fn default() -> Self {
+        Self {
+            updates: true,
+            message_effort: true,
+        }
+    }
+}
+
+/// A beta feature the API refused for a model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Refused {
+    Updates,
+    MessageEffort,
+}
+
 pub struct Anthropic {
     id: String,
     base_url: String,
     key: Secret,
     http: reqwest::Client,
     fallbacks: bool,
+    /// Per model, the beta features it refused this run.
+    options: Mutex<BTreeMap<String, BodyOptions>>,
 }
 
 impl Anthropic {
@@ -120,18 +214,36 @@ impl Anthropic {
             key,
             http: http::client(Duration::from_secs(15)),
             fallbacks,
+            options: Mutex::new(BTreeMap::new()),
         }
     }
 
-    fn request(&self, path: &str, fallbacks: bool) -> reqwest::RequestBuilder {
+    /// The beta features still on for `model`.
+    pub fn options(&self, model: &str) -> BodyOptions {
+        let map = self.options.lock().unwrap_or_else(|e| e.into_inner());
+        map.get(model).copied().unwrap_or_default()
+    }
+
+    /// Turn `what` off for `model`. `false` when it already was.
+    fn refuse(&self, model: &str, what: Refused) -> bool {
+        let mut map = self.options.lock().unwrap_or_else(|e| e.into_inner());
+        let o = map.entry(model.to_string()).or_default();
+        let flag = match what {
+            Refused::Updates => &mut o.updates,
+            Refused::MessageEffort => &mut o.message_effort,
+        };
+        std::mem::replace(flag, false)
+    }
+
+    fn request(&self, path: &str, betas: &[&str]) -> reqwest::RequestBuilder {
         let mut rb = self
             .http
             .post(format!("{}{path}", self.base_url))
             .header("x-api-key", self.key.expose())
             .header("anthropic-version", API_VERSION)
             .header("content-type", "application/json");
-        if fallbacks {
-            rb = rb.header("anthropic-beta", FALLBACK_BETA);
+        if !betas.is_empty() {
+            rb = rb.header("anthropic-beta", betas.join(","));
         }
         rb
     }
@@ -200,9 +312,18 @@ fn block_json(b: &ContentBlock, role: Role) -> Option<Value> {
     })
 }
 
-fn messages_json(req: &ChatRequest) -> Vec<Value> {
+fn messages_json(req: &ChatRequest, controls: bool) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::with_capacity(req.messages.len());
     for m in req.messages.iter() {
+        if let Some(c) = m.control {
+            // Rendered where the model takes it; elsewhere folded into the top level.
+            if controls {
+                let Control::Effort { level } = c;
+                out.push(json!({"role": "system", "content": [],
+                    "output_config": {"effort": effort_word(level)}}));
+            }
+            continue;
+        }
         let role = match m.role {
             Role::Assistant => "assistant",
             _ => "user",
@@ -233,9 +354,69 @@ fn messages_json(req: &ChatRequest) -> Vec<Value> {
     out
 }
 
-/// Request body. Deterministic for identical requests (prompt caching is a prefix match).
+/// `cache_control` for a breakpoint of lifetime `ttl`.
+pub fn cache_control(ttl: CacheTtl) -> Value {
+    match ttl {
+        CacheTtl::Short => json!({"type": "ephemeral"}),
+        CacheTtl::Long => json!({"type": "ephemeral", "ttl": "1h"}),
+    }
+}
+
+/// The lifetimes of the stable prefix and of the tail. A longer entry must come before a
+/// shorter one, so a tail kept longer than the prefix lifts the prefix to match.
+pub fn cache_ttls(plan: low_types::CachePlan) -> (CacheTtl, CacheTtl) {
+    (plan.stable_ttl.max(plan.tail_ttl), plan.tail_ttl)
+}
+
+/// The `thinking.display` a request asks for.
+pub fn display(req: &ChatRequest, opts: &BodyOptions) -> &'static str {
+    match req.thinking_display {
+        ThinkingDisplay::Notes if opts.updates && writes_updates(&req.model) => "updates",
+        ThinkingDisplay::Notes | ThinkingDisplay::Summaries => "summarized",
+        ThinkingDisplay::Off => "omitted",
+    }
+}
+
+/// Whether control messages are rendered for this request.
+fn renders_controls(req: &ChatRequest, opts: &BodyOptions) -> bool {
+    opts.message_effort && per_message_effort(&req.model)
+}
+
+/// The effort a request sends at its top level: the request's own, or, when its control
+/// messages are not rendered, the latest effort change among them (a change in place).
+fn top_effort(req: &ChatRequest, controls: bool) -> Option<ReasoningLevel> {
+    let changed = (!controls)
+        .then(|| crate::openai_chat::latest_effort(&req.messages))
+        .flatten();
+    changed.or(req.reasoning.level)
+}
+
+/// The `anthropic-beta` values a request needs, in a fixed order.
+pub fn betas(req: &ChatRequest, fallbacks: bool, opts: &BodyOptions) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    if fallbacks && supports_fallbacks(&req.model) {
+        out.push(FALLBACK_BETA);
+    }
+    if display(req, opts) == "updates" {
+        out.push(DISPLAY_BETA);
+    }
+    if renders_controls(req, opts) && req.messages.iter().any(|m| m.is_control()) {
+        out.push(MESSAGE_EFFORT_BETA);
+    }
+    out
+}
+
+/// Request body with every beta feature on (see [`build_body_with`]).
 pub fn build_body(req: &ChatRequest, fallbacks: bool) -> Value {
+    build_body_with(req, fallbacks, &BodyOptions::default())
+}
+
+/// Request body. Deterministic for identical requests (prompt caching is a prefix match);
+/// send it with [`betas`].
+pub fn build_body_with(req: &ChatRequest, fallbacks: bool, opts: &BodyOptions) -> Value {
     let info = model_info(&req.model);
+    let (stable, tail) = cache_ttls(req.cache);
+    let controls = renders_controls(req, opts);
     let mut body = Map::new();
     body.insert("model".into(), json!(req.model));
     body.insert(
@@ -243,13 +424,20 @@ pub fn build_body(req: &ChatRequest, fallbacks: bool) -> Value {
         json!(req.max_output.clamp(1024, info.max_output)),
     );
     body.insert("stream".into(), json!(true));
-    if !req.system.is_empty() {
-        body.insert(
-            "system".into(),
-            json!([{"type": "text", "text": &*req.system, "cache_control": {"type": "ephemeral"}}]),
-        );
+    // BP1 on block A (the same across projects and days), BP2 on block B.
+    let system: Vec<Value> = req
+        .system_blocks()
+        .into_iter()
+        .filter(|t| !t.is_empty())
+        .map(|t| json!({"type": "text", "text": t, "cache_control": cache_control(stable)}))
+        .collect();
+    if !system.is_empty() {
+        body.insert("system".into(), Value::Array(system));
     }
-    body.insert("messages".into(), Value::Array(messages_json(req)));
+    body.insert(
+        "messages".into(),
+        Value::Array(messages_json(req, controls)),
+    );
     if !req.tools.is_empty() {
         let tools: Vec<Value> = req
             .tools
@@ -260,16 +448,16 @@ pub fn build_body(req: &ChatRequest, fallbacks: bool) -> Value {
     }
     body.insert(
         "thinking".into(),
-        json!({"type": "adaptive", "display": "summarized"}),
+        json!({"type": "adaptive", "display": display(req, opts)}),
     );
-    if let Some(level) = req.reasoning.level {
+    if let Some(level) = top_effort(req, controls) {
         body.insert(
             "output_config".into(),
             json!({"effort": effort_word(level)}),
         );
     }
-    // Auto-place a cache breakpoint on the growing tail.
-    body.insert("cache_control".into(), json!({"type": "ephemeral"}));
+    // BP3: auto-place a cache breakpoint on the growing tail.
+    body.insert("cache_control".into(), cache_control(tail));
     if fallbacks && supports_fallbacks(&req.model) {
         body.insert("fallbacks".into(), json!("default"));
     }
@@ -277,6 +465,34 @@ pub fn build_body(req: &ChatRequest, fallbacks: bool) -> Value {
         body.insert(k.clone(), v.clone());
     }
     Value::Object(body)
+}
+
+/// The beta feature a 400 refuses, if it names one this request used: per-message effort
+/// (`messages.N.output_config: Extra inputs are not permitted`, or `… requires a model
+/// that supports per-turn effort`) or the `"updates"` display (an unknown `display`
+/// value, or the beta refused).
+fn refused_feature(status: u16, body: &str, updates: bool, controls: bool) -> Option<Refused> {
+    if status != 400 {
+        return None;
+    }
+    let msg = serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| {
+            v.pointer("/error/message")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| body.to_string())
+        .to_ascii_lowercase();
+    let effort = msg.contains("per-turn effort")
+        || msg.contains(MESSAGE_EFFORT_BETA)
+        || (msg.contains("output_config") && msg.contains("messages."));
+    if controls && effort {
+        return Some(Refused::MessageEffort);
+    }
+    let display = msg.contains(DISPLAY_BETA)
+        || (msg.contains("display") && (msg.contains("thinking") || msg.contains("updates")));
+    (updates && display).then_some(Refused::Updates)
 }
 
 fn classify(status: u16, body: &str, retry_after: Option<u64>) -> ProviderError {
@@ -336,6 +552,8 @@ pub struct AnthropicStream {
     started: bool,
     sent_at: Instant,
     first_at: Option<Instant>,
+    /// Notes from before the answer (a beta feature refused and dropped).
+    notes: Vec<ProviderNote>,
 }
 
 impl AnthropicStream {
@@ -350,6 +568,7 @@ impl AnthropicStream {
             started: false,
             sent_at: Instant::now(),
             first_at: None,
+            notes: Vec::new(),
         }
     }
 
@@ -567,7 +786,7 @@ impl AnthropicStream {
                 detail: other.to_string(),
             },
         };
-        let mut notes = Vec::new();
+        let mut notes = std::mem::take(&mut self.notes);
         self.blocks.sort_by_key(|(i, _)| *i);
         let last_fallback = self
             .blocks
@@ -677,24 +896,48 @@ impl Provider for Anthropic {
         req: ChatRequest,
         cancel: CancellationToken,
     ) -> Result<EventStream, ProviderError> {
-        let use_fallbacks = self.fallbacks && supports_fallbacks(&req.model);
-        let body = build_body(&req, self.fallbacks);
         let url = format!("{}/v1/messages", self.base_url);
         let sent_at = Instant::now();
-        let send = self
-            .request("/v1/messages", use_fallbacks)
-            .json(&body)
-            .send();
-        let resp = tokio::select! {
-            r = send => r.map_err(|e| ProviderError::Connect { url: url.clone(), detail: e.to_string() })?,
-            _ = cancel.cancelled() => return Err(ProviderError::Cancelled),
-        };
-        if !resp.status().is_success() {
+        let mut notes = Vec::new();
+        let resp = loop {
+            let opts = self.options(&req.model);
+            let body = build_body_with(&req, self.fallbacks, &opts);
+            let betas = betas(&req, self.fallbacks, &opts);
+            let send = self.request("/v1/messages", &betas).json(&body).send();
+            let resp = tokio::select! {
+                r = send => r.map_err(|e| ProviderError::Connect { url: url.clone(), detail: e.to_string() })?,
+                _ = cancel.cancelled() => return Err(ProviderError::Cancelled),
+            };
+            if resp.status().is_success() {
+                break resp;
+            }
             let status = resp.status().as_u16();
             let retry = http::retry_after(resp.headers());
             let text = resp.text().await.unwrap_or_default();
+            let updates = betas.contains(&DISPLAY_BETA);
+            let controls = betas.contains(&MESSAGE_EFFORT_BETA);
+            if let Some(what) = refused_feature(status, &text, updates, controls)
+                && self.refuse(&req.model, what)
+            {
+                let text = match what {
+                    Refused::Updates => format!(
+                        "{} did not accept progress notes (`thinking.display: \"updates\"`); \
+                         LOW asks it for reasoning summaries from now on.",
+                        req.model
+                    ),
+                    Refused::MessageEffort => format!(
+                        "{} did not accept an effort change inside the conversation; LOW \
+                         changes the effort for the whole request instead, which re-reads \
+                         the cached conversation.",
+                        req.model
+                    ),
+                };
+                tracing::warn!(provider = %self.id, model = %req.model, ?what, "{text}");
+                notes.push(ProviderNote { text });
+                continue;
+            }
             return Err(classify(status, &text, retry));
-        }
+        };
         let (tx, rx) = mpsc::channel::<Result<StreamEvent, ProviderError>>(256);
         let model = req.model.clone();
         tokio::spawn(async move {
@@ -702,6 +945,7 @@ impl Provider for Anthropic {
             let mut sse = SseParser::new();
             let mut st = AnthropicStream::new(&model);
             st.sent_at = sent_at;
+            st.notes = notes;
             let mut out = Vec::new();
             loop {
                 let chunk = tokio::select! {
@@ -753,7 +997,8 @@ impl Provider for Anthropic {
     }
 
     async fn count_tokens(&self, req: &ChatRequest) -> Result<Option<u32>, ProviderError> {
-        let full = build_body(req, false);
+        let opts = self.options(&req.model);
+        let full = build_body_with(req, false, &opts);
         let mut body = Map::new();
         for k in ["model", "system", "messages", "tools", "thinking"] {
             if let Some(v) = full.get(k) {
@@ -761,7 +1006,7 @@ impl Provider for Anthropic {
             }
         }
         let resp = self
-            .request("/v1/messages/count_tokens", false)
+            .request("/v1/messages/count_tokens", &betas(req, false, &opts))
             .json(&Value::Object(body))
             .timeout(Duration::from_secs(30))
             .send()
@@ -864,13 +1109,22 @@ mod tests {
         assert!(
             b.get("temperature").is_none() && b.get("top_p").is_none() && b.get("top_k").is_none()
         );
+        // Progress notes by default (D8), on a model that writes them.
         assert_eq!(
             b["thinking"],
-            json!({"type": "adaptive", "display": "summarized"})
+            json!({"type": "adaptive", "display": "updates"})
         );
         assert_eq!(b["output_config"]["effort"], "xhigh");
-        assert_eq!(b["system"][0]["cache_control"]["type"], "ephemeral");
-        assert_eq!(b["cache_control"]["type"], "ephemeral");
+        // D9: an hour on the system prompt, five minutes on the tail.
+        assert_eq!(
+            b["system"][0]["cache_control"],
+            json!({"type": "ephemeral", "ttl": "1h"})
+        );
+        assert_eq!(b["cache_control"], json!({"type": "ephemeral"}));
+        assert_eq!(
+            betas(&req(), true, &BodyOptions::default()),
+            [FALLBACK_BETA, DISPLAY_BETA]
+        );
         assert_eq!(b["tools"][0]["eager_input_streaming"], true);
         assert_eq!(b["fallbacks"], "default");
         let msgs = b["messages"].as_array().unwrap();

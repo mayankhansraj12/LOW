@@ -5,7 +5,11 @@
 //!
 //! Caching: llama-server is asked to keep its KV cache (`cache_prompt`); OpenAI caches
 //! prefixes itself and is sent the session's `prompt_cache_key` (dropped for good the
-//! first time it is refused). Other servers get neither, since they may reject them.
+//! first time it is refused); OpenRouter's `anthropic/*` models get Anthropic's
+//! `cache_control` ([`openrouter_anthropic`]). Other servers get none of these, since
+//! they may reject them. Google models on OpenRouter cache implicitly (Gemini 2.5 and
+//! later) and are sent no breakpoint: OpenRouter uses only the last one, and each write
+//! is billed.
 
 use crate::http::{self, Secret};
 use crate::sse::SseParser;
@@ -16,8 +20,8 @@ use crate::{
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use low_types::{
-    BlockKind, ContentBlock, Message, ModelInfo, ProviderKind, ProviderNote, ReasoningLevel, Role,
-    StopReason, StreamEvent, Timings, Usage, result_text,
+    BlockKind, ContentBlock, Control, Message, ModelInfo, ProviderKind, ProviderNote,
+    ReasoningLevel, Role, StopReason, StreamEvent, Timings, Usage, result_text,
 };
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -283,16 +287,52 @@ fn effort_word(level: ReasoningLevel) -> &'static str {
     }
 }
 
+/// The effort the latest control message among `messages` sets, if any: what a provider
+/// that cannot render control messages sends at the top level instead (a change in place).
+pub(crate) fn latest_effort(messages: &[Message]) -> Option<ReasoningLevel> {
+    messages
+        .iter()
+        .rev()
+        .find_map(|m| m.control.map(|Control::Effort { level }| level))
+}
+
+/// Whether OpenRouter serves `model` from Anthropic, which takes Anthropic's
+/// `cache_control`: explicit breakpoints in message content, and one top-level field for
+/// automatic caching of the tail (OpenRouter's prompt-caching guide).
+pub fn openrouter_anthropic(model: &str) -> bool {
+    model.starts_with("anthropic/")
+}
+
 /// Build the request body. Pure and deterministic: identical requests serialise to
 /// identical bytes (serde_json maps are sorted), which keeps prefix caches warm.
+///
+/// Control messages are never sent (no Chat Completions server has such an item); the
+/// latest effort change among them replaces the top-level effort.
 pub fn build_body(req: &ChatRequest, dialect: Dialect) -> Value {
+    let cached = dialect == Dialect::OpenRouter && openrouter_anthropic(&req.model);
+    let (stable, tail) = crate::anthropic::cache_ttls(req.cache);
     let mut messages: Vec<Value> = Vec::with_capacity(req.messages.len() + 1);
-    if !req.system.is_empty() {
+    if cached {
+        // Breakpoints on the two system blocks, as Anthropic's own BP1 and BP2.
+        let parts: Vec<Value> = req
+            .system_blocks()
+            .into_iter()
+            .filter(|t| !t.is_empty())
+            .map(|t| {
+                json!({"type": "text", "text": t,
+                    "cache_control": crate::anthropic::cache_control(stable)})
+            })
+            .collect();
+        if !parts.is_empty() {
+            messages.push(json!({"role": "system", "content": parts}));
+        }
+    } else if !req.system.is_empty() {
         messages.push(json!({"role": "system", "content": &*req.system}));
     }
     for m in req.messages.iter() {
         convert_message(m, req.echo_reasoning, &mut messages);
     }
+    let level = latest_effort(&req.messages).or(req.reasoning.level);
 
     let mut body = Map::new();
     body.insert("model".into(), json!(req.model));
@@ -322,7 +362,7 @@ pub fn build_body(req: &ChatRequest, dialect: Dialect) -> Value {
         }
     }
 
-    let reasoning_on_openai = dialect == Dialect::OpenAi && req.reasoning.level.is_some();
+    let reasoning_on_openai = dialect == Dialect::OpenAi && level.is_some();
     if let Some(s) = &req.sampling {
         if !reasoning_on_openai {
             if let Some(v) = s.temperature {
@@ -348,7 +388,7 @@ pub fn build_body(req: &ChatRequest, dialect: Dialect) -> Value {
         }
     }
 
-    if let Some(level) = req.reasoning.level {
+    if let Some(level) = level {
         match dialect {
             // Chat Completions cannot combine tools with reasoning on current OpenAI models.
             Dialect::OpenAi if req.tools.is_empty() => {
@@ -377,6 +417,13 @@ pub fn build_body(req: &ChatRequest, dialect: Dialect) -> Value {
     {
         body.insert(CACHE_KEY_FIELD.into(), json!(key));
     }
+    if cached {
+        // BP3: the provider places the tail's breakpoint itself.
+        body.insert(
+            "cache_control".into(),
+            crate::anthropic::cache_control(tail),
+        );
+    }
     for (k, v) in &req.extra {
         body.insert(k.clone(), v.clone());
     }
@@ -384,6 +431,9 @@ pub fn build_body(req: &ChatRequest, dialect: Dialect) -> Value {
 }
 
 fn convert_message(m: &Message, echo_reasoning: bool, out: &mut Vec<Value>) {
+    if m.is_control() {
+        return;
+    }
     match m.role {
         Role::System => out.push(json!({"role": "system", "content": m.text()})),
         Role::User => {
@@ -1152,6 +1202,62 @@ mod tests {
                 .get("prompt_cache_key")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn only_openrouters_anthropic_models_get_cache_control() {
+        let mut r = req_with_history();
+        r.extra.clear();
+        r.set_system("You are low.", "Working in /p.");
+        r.model = "anthropic/claude-sonnet-5-5".into();
+        let b = build_body(&r, Dialect::OpenRouter);
+        let long = json!({"type": "ephemeral", "ttl": "1h"});
+        assert_eq!(b["messages"][0]["content"][0]["cache_control"], long);
+        assert_eq!(b["messages"][0]["content"][1]["text"], "Working in /p.");
+        assert_eq!(b["cache_control"], json!({"type": "ephemeral"}));
+        for (model, d) in [
+            ("google/gemini-3-pro", Dialect::OpenRouter),
+            ("openai/gpt-6.2-sol", Dialect::OpenRouter),
+            ("anthropic/claude-sonnet-5-5", Dialect::Generic),
+            ("anthropic/claude-sonnet-5-5", Dialect::LlamaServer),
+        ] {
+            r.model = model.into();
+            let b = build_body(&r, d);
+            assert!(!b.to_string().contains("cache_control"), "{model} {d:?}");
+            assert_eq!(
+                b["messages"][0]["content"],
+                "You are low.\n\nWorking in /p."
+            );
+        }
+    }
+
+    #[test]
+    fn control_messages_are_never_sent() {
+        let mut r = req_with_history();
+        let mut msgs = r.messages.to_vec();
+        msgs.push(Message::control(Control::Effort {
+            level: ReasoningLevel::Low,
+        }));
+        r.messages = Arc::from(msgs);
+        for d in [
+            Dialect::LlamaServer,
+            Dialect::Ollama,
+            Dialect::OpenAi,
+            Dialect::OpenRouter,
+            Dialect::Generic,
+        ] {
+            let b = build_body(&r, d);
+            let msgs = b["messages"].as_array().unwrap();
+            assert_eq!(msgs.len(), 4, "{d:?}: {b}");
+            assert_eq!(msgs.iter().filter(|m| m["role"] == "system").count(), 1);
+        }
+        // The change is made at the top where the dialect has an effort setting.
+        assert_eq!(
+            build_body(&r, Dialect::OpenRouter)["reasoning"],
+            json!({"effort": "low"})
+        );
+        r.tools = Arc::from(Vec::new());
+        assert_eq!(build_body(&r, Dialect::OpenAi)["reasoning_effort"], "low");
     }
 
     #[test]

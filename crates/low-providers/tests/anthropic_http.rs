@@ -1,0 +1,195 @@
+//! The Anthropic adapter against a scripted Messages API on 127.0.0.1: the beta headers a
+//! request needs, and a refused beta feature (progress notes, per-message effort) asked
+//! again without it, with a notice, and remembered for the model.
+
+use futures_util::StreamExt;
+use low_providers::anthropic::{Anthropic, DISPLAY_BETA, MESSAGE_EFFORT_BETA};
+use low_providers::http::Secret;
+use low_providers::{CancellationToken, ChatRequest, Provider};
+use low_types::{Control, Message, ReasoningLevel, StreamEvent};
+use serde_json::Value;
+use std::sync::{Arc, Mutex};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+#[derive(Clone, Debug)]
+struct Seen {
+    head: String,
+    body: String,
+}
+
+impl Seen {
+    fn header(&self, name: &str) -> Option<String> {
+        self.head.lines().skip(1).find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            k.trim()
+                .eq_ignore_ascii_case(name)
+                .then(|| v.trim().to_string())
+        })
+    }
+
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.body).unwrap()
+    }
+
+    fn betas(&self) -> Vec<String> {
+        self.header("anthropic-beta")
+            .map(|v| v.split(',').map(|s| s.trim().to_string()).collect())
+            .unwrap_or_default()
+    }
+}
+
+/// Serve `(status, content type, body)` replies in order, one per connection.
+async fn serve(
+    replies: Vec<(&'static str, &'static str, String)>,
+) -> (String, Arc<Mutex<Vec<Seen>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    tokio::spawn(async move {
+        for (status, ty, body) in replies {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut req = Vec::new();
+            let mut buf = vec![0u8; 64 * 1024];
+            let (head, text) = loop {
+                let n = sock.read(&mut buf).await.unwrap();
+                req.extend_from_slice(&buf[..n]);
+                if let Some(pos) = find(&req, b"\r\n\r\n") {
+                    let head = String::from_utf8_lossy(&req[..pos]).into_owned();
+                    let len = head
+                        .to_ascii_lowercase()
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length:").map(str::to_string))
+                        .and_then(|v| v.trim().parse::<usize>().ok())
+                        .unwrap_or(0);
+                    if req.len() >= pos + 4 + len {
+                        let b = String::from_utf8_lossy(&req[pos + 4..pos + 4 + len]);
+                        break (head, b.into_owned());
+                    }
+                }
+                if n == 0 {
+                    break (String::from_utf8_lossy(&req).into_owned(), String::new());
+                }
+            };
+            log.lock().unwrap().push(Seen { head, body: text });
+            let out = format!(
+                "HTTP/1.1 {status}\r\ncontent-type: {ty}\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(out.as_bytes()).await;
+            let _ = sock.shutdown().await;
+        }
+    });
+    (format!("http://{addr}"), seen)
+}
+
+fn ok() -> (&'static str, &'static str, String) {
+    let events = [
+        r#"{"type":"message_start","message":{"model":"claude-opus-5-5","usage":{"input_tokens":5,"output_tokens":1}}}"#,
+        r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":"ok"}}"#,
+        r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}"#,
+        r#"{"type":"message_stop"}"#,
+    ];
+    let body: String = events
+        .iter()
+        .map(|e| format!("event: x\ndata: {e}\n\n"))
+        .collect();
+    ("200 OK", "text/event-stream", body)
+}
+
+fn bad(message: &str) -> (&'static str, &'static str, String) {
+    (
+        "400 Bad Request",
+        "application/json",
+        format!(
+            r#"{{"type":"error","error":{{"type":"invalid_request_error","message":"{message}"}}}}"#
+        ),
+    )
+}
+
+fn with_effort_change() -> ChatRequest {
+    let mut r = ChatRequest::simple(
+        "claude-opus-5-5",
+        vec![
+            Message::user_text("hi"),
+            Message::control(Control::Effort {
+                level: ReasoningLevel::Low,
+            }),
+        ],
+    );
+    r.reasoning.level = Some(ReasoningLevel::High);
+    r
+}
+
+async fn notes_of(p: &Anthropic, req: ChatRequest) -> Result<Vec<String>, String> {
+    let mut stream = p
+        .stream(req, CancellationToken::new())
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut notes = Vec::new();
+    while let Some(ev) = stream.next().await {
+        if let StreamEvent::Finished { notes: n, .. } = ev.map_err(|e| e.to_string())? {
+            notes = n.into_iter().map(|n| n.text).collect();
+        }
+    }
+    Ok(notes)
+}
+
+#[tokio::test]
+async fn refused_betas_fall_back_once_and_are_remembered_for_the_model() {
+    let (base, seen) = serve(vec![
+        bad("messages.1.output_config: Extra inputs are not permitted"),
+        bad("thinking.display: Input should be 'summarized' or 'omitted'"),
+        ok(),
+        ok(),
+        // Refused again although left out: an error, not a third retry.
+        bad("thinking.display: Input should be 'summarized' or 'omitted'"),
+    ])
+    .await;
+    let p = Anthropic::new("anthropic", Secret::new("k"), Some(&base), false);
+    let notes = notes_of(&p, with_effort_change()).await.unwrap();
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(notes[0].contains("effort change"), "{notes:?}");
+    assert!(notes[1].contains("progress notes"), "{notes:?}");
+    // The next request starts without both.
+    assert!(notes_of(&p, with_effort_change()).await.unwrap().is_empty());
+    assert!(notes_of(&p, with_effort_change()).await.is_err());
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 5);
+    let first = &seen[0];
+    assert_eq!(first.betas(), [DISPLAY_BETA, MESSAGE_EFFORT_BETA]);
+    assert_eq!(first.json()["thinking"]["display"], "updates");
+    assert_eq!(first.json()["messages"][1]["role"], "system");
+    assert_eq!(first.json()["output_config"]["effort"], "high");
+    // Per-message effort refused: the change is made at the top instead.
+    let second = &seen[1];
+    assert_eq!(second.betas(), [DISPLAY_BETA]);
+    assert_eq!(second.json()["output_config"]["effort"], "low");
+    assert_eq!(second.json()["messages"].as_array().unwrap().len(), 1);
+    // Progress notes refused too: summaries, no beta at all.
+    for r in &seen[2..] {
+        assert!(r.header("anthropic-beta").is_none(), "{}", r.head);
+        assert_eq!(r.json()["thinking"]["display"], "summarized");
+        assert_eq!(r.json()["output_config"]["effort"], "low");
+    }
+    assert_eq!(first.header("x-api-key").as_deref(), Some("k"));
+}
+
+#[tokio::test]
+async fn another_400_is_an_error_without_a_retry() {
+    let (base, seen) = serve(vec![bad("max_tokens: too large"), ok()]).await;
+    let p = Anthropic::new("anthropic", Secret::new("k"), Some(&base), false);
+    assert!(notes_of(&p, with_effort_change()).await.is_err());
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    // Nothing was turned off.
+    assert_eq!(
+        p.options("claude-opus-5-5"),
+        low_providers::anthropic::BodyOptions::default()
+    );
+}
