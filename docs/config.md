@@ -329,10 +329,17 @@ add_dirs = ["../shared-lib"]   # folders outside the project the agent may write
 
 Rules are `tool(pattern)`, or a bare `tool` for every use of it. In a pattern, `*` matches
 anything, including `/`. Commands are matched as typed, paths relative to the project
-folder, and `fetch(domain:x)` matches `x` and its subdomains. Deny wins over ask, and ask
-wins over allow. Some things are never allowed whatever the rules say: reading or writing
-`~/.ssh`, `~/.aws`, `~/.gnupg`, the keychain and similar credential stores. Touching a
-`.env` file asks unless an allow rule names it.
+folder, and `fetch(domain:x)` matches `x` and its subdomains. Deny and ask rules are also
+matched against each part of a command, so `bash(git push*)` catches
+`cd app && git push`. An `edit` rule covers `write` too (new files under its pattern); a
+`write` rule covers only `write`. Deny wins over ask, and ask wins over allow. Some things
+are never allowed whatever the rules say: reading or writing `~/.ssh`, `~/.aws`,
+`~/.gnupg`, the keychain and similar credential stores. Touching a `.env` file asks unless
+an allow rule names it.
+
+[permissions.md](permissions.md) has the whole order of the checks, what each choice on an
+approval grants, how a shell command is split into parts, and what Allow everything still
+asks about or blocks.
 
 `default_mode` can never be `allow-all` (Allow everything): a config that names it does
 not read. That mode is chosen in a session, after a one-time confirmation per project
@@ -373,7 +380,7 @@ or hook is added or changed later (a `git pull`), the folder asks for trust agai
 each command, and its servers and hooks are left out until you answer. A project server
 named like one of config.toml's is ignored; yours is used.
 
-Choosing "Always allow, for this project" when LOW asks adds the rule to this file
+Choosing "This pattern, for this project" when LOW asks adds the rule to this file
 (creating it if needed) and keeps the file's comments. The rule is allowed for the rest of
 the session at once; in a project you have not trusted yet it applies to later sessions
 once you trust it.

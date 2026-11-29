@@ -77,9 +77,11 @@ row, which shows "waiting for approval". The card says **From the sub-agent:** a
 task's description above its usual question.
 
 - **Allow once** and **Deny** answer that one call.
-- **Always allow** for this session allows it for the rest of the session: for this
-  sub-agent, for the next ones, and for the session's own calls.
-- **For this project** saves the rule to `.low/settings.toml` as for any call.
+- **This pattern, for this session** (and **every call of the tool, this session**)
+  allows it for the rest of the session: for this sub-agent, for the next ones, and for
+  the session's own calls.
+- **This pattern, for this project** saves the rule to `.low/settings.toml` as for any
+  call.
 - **Stop turn** stops the sub-agent and your turn.
 
 A headless run (`low -p`) cannot ask, so a sub-agent's call that needs an approval is

@@ -63,7 +63,7 @@ all five, and deny still wins over ask, and ask over allow, wherever each rule c
 a `deny` in your local file beats an `allow` on the command line. Any other value comes
 from the highest layer that sets it.
 
-"Always allow, for this project", when LOW asks for permission, adds the rule to
+"This pattern, for this project", when LOW asks for permission, adds the rule to
 `.low/settings.toml` and keeps the file's comments.
 
 ## Trusting a folder
