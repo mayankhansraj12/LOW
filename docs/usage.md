@@ -21,7 +21,11 @@ One record per model request:
   with the longer lifetime), output (and the part spent reasoning);
 - the cost and the id of the price it was costed at; for a ChatGPT plan, what it would
   have cost at OpenAI's API price, kept apart and never added to a cost;
-- how long it took, the time to the first token, and the attempts that failed first.
+- how long it took, the time to the first token, and the attempts that failed first;
+- what it was expected to read from the cache (the previous request's prompt in the same
+  context and model), and, when it read less than 80 % of that, why: the cache expired, the
+  effort, model, tools or system prompt changed, a new context began, a rewind cut the
+  conversation, or a cause LOW does not know (docs/caching.md).
 
 A session's title is never kept here: it is the first line of a prompt. The views read
 titles from the sessions themselves.
@@ -106,10 +110,16 @@ Total                           412  5.9M    3.7M     185K  1 h 27  $2.45 · 12 
 12 requests have no price: add a [[prices]] row to config.toml (`low usage prices`).
 Included in your ChatGPT plan: 620K read, 41K written · about $0.548 at API prices
 Local: 1.9M read, 88K written
+62 % of input read from cache · 6 avoidable misses · $1.08 re-read
 ```
 
 "Read" counts every prompt token (fresh, from the cache and written to it); "Cached" is the
 part read from the cache; "Written" is output.
+
+The cache line is the Usage screen's Cache health card: the share of the range's input read
+from the cache, the requests that missed it, and what reading their prompt again cost at
+the model's input price (in tokens when no price applies, as on a ChatGPT plan). A range
+with nothing cached or expected to be (a local model) has no cache line.
 
 `low usage rebuild` folds every ledger again from its first line; it reads only the ledgers.
 `low doctor` prints the folder, its size, the requests, the skipped lines, the prices' date
@@ -170,3 +180,18 @@ this build."
 The apps read the history with `usage.summary`, `usage.records`, `usage.export`,
 `usage.prices` and `usage.update_prices`, and read older sessions in with the
 `usage_import` job (docs/bridge-protocol.md 7.7).
+
+A summary also carries the figures of the Usage screen's tiles and Cache health card:
+
+- `cache_expect`, the tokens the requests expected to read from the cache; `saved_usd`,
+  what reading from the cache saved against the full input price (priced metered
+  requests, at today's price of the model); `ttft_ms`, the mean time to the first token;
+  `out_tps`, output tokens per second of writing (after the first token).
+- `cache_misses`: the misses by reason, most tokens first, with the tokens read again and
+  what that cost.
+- With `series_by` (`model`, `project` or `kind`), the chart is stacked: `series_groups`
+  names the five largest groups of the range (by cost, a plan at its API price, then by
+  tokens) and `other` for the rest, and each bar's `groups` splits it in that order.
+- `unit` asks for a bar size: `hour` over at most 2 days (read from the ledger, keyed
+  `2026-11-29T09` in local time), `day` over at most 731 (the calendar); a longer range is
+  refused.
