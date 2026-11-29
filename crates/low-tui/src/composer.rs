@@ -11,6 +11,9 @@ pub struct Composer {
     col: usize,
     history: Vec<String>,
     history_pos: Option<usize>,
+    /// What was typed when the history walk began; Down past the newest entry brings it
+    /// back, so Up never loses a draft (plan 4.1, C3).
+    stash: Option<String>,
 }
 
 impl Composer {
@@ -30,10 +33,51 @@ impl Composer {
     }
 
     pub fn clear(&mut self) {
+        self.put("");
+        self.end_walk();
+    }
+
+    /// A history entry is shown (Up was pressed and nothing typed since).
+    pub fn walking(&self) -> bool {
+        self.history_pos.is_some()
+    }
+
+    /// Typing into a recalled entry makes it the draft: the walk is over.
+    fn end_walk(&mut self) {
+        self.history_pos = None;
+        self.stash = None;
+    }
+
+    /// Replace the text, the cursor at its end, leaving the history walk as it is.
+    fn put(&mut self, text: &str) {
         self.lines = vec![String::new()];
         self.row = 0;
         self.col = 0;
-        self.history_pos = None;
+        for c in text.replace("\r\n", "\n").replace('\r', "\n").chars() {
+            if c == '\t' {
+                for _ in 0..4 {
+                    self.raw_char(' ');
+                }
+            } else if !c.is_control() || c == '\n' {
+                self.raw_char(c);
+            }
+        }
+    }
+
+    fn raw_char(&mut self, c: char) {
+        if c == '\n' {
+            let line = &mut self.lines[self.row];
+            let i = Self::byte_idx(line, self.col);
+            let rest = line.split_off(i);
+            self.lines.insert(self.row + 1, rest);
+            self.row += 1;
+            self.col = 0;
+            return;
+        }
+        let line = &mut self.lines[self.row];
+        let i = Self::byte_idx(line, self.col);
+        line.insert(i, c);
+        self.col += 1;
     }
 
     /// Take the text for sending and remember it in the history.
@@ -58,38 +102,30 @@ impl Composer {
     }
 
     pub fn insert_char(&mut self, c: char) {
-        if c == '\n' {
-            self.newline();
-            return;
-        }
-        let line = &mut self.lines[self.row];
-        let i = Self::byte_idx(line, self.col);
-        line.insert(i, c);
-        self.col += 1;
+        self.end_walk();
+        self.raw_char(c);
     }
 
     pub fn insert_str(&mut self, s: &str) {
+        self.end_walk();
         for c in s.replace("\r\n", "\n").replace('\r', "\n").chars() {
             if c == '\t' {
                 for _ in 0..4 {
-                    self.insert_char(' ');
+                    self.raw_char(' ');
                 }
             } else if !c.is_control() || c == '\n' {
-                self.insert_char(c);
+                self.raw_char(c);
             }
         }
     }
 
     pub fn newline(&mut self) {
-        let line = &mut self.lines[self.row];
-        let i = Self::byte_idx(line, self.col);
-        let rest = line.split_off(i);
-        self.lines.insert(self.row + 1, rest);
-        self.row += 1;
-        self.col = 0;
+        self.end_walk();
+        self.raw_char('\n');
     }
 
     pub fn backspace(&mut self) {
+        self.end_walk();
         if self.col > 0 {
             let line = &mut self.lines[self.row];
             let i = Self::byte_idx(line, self.col - 1);
@@ -104,6 +140,7 @@ impl Composer {
     }
 
     pub fn delete(&mut self) {
+        self.end_walk();
         if self.col < self.line_len(self.row) {
             let line = &mut self.lines[self.row];
             let i = Self::byte_idx(line, self.col);
@@ -116,6 +153,7 @@ impl Composer {
 
     /// Delete the word before the cursor (Ctrl+W / Alt+Backspace).
     pub fn delete_word(&mut self) {
+        self.end_walk();
         if self.col == 0 {
             self.backspace();
             return;
@@ -138,6 +176,7 @@ impl Composer {
 
     /// Delete from the cursor to the start of the line (Ctrl+U).
     pub fn delete_to_start(&mut self) {
+        self.end_walk();
         let chars: Vec<char> = self.lines[self.row].chars().collect();
         self.lines[self.row] = chars[self.col..].iter().collect();
         self.col = 0;
@@ -201,7 +240,8 @@ impl Composer {
         self.col = self.line_len(self.row);
     }
 
-    /// Up: move within multi-line text, otherwise recall history. Returns true if handled.
+    /// Up: move within multi-line text, otherwise recall history, older each time. The
+    /// first step keeps what is typed, for [`down`](Self::down). Returns true if handled.
     pub fn up(&mut self) -> bool {
         if self.row > 0 {
             self.row -= 1;
@@ -212,15 +252,20 @@ impl Composer {
             return false;
         }
         let pos = match self.history_pos {
-            Some(0) => 0,
-            Some(p) => p - 1,
-            None => self.history.len() - 1,
+            Some(p) => p.saturating_sub(1),
+            None => {
+                self.stash = Some(self.text());
+                self.history.len() - 1
+            }
         };
         self.history_pos = Some(pos);
-        self.set_text(&self.history[pos].clone());
+        let entry = self.history[pos].clone();
+        self.put(&entry);
         true
     }
 
+    /// Down: move within multi-line text, otherwise a newer history entry; past the
+    /// newest, what was typed before the walk.
     pub fn down(&mut self) -> bool {
         if self.row + 1 < self.lines.len() {
             self.row += 1;
@@ -230,22 +275,24 @@ impl Composer {
         match self.history_pos {
             Some(p) if p + 1 < self.history.len() => {
                 self.history_pos = Some(p + 1);
-                self.set_text(&self.history[p + 1].clone());
+                let entry = self.history[p + 1].clone();
+                self.put(&entry);
                 true
             }
             Some(_) => {
-                self.clear();
+                let draft = self.stash.take().unwrap_or_default();
+                self.history_pos = None;
+                self.put(&draft);
                 true
             }
             None => false,
         }
     }
 
+    /// Replace the text (a draft carried over, a completion); the history walk is over.
     pub fn set_text(&mut self, text: &str) {
-        let pos = self.history_pos;
-        self.clear();
-        self.insert_str(text);
-        self.history_pos = pos;
+        self.end_walk();
+        self.put(text);
     }
 
     /// Visual rows for a given width, with the cursor's visual (row, col).
@@ -320,6 +367,33 @@ mod tests {
         assert_eq!(c.text(), "first");
         assert!(c.down());
         assert_eq!(c.text(), "second");
+        assert!(c.down());
+        assert_eq!(c.text(), "", "past the newest: the empty box again");
+        assert!(!c.walking());
+    }
+
+    /// C3: Up on a typed draft walks the history and Down past the newest brings the
+    /// draft back; typing into a recalled entry makes it the draft.
+    #[test]
+    fn a_draft_survives_the_history_walk() {
+        let mut c = Composer::new();
+        c.insert_str("first");
+        c.take();
+        c.insert_str("half a thought");
+        for _ in 0..5 {
+            assert!(c.up());
+        }
+        assert_eq!(c.text(), "first");
+        assert!(c.down());
+        assert_eq!(c.text(), "half a thought");
+        assert!(!c.down(), "nothing newer");
+        assert_eq!(c.text(), "half a thought");
+        c.up();
+        c.insert_char('!');
+        assert_eq!(c.text(), "first!");
+        assert!(!c.walking());
+        assert!(!c.down());
+        assert_eq!(c.text(), "first!");
     }
 
     #[test]
