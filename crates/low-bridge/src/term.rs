@@ -403,6 +403,42 @@ fn key_event(k: &TermKey) -> Result<KeyEvent, String> {
     Ok(KeyEvent::new(code, mods))
 }
 
+/// Allow everything in the app's terminal view: the host keeps the confirmation for the
+/// session's project (`permissions.allow_all_info`, `permissions.ack_allow_all`).
+struct HostAllowAll {
+    host: low_core::host::Host,
+    cwd: std::path::PathBuf,
+}
+
+impl HostAllowAll {
+    fn project(&self) -> Result<low_types::ProjectId, String> {
+        let canonical = std::fs::canonicalize(&self.cwd).ok();
+        self.host
+            .projects()
+            .into_iter()
+            .find(|p| {
+                p.path == self.cwd
+                    || (canonical.is_some() && std::fs::canonicalize(&p.path).ok() == canonical)
+            })
+            .map(|p| p.id)
+            .ok_or_else(|| "this session's project is not in the app's list".to_string())
+    }
+}
+
+impl low_tui::AllowAll for HostAllowAll {
+    fn info(&self) -> Result<low_types::AllowAllInfo, String> {
+        self.host
+            .allow_all_info(&self.project()?)
+            .map_err(|e| e.to_string())
+    }
+
+    fn confirm(&self) -> Result<(), String> {
+        self.host
+            .ack_allow_all(&self.project()?)
+            .map_err(|e| e.to_string())
+    }
+}
+
 // ---------------------------------------------------------------------------------------
 // One view
 // ---------------------------------------------------------------------------------------
@@ -429,6 +465,11 @@ impl TermView {
         tui.configure(ctx.host.paths(), std::path::Path::new(&snap.session.cwd));
         // The app paints the cells itself, so the theme's colours can be exact.
         tui.set_truecolor(true);
+        // `/mode allow-all` confirms through the host, as the rich view's dialog does.
+        tui.set_allow_all(Box::new(HostAllowAll {
+            host: ctx.host.clone(),
+            cwd: std::path::PathBuf::from(&snap.session.cwd),
+        }));
         let Ok(terminal) = Terminal::new(TestBackend::new(cols, rows));
         Self {
             id: snap.session.id.clone(),

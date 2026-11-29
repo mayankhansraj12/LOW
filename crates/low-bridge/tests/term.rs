@@ -714,3 +714,31 @@ async fn a_hidden_window_gets_no_frames_then_one_catch_up() {
     assert!(more.iter().all(|g| !is_frame(g)), "{more:?}");
     c.shutdown().await;
 }
+
+/// `/mode allow-all` in the terminal view: the confirmation in the grid, `y` keeps it
+/// through the host for the session's project, and the engine takes the mode.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn allow_everything_is_confirmed_through_the_host() {
+    let home = Home::new("term-allow-all");
+    let mut c = Client::start(&home, MockScript::replies([echo()]));
+    c.hello().await;
+    let (project, id) = c.new_session(&home.folder("proj")).await;
+    let open = c
+        .ok("term.open", json!({"id": id, "cols": 200, "rows": 30}))
+        .await;
+    let mut g = Grid::new(open);
+    paste(&mut c, &id, "/mode allow-all").await;
+    key(&mut c, &id, json!({"code": "enter", "mods": []})).await;
+    follow(&mut c, &mut g, |g| g.shows("Allow everything in proj?")).await;
+    let info = c
+        .ok("permissions.allow_all_info", json!({"project": project}))
+        .await;
+    assert_eq!(info["acked"], false);
+    key(&mut c, &id, json!({"code": "char", "ch": "y", "mods": []})).await;
+    follow(&mut c, &mut g, |g| g.text()[0].ends_with("ALLOW ALL")).await;
+    let info = c
+        .ok("permissions.allow_all_info", json!({"project": project}))
+        .await;
+    assert_eq!(info["acked"], true);
+    c.shutdown().await;
+}
