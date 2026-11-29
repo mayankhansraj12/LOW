@@ -79,25 +79,72 @@ struct ContextMeterView: View {
 /// The meter's bar, as wide and high as it is offered: track `border`, the fill up to
 /// `used / window` in the state's colour, radius 3, and two 1 pt marks in `text_disabled`
 /// at `warn_at` and `compact_at`. In the high-contrast profile the track is an outline.
+/// The fill moves to a new value on `smooth`; crossing a mark upwards, the bar pulses once
+/// (`pulse_ms`, 1.7 #16).
 struct MeterBar: View {
     let meter: ContextMeterReading
+    @State private var pulse = false
     @Environment(\.look) private var look
+
+    /// How far up the states a reading is, so a pulse marks only a rise.
+    static func rank(_ state: ContextMeterState) -> Int {
+        switch state {
+        case .ok: 0
+        case .warning: 1
+        case .critical: 2
+        }
+    }
 
     var body: some View {
         let corner: CGFloat = 3
+        let colour = look.color(ContextMeterView.fill(meter.state))
         ZStack(alignment: .leading) {
-            FillLayout(fraction: meter.fill) {
+            FillLayout(fraction: 1) {
                 Track(highContrast: look.palette.highContrast, corner: corner)
-                RoundedRectangle(cornerRadius: corner, style: .continuous)
-                    .fill(look.color(ContextMeterView.fill(meter.state)))
             }
+            MeterFill(fraction: meter.fill, corner: corner)
+                .fill(colour)
+                .animation(look.spring(.smooth), value: meter.fill)
             MarksLayout(marks: [meter.warnMark, meter.compactMark].compactMap { $0 }) {
                 Rectangle().fill(look.color(.textDisabled))
                 Rectangle().fill(look.color(.textDisabled))
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: corner + 1, style: .continuous)
+                .stroke(colour, lineWidth: 1.5)
+                .scaleEffect(pulse ? 1 : 1.35)
+                .opacity(pulse ? 0.9 : 0)
+                .allowsHitTesting(false)
+        }
+        .onChange(of: meter.state) { old, new in
+            guard MeterBar.rank(new) > MeterBar.rank(old), !look.reducesMotion else { return }
+            pulse = true
+            withAnimation(.easeOut(duration: Double(Tokens.Motion.pulseMs) / 1000)) {
+                pulse = false
+            }
+        }
         .accessibilityHidden(true)
+    }
+}
+
+/// The meter's fill: from the left edge to `fraction` of the width, whole points, radius
+/// `corner`; it animates between values.
+struct MeterFill: Shape {
+    var fraction: Double
+    var corner: CGFloat
+
+    var animatableData: Double {
+        get { fraction }
+        set { fraction = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let width = CGFloat(min(max(fraction, 0), 1)) * rect.width
+        return Path(
+            roundedRect: CGRect(x: rect.minX, y: rect.minY, width: width, height: rect.height),
+            cornerRadius: min(corner, width / 2), style: .continuous)
     }
 }
 
