@@ -1,86 +1,176 @@
-//! The totals card (ui-spec.md 6.13): five cells (Cost, Tokens read, Tokens written,
-//! Requests, Time), the value in `title` and its note in `small` `text_muted`; under the
-//! Cost, what a ChatGPT plan would have cost at API prices; then one line per class that
-//! has usage: Local, the plan (with "See your limits"), and the requests without a price
-//! (with "Add a price…").
+//! The tiles (ui-spec.md 6.13, plan-frontier 5.3): Spend, Tokens, Cache, Speed and Work,
+//! each a value in `title`, a note in `small` `text_muted` and a sparkline of the range's
+//! series; a click sets the chart's metric, the hover lists the exact figures. Under them,
+//! one line per class that has usage: Local, the plan (with "See your limits"), and the
+//! requests without a price (with "Add a price…").
 //!
-//! It is the group "Totals"; each cell and line is one text node named by its label, its
-//! value the rest ("Cost", "$2.45, estimate"). "See your limits" is read last.
+//! Each tile is a button named by its label, its value the rest ("Spend", "$2.45, ChatGPT
+//! plan: about $0.548 at API prices"); each class line a text node named by its name.
+//! "See your limits" is read after the plan's line.
 
-use super::{named, usage};
+use super::{named, numbers, usage};
 use crate::ui::icons::{self, Icon};
 use crate::ui::pages::models::text;
-use crate::ui::theme::{Fit, Type, look};
+use crate::ui::theme::{self, Fit, Type, look};
 use crate::ui::widgets::{self, Button, Popover};
-use egui::{CursorIcon, Rect, Role, Sense, Stroke, Ui, UiBuilder, WidgetInfo, pos2, vec2};
+use egui::{
+    CursorIcon, Rect, Role, Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
+};
 use low_types::UsageSummary;
 use low_view::app::UiAction;
-use low_view::app::usage::UsageAction;
+use low_view::app::usage::{UsageAction, UsageModel};
 use low_view::usage::{self as words, ClassKind};
+use std::sync::Arc;
 
-/// The cell's parts: label 14, value 26, note 16, 2 between.
-const CELL_H: f32 = 14.0 + 2.0 + 26.0 + 2.0 + 16.0;
+/// A tile: padding 12, label 16, value 28, note 16, then the sparkline 20.
+const TILE_PAD: f32 = 12.0;
+const SPARK_H: f32 = 20.0;
+const TILE_H: f32 = TILE_PAD * 2.0 + 16.0 + 28.0 + 16.0 + 6.0 + SPARK_H;
 /// A class line.
 const LINE_H: f32 = 24.0;
 /// "See your limits".
 pub const SEE_LIMITS: &str = "See your limits";
 pub const ADD_PRICE: &str = "Add a price\u{2026}";
 
-pub(super) fn card_ui(ui: &mut Ui, s: &UsageSummary, reprice: bool, out: &mut Vec<UiAction>) {
+type Sparks = Arc<Vec<Vec<Vec<(f32, f32)>>>>;
+
+/// The sparklines of the tiles, worked out once for the data and the width.
+fn sparks(ui: &Ui, u: &UsageModel, tiles: &[words::Tile], w: f32) -> Sparks {
+    let id = ui.scope_id().with("usage-sparks");
+    let key = (u.version, u.query.reprice, w.to_bits());
+    if let Some((k, v)) = ui
+        .ctx()
+        .data(|d| d.get_temp::<((u64, bool, u32), Sparks)>(id))
+        && k == key
+    {
+        return v;
+    }
+    let v: Sparks = Arc::new(
+        tiles
+            .iter()
+            .map(|t| words::spark(&t.spark, w, SPARK_H))
+            .collect(),
+    );
+    ui.ctx().data_mut(|d| d.insert_temp(id, (key, v.clone())));
+    v
+}
+
+/// The five tiles in a row.
+fn tiles(ui: &mut Ui, u: &UsageModel, s: &UsageSummary, out: &mut Vec<UiAction>) {
     let look = look(ui);
     let c = look.colors();
     let t = look.tokens();
-    let cells = words::total_cells(s, reprice);
-    let gap = t.space.sp16;
+    let tiles = words::tiles(s, u.query.reprice);
+    let gap = t.space.sp12;
     let w = ui.available_width();
-    let cell_w = ((w - gap * 4.0) / 5.0).floor().max(0.0);
-    let (row, _) = ui.allocate_exact_size(vec2(w, CELL_H), Sense::hover());
-    for (i, cell) in cells.iter().enumerate() {
+    let tile_w = ((w - gap * 4.0) / 5.0).floor().max(0.0);
+    let inner_w = (tile_w - 2.0 * TILE_PAD).max(0.0);
+    let lines = sparks(ui, u, &tiles, inner_w);
+    let (row, _) = ui.allocate_exact_size(vec2(w, TILE_H), Sense::hover());
+    // The tile that drives the chart: the first of its metric.
+    let lit = tiles.iter().position(|x| x.metric == u.metric);
+    for (i, tile) in tiles.iter().enumerate() {
         let r = Rect::from_min_size(
-            pos2(row.left() + i as f32 * (cell_w + gap), row.top()),
-            vec2(cell_w, CELL_H),
+            pos2(row.left() + i as f32 * (tile_w + gap), row.top()),
+            vec2(tile_w, TILE_H),
         );
-        let resp = ui.interact(r, ui.scope_id().with(("usage-total", i)), Sense::hover());
-        let value = if cell.note.is_empty() {
-            cell.value.clone()
-        } else {
-            format!("{}, {}", cell.value, cell.note)
-        };
-        named(ui, &resp, cell.label, &value);
+        let resp = ui.interact(r, ui.scope_id().with(("usage-tile", i)), Sense::click());
+        let name = tile.label.to_string();
+        let value = tile.spoken();
+        resp.widget_info(|| {
+            let mut info = WidgetInfo::labeled(Role::Button, true, &name);
+            info.current_text_value = Some(value.clone());
+            info
+        });
+        let on = lit == Some(i);
         let p = ui.painter();
+        let fill = if resp.hovered() { c.raised } else { c.surface };
+        p.rect_filled(r, theme::corner(t.radius.md), fill);
+        p.rect_stroke(
+            r,
+            theme::corner(t.radius.md),
+            Stroke::new(
+                t.stroke.hairline,
+                if on { c.border_strong } else { c.border_subtle },
+            ),
+            StrokeKind::Inside,
+        );
+        let x = r.left() + TILE_PAD;
+        let mut y = r.top() + TILE_PAD;
         let g = look.layout(
             ui.ctx(),
-            cell.label,
+            tile.label,
             Type::SmallStrong,
             c.text_muted,
-            Fit::Truncate(cell_w),
+            Fit::Truncate(inner_w),
         );
-        p.galley(r.min, g, c.text_muted);
-        let g = look.layout_numbers(
+        p.galley(pos2(x, y), g, c.text_muted);
+        y += 16.0;
+        let g = look.layout(
             ui.ctx(),
-            cell.value.as_str(),
+            tile.value.as_str(),
             Type::Title,
             c.text_strong,
-            Fit::Truncate(cell_w),
+            Fit::Truncate(inner_w),
         );
-        p.galley(pos2(r.left(), r.top() + 16.0), g, c.text_strong);
-        if !cell.note.is_empty() {
+        p.galley(pos2(x, y), g, c.text_strong);
+        y += 28.0;
+        if !tile.note.is_empty() {
             let g = look.layout(
                 ui.ctx(),
-                cell.note.as_str(),
+                tile.note.as_str(),
                 Type::Small,
                 c.text_muted,
-                Fit::Truncate(cell_w),
+                Fit::Truncate(inner_w),
             );
-            p.galley(pos2(r.left(), r.top() + 44.0), g, c.text_muted);
+            p.galley(pos2(x, y), g, c.text_muted);
+        }
+        y += 16.0 + 6.0;
+        let ink = if on { c.accent } else { c.text_muted };
+        for run in lines.get(i).into_iter().flatten() {
+            let pts: Vec<egui::Pos2> = run.iter().map(|(px, py)| pos2(x + px, y + py)).collect();
+            p.add(egui::Shape::line(pts, Stroke::new(1.5, ink)));
+        }
+        if widgets::state(ui, &resp, true, None).ring {
+            widgets::focus_ring(ui.painter(), r, t.radius.md, &look);
+        }
+        let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+        if resp.hovered() {
+            let details = words::total_details(&s.total, None, u.query.reprice);
+            resp.clone().on_hover_ui(|ui| details_tip(ui, &details));
+        }
+        if resp.clicked() && u.metric != tile.metric {
+            out.push(usage(UsageAction::Metric(tile.metric)));
         }
     }
-    if let Some(line) = words::plan_api_line(s, reprice) {
-        text(ui, &line, Type::Small, c.text_muted);
-    }
-    // The class lines; "See your limits" is put where the plan's line leaves room for it,
+}
+
+/// Exact figures, a label and a value a line.
+pub(super) fn details_tip(ui: &mut Ui, details: &[(String, String)]) {
+    let look = look(ui);
+    let c = look.colors();
+    ui.spacing_mut().item_spacing.y = 2.0;
+    egui::Grid::new("usage-details")
+        .num_columns(2)
+        .spacing(vec2(12.0, 2.0))
+        .show(ui, |ui| {
+            for (l, v) in details {
+                text(ui, l, Type::Small, c.text_muted);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    numbers(ui, v, Type::SmallStrong, c.text_strong);
+                });
+                ui.end_row();
+            }
+        });
+}
+
+pub(super) fn card_ui(ui: &mut Ui, u: &UsageModel, s: &UsageSummary, out: &mut Vec<UiAction>) {
+    let look = look(ui);
+    let c = look.colors();
+    let t = look.tokens();
+    tiles(ui, u, s, out);
+    // The class lines; "See your limits" goes where the plan's line leaves room for it,
     // after the rest, so it is read last.
-    let mut limits: Option<Rect> = None;
     for line in words::class_lines(s) {
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), LINE_H), Sense::hover());
         let resp = ui.interact(
@@ -123,13 +213,11 @@ pub(super) fn card_ui(ui: &mut Ui, s: &UsageSummary, reprice: bool, out: &mut Ve
             ClassKind::Plan => {
                 let sep = look.text_width(ui.ctx(), " · ", Type::Small);
                 let lw = look.text_width(ui.ctx(), SEE_LIMITS, Type::Small);
-                limits = Some(Rect::from_min_size(
-                    pos2(end + sep, r.top()),
-                    vec2(lw, LINE_H),
-                ));
+                let limits = Rect::from_min_size(pos2(end + sep, r.top()), vec2(lw, LINE_H));
                 let g = look.layout(ui.ctx(), " · ", Type::Small, c.text_muted, Fit::Extend);
                 ui.painter()
                     .galley(pos2(end, y - g.size().y / 2.0), g, c.text_muted);
+                link(ui, limits, SEE_LIMITS, out);
             }
             ClassKind::NoPrice => {
                 let b = Button::new(ADD_PRICE).small();
@@ -141,18 +229,13 @@ pub(super) fn card_ui(ui: &mut Ui, s: &UsageSummary, reprice: bool, out: &mut Ve
             ClassKind::Local => {}
         }
     }
-    if let Some(r) = limits {
-        link(ui, r, SEE_LIMITS, out);
-    }
 }
 
-/// The card, as the group "Totals".
-pub(super) fn card(ui: &mut Ui, s: &UsageSummary, reprice: bool, out: &mut Vec<UiAction>) {
-    widgets::group(ui, super::TOTALS, |ui| {
-        super::card(ui, 16.0, |ui| {
-            ui.spacing_mut().item_spacing.y = 8.0;
-            card_ui(ui, s, reprice, out);
-        });
+/// The tiles and the class lines.
+pub(super) fn card(ui: &mut Ui, u: &UsageModel, s: &UsageSummary, out: &mut Vec<UiAction>) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        card_ui(ui, u, s, out);
     });
 }
 

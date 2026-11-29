@@ -1,8 +1,11 @@
 //! The grouped table (ui-spec.md 6.13): the grouping control, then the table "Usage" with
 //! a header that sorts and rows 32 high. Columns are tabular and right-aligned; the Cost
 //! cell uses the words of 7.9; a row that holds approximate records has a quiet chip
-//! "Approximate". Narrow windows drop Time, then Requests, then merge Read and Written
-//! into Tokens. A row click sets a filter, narrows the range or opens a session.
+//! "Approximate". Token counts are exact, with thousands marked; Cached is the share of
+//! the row's input read from the cache, and the hover lists every figure of the row (cache
+//! writes, reasoning, first token, speed). Narrow windows drop Time, then Requests, then
+//! merge Input and Output into Tokens. A row click sets a filter, narrows the range or
+//! opens a session.
 
 use super::{GROUP_BY, GROUPS, TABLE, usage};
 use crate::ui::icons::{self, Icon};
@@ -17,7 +20,7 @@ use low_view::usage::{self as words};
 /// A row's height, and the side padding of its cells.
 pub(super) const ROW_H: f32 = 32.0;
 const PAD: f32 = 12.0;
-const NUM_W: f32 = 80.0;
+const NUM_W: f32 = 84.0;
 const COST_W: f32 = 120.0;
 /// The chip of a row with approximate records.
 pub const APPROXIMATE: &str = "Approximate";
@@ -25,12 +28,13 @@ pub const APPROXIMATE: &str = "Approximate";
 /// Which columns fit `width` (Name always does).
 fn columns(width: f32, reprice: bool) -> Vec<Column> {
     let cost_w = if reprice { COST_W + 60.0 } else { COST_W };
-    let full = 200.0 + 4.0 * NUM_W + cost_w + 2.0 * PAD;
+    let full = 200.0 + 5.0 * NUM_W + cost_w + 2.0 * PAD;
     let mut cols = vec![
         Column::Name,
         Column::Requests,
         Column::Read,
         Column::Written,
+        Column::Cached,
         Column::Time,
         Column::Cost,
     ];
@@ -46,7 +50,7 @@ fn columns(width: f32, reprice: bool) -> Vec<Column> {
 /// Read and Written are one "Tokens" column below this width.
 fn merged(width: f32, reprice: bool) -> bool {
     let cost_w = if reprice { COST_W + 60.0 } else { COST_W };
-    width < 200.0 + 2.0 * NUM_W + cost_w + 2.0 * PAD
+    width < 200.0 + 3.0 * NUM_W + cost_w + 2.0 * PAD
 }
 
 fn col_w(c: Column, reprice: bool, merged: bool) -> f32 {
@@ -54,7 +58,7 @@ fn col_w(c: Column, reprice: bool, merged: bool) -> f32 {
         Column::Name => 0.0,
         Column::Cost if reprice => COST_W + 60.0,
         Column::Cost => COST_W,
-        Column::Read if merged => NUM_W * 1.5,
+        Column::Read if merged => NUM_W * 1.75,
         _ => NUM_W,
     }
 }
@@ -210,12 +214,12 @@ fn cells(r: &UsageRow, reprice: bool, merged: bool) -> Vec<(Column, String, Opti
     let read = if partial {
         words::NOT_REPORTED.to_string()
     } else {
-        words::tokens(t.usage.prompt_total())
+        low_view::format::count(t.usage.prompt_total())
     };
     let written = if partial {
         words::NOT_REPORTED.to_string()
     } else {
-        words::tokens(t.usage.output)
+        low_view::format::count(t.usage.output)
     };
     let cost = if reprice {
         let now = words::cost_cell_now(r.billing, t).cell;
@@ -237,6 +241,7 @@ fn cells(r: &UsageRow, reprice: bool, merged: bool) -> Vec<(Column, String, Opti
         (Column::Requests, low_view::format::count(t.requests), None),
         (Column::Read, tokens, None),
         (Column::Written, written, None),
+        (Column::Cached, words::cached_share(t), None),
         (Column::Time, words::duration(t.wall_ms), None),
         (Column::Cost, cost.0, cost.1),
     ]
@@ -271,6 +276,12 @@ fn row(
         info
     });
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+    let resp = if resp.hovered() {
+        let details = words::total_details(&r.totals, r.billing, reprice);
+        resp.on_hover_ui(|ui| super::totals::details_tip(ui, &details))
+    } else {
+        resp
+    };
     if !ui.is_rect_visible(rect) {
         if resp.clicked() {
             out.push(usage(UsageAction::Row(r.key.clone())));

@@ -1,26 +1,33 @@
-//! The Usage screen (ui-spec.md 6.13): the page head with the range, then in one 880
-//! column the totals card, the chart, the filters, the grouped table and the foot; or a
-//! session's drill-down in their place. States: loading (skeleton rows after 150 ms,
+//! The Usage screen (ui-spec.md 6.13, plan-frontier 5.3): the page head with the range and
+//! "Export…", then in one 880 column the tiles and class lines, the chart, Where it went,
+//! When you work (Year and All), Cache health, the filters, the grouped table and the
+//! foot; or a session's drill-down in their place. States: loading (skeleton rows after 150 ms,
 //! "Loading" in low-memory mode), empty, importing (a banner above the rest) and failed.
 //!
 //! [`usage_page`] draws [`low_view::app::usage::UsageModel`] and reports what the user did
 //! as [`UiAction::Usage`]; it never changes the model. The route that shows it, and the keys
 //! that open and leave it, belong to the shell.
 //!
-//! Cheap by rule (10): nothing here asks for a frame. The chart's geometry is cached (see
+//! Cheap by rule (10): nothing here asks for a frame, but the chart's grow on a new range
+//! (320 ms). The chart's geometry, the sparklines and the calendar are cached (see
 //! [`crate::ui::widgets::bars`]); text is laid out by egui's galley cache.
 
+mod breakdown;
+mod chart;
+mod health;
 mod prices;
 mod session;
 mod table;
 mod totals;
+
+pub use chart::STACKS;
+pub use health::WHAT_IS_THIS;
 
 use crate::ui::UiCache;
 use crate::ui::a11y::names;
 use crate::ui::icons::Icon;
 use crate::ui::pages::models::text;
 use crate::ui::theme::{self, Fit, Type, look};
-use crate::ui::widgets::bars::BarChart;
 use crate::ui::widgets::{
     Banner, BannerKind, Button, EmptyState, IconButton, MenuEntry, Picker, Popover, ProgressBar,
     Segmented, Skeleton, Toggle, scroll,
@@ -29,7 +36,7 @@ use egui::{Frame, Margin, Response, Role, Stroke, Ui, WidgetInfo};
 use low_types::{ExportFormat, ExportWhat, UsageGroup, UsageKind, UsageRange};
 use low_view::app::usage::{UsageAction, UsageModel};
 use low_view::app::{AppModel, UiAction};
-use low_view::usage::{self as words, ChartMetric};
+use low_view::usage::{self as words};
 
 /// The empty state's words (6.13).
 pub const EMPTY: &str = "No usage yet";
@@ -77,8 +84,6 @@ const KINDS: [UsageKind; 5] = [
 /// The page body's padding and the gap between blocks (6.13, as 6.5).
 const BODY_PAD: f32 = 24.0;
 const BLOCK_GAP: f32 = 16.0;
-/// The chart: 120 high, its bars 96.
-const BARS_H: f32 = 96.0;
 
 /// The page.
 pub fn usage_page(ui: &mut Ui, model: &AppModel, _cache: &mut UiCache, out: &mut Vec<UiAction>) {
@@ -86,6 +91,12 @@ pub fn usage_page(ui: &mut Ui, model: &AppModel, _cache: &mut UiCache, out: &mut
     // Shown without having been asked (a restored route): ask once.
     if u.summary.is_none() && !u.loading && u.error.is_none() {
         out.push(UiAction::Usage(UsageAction::Refresh));
+    }
+    // Esc after a narrowing (a bar, a drag, a day) undoes it rather than leaving the page:
+    // the shell took the key as "leave" just before the page drew.
+    if u.undo.is_some() && u.session.is_none() && out.last() == Some(&UiAction::LeaveRoute) {
+        out.pop();
+        out.push(UiAction::Usage(UsageAction::Undo));
     }
     let look = look(ui);
     let c = look.colors();
@@ -131,22 +142,29 @@ fn head(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {
             look.colors().text_strong,
         );
         title.widget_info(|| WidgetInfo::labeled(Role::Heading, true, names::USAGE));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let current = u
-                .range()
-                .and_then(|r| RANGES.iter().position(|(x, _)| *x == r))
-                .unwrap_or(RANGES.len());
-            let mut i = current;
-            ui.add(Segmented::new(
-                RANGE,
-                &mut i,
-                RANGES.iter().map(|(_, l)| *l),
-            ));
-            if i != current
-                && let Some((r, _)) = RANGES.get(i)
-            {
-                out.push(usage(UsageAction::Range(*r)));
-            }
+        // The range, then "Export…", at the right in reading order.
+        crate::ui::widgets::trailing(ui, "usage-head", |ui| {
+            ui.horizontal(|ui| {
+                let current = u
+                    .range()
+                    .and_then(|r| RANGES.iter().position(|(x, _)| *x == r))
+                    .unwrap_or(RANGES.len());
+                let mut i = current;
+                ui.add(Segmented::new(
+                    RANGE,
+                    &mut i,
+                    RANGES.iter().map(|(_, l)| *l),
+                ));
+                if i != current
+                    && let Some((r, _)) = RANGES.get(i)
+                {
+                    out.push(usage(UsageAction::Range(*r)));
+                }
+                if u.session.is_none() && u.summary.is_some() {
+                    let resp = ui.add(Button::new(EXPORT).small());
+                    export_menu(ui, &resp, out);
+                }
+            });
         });
     });
 }
@@ -204,8 +222,13 @@ fn body(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {
         empty(ui);
         return;
     }
-    totals::card(ui, s, u.query.reprice, out);
-    chart(ui, u, out);
+    totals::card(ui, u, s, out);
+    chart::show(ui, u, out);
+    breakdown::where_it_went(ui, model, out);
+    if breakdown::has_calendar(u) {
+        breakdown::when_you_work(ui, u, out);
+    }
+    health::show(ui, s);
     filters(ui, model, out);
     table::show(ui, model, out);
     foot(ui, u, out);
@@ -264,71 +287,6 @@ pub(super) fn card<R>(ui: &mut Ui, pad: f32, add: impl FnOnce(&mut Ui) -> R) -> 
             add(ui)
         })
         .inner
-}
-
-/// The chart card: Cost or Tokens and the max label, the bars, the first and last dates.
-fn chart(ui: &mut Ui, u: &UsageModel, out: &mut Vec<UiAction>) {
-    let Some(s) = &u.summary else {
-        return;
-    };
-    let look = look(ui);
-    let c = look.colors();
-    let now = u.query.reprice;
-    card(ui, 16.0, |ui| {
-        ui.spacing_mut().item_spacing.y = 8.0;
-        ui.horizontal(|ui| {
-            let current = ChartMetric::ALL
-                .iter()
-                .position(|m| *m == u.metric)
-                .unwrap_or(0);
-            let mut i = current;
-            ui.add(Segmented::new(
-                CHART,
-                &mut i,
-                ChartMetric::ALL.iter().map(|m| m.label()),
-            ));
-            if i != current {
-                out.push(usage(UsageAction::Metric(ChartMetric::ALL[i])));
-            }
-            let b = low_view::usage::bars(&s.series, u.metric, now, 1.0, 1.0);
-            if b.max > 0.0 {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let max = format!("{} max", words::chart_value(b.max, u.metric));
-                    numbers(ui, &max, Type::Small, c.text_muted);
-                });
-            }
-        });
-        let name = words::chart_name(s, u.metric, now);
-        let r = BarChart::new(&name, &s.series, s.series_unit, u.version)
-            .metric(u.metric)
-            .now(now)
-            .height(BARS_H)
-            .show(ui);
-        if let Some(i) = r.chosen {
-            out.push(usage(UsageAction::Bar(i)));
-        }
-        if let (Some(first), Some(last)) = (s.series.first(), s.series.last()) {
-            ui.horizontal(|ui| {
-                let unit = s.series_unit;
-                numbers(
-                    ui,
-                    &words::bucket_label(&first.key, unit),
-                    Type::Micro,
-                    c.text_muted,
-                );
-                if s.series.len() > 1 {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        numbers(
-                            ui,
-                            &words::bucket_label(&last.key, unit),
-                            Type::Micro,
-                            c.text_muted,
-                        );
-                    });
-                }
-            });
-        }
-    });
 }
 
 /// Tabular figures that are not read on their own (the table and the sentence carry them).
@@ -390,8 +348,7 @@ fn filters(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {
             let room = ui.available_width();
             let mut on = q.reprice;
             let gap = ui.spacing().item_spacing.x;
-            let export = Button::new(EXPORT).small();
-            let w = 140.0 + look.size.control + gap * 2.0 + export.width(ui);
+            let w = 140.0 + look.size.control + gap;
             ui.add_space((room - w).max(0.0));
             ui.add(Toggle::new(&mut on, CURRENT_PRICES));
             if on != q.reprice {
@@ -400,8 +357,6 @@ fn filters(ui: &mut Ui, model: &AppModel, out: &mut Vec<UiAction>) {
             if ui.add(IconButton::new(Icon::Refresh, REFRESH)).clicked() {
                 out.push(usage(UsageAction::Refresh));
             }
-            let resp = ui.add(export);
-            export_menu(ui, &resp, out);
         });
     });
 }
