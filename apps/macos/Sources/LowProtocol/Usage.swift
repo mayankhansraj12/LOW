@@ -63,11 +63,25 @@ public enum UsageGroup: String, WireEnum {
     case unknown
 }
 
-/// One bar of the chart: days up to 92 days, ISO weeks up to two years, then months.
+/// One bar of the chart: days up to 92 days, ISO weeks up to two years, then months,
+/// unless `UsageQuery.unit` asks for one.
 public enum SeriesUnit: String, WireEnum {
+    /// Local hours, keyed `2026-11-29T09`: only when asked for, over at most 2 days.
+    case hour
     case day
     case week
     case month
+    case unknown
+}
+
+/// What the chart's bars are stacked by (`UsageQuery.seriesBy`): the five largest groups
+/// of the range and the rest (`UsageSummary.seriesGroups`).
+public enum SeriesBy: String, WireEnum {
+    /// Keyed `provider/model`.
+    case model
+    /// Keyed by the project's folder.
+    case project
+    case kind
     case unknown
 }
 
@@ -352,6 +366,11 @@ public struct UsageQuery: Codable, Hashable, Sendable {
     /// Also price every record with today's prices.
     public var reprice: Bool
     public var limit: Int?
+    /// Stack the chart by this; `nil`: not stacked.
+    public var seriesBy: SeriesBy?
+    /// The size of a bar instead of the one the range picks: `hour` over at most 2 days,
+    /// `day` over at most 731.
+    public var unit: SeriesUnit?
 
     public init(range: UsageRange? = nil, group: UsageGroup = .model, reprice: Bool = false) {
         self.range = range
@@ -371,6 +390,8 @@ public struct UsageQuery: Codable, Hashable, Sendable {
         case group
         case reprice
         case limit
+        case seriesBy = "series_by"
+        case unit
     }
 
     public init(from decoder: any Decoder) throws {
@@ -386,6 +407,8 @@ public struct UsageQuery: Codable, Hashable, Sendable {
         group = try c.decodeIfPresent(UsageGroup.self, forKey: .group) ?? .model
         reprice = try c.decodeIfPresent(Bool.self, forKey: .reprice) ?? false
         limit = try c.decodeIfPresent(Int.self, forKey: .limit)
+        seriesBy = try c.decodeIfPresent(SeriesBy.self, forKey: .seriesBy)
+        unit = try c.decodeIfPresent(SeriesUnit.self, forKey: .unit)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -401,6 +424,8 @@ public struct UsageQuery: Codable, Hashable, Sendable {
         try c.encode(group, forKey: .group)
         if reprice { try c.encode(true, forKey: .reprice) }
         try c.encodeIfPresent(limit, forKey: .limit)
+        try c.encodeIfPresent(seriesBy, forKey: .seriesBy)
+        try c.encodeIfPresent(unit, forKey: .unit)
     }
 }
 
@@ -420,6 +445,14 @@ public struct UsageTotals: Codable, Hashable, Sendable {
     public var costNowUsd: Double?
     public var apiEquivNowUsd: Double?
     public var unpricedNow: Int?
+    /// The prompt tokens the records expected to read from the cache.
+    public var cacheExpect: Int?
+    /// What reading from the cache saved, for the priced metered records.
+    public var savedUsd: Double?
+    /// The mean time to the first token.
+    public var ttftMs: Int?
+    /// Output tokens per second of writing.
+    public var outTps: Double?
 
     public init() {}
 
@@ -436,6 +469,65 @@ public struct UsageTotals: Codable, Hashable, Sendable {
         case costNowUsd = "cost_now_usd"
         case apiEquivNowUsd = "api_equiv_now_usd"
         case unpricedNow = "unpriced_now"
+        case cacheExpect = "cache_expect"
+        case savedUsd = "saved_usd"
+        case ttftMs = "ttft_ms"
+        case outTps = "out_tps"
+    }
+}
+
+/// A group the chart is stacked by: one of the five largest of the range, or the rest
+/// (`key` `other`).
+public struct SeriesGroup: Codable, Hashable, Sendable {
+    /// `provider/model`, a project's folder, a kind; `other` for the rest.
+    public var key: String
+    /// For people: the model id, the project's name, `Sub-agent`; `Other`.
+    public var label: String
+    /// Over the whole range.
+    public var totals: UsageTotals
+
+    public init(key: String, label: String, totals: UsageTotals = UsageTotals()) {
+        self.key = key
+        self.label = label
+        self.totals = totals
+    }
+
+    enum CodingKeys: String, CodingKey { case key, label }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        key = try c.decode(String.self, forKey: .key)
+        label = try c.decode(String.self, forKey: .label)
+        totals = try UsageTotals(from: decoder)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(key, forKey: .key)
+        try c.encode(label, forKey: .label)
+        try totals.encode(to: encoder)
+    }
+}
+
+/// The requests of a range that missed the cache for one reason (the Cache health card).
+public struct CacheMissRow: Codable, Hashable, Sendable {
+    public var reason: CacheMiss
+    public var requests: Int
+    /// The prompt tokens read again at the full price.
+    public var tokens: Int
+    /// What reading them again cost, for the priced metered records.
+    public var costUsd: Double?
+
+    public init(reason: CacheMiss, requests: Int, tokens: Int, costUsd: Double? = nil) {
+        self.reason = reason
+        self.requests = requests
+        self.tokens = tokens
+        self.costUsd = costUsd
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case reason, requests, tokens
+        case costUsd = "cost_usd"
     }
 }
 
@@ -528,25 +620,31 @@ public struct UsageRow: Codable, Hashable, Sendable {
 
 /// One bar of the chart.
 public struct UsagePoint: Codable, Hashable, Sendable {
-    /// `2026-11-23`, `2026-W48` or `2026-11`.
+    /// `2026-11-29T09`, `2026-11-23`, `2026-W48` or `2026-11`.
     public var key: String
     public var totals: UsageTotals
+    /// When stacked: the bar's totals split by `UsageSummary.seriesGroups`, in that order.
+    public var groups: [UsageTotals]
 
-    public init(key: String, totals: UsageTotals = UsageTotals()) {
+    public init(key: String, totals: UsageTotals = UsageTotals(), groups: [UsageTotals] = []) {
         self.key = key
         self.totals = totals
+        self.groups = groups
     }
 
-    enum CodingKeys: String, CodingKey { case key }
+    enum CodingKeys: String, CodingKey { case key, groups }
 
     public init(from decoder: any Decoder) throws {
-        key = try decoder.container(keyedBy: CodingKeys.self).decode(String.self, forKey: .key)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        key = try c.decode(String.self, forKey: .key)
+        groups = try c.decodeIfPresent([UsageTotals].self, forKey: .groups) ?? []
         totals = try UsageTotals(from: decoder)
     }
 
     public func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(key, forKey: .key)
+        if !groups.isEmpty { try c.encode(groups, forKey: .groups) }
         try totals.encode(to: encoder)
     }
 }
@@ -588,6 +686,10 @@ public struct UsageSummary: Codable, Hashable, Sendable {
     public var moreRows: Int?
     public var series: [UsagePoint]
     public var skipped: Int?
+    /// When stacked: the groups each point's `groups` follows, largest first, `other` last.
+    public var seriesGroups: [SeriesGroup]
+    /// The range's cache misses by reason, most tokens first.
+    public var cacheMisses: [CacheMissRow]
 
     public init(from: String, to: String, prices: PricesInfo) {
         self.from = from
@@ -600,6 +702,8 @@ public struct UsageSummary: Codable, Hashable, Sendable {
         billing = []
         rows = []
         series = []
+        seriesGroups = []
+        cacheMisses = []
     }
 
     enum CodingKeys: String, CodingKey {
@@ -615,6 +719,44 @@ public struct UsageSummary: Codable, Hashable, Sendable {
         case moreRows = "more_rows"
         case series
         case skipped
+        case seriesGroups = "series_groups"
+        case cacheMisses = "cache_misses"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        from = try c.decode(String.self, forKey: .from)
+        to = try c.decode(String.self, forKey: .to)
+        group = try c.decode(UsageGroup.self, forKey: .group)
+        seriesUnit = try c.decode(SeriesUnit.self, forKey: .seriesUnit)
+        imported = try c.decode(Bool.self, forKey: .imported)
+        prices = try c.decode(PricesInfo.self, forKey: .prices)
+        total = try c.decode(UsageTotals.self, forKey: .total)
+        billing = try c.decode([BillingTotals].self, forKey: .billing)
+        rows = try c.decode([UsageRow].self, forKey: .rows)
+        moreRows = try c.decodeIfPresent(Int.self, forKey: .moreRows)
+        series = try c.decode([UsagePoint].self, forKey: .series)
+        skipped = try c.decodeIfPresent(Int.self, forKey: .skipped)
+        seriesGroups = try c.decodeIfPresent([SeriesGroup].self, forKey: .seriesGroups) ?? []
+        cacheMisses = try c.decodeIfPresent([CacheMissRow].self, forKey: .cacheMisses) ?? []
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(from, forKey: .from)
+        try c.encode(to, forKey: .to)
+        try c.encode(group, forKey: .group)
+        try c.encode(seriesUnit, forKey: .seriesUnit)
+        try c.encode(imported, forKey: .imported)
+        try c.encode(prices, forKey: .prices)
+        try c.encode(total, forKey: .total)
+        try c.encode(billing, forKey: .billing)
+        try c.encode(rows, forKey: .rows)
+        try c.encodeIfPresent(moreRows, forKey: .moreRows)
+        try c.encode(series, forKey: .series)
+        try c.encodeIfPresent(skipped, forKey: .skipped)
+        if !seriesGroups.isEmpty { try c.encode(seriesGroups, forKey: .seriesGroups) }
+        if !cacheMisses.isEmpty { try c.encode(cacheMisses, forKey: .cacheMisses) }
     }
 }
 

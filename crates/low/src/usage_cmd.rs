@@ -190,6 +190,8 @@ fn query(args: &UsageArgs, model: Option<&str>) -> anyhow::Result<UsageQuery> {
         },
         reprice: args.reprice,
         limit: None,
+        series_by: None,
+        unit: None,
     })
 }
 

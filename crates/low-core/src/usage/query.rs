@@ -306,6 +306,11 @@ impl Sum {
             cost_now_usd: reprice.then_some(now.cost).flatten().map(money),
             api_equiv_now_usd: reprice.then_some(now.api).flatten().map(money),
             unpriced_now: reprice.then(|| count(now.unpriced)).flatten(),
+            // Seam S3: the CORE lane sums these (plan-frontier 5.3).
+            cache_expect: None,
+            saved_usd: None,
+            ttft_ms: None,
+            out_tps: None,
         }
     }
 }
@@ -443,7 +448,8 @@ fn kind_of(key: &str) -> UsageKind {
 
 fn unit_key(unit: SeriesUnit, d: jiff::civil::Date) -> String {
     match unit {
-        SeriesUnit::Day => d.to_string(),
+        // Seam S3: hours are the CORE lane's (`UsageQuery::unit`); never chosen yet.
+        SeriesUnit::Hour | SeriesUnit::Day => d.to_string(),
         SeriesUnit::Week => week_key(d),
         SeriesUnit::Month => d.to_string()[..7].to_string(),
     }
@@ -574,9 +580,13 @@ fn finish(
             .map(|(k, s)| UsagePoint {
                 key: k.clone(),
                 totals: s.totals(reprice),
+                groups: Vec::new(),
             })
             .collect(),
         skipped: (skipped > 0).then_some(skipped),
+        // Seam S3: the CORE lane fills these (`UsageQuery::series_by`, the cache health).
+        series_groups: Vec::new(),
+        cache_misses: Vec::new(),
     }
 }
 

@@ -2,7 +2,7 @@
 //! and `usage.export` (docs/bridge-protocol.md 7.7), which `low-core`'s usage store
 //! computes from the ledger.
 
-use crate::{Billing, SessionId, Usage, UsageKind, UsageRecord};
+use crate::{Billing, CacheMiss, SessionId, Usage, UsageKind, UsageRecord};
 use serde::{Deserialize, Serialize};
 
 fn is_false(b: &bool) -> bool {
@@ -58,14 +58,34 @@ pub enum UsageGroup {
 }
 
 /// The size of one bar of the chart: days up to 92 days, ISO weeks up to two years, then
-/// months.
+/// months, unless [`UsageQuery::unit`] asks for one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SeriesUnit {
+    /// Local hours, keyed `2026-11-29T09`: only when asked for, over at most 2 days.
+    Hour,
     Day,
     Week,
     Month,
 }
+
+/// What the chart's bars are stacked by ([`UsageQuery::series_by`]): the five largest
+/// groups of the range and the rest ([`UsageSummary::series_groups`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeriesBy {
+    /// Keyed `provider/model`.
+    Model,
+    /// Keyed by the project's folder.
+    Project,
+    Kind,
+}
+
+/// How many groups [`UsageSummary::series_groups`] names before the rest, `other`.
+pub const SERIES_GROUPS: usize = 5;
+
+/// The key of the group that gathers the rest.
+pub const OTHER_GROUP: &str = "other";
 
 /// `usage.summary`'s params, and `low usage`'s flags. With neither `range` nor `from`, the
 /// range is `week`. Dates are `YYYY-MM-DD`, both ends included.
@@ -99,6 +119,15 @@ pub struct UsageQuery {
     /// At most this many rows (the largest first); left out: all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
+    /// Stack the chart by this: `series_groups` names the five largest groups and the
+    /// rest, and each point's `groups` splits its totals by them. Left out: not stacked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub series_by: Option<SeriesBy>,
+    /// The size of a bar, instead of the one the range's length picks: `hour` over at most
+    /// 2 days, `day` over at most 731 (the calendar of "When you work"); `bad_params`
+    /// beyond. Left out: by the range.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<SeriesUnit>,
 }
 
 /// Sums over a set of records. Counts that are 0 and figures nobody had are left out.
@@ -132,6 +161,21 @@ pub struct UsageTotals {
     /// With `reprice`: metered requests today's prices do not cover.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unpriced_now: Option<u64>,
+    /// The prompt tokens the records expected to read from the cache (the sum of their
+    /// `cache_expect`): the base of "93 % cached" against what could have been.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_expect: Option<u64>,
+    /// What reading from the cache saved against paying the full input price for those
+    /// tokens, for the priced metered records (plan records are left out).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_usd: Option<f64>,
+    /// The mean time to the first token, over the requests that report one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttft_ms: Option<u64>,
+    /// Output tokens per second of writing (each request's time after its first token),
+    /// over the requests that report a first token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub out_tps: Option<f64>,
 }
 
 /// The totals of one billing class ([`UsageSummary::billing`]).
@@ -173,13 +217,44 @@ pub struct UsageRow {
     pub totals: UsageTotals,
 }
 
-/// One bar of the chart: a day, an ISO week or a month, by [`UsageSummary::series_unit`].
+/// One bar of the chart: an hour, a day, an ISO week or a month, by
+/// [`UsageSummary::series_unit`].
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct UsagePoint {
-    /// `2026-11-23`, `2026-W48` or `2026-11`.
+    /// `2026-11-29T09`, `2026-11-23`, `2026-W48` or `2026-11`.
     pub key: String,
     #[serde(flatten)]
     pub totals: UsageTotals,
+    /// With [`UsageQuery::series_by`]: the bar's totals split by
+    /// [`UsageSummary::series_groups`], in that order (one each, empty ones included).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<UsageTotals>,
+}
+
+/// A group the chart is stacked by ([`UsageSummary::series_groups`]): one of the five
+/// largest of the range, or the rest.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SeriesGroup {
+    /// `provider/model`, a project's folder, a kind; [`OTHER_GROUP`] for the rest.
+    pub key: String,
+    /// For people: the model id, the project's name, `Sub-agent`; `Other`.
+    pub label: String,
+    /// Over the whole range.
+    #[serde(flatten)]
+    pub totals: UsageTotals,
+}
+
+/// The requests of a range that missed the cache for one reason ([`UsageSummary::cache_misses`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CacheMissRow {
+    pub reason: CacheMiss,
+    pub requests: u64,
+    /// The prompt tokens read again at the full price: what was expected from the cache
+    /// and not read from it.
+    pub tokens: u64,
+    /// What reading them again cost, for the priced metered records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_usd: Option<f64>,
 }
 
 /// `usage.summary`: totals, rows and the chart's series for a range.
@@ -205,6 +280,14 @@ pub struct UsageSummary {
     /// Ledger lines that did not parse.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skipped: Option<u64>,
+    /// With [`UsageQuery::series_by`]: the groups each point's `groups` follows, the five
+    /// largest of the range first (by cost, plan records at their API price, then by
+    /// tokens) and the rest last as [`OTHER_GROUP`] when there is any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub series_groups: Vec<SeriesGroup>,
+    /// The range's cache misses by reason, most tokens first (the Cache health card).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cache_misses: Vec<CacheMissRow>,
 }
 
 impl UsageSummary {
@@ -223,6 +306,8 @@ impl UsageSummary {
             more_rows: None,
             series: Vec::new(),
             skipped: None,
+            series_groups: Vec::new(),
+            cache_misses: Vec::new(),
         }
     }
 }

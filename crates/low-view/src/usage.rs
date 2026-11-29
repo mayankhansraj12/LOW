@@ -367,6 +367,7 @@ fn bucket_when(key: &str, unit: SeriesUnit) -> String {
         .map(|(f, _)| f)
         .unwrap_or_else(|| key.into());
     match unit {
+        SeriesUnit::Hour => format!("at {} on {}", hour_of(key), date_weekday(&first)),
         SeriesUnit::Day => format!("on {}", date_weekday(&first)),
         SeriesUnit::Week => format!("in the week of {}", date_short(&first)),
         SeriesUnit::Month => format!("in {}", month_name(&first)),
@@ -379,8 +380,17 @@ pub fn bucket_label(key: &str, unit: SeriesUnit) -> String {
         .map(|(f, _)| f)
         .unwrap_or_else(|| key.into());
     match unit {
+        SeriesUnit::Hour => hour_of(key),
         SeriesUnit::Day | SeriesUnit::Week => date_short(&first),
         SeriesUnit::Month => month_name(&first),
+    }
+}
+
+/// An hour bucket's time, "09:00", from its key `2026-11-29T09`.
+fn hour_of(key: &str) -> String {
+    match key.split_once('T') {
+        Some((_, h)) if h.len() == 2 => format!("{h}:00"),
+        _ => key.to_string(),
     }
 }
 
@@ -945,6 +955,7 @@ pub fn chart_value(v: f64, metric: ChartMetric) -> String {
 /// Nov".
 pub fn chart_name(s: &UsageSummary, metric: ChartMetric, now: bool) -> String {
     let unit = match s.series_unit {
+        SeriesUnit::Hour => "hour",
         SeriesUnit::Day => "day",
         SeriesUnit::Week => "week",
         SeriesUnit::Month => "month",

@@ -716,21 +716,34 @@ written is `io` ("cannot write /Volumes/gone/usage.json: No such file or directo
 | `group` | `day`, `week` (ISO, `2026-W48`), `month` (`2026-11`), `project`, `model` (the default), `provider`, `kind`, `session` | What a row is. |
 | `reprice` | bool, left out when false | Also price every record of the range with today's prices (`cost_now_usd`, `api_equiv_now_usd`, `unpriced_now`); at most 366 days. |
 | `limit` | int? | At most this many rows, the largest first; `more_rows` says how many were left out. |
+| `series_by` | `model`, `project`, `kind`? | Stack the chart: `series_groups` names the five largest groups of the range and the rest, and each point's `groups` splits its totals by them (frontier S3). Left out: not stacked. |
+| `unit` | `hour`, `day`, `week`, `month`? | The size of a bar instead of the one the range picks: `hour` over at most 2 days, `day` over at most 731 (the calendar of "When you work"); a longer range is `bad_params`. |
 
 `UsageSummary`: `from`, `to`, `group`, `series_unit` (`day` up to 92 days, `week` up to
-two years, then `month`), `imported` (older sessions were read in, `usage_import`; until
+two years, then `month`, unless `unit` asked; `hour` only when asked, keyed
+`2026-11-29T09` in local time), `imported` (older sessions were read in, `usage_import`; until
 then they are not counted), `prices` (`{version, currency, as_of?, updated?}`: "prices as
 of <date>", `updated` when a fetched table is in use), `total` (`UsageTotals`), `billing`
 (`[{billing, …UsageTotals}]`, one per class that has usage), `rows` (`[UsageRow]`),
 `more_rows`?, `series` (`[{key, …UsageTotals}]`, every bucket of the range in order, empty
-ones included) and `skipped`? (ledger lines that did not parse).
+ones included; with `series_by` each also has `groups`, `[UsageTotals]` in the order of
+`series_groups`), `skipped`? (ledger lines that did not parse), `series_groups`? (with
+`series_by`: `[{key, label, …UsageTotals}]` over the range, the five largest first, by
+cost with a plan at its API price, then by tokens, and `{"key":"other","label":"Other"}`
+last when there are more) and `cache_misses`? (`[{reason, requests, tokens, cost_usd?}]`:
+the requests that read less than 80 % of what they expected from the cache, by
+`CacheMiss` reason, most tokens first; `tokens` were read again at the full price).
 
 `UsageTotals`: `requests`, `retries`, `usage`, `wall_ms`; and, each left out when nobody
 had it or it is 0: `cost_usd` (float: what the priced metered requests cost), `api_equiv_usd`
 (float: ChatGPT plan requests at OpenAI's API price; never part of `cost_usd`), `unpriced`
 (metered requests without a price), `approx` (requests counted in `approx` records),
-`partial` (requests whose usage was not fully reported), and with `reprice`
-`cost_now_usd`, `api_equiv_now_usd` and `unpriced_now`.
+`partial` (requests whose usage was not fully reported), with `reprice`
+`cost_now_usd`, `api_equiv_now_usd` and `unpriced_now`, and the cache and speed figures
+of frontier S3: `cache_expect` (the prompt tokens the records expected to read from the
+cache), `saved_usd` (float: what reading from the cache saved against the full input
+price, priced metered records only), `ttft_ms` (the mean time to the first token) and
+`out_tps` (float: output tokens per second of writing, after the first token).
 
 `UsageRow`: `key`, `label` (for people: a model id, a project's name, `Mon 23 Nov`,
 `Sub-agent`, a session's title), `provider`? and `billing`? (`model` and `provider` rows),
@@ -1544,6 +1557,7 @@ may come out of order (`errors.jsonl` shows it).
 | `mcp.jsonl` | `mcp.list` with a listed HTTP server (one tool rejected), a project server never listed, one turned off and one hidden by the user's; `mcp.refresh` of a legacy stdio server with `mcp_changed`; `mcp.set_key`, `mcp.remove_key`; the Enabled toggle by `settings.set` for a user server and, with `project`, a project's; `mcp.list` after; an unknown server. Replayed against the host by `crates/low-bridge/tests/mcp.rs`. |
 | `sandbox.jsonl` | `sandbox.status` and `sandbox.check` with the sandbox off, and the `sandbox` event |
 | `review.jsonl` | The Review and Plan tabs (frontier S3): a diff with its `rev` and two hunks, `revert_hunks` of one and the `changes` and new `rev` after it, a revert against a stale `rev` refused with a notice, the `todos` with their `id`s, and `edit_todos` adding and moving a step. Written by hand; not replayed by the golden test until the engine reverts hunks |
+| `usage_cache.jsonl` | The Usage page's frontier additions (S3): a week stacked by model (`series_by`, `series_groups`, each point's `groups`), the cache and speed totals and `cache_misses`; today by hour (`unit`); an `hour` unit over a week refused. Written by hand, from `tests/fixtures/ui/usage-summary.json`'s `by_model_stacked`; replayed by `crates/low-bridge/tests/usage.rs` once the host computes them |
 | `narration.jsonl` | A progress note cell (`put`, `append`, `meta`), a tool cell with its `label`, and the approval it waits for with the same `label` |
 | `tool_flags.jsonl` | A tool summary with `allowed_by_mode` (a command Allow everything let through) and one with `by_user` (the user's own `!command` that failed) |
 | `permissions.jsonl` | The Allow everything confirmation: `permissions.allow_all_info` before and after `permissions.ack_allow_all`, `permissions.forget_acks`, and an unknown project. Replayed against the host by the golden test |
@@ -1660,7 +1674,7 @@ The JSON is the contract; the type names differ a little per language.
 | Allow everything | `PermissionMode::AllowAll`, `ApprovalScope`, `Decision::AllowTool`, `AllowAllInfo` (from `low_types`), `ProjectParam` | `PermissionMode.allowAll`, `ApprovalScope`, `Decision.allowTool`, `AllowAllInfo`, `ProjectParam` |
 | `app.check_updates`' result | `UpdateInfo` (from `low_types`) | `UpdateInfo` |
 | `app.diagnostics`' result | `Diagnostics` | `Diagnostics` |
-| the usage history | `UsageRecord`, `CacheMiss`, `UsageKind`, `Billing`, `Rate`, `RateTier`, `UsageQuery`, `UsageRange`, `UsageGroup`, `SeriesUnit`, `UsageSummary`, `UsageTotals`, `BillingTotals`, `UsageRow`, `UsagePoint`, `UsageRecordsQuery`, `UsagePage`, `UsageExportParams`, `UsageExported`, `ExportWhat`, `ExportFormat`, `UsageImportResult` (from `low_types`) | the same names |
+| the usage history | `UsageRecord`, `CacheMiss`, `UsageKind`, `Billing`, `Rate`, `RateTier`, `UsageQuery`, `UsageRange`, `UsageGroup`, `SeriesUnit`, `SeriesBy`, `UsageSummary`, `UsageTotals`, `BillingTotals`, `UsageRow`, `UsagePoint`, `SeriesGroup`, `CacheMissRow`, `UsageRecordsQuery`, `UsagePage`, `UsageExportParams`, `UsageExported`, `ExportWhat`, `ExportFormat`, `UsageImportResult` (from `low_types`) | the same names |
 | the price book | `PriceList`, `PriceRow`, `PriceOrigin`, `PricesInfo`, `PricesUpdated` (from `low_types`) | the same names |
 | a pending entry | `PendingView::Approval { .. }` | `PendingView.approval(PendingView.Approval)` |
 | a block | `Block { kind: BlockKind, spans }` | `Block` with `kind: BlockKind` |
