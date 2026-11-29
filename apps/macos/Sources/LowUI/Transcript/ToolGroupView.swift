@@ -39,6 +39,7 @@ struct ToolGroupView: View {
                     }
                 }
                 .padding(.leading, ToolGroupView.indent)
+                .transition(.reveal)
             }
         }
     }

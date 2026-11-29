@@ -4,7 +4,9 @@ import SwiftUI
 
 /// A row of the transcript that opens and closes (5.19, 5.20): a button the height of a
 /// tool row whose hover layer reaches 6 beyond the column on both sides. A click, Enter or
-/// Space toggles it. It does not animate: the transcript never does (3.8).
+/// Space toggles it inside the `base_ms` animation, so what opens reveals (`.reveal`) and
+/// the rows below move with it (1.7 #4); the user acts on a row in view, so nothing above
+/// the reading anchor moves. Other ways of opening (Ctrl+O, Ctrl+T) change it at once.
 struct TranscriptDisclosureRow<Label: View>: View {
     let descriptor: A11yDescriptor
     let height: CGFloat
@@ -26,7 +28,10 @@ struct TranscriptDisclosureRow<Label: View>: View {
     static var reach: CGFloat { Tokens.Space.sp6 }
 
     var body: some View {
-        Button(action: action) {
+        let action = self.action
+        let animation = look.animation(.base)
+        let animated = { withAnimation(animation) { action() } }
+        return Button(action: animated) {
             Interactive { state in
                 label
                     .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
@@ -38,7 +43,7 @@ struct TranscriptDisclosureRow<Label: View>: View {
         }
         .buttonStyle(PressReporting())
         .focusEffectDisabled()
-        .activatesOnEnter(action)
+        .activatesOnEnter(animated)
         .accessibility(descriptor)
     }
 }
@@ -85,12 +90,12 @@ struct ReasoningRow: View {
                     )
                     .lowFont(.ui)
                     .lineLimit(1)
-                    LowIcon(open ? .chevronDown : .chevronRight, size: .mini)
+                    DisclosureChevron(isOpen: open, inherit: true)
                 }
                 .foregroundStyle(look.color(.thinking))
             }
             if open {
-                ReasoningText(cell: cell)
+                ReasoningText(cell: cell).transition(.reveal)
             }
         }
     }

@@ -96,10 +96,29 @@ struct ComponentsSurfacesTests {
         }
     }
 
-    @Test("disclosures swap their chevron")
-    func disclosure() {
-        #expect(Disclosure<EmptyView, EmptyView>.chevron(isExpanded: false) == .chevronRight)
-        #expect(Disclosure<EmptyView, EmptyView>.chevron(isExpanded: true) == .chevronDown)
+    @Test("disclosures turn their chevron; what opens reveals from its top edge (1.7 #4)")
+    func disclosure() throws {
+        #expect(Disclosure<EmptyView, EmptyView>.chevronAngle(isExpanded: false) == 0)
+        #expect(Disclosure<EmptyView, EmptyView>.chevronAngle(isExpanded: true) == 90)
+        // A block of colour 40 high, revealed to a fraction: rows drawn from the top.
+        func drawnRows(_ progress: CGFloat) throws -> Int {
+            let view = Color.red.frame(width: 20, height: 40)
+                .modifier(Reveal(progress: progress))
+                .background(Color.white)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 1
+            let image = try #require(renderer.cgImage)
+            let rep = NSBitmapImageRep(cgImage: image)
+            return (0..<rep.pixelsHigh).filter { y in
+                guard let c = rep.colorAt(x: 10, y: y)?.usingColorSpace(.sRGB) else { return false }
+                // Red at any opacity over white: green drops.
+                return c.greenComponent < 0.9
+            }.count
+        }
+        #expect(try drawnRows(0) == 0)
+        #expect(try drawnRows(1) == 40)
+        let half = try drawnRows(0.5)
+        #expect((18...22).contains(half), "\(half)")
     }
 
     @Test("toasts: kinds, three at most with the newest lowest, errors stay")

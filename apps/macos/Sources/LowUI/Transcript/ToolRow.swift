@@ -69,7 +69,7 @@ struct ToolLine: View {
                 .fixedSize()
             Spacer(minLength: 0)
             if hasOutput {
-                LowIcon(isOpen ? .chevronDown : .chevronRight, size: .mini)
+                DisclosureChevron(isOpen: isOpen, inherit: true)
                     .foregroundStyle(look.color(.textDisabled))
             }
         }
@@ -109,7 +109,9 @@ struct ToolCellView: View {
         let _ = probe?.drew(cell.index)
         if let row = ToolRowInfo(model, cell, now: model.now()) {
             if row.isOpen {
+                // The card's header is the row, so the card reveals below it (1.7 #4).
                 ToolCard(model: model, cell: cell, row: row)
+                    .transition(.asymmetric(insertion: .reveal, removal: .identity))
             } else {
                 TranscriptDisclosureRow(
                     TranscriptA11y.tool(row), height: look.size.toolRow,

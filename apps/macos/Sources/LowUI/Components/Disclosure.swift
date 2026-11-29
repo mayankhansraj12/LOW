@@ -8,10 +8,10 @@ public enum ChevronPlacement: Hashable, Sendable {
 }
 
 /// A disclosure (ui-spec 5.14): a row that opens to show more below it. Its chevron is 12,
-/// `chevron_right` closed and `chevron_down` open (the glyph is swapped, not rotated). The
-/// content appears at once, fading in over `base_ms`. Enter or Space toggles it; Right
-/// opens it and Left closes it. The open state belongs to the caller, which keeps it while
-/// the session stays in memory.
+/// `chevron_right`, turned 90 degrees while open over `fast_ms`; the content reveals by
+/// height and opacity over `base_ms` on `enter`, and folds the same way (3.8, 1.7 #4); at
+/// once in the reduced tier. Enter or Space toggles it; Right opens it and Left closes it.
+/// The open state belongs to the caller, which keeps it while the session stays in memory.
 public struct Disclosure<Label: View, Content: View>: View {
     @Binding var isExpanded: Bool
     let name: String
@@ -44,15 +44,15 @@ public struct Disclosure<Label: View, Content: View>: View {
         A11yDescriptor(.button, name, value: value, state: isExpanded ? .expanded : .collapsed)
     }
 
-    /// The chevron for a state.
-    public nonisolated static func chevron(isExpanded: Bool) -> Icon {
-        isExpanded ? .chevronDown : .chevronRight
+    /// The chevron's turn for a state, in degrees: `chevron_right` at 0, pointing down at 90.
+    public nonisolated static func chevronAngle(isExpanded: Bool) -> Double {
+        isExpanded ? 90 : 0
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                isExpanded.toggle()
+                set(!isExpanded)
             } label: {
                 Interactive { state in
                     HStack(spacing: Tokens.Space.sp8) {
@@ -67,29 +67,83 @@ public struct Disclosure<Label: View, Content: View>: View {
             }
             .buttonStyle(PressReporting())
             .focusEffectDisabled()
-            .activatesOnEnter { isExpanded.toggle() }
+            .activatesOnEnter { set(!isExpanded) }
             .onKeyPress(.rightArrow) {
-                isExpanded = true
+                set(true)
                 return .handled
             }
             .onKeyPress(.leftArrow) {
-                isExpanded = false
+                set(false)
                 return .handled
             }
             .accessibility(
                 Disclosure.descriptor(name: name, value: value, isExpanded: isExpanded))
             if isExpanded {
-                // Opening fades in over `base_ms`; closing leaves with the exit easing (3.8).
-                content.transition(
-                    .asymmetric(
-                        insertion: .opacity.animation(look.animation(.base)),
-                        removal: .opacity.animation(look.exitAnimation)))
+                content.transition(.reveal)
             }
         }
     }
 
+    private func set(_ open: Bool) {
+        guard open != isExpanded else { return }
+        withAnimation(look.animation(.base)) { isExpanded = open }
+    }
+
     private var chevronIcon: some View {
-        LowIcon(Disclosure<Label, Content>.chevron(isExpanded: isExpanded), size: .mini)
-            .foregroundStyle(look.color(.textMuted))
+        DisclosureChevron(isOpen: isExpanded)
+    }
+}
+
+/// A disclosure's chevron (5.14): `chevron_right` 12 in `text_muted` (or the colour around
+/// it, `inherit`), turned 90 degrees while open over `fast_ms` (1.7 #4).
+public struct DisclosureChevron: View {
+    let isOpen: Bool
+    let inherit: Bool
+    @Environment(\.look) private var look
+
+    public init(isOpen: Bool, inherit: Bool = false) {
+        self.isOpen = isOpen
+        self.inherit = inherit
+    }
+
+    public var body: some View {
+        let icon = LowIcon(.chevronRight, size: .mini)
+            .rotationEffect(
+                .degrees(Disclosure<EmptyView, EmptyView>.chevronAngle(isExpanded: isOpen)))
+            .animation(look.animation(.fast), value: isOpen)
+        if inherit {
+            icon
+        } else {
+            icon.foregroundStyle(look.color(.textMuted))
+        }
+    }
+}
+
+/// Content that reveals from its top edge down, by height and opacity, as the space it
+/// takes grows (1.7 #4). Run it inside the animation that changes the layout, so the
+/// reveal and the rows moving below it keep step.
+struct Reveal: ViewModifier, @preconcurrency Animatable {
+    var progress: CGFloat
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(Double(min(max(progress, 0), 1)))
+            .mask(alignment: .top) {
+                GeometryReader { geometry in
+                    Rectangle().frame(height: max(0, geometry.size.height * progress))
+                }
+            }
+    }
+}
+
+extension AnyTransition {
+    /// Reveals by height and opacity from the top, and folds back the same way.
+    static var reveal: AnyTransition {
+        .modifier(active: Reveal(progress: 0), identity: Reveal(progress: 1))
     }
 }
