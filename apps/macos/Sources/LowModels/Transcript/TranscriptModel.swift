@@ -381,11 +381,28 @@ import Observation
             if toolSteps == .open { return true }
             if step.staysClosed { return false }
             switch step.state(firstPending) {
-            case .running, .failed: return true
+            case .running: return true
+            // The failure rule (5.20): a failed call the turn went on from is a log line;
+            // it opens by itself only as the last action of a turn that ended in failure.
+            case .failed: return endsFailedTurn(cell)
             case .waiting, .done, .denied, .stopped: return false
             }
         default: return false
         }
+    }
+
+    /// Whether a tool cell is the last action of a turn that ended in failure: nothing the
+    /// agent did follows it before the turn's error.
+    func endsFailedTurn(_ cell: CellModel) -> Bool {
+        var i = cell.index + 1
+        while let next = self.cell(at: i) {
+            switch next.kind {
+            case .notice where next.level == .error: return true
+            case .notice, .divider, .report: i += 1
+            default: return false
+            }
+        }
+        return false
     }
 
     /// The user opens or closes a cell's card. Opening a tool card whose output was cut

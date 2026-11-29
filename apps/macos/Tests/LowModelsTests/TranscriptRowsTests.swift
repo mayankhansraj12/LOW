@@ -164,6 +164,39 @@ struct TranscriptRowsTests {
         #expect(t.cell(at: 3)?.kind == .divider)
     }
 
+    @Test("the failure rule: a failed call opens by itself only when its turn ended in failure")
+    func failureRule() {
+        func tool(_ i: Int) -> Cell {
+            Cell(
+                index: i, version: 1, kind: .tool, title: "bash cargo test", text: "FAILED\n",
+                summary: ToolSummary(ok: false, title: "bash cargo test", detail: "exit 101"))
+        }
+        func session(_ after: [Cell]) -> TranscriptModel {
+            let s = SessionModel(id: "s", client: FakeHost(), env: .testing())
+            let cells = [Cell(index: 0, version: 1, kind: .user, text: "go", item: 1), tool(1)]
+                + after
+            s.reset(
+                SessionState(
+                    id: "s", cwd: "/p", totalCells: cells.count, cells: cells,
+                    status: Status(model: "m")))
+            return s.transcript
+        }
+        // The turn went on: a log line, closed.
+        let went = session([
+            Cell(index: 2, version: 1, kind: .assistant, blocks: [Block(.paragraph, [Span("ok")])])
+        ])
+        #expect(went.isOpen(try! #require(went.cell(at: 1))) == false)
+        // Still the last thing, the turn not over: closed.
+        let last = session([])
+        #expect(last.isOpen(try! #require(last.cell(at: 1))) == false)
+        // The turn's error came next: it opens.
+        let failed = session([
+            Cell(index: 2, version: 1, kind: .notice, level: .info, text: "retrying"),
+            Cell(index: 3, version: 1, kind: .notice, level: .error, text: "turn failed"),
+        ])
+        #expect(failed.isOpen(try! #require(failed.cell(at: 1))))
+    }
+
     @Test("an upward scroll stops following; new content, a question and sending say so")
     func following() async throws {
         let r = try await Replay("chat_tools_approval", id: tools)
