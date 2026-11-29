@@ -419,6 +419,17 @@ struct Blocks {
     words: HashMap<usize, (usize, f64)>,
     /// When a tool cell was first seen running.
     started: HashMap<usize, f64>,
+    /// The ink edges of streaming replies, by cell.
+    edges: HashMap<usize, Edge>,
+}
+
+/// A streaming reply's ink edge (1.7 #6): where the text ends, where the veil's leading
+/// edge is on its way there, and when the stream ended.
+#[derive(Clone, Copy, Debug)]
+struct Edge {
+    at: md::InkEdge,
+    x: SpringState,
+    ended: Option<f64>,
 }
 
 impl Blocks {
@@ -445,6 +456,7 @@ impl Blocks {
         self.thinking.retain(|k, _| *k < len);
         self.words.retain(|k, _| *k < len);
         self.started.retain(|k, _| *k < len);
+        self.edges.retain(|k, _| *k < len);
         self.copied = None;
     }
 }
@@ -1876,6 +1888,7 @@ impl Transcript {
                     &|b| copied == Some(Copied::Code(i, b)),
                     &mut outs,
                 );
+                ink_edge(&ui, body.min, l, i, blocks, look);
                 for o in outs {
                     match o {
                         md::MdOutcome::CopyCode(b, text) => {
@@ -2189,6 +2202,92 @@ fn tool_paint(
         lift,
     };
     tool::paint(ui, rect, l, &facts, id)
+}
+
+/// The ink edge of a streaming reply (1.7 #6): a veil `motion.veil` wide over the newest
+/// text, with the text past its leading edge not yet shown. Between layouts (at most
+/// `stream_fps` a second) the edge glides to the text's new end on `snappy`, so new words
+/// ink in at the display's rate; on a new line it starts from the line's left. It fades
+/// out over `stream_reveal_ms` once the stream ends, and is not drawn in the reduced tier.
+fn ink_edge(
+    ui: &Ui,
+    origin: egui::Pos2,
+    l: &md::MdLayout,
+    i: usize,
+    blocks: &mut Blocks,
+    look: &Look,
+) {
+    let ctx = ui.ctx();
+    if !motion::tier(ctx).stream_reveal() {
+        blocks.edges.remove(&i);
+        return;
+    }
+    let m = &Tokens::get().motion;
+    let clock = Motion::clock(ctx);
+    let e = match (l.edge, blocks.edges.get_mut(&i)) {
+        (Some(at), Some(e)) => {
+            if (at.end.y - e.at.end.y).abs() > 0.5 {
+                // A new line: the edge sweeps it from its left.
+                e.x = SpringState::at(at.line_left.min(at.end.x));
+            } else if at.end.x < e.x.x {
+                e.x = SpringState::at(at.end.x);
+            }
+            e.at = at;
+            e.ended = None;
+            e
+        }
+        (Some(at), None) => blocks.edges.entry(i).or_insert(Edge {
+            at,
+            x: SpringState::at(at.line_left.min(at.end.x)),
+            ended: None,
+        }),
+        (None, Some(e)) => {
+            e.ended.get_or_insert(clock);
+            e
+        }
+        (None, None) => return,
+    };
+    let target = e.at.end.x;
+    let arrived = motion::step(
+        &mut e.x,
+        Spring::snappy(),
+        target,
+        Motion::dt(ctx),
+        Settle::POINTS,
+    );
+    let strength = match e.ended {
+        None => 1.0,
+        Some(t0) => {
+            let secs = f64::from(m.stream_reveal_ms.max(1)) / 1000.0;
+            1.0 - ((clock - t0) / secs).clamp(0.0, 1.0) as f32
+        }
+    };
+    let at = e.at;
+    let x = origin.x + e.x.x;
+    if strength <= 0.0 {
+        blocks.edges.remove(&i);
+        return;
+    }
+    if !arrived || e.ended.is_some() {
+        Motion::transition(ctx);
+    }
+    let c = look.colors();
+    let bg = if at.on_code { c.surface } else { c.background }.gamma_multiply(strength);
+    let top = origin.y + at.end.y - at.line_h / 2.0;
+    let bottom = top + at.line_h;
+    let end = origin.x + at.end.x + 1.0;
+    let p = ui.painter();
+    if end > x {
+        p.rect_filled(Rect::from_min_max(pos2(x, top), pos2(end, bottom)), 0.0, bg);
+    }
+    let left = (x - m.veil).max(origin.x + at.line_left);
+    if x > left {
+        p.add(egui::Shape::gradient_rect(
+            Rect::from_min_max(pos2(left, top), pos2(x, bottom)),
+            egui::epaint::Direction::LeftToRight,
+            [egui::Color32::TRANSPARENT, bg],
+        ));
+    }
 }
 
 /// Draw a reasoning row (of its own or in a step's trace); a click opens or closes it.

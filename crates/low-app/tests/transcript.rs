@@ -1188,7 +1188,7 @@ fn streaming_lays_out_once_a_piece_and_glides_between_without_layouts() {
 /// The feed that wakes the window draws streamed text at most 30 times a second, whatever
 /// the pace of the pieces, and the session view on it adds no frames of its own.
 #[test]
-fn streamed_text_is_drawn_at_most_30_times_a_second() {
+fn streamed_text_is_taken_at_most_30_times_a_second() {
     let rec = Recorder::default();
     let mut h = recorded(true, &rec);
     h.state_mut().apply(&user(1, "Write"));
@@ -1226,8 +1226,9 @@ fn streamed_text_is_drawn_at_most_30_times_a_second() {
             }
             h.input_mut().time = Some(10.0 + ms as f64 / 1000.0);
             h.step();
+            // The text is taken (and laid out) at most 30 times a second; the frames the
+            // ink edge draws between are animation-only (see the glide test above).
             assert!(now - last >= STREAM_FRAME || frames == 0);
-            assert!(root_repaint_delay(&h).as_secs_f64() >= 1.0 / 30.0 - 1e-6);
             last = now;
             frames += 1;
         }
@@ -1239,6 +1240,53 @@ fn streamed_text_is_drawn_at_most_30_times_a_second() {
         "the text kept coming: {} bytes",
         text.len()
     );
+}
+
+/// The ink edge (1.7 #6): new text inks in under a veil that glides to its end at the
+/// display's rate, stops when it arrives, and is gone shortly after the stream ends.
+#[test]
+fn the_ink_edge_glides_to_new_text_stops_and_goes_after_the_stream() {
+    let rec = Recorder::default();
+    let mut h = recorded(true, &rec);
+    h.state_mut().apply(&user(1, "Write"));
+    h.state_mut().apply(&Event::TurnStarted { turn: 1 });
+    h.state_mut().apply(&Event::BlockStart {
+        index: 0,
+        kind: BlockKind::Text,
+        note: false,
+    });
+    h.run_ok();
+    h.state_mut().apply(&Event::TextDelta {
+        index: 0,
+        text: "Some words that stream in, one piece at a time.".into(),
+    });
+    h.step();
+    assert_eq!(root_repaint_delay(&h), Duration::ZERO, "the edge glides");
+    let mut frames = 0;
+    while root_repaint_delay(&h) == Duration::ZERO {
+        h.step();
+        assert_eq!(
+            h.state().transcript().stats().fresh,
+            0,
+            "nothing is laid out"
+        );
+        frames += 1;
+        assert!(frames < 120, "it arrives");
+    }
+    assert!(frames >= 1, "it moves over frames of its own");
+    // The stream ends: the edge fades out over stream_reveal_ms, then nothing is drawn.
+    h.state_mut().apply(&Event::TurnFinished {
+        reason: StopReason::EndTurn,
+        stats: TurnStats::default(),
+    });
+    h.step();
+    let mut frames = 0;
+    while root_repaint_delay(&h) == Duration::ZERO {
+        h.step();
+        frames += 1;
+        assert!(frames < 60, "it fades out");
+    }
+    assert_eq!(root_repaint_delay(&h), Duration::MAX, "idle again");
 }
 
 /// Notices and errors take their forms; an error block offers its details.

@@ -122,7 +122,17 @@ impl CodeLayout {
         self.shown < self.lines
     }
 
-    /// The end of the body's last line, relative to the block (for the streaming caret).
+    /// Where the body's lines start, relative to the block.
+    pub fn body_left(&self) -> f32 {
+        theme_line() + BODY_PAD_X
+    }
+
+    /// The height of the body's last line.
+    pub fn line_height(&self) -> f32 {
+        self.body.rows.last().map_or(18.0, |r| r.size.y)
+    }
+
+    /// The end of the body's last line, relative to the block (for the ink edge).
     pub fn end(&self) -> Pos2 {
         let x0 = theme_line() + BODY_PAD_X;
         let y0 = theme_line() + BAR + theme_line() + BODY_PAD_Y;

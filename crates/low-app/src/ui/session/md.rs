@@ -14,7 +14,7 @@ use crate::ui::widgets::tooltip;
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{
     Color32, Context, CursorIcon, Galley, Id, Label, Pos2, Rect, Sense, Stroke, Ui, UiBuilder,
-    Vec2, pos2, vec2,
+    pos2, vec2,
 };
 use low_view::markdown::{BlockKind, MdBlock, Span, SpanStyle};
 use std::ops::Range;
@@ -42,17 +42,27 @@ const CODE_PAD_Y: f32 = 1.0;
 /// Table cells: padding 6 x 10.
 const CELL_PAD_X: f32 = 10.0;
 const CELL_PAD_Y: f32 = 6.0;
-/// The streaming caret: a still block 7 x 15 in `accent` at 70 % (ui-spec.md 3.8).
-pub(crate) const CARET: Vec2 = Vec2::new(7.0, 15.0);
-const CARET_GAP: f32 = 2.0;
-const CARET_ALPHA: f32 = 0.7;
 
 /// A message's markdown, laid out for one width.
 pub struct MdLayout {
     pub pieces: Vec<Piece>,
     pub height: f32,
-    /// Where the streaming caret goes, relative to the layout's origin.
-    pub caret: Option<Pos2>,
+    /// Where streamed text ends, while it streams: the ink edge glides to it.
+    pub edge: Option<InkEdge>,
+}
+
+/// The end of a streaming reply (1.7 #6): the transcript draws its ink edge, a veil over
+/// the newest text, there. No caret blinks or stands at the end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InkEdge {
+    /// The end of the text at the middle of its last line, relative to the layout's origin.
+    pub end: Pos2,
+    /// Where that line starts.
+    pub line_left: f32,
+    /// The line's height.
+    pub line_h: f32,
+    /// The text is in a code block, on `surface`.
+    pub on_code: bool,
 }
 
 /// One block of a message, at `y` below the message's top.
@@ -157,7 +167,7 @@ impl Prose {
 #[derive(Clone, Copy, Debug)]
 pub struct MdParams {
     pub width: f32,
-    /// The reply is still streaming: its last code block is not complete, and the caret
+    /// The reply is still streaming: its last code block is not complete, and the ink edge
     /// ends it.
     pub streaming: bool,
     /// Settings › Appearance › Wrap code.
@@ -294,17 +304,24 @@ pub fn layout(
         i += 1;
     }
     let height = pieces.last().map_or(0.0, |p| p.y + p.height);
-    let mut caret = None;
+    let mut edge = None;
     let mut height = height;
+    let line_h = look.size.body_line;
     if params.streaming {
-        caret = Some(match pieces.last() {
+        edge = Some(match pieces.last() {
             Some(Piece {
                 y,
                 kind: PieceKind::Prose(p),
                 ..
             }) => {
                 let end = text_end(&p.galley);
-                pos2(p.x + end.x + CARET_GAP, y + end.y - CARET.y / 2.0)
+                let row = p.galley.rows.last();
+                InkEdge {
+                    end: pos2(p.x + end.x, y + end.y),
+                    line_left: p.x + row.map_or(0.0, |r| r.pos.x),
+                    line_h: row.map_or(line_h, |r| r.size.y),
+                    on_code: false,
+                }
             }
             Some(Piece {
                 y,
@@ -312,23 +329,38 @@ pub fn layout(
                 ..
             }) => {
                 let end = code.end();
-                pos2(end.x + CARET_GAP, y + end.y - CARET.y / 2.0)
+                InkEdge {
+                    end: pos2(end.x, y + end.y),
+                    line_left: code.body_left(),
+                    line_h: code.line_height(),
+                    on_code: true,
+                }
             }
             Some(p) => {
                 // After a rule or a table: on a line of its own.
-                height = p.y + p.height + PARAGRAPH_GAP + look.size.body_line;
-                pos2(0.0, height - (look.size.body_line + CARET.y) / 2.0)
+                height = p.y + p.height + PARAGRAPH_GAP + line_h;
+                InkEdge {
+                    end: pos2(0.0, height - line_h / 2.0),
+                    line_left: 0.0,
+                    line_h,
+                    on_code: false,
+                }
             }
             None => {
-                height = look.size.body_line;
-                pos2(0.0, (look.size.body_line - CARET.y) / 2.0)
+                height = line_h;
+                InkEdge {
+                    end: pos2(0.0, line_h / 2.0),
+                    line_left: 0.0,
+                    line_h,
+                    on_code: false,
+                }
             }
         });
     }
     MdLayout {
         pieces,
         height,
-        caret,
+        edge,
     }
 }
 
@@ -626,7 +658,7 @@ pub enum MdOutcome {
 }
 
 /// Draw a layout with its top left at `origin`. `copied(block)` says whether a code block's
-/// Copy button shows its "Copied" check. `caret`: the reply still streams.
+/// Copy button shows its "Copied" check.
 pub fn paint(
     ui: &mut Ui,
     origin: Pos2,
@@ -680,11 +712,6 @@ pub fn paint(
                 }
             }
         }
-    }
-    if let Some(at) = md.caret {
-        let r = Rect::from_min_size(origin + at.to_vec2(), CARET);
-        ui.painter()
-            .rect_filled(r, 0.0, c.accent.gamma_multiply(CARET_ALPHA));
     }
 }
 
