@@ -277,6 +277,19 @@ fn effort_word(l: ReasoningLevel) -> Option<&'static str> {
     }
 }
 
+/// The headers that keep a session's requests on the machine holding its cache: the
+/// session's cache key (`ChatRequest::cache_key`, a hash of LOW's session id) as
+/// `session-id`, `thread-id` and `x-client-request-id`. None without a key.
+pub fn session_headers(req: &ChatRequest) -> Vec<(&'static str, String)> {
+    match req.cache_key.as_deref().filter(|k| !k.is_empty()) {
+        Some(key) => ["session-id", "thread-id", "x-client-request-id"]
+            .into_iter()
+            .map(|h| (h, key.to_string()))
+            .collect(),
+        None => Vec::new(),
+    }
+}
+
 /// The JSON body for `req`: a pure function of the request and the options.
 ///
 /// Built from an allow-list: `req.extra`, `req.sampling` and `req.max_output` are never
@@ -1466,13 +1479,19 @@ impl Provider for OpenAiResponses {
         let sent_at = Instant::now();
         let resp = loop {
             let body = build_body(&req, &self.options());
-            let rb = self
+            let mut rb = self
                 .http
                 .post(&url)
                 .bearer_auth(token.expose())
                 .header("content-type", "application/json")
-                .header("accept", "text/event-stream")
-                .json(&body);
+                .header("accept", "text/event-stream");
+            // The plan route routes a request to a cache by its session headers, not the
+            // body's `prompt_cache_key`: without them each request may reach a machine with
+            // nothing cached. LOW's own per-session key, never another client's identity.
+            for (name, value) in session_headers(&req) {
+                rb = rb.header(name, value);
+            }
+            let rb = rb.json(&body);
             let resp = self.send(rb, &url, &cancel).await?;
             let status = resp.status().as_u16();
             if resp.status().is_success() {

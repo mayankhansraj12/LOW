@@ -743,6 +743,32 @@ async fn the_plan_route_never_sends_cache_options_breakpoints_or_updates() {
 }
 
 #[tokio::test]
+async fn a_session_s_requests_carry_its_key_as_session_headers() {
+    let (base, seen) = serve(vec![sse(OK_STREAM), sse(OK_STREAM), sse(OK_STREAM)]).await;
+    let p = provider(&base, Arc::new(Tokens::default()));
+    let mut keyed = hello();
+    keyed.cache_key = Some("low-0123456789abcdef".into());
+    notes_of(&p, keyed.clone()).await;
+    notes_of(&p, keyed).await;
+    // Without a key: no session headers at all.
+    notes_of(&p, hello()).await;
+    let seen = seen.lock().unwrap();
+    for r in &seen[..2] {
+        for h in ["session-id", "thread-id", "x-client-request-id"] {
+            assert_eq!(
+                r.header(h).as_deref(),
+                Some("low-0123456789abcdef"),
+                "{h}: {}",
+                r.head
+            );
+        }
+        assert!(r.header("originator").is_none());
+        assert!(!r.head.to_ascii_lowercase().contains("codex"));
+    }
+    assert!(seen[2].header("session-id").is_none());
+}
+
+#[tokio::test]
 async fn a_refusal_named_only_in_the_message_is_recognised() {
     let (base, seen) = serve(vec![
         json_reply(
