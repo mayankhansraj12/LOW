@@ -7,6 +7,7 @@ use low_types::{
     ReadProgressInfo, ReasoningControl, ReasoningLevel, ServerEvent, SessionInfo, SessionStats,
     Snapshot, Timings, Todo, ToolSummary, TurnStats, result_text,
 };
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::time::Instant;
 
@@ -50,13 +51,69 @@ pub struct Cell {
     pub lines: u32,
     /// The output so far ends inside a line (counted in `lines`).
     open_line: bool,
+    /// Assistant cells while they stream: how far `md` is parsed for good, so a delta
+    /// parses only the tail again ([`markdown::parse_tail`]).
+    md_tail: markdown::Tail,
+}
+
+/// Text from the model or a tool as the views can show it: terminal escape sequences and
+/// control characters other than the newline and the tab go (plan 4.1). A carriage return
+/// before a newline goes; one alone becomes a newline. Tabs stay, for the apps' tab stops
+/// and the views' own copies; the terminal interface draws them as four spaces.
+pub fn clean(text: &str) -> Cow<'_, str> {
+    if !text
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\n' | '\t' => out.push(c),
+            '\r' => {
+                if chars.peek() != Some(&'\n') {
+                    out.push('\n');
+                }
+            }
+            // ESC: a CSI sequence (`ESC [ … final`), an OSC one (`ESC ] … BEL` or
+            // `ESC \\`), or a two-character one.
+            '\u{1b}' => match chars.next() {
+                Some('[') => {
+                    for c in chars.by_ref() {
+                        if ('\u{40}'..='\u{7e}').contains(&c) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    while let Some(c) = chars.next() {
+                        if c == '\u{7}' || (c == '\u{1b}' && chars.next_if_eq(&'\\').is_some()) {
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            },
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    Cow::Owned(out)
 }
 
 impl Cell {
     fn new(kind: CellKind, text: impl Into<String>) -> Self {
+        let mut text = text.into();
+        if kind != CellKind::User
+            && let Cow::Owned(t) = clean(&text)
+        {
+            text = t;
+        }
         Self {
             kind,
-            text: text.into(),
+            text,
             title: String::new(),
             call: None,
             summary: None,
@@ -69,6 +126,7 @@ impl Cell {
             elapsed_ms: None,
             lines: 0,
             open_line: false,
+            md_tail: markdown::Tail::default(),
         }
     }
 
@@ -355,7 +413,7 @@ impl AppState {
                 is_error,
             } = b
             {
-                let text = result_text(content);
+                let text = clean(&result_text(content)).into_owned();
                 if let Some(i) = self
                     .cells
                     .iter()
@@ -392,7 +450,13 @@ impl AppState {
     fn bump(&mut self, i: usize) {
         let c = &mut self.cells[i];
         if c.kind == CellKind::Assistant {
-            c.md = markdown::parse(&c.text);
+            if c.streaming {
+                // The text only grows while it streams: parse the tail again.
+                markdown::parse_tail(&c.text, &mut c.md, &mut c.md_tail);
+            } else {
+                c.md = markdown::parse(&c.text);
+                c.md_tail = markdown::Tail::default();
+            }
         }
         c.version = self.next_version;
         self.next_version += 1;
@@ -461,7 +525,7 @@ impl AppState {
                         self.cells.len() - 1
                     }
                 };
-                self.cells[i].text.push_str(text);
+                self.cells[i].text.push_str(&clean(text));
                 self.bump(i);
             }
             Event::ThinkingDelta { text, .. } => {
@@ -474,7 +538,7 @@ impl AppState {
                         self.cells.len() - 1
                     }
                 };
-                self.cells[i].text.push_str(text);
+                self.cells[i].text.push_str(&clean(text));
                 self.bump(i);
             }
             Event::ToolInputDelta { .. } => {}
@@ -509,7 +573,7 @@ impl AppState {
                         }
                     }
                     let saw_text = streamed.is_some();
-                    let text = item.message.text();
+                    let text = clean(&item.message.text()).into_owned();
                     if let Some(i) = streamed
                         && self.cells[i].text != text
                         && !text.is_empty()
@@ -571,10 +635,11 @@ impl AppState {
                     .iter()
                     .rposition(|c| c.call.as_deref() == Some(call.as_str()))
                 {
+                    let chunk = clean(chunk);
                     if self.cells[i].text.len() < MAX_TOOL_OUTPUT {
-                        self.cells[i].text.push_str(chunk);
+                        self.cells[i].text.push_str(&chunk);
                     }
-                    self.cells[i].count_lines(chunk);
+                    self.cells[i].count_lines(&chunk);
                     self.bump(i);
                 }
             }
@@ -1691,5 +1756,69 @@ mod tests {
             .map(|c| c.elapsed_ms)
             .collect();
         assert_eq!(times, [Some(14_200), Some(3_000)]);
+    }
+
+    /// While an answer streams only its tail is parsed again, and what it shows is what
+    /// the whole text parses to, at every delta.
+    #[test]
+    fn a_streaming_answer_parses_as_the_whole_text() {
+        let mut s = AppState::new(&snap(), false);
+        s.apply(&Event::TurnStarted { turn: 1 });
+        s.apply(&Event::BlockStart {
+            index: 0,
+            kind: BlockKind::Text,
+        });
+        let mut text = String::new();
+        for i in 0..40 {
+            let line = match i % 5 {
+                0 => format!("Paragraph {i} with **bold**.\n\n"),
+                1 => format!("- item {i}\n"),
+                2 => "```\ncode\n\nmore\n".to_string(),
+                3 => "```\n\n".to_string(),
+                _ => format!("{i}. ordered\n\nAfter.\n\n"),
+            };
+            text.push_str(&line);
+            s.apply(&Event::TextDelta {
+                index: 0,
+                text: line,
+            });
+            let c = s.cells.last().unwrap();
+            assert_eq!(c.md, markdown::parse(&text), "after {i} deltas");
+        }
+    }
+
+    /// Tool output and model text lose escape sequences and control characters; tabs
+    /// stay.
+    #[test]
+    fn control_characters_do_not_reach_the_views() {
+        assert_eq!(clean("plain\ntext"), Cow::Borrowed("plain\ntext"));
+        assert_eq!(
+            clean(
+                "\u{1b}[31mred\u{1b}[0m\ta\r\nb\rc\u{7}d\u{1b}]0;title\u{7}e\u{1b}]8;;x\u{1b}\\f"
+            ),
+            "red\ta\nb\ncdef"
+        );
+        let mut s = AppState::new(&snap(), false);
+        s.apply(&Event::TurnStarted { turn: 1 });
+        s.apply(&Event::ToolStarted {
+            call: "c".into(),
+            name: "bash".into(),
+            title: "bash ls".into(),
+        });
+        s.apply(&Event::ToolOutput {
+            call: "c".into(),
+            chunk: "\u{1b}[1mbold\u{1b}[0m\tout\n".into(),
+        });
+        assert_eq!(s.cells.last().unwrap().text, "bold\tout\n");
+        assert_eq!(s.cells.last().unwrap().lines, 1);
+        s.apply(&Event::BlockStart {
+            index: 0,
+            kind: BlockKind::Text,
+        });
+        s.apply(&Event::TextDelta {
+            index: 0,
+            text: "a\u{8}b\u{1b}[2Jc".into(),
+        });
+        assert_eq!(s.cells.last().unwrap().text, "abc");
     }
 }
