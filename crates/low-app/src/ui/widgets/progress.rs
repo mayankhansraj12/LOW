@@ -1,11 +1,14 @@
 //! The progress bar (ui-spec.md 5.10): 4 high (thin: 2), radius `r.pill`, track `border`,
-//! fill `accent`. It shows a known fraction only, filled to whole points, so it repaints only
-//! when a point is gained. Paused: `text_muted`; failed: `error`. In the high-contrast
-//! profile the track is an outline.
+//! fill `accent`. It shows a known fraction only, filled to whole points. A new value is
+//! eased to on the `smooth` spring (plan-frontier 1.7 #16), which stops once it arrives;
+//! the first value is drawn at once. Paused: `text_muted`; failed: `error`. In the
+//! high-contrast profile the track is an outline.
 
 use super::painter;
+use crate::ui::motion::Motion;
 use crate::ui::theme::{self, Fit, Type, look};
 use egui::{Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, Widget, WidgetInfo, pos2, vec2};
+use low_view::motion::{Settle, Spring};
 use std::borrow::Cow;
 
 /// The thin bar's height (the composer's reading line).
@@ -97,7 +100,14 @@ impl Widget for ProgressBar<'_> {
             } else {
                 c.accent
             };
-            let filled = super::whole(self.fraction * w);
+            let shown = Motion::spring(
+                ui.ctx(),
+                resp.id.with("low-progress"),
+                self.fraction,
+                Spring::smooth(),
+                Settle::UNIT,
+            );
+            let filled = super::whole(shown.clamp(0.0, 1.0) * w);
             if filled > 0.0 {
                 p.rect_filled(Rect::from_min_size(bar.min, vec2(filled, bar_h)), r, fill);
             }

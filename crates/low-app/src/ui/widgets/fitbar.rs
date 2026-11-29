@@ -6,13 +6,18 @@
 //! [==== weights =====================|== KV cache ====|=c=|                  ]
 //!  # Weights 5.4 GB   # KV cache 2.1 GB   # Compute 412 MB   # Free 2.7 GB
 //! ```
+//!
+//! The segments ease to new sizes on the `smooth` spring, and the bar pulses once in
+//! `error` (`pulse_ms`) when the model goes over the budget (plan-frontier 1.7 #16).
 
 use super::chip::Chip;
 use super::painter;
 use crate::ui::icons::{Glyph, Icon};
+use crate::ui::motion::Motion;
 use crate::ui::theme::{self, Fit, Type, look};
 use egui::{Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, Widget, WidgetInfo, pos2, vec2};
 use low_view::format;
+use low_view::motion::{Settle, Spring};
 
 /// A model's memory, in MiB, against the budget (GPU memory free minus the headroom).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -72,6 +77,37 @@ const THIN: f32 = 4.0;
 const OVER: f32 = 8.0;
 /// Legend squares: 8 x 8, radius 2.
 const SQUARE: f32 = 8.0;
+
+/// One pulse of an `error` ring around `bar` over `pulse_ms` when `over` became true.
+fn pulse(ui: &Ui, id: egui::Id, bar: Rect, over: bool, color: egui::Color32) {
+    let ctx = ui.ctx();
+    let key = id.with("low-fit-over");
+    let now = Motion::clock(ctx);
+    let was: Option<(bool, Option<f64>)> = ctx.data(|d| d.get_temp(key));
+    let started = match was {
+        // Crossed this frame (not the first time it is drawn).
+        Some((false, _)) if over => Some(now),
+        Some((_, at)) if over => at,
+        _ => None,
+    };
+    ctx.data_mut(|d| d.insert_temp(key, (over, started)));
+    let Some(at) = started else { return };
+    let look = look(ui);
+    let secs = f64::from(look.tokens().motion.pulse_ms.max(1)) / 1000.0;
+    let k = ((now - at) / secs) as f32;
+    if !look.transitions() || k >= 1.0 {
+        return;
+    }
+    Motion::transition(ctx);
+    let grow = 4.0 * k;
+    let r = bar.height() / 2.0 + grow;
+    painter(ui).rect_stroke(
+        bar.expand(grow),
+        theme::corner(r),
+        Stroke::new(1.5, color.gamma_multiply((1.0 - k) * (1.0 - k))),
+        StrokeKind::Outside,
+    );
+}
 
 /// The memory-fit bar.
 pub struct FitBar<'a> {
@@ -171,7 +207,13 @@ impl Widget for FitBar<'_> {
             } else {
                 let mut x = bar.left();
                 let mut first = true;
-                for (sw, col) in parts.widths(w).into_iter().zip(colors) {
+                let widths = parts.widths(w);
+                let eased = [0, 1, 2].map(|k| {
+                    let id = resp.id.with(("low-fit", k));
+                    Motion::spring(ui.ctx(), id, widths[k], Spring::smooth(), Settle::POINTS)
+                        .round()
+                });
+                for (sw, col) in eased.into_iter().zip(colors) {
                     // Rounded parts and the gaps between them can add up to a little more
                     // than the track when the model nearly fills the budget.
                     let sw = sw.min(bar.right() - x);
@@ -193,6 +235,7 @@ impl Widget for FitBar<'_> {
                     x += sw + gap;
                 }
             }
+            pulse(ui, resp.id, bar, parts.over(), c.error);
             y += bar_h;
             if let Some(text) = self.plan {
                 let g = look.layout(ui.ctx(), text, Type::Small, c.text_muted, Fit::Truncate(w));
