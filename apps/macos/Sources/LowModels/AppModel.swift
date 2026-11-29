@@ -313,6 +313,8 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
     public let notifications: NotificationPolicy
     /// "Trust this folder?" before the first session of an undecided folder (`Trust.swift`).
     public let trust: TrustModel
+    /// Allow everything's confirmation and "Forget confirmations" (`AllowAll.swift`).
+    public let allowAll: AllowAllModel
     public var palette: PaletteModel?
     public private(set) var toasts: [Toast] = []
     public private(set) var host: HostState = .connecting
@@ -383,6 +385,7 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         settings = SettingsModel(client: client, env: env)
         notifications = NotificationPolicy(client: client, env: env)
         trust = TrustModel(client: client)
+        allowAll = AllowAllModel(client: client)
         display = DisplayPrefs()
         settings.activeProject = { [weak self] in
             guard let self, let id = self.selection else { return nil }
@@ -848,6 +851,18 @@ public struct DisplayPrefs: Codable, Hashable, Sendable {
         let next = ModeCycle.next(after: mode, autoAllowed: auto)
         do {
             try await client.op(model.id, .setMode(next))
+        } catch {
+            toast(error)
+        }
+    }
+
+    /// Choose Allow everything for the session on screen: at once in a confirmed project,
+    /// else after the dialog (`allowAll.asking`). Lane MAC routes the mode picker, the
+    /// palette and `/mode allow-all` here.
+    public func chooseAllowAll() async {
+        guard let id = selection, let project = project(of: id) else { return }
+        do {
+            try await allowAll.choose(session: id, project: project)
         } catch {
             toast(error)
         }
