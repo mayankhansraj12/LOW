@@ -291,6 +291,107 @@ pub fn unified_diff(name: &str, old: Option<&[u8]>, new: Option<&[u8]>) -> Strin
         .to_string()
 }
 
+/// What reverting some hunks of a diff leaves: the file's content, and the lines it put
+/// back, by their numbers in the file before the revert (where it added lines), else in
+/// the file after it (where it had only removed some). 1-based, both ends included.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HunkRevert {
+    pub content: Vec<u8>,
+    pub lines: Vec<(u32, u32)>,
+}
+
+/// Undo the hunks at `hunks` (0-based positions among the `@@` hunks of
+/// [`unified_diff`]`(old, new)`) of the change from `old` to `new`, keeping the rest. An
+/// error, in words, when the file is binary or not UTF-8, or a hunk is not there.
+pub fn revert_hunks(
+    old: Option<&[u8]>,
+    new: Option<&[u8]>,
+    hunks: &[u32],
+) -> Result<HunkRevert, String> {
+    let (a, b) = (old.unwrap_or_default(), new.unwrap_or_default());
+    if is_binary(a) || is_binary(b) {
+        return Err("it is a binary file".into());
+    }
+    let (Ok(a), Ok(b)) = (std::str::from_utf8(a), std::str::from_utf8(b)) else {
+        return Err("it is not UTF-8 text".into());
+    };
+    let diff = TextDiff::configure().timeout(DIFF_TIMEOUT).diff_lines(a, b);
+    let groups = diff.grouped_ops(3);
+    if let Some(n) = hunks.iter().find(|&&n| n as usize >= groups.len()) {
+        return Err(format!("its diff has no hunk {}", n + 1));
+    }
+    let chosen: Vec<_> = hunks
+        .iter()
+        .flat_map(|&n| groups[n as usize].iter())
+        .filter(|op| op.tag() != DiffTag::Equal)
+        .collect();
+    let mut out = String::with_capacity(b.len());
+    // Where each reverted change landed in the result: (its op, first line, end).
+    let mut put: Vec<(&similar::DiffOp, usize, usize)> = Vec::new();
+    let mut at = 0usize;
+    for op in diff.ops() {
+        if op.tag() != DiffTag::Equal && chosen.contains(&op) {
+            let start = at;
+            for i in op.old_range() {
+                out.push_str(diff.old_slice(i).unwrap_or_default());
+            }
+            at += op.old_range().len();
+            put.push((op, start, at));
+        } else {
+            for i in op.new_range() {
+                out.push_str(diff.new_slice(i).unwrap_or_default());
+            }
+            at += op.new_range().len();
+        }
+    }
+    let line = |i: usize| u32::try_from(i).unwrap_or(u32::MAX);
+    let landed = |op: &similar::DiffOp| put.iter().find(|(o, ..)| *o == op).map(|p| (p.1, p.2));
+    let mut order: Vec<u32> = hunks.to_vec();
+    order.sort_unstable();
+    order.dedup();
+    let mut lines = Vec::new();
+    for n in order {
+        let ops: Vec<_> = groups[n as usize]
+            .iter()
+            .filter(|op| op.tag() != DiffTag::Equal)
+            .collect();
+        let (Some(first), Some(last)) = (ops.first(), ops.last()) else {
+            continue;
+        };
+        let (from, to) = (first.new_range().start, last.new_range().end);
+        if to > from {
+            lines.push((line(from + 1), line(to)));
+        } else if let (Some((from, _)), Some((_, to))) = (landed(first), landed(last))
+            && to > from
+        {
+            lines.push((line(from + 1), line(to)));
+        }
+    }
+    Ok(HunkRevert {
+        content: out.into_bytes(),
+        lines,
+    })
+}
+
+/// "line 43", "lines 60–62", "lines 43 and 60–62".
+pub fn lines_words(lines: &[(u32, u32)]) -> String {
+    let one = |&(a, b): &(u32, u32)| {
+        if a == b {
+            a.to_string()
+        } else {
+            format!("{a}\u{2013}{b}")
+        }
+    };
+    let parts: Vec<String> = lines.iter().map(one).collect();
+    let plural = lines.len() > 1 || lines.first().is_some_and(|(a, b)| a != b);
+    let list = match parts.as_slice() {
+        [] => return "lines".into(),
+        [one] => one.clone(),
+        [head @ .., last] => format!("{} and {last}", head.join(", ")),
+    };
+    format!("{} {list}", if plural { "lines" } else { "line" })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -388,6 +489,49 @@ mod tests {
         );
         assert_eq!(line_counts(old.as_bytes(), new.as_bytes()), (2, 2));
         assert_eq!(line_counts(b"", b"a\nb\n"), (2, 0));
+    }
+
+    #[test]
+    fn hunks_revert_one_at_a_time_and_name_their_lines() {
+        let old: String = (1..=30).map(|i| format!("l{i}\n")).collect();
+        // Hunk 0 changes line 2; hunk 1 adds three lines after 12; hunk 2 drops line 27.
+        let new = old
+            .replace("l2\n", "L2\n")
+            .replace("l12\n", "l12\na\nb\nc\n")
+            .replace("l27\n", "");
+        let (o, n) = (Some(old.as_bytes()), Some(new.as_bytes()));
+        let diff = unified_diff("x", o, n);
+        assert_eq!(diff.matches("\n@@").count(), 3, "{diff}");
+
+        let one = revert_hunks(o, n, &[1]).unwrap();
+        let want = old.replace("l2\n", "L2\n").replace("l27\n", "");
+        assert_eq!(String::from_utf8(one.content).unwrap(), want);
+        assert_eq!(one.lines, [(13, 15)]);
+        assert_eq!(lines_words(&one.lines), "lines 13\u{2013}15");
+
+        // A removal is named where it is put back.
+        let gone = revert_hunks(o, n, &[2]).unwrap();
+        assert_eq!(gone.lines, [(30, 30)]);
+        assert_eq!(lines_words(&gone.lines), "line 30");
+
+        let all = revert_hunks(o, n, &[2, 0, 1]).unwrap();
+        assert_eq!(all.content, old.as_bytes());
+        assert_eq!(all.lines, [(2, 2), (13, 15), (27, 27)]);
+        assert_eq!(lines_words(&all.lines), "lines 2, 13\u{2013}15 and 27");
+
+        // A created file: its one hunk takes it back to empty.
+        let made = revert_hunks(None, Some(b"hi\n".as_slice()), &[0]).unwrap();
+        assert!(made.content.is_empty());
+        assert_eq!(made.lines, [(1, 1)]);
+
+        assert_eq!(
+            revert_hunks(o, n, &[3]).unwrap_err(),
+            "its diff has no hunk 4"
+        );
+        assert!(revert_hunks(Some(b"a\0".as_slice()), Some(b"b\0".as_slice()), &[0]).is_err());
+        // No newline at the end is kept as it was.
+        let tail = revert_hunks(Some(b"a\nb".as_slice()), Some(b"a\nc".as_slice()), &[0]).unwrap();
+        assert_eq!(tail.content, b"a\nb");
     }
 
     #[test]
