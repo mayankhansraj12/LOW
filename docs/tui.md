@@ -2,8 +2,98 @@
 
 `low` with no command runs the terminal interface (`crates/low-tui`). The same interface
 runs inside the apps' terminal view, which draws its cells itself. This page covers how it
-scrolls and uses the mouse, what its header shows, and the checks for T1 ("scrolling up
-while a chat runs makes it vanish") in real terminals.
+launches, how it scrolls and uses the mouse, what its header shows, how the agent's work
+is drawn as steps, the status line, and the checks for T1 ("scrolling up while a chat runs
+makes it vanish") in real terminals.
+
+## The launch
+
+When LOW starts, its mark assembles from dots and docks into the header. It lasts 2.0
+seconds, and any key, paste or click ends it at once. The key is not lost: it goes to the
+message box.
+
+| Phase | Time | What |
+|---|---|---|
+| Assemble | 0 to 1.20 s | The mark's 219 dots leave the four corners and spiral in, growing from `·` through `•` to `●`, from dim to full colour |
+| Lock | 1.20 to 1.45 s | Every dot is `●` and brightens; the ring of the hole lights in `accent` |
+| Dock | 1.45 to 1.90 s | Each dot glides into its place in the header's mark, the ring into the light, and "low" types in beside it |
+| Reveal | 1.90 to 2.00 s | The interface appears, dim, then normal |
+
+It draws 30 frames a second, or 15 over SSH (`SSH_TTY` or `SSH_CONNECTION` set).
+
+The size of the terminal picks the form:
+
+| Size | Form |
+|---|---|
+| 64 x 20 or larger | the whole launch above |
+| 40 x 12 or larger | the mini form: the header's mark types in over 6 frames, over the interface |
+| smaller | none |
+
+With `NO_COLOR` it plays in the terminal's own colour, with dim, normal and bold. With
+`LOW_ASCII=1` the dots are `.`, `o` and `#`.
+
+When it plays:
+
+- `[ui] intro` in `config.toml`: `"once"` (the default) plays it once per minor version
+  of LOW, `"always"` on every start, `"never"` not at all. `ui.toml`'s `intro_seen` keeps
+  the minor version it last played; a launch that was skipped with a key counts as played.
+- It never plays with `LOW_INTRO=0`, with `TERM=dumb`, or with reduced motion
+  (`[app] reduce_motion = true`, or `[app] motion = "reduced"`). A terminal has no system
+  setting for reduced motion, so these are the only ones.
+- A resumed session plays it only with `"always"`.
+- The apps' terminal view never plays it; the apps have their own launch.
+
+## Steps
+
+What the agent did recedes into titled steps (ui-spec.md 5.20), and its prose stays as it
+is. A step is a progress note, or a line of the answer that comes before tool calls, with
+the calls after it. Its title is the narration's first sentence, at most 80 characters.
+Calls with nothing said before them get a title made from the calls ("Explored 2 files,
+1 search", "Ran cargo test").
+
+```
+  ○ Checking how the lexer handles comments            3 actions · 0:08
+  ● Fixing the token order                             live · 2 of 5
+  │ ✓ edit src/lexer.rs · +2 −2
+  │ ◌ Run the parser tests  cargo test parser
+```
+
+A finished step is one line. The live one shows its last 3 trace rows. A `task` call is a
+step of its own. Ctrl+O opens the last call wherever it is.
+
+| Step node | Means |
+|---|---|
+| `●` `accent` | live: the turn is in this step, or it waits for approval |
+| `○` muted | done |
+| `✗` `error_quiet` | its last call failed |
+
+| Trace glyph | Means |
+|---|---|
+| `◌` `accent` | running |
+| `◆` `warning` | waiting for approval |
+| `✓` `success_quiet` | done |
+| `✗` `error_quiet` | failed |
+| `–` muted | denied or stopped |
+
+A command the model described (`bash`'s `description`) shows its description instead of
+the verb, with the command after it. While it waits, the approval asks in the same words:
+"Run the parser tests?" instead of "Allow bash cargo test parser?".
+
+While a to-do is in progress the live step's meta says where the plan is: "live · 2 of
+5".
+
+## The status line
+
+While a turn runs, the activity line starts with the working light: the mark's two bars,
+with a dot that glides along the lower bar and back every 1.6 s, in `accent`. While an
+approval or a question waits it is a still `◆` in `warning`. With `LOW_ASCII=1` it is a
+turning bar (`| / - \`). It is drawn only while a turn runs, at the 100 ms tick: an idle
+terminal draws nothing.
+
+After a turn, the status bar gives the share of that turn's prompt that was read from the
+prompt cache: `97 % cached` (rounded down; a local model's reused KV cache counts). Before
+the first turn has finished it shows what the server holds instead, `cached 18K`.
+[caching.md](caching.md) explains what keeps that number high.
 
 ## Scrolling
 
