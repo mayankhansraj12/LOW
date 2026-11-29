@@ -173,7 +173,8 @@ struct TranscriptRowsTests {
         }
         func session(_ after: [Cell]) -> TranscriptModel {
             let s = SessionModel(id: "s", client: FakeHost(), env: .testing())
-            let cells = [Cell(index: 0, version: 1, kind: .user, text: "go", item: 1), tool(1)]
+            let cells =
+                [Cell(index: 0, version: 1, kind: .user, text: "go", item: 1), tool(1)]
                 + after
             s.reset(
                 SessionState(

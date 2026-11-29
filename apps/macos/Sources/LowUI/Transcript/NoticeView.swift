@@ -80,7 +80,8 @@ struct NoticeView: View {
         guard let newline = trimmed.firstIndex(of: "\n") else { return (trimmed, "") }
         return (
             String(trimmed[..<newline]),
-            trimmed[trimmed.index(after: newline)...].trimmingCharacters(in: .whitespacesAndNewlines)
+            trimmed[trimmed.index(after: newline)...].trimmingCharacters(
+                in: .whitespacesAndNewlines)
         )
     }
 

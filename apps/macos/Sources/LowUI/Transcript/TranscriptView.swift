@@ -385,8 +385,7 @@ private struct TranscriptScroller<Position: ViewModifier>: View {
             tracker.followTarget = nil
             measured(proxy)
         }
-        glider.glide(.spring(response: spring.response, dampingFraction: spring.dampingFraction))
-        {
+        glider.glide(.spring(response: spring.response, dampingFraction: spring.dampingFraction)) {
             done()
         }
         // A window that does not draw runs no animation and completes none.

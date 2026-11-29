@@ -109,7 +109,8 @@ public struct DisclosureChevron: View {
     public var body: some View {
         let icon = LowIcon(.chevronRight, size: .mini)
             .rotationEffect(
-                .degrees(Disclosure<EmptyView, EmptyView>.chevronAngle(isExpanded: isOpen)))
+                .degrees(Disclosure<EmptyView, EmptyView>.chevronAngle(isExpanded: isOpen))
+            )
             .animation(look.animation(.fast), value: isOpen)
         if inherit {
             icon

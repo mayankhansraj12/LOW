@@ -52,7 +52,8 @@ struct ShellModelTests {
         }
         // An empty detail is no detail; no line names the model (plan-frontier 4.3).
         #expect(RowText.secondLine(state: .failed, detail: "", model: model, turns: 1) == "Failed")
-        #expect(RowText.secondLine(state: .running, detail: " ", model: model, turns: 1) == "Working")
+        #expect(
+            RowText.secondLine(state: .running, detail: " ", model: model, turns: 1) == "Working")
         for state in RowState.allCases {
             let line = RowText.secondLine(state: state, detail: nil, model: model, turns: 2)
             #expect(!line.contains("bonsai"), "\(state)")
