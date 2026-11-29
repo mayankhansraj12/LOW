@@ -786,6 +786,18 @@ impl Shell {
                     }
                     None
                 }
+                Effect::Review(low_view::app::review::ReviewEffect::Open {
+                    session,
+                    path,
+                    line,
+                }) => {
+                    if let Some(v) = self.views.get(&session) {
+                        let cwd = std::path::Path::new(&v.ui.state.session.cwd);
+                        let editor = self.exec.host().config().app.editor.clone();
+                        crate::fx_review::open(cwd, &path, line, editor.as_deref());
+                    }
+                    None
+                }
                 e => self.exec.run(e, ctx),
             };
             // Answers known at once (a dialog's choice, a job's id) are reduced before any

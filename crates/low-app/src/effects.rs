@@ -343,8 +343,7 @@ impl Executor {
             Effect::Mcp(e) => self.spawn(move |host| crate::fx_mcp::run(host, e)),
             Effect::Permissions(e) => self.spawn(move |host| crate::fx_permissions::run(host, e)),
             Effect::Usage(e) => self.spawn(move |host| crate::fx_usage::run(host, e)),
-            // The shell sends the comments (`Shell::apply`). Seam S3: opening a file at a
-            // line (`[app] editor`) is the EGUI-I lane's.
+            // The shell takes these (`Shell::apply`, `fx_review`).
             Effect::Review(_) => {}
         }
         None
