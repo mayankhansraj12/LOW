@@ -115,7 +115,7 @@ pub fn run(rt: &tokio::runtime::Runtime, mut cli: Cli, paths: Paths) -> anyhow::
             themes_dir: paths.themes_dir(),
             prefs,
             prefs_file: prefs_path.clone(),
-            auto_allowed: cli.dangerously_auto,
+            auto_allowed: cli.dangerously_auto || cli.dangerously_allow_all,
             gui_available: !app.is_nothing(),
         };
         match rt.block_on(low_tui::run_with_plans(handle.clone(), opts, plans.clone())) {

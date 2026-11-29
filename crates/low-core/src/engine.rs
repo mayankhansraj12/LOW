@@ -44,6 +44,11 @@ pub struct EngineConfig {
     pub auto_allowed: bool,
     /// What auto mode rests on: the verified OS sandbox, or `--dangerously-auto`.
     pub auto_basis: AutoBasis,
+    /// Allow everything was confirmed in this project (`crate::acks`), or the run has
+    /// `--dangerously-allow-all`: `Op::SetMode` to `allow-all` is taken only then. A flag
+    /// the host shares with every engine of the project, so a confirmation given (or
+    /// forgotten) while the session is open applies at once; sub-agents share it too.
+    pub allow_all_acked: crate::acks::Acked,
     /// The project is trusted: its `.low/settings.toml` rules are in `config`.
     pub trusted: bool,
     pub cwd: PathBuf,
@@ -1354,7 +1359,7 @@ impl Engine {
             self.notice(Level::Warn, crate::permissions::AUTO_NEEDS);
             return;
         }
-        if mode == PermissionMode::AllowAll {
+        if mode == PermissionMode::AllowAll && !self.cfg.allow_all_acked.get() {
             self.notice(Level::Warn, crate::permissions::ALLOW_ALL_NEEDS);
             return;
         }
@@ -3666,6 +3671,7 @@ impl Engine {
             mode: self.perms.mode,
             auto_allowed: self.cfg.auto_allowed,
             auto_basis: self.cfg.auto_basis,
+            allow_all_acked: self.cfg.allow_all_acked.clone(),
             trusted: self.cfg.trusted,
             cwd: self.cfg.cwd.clone(),
             config: self.cfg.config.clone(),
@@ -4456,6 +4462,7 @@ mod tests {
             mode,
             auto_allowed: false,
             auto_basis: AutoBasis::None,
+            allow_all_acked: Default::default(),
             trusted: false,
             cwd,
             config: Config::default(),

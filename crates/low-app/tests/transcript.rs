@@ -228,6 +228,7 @@ impl Live {
             mode: PermissionMode::Ask,
             auto_allowed: false,
             auto_basis: low_core::permissions::AutoBasis::None,
+            allow_all_acked: Default::default(),
             trusted: false,
             cwd: dir.clone(),
             config: Config::default(),

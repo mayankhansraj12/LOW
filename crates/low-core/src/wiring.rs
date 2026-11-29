@@ -449,6 +449,12 @@ pub struct SessionOptions {
     /// `--dangerously-auto`: `auto` mode may be chosen without the OS sandbox's check, with
     /// v0.1's auto rules (`fetch` and MCP tools allowed too).
     pub auto_allowed: bool,
+    /// `--dangerously-allow-all`: Allow everything may be chosen without the project's
+    /// confirmation, also in a headless run (which needs it). Implies `auto_allowed`.
+    pub allow_all: bool,
+    /// Whether Allow everything is confirmed in the project, as a flag shared with the
+    /// host (`crate::acks::Acked`); `None` reads `acks.toml` now (the terminal).
+    pub allow_all_acked: Option<crate::acks::Acked>,
     pub max_output: u32,
     /// Reasoning effort; `None` uses `default_effort`, else the model's own default.
     pub reasoning: Option<ReasoningLevel>,
@@ -468,6 +474,8 @@ impl SessionOptions {
             allow: Vec::new(),
             mode: None,
             auto_allowed: false,
+            allow_all: false,
+            allow_all_acked: None,
             max_output: 8192,
             reasoning: None,
             max_steps: 50,
@@ -517,12 +525,25 @@ pub fn engine_config(
         }
     }
     let mode = opts.mode.unwrap_or(config.permissions.default_mode);
-    let auto_basis = crate::sandbox::auto_basis(&config, paths, opts.auto_allowed);
+    let auto_basis =
+        crate::sandbox::auto_basis(&config, paths, opts.auto_allowed || opts.allow_all);
     if mode == PermissionMode::Auto && !auto_basis.allowed() {
         bail!("{}", crate::permissions::AUTO_NEEDS);
     }
+    let allow_all_acked = if opts.allow_all {
+        crate::acks::Acked::new(true)
+    } else {
+        opts.allow_all_acked
+            .clone()
+            .unwrap_or_else(|| crate::acks::Acked::of(paths, &opts.cwd))
+    };
     if mode == PermissionMode::AllowAll {
-        bail!("{}", crate::permissions::ALLOW_ALL_NEEDS);
+        if opts.headless && !opts.allow_all {
+            bail!("{}", crate::permissions::ALLOW_ALL_HEADLESS);
+        }
+        if !allow_all_acked.get() {
+            bail!("{}", crate::permissions::ALLOW_ALL_NEEDS);
+        }
     }
     let model_ref: ModelRef = target
         .label
@@ -541,6 +562,7 @@ pub fn engine_config(
         mode,
         auto_allowed: auto_basis.allowed(),
         auto_basis,
+        allow_all_acked,
         trusted,
         cwd: opts.cwd.clone(),
         config,
@@ -657,6 +679,60 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(e.contains("low auth login chatgpt-work"), "{e}");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn allow_all_needs_its_confirmation_and_headless_needs_the_flag() {
+        let home = std::env::temp_dir().join(format!("low-wiring-allow-{}", fastrand::u32(..)));
+        let dir = home.join("proj");
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = Paths::from_env(
+            |k| (k == "LOW_HOME").then(|| home.join("low")),
+            Some(home.clone()),
+        );
+        let cfg = Config::default();
+        let opts = SessionOptions {
+            mode: Some(PermissionMode::AllowAll),
+            ..SessionOptions::new(dir.clone())
+        };
+        let e = engine_config(&opts, &cfg, &paths, &mock_target(), None)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains("confirmation"), "{e}");
+        // Confirmed in the project: the terminal may start in it, a headless run not.
+        crate::acks::Acks::load(&paths).ack(&dir).unwrap();
+        let ec = engine_config(&opts, &cfg, &paths, &mock_target(), None).unwrap();
+        assert_eq!(ec.mode, PermissionMode::AllowAll);
+        assert!(ec.allow_all_acked.get());
+        let headless = SessionOptions {
+            headless: true,
+            ..opts.clone()
+        };
+        let e = engine_config(&headless, &cfg, &paths, &mock_target(), None)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains("--dangerously-allow-all"), "{e}");
+        // The flag is enough anywhere, and implies --dangerously-auto.
+        crate::acks::Acks::load(&paths).forget_all().unwrap();
+        let flagged = SessionOptions {
+            allow_all: true,
+            ..headless
+        };
+        let ec = engine_config(&flagged, &cfg, &paths, &mock_target(), None).unwrap();
+        assert_eq!(ec.mode, PermissionMode::AllowAll);
+        assert!(ec.allow_all_acked.get() && ec.auto_allowed);
+        // A flag the host shares wins over the file.
+        let shared = crate::acks::Acked::new(true);
+        let hosted = SessionOptions {
+            allow_all_acked: Some(shared.clone()),
+            ..SessionOptions::new(dir.clone())
+        };
+        let ec = engine_config(&hosted, &cfg, &paths, &mock_target(), None).unwrap();
+        shared.set(false);
+        assert!(!ec.allow_all_acked.get(), "one flag");
         let _ = std::fs::remove_dir_all(&home);
     }
 

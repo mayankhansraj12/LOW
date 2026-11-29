@@ -59,6 +59,11 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub dangerously_auto: bool,
 
+    /// Permit `allow-all` mode without the project's confirmation; a headless run
+    /// (`-p --mode allow-all`) needs it. Implies --dangerously-auto.
+    #[arg(long, global = true)]
+    pub dangerously_allow_all: bool,
+
     /// Maximum model requests per turn.
     #[arg(long, value_name = "N", default_value_t = 50)]
     pub max_steps: u32,
@@ -283,7 +288,9 @@ impl Cli {
             cwd,
             allow: self.allow.clone(),
             mode: self.mode,
-            auto_allowed: self.dangerously_auto,
+            auto_allowed: self.dangerously_auto || self.dangerously_allow_all,
+            allow_all: self.dangerously_allow_all,
+            allow_all_acked: None,
             max_output: self.max_tokens,
             reasoning: self.effort,
             max_steps: self.max_steps,
