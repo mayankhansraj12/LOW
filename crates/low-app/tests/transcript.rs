@@ -1289,6 +1289,57 @@ fn the_ink_edge_glides_to_new_text_stops_and_goes_after_the_stream() {
     assert_eq!(root_repaint_delay(&h), Duration::MAX, "idle again");
 }
 
+/// A message sent while the session is on screen rises in and stops (1.7 #5); a finished
+/// turn's foot says how much of the prompt was read from the cache (plan-frontier 5.1).
+#[test]
+fn a_sent_message_rises_in_and_the_foot_says_how_much_was_cached() {
+    let rec = Recorder::default();
+    let mut h = recorded(false, &rec);
+    h.state_mut().apply(&user(1, "First"));
+    h.run_ok();
+    assert_eq!(
+        root_repaint_delay(&h),
+        Duration::MAX,
+        "what was there is still"
+    );
+    h.state_mut().apply(&user(2, "Second"));
+    h.step();
+    assert_eq!(
+        root_repaint_delay(&h),
+        Duration::ZERO,
+        "the new message rises"
+    );
+    let mut frames = 0;
+    while root_repaint_delay(&h) == Duration::ZERO {
+        h.step();
+        frames += 1;
+        assert!(frames < 60, "it lands");
+    }
+    h.state_mut().apply(&Event::TurnStarted { turn: 2 });
+    h.state_mut().apply(&answer(3, "Done."));
+    h.state_mut().apply(&Event::TurnFinished {
+        reason: StopReason::EndTurn,
+        stats: TurnStats {
+            wall_ms: 4000,
+            cached_pct: Some(97),
+            ..Default::default()
+        },
+    });
+    h.run_ok();
+    let foot = h
+        .query_all_by_role(Role::Label)
+        .filter_map(|n| {
+            let a = n.accesskit_node();
+            a.label().or(a.value())
+        })
+        .find(|l| l.contains("cached"));
+    assert!(
+        foot.as_deref()
+            .is_some_and(|l| l.ends_with("· 97 % cached")),
+        "{foot:?}"
+    );
+}
+
 /// Notices and errors take their forms; an error block offers its details.
 #[test]
 fn notices_and_errors_are_drawn_as_5_19_says() {

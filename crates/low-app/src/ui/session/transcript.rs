@@ -522,6 +522,9 @@ pub struct Transcript {
     extra: usize,
     /// "Show earlier" adds this many.
     page: usize,
+    /// The cells there were when the transcript was first drawn: a message sent after
+    /// that rises in (1.7 #5).
+    seen: Option<usize>,
 }
 
 impl Default for Transcript {
@@ -580,6 +583,7 @@ impl Transcript {
             shown_from: 0,
             extra: 0,
             page: 0,
+            seen: None,
         }
     }
 
@@ -703,6 +707,7 @@ impl Transcript {
         };
         self.sync_rows(state, settings.tool_steps);
         self.detect_content(state);
+        self.seen.get_or_insert(state.cells.len());
         let n = self.rows.len();
         let view_h = area.height();
         // The last block: the card that waits for the user, and a problem's error block.
@@ -1784,9 +1789,27 @@ impl Transcript {
         // view is, and measured.
         let mut measured = None;
         if let (Some(y), Some(draw)) = (plan.pending_y, pending) {
-            let rect =
-                Rect::from_min_size(pos2(plan.col_left, top + y), vec2(cx.width, f32::INFINITY));
+            // A card that comes in rises 12 and fades in over `base_ms` (1.7 #17).
+            let m = &cx.look.tokens().motion;
+            let k = match pending_id(cx.state) {
+                Some(p) => Motion::tween_from(
+                    ui.ctx(),
+                    plan.id.with(("low-card-rise", p)),
+                    Some(0.0),
+                    1.0,
+                    m.base_ms,
+                    Curve::enter(),
+                ),
+                None => 1.0,
+            };
+            let rect = Rect::from_min_size(
+                pos2(plan.col_left, top + y + (1.0 - k) * m.rise),
+                vec2(cx.width, f32::INFINITY),
+            );
             let mut card = list.new_child(UiBuilder::new().max_rect(rect).id_salt("pending"));
+            if k < 1.0 {
+                card.multiply_opacity(k);
+            }
             draw(&mut card);
             measured = Some(card.min_rect().height().max(0.0));
         }
@@ -1826,6 +1849,21 @@ impl Transcript {
             },
             RowKind::Step(_) => (Role::GenericContainer, None, None),
         };
+        // A message sent while the session is on screen rises 12 from the composer and
+        // fades in over `base_ms` (1.7 #5).
+        let mut rise = 1.0;
+        if r.user && self.seen.is_some_and(|n| r.first >= n) {
+            let m = &look.tokens().motion;
+            rise = Motion::tween_from(
+                list.ctx(),
+                rid.with("low-rise"),
+                Some(0.0),
+                1.0,
+                m.base_ms,
+                Curve::enter(),
+            );
+        }
+        let rect = rect.translate(vec2(0.0, (1.0 - rise) * look.tokens().motion.rise));
         let mut b = UiBuilder::new()
             .max_rect(rect)
             .id_salt(("row", r.first))
@@ -1834,6 +1872,9 @@ impl Transcript {
             b = b.accessibility_label(name);
         }
         let mut ui = list.new_child(b);
+        if rise < 1.0 {
+            ui.multiply_opacity(rise);
+        }
         if let Some(v) = value {
             ui.ctx()
                 .accesskit_node_builder(ui.unique_id(), |n| n.set_value(v));
@@ -1996,6 +2037,10 @@ impl Transcript {
                     let mut text = low_view::format::turn_summary(s);
                     if let Some(cost) = s.cost_usd.filter(|c| *c > 0.0) {
                         text += &format!(" · {}", low_view::format::money(cost));
+                    }
+                    // The share of the prompt read from the cache (plan-frontier 3.4.5).
+                    if let Some(pct) = s.cached_pct {
+                        text += &format!(" · {pct} % cached");
                     }
                     text
                 });
