@@ -541,6 +541,19 @@ fn stats_report(s: &SessionStats, billing: low_types::Billing) -> String {
     body
 }
 
+/// The content indices of `m`'s progress notes: its reasoning blocks with words in them
+/// (under `display: "updates"` a block of reasoning comes back empty).
+fn note_indices(m: &Message) -> Vec<u32> {
+    m.content
+        .iter()
+        .enumerate()
+        .filter(
+            |(_, b)| matches!(b, ContentBlock::Thinking { text, .. } if !text.trim().is_empty()),
+        )
+        .map(|(i, _)| i as u32)
+        .collect()
+}
+
 /// Money in the words of ui-spec 7.9: `$0.042` below one dollar, `$1.37` from one.
 fn money(usd: f64) -> String {
     if usd < 0.9995 {
@@ -556,6 +569,36 @@ const CHILD_NEVER: [&str; 6] = ["ask", "edit", "exit_plan", "task", "todo", "wri
 
 /// How long an interrupted sub-agent has to end its turn before it is shut down.
 const CHILD_GRACE: Duration = Duration::from_secs(5);
+
+/// Anthropic models that write short progress updates between tool calls, which
+/// `thinking.display: "updates"` brings back as readable text (research R5).
+const NOTE_MODELS: [&str; 7] = [
+    "claude-fable-5-2",
+    "claude-mythos-5-2",
+    "claude-fable-5-1",
+    "claude-mythos-5-1",
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "claude-fable-5",
+];
+
+/// Whether `model` is one of `ids`, or one of them with a date (`claude-opus-5-20261101`).
+fn model_is(model: &str, ids: &[&str]) -> bool {
+    ids.iter().any(|id| {
+        model == *id
+            || model
+                .strip_prefix(id)
+                .is_some_and(|rest| rest.starts_with("-20"))
+    })
+}
+
+/// What the engine says when the model has called tools for a while without a word
+/// (plan-frontier 3.2, layer 4).
+pub const NARRATE_NUDGE: &str = "The user hasn't heard from you in a while: say in a few words what you're doing, then continue.";
+
+/// Tool steps in a row with nothing said before the nudge, and nudges a turn at most.
+const NARRATE_AFTER: u32 = 5;
+const NARRATE_MAX: u32 = 2;
 
 /// The system prompt of a session (`child`: a sub-agent's).
 fn system_prompt(
@@ -2190,6 +2233,11 @@ impl Engine {
                 ms.push(t.elapsed().as_millis() as u64);
             }
         };
+        // Where progress notes may come, a reasoning block's start waits for its first
+        // words: a block with words is a note, one without is reasoning, told as such when
+        // the next block starts or it stops.
+        let notes = compaction.is_none() && self.notes_expected();
+        let mut held: Option<u32> = None;
         // The request as far as it got, when it is cut off before its end.
         macro_rules! cut {
             () => {
@@ -2223,8 +2271,15 @@ impl Engine {
                             ttft_ms.get_or_insert(this_attempt.elapsed().as_millis() as u64);
                             live.reading = None;
                             thought(&mut thinking_since, &mut reasoning_ms);
+                            if let Some(h) = held.take() {
+                                self.emit(Event::BlockStart { index: h, kind: BlockKind::Thinking, note: false });
+                            }
                             if kind == BlockKind::Thinking {
                                 thinking_since = Some(Instant::now());
+                                if notes {
+                                    held = Some(index);
+                                    continue;
+                                }
                             }
                             self.emit(Event::BlockStart { index, kind, note: false });
                         }
@@ -2237,6 +2292,13 @@ impl Engine {
                             self.emit(Event::TextDelta { index, text });
                         }
                         StreamEvent::ThinkingDelta { index, text } => {
+                            if held == Some(index) {
+                                if text.trim().is_empty() {
+                                    continue;
+                                }
+                                held = None;
+                                self.emit(Event::BlockStart { index, kind: BlockKind::Thinking, note: true });
+                            }
                             live.thinking.push_str(&text);
                             self.emit(Event::ThinkingDelta { index, text });
                         }
@@ -2245,10 +2307,17 @@ impl Engine {
                             self.emit(Event::ToolInputDelta { index, json });
                         }
                         StreamEvent::BlockStop { index, block } => {
+                            if held == Some(index) {
+                                held = None;
+                                self.emit(Event::BlockStart { index, kind: BlockKind::Thinking, note: false });
+                            }
                             blocks.insert(index, block);
                         }
                         StreamEvent::Finished { stop, usage, timings, notes } => {
                             thought(&mut thinking_since, &mut reasoning_ms);
+                            if let Some(h) = held.take() {
+                                self.emit(Event::BlockStart { index: h, kind: BlockKind::Thinking, note: false });
+                            }
                             for n in notes {
                                 self.notice(Level::Info, n.text);
                             }
@@ -2987,6 +3056,8 @@ impl Engine {
         self.emit(Event::TurnStarted { turn });
 
         let mut recent: VecDeque<String> = VecDeque::new();
+        // Tool steps in a row with nothing said, and the nudges given this turn.
+        let (mut quiet, mut nudged) = (0u32, 0u32);
         let mut overflow_retried = false;
         let reason;
         let mut step = 0;
@@ -3081,6 +3152,12 @@ impl Engine {
                     input: input.clone(),
                 })
                 .collect();
+            let notes = if self.notes_expected() {
+                note_indices(&streamed.message)
+            } else {
+                Vec::new()
+            };
+            let said = !notes.is_empty() || !streamed.message.text().trim().is_empty();
             let message = if empty {
                 Message::assistant_text("(no response)")
             } else {
@@ -3088,6 +3165,7 @@ impl Engine {
             };
             let shown = Shown {
                 reasoning_ms: streamed.reasoning_ms,
+                notes,
                 ..Default::default()
             };
             let item = self.ctx.push_assistant_shown(message, shown);
@@ -3142,6 +3220,12 @@ impl Engine {
                     "You have made the same tool call three times in a row. Stop repeating it: change approach or answer with what you know.",
                 );
             }
+            quiet = if said { 0 } else { quiet + 1 };
+            if quiet >= NARRATE_AFTER && nudged < NARRATE_MAX && self.nudges() {
+                self.ctx.queue_reminder(NARRATE_NUDGE);
+                quiet = 0;
+                nudged += 1;
+            }
             let item = self.ctx.push_tool_results(results);
             self.emit(Event::ItemCommitted(item));
             if interrupted {
@@ -3186,6 +3270,23 @@ impl Engine {
         let meter = self.ctx.meter();
         self.emit(Event::Context(meter));
         self.emit(Event::TurnFinished { reason, stats });
+    }
+
+    /// Whether this request's reasoning blocks may be progress notes: Claude models that
+    /// write them, with `[ui] reasoning = "notes"` frozen for the epoch.
+    fn notes_expected(&self) -> bool {
+        self.cfg.kind == ProviderKind::Anthropic
+            && self.ctx.epoch().display == low_types::ThinkingDisplay::Notes
+            && self.reasoning != Some(ReasoningLevel::Off)
+            && model_is(&self.cfg.model, &NOTE_MODELS)
+    }
+
+    /// Whether a long run of silent tool steps gets [`NARRATE_NUDGE`]: `[agent] narrate`,
+    /// someone watching (not headless), and not a sub-agent (it reports at the end).
+    fn nudges(&self) -> bool {
+        self.cfg.config.agent.narrate == crate::config::Narrate::On
+            && !self.cfg.headless
+            && self.extras.child.is_none()
     }
 
     fn request_id(&mut self) -> RequestId {
@@ -3267,11 +3368,12 @@ impl Engine {
             return error_result(&call.id, "Tool arguments must be a JSON object.");
         }
         let title = tool.title(&call.input);
+        let label = tool.label(&call.input);
         self.emit(Event::ToolStarted {
             call: call.id.clone(),
             name: call.name.clone(),
             title: title.clone(),
-            label: None,
+            label: label.clone(),
         });
         // A frontend attaching now sees which call runs (those after it have not started).
         self.live = Some(LiveTurn {
@@ -3310,14 +3412,14 @@ impl Engine {
                 item: answer,
                 call: call.id.clone(),
                 summary: summary.clone(),
-                label: None,
+                label: label.clone(),
             });
             this.ctx.note_tool(
                 answer,
                 low_types::CallSummary {
                     call: call.id.clone(),
                     summary,
-                    label: None,
+                    label: label.clone(),
                 },
             );
             text
