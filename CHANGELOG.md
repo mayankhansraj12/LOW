@@ -7,6 +7,13 @@ All notable changes to LOW are documented here. The format follows
 ## [Unreleased]
 
 ### Changed
+- **Every cached prompt misses once at this release.** The system prompt is now sent in
+  two parts, `bash` gained its `description` parameter (which changes the tool list), the
+  OpenAI Responses route sends cacheable items in their content-array form, and newer
+  OpenAI models are asked for explicit cache mode. Each of these changes the bytes of
+  every prefix a provider has cached, so the first request of each conversation after you
+  upgrade reads its whole prompt at full price, and its usage record shows the miss. From
+  the next request on, the cache is read as before, and more of it.
 - **Ink, paper and one light.** Both apps and the terminal take a new palette from LOW's
   brand ink (`#15151f`): `low-dark` lifts the ink into its surfaces, `low-light` is paper
   with the ink as its text, and `accent` is the ink's own hue, lit (`#8f9dff` dark,
@@ -54,6 +61,52 @@ All notable changes to LOW are documented here. The format follows
   `read_redraws_per_s`).
 
 ### Added
+- **The agent says what it is doing.** On the Claude models that write progress notes
+  (Fable 5.2, 5.1 and 5, Mythos 5.2 and 5.1, Opus 5.5, Sonnet 5.5), LOW asks for them
+  (`thinking.display: "updates"`) and shows each note as the title of the step it starts;
+  a model that refuses them gets reasoning summaries instead, remembered for the run.
+  `[ui] reasoning` chooses notes (the default), summaries or nothing. The prompts ask the
+  model to say in a line what it is about to do and to close with a recap, and after five
+  silent tool steps the engine reminds it once (at most twice a turn; never in headless
+  runs or with `[agent] narrate = "off"`). `bash` takes an optional `description` ("Run
+  the parser tests"): it is the command's row, and its approval asks in those words, "Run
+  the parser tests?", in the terminal and both apps (approval requests carry it as
+  `label`).
+- **Steps.** All three interfaces draw what the agent did as titled steps on a trace rail,
+  with the prose between them as it is. A finished step is one line ("Checking the lexer's
+  comment handling · 3 actions · 0:08"); the live one shows its last three trace rows; a
+  `task` call is a step of its own. While a to-do is in progress the live step says
+  "live · 2 of 5", and on the Mac that chip opens the Plan tab. In the terminal the trace
+  glyphs are `◌` running, `◆` waiting, `✓` done, `✗` failed and `–` denied or stopped
+  ([tui.md](docs/tui.md)).
+- **The launch.** LOW's mark assembles from 219 dots, locks, and docks into its place in
+  the header (the terminal) or the sidebar's brand row (the apps) in 2 seconds; any key
+  ends it and still reaches the message box. The terminal plays it once per minor version
+  (`[ui] intro`), at 15 frames a second over SSH, as a short mini form in a small window
+  and not at all in a tiny one, and never with reduced motion, `LOW_INTRO=0` or
+  `TERM=dumb`; the apps play it on every cold launch (`[app] intro`), and not in
+  low-memory mode.
+- **Prompt caching.** The tools, then the system prompt in two parts (the profile's own
+  text, the same for every project and day, then the environment line, extra
+  instructions and memory), then the conversation: on Anthropic with one-hour breakpoints
+  on both system parts and the automatic five-minute one on the tail (`[cache]
+  stable_ttl` and `tail_ttl`); MCP tools are sorted by server and name; OpenRouter's
+  `anthropic/*` models get `cache_control`; newer OpenAI models get explicit breakpoints
+  at 30 minutes or 12 hours. Inside a conversation an effort change rides as a control
+  message just before your next message (Claude's per-message effort, OpenAI's
+  `configuration_update`), so the cached prefix stays; elsewhere LOW says once that the
+  conversation will be read again, and what that costs. Every request records what it
+  expected to read from the cache and, when it read much less, why (`expired`, `effort`,
+  `tools`, `system`, `rewind`, `unknown`); the first miss of each reason in a session is a
+  quiet notice, `low doctor` lists the last ten `unknown` ones, and a turn's foot and the
+  terminal's status bar say how much was cached ("97 % cached"). See
+  [caching.md](docs/caching.md).
+- **The rest of the motion.** The context meter glides to new values and pulses once on
+  crossing a mark; an approval card rises in and, on Allow, folds into its tool row, whose
+  glyph pops; a theme change cross-fades the whole window; side panes open on the smooth
+  spring and the inspector's tabs cross-fade. On the Mac toasts slide in from the right
+  and the stack reflows, the selected session row has a 2 pt accent rail, and `[app]
+  motion` reaches the window's look.
 - **Narration and caching, the groundwork.** The protocol carries progress notes (cells of
   kind `note`, `Event::BlockStart.note`, `Shown.notes`) and command labels (`label` on
   tool cells and `Event::ToolStarted`); usage records say what each request was expected
