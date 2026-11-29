@@ -1,8 +1,10 @@
 //! The inspector, driven headless through its accessibility tree (the E5 checks of
-//! ui-spec.md 12.4): the Changes list follows `changes` and selecting a file sends
-//! `file_diff`; a revert asks first, "Revert all" sends one per file; the reviewed mark
-//! clears when the file changes; the rewind dialog previews, rewinds with the chosen flags
-//! and is disabled during a turn; the Context tab's numbers equal the meter fixture.
+//! ui-spec.md 12.4; plan-frontier 5.2): the Review tab follows `changes` and asks for each
+//! file's diff as its section nears the view; a hunk keeps and reverts (`revert_hunks` with
+//! the `rev` it was shown), lines take comments and the comments go as one message, the
+//! fixture's; a file revert asks first, "Revert all" sends one per file; the Plan tab edits
+//! the plan (`edit_todos`); the rewind dialog previews, rewinds with the chosen flags and is
+//! disabled during a turn; the Context tab's numbers equal the meter fixture.
 //! Run with `cargo test -p low-app --no-default-features`. Nothing here touches files or
 //! keys.
 
@@ -20,6 +22,8 @@ use low_types::{
     SessionId, SessionInfo, SessionStats, Snapshot, Todo, TodoStatus,
 };
 use low_view::AppState;
+use low_view::app::review::{ReviewAction, ReviewEffect, hunk_key, hunks};
+use low_view::app::{AppAction, AppModel, Effect, UiAction, reduce};
 use std::time::Duration;
 
 struct Fx {
@@ -27,6 +31,9 @@ struct Fx {
     tab: InspectorTab,
     ui: InspectorUi,
     out: Vec<InspectorAction>,
+    /// The model the Review tab's notes go to, and what came of them.
+    model: AppModel,
+    effects: Vec<Effect>,
 }
 
 fn file(path: &str, created: bool, added: u32, removed: u32) -> FileChangeSummary {
@@ -90,6 +97,8 @@ fn harness_stepping(snap: Snapshot, tab: InspectorTab, dt: f32) -> Harness<'stat
         tab,
         ui: InspectorUi::default(),
         out: Vec::new(),
+        model: AppModel::new(true),
+        effects: Vec::new(),
     };
     Harness::builder()
         .with_size(vec2(400.0, 900.0))
@@ -98,13 +107,20 @@ fn harness_stepping(snap: Snapshot, tab: InspectorTab, dt: f32) -> Harness<'stat
         .with_context_setup(|ctx| theme::apply(ctx, Look::new(&low_view::theme::low_dark())))
         .build_ui_state(
             |ui, f: &mut Fx| {
-                let input = InspectorInput::new(&f.state, f.tab);
+                let mut input = InspectorInput::new(&f.state, f.tab);
+                input.review = f.model.review.of(&f.state.session.id);
+                input.review_mode = f.model.review.mode;
                 let mut out = Vec::new();
                 inspector(ui, &input, &mut f.ui, &mut out);
                 rewind::show(ui.ctx(), &f.state, &mut f.ui.rewind, &mut out);
                 for a in &out {
-                    if let InspectorAction::Tab(t) = a {
-                        f.tab = *t;
+                    match a {
+                        InspectorAction::Tab(t) => f.tab = *t,
+                        InspectorAction::Ui(u @ UiAction::Review(_)) => {
+                            let fx = reduce(&mut f.model, AppAction::Ui(u.clone()));
+                            f.effects.extend(fx);
+                        }
+                        _ => {}
                     }
                 }
                 f.out.extend(out);
@@ -205,14 +221,100 @@ fn root_repaint_delay(h: &Harness<'_, Fx>) -> Duration {
 }
 
 // ---------------------------------------------------------------------------------------
-// Changes
+// Review
+
+/// src/lexer.rs with two hunks: the fixture's line 43, and three lines added at 61.
+const LEXER: &str = "--- a/src/lexer.rs
++++ b/src/lexer.rs
+@@ -40,5 +40,5 @@ impl Lexer {
+     /// Look at the next token.
+     pub fn peek(&mut self) -> Option<&Token> {
+         if self.buf.is_empty() {
+-            let tok = self.next()?;
++            let tok = self.scan()?;
+             self.buf.push_back(tok);
+@@ -60,2 +60,5 @@ impl Lexer {
+     fn next_token(&mut self) -> Option<Token> {
++        if self.at_comment() {
++            return self.comment();
++        }
+         self.skip_trivia();
+";
+
+const REV: &str = "5f1c2a9e07b3d468";
+
+fn lexer_diff() -> Event {
+    Event::Diff {
+        path: "src/lexer.rs".into(),
+        unified: LEXER.into(),
+        rev: REV.into(),
+    }
+}
+
+/// The groups of the file sections, by path, with their values.
+fn sections(h: &Harness<'_, Fx>) -> Vec<(String, Option<String>)> {
+    h.query_all_by_role(Role::Group)
+        .filter(|n| {
+            let l = n.accesskit_node().label().unwrap_or_default();
+            l.contains('/') || l.ends_with(".rs")
+        })
+        .map(|n| (n.accesskit_node().label().unwrap_or_default(), n.value()))
+        .collect()
+}
+
+fn diff_asks(h: &Harness<'_, Fx>) -> Vec<String> {
+    ops(h)
+        .into_iter()
+        .filter_map(|op| match op {
+            Op::FileDiff { path } => Some(path),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The Review actions the tab sent so far.
+fn review_actions(h: &Harness<'_, Fx>) -> Vec<ReviewAction> {
+    h.state()
+        .out
+        .iter()
+        .filter_map(|a| match a {
+            InspectorAction::Ui(UiAction::Review(r)) => Some(r.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The middle of row `k` of the first hunk's lines of `path`.
+fn row_at(h: &Harness<'_, Fx>, path: &str, k: usize) -> egui::Pos2 {
+    let name = format!("Diff of {path}");
+    let lines = h
+        .query_all_by_role_and_label(Role::MultilineTextInput, &name)
+        .next()
+        .unwrap_or_else(|| panic!("no {name}"))
+        .rect();
+    egui::pos2(lines.center().x, lines.top() + 18.0 * k as f32 + 9.0)
+}
+
+fn click_at(h: &mut Harness<'_, Fx>, pos: egui::Pos2) {
+    h.hover_at(pos);
+    h.run();
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    h.run();
+}
 
 #[test]
-fn the_changes_list_follows_changes() {
+fn the_review_tab_follows_changes() {
     let mut h = harness(vec![lexer(), peek()]);
     h.run();
     assert_eq!(
-        rows(&h),
+        sections(&h),
         [
             (
                 "src/lexer.rs".to_string(),
@@ -224,8 +326,11 @@ fn the_changes_list_follows_changes() {
             ),
         ]
     );
-    assert!(has_label(&h, "2 files changed"));
-    assert!(has_label(&h, "+42 \u{2212}4"));
+    assert!(has_label(&h, "Open src/lexer.rs"));
+    assert!(
+        has_label(&h, names::DELETE_FILE),
+        "a created file is deleted"
+    );
     let tab = |h: &Harness<'_, Fx>| {
         h.query_all_by_role_and_label(Role::Tab, names::REVIEW)
             .next()
@@ -233,10 +338,20 @@ fn the_changes_list_follows_changes() {
             .value()
     };
     assert_eq!(tab(&h).as_deref(), Some("2 files"));
+    // The diff comes: its hunks, and the summary counts them.
+    apply(&mut h, lexer_diff());
+    assert!(has_label(&h, "Hunk at line 40") && has_label(&h, "Hunk at line 60"));
+    assert_eq!(
+        sections(&h)[0].1.as_deref(),
+        Some("changed, 18 added, 4 removed, 0 of 2 hunks kept")
+    );
+    let next = h
+        .query_by_role_and_label(Role::Button, names::NEXT_HUNK)
+        .unwrap();
+    assert_eq!(next.value().as_deref(), Some("No hunks kept"));
 
     apply(&mut h, changed("src/new.rs", true, 3, 0));
-    assert_eq!(rows(&h).len(), 3);
-    assert!(has_label(&h, "3 files changed"));
+    assert_eq!(sections(&h).len(), 3);
     assert_eq!(tab(&h).as_deref(), Some("3 files"));
     apply(
         &mut h,
@@ -244,91 +359,34 @@ fn the_changes_list_follows_changes() {
             path: "src/lexer.rs".into(),
         },
     );
-    let paths: Vec<String> = rows(&h).into_iter().map(|r| r.0).collect();
+    let paths: Vec<String> = sections(&h).into_iter().map(|r| r.0).collect();
     assert_eq!(paths, ["tests/lexer_peek.rs", "src/new.rs"]);
-    apply(
-        &mut h,
-        Event::Changes {
-            files: vec![file("b.rs", false, 0, 2)],
-        },
-    );
-    assert_eq!(
-        rows(&h),
-        [(
-            "b.rs".to_string(),
-            Some("changed, 0 added, 2 removed".to_string())
-        )]
-    );
     apply(&mut h, Event::Changes { files: vec![] });
-    assert!(rows(&h).is_empty());
+    assert!(sections(&h).is_empty());
     assert!(has_label(&h, "No changes yet"));
     assert!(has_label(&h, "Files this session edits appear here."));
 }
 
 #[test]
-fn selecting_a_file_sends_file_diff() {
+fn diffs_are_asked_for_one_at_a_time_and_again_when_their_file_changes() {
     let mut h = harness(vec![lexer(), peek()]);
     h.run();
-    // The first file is selected when the tab opens, and its diff asked for once.
-    assert_eq!(
-        ops(&h),
-        [Op::FileDiff {
-            path: "src/lexer.rs".into()
-        }]
-    );
+    assert_eq!(diff_asks(&h), ["src/lexer.rs"], "one at a time");
     h.run();
-    assert_eq!(ops(&h).len(), 1, "asked once");
-    apply(&mut h, diff_of("src/lexer.rs"));
+    assert_eq!(diff_asks(&h).len(), 1, "asked once");
+    apply(&mut h, lexer_diff());
     assert!(has_label(&h, "Diff of src/lexer.rs"));
-
-    click(&mut h, Role::Row, "tests/lexer_peek.rs");
-    assert_eq!(
-        ops(&h).last(),
-        Some(&Op::FileDiff {
-            path: "tests/lexer_peek.rs".into()
-        })
-    );
+    assert_eq!(diff_asks(&h), ["src/lexer.rs", "tests/lexer_peek.rs"]);
     apply(&mut h, diff_of("tests/lexer_peek.rs"));
     assert!(has_label(&h, "Diff of tests/lexer_peek.rs"));
-    assert_eq!(ops(&h).len(), 2);
-
-    // The shown file changes again: its diff is asked for again, the old one shown
-    // meanwhile.
+    // Both diffs stay: the session state holds only the last.
+    assert!(has_label(&h, "Diff of src/lexer.rs"));
+    let (rev, keys) = h.state().ui.changes.shown_diff("src/lexer.rs").unwrap();
+    assert_eq!((rev, keys.len()), (REV, 2));
+    // A file that changes again is asked for again, its old diff shown meanwhile.
     apply(&mut h, changed("tests/lexer_peek.rs", true, 30, 0));
-    assert_eq!(ops(&h).len(), 3);
+    assert_eq!(diff_asks(&h).len(), 3);
     assert!(has_label(&h, "Diff of tests/lexer_peek.rs"));
-    // Another file changing asks for nothing.
-    apply(&mut h, changed("src/lexer.rs", false, 19, 4));
-    assert_eq!(ops(&h).len(), 3);
-}
-
-#[test]
-fn the_list_is_one_tab_stop_with_arrows_inside() {
-    let mut h = harness(vec![lexer(), peek()]);
-    h.run();
-    h.query_all_by_role_and_label(Role::List, names::REVIEW)
-        .next()
-        .unwrap()
-        .focus();
-    h.run();
-    h.key_press(Key::ArrowDown);
-    h.run();
-    assert_eq!(
-        ops(&h).last(),
-        Some(&Op::FileDiff {
-            path: "tests/lexer_peek.rs".into()
-        })
-    );
-    assert_eq!(
-        h.state().ui.changes.selected.as_deref(),
-        Some("tests/lexer_peek.rs")
-    );
-    h.key_press(Key::Home);
-    h.run();
-    assert_eq!(
-        h.state().ui.changes.selected.as_deref(),
-        Some("src/lexer.rs")
-    );
 }
 
 #[test]
@@ -342,20 +400,316 @@ fn a_diff_that_fails_says_so_and_can_be_asked_for_again() {
     h.run();
     assert!(has_label(&h, "Could not load the diff."));
     click(&mut h, Role::Button, "Try again");
-    assert_eq!(
-        ops(&h),
-        [
-            Op::FileDiff {
-                path: "src/lexer.rs".into()
-            },
-            Op::FileDiff {
-                path: "src/lexer.rs".into()
-            }
-        ]
-    );
+    assert_eq!(diff_asks(&h), ["src/lexer.rs", "src/lexer.rs"]);
     apply(&mut h, diff_of("src/lexer.rs"));
     assert!(!has_label(&h, "Could not load the diff."));
     assert!(has_label(&h, "Diff of src/lexer.rs"));
+}
+
+/// Plan-frontier 7.4's "done when": a hunk revert sends `revert_hunks` with the `rev` the
+/// hunk was shown with, and its place among the diff's hunks.
+#[test]
+fn a_hunk_revert_sends_revert_hunks_with_the_rev_it_was_shown() {
+    let mut h = harness(vec![lexer()]);
+    h.run();
+    apply(&mut h, lexer_diff());
+    h.query_all_by_role_and_label(Role::Button, names::REVERT_HUNK)
+        .nth(1)
+        .unwrap()
+        .click();
+    h.run();
+    let sent: Vec<Op> = ops(&h)
+        .into_iter()
+        .filter(|op| matches!(op, Op::RevertHunks { .. }))
+        .collect();
+    assert_eq!(
+        sent,
+        [Op::RevertHunks {
+            path: "src/lexer.rs".into(),
+            rev: REV.into(),
+            hunks: vec![1],
+        }]
+    );
+    let hunk = h
+        .query_by_role_and_label(Role::Group, "Hunk at line 60")
+        .unwrap();
+    assert_eq!(hunk.value().as_deref(), Some("reverting\u{2026}"));
+    // Another hunk of the file waits for the diff after the first revert: its `rev` is
+    // about to change.
+    h.query_all_by_role_and_label(Role::Button, names::REVERT_HUNK)
+        .next()
+        .unwrap()
+        .click();
+    h.run();
+    assert_eq!(
+        ops(&h)
+            .iter()
+            .filter(|op| matches!(op, Op::RevertHunks { .. }))
+            .count(),
+        1
+    );
+    // The engine reverts it and says so; the fresh diff has the first hunk alone.
+    h.state_mut()
+        .state
+        .note(Level::Info, "reverted lines 60\u{2013}61 of src/lexer.rs");
+    let first: String = LEXER.split("@@ -60").next().unwrap().into();
+    apply(
+        &mut h,
+        Event::Diff {
+            path: "src/lexer.rs".into(),
+            unified: first,
+            rev: "0000000000000002".into(),
+        },
+    );
+    assert!(h.state().out.contains(&InspectorAction::Toast(
+        "Reverted lines 60\u{2013}61 of src/lexer.rs".into()
+    )));
+    h.run();
+    assert_eq!(
+        ops(&h).last(),
+        Some(&Op::RevertHunks {
+            path: "src/lexer.rs".into(),
+            rev: "0000000000000002".into(),
+            hunks: vec![0],
+        }),
+        "the waiting revert goes with the new rev"
+    );
+}
+
+#[test]
+fn during_a_turn_a_hunk_revert_is_queued() {
+    let mut h = harness(vec![lexer()]);
+    h.state_mut().state.busy = true;
+    h.run();
+    apply(&mut h, lexer_diff());
+    click(&mut h, Role::Button, names::REVERT_HUNK);
+    let hunk = h
+        .query_by_role_and_label(Role::Group, "Hunk at line 40")
+        .unwrap();
+    assert_eq!(hunk.value().as_deref(), Some("revert queued"));
+    // A stale rev: nothing reverted, and the tab says why.
+    h.state_mut().state.note(
+        Level::Warn,
+        "src/lexer.rs changed since its diff was made; nothing was reverted",
+    );
+    h.run();
+    assert!(h.state().out.contains(&InspectorAction::Toast(
+        "Src/lexer.rs changed since its diff was made; nothing was reverted".into()
+    )));
+    let hunk = h
+        .query_by_role_and_label(Role::Group, "Hunk at line 40")
+        .unwrap();
+    assert_eq!(hunk.value(), None);
+}
+
+#[test]
+fn keeping_folds_a_hunk_and_the_marks_follow_its_text() {
+    let mut h = harness(vec![lexer(), peek()]);
+    h.run();
+    apply(&mut h, lexer_diff());
+    let keys: Vec<String> = hunks(LEXER).into_iter().map(|h| h.key).collect();
+    let session = h.state().state.session.id.clone();
+    click(&mut h, Role::Button, names::KEEP_HUNK);
+    assert!(review_actions(&h).contains(&ReviewAction::Keep {
+        session: session.clone(),
+        hunks: vec![("src/lexer.rs".into(), keys[0].clone())],
+    }));
+    h.run();
+    let hunk = h
+        .query_by_role_and_label(Role::Group, "Hunk at line 40")
+        .unwrap();
+    assert_eq!(hunk.value().as_deref(), Some("kept"));
+    assert_eq!(
+        h.query_all_by_label("Diff of src/lexer.rs").count(),
+        1,
+        "the kept hunk folds its lines"
+    );
+    let next = h
+        .query_by_role_and_label(Role::Button, names::NEXT_HUNK)
+        .unwrap();
+    assert_eq!(next.value().as_deref(), Some("1 of 2 hunks kept"));
+    // Keep file keeps the rest.
+    click(&mut h, Role::Button, names::KEEP_FILE);
+    assert_eq!(
+        sections(&h)[0].1.as_deref(),
+        Some("changed, 18 added, 4 removed, 2 of 2 hunks kept")
+    );
+    // A new diff of the file drops the marks of hunks no longer in it.
+    let second = format!(
+        "--- a/src/lexer.rs\n+++ b/src/lexer.rs\n{}",
+        LEXER
+            .split_once("@@ -60")
+            .map(|(_, r)| format!("@@ -60{r}"))
+            .unwrap()
+    );
+    let other = second.replace("comment()", "comment_block()");
+    apply(
+        &mut h,
+        Event::Diff {
+            path: "src/lexer.rs".into(),
+            unified: other,
+            rev: "0000000000000003".into(),
+        },
+    );
+    h.run();
+    let kept = &h.state().model.review.of(&session).unwrap().kept;
+    assert!(kept.is_empty(), "both hunks' texts changed: {kept:?}");
+    assert_eq!(
+        hunk_key(["-a", "+b"]),
+        hunks("@@ -1 +1 @@\n-a\n+b\n")[0].key,
+        "keys are the shared ones"
+    );
+}
+
+/// Plan-frontier 7.4's "done when": a comment on a line, sent, is the fixture's message.
+#[test]
+fn line_comments_go_as_one_message_the_fixture_s() {
+    let mut h = harness(vec![lexer()]);
+    h.run();
+    apply(&mut h, lexer_diff());
+    // The pointer over line 43 (the added one) offers its comment button.
+    let at = row_at(&h, "src/lexer.rs", 4);
+    h.hover_at(at);
+    h.run();
+    click(&mut h, Role::Button, "Comment on line 43");
+    let field = h
+        .query_by_role_and_label(Role::MultilineTextInput, names::COMMENT)
+        .expect("the comment field");
+    assert!(field.is_focused());
+    field.type_text("use peek_token here; scan() consumes whitespace");
+    h.run();
+    click(&mut h, Role::Button, names::SAVE_COMMENT);
+    let session = h.state().state.session.id.clone();
+    let drafts = h.state().model.review.of(&session).unwrap().drafts.clone();
+    let doc: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/ui/review-message.json"
+    ))
+    .unwrap();
+    let case = &doc["messages"][0];
+    let want = &case["comments"][0];
+    assert_eq!(drafts.len(), 1);
+    assert_eq!(
+        (
+            drafts[0].path.as_str(),
+            drafts[0].line,
+            drafts[0].code.as_str(),
+            drafts[0].text.as_str()
+        ),
+        (
+            want["path"].as_str().unwrap(),
+            want["line"].as_u64().unwrap() as u32,
+            want["code"].as_str().unwrap(),
+            want["text"].as_str().unwrap()
+        )
+    );
+    // The comment shows under its line, and the foot offers to send it.
+    assert!(has_label(&h, names::DISCARD_COMMENT));
+    let send = h
+        .query_by_role_and_label(Role::Button, names::SEND_COMMENTS)
+        .expect("Send comments to LOW");
+    assert_eq!(send.value().as_deref(), Some("1 comment"));
+    send.click();
+    h.run();
+    let sent: Vec<&str> = h
+        .state()
+        .effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Review(ReviewEffect::Send { text, .. }) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sent, [case["message"].as_str().unwrap()]);
+    assert!(!has_label(&h, names::SEND_COMMENTS), "the drafts went");
+}
+
+#[test]
+fn a_selection_takes_a_comment_by_c_and_the_keys_move_and_keep() {
+    let mut h = harness(vec![lexer()]);
+    h.run();
+    apply(&mut h, lexer_diff());
+    // A click on the removed line 43 selects it and focuses the lines; C comments on it.
+    let at = row_at(&h, "src/lexer.rs", 3);
+    click_at(&mut h, at);
+    h.key_press(Key::C);
+    h.run();
+    let field = h
+        .query_by_role_and_label(Role::MultilineTextInput, names::COMMENT)
+        .expect("C opens the field");
+    field.type_text("why was this wrong?");
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, Key::Enter);
+    h.run();
+    let session = h.state().state.session.id.clone();
+    let drafts = &h.state().model.review.of(&session).unwrap().drafts;
+    assert_eq!(drafts[0].place(), "src/lexer.rs:43 (removed)");
+    // N goes to the next hunk; A keeps it and goes on.
+    h.query_all_by_role_and_label(Role::Button, names::KEEP_HUNK)
+        .next()
+        .unwrap()
+        .focus();
+    h.run();
+    h.key_press(Key::N);
+    h.run();
+    let cur = h.state().ui.changes.current.clone().unwrap();
+    assert_eq!(cur.1, hunks(LEXER)[1].key);
+    h.key_press(Key::A);
+    h.run();
+    let kept = &h.state().model.review.of(&session).unwrap().kept;
+    assert!(kept.contains(&cur), "{kept:?}");
+    // X reverts the hunk the keys are on.
+    h.key_press(Key::X);
+    h.run();
+    assert!(
+        ops(&h)
+            .iter()
+            .any(|op| matches!(op, Op::RevertHunks { hunks, .. } if !hunks.is_empty())),
+        "{:?}",
+        ops(&h)
+    );
+    // O opens the file.
+    h.key_press(Key::O);
+    h.run();
+    assert!(review_actions(&h).iter().any(
+        |a| matches!(a, ReviewAction::Open { path, line: Some(_), .. } if path == "src/lexer.rs")
+    ));
+}
+
+#[test]
+fn the_path_opens_the_file_and_the_counts_filter_the_lines() {
+    let mut h = harness(vec![lexer()]);
+    h.run();
+    apply(&mut h, lexer_diff());
+    click(&mut h, Role::Button, "Open src/lexer.rs");
+    assert!(review_actions(&h).contains(&ReviewAction::Open {
+        session: h.state().state.session.id.clone(),
+        path: "src/lexer.rs".into(),
+        line: Some(40),
+    }));
+    let lines = |h: &Harness<'_, Fx>| -> String {
+        h.query_all_by_role_and_label(Role::MultilineTextInput, "Diff of src/lexer.rs")
+            .map(|n| n.value().unwrap_or_default())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert!(lines(&h).contains("    /// Look at the next token."));
+    let added = h
+        .query_by_role_and_label(Role::Button, names::ADDED_LINES)
+        .unwrap();
+    assert_eq!(
+        added.accesskit_node().toggled(),
+        Some(egui::accesskit::Toggled::False)
+    );
+    added.click();
+    h.run();
+    let only = lines(&h);
+    assert!(
+        only.lines().all(|l| l.starts_with("added: ")),
+        "only the added lines: {only}"
+    );
+    assert_eq!(only.lines().count(), 4);
+    click(&mut h, Role::Button, names::ADDED_LINES);
+    assert!(lines(&h).contains("removed: "));
 }
 
 fn reverts(h: &Harness<'_, Fx>) -> Vec<String> {
@@ -393,7 +747,7 @@ fn a_revert_sends_revert_file_only_after_the_user_confirms() {
         !label_containing(&h, "Revert src/lexer.rs?"),
         "the popover closed"
     );
-    // Afterwards the row is gone and a toast confirms.
+    // Afterwards the section is gone and a toast confirms.
     apply(
         &mut h,
         Event::FileReverted {
@@ -407,7 +761,7 @@ fn a_revert_sends_revert_file_only_after_the_user_confirms() {
     );
 
     // A file the session created is deleted.
-    click(&mut h, Role::Button, names::REVERT_FILE);
+    click(&mut h, Role::Button, names::DELETE_FILE);
     assert!(label_containing(
         &h,
         "Delete tests/lexer_peek.rs? This session created it."
@@ -417,29 +771,7 @@ fn a_revert_sends_revert_file_only_after_the_user_confirms() {
 }
 
 #[test]
-fn the_row_undo_asks_in_the_same_popover() {
-    let mut h = harness(vec![lexer(), peek()]);
-    h.run();
-    h.query_by_role_and_label(Role::Row, "tests/lexer_peek.rs")
-        .unwrap()
-        .hover();
-    h.run();
-    let undo = h
-        .query_all_by_role_and_label(Role::Button, names::REVERT_FILE)
-        .count();
-    assert_eq!(undo, 2, "the row's undo shows on hover beside the header's");
-    // The row's button is drawn after the list's rows, before the header's.
-    h.query_all_by_role_and_label(Role::Button, names::REVERT_FILE)
-        .next()
-        .unwrap()
-        .click();
-    h.run();
-    assert!(label_containing(&h, "Delete tests/lexer_peek.rs?"));
-    assert!(reverts(&h).is_empty());
-}
-
-#[test]
-fn during_a_turn_a_revert_waits_and_the_row_says_so() {
+fn during_a_turn_a_revert_waits_and_the_header_says_so() {
     let mut h = harness(vec![lexer(), peek()]);
     h.state_mut().state.busy = true;
     h.run();
@@ -455,7 +787,7 @@ fn during_a_turn_a_revert_waits_and_the_row_says_so() {
     click(&mut h, Role::Button, names::REVERT_ALL);
     click(&mut h, Role::Button, "Revert 2 files");
     assert_eq!(reverts(&h), ["src/lexer.rs", "tests/lexer_peek.rs"]);
-    // The turn ends, the reverts land, the rows go.
+    // The turn ends, the reverts land, the sections go.
     h.state_mut().state.busy = false;
     apply(&mut h, Event::Changes { files: vec![] });
     assert!(!has_label(&h, "revert queued"));
@@ -510,33 +842,27 @@ fn revert_all_asks_in_a_dialog_then_sends_one_revert_file_per_file() {
 }
 
 #[test]
-fn the_reviewed_mark_clears_when_the_file_changes() {
-    let mut h = harness(vec![lexer(), peek()]);
+fn review_mode_is_a_toggle_in_the_tab_bar() {
+    let mut h = harness(vec![lexer()]);
     h.run();
-    assert!(has_label(&h, "0 of 2 reviewed"));
-    click(&mut h, Role::CheckBox, names::MARK_REVIEWED);
+    let toggle = h
+        .query_by_role_and_label(Role::Button, names::REVIEW_MODE)
+        .unwrap();
     assert_eq!(
-        rows(&h)[0].1.as_deref(),
-        Some("changed, 18 added, 4 removed, reviewed")
+        toggle.accesskit_node().toggled(),
+        Some(egui::accesskit::Toggled::False)
     );
-    assert!(has_label(&h, "1 of 2 reviewed"));
-    // Another file changing leaves the mark.
-    apply(&mut h, changed("tests/lexer_peek.rs", true, 25, 0));
-    assert!(has_label(&h, "1 of 2 reviewed"));
-    // The file changing again clears it.
-    apply(&mut h, changed("src/lexer.rs", false, 20, 4));
+    toggle.click();
+    h.run();
+    assert!(h.state().model.review.mode);
+    h.run();
+    let toggle = h
+        .query_by_role_and_label(Role::Button, names::REVIEW_MODE)
+        .unwrap();
     assert_eq!(
-        rows(&h)[0].1.as_deref(),
-        Some("changed, 20 added, 4 removed")
+        toggle.accesskit_node().toggled(),
+        Some(egui::accesskit::Toggled::True)
     );
-    assert!(has_label(&h, "0 of 2 reviewed"));
-    assert!(h.state().ui.changes.reviewed.is_empty());
-    let checked = h
-        .query_by_role_and_label(Role::CheckBox, names::MARK_REVIEWED)
-        .unwrap()
-        .accesskit_node()
-        .toggled();
-    assert_eq!(checked, Some(egui::accesskit::Toggled::False));
 }
 
 // ---------------------------------------------------------------------------------------
@@ -808,17 +1134,53 @@ fn pins_are_listed_and_unpinned() {
     );
 }
 
+fn plan_snapshot() -> Snapshot {
+    let mut snap = snapshot(Vec::new());
+    let todo = |id: u32, text: &str, status| Todo {
+        id,
+        text: text.into(),
+        status,
+    };
+    snap.todos = vec![
+        todo(1, "Read the lexer", TodoStatus::Done),
+        todo(2, "Fix peek", TodoStatus::Done),
+        todo(3, "Update the test", TodoStatus::InProgress),
+        todo(4, "Run the tests", TodoStatus::Pending),
+        todo(5, "Write the changelog", TodoStatus::Pending),
+    ];
+    snap
+}
+
+/// The to-do rows of the Plan tab: buttons in its list, with their values.
+fn plan_rows(h: &Harness<'_, Fx>) -> Vec<(String, Option<String>)> {
+    let list = h
+        .query_by_role_and_label(Role::List, names::PLAN)
+        .expect("the plan's list");
+    list.children_recursive()
+        .filter(|n| n.accesskit_node().role() == Role::Button)
+        .filter(|n| n.accesskit_node().label().as_deref() != Some(names::STEP_ACTIONS))
+        .map(|n| (n.accesskit_node().label().unwrap_or_default(), n.value()))
+        .collect()
+}
+
+fn edits(h: &Harness<'_, Fx>) -> Vec<Vec<(u32, String, TodoStatus)>> {
+    ops(h)
+        .into_iter()
+        .filter_map(|op| match op {
+            Op::EditTodos { todos } => Some(
+                todos
+                    .into_iter()
+                    .map(|t| (t.id, t.text, t.status))
+                    .collect(),
+            ),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 fn the_plan_tab_follows_todos() {
-    let mut snap = snapshot(Vec::new());
-    let todo = |text: &str, status| Todo::new(text, status);
-    snap.todos = vec![
-        todo("Read the lexer", TodoStatus::Done),
-        todo("Fix peek", TodoStatus::Done),
-        todo("Update the test", TodoStatus::InProgress),
-        todo("Run the tests", TodoStatus::Pending),
-        todo("Write the changelog", TodoStatus::Pending),
-    ];
+    let mut snap = plan_snapshot();
     snap.mode = PermissionMode::Plan;
     let mut h = harness_of(snap, InspectorTab::Plan);
     h.run();
@@ -827,16 +1189,18 @@ fn the_plan_tab_follows_todos() {
         .query_by_role_and_label(Role::ProgressIndicator, names::PLAN)
         .unwrap();
     assert_eq!(progress.accesskit_node().numeric_value(), Some(40.0));
-    let items: Vec<(String, Option<String>)> = h
-        .query_all_by_role(Role::ListItem)
-        .map(|n| (n.accesskit_node().label().unwrap_or_default(), n.value()))
-        .collect();
+    let items = plan_rows(&h);
     assert_eq!(
         items[2],
         ("Update the test".into(), Some("in progress".into()))
     );
     assert_eq!(items[0].1.as_deref(), Some("done"));
     assert_eq!(items[4].1.as_deref(), Some("pending"));
+    assert_eq!(
+        h.query_all_by_role_and_label(Role::Button, names::STEP_ACTIONS)
+            .count(),
+        5
+    );
     assert!(has_label(
         &h,
         "Plan mode: nothing is changed until you approve a plan."
@@ -851,6 +1215,155 @@ fn the_plan_tab_follows_todos() {
     let mut empty = harness_of(snapshot(Vec::new()), InspectorTab::Plan);
     empty.run();
     assert!(has_label(&empty, "No plan yet"));
+    assert!(has_label(&empty, names::ADD_STEP));
+}
+
+/// Plan-frontier 7.4's "done when": an edited to-do sends `edit_todos` with the whole new
+/// list, ids kept; the list shows it at once.
+#[test]
+fn an_edited_todo_sends_edit_todos() {
+    let mut h = harness_of(plan_snapshot(), InspectorTab::Plan);
+    h.run();
+    // Edit, from the row's "Step actions".
+    h.query_all_by_role_and_label(Role::Button, names::STEP_ACTIONS)
+        .nth(3)
+        .unwrap()
+        .click();
+    h.run();
+    click(&mut h, Role::MenuItem, "Edit");
+    let field = h
+        .query_by_role_and_label(Role::TextInput, names::STEP)
+        .expect("the step's field");
+    assert!(field.is_focused());
+    field.type_text(" with --release");
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    let sent = edits(&h);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0][3],
+        (
+            4,
+            "Run the tests with --release".to_string(),
+            TodoStatus::Pending
+        )
+    );
+    assert_eq!(sent[0].len(), 5);
+    assert_eq!(
+        plan_rows(&h)[3].0,
+        "Run the tests with --release",
+        "shown at once"
+    );
+    // Move down, Skip and Remove, from the menu.
+    h.query_all_by_role_and_label(Role::Button, names::STEP_ACTIONS)
+        .nth(3)
+        .unwrap()
+        .click();
+    h.run();
+    click(&mut h, Role::MenuItem, "Move down");
+    let moved = edits(&h).pop().unwrap();
+    assert_eq!((moved[3].0, moved[4].0), (5, 4));
+    h.query_all_by_role_and_label(Role::Button, names::STEP_ACTIONS)
+        .nth(4)
+        .unwrap()
+        .click();
+    h.run();
+    click(&mut h, Role::MenuItem, "Skip");
+    assert_eq!(edits(&h).pop().unwrap()[4].2, TodoStatus::Done);
+    h.query_all_by_role_and_label(Role::Button, names::STEP_ACTIONS)
+        .next()
+        .unwrap()
+        .click();
+    h.run();
+    click(&mut h, Role::MenuItem, "Remove");
+    assert_eq!(edits(&h).pop().unwrap().len(), 4);
+    // The engine's list comes back: it is the one shown.
+    h.state_mut().state.todos = vec![Todo {
+        id: 9,
+        text: "From the engine".into(),
+        status: TodoStatus::Pending,
+    }];
+    h.run();
+    assert_eq!(plan_rows(&h)[0].0, "From the engine");
+}
+
+#[test]
+fn a_step_is_added_and_the_foot_asks_low_to_revise() {
+    let mut h = harness_of(plan_snapshot(), InspectorTab::Plan);
+    h.run();
+    click(&mut h, Role::Button, names::ADD_STEP);
+    let field = h
+        .query_by_role_and_label(Role::TextInput, names::STEP)
+        .unwrap();
+    field.type_text("Update the changelog");
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    let added = edits(&h).pop().unwrap();
+    assert_eq!(
+        added.last(),
+        Some(&(0, "Update the changelog".to_string(), TodoStatus::Pending))
+    );
+    assert!(
+        h.query_by_role_and_label(Role::TextInput, names::STEP)
+            .is_some(),
+        "the field stays open for the next step"
+    );
+    click(&mut h, Role::Button, names::REVISE_PLAN);
+    assert!(
+        h.state()
+            .out
+            .contains(&InspectorAction::Mention("Please revise the plan: ".into()))
+    );
+}
+
+#[test]
+fn a_row_that_ran_scrolls_the_transcript_to_its_step() {
+    let mut h = harness_of(plan_snapshot(), InspectorTab::Plan);
+    // The `todo` call put "Update the test" in progress, then a read ran.
+    for ev in [
+        Event::ToolStarted {
+            call: "t1".into(),
+            name: "todo".into(),
+            title: "todo (5 items)".into(),
+            label: None,
+        },
+        Event::ToolOutput {
+            call: "t1".into(),
+            chunk: "Task list updated (2/5 done):\n[x] Read the lexer\n[x] Fix peek\n[~] Update the test\n[ ] Run the tests\n[ ] Write the changelog".into(),
+        },
+        Event::ToolFinished {
+            call: "t1".into(),
+            summary: low_types::ToolSummary {
+                ok: true,
+                title: "todo (5 items)".into(),
+                ..Default::default()
+            },
+        },
+        Event::ToolStarted {
+            call: "c1".into(),
+            name: "read".into(),
+            title: "read tests/parser.rs".into(),
+            label: None,
+        },
+        Event::ToolFinished {
+            call: "c1".into(),
+            summary: low_types::ToolSummary {
+                ok: true,
+                title: "read tests/parser.rs".into(),
+                elapsed_ms: 2500,
+                ..Default::default()
+            },
+        },
+    ] {
+        h.state_mut().state.apply(&ev);
+    }
+    h.run();
+    let rows = plan_rows(&h);
+    assert_eq!(rows[2].1.as_deref(), Some("in progress, 0:02, 1 action"));
+    click(&mut h, Role::Button, "Update the test");
+    assert!(h.state().out.contains(&InspectorAction::Reveal(1)));
 }
 
 #[test]
@@ -938,8 +1451,9 @@ fn every_tab_goes_idle() {
         let mut h = harness_of(snap, tab);
         h.run();
         if tab == InspectorTab::Review {
-            // Idle once the diff it asked for has come.
-            apply(&mut h, diff_of("src/lexer.rs"));
+            // Idle once the diffs it asked for have come.
+            apply(&mut h, lexer_diff());
+            apply(&mut h, diff_of("tests/lexer_peek.rs"));
         }
         let frames = h.run();
         assert!(frames <= 2, "{tab:?}: settled after {frames} frames");
@@ -958,6 +1472,8 @@ fn stop_model_stops_the_server_and_asks_first_when_sessions_use_it() {
             tab: InspectorTab::Model,
             ui: InspectorUi::default(),
             out: Vec::new(),
+            model: AppModel::new(true),
+            effects: Vec::new(),
         };
         Harness::builder()
             .with_size(vec2(400.0, 900.0))

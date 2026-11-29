@@ -324,15 +324,47 @@ fn check(screen: Screen) {
 
 /// The transcript as steps (ui-spec.md 5.20) and the brand row.
 #[test]
-#[ignore = "F3 EGUI-I: outline-workspace.txt has the Review tab of frontier S3; un-ignore once drawn"]
 fn the_workspace_outline() {
     check(Screen::Workspace);
 }
 
 #[test]
-#[ignore = "F3 EGUI-I: outline-terminal.txt has the Review tab of frontier S3; un-ignore once drawn"]
 fn the_terminal_outline() {
     check(Screen::Terminal);
+}
+
+/// The workspace screen with the inspector on Plan (frontier S3): the `tab-panel Plan`
+/// subtree equals `outline-plan.txt`.
+#[test]
+fn the_plan_tab_outline() {
+    let mut h = harness(Screen::Workspace);
+    // Saving the window state is the shell's; nothing else comes of it.
+    let _ = low_view::app::reduce(
+        &mut h.state_mut().model,
+        AppAction::Ui(UiAction::InspectorTab(low_view::app::InspectorTab::Plan)),
+    );
+    h.run_ok();
+    let panel = h
+        .root()
+        .children_recursive()
+        .find(|n| {
+            n.accesskit_node().role() == Role::TabPanel
+                && n.accesskit_node().label().as_deref() == Some("Plan")
+        })
+        .expect("the Plan tab panel");
+    let mut out = Vec::new();
+    walk(&panel, 0, &mut out);
+    let got = out.join("\n");
+    if std::env::var("LOW_OUTLINE").as_deref() == Ok("print") {
+        eprintln!("--- plan (egui)\n{got}\n");
+    }
+    let lines = outline::parse(&fixture("plan")).expect("outline-plan.txt");
+    let want = outline::for_platform(&lines, Platform::Egui);
+    assert!(
+        want == got,
+        "the Plan tab differs from outline-plan.txt at {}\n--- the app's\n{got}",
+        first_difference(&want, &got)
+    );
 }
 
 #[test]
