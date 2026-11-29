@@ -6,6 +6,7 @@
 //! cargo run -p low-view --example design_tokens -- swift   # prints Tokens.generated.swift
 //! cargo run -p low-view --example design_tokens -- css     # prints mockups/tokens.css
 //! cargo run -p low-view --example design_tokens -- brand   # writes the brand's files in place
+//! cargo run -p low-view --example design_tokens -- motion  # writes the motion vectors
 //! cargo run -p low-view --example design_tokens -- contrast  # prints ui-spec.md 3.4's tables
 //! cargo run -p low-view --example design_tokens -- write   # writes every file in place
 //! ```
@@ -27,9 +28,13 @@ pub const CSS_PATH: &str = "docs/design/mockups/tokens.css";
 pub const TOKENS_PATH: &str = "docs/design/tokens.toml";
 pub const BRAND_SWIFT_PATH: &str = "apps/macos/Sources/LowUI/Design/Brand.generated.swift";
 pub const DOTS_PATH: &str = "tests/fixtures/ui/logo-dots.json";
+pub const MOTION_PATH: &str = "tests/fixtures/ui/motion-vectors.json";
+pub const INTRO_PATH: &str = "tests/fixtures/ui/intro-vectors.json";
 
 /// The command that writes every file.
 pub const COMMAND: &str = "cargo run -p low-view --example design_tokens -- write";
+/// The command that writes the motion vectors.
+pub const MOTION_COMMAND: &str = "cargo run -p low-view --example design_tokens -- motion";
 /// The command that writes the brand's files.
 pub const BRAND_COMMAND: &str = "cargo run -p low-view --example design_tokens -- brand";
 
@@ -41,14 +46,16 @@ fn main() {
         Some("css") => print!("{}", css(tokens)),
         Some("brand") => write_all(&root, &brand_files(&root, &MARK)),
         Some("contrast") => print!("{}", contrast_tables()),
+        Some("motion") => write_all(&root, &motion_files()),
         Some("write") => {
             let mut files = brand_files(&root, &MARK);
             files.push((SWIFT_PATH, swift(tokens)));
             files.push((CSS_PATH, css(tokens)));
+            files.extend(motion_files());
             write_all(&root, &files);
         }
         _ => {
-            eprintln!("usage: design_tokens swift|css|brand|contrast|write");
+            eprintln!("usage: design_tokens swift|css|brand|motion|contrast|write");
             std::process::exit(2);
         }
     }
@@ -1233,4 +1240,134 @@ pub fn contrast_tables() -> String {
         o.push('\n');
     }
     o
+}
+
+// ---------------------------------------------------------------------------------------
+// Motion vectors
+
+/// A number with four decimals, as the vectors store it.
+fn v4(x: f32) -> f64 {
+    (f64::from(x) * 10_000.0).round() / 10_000.0
+}
+
+/// The motion vectors' two files.
+pub fn motion_files() -> Vec<(&'static str, String)> {
+    vec![
+        (MOTION_PATH, motion_vectors()),
+        (INTRO_PATH, intro_vectors()),
+    ]
+}
+
+/// `tests/fixtures/ui/motion-vectors.json`: each spring of `[motion.spring]` from 0 to 100
+/// at 60 frames a second until it settles, and each curve of `[motion.easing]` at tenths.
+pub fn motion_vectors() -> String {
+    use low_view::motion::{Curve, Settle, Spring, SpringState};
+    let dt = 1.0 / 60.0;
+    let mut springs = serde_json::Map::new();
+    for (name, spring) in [
+        ("snappy", Spring::snappy()),
+        ("smooth", Spring::smooth()),
+        ("gentle", Spring::gentle()),
+    ] {
+        let mut s = SpringState::at(0.0);
+        let mut xs = Vec::new();
+        loop {
+            let done = s.step(spring, 100.0, dt, Settle::POINTS);
+            xs.push(v4(s.x));
+            if done || xs.len() >= 240 {
+                break;
+            }
+        }
+        springs.insert(
+            name.into(),
+            serde_json::json!({
+                "response": v4(spring.response),
+                "damping": v4(spring.damping),
+                "frames": xs.len(),
+                "x": xs,
+            }),
+        );
+    }
+    let mut curves = serde_json::Map::new();
+    for (name, c) in [
+        ("enter", Curve::enter()),
+        ("in_out", Curve::in_out()),
+        ("exit", Curve::exit()),
+    ] {
+        let ys: Vec<f64> = (0..=10).map(|i| v4(c.at(i as f32 / 10.0))).collect();
+        curves.insert(
+            name.into(),
+            serde_json::json!({ "points": [v4(c.x1), v4(c.y1), v4(c.x2), v4(c.y2)], "y": ys }),
+        );
+    }
+    let v = serde_json::json!({
+        "note": format!(
+            "low_view::motion, written by `{MOTION_COMMAND}`. Springs: from 0 at rest to 100, \
+             semi-implicit Euler in 4 ms steps, one frame of 1/fps s each, x after each frame; \
+             the last frame settles (within 0.5 and slower than 5 a second) and snaps to 100. \
+             Curves: y at t = 0, 0.1, ..., 1. Ports agree within 0.01."
+        ),
+        "fps": 60,
+        "settle": { "distance": 0.5, "speed": 5.0 },
+        "springs": springs,
+        "t": (0..=10).map(|i| f64::from(i) / 10.0).collect::<Vec<_>>(),
+        "curves": curves,
+    });
+    serde_json::to_string_pretty(&v).expect("json") + "\n"
+}
+
+/// `tests/fixtures/ui/intro-vectors.json`: the 1x map's launch in an 80 x 24 dot field, 8
+/// of its dots at 6 moments.
+pub fn intro_vectors() -> String {
+    use low_view::motion::intro::{self, Intro};
+    let map = DotMap::one();
+    let centre = [40.0f32, 12.0];
+    let corners = [[0.0f32, 0.0], [80.0, 0.0], [80.0, 24.0], [0.0, 24.0]];
+    let assemble = 1.2f32;
+    let targets = intro::targets(&map, centre);
+    let it = Intro::new(&targets, centre, corners, assemble, intro::SEED);
+    let dots: Vec<usize> = (0..8).map(|i| i * targets.len() / 8).collect();
+    let times = [0.0f32, 0.2, 0.4, 0.6, 0.9, 1.2];
+    let samples: Vec<serde_json::Value> = dots
+        .iter()
+        .map(|&i| {
+            let at: Vec<serde_json::Value> = times
+                .iter()
+                .map(|&t| {
+                    let s = it.sample(i, t);
+                    serde_json::json!({
+                        "t": v4(t),
+                        "x": v4(s.pos[0]),
+                        "y": v4(s.pos[1]),
+                        "tau": v4(s.tau),
+                        "glyph": s.glyph.char().to_string(),
+                    })
+                })
+                .collect();
+            let d = &it.dots[i];
+            serde_json::json!({
+                "dot": i,
+                "target": [v4(d.target[0]), v4(d.target[1])],
+                "start": [v4(d.start[0]), v4(d.start[1])],
+                "rank": d.rank,
+                "at": at,
+            })
+        })
+        .collect();
+    let v = serde_json::json!({
+        "note": format!(
+            "low_view::motion::intro, written by `{MOTION_COMMAND}`. The lit dots of the 1x \
+             map (row by row) centred on `centre`; dot i leaves corner i mod 4 (top-left, \
+             top-right, bottom-right, bottom-left), jittered; xorshift64 from `seed` gives \
+             per dot u, then the x and y jitter in [-3, 3). Ports agree within 0.001."
+        ),
+        "map": "1x",
+        "centre": centre,
+        "corners": corners,
+        "assemble": v4(assemble),
+        "seed": intro::SEED,
+        "count": targets.len(),
+        "dots": samples,
+    });
+    serde_json::to_string_pretty(&v).expect("json") + "\n"
 }

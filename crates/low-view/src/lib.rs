@@ -12,6 +12,7 @@ pub mod group;
 pub mod highlight;
 pub mod keymap;
 pub mod markdown;
+pub mod motion;
 pub mod outline;
 pub mod palette;
 pub mod prefs;

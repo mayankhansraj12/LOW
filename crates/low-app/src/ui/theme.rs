@@ -15,6 +15,7 @@ use egui::{
     TextFormat, Ui, Vec2, Visuals,
 };
 use low_core::config::{self, AppConfig};
+use low_view::motion::{MotionSetting, Tier};
 use low_view::tokens::{self, Density, Layer, Palette, SizeSet, Tokens};
 use low_view::{Rgb, Theme};
 use std::collections::BTreeMap;
@@ -31,6 +32,11 @@ pub struct Look {
     pub text_scale: f32,
     pub reduce_motion: bool,
     pub low_memory: bool,
+    /// How much moves (ui-spec.md 3.8): reduced with reduced motion or in low-memory mode,
+    /// balanced while this host has a local model loaded, else full. Set by the builders.
+    pub motion: Tier,
+    /// This host has a local model loaded: the `auto` tier is balanced.
+    pub local_model: bool,
     /// The interface font has a weight axis. Without one, weight is not drawn and text
     /// specified at weight 600 rests on its `text_strong` colour (ui-spec.md 3.5).
     pub weights: bool,
@@ -51,6 +57,8 @@ impl Look {
             text_scale: Tokens::get().text_scale.default,
             reduce_motion: false,
             low_memory: false,
+            motion: Tier::Full,
+            local_model: false,
             weights: fonts::has_weights(),
         }
     }
@@ -87,11 +95,28 @@ impl Look {
 
     pub fn with_reduce_motion(mut self, on: bool) -> Look {
         self.reduce_motion = on;
-        self
+        self.retier()
     }
 
     pub fn with_low_memory(mut self, on: bool) -> Look {
         self.low_memory = on;
+        self.retier()
+    }
+
+    /// Whether this host has a local model loaded, which makes the `auto` tier balanced.
+    pub fn with_local_model(mut self, on: bool) -> Look {
+        self.local_model = on;
+        self.retier()
+    }
+
+    /// The tier of `[app] motion = "auto"` (decision D4) for the switches above.
+    fn retier(mut self) -> Look {
+        self.motion = Tier::choose(
+            MotionSetting::Auto,
+            self.reduce_motion,
+            self.low_memory,
+            self.local_model,
+        );
         self
     }
 
@@ -104,9 +129,10 @@ impl Look {
         Colors32::of(&self.palette)
     }
 
-    /// Whether anything changes over time: off with reduced motion and in low-memory mode.
+    /// Whether anything changes over time: off in the reduced tier (reduced motion,
+    /// low-memory mode).
     pub fn transitions(&self) -> bool {
-        !self.reduce_motion && !(self.low_memory && !Tokens::get().low_memory.transitions)
+        self.motion.transitions()
     }
 
     /// A duration of `[motion]` in seconds, or 0 when transitions are off.
@@ -827,8 +853,14 @@ mod tests {
         assert_eq!(l.text_scale, 1.25);
         assert!(l.reduce_motion && !l.low_memory);
         assert!(!l.transitions() && !l.spinner_turns());
+        assert_eq!(l.motion, Tier::Reduced);
         let small = Look::configured(&theme::low_light(), &AppConfig::default(), Some(8 * 1024));
         assert!(small.low_memory, "auto turns low-memory mode on at 8 GB");
+        assert_eq!(small.motion, Tier::Reduced);
+        let full = Look::new(&theme::low_dark());
+        assert_eq!(full.motion, Tier::Full);
+        assert_eq!(full.clone().with_local_model(true).motion, Tier::Balanced);
+        assert!(full.with_local_model(true).transitions());
         assert!(!small.shadows() && small.spinner_turns());
         assert_eq!(small.spinner_fps(false), 4);
         assert_eq!(Look::new(&theme::low_dark()).spinner_fps(false), 8);

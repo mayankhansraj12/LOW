@@ -8,7 +8,8 @@
 mod design_tokens;
 
 use design_tokens::{
-    BRAND_COMMAND, COMMAND, CSS_PATH, SWIFT_PATH, brand_files, css, logo_block, swift,
+    BRAND_COMMAND, COMMAND, CSS_PATH, MOTION_COMMAND, SWIFT_PATH, brand_files, css, logo_block,
+    motion_files, swift,
 };
 use low_view::Tokens;
 use low_view::brand::{DotMap, MARK};
@@ -47,6 +48,13 @@ fn generated_files_equal_the_generators_output() {
     let tokens = Tokens::get();
     for (path, want) in [(SWIFT_PATH, swift(tokens)), (CSS_PATH, css(tokens))] {
         same(path, &want, COMMAND);
+    }
+}
+
+#[test]
+fn the_motion_vectors_equal_the_generators_output() {
+    for (path, want) in motion_files() {
+        same(path, &want, MOTION_COMMAND);
     }
 }
 

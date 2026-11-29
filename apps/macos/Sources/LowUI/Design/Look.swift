@@ -24,6 +24,18 @@ public struct Look: Hashable, Sendable {
     public var reduceMotion: Bool
     /// Low-memory mode (10.3): no shadows, no transitions, a slower spinner.
     public var lowMemory: Bool
+    /// `[app] motion`: what the user chose; `auto` until the setting exists (S2).
+    public var motionSetting: MotionSetting = .auto
+    /// This host has a local model loaded: the `auto` tier is balanced.
+    public var localModelLoaded = false
+
+    /// How much moves (3.8): reduced with reduced motion or in low-memory mode, else as
+    /// `motionSetting` says (`low_view::motion::Tier::choose`).
+    public var motion: MotionTier {
+        MotionTier.choose(
+            motionSetting, reduceMotion: reduceMotion, lowMemory: lowMemory,
+            localModelLoaded: localModelLoaded)
+    }
 
     public init(
         palette: Palette = .lowDark, density: Density = .comfortable, textScale: Double = 1,
