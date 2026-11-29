@@ -15,11 +15,21 @@
 //!   than 1 MB say so instead.
 //! - Keys with focus in the view: Up and Down scroll a line, Page Up and Page Down a page,
 //!   Left and Right sideways, N and P jump to the next and previous hunk.
+//!
+//! In the Review tab a hunk's lines are a [`HunkLines`]: the same rows, each of which acts
+//! (5.23 "In Review"). The row under the pointer lights up and offers the gutter's comment
+//! button; a click selects a row, a drag or Shift and a click several; the code is coloured
+//! by the language of the file's extension.
 
 use super::button::Button;
+use super::chip::Keys;
 use super::{focus_ring, painter};
 use crate::ui::a11y::names;
+use crate::ui::icons::{self, Icon};
+use crate::ui::motion::Motion;
+use crate::ui::session::code::{self, Class};
 use crate::ui::theme::{self, Fit, Look, Type, layout_format, look};
+use egui::text::LayoutJob;
 use egui::{
     Align, AsIdSalt, EventFilter, Id, IdSalt, Key, Label, Layout, Margin, Modifiers, Painter, Rect,
     Response, Role, ScrollArea, Sense, Ui, UiBuilder, Vec2, Widget, WidgetInfo, pos2, vec2,
@@ -27,6 +37,7 @@ use egui::{
 use low_view::format::{self, DiffKind, DiffLine};
 use low_view::tokens::Tokens;
 use std::borrow::Cow;
+use std::ops::Range;
 
 /// A hunk header is 24 high (ui-spec.md 5.23).
 const HUNK_H: f32 = 24.0;
@@ -547,6 +558,407 @@ fn draw_line(
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------
+// The Review tab's hunks
+
+/// The syntax classes of one line: byte ranges of its text and their class.
+pub type LineClasses = Vec<(Range<usize>, Class)>;
+
+/// The syntax classes of a hunk's lines, by the language its path's extension names; `None`
+/// for a language the highlighter does not know.
+pub fn classes_of(path: &str, lines: &[DiffLine<'_>]) -> Option<Vec<LineClasses>> {
+    let ext = std::path::Path::new(path).extension()?.to_str()?;
+    let texts: Vec<&str> = lines
+        .iter()
+        .map(|l| if is_code(l.kind) { l.text } else { "" })
+        .collect();
+    code::classes(ext, &texts)
+}
+
+/// How a pointer chose rows of a [`HunkLines`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pick {
+    /// A click, or the start of a drag: this row alone.
+    Start(usize),
+    /// Shift and a click, or a drag over it: from the selection's first row to this one.
+    Extend(usize),
+}
+
+/// What a [`HunkLines`] did this frame.
+pub struct HunkOutput {
+    /// The lines as one read-only text area, "Diff of {path}".
+    pub response: Response,
+    /// The row under the pointer.
+    pub hovered: Option<usize>,
+    pub pick: Option<Pick>,
+    /// The gutter's comment button was used, on this row.
+    pub comment: Option<usize>,
+    /// Where the gaps opened, in the order given.
+    pub gaps: Vec<Rect>,
+    /// The rows, on screen (all of them, drawn or not).
+    pub rows: Vec<Rect>,
+}
+
+/// The lines of one hunk, as the Review tab draws them: the rows of the diff view, the
+/// pointer and the selection lighting them, and the gutter's comment button. `lines` are
+/// the rows shown (a filter may leave some out), without the hunk header.
+pub struct HunkLines<'a> {
+    lines: &'a [DiffLine<'a>],
+    path: &'a str,
+    id: Id,
+    gaps: &'a [(usize, f32)],
+    selected: Option<(usize, usize)>,
+    classes: Option<&'a [LineClasses]>,
+    commentable: bool,
+    numbers_from: f32,
+}
+
+impl<'a> HunkLines<'a> {
+    pub fn new(lines: &'a [DiffLine<'a>], path: &'a str, id: Id) -> Self {
+        Self {
+            lines,
+            path,
+            id,
+            gaps: &[],
+            selected: None,
+            classes: None,
+            commentable: true,
+            numbers_from: 0.0,
+        }
+    }
+
+    /// Room under rows for what the caller draws there: `(row, height)`, in row order.
+    pub fn gaps(mut self, gaps: &'a [(usize, f32)]) -> Self {
+        self.gaps = gaps;
+        self
+    }
+
+    /// The rows selected, first and last (inclusive, either order).
+    pub fn selected(mut self, selected: Option<(usize, usize)>) -> Self {
+        self.selected = selected.map(|(a, b)| (a.min(b), a.max(b)));
+        self
+    }
+
+    /// The rows' syntax classes ([`classes_of`]), one entry a row.
+    pub fn classes(mut self, classes: Option<&'a [LineClasses]>) -> Self {
+        self.classes = classes;
+        self
+    }
+
+    /// Whether rows offer the comment button (not while the hunk is being reverted).
+    pub fn commentable(mut self, on: bool) -> Self {
+        self.commentable = on;
+        self
+    }
+
+    /// Where the number columns start, from the left edge (room for a rail).
+    pub fn inset(mut self, x: f32) -> Self {
+        self.numbers_from = x;
+        self
+    }
+
+    /// The height the lines take with their gaps.
+    pub fn height(lines: usize, gaps: &[(usize, f32)], look: &Look) -> f32 {
+        lines as f32 * look.line(Type::CodeSmall) + gaps.iter().map(|g| g.1).sum::<f32>()
+    }
+
+    pub fn show(self, ui: &mut Ui) -> HunkOutput {
+        let look = look(ui);
+        let t = look.tokens();
+        let c = look.colors();
+        let ctx = ui.ctx().clone();
+        let line_h = look.line(Type::CodeSmall);
+        let w = ui.available_width();
+        let one_column = format::diff_one_column(w);
+        // Each row's top, and the gaps after rows.
+        let mut tops = Vec::with_capacity(self.lines.len() + 1);
+        let mut gap_tops = Vec::with_capacity(self.gaps.len());
+        let mut y = 0.0;
+        let mut gaps = self.gaps.iter().peekable();
+        for k in 0..self.lines.len() {
+            tops.push(y);
+            y += line_h;
+            while let Some((_, h)) = gaps.next_if(|(r, _)| *r == k) {
+                gap_tops.push((y, *h));
+                y += *h;
+            }
+        }
+        let total = y;
+        let (rect, resp) = ui.allocate_exact_size(vec2(w, total), Sense::click_and_drag());
+        let row_rect = |k: usize| {
+            Rect::from_min_size(pos2(rect.left(), rect.top() + tops[k]), vec2(w, line_h))
+        };
+        let rows: Vec<Rect> = (0..self.lines.len()).map(row_rect).collect();
+        let row_at = |y: f32| -> Option<usize> {
+            let rel = y - rect.top();
+            let k = tops.partition_point(|&top| top <= rel).checked_sub(1)?;
+            (rel < tops[k] + line_h).then_some(k)
+        };
+        let gutter = self.numbers_from
+            + if one_column {
+                ONE_NUMBER_W
+            } else {
+                2.0 * NUMBER_W
+            };
+        let code_x = gutter + MARKER_W;
+        let code_w = (w - code_x).max(0.0);
+        // The pointer: the row under it, also while it is over the comment button.
+        let pointer = ui
+            .rect_contains_pointer(rect)
+            .then(|| ctx.pointer_hover_pos())
+            .flatten();
+        let hovered = pointer.and_then(|p| row_at(p.y));
+        let interact = resp.interact_pointer_pos().and_then(|p| row_at(p.y));
+        let shift = ui.input(|i| i.modifiers.shift);
+        let mut pick = None;
+        if resp.drag_started() || resp.clicked() {
+            if let Some(k) = interact {
+                pick = Some(if shift {
+                    Pick::Extend(k)
+                } else {
+                    Pick::Start(k)
+                });
+            }
+            resp.request_focus();
+        } else if resp.dragged()
+            && let Some(k) = pointer.and_then(|p| row_at(p.y))
+        {
+            pick = Some(Pick::Extend(k));
+        }
+        // Sideways: a sideways swipe, or Shift and the wheel, over the lines.
+        let state_id = self.id.with("low-hunk-sideways");
+        let mut sideways: f32 = ctx.data(|d| d.get_temp(state_id)).unwrap_or(0.0);
+        let char_w = look.text_width(&ctx, "0", Type::CodeSmall);
+        let widest = self
+            .lines
+            .iter()
+            .filter(|l| is_code(l.kind))
+            .map(|l| display(l.text).chars().count())
+            .max()
+            .unwrap_or(0) as f32
+            * char_w;
+        let max_sideways = (widest - code_w).max(0.0);
+        if max_sideways > 0.0 && pointer.is_some() {
+            let dx = ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta.x));
+            sideways -= dx;
+        }
+        sideways = sideways.clamp(0.0, max_sideways);
+        ctx.data_mut(|d| d.insert_temp(state_id, sideways));
+
+        let clip = ui.clip_rect();
+        if ui.is_rect_visible(rect) {
+            let p = painter(ui);
+            let cols = Columns {
+                code_x,
+                sideways,
+                one_column,
+            };
+            let first = tops
+                .partition_point(|&top| rect.top() + top + line_h < clip.top())
+                .min(self.lines.len());
+            let last = tops
+                .partition_point(|&top| rect.top() + top < clip.bottom())
+                .min(self.lines.len());
+            let code_clip = Rect::from_min_max(pos2(rect.left() + code_x, clip.top()), clip.max)
+                .intersect(clip);
+            for k in first..last {
+                let row = row_rect(k);
+                let l = &self.lines[k];
+                let selected = self.selected.is_some_and(|(a, b)| (a..=b).contains(&k));
+                let lit = Motion::fade(
+                    &ctx,
+                    self.id.with(("low-row-lit", k)),
+                    hovered == Some(k),
+                    t.motion.micro_ms,
+                );
+                paint_row(&p, &look, l, row, &cols, self.numbers_from, lit, selected);
+                let classes = self.classes.and_then(|c| c.get(k));
+                paint_code(&p.with_clip_rect(code_clip), &look, l, row, &cols, classes);
+            }
+            if resp.has_focus() && theme::focus_visible(&ctx) {
+                focus_ring(&p, rect, 0.0, &look);
+            }
+            // A sideways thumb while the pointer is over code wider than its column.
+            if max_sideways > 0.0 && pointer.is_some() {
+                let bar = t.size.fixed.scrollbar;
+                let thumb_w = (code_w * code_w / widest).max(2.0 * bar);
+                let x = rect.left() + code_x + (code_w - thumb_w) * (sideways / max_sideways);
+                let thumb = Rect::from_min_size(pos2(x, rect.bottom() - bar), vec2(thumb_w, bar));
+                p.rect_filled(thumb, theme::corner(bar / 2.0), c.border_strong);
+            }
+        }
+        name_view(ui, &resp, self.path, spoken(self.lines));
+        // The gutter's comment button: on the row under the pointer, or, with the focus in
+        // the lines, on the last row selected.
+        let mut comment = None;
+        let at = hovered.or_else(|| {
+            resp.has_focus()
+                .then(|| self.selected.map(|(_, b)| b))
+                .flatten()
+        });
+        if self.commentable
+            && let Some(k) = at.filter(|k| is_code(self.lines[*k].kind))
+            && let Some(n) = self.lines[k].number()
+        {
+            let row = row_rect(k);
+            let size = MARKER_W;
+            let b = Rect::from_center_size(
+                pos2(rect.left() + code_x - MARKER_W / 2.0, row.center().y),
+                vec2(size, size),
+            );
+            let bid = self.id.with(("low-comment-on", k));
+            let br = ui.interact(b, bid, Sense::click());
+            let press = Motion::press(&ctx, bid, br.hovered(), br.is_pointer_button_down_on());
+            if ui.is_rect_visible(b) {
+                let p = painter(ui);
+                let r = press.rect(b);
+                let fill = crate::ui::motion::mix(c.accent, c.accent_hover, press.hover);
+                p.circle_filled(r.center(), r.width() / 2.0, fill);
+                icons::paint(&p, Icon::Plus, r.center(), 12.0 * press.scale, c.on_accent);
+                if br.has_focus() && theme::focus_visible(&ctx) {
+                    focus_ring(&p, r, size / 2.0, &look);
+                }
+            }
+            let name = crate::ui::a11y::names::fill(
+                crate::ui::a11y::names::COMMENT_ON_LINE,
+                &[("n", &n.to_string())],
+            );
+            br.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+            if br.hovered() {
+                crate::ui::widgets::tooltip::show(&br, &name, Some(&Keys::words(&["C"])));
+            }
+            if br.clicked() {
+                comment = Some(k);
+            }
+        }
+        HunkOutput {
+            gaps: gap_tops
+                .iter()
+                .map(|(top, h)| {
+                    Rect::from_min_size(pos2(rect.left(), rect.top() + top), vec2(w, *h))
+                })
+                .collect(),
+            response: resp,
+            hovered,
+            pick,
+            comment,
+            rows,
+        }
+    }
+}
+
+/// A row's fill, the pointer's light, the selection and its rail, the numbers and the
+/// marker; the code is [`paint_code`]'s.
+#[allow(clippy::too_many_arguments)]
+fn paint_row(
+    p: &Painter,
+    look: &Look,
+    l: &DiffLine<'_>,
+    row: Rect,
+    cols: &Columns,
+    numbers_from: f32,
+    lit: f32,
+    selected: bool,
+) {
+    let t = look.tokens();
+    let c = look.colors();
+    let ctx = p.ctx();
+    let y = row.center().y;
+    match l.kind {
+        DiffKind::Added => {
+            p.rect_filled(row, 0.0, c.diff_add_bg);
+        }
+        DiffKind::Removed => {
+            p.rect_filled(row, 0.0, c.diff_del_bg);
+        }
+        _ => {}
+    }
+    if selected {
+        p.rect_filled(row, 0.0, c.selection);
+        let rail = Rect::from_min_size(row.min, vec2(t.stroke.focus, row.height()));
+        p.rect_filled(rail, 0.0, c.accent);
+    } else if lit > 0.0 {
+        p.rect_filled(row, 0.0, c.hover.gamma_multiply(lit));
+    }
+    if l.kind == DiffKind::NoNewline {
+        let mut f = look.format(Type::CodeSmall, c.text_muted);
+        f.italics = true;
+        let room = Fit::Truncate((row.width() - cols.code_x).max(0.0));
+        let g = layout_format(ctx, l.text.to_string(), f, room);
+        p.galley(
+            pos2(row.left() + cols.code_x, y - g.size().y / 2.0),
+            g,
+            c.text_muted,
+        );
+        return;
+    }
+    let col_w = if cols.one_column {
+        ONE_NUMBER_W
+    } else {
+        NUMBER_W
+    };
+    let ink = if selected || lit > 0.5 {
+        c.text_muted
+    } else {
+        c.text_disabled
+    };
+    for (i, n) in numbers(l, cols.one_column).iter().enumerate() {
+        let Some(n) = n else { continue };
+        let g = look.layout_numbers(ctx, n.to_string(), Type::CodeSmall, ink, Fit::Extend);
+        let right = row.left() + numbers_from + col_w * (i as f32 + 1.0) - t.space.sp6;
+        p.galley(pos2(right - g.size().x, y - g.size().y / 2.0), g, ink);
+    }
+    if let Some(m) = marker(l.kind) {
+        let color = if l.kind == DiffKind::Added {
+            c.diff_add
+        } else {
+            c.diff_del
+        };
+        let g = look.layout(ctx, m, Type::CodeSmall, color, Fit::Extend);
+        let x = row.left() + cols.code_x - MARKER_W / 2.0;
+        p.galley(pos2(x - g.size().x / 2.0, y - g.size().y / 2.0), g, color);
+    }
+}
+
+/// A row's code, coloured by its syntax classes when it has them.
+fn paint_code(
+    p: &Painter,
+    look: &Look,
+    l: &DiffLine<'_>,
+    row: Rect,
+    cols: &Columns,
+    classes: Option<&LineClasses>,
+) {
+    if !is_code(l.kind) || l.text.is_empty() {
+        return;
+    }
+    let c = look.colors();
+    let base = look.format(Type::CodeSmall, c.code);
+    let mut job = LayoutJob::default();
+    let mut at = 0;
+    let push = |job: &mut LayoutJob, s: &str, color| {
+        if s.is_empty() {
+            return;
+        }
+        let mut f = base.clone();
+        f.color = color;
+        job.append(&display(s), 0.0, f);
+    };
+    for (r, class) in classes.into_iter().flatten() {
+        let (start, end) = (r.start.min(l.text.len()), r.end.min(l.text.len()));
+        if start < at || !l.text.is_char_boundary(start) || !l.text.is_char_boundary(end) {
+            continue;
+        }
+        push(&mut job, &l.text[at..start], c.code);
+        push(&mut job, &l.text[start..end], code::color(*class, look));
+        at = end;
+    }
+    push(&mut job, &l.text[at..], c.code);
+    let g = p.ctx().fonts_mut(|f| f.layout_job(job));
+    let y = row.center().y - g.size().y / 2.0;
+    p.galley(pos2(row.left() + cols.code_x - cols.sideways, y), g, c.code);
 }
 
 /// A view that shows a sentence instead of lines.
