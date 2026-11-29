@@ -61,6 +61,7 @@ public struct SessionListRow: View {
     let isUnread: Bool
     let matched: [Int]
     let model: String
+    let allowsAll: Bool
     let menu: [MenuEntry]
     let action: () -> Void
     @State private var isHovered = false
@@ -81,8 +82,8 @@ public struct SessionListRow: View {
     public init(
         title: String, state: StatusKind, line2: String, time: String, project: String,
         detail: String? = nil, isSelected: Bool = false, isUnread: Bool = false,
-        matched: [Int] = [], model: String = "", menu: [MenuEntry] = [],
-        action: @escaping () -> Void
+        matched: [Int] = [], model: String = "", allowsAll: Bool = false,
+        menu: [MenuEntry] = [], action: @escaping () -> Void
     ) {
         self.title = title
         self.state = state
@@ -94,6 +95,7 @@ public struct SessionListRow: View {
         self.isUnread = isUnread
         self.matched = matched
         self.model = model
+        self.allowsAll = allowsAll
         self.menu = menu
         self.action = action
     }
@@ -156,7 +158,9 @@ public struct SessionListRow: View {
             .focusEffectDisabled()
             .focused($focus, equals: .row)
             .activatesOnEnter(action)
-            .help(SessionListRow.tooltip(title: title, line2: line2, model: model, compact: compact))
+            .help(
+                SessionListRow.tooltip(title: title, line2: line2, model: model, compact: compact)
+            )
             .accessibility(
                 SessionListRow.descriptor(
                     title: title, state: state, detail: detail, project: project, time: time,
@@ -184,7 +188,16 @@ public struct SessionListRow: View {
         // it in `text_disabled`.
         func role(_ role: ColorRole) -> ColorRole { isEnabled ? role : .textDisabled }
         return HStack(alignment: .top, spacing: Tokens.Space.sp8) {
-            StatusGlyph(state).lineBox(.ui)
+            StatusGlyph(state)
+                .overlay {
+                    // Allow everything: a `warning` ring around the glyph (6.15).
+                    if allowsAll {
+                        Circle()
+                            .strokeBorder(look.color(.warning), lineWidth: Tokens.Stroke.hairline)
+                            .frame(width: look.scaled(16), height: look.scaled(16))
+                    }
+                }
+                .lineBox(.ui)
             VStack(alignment: .leading, spacing: Tokens.Space.sp2) {
                 HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.sp8) {
                     Text(titleText(matchedIn: role(.textStrong)))
@@ -614,7 +627,8 @@ public struct FileRow: View {
             .frame(width: side, height: side)
             .overlay(
                 RoundedRectangle(cornerRadius: Tokens.Radius.xs, style: .continuous)
-                    .strokeBorder(look.color(role(.border)), lineWidth: Tokens.Stroke.hairline))
+                    .strokeBorder(look.color(role(.border)), lineWidth: Tokens.Stroke.hairline)
+            )
             .frame(width: look.scaled(16))
     }
 

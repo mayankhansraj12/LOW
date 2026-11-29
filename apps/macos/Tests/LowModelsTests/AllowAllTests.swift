@@ -45,4 +45,29 @@ struct AllowAllTests {
         try await model.choose(session: session, project: parsekit)
         #expect(model.asking != nil, "asked again after Forget confirmations")
     }
+
+    @Test("the dialog's words follow 6.15: the sandbox, what still asks, what is blocked")
+    func words() {
+        var info = AllowAllInfo(
+            acked: false, sandbox: true, network: false, askRules: ["bash(git push*)", "x"],
+            denyRules: [])
+        #expect(AllowAllWords.title(project: "api-server") == "Allow everything in api-server?")
+        #expect(
+            AllowAllWords.sandbox(info)
+                == "Sandbox on: commands can write only inside this project and cannot use the "
+                + "network. Leaving the sandbox still asks.")
+        #expect(
+            AllowAllWords.stillAsked(info)
+                == "Still asked: erasing a disk or your home folder; your 2 \"ask first\" rules.")
+        #expect(AllowAllWords.stillBlocked(info) == "Still blocked: keys and credentials.")
+        info.sandbox = false
+        info.askRules = []
+        info.denyRules = ["read(.env)"]
+        #expect(AllowAllWords.sandbox(info) == "Sandbox off: commands can change anything you can.")
+        #expect(
+            AllowAllWords.stillAsked(info) == "Still asked: erasing a disk or your home folder.")
+        #expect(
+            AllowAllWords.stillBlocked(info)
+                == "Still blocked: keys and credentials; your deny rules.")
+    }
 }

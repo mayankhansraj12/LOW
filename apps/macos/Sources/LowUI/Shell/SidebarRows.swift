@@ -48,6 +48,7 @@ struct SessionRowView: View, Equatable {
             project: item.projectName, detail: item.detail, isSelected: isSelected,
             isUnread: item.isUnread, matched: item.matched,
             model: RowText.modelName(item.model),
+            allowsAll: model.sessions.model(for: id)?.composer.mode == .allowAll,
             menu: SessionRowView.menu(for: item, model: model)
         ) {
             Task { await model.select(id) }

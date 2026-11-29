@@ -60,6 +60,8 @@ public struct WorkspaceView: View {
         }
         // Asked before an undecided folder's first session opens (docs/trust.md).
         .trustDialog(model.trust)
+        // Asked the first time Allow everything is chosen in a project (6.15).
+        .allowAllDialog(model)
         .onGeometryChange(for: Double.self) {
             Double($0.size.width)
         } action: {

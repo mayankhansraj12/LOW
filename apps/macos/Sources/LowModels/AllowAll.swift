@@ -65,3 +65,41 @@ import LowProtocol
         try await client.forgetAcks()
     }
 }
+
+/// The words of the Allow everything dialog (6.15), from what the host said.
+public enum AllowAllWords {
+    /// "Allow everything in api-server?"
+    public static func title(project: String) -> String {
+        project.isEmpty ? "Allow everything?" : "Allow everything in \(project)?"
+    }
+
+    public static let message =
+        "LOW will edit files and run commands in this session without asking."
+
+    /// The sandbox line: what still holds commands in; with the sandbox off, the warning.
+    public static func sandbox(_ info: AllowAllInfo) -> String {
+        guard info.sandbox else { return "Sandbox off: commands can change anything you can." }
+        let network = info.network ? "" : " and cannot use the network"
+        return "Sandbox on: commands can write only inside this project\(network). "
+            + "Leaving the sandbox still asks."
+    }
+
+    /// What still asks: the cannot-be-undone set, and the user's `ask` rules.
+    public static func stillAsked(_ info: AllowAllInfo) -> String {
+        let n = info.askRules.count
+        let rules =
+            n == 0 ? "" : n == 1 ? "; your \"ask first\" rule" : "; your \(n) \"ask first\" rules"
+        return "Still asked: erasing a disk or your home folder\(rules)."
+    }
+
+    /// What is still blocked: keys and credentials, and the user's `deny` rules.
+    public static func stillBlocked(_ info: AllowAllInfo) -> String {
+        info.denyRules.isEmpty
+            ? "Still blocked: keys and credentials."
+            : "Still blocked: keys and credentials; your deny rules."
+    }
+
+    public static let lasts =
+        "It lasts until you change the mode or this session closes. It is never a default."
+    public static let turnOnSandbox = "Turn on the sandbox"
+}
