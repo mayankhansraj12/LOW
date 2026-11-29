@@ -8,6 +8,7 @@
 
 mod app;
 mod composer;
+mod intro;
 mod mark;
 pub mod mouse;
 mod render;
@@ -177,15 +178,67 @@ impl TuiSession {
     }
 
     /// A key press (releases are ignored). Operations for the engine go to `ops`.
+    ///
+    /// While the launch plays, a key ends it at once; Esc, Enter and Space are spent on
+    /// that, any other key goes on to the message box as typed.
     pub fn on_key(&mut self, key: KeyEvent, ops: &dyn OpSender) {
-        if key.kind != KeyEventKind::Release {
-            self.app.on_key(key, ops);
+        if key.kind == KeyEventKind::Release {
+            return;
         }
+        if self.app.intro.take().is_some()
+            && key.modifiers.difference(KeyModifiers::SHIFT).is_empty()
+            && matches!(key.code, KeyCode::Esc | KeyCode::Enter | KeyCode::Char(' '))
+        {
+            return;
+        }
+        self.app.on_key(key, ops);
     }
 
-    /// Pasted text, inserted into the message box as typed.
+    /// Pasted text, inserted into the message box as typed (it ends the launch).
     pub fn on_paste(&mut self, text: &str) {
+        self.app.intro = None;
         self.app.on_paste(text);
+    }
+
+    /// Start the launch animation (ui-spec.md 6.14) for a screen `width` x `height`: the
+    /// whole launch from 64 x 20, the mini form from 40 x 12, else nothing. Over SSH it
+    /// draws 15 frames a second. Returns whether it plays; while it does,
+    /// [`draw`](Self::draw) draws its frame, [`intro_at`](Self::intro_at) moves it on, and
+    /// a key, a paste, a click or [`end_intro`](Self::end_intro) ends it.
+    pub fn start_intro(&mut self, width: u16, height: u16) -> bool {
+        let env = intro::Env::from_env(|k| std::env::var(k).ok(), self.app.ascii);
+        self.start_intro_with(width, height, env)
+    }
+
+    fn start_intro_with(&mut self, width: u16, height: u16, env: intro::Env) -> bool {
+        self.app.intro = intro::Intro::new(width, height, env);
+        self.app.intro.is_some()
+    }
+
+    /// The launch is playing.
+    pub fn intro_live(&self) -> bool {
+        self.app.intro.is_some()
+    }
+
+    /// The time between the launch's frames, while it plays.
+    pub fn intro_interval(&self) -> Option<Duration> {
+        self.app.intro.as_ref().map(intro::Intro::interval)
+    }
+
+    /// Move the launch to the frame due `elapsed` after it started, ending it once its
+    /// time is up. Returns whether it still plays.
+    pub fn intro_at(&mut self, elapsed: Duration) -> bool {
+        if let Some(intro) = &mut self.app.intro
+            && !intro.seek(elapsed)
+        {
+            self.app.intro = None;
+        }
+        self.intro_live()
+    }
+
+    /// End the launch at once (a resize): the next draw is the interface.
+    pub fn end_intro(&mut self) {
+        self.app.intro = None;
     }
 
     /// Scroll the transcript by `lines`: negative toward older lines (the wheel up),
@@ -205,6 +258,10 @@ impl TuiSession {
     /// engine (nothing yet).
     pub fn on_mouse(&mut self, event: MouseEvent, ops: &dyn OpSender) {
         let _ = ops;
+        // A click or the wheel ends the launch, and does nothing else.
+        if self.app.intro.take().is_some() {
+            return;
+        }
         match event.kind {
             MouseEventKind::ScrollUp => self.on_scroll(-mouse::WHEEL_LINES),
             MouseEventKind::ScrollDown => self.on_scroll(mouse::WHEEL_LINES),
@@ -397,6 +454,8 @@ pub async fn run_with(
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableBracketedPaste);
     let cwd = PathBuf::from(&snapshot.session.cwd);
     let note_seen = opts.prefs_file.with_file_name("tui-mouse-note");
+    let prefs_file = opts.prefs_file.clone();
+    let intro = opts.intro;
     let mut session = TuiSession::new(&snapshot, opts);
     session.set_plan_accounts(extras.plans);
     session.configure(&low_core::config::Paths::resolve(), &cwd);
@@ -412,8 +471,25 @@ pub async fn run_with(
         }
         let _ = std::fs::write(&note_seen, "");
     }
-    set_mouse_reporting(session.mouse());
     let mut events = EventStream::new();
+    // The launch first, before the wheel is LOW's (a click in it would scroll).
+    if intro
+        && let Ok(size) = terminal.size()
+        && session.start_intro(size.width, size.height)
+    {
+        // Played, or begun and skipped: either way not again this minor version.
+        let version = env!("CARGO_PKG_VERSION");
+        let _ = UiPrefs::mark_intro_seen(&prefs_file, version);
+        session.app.prefs.intro_seen = Some(low_view::prefs::minor_version(version).into());
+        if let Err(e) = play_intro(&mut terminal, &mut session, &mut events, &mut rx, &handle).await
+        {
+            set_mouse_reporting(false);
+            let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableBracketedPaste);
+            ratatui::restore();
+            return Err(e);
+        }
+    }
+    set_mouse_reporting(session.mouse());
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let min_frame = Duration::from_millis(40);
@@ -475,6 +551,56 @@ pub async fn run_with(
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableBracketedPaste);
     ratatui::restore();
     result
+}
+
+/// Play the launch until its last frame, a key, a paste, a click or a resize. A key other
+/// than Esc, Enter and Space goes on to the message box; the engine's events are applied
+/// as they come, so the interface the launch reveals is up to date.
+async fn play_intro(
+    terminal: &mut ratatui::DefaultTerminal,
+    session: &mut TuiSession,
+    events: &mut EventStream,
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<Event>,
+    handle: &EngineHandle,
+) -> anyhow::Result<()> {
+    let Some(every) = session.intro_interval() else {
+        return Ok(());
+    };
+    let start = Instant::now();
+    let mut frames = tokio::time::interval(every);
+    frames.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // The first tick is at once: the first frame is drawn before it.
+    frames.tick().await;
+    let mut engine_open = true;
+    while session.intro_live() {
+        terminal.draw(|f| session.draw(f))?;
+        tokio::select! {
+            ev = events.next() => match ev {
+                Some(Ok(TermEvent::Key(k))) if k.kind != KeyEventKind::Release => {
+                    session.on_key(k, handle);
+                }
+                Some(Ok(TermEvent::Paste(text))) => session.on_paste(&text),
+                Some(Ok(TermEvent::Resize(_, _) | TermEvent::Mouse(_))) => session.end_intro(),
+                Some(Ok(_)) => {}
+                Some(Err(e)) => return Err(e.into()),
+                None => session.end_intro(),
+            },
+            ev = rx.recv(), if engine_open => match ev {
+                Some(ev) => {
+                    session.apply(&ev);
+                    while let Ok(more) = rx.try_recv() {
+                        session.apply(&more);
+                    }
+                }
+                // The main loop sees it closed and ends.
+                None => engine_open = false,
+            },
+            _ = frames.tick() => {
+                session.intro_at(start.elapsed());
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -822,8 +948,10 @@ mod tests {
         assert!(s.contains("local/bonsai"), "{s}");
         assert!(s.contains(" ask "), "{s}");
         assert!(s.contains("› list the rust files"), "{s}");
-        assert!(s.contains("▸ glob *.rs"), "{s}");
-        assert!(s.contains("✓ 3 files · 18 tok"), "{s}");
+        // The call is a finished step: one line, titled from it, folded.
+        assert!(s.contains("  ○ Explored 1 search"), "{s}");
+        assert!(s.contains("1 action"), "{s}");
+        assert!(!s.contains("glob *.rs"), "{s}");
         assert!(s.contains("● Found 3 files:"), "{s}");
         assert!(s.contains("• main.rs"), "{s}");
         assert!(s.contains("18.2K/65.5K"), "{s}");
@@ -1116,6 +1244,461 @@ mod tests {
         assert!(screen(&term).contains("Allow everything in app?"));
         tui.on_key(key(KeyCode::Char('y')), &sent);
         assert_eq!(*sent.0.borrow(), [allow_all_mode()]);
+    }
+
+    fn item(origin: Origin, message: Message) -> TranscriptItem {
+        TranscriptItem {
+            id: ItemId(1),
+            epoch: 0,
+            turn: 1,
+            origin,
+            message,
+            tokens: TokenCount::default(),
+            shown: Default::default(),
+        }
+    }
+
+    fn tool(tui: &mut TuiSession, call: &str, title: &str, label: Option<&str>, done: bool) {
+        tui.apply(&Event::ToolStarted {
+            call: call.into(),
+            name: title.split(' ').next().unwrap().into(),
+            title: title.into(),
+            label: label.map(String::from),
+        });
+        if done {
+            tui.apply(&Event::ToolFinished {
+                call: call.into(),
+                summary: ToolSummary {
+                    ok: true,
+                    title: title.into(),
+                    detail: Some("exit 0".into()),
+                    ..Default::default()
+                },
+            });
+        }
+    }
+
+    fn note(tui: &mut TuiSession, index: u32, text: &str) {
+        tui.apply(&Event::BlockStart {
+            index,
+            kind: BlockKind::Thinking,
+            note: true,
+        });
+        tui.apply(&Event::ThinkingDelta {
+            index,
+            text: text.into(),
+        });
+    }
+
+    /// A progress note titles the step of the calls after it; the live step shows its
+    /// last three trace rows, quiet, with a command's label as its verb; a finished one
+    /// folds to its line.
+    #[test]
+    fn steps_title_quiet_tool_rows_and_fold() {
+        let mut tui = TuiSession::new(&snapshot(), options());
+        tui.apply(&Event::ItemCommitted(item(
+            Origin::User,
+            Message::user_text("fix the parser test"),
+        )));
+        tui.apply(&Event::TurnStarted { turn: 1 });
+        note(
+            &mut tui,
+            0,
+            "Checking the lexer's comment handling. It may drop tokens.",
+        );
+        for (n, title) in [
+            "read src/lexer.rs",
+            "grep comment src",
+            "read src/token.rs",
+            "glob src/*.rs",
+        ]
+        .iter()
+        .enumerate()
+        {
+            tool(&mut tui, &format!("c{n}"), title, None, true);
+        }
+        tool(
+            &mut tui,
+            "c9",
+            "bash cargo test parser",
+            Some("Run the parser tests"),
+            false,
+        );
+        let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        let s = screen(&term);
+        assert!(
+            s.contains("  ● Checking the lexer's comment handling"),
+            "{s}"
+        );
+        assert!(s.contains("live"), "{s}");
+        // The note says more than its title: shown whole while the step is live.
+        assert!(s.contains("It may drop tokens."), "{s}");
+        // The last three rows only.
+        assert!(!s.contains("src/lexer.rs"), "{s}");
+        assert!(s.contains("  │ ✓ read  src/token.rs · exit 0"), "{s}");
+        assert!(s.contains("  │ ✓ glob  src/*.rs"), "{s}");
+        assert!(
+            s.contains("  │ ◌ Run the parser tests  cargo test parser"),
+            "{s}"
+        );
+        // The trace is quiet.
+        let quiet = tui.app.pal.quiet().fg;
+        let row = s.lines().position(|l| l.contains("src/token.rs")).unwrap();
+        let col = s
+            .lines()
+            .nth(row)
+            .unwrap()
+            .chars()
+            .position(|c| c == 's')
+            .unwrap();
+        assert_eq!(
+            term.backend().buffer()[(col as u16, row as u16)].fg,
+            quiet.unwrap()
+        );
+
+        // Done: the step folds to its line, with its meta.
+        tui.apply(&Event::ToolFinished {
+            call: "c9".into(),
+            summary: ToolSummary {
+                ok: true,
+                title: "bash cargo test parser".into(),
+                elapsed_ms: 8000,
+                ..Default::default()
+            },
+        });
+        tui.apply(&Event::BlockStart {
+            index: 1,
+            kind: BlockKind::Text,
+            note: false,
+        });
+        tui.apply(&Event::TextDelta {
+            index: 1,
+            text: "The comment token came after the newline.".into(),
+        });
+        tui.apply(&Event::TurnFinished {
+            reason: StopReason::EndTurn,
+            stats: TurnStats::default(),
+        });
+        term.draw(|f| tui.draw(f)).unwrap();
+        let s = screen(&term);
+        assert!(
+            s.contains("  ○ Checking the lexer's comment handling"),
+            "{s}"
+        );
+        assert!(s.contains("5 actions · 0:08"), "{s}");
+        assert!(!s.contains("│ ✓"), "folded: {s}");
+        assert!(!s.contains("It may drop tokens."), "{s}");
+        assert!(
+            s.contains("The comment token came after the newline."),
+            "{s}"
+        );
+        // Ctrl+O opens the last call wherever it is.
+        tui.on_key(
+            KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL),
+            &Sent::default(),
+        );
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert!(
+            screen(&term).contains("│ ✓ Run the parser tests"),
+            "{}",
+            screen(&term)
+        );
+    }
+
+    /// Text before calls stays prose and titles their step; calls with no narration are
+    /// titled from what they did; a failed step's node is a cross.
+    #[test]
+    fn steps_without_notes_and_a_failed_step() {
+        let mut tui = TuiSession::new(&snapshot(), options());
+        tui.apply(&Event::TurnStarted { turn: 1 });
+        tui.apply(&Event::ItemCommitted(item(
+            Origin::Assistant,
+            Message::new(
+                Role::Assistant,
+                vec![ContentBlock::Text {
+                    text: "I'll look at the **lexer** first. Then the tests.".into(),
+                }],
+            ),
+        )));
+        tool(&mut tui, "c1", "read src/lexer.rs", None, true);
+        tui.apply(&Event::ToolStarted {
+            call: "c2".into(),
+            name: "bash".into(),
+            title: "bash cargo test".into(),
+            label: None,
+        });
+        tui.apply(&Event::ToolFinished {
+            call: "c2".into(),
+            summary: ToolSummary {
+                ok: false,
+                title: "bash cargo test".into(),
+                detail: Some("exit 101".into()),
+                ..Default::default()
+            },
+        });
+        tui.apply(&Event::TurnFinished {
+            reason: StopReason::EndTurn,
+            stats: TurnStats::default(),
+        });
+        let mut term = Terminal::new(TestBackend::new(90, 20)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        let s = screen(&term);
+        assert!(
+            s.contains("● I'll look at the lexer first. Then the tests."),
+            "{s}"
+        );
+        assert!(s.contains("  ✗ I'll look at the lexer first"), "{s}");
+        assert!(s.contains("2 actions"), "{s}");
+        let row = s.lines().position(|l| l.contains("  ✗ I'll")).unwrap();
+        assert_eq!(
+            term.backend().buffer()[(2, row as u16)].fg,
+            tui.app.pal.error_quiet().fg.unwrap()
+        );
+    }
+
+    /// The approval card asks in the command's label when it has one.
+    #[test]
+    fn a_labelled_command_asks_in_its_words() {
+        let mut tui = TuiSession::new(&snapshot(), options());
+        tui.apply(&Event::TurnStarted { turn: 1 });
+        tool(
+            &mut tui,
+            "c1",
+            "bash cargo test",
+            Some("Run the parser tests"),
+            false,
+        );
+        tui.apply(&approval(1, Vec::new(), &[], None));
+        let mut term = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        let s = screen(&term);
+        assert!(s.contains(" Run the parser tests? "), "{s}");
+        assert!(s.contains("$ cargo test"), "{s}");
+        assert!(
+            s.contains("│ ◆ Run the parser tests  cargo test · waiting for approval"),
+            "{s}"
+        );
+    }
+
+    /// The status line says how much of the last turn's prompt was cached.
+    #[test]
+    fn the_status_line_says_the_cached_share() {
+        let mut tui = TuiSession::new(&snapshot(), options());
+        let mut term = Terminal::new(TestBackend::new(100, 12)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert!(status_line(&term).contains(" · cached 17.9K"));
+        tui.apply(&Event::TurnStarted { turn: 1 });
+        tui.apply(&Event::TurnFinished {
+            reason: StopReason::EndTurn,
+            stats: TurnStats {
+                cached_pct: Some(97),
+                ..Default::default()
+            },
+        });
+        term.draw(|f| tui.draw(f)).unwrap();
+        let status = status_line(&term);
+        assert!(status.contains("18.2K/65.5K 28% · 97 % cached"), "{status}");
+        assert!(!status.contains("cached 17.9K"), "{status}");
+    }
+
+    /// While a turn runs the activity line shows the working light: the mark's bars with
+    /// the dot moving along the lower bar, in accent; the diamond while it waits.
+    #[test]
+    fn the_working_light_moves() {
+        let mut tui = TuiSession::new(&snapshot(), options());
+        tui.app.ascii = false;
+        tui.apply(&Event::TurnStarted { turn: 1 });
+        let mut term = Terminal::new(TestBackend::new(80, 12)).unwrap();
+        let mut seen = Vec::new();
+        for _ in 0..8 {
+            term.draw(|f| tui.draw(f)).unwrap();
+            let row = screen(&term).lines().nth(7).unwrap().to_string();
+            assert!(row.contains("esc to stop"), "{row}");
+            let light: String = row.chars().skip(2).take(5).collect();
+            seen.push(light);
+            tui.tick();
+        }
+        assert!(seen[0].starts_with('⡭'), "{seen:?}");
+        assert!(seen.iter().any(|l| l != &seen[0]), "it moves: {seen:?}");
+        tui.apply(&approval(1, Vec::new(), &[], None));
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert!(screen(&term).lines().nth(7).unwrap().starts_with("  ◆ "));
+    }
+
+    fn intro_env() -> intro::Env {
+        intro::Env {
+            fps: intro::FPS,
+            ascii: false,
+        }
+    }
+
+    fn buffer(term: &Terminal<TestBackend>) -> ratatui::buffer::Buffer {
+        term.backend().buffer().clone()
+    }
+
+    /// The launch: 60 frames, the mark docked at the top left before the reveal, and its
+    /// last frame the interface itself; then it is over.
+    #[test]
+    fn the_intro_plays_sixty_frames_and_ends_on_the_interface() {
+        let mut tui = TuiSession::new(&snapshot(), options());
+        tui.app.ascii = false;
+        assert!(tui.start_intro_with(80, 24, intro_env()));
+        assert_eq!(
+            tui.intro_interval(),
+            Some(Duration::from_secs_f64(1.0 / 30.0))
+        );
+        let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let mut frames = 0;
+        let mut docked = None;
+        loop {
+            term.draw(|f| tui.draw(f)).unwrap();
+            frames += 1;
+            let intro = tui.app.intro.as_mut().unwrap();
+            assert!(intro.writes() <= intro::MAX_WRITES);
+            if !intro.over_interface() {
+                docked = Some(screen(&term));
+            }
+            if !intro.step() {
+                break;
+            }
+        }
+        assert_eq!(frames, 60);
+        let docked = docked.unwrap();
+        let top = docked.lines().next().unwrap();
+        assert!(
+            top.starts_with(' ') && top[1..].starts_with(|c: char| c != ' '),
+            "{docked}"
+        );
+        assert!(top.contains("low"), "{docked}");
+        let last = buffer(&term);
+        assert!(
+            last.content
+                .iter()
+                .all(|c| !c.modifier.contains(ratatui::style::Modifier::DIM))
+        );
+        // The clock ends it; the interface is what the last frame showed.
+        assert!(!tui.intro_at(Duration::from_millis(2000)));
+        assert!(!tui.intro_live());
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert_eq!(buffer(&term), last, "the last frame is the interface");
+        assert!(screen(&term).starts_with(" ⠭⠭⠭⠤⠤◦ low "));
+        // The reveal's first frames are dim.
+        let mut tui2 = TuiSession::new(&snapshot(), options());
+        tui2.start_intro_with(80, 24, intro_env());
+        assert!(tui2.intro_at(Duration::from_millis(1920)));
+        term.draw(|f| tui2.draw(f)).unwrap();
+        assert!(
+            buffer(&term)[(5, 0)]
+                .modifier
+                .contains(ratatui::style::Modifier::DIM)
+        );
+        // Over SSH: 30 frames, the same length.
+        let mut tui3 = TuiSession::new(&snapshot(), options());
+        tui3.start_intro_with(
+            80,
+            24,
+            intro::Env {
+                fps: intro::FPS_SSH,
+                ascii: false,
+            },
+        );
+        assert_eq!(tui3.app.intro.as_ref().unwrap().frames(), 30);
+        assert!(tui3.intro_at(Duration::from_millis(1990)));
+        assert!(!tui3.intro_at(Duration::from_millis(2000)));
+    }
+
+    /// A key mid-launch ends it at once and reaches the message box; Esc, Enter and Space
+    /// only end it; a paste ends it and is typed; a click only ends it.
+    #[test]
+    fn a_key_mid_intro_reaches_the_composer() {
+        let sent = Sent::default();
+        let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let mut tui = TuiSession::new(&snapshot(), options());
+        tui.start_intro_with(80, 24, intro_env());
+        assert!(tui.intro_at(Duration::from_millis(600)));
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert!(
+            !screen(&term).contains("Ask LOW anything"),
+            "the dots, not the interface"
+        );
+        tui.on_key(key(KeyCode::Char('h')), &sent);
+        assert!(!tui.intro_live());
+        tui.on_key(key(KeyCode::Char('i')), &sent);
+        assert_eq!(tui.draft(), "hi");
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert!(screen(&term).contains("hi"), "{}", screen(&term));
+        for spent in [KeyCode::Esc, KeyCode::Enter, KeyCode::Char(' ')] {
+            tui.start_intro_with(80, 24, intro_env());
+            tui.on_key(key(spent), &sent);
+            assert!(!tui.intro_live());
+            assert_eq!(tui.draft(), "hi", "{spent:?} is spent on the launch");
+        }
+        assert!(sent.0.borrow().is_empty(), "Enter sent nothing");
+        tui.start_intro_with(80, 24, intro_env());
+        tui.on_paste(" there");
+        assert!(!tui.intro_live());
+        assert_eq!(tui.draft(), "hi there");
+        tui.start_intro_with(80, 24, intro_env());
+        tui.on_mouse(wheel(MouseEventKind::ScrollUp), &sent);
+        assert!(!tui.intro_live());
+        // A release is not a key.
+        tui.start_intro_with(80, 24, intro_env());
+        let mut release = key(KeyCode::Char('x'));
+        release.kind = KeyEventKind::Release;
+        tui.on_key(release, &sent);
+        assert!(tui.intro_live());
+        tui.end_intro();
+        assert!(!tui.intro_live());
+        assert_eq!(tui.draft(), "hi there");
+    }
+
+    /// Below 64 x 20 the header's mark types in over 6 frames; below 40 x 12, nothing.
+    #[test]
+    fn the_mini_and_none_forms_by_size() {
+        let mut tui = TuiSession::new(&snapshot(), options());
+        tui.app.ascii = false;
+        assert!(tui.start_intro_with(50, 15, intro_env()));
+        let mut term = Terminal::new(TestBackend::new(50, 15)).unwrap();
+        let mut tops = Vec::new();
+        loop {
+            term.draw(|f| tui.draw(f)).unwrap();
+            tops.push(screen(&term).lines().next().unwrap().to_string());
+            if !tui.app.intro.as_mut().unwrap().step() {
+                break;
+            }
+        }
+        assert_eq!(tops.len(), intro::MINI_FRAMES);
+        assert!(tops[0].starts_with(" ⠭⠭   "), "{tops:#?}");
+        assert!(tops[2].starts_with(" ⠭⠭⠭⠤⠤ "), "{tops:#?}");
+        assert!(tops[5].starts_with(" ⠭⠭⠭⠤⠤◦ low "), "{tops:#?}");
+        // The rest of the interface is there all along.
+        assert!(screen(&term).contains("Ask LOW anything"));
+        let last = buffer(&term);
+        tui.end_intro();
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert_eq!(buffer(&term), last);
+        // ASCII types `=-o low`.
+        tui.app.ascii = true;
+        tui.start_intro_with(
+            50,
+            15,
+            intro::Env {
+                fps: intro::FPS,
+                ascii: true,
+            },
+        );
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert!(screen(&term).starts_with(" =      "), "{}", screen(&term));
+        // Too small: nothing plays.
+        let mut tui = TuiSession::new(&snapshot(), options());
+        for (w, h) in [(39, 30), (120, 11), (20, 8)] {
+            assert!(!tui.start_intro_with(w, h, intro_env()), "{w}x{h}");
+            assert!(!tui.intro_live());
+        }
+        // The full launch from 64 x 20.
+        assert!(tui.start_intro_with(64, 20, intro_env()));
+        assert_eq!(tui.app.intro.as_ref().unwrap().form(), intro::Form::Full);
     }
 
     #[test]

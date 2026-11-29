@@ -3,6 +3,7 @@
 use crate::app::{App, Modal};
 use crate::style::Palette;
 use low_types::{Level, Pending, PreviewKind, TodoStatus};
+use low_view::group::{self, Narration, StepRow, StepState, ToolState};
 use low_view::markdown::{BlockKind, MdBlock};
 use low_view::{Cell, CellKind, Phase};
 use ratatui::Frame;
@@ -11,8 +12,6 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
-
-const SPINNER: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 /// Greedy word wrap that keeps span styles.
 pub fn wrap(
@@ -228,12 +227,312 @@ fn diff_line(line: &str, pal: &Palette) -> Style {
     }
 }
 
+// ---------------------------------------------------------------------------------------
+// Steps (ui-spec.md 5.20): the prose stays as it is; what the agent did recedes into titled
+// steps. A finished step is one line; the live one shows its last trace rows, quiet.
+
+/// The line of a step, drawn before the step's first cell.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Head {
+    pub title: String,
+    /// "3 actions · 0:08", "live · 2 of 5".
+    pub meta: String,
+    pub state: StepState,
+    /// The row before is a step of the same answer: no blank line between them.
+    pub after_step: bool,
+}
+
+/// How a cell is drawn among the steps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Body {
+    /// As itself: the user's message, prose, a notice, a report, a divider.
+    Own,
+    /// A trace row of a step: a tool call or reasoning, quiet, under the step's line;
+    /// `waiting` when the call waits for approval.
+    Trace { waiting: bool },
+    /// A step's note, whole, under its line (it says more than the title).
+    Note,
+    /// Not drawn: under a folded step, or a note its step's line already says.
+    Hidden,
+}
+
+/// Where a cell sits among the steps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    /// The cell is its step's first: the step's line comes before it.
+    pub head: Option<Head>,
+    pub body: Body,
+}
+
+impl Place {
+    pub const OWN: Place = Place {
+        head: None,
+        body: Body::Own,
+    };
+}
+
+/// Each cell's place among the steps of `low_view::group::steps`. A finished step folds to
+/// its line; a live one shows its last `limits.trace_live_rows` rows; a call opened with
+/// Ctrl+O shows wherever it is.
+pub fn places(
+    cells: &[Cell],
+    first_pending: Option<&Pending>,
+    busy: bool,
+    todos: &[low_types::Todo],
+) -> Vec<Place> {
+    let chip = group::todo_chip(todos);
+    let mut out = vec![Place::OWN; cells.len()];
+    let mut after_step = false;
+    for row in group::steps(cells, first_pending, busy) {
+        let step = match row {
+            StepRow::Cell(_) => {
+                after_step = false;
+                continue;
+            }
+            StepRow::Step(step) => step,
+        };
+        let live = step.state.is_live();
+        let shown = if live { step.live_rows() } else { &[] };
+        for &i in &step.cells {
+            out[i].body = if shown.contains(&i) || cells[i].expanded {
+                Body::Trace {
+                    waiting: cells[i].kind == CellKind::Tool
+                        && group::tool_state(&cells[i], first_pending) == ToolState::Waiting,
+                }
+            } else {
+                Body::Hidden
+            };
+        }
+        let mut first = step.cells.first().copied();
+        if let Some(Narration::Note(n)) = step.narration {
+            // The whole note, when it says more than the title: while the step is live,
+            // or when there is nothing else under it.
+            let more = cells[n].text.trim().chars().count() > step.title.chars().count() + 1;
+            out[n].body = if more && (live || step.actions == 0) {
+                Body::Note
+            } else {
+                Body::Hidden
+            };
+            first = Some(first.map_or(n, |f| f.min(n)));
+        }
+        let Some(first) = first else { continue };
+        let meta = if step.actions == 0 && !live {
+            String::new()
+        } else {
+            step.meta(if live { chip } else { None })
+        };
+        out[first].head = Some(Head {
+            title: step.title.clone(),
+            meta,
+            state: step.state,
+            after_step,
+        });
+        after_step = true;
+    }
+    out
+}
+
+/// A step's line: its node (filled `accent` while live, a ring when done, a cross in
+/// `error_quiet` when its last call failed), its title, its meta at the right.
+fn head_lines(head: &Head, width: usize, pal: &Palette, out: &mut Vec<Line<'static>>) {
+    if !head.after_step {
+        out.push(Line::from(""));
+    }
+    let (node, node_style, title_style) = match head.state {
+        StepState::Live | StepState::Waiting => ("●", pal.accent(), pal.text()),
+        StepState::Done => ("○", pal.muted(), pal.muted()),
+        StepState::Failed => ("✗", pal.error_quiet(), pal.muted()),
+    };
+    let lead = format!("  {node} ");
+    let meta_w = if head.meta.is_empty() {
+        0
+    } else {
+        head.meta.width() + 2
+    };
+    // The meta goes first when space is short.
+    let (title, meta) = if lead.width() + head.title.width() + meta_w <= width {
+        (head.title.clone(), true)
+    } else if width > lead.width() + meta_w + 12 {
+        (clip(&head.title, width - lead.width() - meta_w), true)
+    } else {
+        (clip(&head.title, width.saturating_sub(lead.width())), false)
+    };
+    let mut spans = vec![s(lead.clone(), node_style), s(title.clone(), title_style)];
+    if meta && meta_w > 0 {
+        let pad = width.saturating_sub(lead.width() + title.width() + head.meta.width());
+        let meta_style = if head.state.is_live() {
+            pal.muted()
+        } else {
+            pal.quiet()
+        };
+        spans.push(s(" ".repeat(pad.max(2)), pal.text()));
+        spans.push(s(head.meta.clone(), meta_style));
+    }
+    out.push(Line::from(spans));
+}
+
+/// The rail before a trace row: it joins the row to its step's line.
+const RAIL: &str = "  │ ";
+/// Under a trace row: its output.
+const RAIL_OUT: &str = "  │     ";
+
+/// A tool call as a trace row: its state's glyph, its verb (or the command's label), its
+/// argument, quiet, and its details; while it streams or when opened (Ctrl+O), its output.
+fn trace_tool(
+    cell: &Cell,
+    waiting: bool,
+    width: usize,
+    pal: &Palette,
+    out: &mut Vec<Line<'static>>,
+) {
+    let state = match group::tool_state(cell, None) {
+        ToolState::Running if waiting => ToolState::Waiting,
+        state => state,
+    };
+    let (glyph, gs) = match state {
+        ToolState::Running => ("◌", pal.accent()),
+        ToolState::Waiting => ("◆", pal.warning()),
+        ToolState::Done => ("✓", pal.success_quiet()),
+        ToolState::Failed => ("✗", pal.error_quiet()),
+        ToolState::Denied | ToolState::Stopped => ("–", pal.muted()),
+    };
+    let (verb, arg) = group::verb_and_argument(&cell.title);
+    let label = cell
+        .label
+        .as_deref()
+        .map(str::trim)
+        .filter(|l| !l.is_empty());
+    let verb = label.unwrap_or(verb).to_string();
+    let details = match state {
+        ToolState::Running => String::new(),
+        _ => group::tool_details(cell, state, 0.0),
+    };
+    let lead = format!("{RAIL}{glyph} ");
+    let used = lead.width() + verb.width();
+    let tail = if details.is_empty() {
+        String::new()
+    } else {
+        format!(" · {details}")
+    };
+    let room = width.saturating_sub(used + 2 + tail.width());
+    let mut spans = vec![
+        s(RAIL, pal.border_subtle()),
+        s(format!("{glyph} "), gs),
+        s(verb, pal.tool().add_modifier(Modifier::BOLD)),
+    ];
+    if !arg.is_empty() && room >= 4 {
+        spans.push(s(format!("  {}", clip(arg, room)), pal.quiet()));
+    }
+    let detail_style = if state == ToolState::Waiting {
+        pal.warning()
+    } else {
+        pal.muted()
+    };
+    spans.push(s(clip(&tail, width.saturating_sub(used)), detail_style));
+    out.push(Line::from(spans));
+    output_lines(cell, width, pal, RAIL_OUT, out);
+}
+
+/// A tool's output under its row: the last lines while it streams, the last 60 opened.
+fn output_lines(
+    cell: &Cell,
+    width: usize,
+    pal: &Palette,
+    prefix: &'static str,
+    out: &mut Vec<Line<'static>>,
+) {
+    let show = if cell.expanded {
+        60
+    } else if cell.streaming {
+        4
+    } else {
+        0
+    };
+    if show == 0 || cell.text.is_empty() {
+        return;
+    }
+    let rail = || s(prefix, pal.border_subtle());
+    let lines: Vec<&str> = cell.text.lines().collect();
+    let start = lines.len().saturating_sub(show);
+    if start > 0 {
+        out.push(Line::from(vec![
+            rail(),
+            s(format!("… {start} earlier lines"), pal.quiet()),
+        ]));
+    }
+    let edit = cell.title.starts_with("edit") || cell.title.starts_with("write");
+    for l in &lines[start..] {
+        let st = if edit { diff_line(l, pal) } else { pal.quiet() };
+        let room = width.saturating_sub(prefix.width()).max(10);
+        let clipped: String = untab(l.to_string()).chars().take(room).collect();
+        out.push(Line::from(vec![rail(), s(clipped, st)]));
+    }
+}
+
+/// Reasoning as a trace row: "thought 6 s" (or its words while it streams), and its text
+/// under it when reasoning is shown.
+fn trace_thinking(
+    cell: &Cell,
+    width: usize,
+    pal: &Palette,
+    show_thinking: bool,
+    out: &mut Vec<Line<'static>>,
+) {
+    let words = cell.text.split_whitespace().count();
+    let what = if cell.streaming {
+        format!("thinking… {words} words")
+    } else {
+        match cell.elapsed_ms {
+            Some(ms) if ms >= 1000 => format!("thought {}", low_view::format::took(ms)),
+            _ => format!("thought · {words} words"),
+        }
+    };
+    out.push(Line::from(vec![
+        s(RAIL, pal.border_subtle()),
+        s(format!("∴ {what}"), pal.quiet()),
+    ]));
+    if show_thinking && !cell.text.trim().is_empty() {
+        out.extend(wrap(
+            vec![s(cell.text.trim().to_string(), pal.quiet())],
+            width,
+            vec![s(RAIL_OUT, pal.border_subtle())],
+            vec![s(RAIL_OUT, pal.border_subtle())],
+        ));
+    }
+}
+
+/// A cell's lines at `width`, drawn as its place among the steps says.
 pub fn cell_lines(
     cell: &Cell,
     width: u16,
     pal: &Palette,
     show_thinking: bool,
+    place: &Place,
 ) -> Vec<Line<'static>> {
+    let w = width as usize;
+    let mut out: Vec<Line<'static>> = Vec::new();
+    if let Some(head) = &place.head {
+        head_lines(head, w, pal, &mut out);
+    }
+    match place.body {
+        Body::Own => out.extend(own_lines(cell, width, pal, show_thinking)),
+        Body::Hidden => {}
+        Body::Note => out.extend(wrap(
+            vec![s(cell.text.trim().to_string(), pal.quiet())],
+            w,
+            vec![s("    ", pal.quiet())],
+            vec![s("    ", pal.quiet())],
+        )),
+        Body::Trace { .. } if cell.kind == CellKind::Thinking => {
+            trace_thinking(cell, w, pal, show_thinking, &mut out)
+        }
+        Body::Trace { waiting } => trace_tool(cell, waiting, w, pal, &mut out),
+    }
+    out
+}
+
+/// A cell drawn as itself, outside any step.
+fn own_lines(cell: &Cell, width: u16, pal: &Palette, show_thinking: bool) -> Vec<Line<'static>> {
     let width = width as usize;
     let mut out: Vec<Line<'static>> = Vec::new();
     match cell.kind {
@@ -440,6 +739,7 @@ struct Wrapped {
     version: u64,
     width: u16,
     show: bool,
+    place: Place,
     lines: Vec<Line<'static>>,
 }
 
@@ -460,21 +760,31 @@ impl RenderCache {
     }
 
     /// Bring every cell up to date (only changed cells are wrapped again) and recount.
-    pub fn sync(&mut self, cells: &[Cell], width: u16, pal: &Palette, show: bool) {
+    /// `places` says where each cell sits among the steps (`Place::OWN` past its end).
+    pub fn sync(
+        &mut self,
+        cells: &[Cell],
+        places: &[Place],
+        width: u16,
+        pal: &Palette,
+        show: bool,
+    ) {
         self.cells.truncate(cells.len());
         self.cells.resize_with(cells.len(), || None);
         self.starts.clear();
         let mut at = 0;
-        for (slot, cell) in self.cells.iter_mut().zip(cells) {
-            let fresh = slot
-                .as_ref()
-                .is_some_and(|w| w.version == cell.version && w.width == width && w.show == show);
+        for (i, (slot, cell)) in self.cells.iter_mut().zip(cells).enumerate() {
+            let place = places.get(i).unwrap_or(&Place::OWN);
+            let fresh = slot.as_ref().is_some_and(|w| {
+                w.version == cell.version && w.width == width && w.show == show && w.place == *place
+            });
             if !fresh {
                 *slot = Some(Wrapped {
                     version: cell.version,
                     width,
                     show,
-                    lines: cell_lines(cell, width, pal, show),
+                    place: place.clone(),
+                    lines: cell_lines(cell, width, pal, show, place),
                 });
             }
             self.starts.push(at);
@@ -547,6 +857,20 @@ fn fmt_k(n: u32) -> String {
 }
 
 pub fn draw(f: &mut Frame, app: &mut App) {
+    // The launch (ui-spec.md 6.14): over the interface, or on its own.
+    if let Some(intro) = app.intro.take() {
+        if intro.over_interface() {
+            draw_ui(f, app);
+        }
+        intro.paint(f.buffer_mut(), &app.pal);
+        app.intro = Some(intro);
+        return;
+    }
+    draw_ui(f, app);
+}
+
+/// The interface: header, transcript, activity, composer, status line and what is open.
+fn draw_ui(f: &mut Frame, app: &mut App) {
     let area = f.area();
     f.render_widget(Block::new().style(app.pal.base()), area);
     let composer_rows = {
@@ -728,10 +1052,34 @@ fn draw_todos(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
+/// The working light (ui-spec.md 5.9): the mark's bars with the dot gliding along the
+/// lower bar and back every `motion.working_ms`; `◆` in `warning` while it waits for the
+/// user. In ASCII a turning bar.
+fn working_light(app: &App) -> Vec<Span<'static>> {
+    let pal = &app.pal;
+    if app.state.phase == Phase::Waiting || !app.state.pending.is_empty() {
+        return vec![s("  ◆ ", pal.warning())];
+    }
+    if app.ascii {
+        let turn = ["|", "/", "-", "\\"][app.spinner % 4];
+        return vec![s(format!("  {turn} "), pal.accent())];
+    }
+    // The spinner counts ticks of about 100 ms.
+    let elapsed = app.spinner as f32 / 10.0;
+    let phase = low_view::motion::working_phase(low_view::motion::Tier::Full, elapsed);
+    let (cells, at) = crate::mark::working(crate::mark::CELLS, phase);
+    let mut out = vec![s("  ", pal.text())];
+    for (i, c) in cells.chars().enumerate() {
+        let st = if i == at { pal.accent() } else { pal.muted() };
+        out.push(s(c.to_string(), st));
+    }
+    out.push(s(" ", pal.text()));
+    out
+}
+
 fn draw_activity(f: &mut Frame, app: &App, area: Rect) {
     let pal = &app.pal;
     let st = &app.state;
-    let spin = SPINNER[app.spinner % SPINNER.len()];
     let secs = st.phase_since.elapsed().as_secs();
     let line = if !st.busy {
         Line::from(s(
@@ -762,11 +1110,10 @@ fn draw_activity(f: &mut Frame, app: &App, area: Rect) {
             Phase::Waiting => "waiting for you".to_string(),
             Phase::Idle => String::new(),
         };
-        Line::from(vec![
-            s(format!("  {spin} "), pal.accent()),
-            s(text, pal.muted()),
-            s("   esc to stop", pal.muted()),
-        ])
+        let mut spans = working_light(app);
+        spans.push(s(text, pal.muted()));
+        spans.push(s("   esc to stop", pal.muted()));
+        Line::from(spans)
     };
     f.render_widget(Paragraph::new(line), area);
 }
@@ -841,11 +1188,15 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
             mstyle,
         ),
     ];
-    if m.cached_prefix > 0 {
-        spans.push(s(
+    // The last turn's share of its prompt read from the cache ("97 % cached"); before a
+    // turn has said, what the server holds.
+    match app.state.last_turn.as_ref().and_then(|t| t.cached_pct) {
+        Some(pct) => spans.push(s(format!(" · {}", cached_words(pct)), pal.muted())),
+        None if m.cached_prefix > 0 => spans.push(s(
             format!(" · cached {}", fmt_k(m.cached_prefix)),
             pal.muted(),
-        ));
+        )),
+        None => {}
     }
     if let Some(t) = &app.state.last_timings {
         if let Some(r) = t.read_tps() {
@@ -881,6 +1232,11 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         }
     }
     f.render_widget(Paragraph::new(Line::from(spans)).style(pal.surface()), area);
+}
+
+/// A turn's cached share as the status line says it: "97 % cached".
+pub fn cached_words(pct: u8) -> String {
+    format!("{pct} % cached")
 }
 
 /// The title of the engine's `/usage` report (`Event::Report`).
@@ -1009,17 +1365,22 @@ fn draw_pending(f: &mut Frame, app: &App, body: Rect, p: &Pending) {
                 keys.push("[esc] stop".into());
                 keys.join("   ")
             };
-            (
-                format!(
-                    " {} ",
-                    if is_plan {
-                        r.title.clone()
-                    } else {
-                        format!("Allow {}?", r.title)
-                    }
-                ),
-                footer,
-            )
+            // A command the model labelled asks in its words: "Run the parser tests?"
+            let label = app
+                .state
+                .cells
+                .iter()
+                .rev()
+                .find(|c| c.call.as_deref() == Some(r.call.id.as_str()))
+                .and_then(|c| c.label.as_deref())
+                .map(str::trim)
+                .filter(|l| !l.is_empty());
+            let question = match label {
+                _ if is_plan => r.title.clone(),
+                Some(l) => format!("{}?", l.trim_end_matches(['.', '?'])),
+                None => format!("Allow {}?", r.title),
+            };
+            (format!(" {question} "), footer)
         }
         Pending::Ask(q) => {
             lines.extend(wrap(
@@ -1328,7 +1689,7 @@ mod tests {
         });
         let cell = st.cells.last().unwrap().clone();
         let pal = Palette::new(low_view::theme::low_dark());
-        let t = text(&cell_lines(&cell, 64, &pal, false));
+        let t = text(&cell_lines(&cell, 64, &pal, false, &Place::OWN));
         // A blank line, the title, then one line for each of the report's.
         assert_eq!(t.len(), 2 + 4);
         assert_eq!(t[1], "  Usage");

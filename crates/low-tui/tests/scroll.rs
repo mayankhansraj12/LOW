@@ -465,10 +465,12 @@ fn fuzz(seed: u64, steps: usize) {
                 after[area.y as usize], before[area.y as usize],
                 "I2: the top line changed ({ctx})"
             );
+            // Signed: a live step folds when the answer starts, so what is below can
+            // shrink as well as grow.
             assert_eq!(
-                now.below - view.below,
-                now.total - view.total,
-                "I3: the label grows by what arrived ({ctx})"
+                now.below as i64 - view.below as i64,
+                now.total as i64 - view.total as i64,
+                "I3: the label changes by what changed below ({ctx})"
             );
         }
 

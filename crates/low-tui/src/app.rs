@@ -128,6 +128,11 @@ pub struct App {
     pub failed: bool,
     /// Keeps the confirmation of Allow everything and lets the engine take the mode.
     pub allow_all: Option<Box<dyn crate::AllowAll>>,
+    /// The launch while it plays (ui-spec.md 6.14).
+    pub intro: Option<crate::intro::Intro>,
+    /// Each cell's place among the steps, and the state they were found for (its
+    /// generation, whether it was busy, how many requests were pending).
+    pub places: (Option<(u64, bool, usize)>, Vec<crate::render::Place>),
 }
 
 impl App {
@@ -181,14 +186,28 @@ impl App {
             ascii: crate::mark::ascii_from_env(|k| std::env::var(k).ok()),
             failed: false,
             allow_all: None,
+            intro: None,
+            places: (None, Vec::new()),
         }
     }
 
-    /// Bring the transcript's wrapped lines up to date at the width last drawn.
+    /// Bring the transcript's wrapped lines up to date at the width last drawn, the steps
+    /// first (once per change of the state).
     pub fn sync_cache(&mut self) {
+        let st = &self.state;
+        let key = (st.generation, st.busy, st.pending.len());
+        if self.places.0 != Some(key) {
+            let places = crate::render::places(&st.cells, st.pending.front(), st.busy, &st.todos);
+            self.places = (Some(key), places);
+        }
         let show = self.state.show_thinking;
-        self.cache
-            .sync(&self.state.cells, self.transcript_width, &self.pal, show);
+        self.cache.sync(
+            &self.state.cells,
+            &self.places.1,
+            self.transcript_width,
+            &self.pal,
+            show,
+        );
     }
 
     /// The window's first line, from the view and the cache as synced. A view held past
