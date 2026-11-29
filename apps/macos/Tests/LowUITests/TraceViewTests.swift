@@ -149,4 +149,30 @@ struct TraceViewTests {
         #expect(!reduced.playing)
         #expect((reduced.lastMs ?? 0) < 400)
     }
+
+    @Test("a change of theme cross-fades the window; with reduced motion it does not")
+    func themeFade() async {
+        for reduced in [false, true] {
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled],
+                backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            var look = Look()
+            look.reduceMotion = reduced
+            let host = NSHostingView(rootView: ThemeFade(look: look))
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            #expect(host.layer?.animation(forKey: kCATransition) == nil)
+            look.palette = .lowLight
+            host.rootView = ThemeFade(look: look)
+            var faded = false
+            for _ in 0..<20 where !faded {
+                host.layoutSubtreeIfNeeded()
+                faded = host.layer?.animation(forKey: kCATransition) != nil
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            #expect(faded == !reduced)
+        }
+    }
 }

@@ -56,6 +56,8 @@ struct LowApp: App {
             RootView(model: model)
                 .environment(launch)
                 .overlay { LaunchOverlay(stage: launch, look: model.look) }
+                // A change of theme cross-fades the window (plan-frontier 1.7 #19).
+                .background { ThemeFade(look: model.look) }
                 // `low://` links (Info.plist registers the scheme).
                 .onOpenURL { model.openLink($0) }
                 .onAppear {
