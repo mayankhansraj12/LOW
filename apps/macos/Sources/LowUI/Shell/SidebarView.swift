@@ -37,13 +37,19 @@ public struct SidebarView: View {
     }
 }
 
-/// The brand row at the top (6.1.1): the mark 20 wide and the wordmark, 36 high, the
-/// mark's hole the app's status light. Its accessible name is "LOW" and its value the light
-/// in words. Seam S2 draws the mark and the word plainly; the MAC lane draws the row of
-/// 6.1.1 with its light, and the launch animation docks into it.
+/// The brand row at the top (6.1.1): the mark 20 wide and the wordmark, drawn from their
+/// paths, 36 high. The mark's hole is the app's status light: a ring at rest (the hole
+/// itself), filled `accent` while a session works, `warning` while one needs the user,
+/// `error` after a failure not yet seen; a change cross-fades in `fast_ms`. Its accessible
+/// name is "LOW" and its value the light in words. The launch animation docks onto it, so
+/// the row hides its own lockup while the launch plays.
 struct BrandRow: View {
     let model: AppModel
     @Environment(\.look) private var look
+    @Environment(LaunchStage.self) private var launch: LaunchStage?
+
+    /// The mark's width in the row.
+    static let markWidth: CGFloat = 20
 
     /// Role, name and value (8.3).
     static func descriptor(_ light: BrandLight) -> A11yDescriptor {
@@ -51,18 +57,56 @@ struct BrandRow: View {
     }
 
     var body: some View {
-        HStack(spacing: Tokens.Space.sp6) {
-            BrandMark()
-                .fill(look.color(.textStrong), style: Brand.fill)
-                .frame(width: 20, height: 20 * Brand.aspect)
-            Text("low")
-                .font(look.font(.uiStrong))
-                .foregroundStyle(look.color(.textStrong))
+        let size = BrandLockup.size(markWidth: Self.markWidth)
+        let light = model.sidebar.brandLight
+        HStack(spacing: 0) {
+            BrandLockupView(light: light)
+                .frame(width: size.width, height: size.height)
+                .onGeometryChange(for: CGRect.self) {
+                    $0.frame(in: .global)
+                } action: {
+                    launch?.dockFrame = $0
+                }
+                .opacity(launch?.playing == true ? 0 : 1)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, Tokens.Space.sp8)
+        .padding(.horizontal, Tokens.Space.sp12)
         .frame(height: 36)
-        .accessibility(Self.descriptor(model.sidebar.brandLight), grouping: .combine)
+        .accessibility(Self.descriptor(light), grouping: .combine)
+    }
+}
+
+/// The lockup in `text_strong` with the light in its hole.
+struct BrandLockupView: View {
+    let light: BrandLight
+    @Environment(\.look) private var look
+
+    /// The light's colour; nil at rest, when the hole shows through.
+    static func role(_ light: BrandLight) -> ColorRole? {
+        switch light {
+        case .rest: nil
+        case .working: .accent
+        case .needsYou: .warning
+        case .failed: .error
+        }
+    }
+
+    var body: some View {
+        let role = Self.role(light)
+        ZStack {
+            BrandLockupShape().fill(look.color(.textStrong), style: Brand.fill)
+            BrandHole()
+                .fill(role.map { look.color($0) } ?? .clear)
+                .animation(look.animation(.fast), value: role)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// The mark's hole in a lockup's frame.
+struct BrandHole: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(ellipseIn: BrandLockup.hole(in: rect))
     }
 }
 

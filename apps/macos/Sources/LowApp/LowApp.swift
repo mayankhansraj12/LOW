@@ -10,8 +10,8 @@ import SwiftUI
 struct LowApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model: AppModel
-    /// The launch animation runs (ui-spec 6.14), over the window from its first frame.
-    @State private var launching: Bool
+    /// The launch animation (ui-spec 6.14), over the window from its first frame.
+    @State private var launch: LaunchStage
     private let selfTest: SelfTest?
 
     init() {
@@ -27,16 +27,26 @@ struct LowApp: App {
             model.sidebar.folderExists = { FileManager.default.fileExists(atPath: $0) }
         }
         _model = State(initialValue: model)
-        // Decided before the host answers (MAC keeps `[app] intro` and `once`'s version in
-        // the defaults); the self-test starts it in its `launch` case.
+        // Decided before the host answers, from `[app] intro` as the app last read it and
+        // the minor version it last played, both kept in the defaults; the self-test starts
+        // it in its `launch` case.
         let version =
             Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
             ?? "0.0"
-        _launching = State(
-            initialValue: LaunchIntro.isDue(
-                setting: nil, seen: nil, version: version, lowMemory: false,
-                selfTest: options.selfTest || options.demo))
-        selfTest = options.selfTest ? SelfTest(model: model, options: options) : nil
+        let defaults = env.defaults
+        let launch = LaunchStage()
+        if LaunchIntro.isDue(
+            setting: defaults.value(String.self, forKey: LaunchKeys.setting),
+            seen: defaults.value(String.self, forKey: LaunchKeys.seen), version: version,
+            lowMemory: false, selfTest: options.selfTest || options.demo)
+        {
+            launch.start()
+        }
+        launch.onPlayed = {
+            defaults.setValue(LaunchIntro.minorVersion(version), forKey: LaunchKeys.seen)
+        }
+        _launch = State(initialValue: launch)
+        selfTest = options.selfTest ? SelfTest(model: model, options: options, launch: launch) : nil
         // Full screen yes, window tabs no (9.2).
         NSWindow.allowsAutomaticWindowTabbing = false
     }
@@ -44,9 +54,8 @@ struct LowApp: App {
     var body: some Scene {
         Window("LOW", id: "main") {
             RootView(model: model)
-                .overlay {
-                    if launching { LaunchOverlay { launching = false } }
-                }
+                .environment(launch)
+                .overlay { LaunchOverlay(stage: launch, look: model.look) }
                 // `low://` links (Info.plist registers the scheme).
                 .onOpenURL { model.openLink($0) }
                 .onAppear {
@@ -55,6 +64,7 @@ struct LowApp: App {
                 }
                 .task {
                     await model.start()
+                    await rememberLaunchSetting()
                     // Once, with the lists loaded: a click that started LOW finds its session.
                     model.startNotifications()
                     if let selfTest {
@@ -74,6 +84,23 @@ struct LowApp: App {
             SettingsRoot(model: model)
                 .environment(\.keymap, model.keymap)
         }
+    }
+}
+
+/// Where the app keeps what decides its next launch animation (`LaunchIntro`).
+enum LaunchKeys {
+    /// `[app] intro` as config.toml had it at the last start.
+    static let setting = "launch.intro"
+    /// The minor version the animation last played in, for `once`.
+    static let seen = "launch.introSeen"
+}
+
+extension LowApp {
+    /// `[app] intro` for the next cold launch, which decides before the host answers.
+    @MainActor private func rememberLaunchSetting() async {
+        guard let config = try? await model.client.settings() else { return }
+        model.env.defaults.setValue(
+            config.value("app.intro")?.stringValue, forKey: LaunchKeys.setting)
     }
 }
 
