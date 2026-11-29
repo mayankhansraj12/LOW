@@ -101,23 +101,26 @@ low usage rebuild [--from-logs]
 
 ```
 Usage, 23 to 29 Nov 2026 · all projects · prices as of 29 Nov 2026 (shipped with LOW)
-Model                      Requests  Read  Cached  Written    Time  Cost
-anthropic/claude-opus-5-5       289  3.2M    3.1M      52K  58 min  $2.45
-chatgpt/gpt-6.2-sol              64  620K    580K      41K  19 min  Plan · ~$0.548
-local/bonsai-2.5-27b             47  1.9M       0      88K   8 min  Local
-openai/gpt-x                     12  120K       0       4K   2 min  no price
-Total                           412  5.9M    3.7M     185K  1 h 27  $2.45 · 12 requests have no price
+Model                      Requests  Input  Cached  Output        Time  Cost
+anthropic/claude-opus-5-5       289   3.3M    3.1M     52K      58 min  $2.45
+chatgpt/gpt-6.2-sol              64   620K    580K     41K      19 min  Plan · ~$0.548
+local/bonsai-2.5-27b             47   1.9M       0     88K       8 min  Local
+openai/gpt-x                     12   120K       0      4K       2 min  no price
+Total                           412   5.9M    3.7M    185K  1 h 27 min  $2.45 · 12 requests have no price
 12 requests have no price: add a [[prices]] row to config.toml (`low usage prices`).
 Included in your ChatGPT plan: 620K read, 41K written · about $0.548 at API prices
 Local: 1.9M read, 88K written
-62 % of input read from cache · 6 avoidable misses · $1.08 re-read
+62 % of input cached · 6 avoidable misses · $1.08 re-read
 ```
 
-"Read" counts every prompt token (fresh, from the cache and written to it); "Cached" is the
-part read from the cache; "Written" is output.
+"Input" counts every input token (uncached, cached and cache writes); "Cached" is the part
+that was cached; "Output" is output, reasoning included. (The plan's and the local lines
+still say "read" and "written" for input and output.)
 
-The cache line is the Usage screen's Cache health card: the share of the range's input read
-from the cache, the requests that missed it, and what reading their prompt again cost at
+The cache line is the Usage screen's Cache health card, in the same words
+(`low_view::usage::cache_health`): the share of the range's input that was cached (cached
+tokens over all input tokens, rounded down), the requests that missed it, and what reading
+their prompt again cost at
 the model's input price (in tokens when no price applies, as on a ChatGPT plan). A range
 with nothing cached or expected to be (a local model) has no cache line.
 
