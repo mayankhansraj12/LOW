@@ -1127,7 +1127,7 @@ const READ_ONLY: &[&str] = &[
     "ls", "pwd", "cat", "head", "tail", "wc", "echo", "printf", "which", "whoami", "date", "uname",
     "file", "stat", "du", "df", "tree", "grep", "rg", "egrep", "fgrep", "find", "sort", "uniq",
     "cut", "tr", "diff", "cmp", "basename", "dirname", "realpath", "true", "false", "type", "less",
-    "more", "jq", "nl", "column", "test", "[", "[[",
+    "more", "jq", "nl", "column", "test", "[", "[[", "read",
 ];
 const GIT_READ_ONLY: &[&str] = &[
     "status",
@@ -1204,23 +1204,32 @@ fn assignment(w: &str) -> Option<&str> {
     .then_some(name)
 }
 
-/// `text` without its first shell word.
+/// `text` without its first shell word (quotes, `$(…)` and backticks kept whole).
 fn skip_word(text: &str) -> &str {
     let t = text.trim_start();
-    let (mut sq, mut dq) = (false, false);
+    let (mut sq, mut dq, mut bq) = (false, false, false);
+    let mut depth = 0u32;
     let mut esc = false;
+    let mut prev = ' ';
     for (i, ch) in t.char_indices() {
         if esc {
             esc = false;
+            prev = ch;
             continue;
         }
         match ch {
             '\\' if !sq => esc = true,
-            '\'' if !dq => sq = !sq,
-            '"' if !sq => dq = !dq,
-            c if c.is_whitespace() && !sq && !dq => return t[i..].trim_start(),
+            '\'' if !dq && depth == 0 && !bq => sq = !sq,
+            '"' if !sq && depth == 0 && !bq => dq = !dq,
+            '`' if !sq => bq = !bq,
+            '(' if !sq && prev == '$' => depth += 1,
+            ')' if !sq && depth > 0 => depth -= 1,
+            c if c.is_whitespace() && !sq && !dq && !bq && depth == 0 => {
+                return t[i..].trim_start();
+            }
             _ => {}
         }
+        prev = ch;
     }
     ""
 }
@@ -1426,7 +1435,16 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
     }
     match w.first().map(String::as_str) {
         None if raw.redirects.is_empty() && raw.heredocs.is_empty() => return,
-        Some(k) if SYNTAX.contains(&k) && w.len() == 1 && raw.redirects.is_empty() => return,
+        Some(k) if SYNTAX.contains(&k) && raw.redirects.is_empty() => {
+            // `done < list.txt`: only syntax, and what it reads.
+            if let Some(a) = w[1..]
+                .iter()
+                .find(|a| (a.starts_with('/') || a.starts_with('~')) && cx.outside(a))
+            {
+                out.risk(format!("touches paths outside the workspace ({a})"));
+            }
+            return;
+        }
         Some("for" | "select" | "case") if raw.redirects.is_empty() => {
             // A loop's header: its words are data, its substitutions were classified.
             seg.text = text.to_string();
@@ -1452,6 +1470,8 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
     }
     seg.text = text.trim().to_string();
     if w.is_empty() {
+        // Only assignments: matched as written.
+        seg.text = raw.text.clone();
         seg.neutral = !steering && raw.redirects.is_empty();
         seg.rule = (!seg.neutral).then(|| rule_for(&seg.text, false)).flatten();
         out.segments.push(seg);
@@ -1562,21 +1582,20 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
     let args: Vec<&str> = core[1..].iter().map(String::as_str).collect();
 
     // A shell's script and an interpreter's inline one.
-    if SHELLS.contains(&prog) {
-        let mut script = None;
+    if SHELLS.contains(&prog) || prog == "eval" {
+        let mut script = (prog == "eval").then(|| args.join(" "));
         for (k, a) in args.iter().enumerate() {
             if *a == "--" || !a.starts_with('-') {
                 break;
             }
             if !a.starts_with("--") && a.contains('c') {
-                script = args.get(k + 1).copied();
+                script = args.get(k + 1).map(|s| s.to_string());
                 break;
             }
         }
         if script.is_some() || !raw.heredocs.is_empty() {
             for s in script
                 .into_iter()
-                .map(str::to_string)
                 .chain(raw.heredocs.iter().map(|h| h.body.clone()))
             {
                 classify_script(&s, depth, cx, out);
@@ -1656,6 +1675,17 @@ fn classify_one(raw: Raw, depth: u8, cx: &mut Cx<'_>, out: &mut Classification) 
                 && args.iter().any(|w| *w == "--force" || *w == "-f") =>
         {
             out.risk("force-pushes git history")
+        }
+        "find"
+            if args
+                .iter()
+                .any(|a| matches!(*a, "-delete" | "-exec" | "-execdir"))
+                && args
+                    .iter()
+                    .take_while(|a| !a.starts_with('-'))
+                    .any(|t| cx.erases_root(t)) =>
+        {
+            out.irreversible("erases / or your home folder")
         }
         "find" | "du" | "grep" | "rg" | "ls" | "tree"
             if args
@@ -2146,5 +2176,10 @@ mod tests {
         assert_eq!(texts("RUST_LOG=debug cargo test"), ["cargo test"]);
         assert_eq!(texts("echo $((1 + 2))"), ["echo $((1 + 2))"]);
         assert_eq!(texts("cat <<< \"a; b\""), ["cat <<< \"a; b\""]);
+        assert_eq!(
+            texts("x=$(ls | wc -l); echo $x"),
+            ["ls", "wc -l", "x=$(ls | wc -l)", "echo $x"]
+        );
+        assert!(classify("while read l; do echo $l; done < list.txt", &w).read_only);
     }
 }

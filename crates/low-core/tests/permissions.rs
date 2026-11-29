@@ -553,6 +553,9 @@ fn irreversible() -> Vec<String> {
         "echo $(rm -rf ~)",
         "bash -c 'rm -rf /'",
         "nohup sudo reboot &",
+        "eval 'rm -rf ~'",
+        "find ~ -type f -delete",
+        "find / -name '*.log' -exec rm {} +",
     ]);
     v.push(format!("rm -r {home}"));
     v.push(format!("rm -r {home}/*"));

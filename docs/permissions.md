@@ -88,7 +88,8 @@ each part on its own.
   their own, up to three deep. `git commit -m "$(cat <<'EOF' … EOF)"` is a `git commit` and a
   `cat`. Only a substitution LOW cannot read, nested deeper, or one that names the program
   to run, is flagged.
-- **A shell's `-c`.** The script of `bash -c '…'` is read as commands.
+- **A shell's `-c`.** The script of `bash -c '…'`, and what `eval` runs, are read as
+  commands.
 - **Neutral parts** need no rule: `cd`, `pushd` and `popd` inside the project, `export
   NAME=…`, `set -…`, `true` and `:`. `cd sub && npm test` asks only about `npm test`, and
   `bash(npm test*)` then allows it. A `cd` out of the project is not neutral, nor is setting
@@ -113,7 +114,8 @@ A short set **cannot be undone**. It asks in every mode, Allow everything includ
 Plan refuses it:
 
 - `rm` of `/`, the home folder or a folder above it, or of everything (`*`) in one of
-  them (`rm -rf ~`, `rm -rf /*`, `cd / && rm -rf *`);
+  them (`rm -rf ~`, `rm -rf /*`, `cd / && rm -rf *`), and `find` deleting from one of
+  them (`find ~ -delete`, `-exec`);
 - `mkfs` (and `mkfs.*`), `dd` to a device (`of=/dev/disk4`), `diskutil`, `fdisk`,
   `parted`;
 - `shutdown`, `reboot`, `halt`, `poweroff`.
