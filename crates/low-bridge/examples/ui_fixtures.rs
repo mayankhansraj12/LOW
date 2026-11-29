@@ -307,9 +307,11 @@ fn term_frame(id: &str) -> Value {
     json!({
         "id": id, "seq": 1, "cols": 80, "rows": 24, "cursor": [2, 21], "full": true,
         "lines": [{"y": 0, "runs": [
-            {"x": 0, "t": " LOW ", "fg": "#8f9dff", "a": 17},
-            {"x": 6, "t": fixtures::DEFAULT_MODEL},
-            {"x": 27, "t": "\u{b7} ~/code/api-server \u{b7} effort medium", "fg": "#9c9cb0"},
+            {"x": 1, "t": "\u{282d}\u{282d}\u{282d}\u{2824}\u{2824}"},
+            {"x": 6, "t": "\u{25e6}", "fg": "#9c9cb0"},
+            {"x": 8, "t": "low", "a": 1},
+            {"x": 13, "t": fixtures::DEFAULT_MODEL},
+            {"x": 34, "t": "\u{b7} ~/code/api-server \u{b7} effort medium", "fg": "#9c9cb0"},
             {"x": 75, "t": " ask ", "fg": "#9c9cb0", "a": 16}
         ]}]
     })

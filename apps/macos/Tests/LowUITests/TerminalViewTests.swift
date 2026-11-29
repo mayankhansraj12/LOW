@@ -367,7 +367,7 @@ struct TerminalViewTests {
             y: 0,
             runs: [
                 TermRun(x: 0, "red", bg: "#ff0000"),
-                TermRun(x: 4, " LOW ", fg: "#00ff00", a: [.reverse, .bold]),
+                TermRun(x: 4, " ask ", fg: "#00ff00", a: [.reverse, .bold]),
                 TermRun(x: 10, "dim", a: .dim), TermRun(x: 14, "it", a: .italic),
                 TermRun(x: 17, "under", a: .underline), TermRun(x: 23, "gone", a: .crossedOut),
                 TermRun(x: 28, "漢"), TermRun(x: 30, "●"),

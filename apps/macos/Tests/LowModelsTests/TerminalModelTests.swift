@@ -88,7 +88,7 @@ struct TerminalModelTests {
         #expect(term.cursor == TermCursor(x: 1, y: 21))
         let lines = term.text.components(separatedBy: "\n")
         #expect(lines.count == 24)
-        #expect(lines[0].hasPrefix(" LOW  local/granite-4.2-3b"))
+        #expect(lines[0].hasPrefix(" ⠭⠭⠭⠤⠤◦ low  local/granite-4.2-3b"))
         #expect(lines[2].hasPrefix("› What does this project do?"))
 
         // Text from an input method; 漢 and 字 take two columns each.
