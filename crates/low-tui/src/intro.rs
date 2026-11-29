@@ -10,7 +10,7 @@
 //! |---|---|---|
 //! | Assemble | 0–1.20 s | `·` below half way, `•` below 0.9, `●` after, with two trailing `·`; `text_disabled` → `text_muted` → `text` |
 //! | Lock | 1.20–1.45 s | Every dot `●`, stepping `text_muted` → `text` → `text_strong`; the hole's ring lights in `accent` half way |
-//! | Dock | 1.45–1.90 s | The mark on a Braille canvas (2 x 4 sub-dots a cell) shrinks to the header's mark on `in_out`; "low" types in beside it |
+//! | Dock | 1.45–1.90 s | On a Braille canvas (2 x 4 sub-dots a cell) each dot glides on `in_out` to its place in the header's mark, the ring into the light; "low" types in beside it; the last tenth holds the header's mark itself |
 //! | Reveal | 1.90–2.00 s | The interface, dim, then normal on the last frame |
 //!
 //! 30 frames a second (15 over SSH), 60 frames (30). Smaller than 64 x 20: the mini form,
