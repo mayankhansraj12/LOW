@@ -49,14 +49,22 @@ public struct InspectorView: View {
                 selection: Binding(get: { model.tab }, set: { model.show($0) }),
                 tabs: InspectorView.tabs(model),
                 iconsOnly: width < Tokens.Layout.inspectorIconTabsBelow)
-            Group {
-                switch model.tab {
-                case .changes: ChangesPanel(model: model, width: width)
-                case .plan: PlanPanel(model: model)
-                case .context: ContextPanel(model: model)
-                case .model: ModelPanel(model: model)
+            // Another tab cross-fades with the one before over `fast_ms` (plan-frontier
+            // 1.7 #13); at once when motion is reduced.
+            ZStack(alignment: .top) {
+                Group {
+                    switch model.tab {
+                    case .changes: ChangesPanel(model: model, width: width)
+                    case .plan: PlanPanel(model: model)
+                    case .context: ContextPanel(model: model)
+                    case .model: ModelPanel(model: model)
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .id(model.tab)
+                .transition(.opacity)
             }
+            .animation(look.animation(.fast), value: model.tab)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .accessibility(
                 TabBar<InspectorTab>.panelDescriptor(InspectorView.label(model.tab)),
