@@ -6,17 +6,18 @@
 //! - Linux: one PNG per size of the `hicolor` theme, named after the app id (`low`).
 //!
 //! Smaller sizes are averaged down from the large one, so there is one file to maintain.
-//! Until the owner supplies that file, [`crate::placeholder`] draws a stand-in.
+//! Without a PNG, [`crate::brandicon`] draws the icon from the brand's geometry, and draws
+//! the two smallest sizes at their own size.
 
+use crate::brandicon;
 use crate::fsx::{megabytes, read, write};
 use crate::ico;
-use crate::placeholder;
 use icns::{IconFamily, IconType, Image, PixelFormat};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
-/// The source image, relative to the repository root. Without it the macOS bundle has
-/// no icon (macOS shows the generic one) and the other packages use the placeholder.
+/// The source image, relative to the repository root. Without it every package uses the
+/// icon [`crate::brandicon`] draws.
 pub const SOURCE: &str = "apps/macos/Support/AppIcon.png";
 
 /// Width and height of the source image, in pixels.
@@ -47,21 +48,29 @@ pub const IMAGES: [(IconType, u32); 10] = [
     (IconType::RGBA32_512x512_2x, 1024),  // ic10
 ];
 
-/// Where the icon comes from: a PNG the owner chose, or the placeholder.
+/// Where the icon comes from: a PNG the owner chose, or the brand's drawing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {
     File(PathBuf),
-    Placeholder,
+    Brand,
 }
 
 impl Source {
     /// `--png` or `LOW_ICON_PNG` when given (it must exist), else [`SOURCE`] when it
-    /// exists, else the placeholder.
+    /// exists, else the brand's drawing.
     pub fn pick(root: &Path, chosen: Option<&Path>) -> Source {
         match chosen {
             Some(path) => Source::File(path.to_path_buf()),
             None if root.join(SOURCE).is_file() => Source::File(root.join(SOURCE)),
-            None => Source::Placeholder,
+            None => Source::Brand,
+        }
+    }
+
+    /// A size drawn at that size instead of averaged down: the brand's 16 and 24 px.
+    pub fn small(&self, size: u32) -> Option<Vec<u8>> {
+        match self {
+            Source::File(_) => None,
+            Source::Brand => brandicon::small(size),
         }
     }
 
@@ -71,14 +80,16 @@ impl Source {
             Source::File(path) => {
                 decode(&read(path)?).map_err(|e| format!("{}: {e}", path.display()))
             }
-            Source::Placeholder => Ok(placeholder::draw(SOURCE_SIZE)),
+            Source::Brand => Ok(brandicon::draw(SOURCE_SIZE)),
         }
     }
 
     pub fn describe(&self) -> String {
         match self {
             Source::File(path) => path.display().to_string(),
-            Source::Placeholder => format!("the placeholder (no {SOURCE} yet)"),
+            Source::Brand => {
+                format!("the brand's drawing, docs/design/brand/mark.toml (no {SOURCE})")
+            }
         }
     }
 }
@@ -89,23 +100,37 @@ pub struct Icons {
     pub ico: Vec<u8>,
     /// One PNG per [`LINUX_SIZES`] entry, in that order.
     pub pngs: Vec<(u32, Vec<u8>)>,
-    /// The source itself as a PNG (the placeholder has no file of its own).
+    /// The source itself as a PNG (the brand's drawing has no file of its own).
     pub source_png: Vec<u8>,
 }
 
 impl Icons {
+    /// Every icon from 1024 x 1024 pixels, each size averaged down from them.
+    #[cfg(test)]
     pub fn render(rgba: &[u8]) -> Result<Icons, String> {
+        Icons::render_with(rgba, &|_| None)
+    }
+
+    /// Every icon of a source: the brand's smallest sizes are drawn at their size.
+    pub fn from_source(source: &Source) -> Result<Icons, String> {
+        Icons::render_with(&source.load()?, &|size| source.small(size))
+    }
+
+    /// Every icon from 1024 x 1024 pixels; a size `small` has pixels for takes those.
+    pub fn render_with(
+        rgba: &[u8],
+        small: &dyn Fn(u32) -> Option<Vec<u8>>,
+    ) -> Result<Icons, String> {
+        let sized = |size: u32| small(size).unwrap_or_else(|| resize(rgba, SOURCE_SIZE, size));
         let pngs = LINUX_SIZES
             .iter()
-            .map(|&size| Ok((size, png(&resize(rgba, SOURCE_SIZE, size), size)?)))
+            .map(|&size| Ok((size, png(&sized(size), size)?)))
             .collect::<Result<Vec<_>, String>>()?;
-        let small: Vec<(u32, Vec<u8>)> = ICO_SIZES
-            .iter()
-            .map(|&size| (size, resize(rgba, SOURCE_SIZE, size)))
-            .collect();
+        let ico_images: Vec<(u32, Vec<u8>)> =
+            ICO_SIZES.iter().map(|&size| (size, sized(size))).collect();
         Ok(Icons {
-            icns: icns_from_rgba(rgba)?,
-            ico: ico::encode(&small),
+            icns: icns_from_rgba_with(rgba, small)?,
+            ico: ico::encode(&ico_images),
             pngs,
             source_png: png(rgba, SOURCE_SIZE)?,
         })
@@ -128,7 +153,7 @@ impl Icons {
 /// `cargo xtask icon`: the `.icns` at `icns_out`, and the `.ico`, the Linux PNG set and
 /// the source image under `dir`.
 pub fn run(source: &Source, icns_out: &Path, dir: &Path) -> Result<(), String> {
-    let icons = Icons::render(&source.load()?)?;
+    let icons = Icons::from_source(source)?;
     println!("icon from {}", source.describe());
     write(icns_out, &icons.icns)?;
     println!(
@@ -182,18 +207,38 @@ pub fn png(rgba: &[u8], size: u32) -> Result<Vec<u8>, String> {
 }
 
 /// The `.icns` for a 1024 x 1024 PNG.
+#[cfg(test)]
 pub fn icns_from_png(png: &[u8]) -> Result<Vec<u8>, String> {
     icns_from_rgba(&decode(png)?)
 }
 
+/// The `.icns` of a source.
+pub fn icns(source: &Source) -> Result<Vec<u8>, String> {
+    icns_from_rgba_with(&source.load()?, &|size| source.small(size))
+}
+
 /// The `.icns` for 1024 x 1024 RGBA pixels.
+#[cfg(test)]
 pub fn icns_from_rgba(rgba: &[u8]) -> Result<Vec<u8>, String> {
+    icns_from_rgba_with(rgba, &|_| None)
+}
+
+/// The `.icns` for 1024 x 1024 RGBA pixels; a size `small` has pixels for takes those.
+pub fn icns_from_rgba_with(
+    rgba: &[u8],
+    small: &dyn Fn(u32) -> Option<Vec<u8>>,
+) -> Result<Vec<u8>, String> {
     let mut size = SOURCE_SIZE;
     let mut levels = vec![(size, rgba.to_vec())];
     while size > 16 {
         let smaller = halve(&levels[levels.len() - 1].1, size);
         size /= 2;
         levels.push((size, smaller));
+    }
+    for (size, pixels) in &mut levels {
+        if let Some(drawn) = small(*size) {
+            *pixels = drawn;
+        }
     }
     let mut family = IconFamily::new();
     for (kind, size) in IMAGES {
@@ -489,17 +534,17 @@ mod tests {
     }
 
     #[test]
-    fn the_source_is_the_chosen_file_the_repository_file_or_the_placeholder() {
+    fn the_source_is_the_chosen_file_the_repository_file_or_the_brand() {
         let dir = std::env::temp_dir().join(format!("xtask-src-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(Source::pick(&dir, None), Source::Placeholder);
+        assert_eq!(Source::pick(&dir, None), Source::Brand);
         let chosen = dir.join("mine.png");
         assert_eq!(
             Source::pick(&dir, Some(&chosen)),
             Source::File(chosen.clone())
         );
-        // A chosen file that is missing is an error, not the placeholder.
+        // A chosen file that is missing is an error, not the brand's drawing.
         assert!(
             Source::File(chosen)
                 .load()
@@ -515,8 +560,10 @@ mod tests {
         .unwrap();
         assert_eq!(Source::pick(&dir, None), Source::File(default.clone()));
         assert_eq!(Source::File(default).load().unwrap(), picture(SOURCE_SIZE));
-        let placeholder = Source::Placeholder.load().unwrap();
-        assert_eq!(placeholder.len(), (SOURCE_SIZE * SOURCE_SIZE * 4) as usize);
+        let brand = Source::Brand.load().unwrap();
+        assert_eq!(brand.len(), (SOURCE_SIZE * SOURCE_SIZE * 4) as usize);
+        assert!(Source::File(dir.join("x.png")).small(16).is_none());
+        assert_eq!(Source::Brand.small(16), Some(brandicon::draw(16)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -525,7 +572,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("xtask-icons-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         run(
-            &Source::Placeholder,
+            &Source::Brand,
             &dir.join("AppIcon.icns"),
             &dir.join("icons"),
         )
@@ -539,6 +586,10 @@ mod tests {
                 "{size}"
             );
         }
+        // The brand's 16 px is drawn at 16, not averaged down from 1024.
+        let png16 = std::fs::read(dir.join("icons").join(Icons::hicolor_path(16))).unwrap();
+        let image = Image::read_png(Cursor::new(&png16)).unwrap();
+        assert_eq!(image.data(), brandicon::draw(16).as_slice());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

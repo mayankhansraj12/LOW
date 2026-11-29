@@ -29,7 +29,7 @@ usage: cargo xtask <command> [options]
 
   icon         every icon from one 1024 x 1024 PNG: the macOS .icns, the Windows .ico
                and the Linux PNG sizes. The source is --png, else LOW_ICON_PNG, else
-               apps/macos/Support/AppIcon.png, else a drawn placeholder
+               apps/macos/Support/AppIcon.png, else the drawn brand icon
       --png PATH            the source image
       --out PATH            the .icns (default dist/AppIcon.icns)
       --icons DIR           low.ico and hicolor/<n>x<n>/apps/low.png (default dist/icons)

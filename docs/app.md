@@ -168,10 +168,12 @@ them by hand to remove your settings, sessions and models too.
 `cargo xtask help` lists the build tasks. Besides the Mac app (`bundle-mac`, `dmg`,
 `notarize`; see [mac-app.md](mac-app.md)):
 
-- `cargo xtask icon` makes every icon from one 1024 x 1024 PNG: `dist/AppIcon.icns`,
-  `dist/icons/low.ico` (16 to 256 px) and `dist/icons/hicolor/<n>x<n>/apps/low.png` (16 to
-  512 px). The source is `--png`, else `LOW_ICON_PNG`, else
-  `apps/macos/Support/AppIcon.png`; until that exists, a drawn placeholder.
+- `cargo xtask icon` makes every icon: `dist/AppIcon.icns`, `dist/icons/low.ico` (16 to
+  256 px) and `dist/icons/hicolor/<n>x<n>/apps/low.png` (16 to 512 px). It draws LOW's
+  mark from `docs/design/brand/mark.toml` (`xtask/src/brandicon.rs`): the mark in paper on
+  an ink tile, at 1024 px, with 16 and 24 px drawn at their own size from the mark's
+  hinted 16-grid geometry. A 1024 x 1024 PNG replaces the drawing: `--png`, else
+  `LOW_ICON_PNG`, else `apps/macos/Support/AppIcon.png`. No icon image is committed.
 - `cargo xtask linux --bin-dir DIR [--arch ARCH] [--deb PATH] [--appdir PATH]` lays out
   `low`, `low-app`, the desktop entry (`packaging/linux/low.desktop`) and the icons, then
   builds the `.deb` with `dpkg-deb` and the AppDir that `appimagetool` packs.

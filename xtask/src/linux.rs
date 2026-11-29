@@ -242,7 +242,7 @@ pub fn run(repo: &Repo, o: &LinuxOptions) -> Result<(), String> {
     check_desktop(&desktop)?;
     let source = icon::Source::pick(&repo.root, o.png.as_deref());
     println!("icon from {}", source.describe());
-    let icons = Icons::render(&source.load()?)?;
+    let icons = Icons::from_source(&source)?;
     debug_assert_eq!(icons.pngs.len(), LINUX_SIZES.len());
     let licences = Licences::read(&repo.root)?;
     let usr = usr_files(low, app, &icons, &desktop, &licences);
@@ -416,7 +416,7 @@ mod tests {
 
     #[test]
     fn both_packages_hold_the_programs_the_entry_and_every_icon() {
-        let icons = Icons::render(&crate::placeholder::draw(icon::SOURCE_SIZE)).unwrap();
+        let icons = Icons::from_source(&icon::Source::Brand).unwrap();
         let licences = Licences {
             mit: "m".into(),
             apache: "a".into(),

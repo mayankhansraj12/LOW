@@ -3,6 +3,7 @@
 //! Linux and Windows packages, and the price table's age. `cargo xtask help` lists them.
 
 mod args;
+mod brandicon;
 mod cmd;
 mod fsx;
 mod ico;
@@ -10,7 +11,6 @@ mod icon;
 mod linux;
 mod mac;
 mod macho;
-mod placeholder;
 mod plist;
 mod prices;
 mod stage;

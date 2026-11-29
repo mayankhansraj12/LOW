@@ -7,7 +7,7 @@
 //! dist/LOW.app/Contents/PkgInfo
 //! dist/LOW.app/Contents/MacOS/LOW           the SwiftUI app (SwiftPM product LowApp)
 //! dist/LOW.app/Contents/Helpers/low         the CLI, which the app runs as `low host --stdio`
-//! dist/LOW.app/Contents/Resources/AppIcon.icns   only when apps/macos/Support/AppIcon.png exists
+//! dist/LOW.app/Contents/Resources/AppIcon.icns   from Support/AppIcon.png, else drawn (brandicon)
 //! ```
 //!
 //! The CLI sits in `Contents/Helpers`, where Apple puts helper tools, and not next to the
@@ -183,18 +183,10 @@ pub fn bundle_mac(repo: &Repo, o: &BundleOptions) -> Result<(), String> {
     run(Command::new("plutil").arg("-lint").arg(&info))?;
     write(&contents.join("PkgInfo"), b"APPL????")?;
 
-    let png = repo.root.join(icon::SOURCE);
-    let has_icon = png.is_file();
-    if has_icon {
-        let icns =
-            icon::icns_from_png(&read(&png)?).map_err(|e| format!("{}: {e}", png.display()))?;
-        write(&contents.join("Resources").join("AppIcon.icns"), &icns)?;
-    } else {
-        eprintln!(
-            "xtask: no {} yet, so the app shows the generic icon",
-            icon::SOURCE
-        );
-    }
+    // The owner's PNG when there is one, else the brand's drawing.
+    let source = icon::Source::pick(&repo.root, None);
+    let icns = icon::icns(&source).map_err(|e| format!("{}: {e}", source.describe()))?;
+    write(&contents.join("Resources").join("AppIcon.icns"), &icns)?;
 
     // Inside out, without --deep: the helper, then the bundle (which signs the main
     // executable and seals Info.plist and the resources).
@@ -216,13 +208,13 @@ pub fn bundle_mac(repo: &Repo, o: &BundleOptions) -> Result<(), String> {
     };
     let names: Vec<&str> = arches.iter().map(|a| a.apple()).collect();
     println!(
-        "{}: {}, {}, macOS {} or later (SDK {sdk}), version {VERSION}, {}{placeholder}, {signed}{}",
+        "{}: {}, {}, macOS {} or later (SDK {sdk}), version {VERSION}, {}{placeholder}, {signed}, icon from {}",
         app.display(),
         megabytes(tree_size(&app)),
         names.join(" + "),
         plist::MIN_MACOS,
         o.bundle_id,
-        if has_icon { "" } else { ", no icon" },
+        source.describe(),
     );
     for (name, path) in [
         ("Contents/MacOS/LOW", &main),

@@ -107,7 +107,7 @@ pub fn run(repo: &Repo, o: &WindowsOptions) -> Result<(), String> {
     let (low, app) = stage::binaries(&bin_dir, ".exe")?;
     let source = icon::Source::pick(&repo.root, o.png.as_deref());
     println!("icon from {}", source.describe());
-    let icons = Icons::render(&source.load()?)?;
+    let icons = Icons::from_source(&source)?;
     let licences = Licences::read(&repo.root)?;
     let path_ps1 = read_text(&repo.root.join(PATH_SCRIPT))?;
     let stage = repo.work("windows");
@@ -219,7 +219,7 @@ mod tests {
         assert!(script.contains("path.ps1\" -Dir \"$INSTDIR\" -Remove"));
         assert!(script.contains("Delete \"$SMPROGRAMS\\LOW.lnk\""));
         // Every file the installer packs is staged, and the uninstaller removes it.
-        let icons = Icons::render(&crate::placeholder::draw(icon::SOURCE_SIZE)).unwrap();
+        let icons = Icons::from_source(&icon::Source::Brand).unwrap();
         let licences = Licences {
             mit: "m\n".into(),
             apache: "a\n".into(),

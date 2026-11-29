@@ -84,13 +84,15 @@ CI prints the real size.
 
 ## The icon
 
-Put a 1024 x 1024 PNG at `apps/macos/Support/AppIcon.png`. `bundle-mac` turns it into
-`Contents/Resources/AppIcon.icns` with the ten sizes `iconutil` writes (16 to 512
-points, at 1x and 2x), averaged down from the one image. `cargo xtask icon` makes every
-icon from it without bundling: the `.icns` (`--out`, default `dist/AppIcon.icns`) and
-`dist/icons/` (`--icons DIR`), which holds `low.ico` for Windows (16 to 256 px) and the
-Linux sizes as `hicolor/<n>x<n>/apps/low.png` (16 to 512 px). Until the file exists the app
-has the generic icon, and `xtask icon` draws a placeholder.
+`bundle-mac` writes `Contents/Resources/AppIcon.icns` with the ten sizes `iconutil` writes
+(16 to 512 points, at 1x and 2x). The icon is drawn from LOW's mark
+(`docs/design/brand/mark.toml`, drawn by `xtask/src/brandicon.rs`): the mark in paper on an
+ink tile, averaged down from 1024 px, with the 16 px image drawn at its own size from the
+mark's hinted geometry. A 1024 x 1024 PNG at `apps/macos/Support/AppIcon.png` replaces the
+drawing. `cargo xtask icon` makes every icon without bundling: the `.icns` (`--out`, default
+`dist/AppIcon.icns`) and `dist/icons/` (`--icons DIR`), which holds `low.ico` for Windows
+(16 to 256 px) and the Linux sizes as `hicolor/<n>x<n>/apps/low.png` (16 to 512 px); it
+also takes `--png` or `LOW_ICON_PNG`.
 
 ## Running it
 
