@@ -11,7 +11,7 @@ public enum InspectorTab: String, CaseIterable, Codable, Hashable, Sendable {
     case model
 }
 
-/// The diff of the file selected in the Changes tab.
+/// The diff of a changed file in the Review tab.
 public enum DiffLoad: Equatable, Sendable {
     /// No file is selected.
     case none
@@ -28,17 +28,20 @@ public enum DiffLoad: Equatable, Sendable {
     }
 }
 
-/// The inspector (ui-spec 6.1.5, 6.9, 6.10): what the session did to files, its plan, what
-/// fills the model's context, and the model it runs on; reverting files, and the rewind
-/// dialog. It follows `changes`, `todos`, `status`, `pins` and `rewind_preview` from the
-/// session's updates, and remembers its tab and the reviewed marks with the window state.
+/// The inspector (ui-spec 6.1.5, 6.9, 6.10; plan-frontier 5.2): the Review tab (what the
+/// session did to files, hunk by hunk, with Keep, Revert and line comments), the plan the
+/// user can edit, what fills the model's context, and the model it runs on; reverting
+/// files, and the rewind dialog. It follows `changes`, `todos`, `status`, `pins` and
+/// `rewind_preview` from the session's updates, and remembers its tab and the kept marks
+/// with the window state. The Review and Plan actions are in `InspectorModel+Review.swift`
+/// and `InspectorModel+Plan.swift`.
 @MainActor @Observable public final class InspectorModel: SessionPart {
     // MARK: What the session sends
 
     /// Files the session changed and has not reverted, in the order it first changed them.
     public private(set) var changes: [ChangedFile] = []
-    /// The model's plan.
-    public private(set) var todos: [Todo] = []
+    /// The model's plan, or the user's edit of it until the engine answers.
+    public internal(set) var todos: [Todo] = []
     /// The whole status: the meter, the model, the speeds, whether a turn runs.
     public private(set) var status: Status?
     /// The pinned notes; `nil` while the host does not send them (11.4, D7).
@@ -53,16 +56,47 @@ public enum DiffLoad: Equatable, Sendable {
     /// The inspector is on screen.
     public private(set) var isShown = false
 
-    // MARK: Changes
+    // MARK: Review
 
-    /// The file whose diff is shown.
-    public private(set) var selectedPath: String?
-    public private(set) var diff: DiffLoad = .none
-    /// The rows the user marked as reviewed, as each was when marked. A mark goes when its
-    /// file changes again (its row is no longer the same) or leaves the list.
-    public private(set) var reviewed: [String: ChangedFile] = [:]
+    /// The file the keys act on: the one last clicked, or reached with N and P.
+    public internal(set) var selectedPath: String?
+    /// Each changed file's diff, asked for when its section neared the view.
+    public internal(set) var diffs: [String: DiffLoad] = [:]
+    /// The loaded diffs as the tab draws them: hunks with their keys and labels.
+    public internal(set) var files: [String: ReviewFile] = [:]
+    /// The hunks the user kept (A, "Keep", "Keep file", "Keep all"), by their text: a mark
+    /// goes when the hunk's text changes or its file leaves the list. Kept with the window
+    /// state.
+    public internal(set) var kept: Set<HunkMark> = []
+    /// Line comments not sent yet, in file order then by line.
+    public internal(set) var drafts: [ReviewComment] = []
+    /// The comment being written: its place, and its words so far.
+    public internal(set) var composing: ReviewComment?
     /// Files whose revert waits for the running turn to end ("revert queued").
-    public private(set) var queuedReverts: Set<String> = []
+    public internal(set) var queuedReverts: Set<String> = []
+    /// Hunks whose revert waits for the running turn to end.
+    public internal(set) var queuedHunks: Set<HunkMark> = []
+    /// What each file's counts filter its lines to.
+    public internal(set) var filters: [String: ReviewFilter] = [:]
+    /// Files whose section is folded to its header.
+    public internal(set) var folded: Set<String> = []
+    /// Kept hunks the user opened again, and hunks not kept that the user folded.
+    public internal(set) var unfolded: Set<HunkMark> = []
+    public internal(set) var closedHunks: Set<HunkMark> = []
+    /// The hunk the keys act on (N, P, A, X, C).
+    public internal(set) var focusedHunk: HunkMark?
+    /// The lines clicked (and Shift-clicked to): lit, and what C comments on.
+    public internal(set) var lineSelection: LineSelection?
+    /// Where the tab's scroll should go next: a file's section or a hunk; the token
+    /// changes with each request.
+    public internal(set) var scrollRequest: ReviewScroll?
+    /// Review mode: the tab at a large size, the diff side by side from 900 wide.
+    public internal(set) var reviewMode = false
+
+    // MARK: Plan
+
+    /// What each to-do's steps did while it was in progress, by its id.
+    public internal(set) var planActivity: [Int: PlanActivity] = [:]
 
     // MARK: Asking first
 
@@ -83,9 +117,16 @@ public enum DiffLoad: Equatable, Sendable {
 
     // MARK: Hooks
 
-    /// "Comment to the agent": puts a reference such as `@src/lexer.rs:40-47` into the
-    /// composer. Set by whoever composes the session's panes; the button is hidden until.
+    /// Puts text into the composer: a reference such as `@src/lexer.rs:40-47`, or "Ask LOW
+    /// to revise the plan"'s words. Set by whoever composes the session's panes.
     @ObservationIgnored public var onComment: (@MainActor (String) -> Void)?
+    /// A Plan row was clicked: scroll the transcript to this cell, its item's first step.
+    /// Without it a click edits the row.
+    @ObservationIgnored public var onShowCell: (@MainActor (Int) -> Void)?
+    /// Runs `[app] editor` (a program and its arguments, not waited for); false when it
+    /// could not start. Tests replace it.
+    @ObservationIgnored public var runEditor: @MainActor (String, [String]) -> Bool =
+        InspectorModel.spawn
     /// "Open the model manager". The button is hidden until it is set.
     @ObservationIgnored public var onOpenModels: (@MainActor () -> Void)?
     /// The running server of a local model id (`granite-4.2-3b`) in the app's model
@@ -104,21 +145,27 @@ public enum DiffLoad: Equatable, Sendable {
     /// Set by the app: a toast after a revert or a rewind ("Rewound · 2 files restored").
     @ObservationIgnored public var onToast: (@MainActor (String) -> Void)?
 
-    @ObservationIgnored private let session: SessionID
-    @ObservationIgnored private let client: any LowClient
-    @ObservationIgnored private let env: AppEnvironment
-    @ObservationIgnored private var diffTask: Task<Void, Never>?
-    @ObservationIgnored private var diffToken = 0
-    @ObservationIgnored private var work: [Task<Void, Never>] = []
+    @ObservationIgnored let session: SessionID
+    @ObservationIgnored let client: any LowClient
+    @ObservationIgnored let env: AppEnvironment
+    @ObservationIgnored private var diffTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var diffTokens: [String: Int] = [:]
+    @ObservationIgnored var work: [Task<Void, Never>] = []
+    /// Files whose hunks are kept as soon as their diff arrives ("Keep file", "Keep all"
+    /// before it was asked for).
+    @ObservationIgnored var keepWhenLoaded: Set<String> = []
+    /// The highest tool cell seen, so a call is counted for a to-do once.
+    @ObservationIgnored var lastToolCell = -1
+    @ObservationIgnored var scrollToken = 0
     /// The provider whose key was asked about.
     @ObservationIgnored private var keyAsked: String?
 
     /// Where the tab is kept, for every session of the window.
     public static let tabKey = "low.inspector.tab"
 
-    /// Where a session's reviewed marks are kept.
-    public static func reviewedKey(_ session: SessionID) -> String {
-        "low.inspector.reviewed.\(session.rawValue)"
+    /// Where a session's kept marks are kept.
+    public static func keptKey(_ session: SessionID) -> String {
+        "low.inspector.kept.\(session.rawValue)"
     }
 
     public init(session: SessionID, client: any LowClient, env: AppEnvironment) {
@@ -126,9 +173,8 @@ public enum DiffLoad: Equatable, Sendable {
         self.client = client
         self.env = env
         tab = env.defaults.value(InspectorTab.self, forKey: InspectorModel.tabKey) ?? .changes
-        reviewed =
-            env.defaults.value(
-                [String: ChangedFile].self, forKey: InspectorModel.reviewedKey(session)) ?? [:]
+        kept = Set(
+            env.defaults.value([HunkMark].self, forKey: InspectorModel.keptKey(session)) ?? [])
     }
 
     // MARK: Derived
@@ -208,10 +254,6 @@ public enum DiffLoad: Equatable, Sendable {
     }
     /// "2 files changed".
     public var changesSummary: String { "\(InspectorModel.files(changes.count)) changed" }
-    /// "0 of 2 reviewed".
-    public var reviewedSummary: String {
-        "\(changes.filter { isReviewed($0.path) }.count) of \(changes.count) reviewed"
-    }
 
     /// To-dos done.
     public var doneCount: Int { todos.filter { $0.status == .done }.count }
@@ -279,9 +321,9 @@ public enum DiffLoad: Equatable, Sendable {
     /// and previews.
     public func settle() async {
         while true {
-            let pending = work + [diffTask].compactMap { $0 }
+            let pending = work + Array(diffTasks.values)
             work = []
-            diffTask = nil
+            diffTasks = [:]
             guard !pending.isEmpty else { return }
             for task in pending { await task.value }
         }
@@ -307,7 +349,7 @@ public enum DiffLoad: Equatable, Sendable {
         work.append(Task { await ask() })
     }
 
-    /// The Changes tab is on screen without a selection: select its first file.
+    /// The Review tab is on screen without a selection: select its first file.
     private func selectFirst() {
         guard isShown, tab == .changes, selectedPath == nil, let first = changes.first else {
             return
@@ -315,36 +357,42 @@ public enum DiffLoad: Equatable, Sendable {
         select(first.path)
     }
 
-    // MARK: Changes
+    // MARK: Review: files and diffs
 
-    /// Select a file and ask for its diff (`session.diff`).
+    /// Select a file: the keys act on it, its section scrolls into view and its diff is
+    /// asked for (`session.diff`).
     public func select(_ path: String) {
         guard changes.contains(where: { $0.path == path }) else { return }
         selectedPath = path
-        loadDiff(keepShown: false)
+        if focusedHunk?.path != path { focusedHunk = nil }
+        folded.remove(path)
+        needDiff(path)
+        scroll(to: .file(path))
     }
 
-    /// "Try again" after the diff could not be loaded.
-    public func retryDiff() {
-        loadDiff(keepShown: false)
+    /// The selected file's diff.
+    public var diff: DiffLoad { selectedPath.flatMap { diffs[$0] } ?? .none }
+
+    /// "Mention": puts the reference to the selected file, and to a hunk of it if given,
+    /// into the composer.
+    public func comment(hunk: String? = nil) {
+        guard let path = selectedPath else { return }
+        onComment?(InspectorModel.reference(path: path, hunk: hunk))
     }
 
-    /// Whether the user marked a file as reviewed, and it has not changed since.
-    public func isReviewed(_ path: String) -> Bool {
-        guard let mark = reviewed[path] else { return false }
-        return changes.contains { $0 == mark }
-    }
-
-    /// Tick or untick "Mark as reviewed" for a file. The mark is the user's own note, kept
-    /// with the window state.
-    public func setReviewed(_ path: String, _ on: Bool) {
-        if on {
-            guard let row = changes.first(where: { $0.path == path }) else { return }
-            reviewed[path] = row
-        } else {
-            reviewed[path] = nil
+    /// A file's section neared the view: ask for its diff, once.
+    public func needDiff(_ path: String) {
+        guard changes.contains(where: { $0.path == path }) else { return }
+        switch diffs[path] {
+        case nil, .some(.none): loadDiff(path, keepShown: false)
+        default: break
         }
-        saveMarks()
+    }
+
+    /// "Try again" after a diff could not be loaded; the selected file's without a path.
+    public func retryDiff(_ path: String? = nil) {
+        guard let path = path ?? selectedPath else { return }
+        loadDiff(path, keepShown: false)
     }
 
     /// The reference "Comment to the agent" puts into the composer: the lines of a hunk in
@@ -355,13 +403,6 @@ public enum DiffLoad: Equatable, Sendable {
         return range.count > 1
             ? "@\(path):\(range.start)-\(range.start + range.count - 1)"
             : "@\(path):\(range.start)"
-    }
-
-    /// "Comment to the agent" for the selected file, and the hunk under the pointer or with
-    /// focus, if any.
-    public func comment(hunk: String? = nil) {
-        guard let path = selectedPath else { return }
-        onComment?(InspectorModel.reference(path: path, hunk: hunk))
     }
 
     /// "Copy path": the path as the list shows it.
@@ -379,10 +420,15 @@ public enum DiffLoad: Equatable, Sendable {
         env.clipboard.copy(ModelFacts.resumeCommand(session))
     }
 
+    /// A path of the session's folder as a file URL: as it is when absolute.
+    public func url(of path: String) -> URL {
+        let base = URL(fileURLWithPath: cwd.isEmpty ? "/" : cwd, isDirectory: true)
+        return URL(fileURLWithPath: path, relativeTo: base).absoluteURL
+    }
+
     /// "Open the file" with the system's default application.
     public func openFile(_ path: String) {
-        let base = URL(fileURLWithPath: cwd.isEmpty ? "/" : cwd, isDirectory: true)
-        env.urls.open(URL(fileURLWithPath: path, relativeTo: base).absoluteURL)
+        env.urls.open(url(of: path))
     }
 
     // MARK: Reverting
@@ -527,6 +573,7 @@ public enum DiffLoad: Equatable, Sendable {
     public func reset(_ state: SessionState) {
         cwd = state.cwd
         todos = state.todos
+        lastToolCell = max(lastToolCell, state.cells.filter { $0.kind == .tool }.map(\.index).max() ?? -1)
         status = state.status
         pins = state.pins
         queuedReverts = []
@@ -546,11 +593,13 @@ public enum DiffLoad: Equatable, Sendable {
             let local = ModelFacts.localID(status)
             if local != wasLocal, local != nil, isShown, tab == .model { loadOverview() }
         }
+        followPlan(update)
         if let todos = update.todos { self.todos = todos }
         if let pins = update.pins { self.pins = pins }
         if let changes = update.changes { follow(changes) }
         // A whole update after the turn ended: any revert still marked has been taken.
         if !wasBusy, !busy, !queuedReverts.isEmpty { queuedReverts = [] }
+        if !wasBusy, !busy, !queuedHunks.isEmpty { queuedHunks = [] }
         if let preview = update.rewindPreview, rewind?.to == preview.to {
             rewind?.files = preview.files
             rewind?.previewFailed = false
@@ -559,29 +608,33 @@ public enum DiffLoad: Equatable, Sendable {
 
     // MARK: Private
 
-    /// Take a new list of changes: drop the marks of files that changed or left, follow
-    /// the selection, and ask again for the shown diff when its file changed.
+    /// Take a new list of changes: drop what belonged to files that left, ask again for
+    /// the diffs of files that changed (keeping them on screen until the answer), follow
+    /// the selection.
     private func follow(_ new: [ChangedFile]) {
         let before = Dictionary(changes.map { ($0.path, $0) }) { first, _ in first }
         changes = new
         let rows = Dictionary(new.map { ($0.path, $0) }) { first, _ in first }
 
-        let marks = reviewed.filter { rows[$0.key] == $0.value }
-        if marks != reviewed {
-            reviewed = marks
+        let marks = kept.filter { rows[$0.path] != nil }
+        if marks != kept {
+            kept = marks
             saveMarks()
         }
         let queued = queuedReverts.filter { rows[$0] != nil }
         if queued != queuedReverts { queuedReverts = queued }
-
-        if let path = selectedPath {
-            if let row = rows[path] {
-                if row != before[path] { loadDiff(keepShown: true) }
-            } else {
-                selectedPath = nil
-                diff = .none
+        for path in diffs.keys {
+            if rows[path] == nil {
+                diffs[path] = nil
+                files[path] = nil
+                diffTokens[path, default: 0] += 1
+            } else if rows[path] != before[path] {
+                loadDiff(path, keepShown: true)
             }
         }
+        if let path = selectedPath, rows[path] == nil { selectedPath = nil }
+        if let hunk = focusedHunk, rows[hunk.path] == nil { focusedHunk = nil }
+        if let place = composing, rows[place.path] == nil { composing = nil }
         // A question about a file that is gone has no answer left.
         switch revertScope {
         case .file(let file) where rows[file.path] == nil: revertScope = nil
@@ -591,26 +644,48 @@ public enum DiffLoad: Equatable, Sendable {
         selectFirst()
     }
 
-    /// Ask for the selected file's diff. `keepShown`: the file changed again, so its diff
-    /// stays on screen (and where it was scrolled) until the new one arrives.
-    private func loadDiff(keepShown: Bool) {
-        guard let path = selectedPath else {
-            diff = .none
-            return
-        }
-        diffToken += 1
-        let token = diffToken
-        if !(keepShown && diff.isLoaded) { diff = .loading }
-        diffTask = Task { [weak self, client, session] in
+    /// Ask for a file's diff. `keepShown`: the file changed again, so its diff stays on
+    /// screen (and where it was scrolled) until the new one arrives.
+    func loadDiff(_ path: String, keepShown: Bool) {
+        diffTokens[path, default: 0] += 1
+        let token = diffTokens[path] ?? 0
+        if !(keepShown && diffs[path]?.isLoaded == true) { diffs[path] = .loading }
+        diffTasks[path] = Task { [weak self, client, session] in
             let result: DiffLoad
             do {
                 result = .loaded(try await client.diff(session, path: path))
             } catch {
                 result = .failed("\(error)")
             }
-            guard let self, self.diffToken == token else { return }
-            self.diff = result
+            guard let self, self.diffTokens[path] == token else { return }
+            self.took(result, for: path)
         }
+    }
+
+    /// A diff arrived: its hunks are parsed once, the kept marks of hunks it no longer has
+    /// go, and a waiting "Keep file" is carried out.
+    private func took(_ result: DiffLoad, for path: String) {
+        guard changes.contains(where: { $0.path == path }) else { return }
+        if case .loaded(let diff) = result {
+            let file = ReviewFile(diff)
+            files[path] = file
+            let keys = Set(file.hunks.map(\.key))
+            let marks = kept.filter { $0.path != path || keys.contains($0.key) }
+            if keepWhenLoaded.remove(path) != nil {
+                kept = marks.union(file.hunks.map { HunkMark(path: path, key: $0.key) })
+                saveMarks()
+            } else if marks != kept {
+                kept = marks
+                saveMarks()
+            }
+            queuedHunks = queuedHunks.filter { $0.path != path || keys.contains($0.key) }
+            if let focus = focusedHunk, focus.path == path, !keys.contains(focus.key) {
+                focusedHunk = nil
+            }
+        } else {
+            files[path] = nil
+        }
+        diffs[path] = result
     }
 
     /// Ask once per provider where a cloud model's key comes from.
@@ -629,13 +704,13 @@ public enum DiffLoad: Equatable, Sendable {
             })
     }
 
-    private func send(_ op: Op) async {
+    func send(_ op: Op) async {
         try? await client.op(session, op)
     }
 
-    private func saveMarks() {
+    func saveMarks() {
         env.defaults.setValue(
-            reviewed.isEmpty ? nil : reviewed, forKey: InspectorModel.reviewedKey(session))
+            kept.isEmpty ? nil : kept.sorted(), forKey: InspectorModel.keptKey(session))
     }
 
     /// The new file's lines of a hunk header, `@@ -40,8 +40,10 @@`: start 40, count 10.

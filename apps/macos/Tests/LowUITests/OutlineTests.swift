@@ -83,10 +83,28 @@ struct OutlineTests {
         let want = try Self.expected(name)
         // A fixture the parity work has not filled in yet holds no lines.
         guard !want.isEmpty else { return }
-        // Frontier S3: the Review tab of these two is ahead of the app until F3's MAC-I
-        // lane draws it; remove this line then.
-        guard !["workspace", "terminal"].contains(name) else { return }
         #expect(have.map(\.description) == ParityOutline.forMac(want))
+    }
+
+    @Test("the Plan tab of the workspace screen is outline-plan.txt's tab panel")
+    func plan() async throws {
+        let app = try await Self.screen("workspace")
+        let id = try #require(app.selection)
+        let inspector = try #require(app.sessions.model(for: id)?.inspector)
+        inspector.show(.plan)
+        let have = ParityOutline.lines("workspace", model: app, now: Date(timeIntervalSince1970: 0))
+        // The tab panel and what nests in it.
+        guard let at = have.firstIndex(where: { $0.role == "tab-panel" }) else {
+            Issue.record("no tab panel")
+            return
+        }
+        let panel = [have[at]] + have[(at + 1)...].prefix { $0.depth > have[at].depth }
+        if ProcessInfo.processInfo.environment["LOW_OUTLINE"] == "print" {
+            print("== plan\n" + panel.map(\.description).joined(separator: "\n"))
+        }
+        let want = try Self.expected("plan")
+        #expect(!want.isEmpty)
+        #expect(panel.map(\.description) == ParityOutline.forMac(want))
     }
 
     @Test("the outline files read, with their platform prefixes")
@@ -104,6 +122,6 @@ struct OutlineTests {
         for bad in ["Button New session", "button", " button New"] {
             #expect(throws: (any Error).self) { try ParityOutline.parse(bad) }
         }
-        for name in ParityOutline.screens { _ = try Self.expected(name) }
+        for name in ParityOutline.screens + ["plan"] { _ = try Self.expected(name) }
     }
 }

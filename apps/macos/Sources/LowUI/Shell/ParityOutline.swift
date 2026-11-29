@@ -322,32 +322,86 @@ public enum ParityOutline {
         return out
     }
 
-    /// The inspector: its tab list and tabs, then the panel of the tab on show.
+    /// The inspector: its tab list and tabs, "Review mode" on the Review tab, then the
+    /// panel of the tab on show.
     @MainActor static func inspector(_ model: InspectorModel) -> [Line] {
         let tabs = InspectorView.tabs(model)
         let described = TabBar<InspectorTab>.descriptor(
             name: A11y.inspector, tabs: tabs.map { ($0.label, $0.badgeValue) },
             selected: tabs.firstIndex { $0.value == model.tab })
         var out = nested([described.list] + described.tabs)
+        if InspectorView.hasReviewMode(model) {
+            out.append(Line(depth: 0, role: "toggle", name: A11y.reviewMode))
+        }
         out.append(Line(depth: 0, role: "tab-panel", name: InspectorView.label(model.tab)))
-        guard model.tab == .changes, !model.changes.isEmpty else { return out }
-        out.append(Line(depth: 1, role: "button", name: A11y.revertAll))
-        out.append(Line(depth: 1, role: "list", name: A11y.review))
+        switch model.tab {
+        case .changes: out += review(model)
+        case .plan: out += plan(model)
+        case .context, .model: break
+        }
+        return out
+    }
+
+    /// The Review tab (plan-frontier 5.2), in the panel's reading order: the summary's
+    /// buttons, then each file's group (its header's buttons, then a group per hunk with
+    /// its bar's buttons and, while it is open, its lines), then "Send comments to LOW"
+    /// with drafts. The bar's buttons are in the tree though drawn on hover and focus; a
+    /// line's comment button only for the line with the pointer, so not here.
+    @MainActor static func review(_ model: InspectorModel) -> [Line] {
+        guard !model.changes.isEmpty else { return [] }
+        var out = [
+            Line(depth: 1, role: "button", name: A11y.nextHunkToReview),
+            Line(depth: 1, role: "button", name: A11y.keepAll),
+            Line(depth: 1, role: "button", name: A11y.revertAll),
+        ]
         for file in model.changes {
-            out.append(Line(depth: 2, role: "row", name: file.path))
-        }
-        if let file = model.selectedFile {
-            if model.onComment != nil {
-                out.append(Line(depth: 1, role: "button", name: ChangesPanel.commentName))
+            out.append(Line(depth: 1, role: "group", name: file.path))
+            out.append(Line(depth: 2, role: "button", name: A11y.openPath(file.path)))
+            for (_, _, name, _) in FileHeader.filters(file) {
+                out.append(Line(depth: 2, role: "toggle", name: name))
             }
-            out.append(Line(depth: 1, role: "button", name: ChangesPanel.copyPathName))
-            out.append(Line(depth: 1, role: "button", name: ChangesPanel.openName))
-            out.append(Line(depth: 1, role: "button", name: A11y.revertThisFile))
-            if case .loaded = model.diff {
-                out.append(Line(depth: 1, role: "text-area", name: A11y.diff(file.path)))
+            out.append(Line(depth: 2, role: "button", name: A11y.keepFile))
+            if !model.queuedReverts.contains(file.path) {
+                out.append(Line(depth: 2, role: "button", name: FileHeader.revertName(file)))
             }
-            out.append(Line(depth: 1, role: "checkbox", name: A11y.markAsReviewed))
+            guard !model.folded.contains(file.path) else { continue }
+            if case .failed = model.diffs[file.path] {
+                out.append(Line(depth: 2, role: "button", name: ChangesPanel.tryAgain))
+            }
+            guard let diff = model.files[file.path] else { continue }
+            for hunk in diff.shown(showAll: false) {
+                out.append(Line(depth: 2, role: "group", name: A11y.hunk(hunk.newStart)))
+                out.append(Line(depth: 3, role: "button", name: A11y.keepHunk))
+                out.append(Line(depth: 3, role: "button", name: A11y.revertHunk))
+                if model.isOpen(file.path, hunk) && !model.isQueued(file.path, hunk) {
+                    out.append(Line(depth: 3, role: "text-area", name: A11y.diff(file.path)))
+                }
+            }
         }
+        if !model.drafts.isEmpty {
+            out.append(Line(depth: 1, role: "button", name: A11y.sendComments))
+        }
+        return out
+    }
+
+    /// The Plan tab (plan-frontier 5.2; `outline-plan.txt`): the heading and the progress,
+    /// the list of to-dos, each a button followed by its "Step actions" menu, then "Add a
+    /// step" and "Ask LOW to revise the plan".
+    @MainActor static func plan(_ model: InspectorModel) -> [Line] {
+        guard !model.todos.isEmpty else {
+            return [Line(depth: 1, role: "button", name: A11y.addAStep)]
+        }
+        var out = [
+            Line(depth: 1, role: "heading", name: A11y.plan),
+            Line(depth: 1, role: "progress", name: A11y.plan),
+            Line(depth: 1, role: "list", name: A11y.plan),
+        ]
+        for todo in model.todos {
+            out.append(Line(depth: 2, role: "button", name: A11y.todo(todo.text)))
+            out.append(Line(depth: 2, role: "menu-button", name: A11y.stepActions))
+        }
+        out.append(Line(depth: 1, role: "button", name: A11y.addAStep))
+        out.append(Line(depth: 1, role: "button", name: A11y.revisePlan))
         return out
     }
 

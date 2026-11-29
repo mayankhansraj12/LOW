@@ -145,12 +145,25 @@ struct InspectorViewTests {
         #expect(b.inspector.selectedPath == "tests/lexer_peek.rs")
     }
 
-    @Test("the Changes tab in its states: loading, failed, binary, cut, queued and reviewed")
+    @Test("the Review tab in its states: loading, failed, binary, cut, queued, kept, commented")
     func changesStates() async throws {
         let (host, model) = try await inspector(state(changes: [lexer, peek], busy: true))
         let inspector = model.inspector
         #expect(inspector.diff.isLoaded)
-        inspector.setReviewed("src/lexer.rs", true)
+        let file = try #require(inspector.files["src/lexer.rs"])
+        inspector.toggleKeep("src/lexer.rs", file.hunks[0])
+        await inspector.revertHunk("src/lexer.rs", file.hunks[1])
+        #expect(inspector.isQueued("src/lexer.rs", file.hunks[1]))
+        inspector.toggleFilter("src/lexer.rs", .added)
+        inspector.beginComment("src/lexer.rs", line: 43, code: "let tok = self.scan()?;")
+        inspector.setCommentText("use peek_token here")
+        #expect(renders(InspectorView(model: inspector)))
+        inspector.saveComment()
+        inspector.beginComment("src/lexer.rs", line: 73, code: "fn scan")
+        #expect(renders(InspectorView(model: inspector)))
+        _ = hosted(InspectorView(model: inspector), width: 640)
+        #expect(renders(ReviewModeSheet(model: inspector), width: 1000, height: 640))
+        _ = hosted(ReviewModeSheet(model: inspector), width: 1000, height: 640)
         inspector.askRevert("tests/lexer_peek.rs")
         await inspector.confirmRevert()
         #expect(inspector.queuedReverts == ["tests/lexer_peek.rs"])
@@ -178,8 +191,8 @@ struct InspectorViewTests {
         #expect(DiffRows(long, showAll: true).rows.count == 450)
     }
 
-    @Test("the diff view's columns, rows and spoken lines")
-    func diffView() {
+    @Test("the diff view's columns, rows, hunks and spoken lines")
+    func diffView() async throws {
         let rows = DiffRows(InspectorViewTests.lines)
         #expect(
             rows.rows.map(\.kind) == [
@@ -201,12 +214,22 @@ struct InspectorViewTests {
         #expect(
             InspectorDiffView.descriptor(path: "x.png", rows: binary).value == "Binary file changed"
         )
-        for width in [300.0, 360, 419, 420, 640] {
-            let diff = InspectorDiffView(
-                diff: Diff(path: "src/lexer.rs", lines: InspectorViewTests.lines),
-                path: "src/lexer.rs",
-                width: width, showAll: false, onShowAll: {}, onHunk: { _ in })
-            #expect(renders(diff, width: width, height: 300), "\(width)")
+        let file = ReviewFile(Diff(path: "src/lexer.rs", lines: InspectorViewTests.lines))
+        #expect(file.hunks.map(\.label) == ["impl Lexer \u{00b7} peek", "impl Lexer \u{00b7} scan"])
+        #expect(file.hunks.map(\.range) == ["40\u{2013}45", "71\u{2013}74"])
+        #expect(
+            InspectorDiffView.descriptor(file.hunks[0], kept: true, queued: false)
+                == A11yDescriptor(
+                    .group, "Hunk at line 40", value: "impl Lexer \u{00b7} peek, lines 40\u{2013}45, kept"))
+        let pairs = SideBySide.pairs(file.hunks[0].rows)
+        #expect(pairs.map { [$0.left?.kind, $0.right?.kind] }.count == 4)
+        #expect(pairs[2].left?.kind == .removed && pairs[2].right?.kind == .added)
+        let (_, model) = try await inspector(state(changes: [lexer]))
+        for width in [300.0, 360, 419, 420, 640, 960] {
+            let hunk = InspectorDiffView(
+                model: model.inspector, path: "src/lexer.rs", hunk: file.hunks[0], width: width,
+                sideBySide: width > 900)
+            #expect(renders(hunk, width: width, height: 300), "\(width)")
         }
     }
 
@@ -283,11 +306,20 @@ struct InspectorViewTests {
                     .row, "tests/lexer_peek.rs",
                     value: "created, 24 added, 0 removed, revert queued"))
         #expect(
-            todos.map(TodoRow.descriptor) == [
-                A11yDescriptor(.item, "Read", value: "done"),
-                A11yDescriptor(.item, "Fix", value: "in progress"),
-                A11yDescriptor(.item, "Test", value: "pending"),
+            todos.map { TodoRow.descriptor($0) } == [
+                A11yDescriptor(.button, "Read", value: "done"),
+                A11yDescriptor(.button, "Fix", value: "in progress"),
+                A11yDescriptor(.button, "Test", value: "pending"),
             ])
+        #expect(
+            TodoRow.descriptor(todos[0], facts: "0:41 \u{00b7} 6")
+                == A11yDescriptor(.button, "Read", value: "done, 0:41 \u{00b7} 6"))
+        #expect(
+            ChangesPanel.summaryDescriptor(model.inspector)
+                == A11yDescriptor(.button, "Next hunk to review", value: "No hunks kept"))
+        #expect(FileHeader.revertName(peek) == "Delete this file")
+        #expect(FileHeader.filters(peek).map(\.2) == ["Added lines"])
+        #expect(FileHeader.filters(lexer).map(\.2) == ["Added lines", "Removed lines"])
         #expect(TodoRow.style(.inProgress).glyph == .todoProgress)
         #expect(TodoRow.style(.done).textRole == .textMuted)
         #expect(ContextBar.fill(.warning) == .meterWarn)
@@ -365,12 +397,19 @@ struct InspectorViewTests {
         try png(RevertPopover(model: model.inspector).padding(12), 320, 120)?
             .write(to: folder.appendingPathComponent("revert-one.png"))
         await model.inspector.confirmRevert()
-        model.inspector.setReviewed("src/lexer.rs", true)
+        if let hunk = model.inspector.files["src/lexer.rs"]?.hunks.first {
+            model.inspector.toggleKeep("src/lexer.rs", hunk)
+        }
+        model.inspector.beginComment("src/lexer.rs", line: 43, code: "let tok = self.scan()?;")
+        model.inspector.setCommentText("use peek_token here")
+        model.inspector.saveComment()
         try png(InspectorView(model: model.inspector), 640, 640)?
             .write(to: folder.appendingPathComponent("inspector-changes-wide.png"))
         try png(
             InspectorView(model: model.inspector).look(Look(theme: "low-light")!), 360, 640)?
             .write(to: folder.appendingPathComponent("inspector-changes-light.png"))
+        try png(ReviewModeSheet(model: model.inspector), 1100, 700)?
+            .write(to: folder.appendingPathComponent("review-mode.png"))
     }
 
     private func png(_ view: some View, _ width: CGFloat, _ height: CGFloat) -> Data? {

@@ -198,41 +198,46 @@ struct InspectorTests {
         #expect(model.inspector.diff == .loaded(Diff(path: "tests/lexer_peek.rs", lines: [])))
     }
 
-    @Test("the reviewed mark is kept with the window state and cleared when the file changes")
-    func reviewedMarks() async throws {
-        let host = scripted()
+    @Test("kept hunks are kept with the window state and go when their text changes")
+    func keptMarks() async throws {
+        let host = FakeHost()
+        host.reply(RPC.SessionOp.self, with: Empty())
+        let body = [DiffLine(.hunk, "@@ -1 +1 @@"), DiffLine(.add, "x", n: 1)]
+        let changed = [DiffLine(.hunk, "@@ -1 +1 @@"), DiffLine(.add, "y", n: 1)]
+        let lines = Lines(body)
+        host.on(RPC.SessionDiff.self) { q in Diff(path: q.path, lines: lines.value, rev: "r1") }
         let env = AppEnvironment.testing()
         let model = try await session(host, state(changes: [lexer, peek]), env: env)
         let inspector = model.inspector
-        inspector.setReviewed("src/lexer.rs", true)
-        inspector.setReviewed("tests/lexer_peek.rs", true)
-        #expect(inspector.isReviewed("src/lexer.rs") && inspector.isReviewed("tests/lexer_peek.rs"))
-        #expect(inspector.reviewedSummary == "2 of 2 reviewed")
+        inspector.appeared()
+        inspector.needDiff("tests/lexer_peek.rs")
+        await inspector.settle()
+        let hunk = try #require(inspector.files["src/lexer.rs"]?.hunks.first)
+        #expect(inspector.reviewSummary == "No hunks kept")
+        inspector.toggleKeep("src/lexer.rs", hunk)
+        #expect(inspector.isKept("src/lexer.rs", hunk) && !inspector.isOpen("src/lexer.rs", hunk))
+        #expect(inspector.reviewSummary == "1 of 2 hunks kept")
+        inspector.toggleKeepFile("tests/lexer_peek.rs")
+        #expect(inspector.allKept && inspector.reviewSummary == "All 2 hunks kept")
 
         // Kept with the window state: another model of the same session reads it.
         let again = InspectorModel(session: id, client: host, env: env)
-        again.reset(state(changes: [lexer, peek]))
-        #expect(again.isReviewed("src/lexer.rs"))
+        #expect(again.kept.count == 2)
 
-        // A list in which lexer.rs is the same keeps its mark; one in which it changed
-        // again clears it, and only it.
-        model.apply(update(1, changes: [lexer, peek]))
-        #expect(inspector.isReviewed("src/lexer.rs"))
+        // lexer.rs changes again and its hunk's text with it: its mark goes, peek's stays.
+        lines.value = changed
         var lexer2 = lexer
-        lexer2.added = 20
         lexer2.edits = 3
-        model.apply(update(2, changes: [lexer2, peek]))
-        #expect(!inspector.isReviewed("src/lexer.rs"))
-        #expect(inspector.isReviewed("tests/lexer_peek.rs"))
-        #expect(inspector.reviewedSummary == "1 of 2 reviewed")
-        // The same row coming back does not bring the mark back.
-        model.apply(update(3, changes: [lexer, peek]))
-        #expect(!inspector.isReviewed("src/lexer.rs"))
-        let stored = env.defaults.value(
-            [String: ChangedFile].self, forKey: InspectorModel.reviewedKey(id))
-        #expect(stored?.keys.sorted() == ["tests/lexer_peek.rs"])
-        inspector.setReviewed("tests/lexer_peek.rs", false)
-        #expect(inspector.reviewedSummary == "0 of 2 reviewed")
+        model.apply(update(1, changes: [lexer2, peek]))
+        await inspector.settle()
+        #expect(inspector.kept == [HunkMark(path: "tests/lexer_peek.rs", key: hunk.key)])
+        let stored = env.defaults.value([HunkMark].self, forKey: InspectorModel.keptKey(id))
+        #expect(stored?.map(\.path) == ["tests/lexer_peek.rs"])
+        // Keep all, again: none.
+        inspector.toggleKeepAll()
+        #expect(inspector.allKept)
+        inspector.toggleKeepAll()
+        #expect(inspector.kept.isEmpty)
     }
 
     @Test("revert sends revert_file only after the user confirms")
@@ -805,5 +810,16 @@ struct InspectorTests {
             ModelFacts.key(KeyStatus(provider: "x", source: .env, env: "X_KEY"))
                 == "Key from X_KEY in your environment")
         #expect(ModelFacts.key(KeyStatus(provider: "x", source: .missing)) == "No key")
+    }
+}
+
+/// Lines a scripted host answers with, which a test changes.
+final class Lines: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [DiffLine]
+    init(_ lines: [DiffLine]) { self.lines = lines }
+    var value: [DiffLine] {
+        get { lock.withLock { lines } }
+        set { lock.withLock { lines = newValue } }
     }
 }
