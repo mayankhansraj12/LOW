@@ -39,6 +39,9 @@ public struct ComposerView: View {
     /// The Allow everything rail's height: 2 pt.
     static let railHeight: CGFloat = 2
 
+    /// The focus glow's width.
+    static let glow: CGFloat = 3
+
     /// 8 [6]: between the text and the control row, and around the row.
     private var gap: CGFloat {
         look.density == .compact ? Tokens.Space.sp6 : Tokens.Space.sp8
@@ -76,11 +79,44 @@ public struct ComposerView: View {
         }
         // The 1 pt outline is outside the content: one line is 1 + 12 + 22 + 8 + 28 + 8 + 1.
         .padding(Tokens.Stroke.hairline)
-        .background(shape.fill(look.color(.surface)))
+        // A `raised` surface (3.7, 5.17): its fill with a 3 % gradient, a soft shadow, a
+        // 1 pt `border_subtle` line and the `highlight` edge along its top.
+        .background {
+            let shadow = Tokens.Elevation.raised
+            shape.fill(look.color(.raised))
+                .overlay {
+                    shape.fill(
+                        LinearGradient(
+                            colors: [.white.opacity(0.03), .black.opacity(0.03)],
+                            startPoint: .top, endPoint: .bottom))
+                }
+                .shadow(
+                    color: look.shadows ? look.layer(.shadow).opacity(shadow.strength) : .clear,
+                    radius: shadow.blur / 2, x: shadow.x, y: shadow.y)
+        }
         .overlay {
             shape.strokeBorder(
-                look.color(model.isFocused ? .borderStrong : .border),
+                look.color(look.palette.highContrast ? .border : .borderSubtle),
                 lineWidth: Tokens.Stroke.hairline)
+            shape.strokeBorder(
+                LinearGradient(
+                    colors: [look.layer(.highlight), .clear], startPoint: .top,
+                    endPoint: .center),
+                lineWidth: Tokens.Stroke.hairline
+            )
+            .allowsHitTesting(false)
+        }
+        // While its text has focus, a 3 pt `glow` ring grows in around it (`fast_ms`).
+        .background {
+            let ring = ComposerView.glow
+            RoundedRectangle(cornerRadius: Tokens.Radius.xl + ring, style: .continuous)
+                .strokeBorder(look.layer(.glow), lineWidth: ring)
+                .padding(-ring)
+                .scaleEffect(model.isFocused ? 1 : 0.985)
+                .opacity(model.isFocused ? 1 : 0)
+                .animation(look.animation(.fast), value: model.isFocused)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
         .overlay(alignment: .top) {
             // Allow everything: a 2 pt `warning` rail on the box's top edge, inset by the
