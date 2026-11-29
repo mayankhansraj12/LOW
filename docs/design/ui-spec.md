@@ -3903,7 +3903,6 @@ Braces mark the parts that vary.
 | When you work: one focus stop, arrows move, Enter picks the day | image | When you work | "212 active days. Busiest: Wed 25 Nov, $0.534" |
 | Cache health | group | Cache health | its first line, "93 percent of input cached, 6 avoidable misses, $1.14 re-read" |
 | Usage table row | row | {label} | every figure, "Requests 289, Input 3,281,000, Cached 94 %, Output 52,000, Time 58 min, Cost $2.45" |
-| A session's request row | row | {kind} · {model}, "Turn 4 · claude-opus-5-5" | every figure, "Time 09:30, Input 50,100, Cached 48,000 · 95 %, Output 412, Took 8.4 s, …, Cost $0.027" |
 | A session's waterfall | image | Requests of this session | "14 requests. Request 6 missed the cache: expired" |
 
 The chat status line's name, `{its text}`, is the words of the "Text" column of 5.18
