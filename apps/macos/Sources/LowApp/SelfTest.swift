@@ -4,6 +4,7 @@ import Foundation
 import LowClient
 import LowModels
 import LowProtocol
+import LowUI
 
 /// `--self-test`: open the window, run one turn, then measure two idle seconds, print one
 /// line of JSON and exit: 0 when nothing happened while idle and the answer arrived.
@@ -36,11 +37,18 @@ import LowProtocol
 /// - `jump_distance`, `jump_pill`: "Jump to latest" from the top of 400 rows of mixed
 ///   height (1.4): how far from the end the view landed (at most 1) and whether the pill
 ///   stayed (it must not).
-/// - `launch_ms`, `launch_live`: how long the launch animation ran and what it left live
-///   (`low_view::selftest::Report`); 0 and 0 until it exists.
+/// - `launch_ms`, `launch_live`: how long the launch animation ran from its first frame to
+///   its end (at most `intro_max_ms`, 2200), and what it left live afterwards: its overlay
+///   still in the window, or still playing (`low_view::selftest::Report`). Measured by the
+///   `launch` case; 0 and 0 when it did not run.
 @MainActor final class SelfTest {
     let model: AppModel
     let options: LaunchOptions
+    /// The launch animation, which the `launch` case plays.
+    let launch: LaunchStage
+    /// What the `launch` case measured.
+    var launchMs: Double = 0
+    var launchLive = 0
     private var firstFrameMs: Double?
     private var frameWaiters: [CheckedContinuation<Void, Never>] = []
     private var wakeups = 0
@@ -49,9 +57,10 @@ import LowProtocol
     private var eventMonitor: Any?
     private var finished = false
 
-    init(model: AppModel, options: LaunchOptions) {
+    init(model: AppModel, options: LaunchOptions, launch: LaunchStage) {
         self.model = model
         self.options = options
+        self.launch = launch
     }
 
     func windowAppeared() {
@@ -118,9 +127,8 @@ import LowProtocol
         var shared = [
             ("first_frame_ms", number(firstFrameMs, digits: 0)),
             ("memory_mb", number(app1?.footprintMB, digits: 1)),
-            // No launch animation yet (F2): it takes nothing and leaves nothing live.
-            ("launch_ms", "0"),
-            ("launch_live", "0"),
+            ("launch_ms", number(launchMs, digits: 0)),
+            ("launch_live", "\(launchLive)"),
         ]
         if !cases.isEmpty {
             let list = cases.map { $0.json(quoted: quoted) }.joined(separator: ",")

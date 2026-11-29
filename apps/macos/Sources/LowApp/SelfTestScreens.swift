@@ -116,11 +116,32 @@ extension SelfTest {
         return await hold()
     }
 
-    /// The workspace as the launch animation leaves it. There is no launch animation yet
-    /// (F2): the workspace as it opened.
+    /// The workspace as the launch animation leaves it: play it over the workspace, wait
+    /// for its end, then check it took at most `intro_max_ms` and left nothing behind, and
+    /// hold the window still.
     func launchCase(_ session: SessionModel) async -> SelfTestCase {
         model.route = .workspace
         model.setView(.rich, for: session.id)
+        try? await Task.sleep(for: Self.settle)
+        launch.start()
+        let limit = Date().addingTimeInterval(2 * Double(Tokens.Motion.introMaxMs) / 1000)
+        while launch.playing && Date() < limit {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        guard !launch.playing else {
+            launch.skip()
+            return SelfTestCase(name: "launch", problem: "the launch animation did not end")
+        }
+        launchMs = launch.lastMs ?? 0
+        // The overlay leaves the view tree on the next update.
+        try? await Task.sleep(for: .milliseconds(Tokens.Motion.settleMs))
+        launchLive = launch.live
+        if launchLive > 0 {
+            return SelfTestCase(name: "launch", problem: "the launch left \(launchLive) live")
+        }
+        if launchMs <= 0 || launchMs > Double(Tokens.Motion.introMaxMs) {
+            return SelfTestCase(name: "launch", problem: "the launch took \(Int(launchMs)) ms")
+        }
         try? await Task.sleep(for: Self.settle)
         return await hold()
     }
