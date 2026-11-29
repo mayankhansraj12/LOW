@@ -115,6 +115,10 @@ pub struct App {
     pub commands: Vec<UserCommand>,
     /// The transcript's window as last drawn.
     pub view_info: crate::TranscriptView,
+    /// The wheel and clicks are LOW's (mouse reporting on; `/mouse` switches it).
+    pub mouse: bool,
+    /// A line the welcome shows under its own (the mouse note, the first time).
+    pub welcome_note: Option<&'static str>,
 }
 
 impl App {
@@ -163,6 +167,8 @@ impl App {
             keymap: Keymap::new(Platform::current()),
             commands: Vec::new(),
             view_info: Default::default(),
+            mouse: true,
+            welcome_note: None,
         }
     }
 
@@ -264,6 +270,9 @@ impl App {
             .iter()
             .map(|c| c.0.to_string())
             .collect();
+        if "/mouse".starts_with(prefix) {
+            out.push("/mouse".into());
+        }
         // Built-in names are not among the user's (`TuiSession::set_commands`).
         out.extend(
             self.commands
@@ -474,6 +483,16 @@ impl App {
             h.send(Op::UserMessage { text: expanded });
             return;
         }
+        if let Some(on) = mouse_command(&text) {
+            self.mouse = on.unwrap_or(!self.mouse);
+            let words = if self.mouse {
+                "mouse on: the wheel scrolls the chat; hold Shift (Option in iTerm2) to select text"
+            } else {
+                "mouse off: the terminal selects text; PgUp and PgDn scroll the chat"
+            };
+            self.state.note(Level::Info, words);
+            return;
+        }
         match slash::parse(&text) {
             Some(UiCommand::Op(op)) => h.send(op),
             // The terminal shows `/usage` as a text report from the engine.
@@ -557,5 +576,16 @@ impl App {
                 h.send(Op::UserMessage { text });
             }
         }
+    }
+}
+
+/// `/mouse`, `/mouse on`, `/mouse off`: `Some(None)` switches, `Some(Some(on))` sets.
+fn mouse_command(text: &str) -> Option<Option<bool>> {
+    let rest = text.trim().strip_prefix("/mouse")?;
+    match rest.trim() {
+        "" => Some(None),
+        "on" => Some(Some(true)),
+        "off" => Some(Some(false)),
+        _ => None,
     }
 }

@@ -597,7 +597,7 @@ fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
     app.transcript_height = area.height;
     app.below_label = None;
     if app.state.cells.is_empty() {
-        let welcome = vec![
+        let mut welcome = vec![
             Line::from(""),
             Line::from(vec![
                 s(
@@ -611,6 +611,9 @@ fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
                 app.pal.muted(),
             )),
         ];
+        if let Some(note) = app.welcome_note {
+            welcome.push(Line::from(s(format!("  {note}"), app.pal.muted())));
+        }
         app.view = crate::app::View::FOLLOW;
         f.render_widget(Paragraph::new(welcome), area);
         app.view_info = crate::TranscriptView {
@@ -1028,7 +1031,14 @@ fn draw_help(f: &mut Frame, app: &App, body: Rect) {
         (key(Action::ToggleReasoning), "show/hide reasoning"),
         (key(Action::ToggleLastTool), "expand the last tool output"),
         ("PgUp / PgDn, Ctrl+↑/↓".into(), "scroll · End follows"),
-        ("↑ / ↓".into(), "message history"),
+        (
+            "Wheel".into(),
+            "scroll · Shift (Option in iTerm2) selects text",
+        ),
+        (
+            "↑ / ↓".into(),
+            "message history · in an empty box, scroll while a turn runs",
+        ),
         ("Ctrl+D".into(), "quit"),
     ] {
         lines.push(Line::from(vec![
@@ -1048,7 +1058,18 @@ fn draw_help(f: &mut Frame, app: &App, body: Rect) {
             c.description.as_deref().unwrap_or("your command"),
         )
     });
-    for (c, a, d) in low_view::slash::COMMANDS.iter().copied().chain(user) {
+    // `/mouse` is the terminal's own.
+    let own = [(
+        "/mouse",
+        "on|off",
+        "the wheel scrolls the chat, or the terminal selects",
+    )];
+    for (c, a, d) in low_view::slash::COMMANDS
+        .iter()
+        .copied()
+        .chain(own)
+        .chain(user)
+    {
         lines.push(Line::from(vec![
             s(
                 format!(

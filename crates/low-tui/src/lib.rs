@@ -244,6 +244,18 @@ impl TuiSession {
         self.set_commands(low_core::commands::for_folder(paths, cwd));
     }
 
+    /// Whether the wheel and clicks should be LOW's: mouse reporting on (`/mouse` switches
+    /// it). [`run`] turns the terminal's reporting on and off to match; an embedder that
+    /// has its own pointer ignores it.
+    pub fn mouse(&self) -> bool {
+        self.app.mouse
+    }
+
+    /// Mouse reporting on or off.
+    pub fn set_mouse(&mut self, on: bool) {
+        self.app.mouse = on;
+    }
+
     /// The current theme (`/theme` changes it).
     pub fn theme(&self) -> &Theme {
         &self.app.pal.theme
@@ -258,7 +270,7 @@ impl TuiSession {
 }
 
 pub async fn run(handle: EngineHandle, opts: TuiOptions) -> anyhow::Result<TuiExit> {
-    run_with_plans(handle, opts, Vec::new()).await
+    run_with(handle, opts, RunExtras::default()).await
 }
 
 /// [`run`], with the providers that use the user's ChatGPT plan (see [`PlanAccount`]).
@@ -267,15 +279,91 @@ pub async fn run_with_plans(
     opts: TuiOptions,
     plans: Vec<PlanAccount>,
 ) -> anyhow::Result<TuiExit> {
+    let extras = RunExtras {
+        plans,
+        ..Default::default()
+    };
+    run_with(handle, opts, extras).await
+}
+
+/// What [`run_with`] takes besides the engine and the options.
+#[derive(Default)]
+pub struct RunExtras {
+    /// The providers that use the user's ChatGPT plan (see [`PlanAccount`]).
+    pub plans: Vec<PlanAccount>,
+    /// Mouse reporting at the start (`[ui] mouse`); `None`: on. `LOW_TUI_MOUSE=0` turns
+    /// it off either way, and `/mouse` switches it.
+    pub mouse: Option<bool>,
+}
+
+/// Mouse reporting is on in the terminal now: the panic hook turns it off.
+static MOUSE_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Turn mouse reporting on or off in the terminal, as `on` says.
+fn set_mouse_reporting(on: bool) {
+    use std::sync::atomic::Ordering;
+    if MOUSE_ON.swap(on, Ordering::SeqCst) == on {
+        return;
+    }
+    let _ = if on {
+        crossterm::execute!(std::io::stdout(), mouse::EnableMouse::default())
+    } else {
+        crossterm::execute!(std::io::stdout(), mouse::DisableMouse)
+    };
+}
+
+/// Once per process, before ratatui's own hook restores the screen: a panic turns mouse
+/// reporting and bracketed paste off, which `ratatui::restore()` does not.
+fn install_panic_hook() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if MOUSE_ON.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                let _ = crossterm::execute!(std::io::stdout(), mouse::DisableMouse);
+            }
+            let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableBracketedPaste);
+            previous(info);
+        }));
+    });
+}
+
+/// Whether the environment allows mouse reporting: `LOW_TUI_MOUSE=0` does not.
+pub fn mouse_allowed() -> bool {
+    std::env::var("LOW_TUI_MOUSE").map_or(true, |v| v.trim() != "0")
+}
+
+/// Said once (a marker beside the preferences file) the first time the wheel is LOW's.
+const MOUSE_NOTE: &str = "The wheel scrolls the chat. Hold Shift (Option in iTerm2) to select \
+                          text; /mouse turns this off.";
+
+/// [`run`], with the extras.
+pub async fn run_with(
+    handle: EngineHandle,
+    opts: TuiOptions,
+    extras: RunExtras,
+) -> anyhow::Result<TuiExit> {
     let Some((snapshot, mut rx)) = handle.attach().await else {
         anyhow::bail!("the engine is not running");
     };
     let mut terminal = ratatui::init();
+    install_panic_hook();
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableBracketedPaste);
     let cwd = PathBuf::from(&snapshot.session.cwd);
+    let note_seen = opts.prefs_file.with_file_name("tui-mouse-note");
     let mut session = TuiSession::new(&snapshot, opts);
-    session.set_plan_accounts(plans);
+    session.set_plan_accounts(extras.plans);
     session.configure(&low_core::config::Paths::resolve(), &cwd);
+    session.set_mouse(extras.mouse.unwrap_or(true) && mouse_allowed());
+    if session.mouse() && !note_seen.exists() {
+        if session.state().cells.is_empty() {
+            session.app.welcome_note = Some(MOUSE_NOTE);
+        } else {
+            session.app.state.note(low_types::Level::Info, MOUSE_NOTE);
+        }
+        let _ = std::fs::write(&note_seen, "");
+    }
+    set_mouse_reporting(session.mouse());
     let mut events = EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -298,6 +386,12 @@ pub async fn run_with_plans(
             ev = events.next() => match ev {
                 Some(Ok(TermEvent::Key(k))) if k.kind != KeyEventKind::Release => {
                     session.on_key(k, &handle);
+                    // `/mouse` switches reporting.
+                    set_mouse_reporting(session.mouse());
+                    dirty = true;
+                }
+                Some(Ok(TermEvent::Mouse(m))) => {
+                    session.on_mouse(m, &handle);
                     dirty = true;
                 }
                 Some(Ok(TermEvent::Paste(text))) => {
@@ -328,6 +422,7 @@ pub async fn run_with_plans(
         }
     };
 
+    set_mouse_reporting(false);
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableBracketedPaste);
     ratatui::restore();
     result
@@ -490,6 +585,27 @@ mod tests {
         assert!(!screen(&term).contains("below · End"));
         assert_eq!(tui.draft(), "half a message");
         assert!(sent.0.borrow().is_empty());
+    }
+
+    #[test]
+    fn slash_mouse_switches_reporting() {
+        let mut tui = TuiSession::new(&snapshot(), options());
+        assert!(tui.mouse(), "on by default (D11)");
+        for (line, on) in [
+            ("/mouse", false),
+            ("/mouse", true),
+            ("/mouse off", false),
+            ("/mouse on", true),
+        ] {
+            tui.set_draft(line);
+            tui.on_key(key(KeyCode::Enter), &Sent::default());
+            assert_eq!(tui.mouse(), on, "{line}");
+        }
+        tui.set_draft("/mo");
+        tui.on_key(key(KeyCode::Tab), &Sent::default());
+        let mut term = Terminal::new(TestBackend::new(100, 20)).unwrap();
+        term.draw(|f| tui.draw(f)).unwrap();
+        assert!(screen(&term).contains("/mouse"), "{}", screen(&term));
     }
 
     #[test]
