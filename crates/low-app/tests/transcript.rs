@@ -1290,6 +1290,46 @@ fn the_ink_edge_glides_to_new_text_stops_and_goes_after_the_stream() {
     assert_eq!(root_repaint_delay(&h), Duration::MAX, "idle again");
 }
 
+/// An allowed approval card folds into its tool row (1.7 #17): frames run while it does,
+/// then stop; a denied one just goes.
+#[test]
+fn an_allowed_card_folds_into_its_row_and_a_denied_one_goes() {
+    for allowed in [true, false] {
+        let rec = Recorder::default();
+        let mut h = recorded(true, &rec);
+        h.state_mut().apply(&Event::ToolStarted {
+            call: "e1".into(),
+            name: "edit".into(),
+            title: "edit src/parse.rs".into(),
+            label: None,
+        });
+        h.state_mut().apply(&Event::ApprovalRequested(approval(
+            1,
+            "e1",
+            "edit src/parse.rs",
+        )));
+        h.run_ok();
+        assert!(h.query_by_label("Allow once").is_some());
+        assert_eq!(root_repaint_delay(&h), Duration::MAX, "{allowed}: settled");
+        h.state_mut().apply(&Event::ApprovalDecided {
+            request: RequestId(1),
+            call: "e1".into(),
+            allowed,
+        });
+        h.step();
+        assert!(
+            h.query_by_label("Allow once").is_none(),
+            "nothing left to press"
+        );
+        assert_eq!(h.state().transcript().folding(), allowed, "{allowed}");
+        assert_eq!(root_repaint_delay(&h), Duration::ZERO, "{allowed}");
+        h.run_ok();
+        assert!(!h.state().transcript().folding(), "{allowed}: folded");
+        // The tool that runs keeps only its ambient light going.
+        assert_ne!(root_repaint_delay(&h), Duration::ZERO, "{allowed}: settled");
+    }
+}
+
 /// A message sent while the session is on screen rises in and stops (1.7 #5); a finished
 /// turn's foot says how much of the prompt was read from the cache (plan-frontier 5.1).
 #[test]

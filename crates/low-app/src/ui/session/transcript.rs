@@ -525,6 +525,21 @@ pub struct Transcript {
     /// The cells there were when the transcript was first drawn: a message sent after
     /// that rises in (1.7 #5).
     seen: Option<usize>,
+    /// The approval card drawn last frame, and the one folding into its tool row after
+    /// an Allow, with the number of its fold (1.7 #17).
+    card: Option<CardSpot>,
+    fold: Option<(CardSpot, u32)>,
+    folds: u32,
+}
+
+/// Where an approval card was drawn: in which pass, for which call, and its place in the
+/// list.
+#[derive(Clone, Debug)]
+struct CardSpot {
+    pass: u64,
+    call: String,
+    y: f32,
+    h: f32,
 }
 
 impl Default for Transcript {
@@ -584,6 +599,9 @@ impl Transcript {
             extra: 0,
             page: 0,
             seen: None,
+            card: None,
+            fold: None,
+            folds: 0,
         }
     }
 
@@ -604,6 +622,11 @@ impl Transcript {
 
     pub fn follow(&self) -> &Follow {
         &self.follow
+    }
+
+    /// An allowed approval card is folding into its tool row (1.7 #17).
+    pub fn folding(&self) -> bool {
+        self.fold.is_some()
     }
 
     /// Whether the view is moving to the end by itself (a glide, the follow spring or the
@@ -1788,6 +1811,7 @@ impl Transcript {
         // The card that waits for the user: always drawn, so its keys work wherever the
         // view is, and measured.
         let mut measured = None;
+        let mut drawn = None;
         if let (Some(y), Some(draw)) = (plan.pending_y, pending) {
             // A card that comes in rises 12 and fades in over `base_ms` (1.7 #17).
             let m = &cx.look.tokens().motion;
@@ -1811,9 +1835,82 @@ impl Transcript {
                 card.multiply_opacity(k);
             }
             draw(&mut card);
-            measured = Some(card.min_rect().height().max(0.0));
+            let h = card.min_rect().height().max(0.0);
+            measured = Some(h);
+            drawn = cx.state.pending.front().and_then(|p| match p {
+                Pending::Approval(a) => Some(CardSpot {
+                    pass: ui.ctx().cumulative_pass_nr(),
+                    call: a.call.id.clone(),
+                    y,
+                    h,
+                }),
+                Pending::Ask(_) => None,
+            });
         }
+        self.fold_card(&list, drawn, cx, &plan, top);
         measured
+    }
+
+    /// An approval card that leaves because it was allowed folds into its tool row
+    /// (1.7 #17): its surface shrinks up towards the row and fades over `base_ms`, while
+    /// the row's glyph pops as it starts running (#10). Painted only: nothing of the card
+    /// is left to press or to read. None in the reduced tier, nor when another card waits.
+    fn fold_card(
+        &mut self,
+        list: &Ui,
+        drawn: Option<CardSpot>,
+        cx: &Cx<'_>,
+        plan: &PaintPlan<'_>,
+        top: f32,
+    ) {
+        let ctx = list.ctx();
+        // Only a card that was on screen just now folds, not one answered elsewhere while
+        // this view was away.
+        let pass = ctx.cumulative_pass_nr();
+        if let Some(last) = self.card.take()
+            && last.pass + 2 >= pass
+            && drawn.is_none()
+            && cx.state.pending.is_empty()
+            && cx.look.transitions()
+            && allowed(cx.state, &last.call)
+        {
+            self.folds = self.folds.wrapping_add(1);
+            self.fold = Some((last, self.folds));
+        }
+        if drawn.is_some() {
+            self.fold = None;
+        }
+        self.card = drawn;
+        let Some((spot, n)) = &self.fold else {
+            return;
+        };
+        let t = cx.look.tokens();
+        let k = Motion::tween_from(
+            ctx,
+            plan.id.with(("low-card-fold", *n)),
+            Some(0.0),
+            1.0,
+            t.motion.base_ms,
+            Curve::in_out(),
+        );
+        if k >= 1.0 {
+            self.fold = None;
+            return;
+        }
+        let c = cx.look.colors();
+        let lift = cx.look.size.block_gap * k;
+        let rect = Rect::from_min_size(
+            pos2(plan.col_left, top + spot.y - lift),
+            vec2(cx.width, (spot.h * (1.0 - k)).max(1.0)),
+        );
+        let fade = 1.0 - k;
+        list.painter().rect(
+            rect,
+            theme::corner(t.radius.lg),
+            c.surface.gamma_multiply(fade),
+            egui::Stroke::new(t.stroke.hairline, c.border_strong.gamma_multiply(fade)),
+            egui::StrokeKind::Inside,
+        );
     }
 
     #[expect(clippy::too_many_arguments)]
@@ -2128,6 +2225,20 @@ fn earlier(ui: &mut Ui, rect: Rect, look: &Look, count: usize, total: usize) -> 
     child.add_space(gap);
     child.add(egui::Label::new(g).selectable(false));
     clicked
+}
+
+/// Whether the call an approval asked about went ahead: the session runs it (an allowed
+/// call is the phase at once, `AppState::decided`) or it is done.
+fn allowed(state: &AppState, call: &str) -> bool {
+    state
+        .cells
+        .iter()
+        .rev()
+        .find(|c| c.call.as_deref() == Some(call))
+        .is_some_and(|c| {
+            matches!(&state.phase, low_view::Phase::Tool(t) if *t == c.title)
+                || group::tool_state(c, state.pending.front()) == ToolState::Done
+        })
 }
 
 fn pending_id(state: &AppState) -> Option<u64> {
