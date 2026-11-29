@@ -25,7 +25,7 @@ pub fn region_id(pane: Pane) -> Id {
     }
 }
 
-fn fill(pane: Pane, c: &theme::Colors32) -> egui::Color32 {
+pub fn fill(pane: Pane, c: &theme::Colors32) -> egui::Color32 {
     match pane {
         Pane::Sidebar => c.sidebar,
         Pane::Inspector => c.background,

@@ -502,4 +502,45 @@ fn the_frame_gives_review_its_kept_hunks_and_mode() {
         mode.accesskit_node().toggled(),
         Some(egui::accesskit::Toggled::True)
     );
+    // Review mode takes the chat area's width: the conversation gives way, and a hunk's
+    // lines are wide enough to be side by side.
+    let panel_w = |h: &Harness<'static, App>| {
+        h.root()
+            .children_recursive()
+            .find(|n| {
+                n.accesskit_node()
+                    .label()
+                    .is_some_and(|l| l.starts_with("Diff of "))
+            })
+            .and_then(|n| n.accesskit_node().raw_bounds())
+            .map_or(0.0, |b| b.width())
+    };
+    let conversation = |h: &Harness<'static, App>| {
+        h.root().children_recursive().any(|n| {
+            n.accesskit_node().role() == Role::List
+                && n.accesskit_node().label().as_deref() == Some("Conversation")
+        })
+    };
+    assert!(!conversation(&h), "the chat gives way to Review");
+    // The kept hunk folds; shown again, its lines are drawn.
+    let _ = low_view::app::reduce(
+        &mut h.state_mut().model,
+        AppAction::Ui(UiAction::Review(ReviewAction::Unkeep {
+            session: session.clone(),
+            hunk: (diff.path.clone(), all[0].key.clone()),
+        })),
+    );
+    h.run_ok();
+    assert!(
+        panel_w(&h) >= f64::from(low_app::ui::inspector::changes::SIDE_BY_SIDE_FROM),
+        "{}",
+        panel_w(&h)
+    );
+    let _ = low_view::app::reduce(
+        &mut h.state_mut().model,
+        AppAction::Ui(UiAction::Review(ReviewAction::Mode(false))),
+    );
+    h.run_ok();
+    assert!(conversation(&h), "Esc or the toggle brings the chat back");
+    assert!(panel_w(&h) < 900.0);
 }

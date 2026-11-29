@@ -613,6 +613,52 @@ pub struct HunkLines<'a> {
     classes: Option<&'a [LineClasses]>,
     commentable: bool,
     numbers_from: f32,
+    side_by_side: bool,
+}
+
+/// One row of a side-by-side hunk: the line on the old side and the line on the new side
+/// (indices into the hunk's lines). A context line is on both; a run of removed lines pairs
+/// with the added lines after it, row by row.
+pub type SideRow = (Option<usize>, Option<usize>);
+
+/// The rows of `lines` side by side ([`SideRow`]). The "no newline" note takes a row of its
+/// own on the side of the line before it.
+pub fn side_rows(lines: &[DiffLine<'_>]) -> Vec<SideRow> {
+    let mut rows: Vec<SideRow> = Vec::with_capacity(lines.len());
+    let mut k = 0;
+    while k < lines.len() {
+        match lines[k].kind {
+            DiffKind::Removed | DiffKind::Added => {
+                let start = k;
+                while k < lines.len() && lines[k].kind == DiffKind::Removed {
+                    k += 1;
+                }
+                let removed: Vec<usize> = (start..k).collect();
+                let add_start = k;
+                while k < lines.len() && lines[k].kind == DiffKind::Added {
+                    k += 1;
+                }
+                let added: Vec<usize> = (add_start..k).collect();
+                for i in 0..removed.len().max(added.len()) {
+                    rows.push((removed.get(i).copied(), added.get(i).copied()));
+                }
+            }
+            DiffKind::NoNewline => {
+                let after_new = k > 0 && lines[k - 1].kind == DiffKind::Added;
+                rows.push(if after_new {
+                    (None, Some(k))
+                } else {
+                    (Some(k), None)
+                });
+                k += 1;
+            }
+            _ => {
+                rows.push((Some(k), Some(k)));
+                k += 1;
+            }
+        }
+    }
+    rows
 }
 
 impl<'a> HunkLines<'a> {
@@ -626,7 +672,15 @@ impl<'a> HunkLines<'a> {
             classes: None,
             commentable: true,
             numbers_from: 0.0,
+            side_by_side: false,
         }
+    }
+
+    /// Old and new side by side (review mode at 900 pt and wider, plan-frontier 5.2): each
+    /// side has one number column, removed lines pair with the added lines after them.
+    pub fn side_by_side(mut self, on: bool) -> Self {
+        self.side_by_side = on;
+        self
     }
 
     /// Room under rows for what the caller draws there: `(row, height)`, in row order.
@@ -664,6 +718,21 @@ impl<'a> HunkLines<'a> {
         lines as f32 * look.line(Type::CodeSmall) + gaps.iter().map(|g| g.1).sum::<f32>()
     }
 
+    /// The height of `lines` with their gaps, side by side when `side_by_side`.
+    pub fn height_of(
+        lines: &[DiffLine<'_>],
+        gaps: &[(usize, f32)],
+        side_by_side: bool,
+        look: &Look,
+    ) -> f32 {
+        let rows = if side_by_side {
+            side_rows(lines).len()
+        } else {
+            lines.len()
+        };
+        Self::height(rows, gaps, look)
+    }
+
     pub fn show(self, ui: &mut Ui) -> HunkOutput {
         let look = look(ui);
         let t = look.tokens();
@@ -671,31 +740,77 @@ impl<'a> HunkLines<'a> {
         let ctx = ui.ctx().clone();
         let line_h = look.line(Type::CodeSmall);
         let w = ui.available_width();
-        let one_column = format::diff_one_column(w);
-        // Each row's top, and the gaps after rows.
-        let mut tops = Vec::with_capacity(self.lines.len() + 1);
-        let mut gap_tops = Vec::with_capacity(self.gaps.len());
+        let split = self.side_by_side;
+        // The rows drawn: one a line, or side by side the pairs of `side_rows`.
+        let shown: Vec<SideRow> = if split {
+            side_rows(self.lines)
+        } else {
+            (0..self.lines.len()).map(|k| (Some(k), Some(k))).collect()
+        };
+        // Each line's row.
+        let mut row_of = vec![0; self.lines.len()];
+        for (r, (a, b)) in shown.iter().enumerate() {
+            for k in [a, b].into_iter().flatten() {
+                row_of[*k] = r;
+            }
+        }
+        // Each row's top, and the gaps after rows (a gap after a line opens after its row).
+        let mut tops = Vec::with_capacity(shown.len() + 1);
+        let mut gap_tops = vec![(0.0, 0.0); self.gaps.len()];
         let mut y = 0.0;
-        let mut gaps = self.gaps.iter().peekable();
-        for k in 0..self.lines.len() {
+        for r in 0..shown.len() {
             tops.push(y);
             y += line_h;
-            while let Some((_, h)) = gaps.next_if(|(r, _)| *r == k) {
-                gap_tops.push((y, *h));
-                y += *h;
+            for (i, (k, h)) in self.gaps.iter().enumerate() {
+                if row_of.get(*k).copied().unwrap_or(*k) == r {
+                    gap_tops[i] = (y, *h);
+                    y += *h;
+                }
             }
         }
         let total = y;
         let (rect, resp) = ui.allocate_exact_size(vec2(w, total), Sense::click_and_drag());
-        let row_rect = |k: usize| {
-            Rect::from_min_size(pos2(rect.left(), rect.top() + tops[k]), vec2(w, line_h))
+        let half = (w / 2.0).floor();
+        // A side's rect in row `r`: the whole width, or the old (left) or new (right) half.
+        let cell = |r: usize, side: Option<bool>| {
+            let top = rect.top() + tops[r];
+            match side {
+                None => Rect::from_min_size(pos2(rect.left(), top), vec2(w, line_h)),
+                Some(false) => Rect::from_min_size(pos2(rect.left(), top), vec2(half, line_h)),
+                Some(true) => {
+                    Rect::from_min_size(pos2(rect.left() + half, top), vec2(w - half, line_h))
+                }
+            }
         };
+        // Where line `k` is drawn: its side of its row, or the whole row.
+        let side_of = |k: usize| -> Option<bool> {
+            if !split {
+                return None;
+            }
+            let (a, b) = shown[row_of[k]];
+            match (a == Some(k), b == Some(k)) {
+                (true, true) => None,
+                (false, true) => Some(true),
+                _ => Some(false),
+            }
+        };
+        let row_rect = |k: usize| cell(row_of[k], side_of(k));
         let rows: Vec<Rect> = (0..self.lines.len()).map(row_rect).collect();
-        let row_at = |y: f32| -> Option<usize> {
-            let rel = y - rect.top();
-            let k = tops.partition_point(|&top| top <= rel).checked_sub(1)?;
-            (rel < tops[k] + line_h).then_some(k)
+        let line_at = |p: egui::Pos2| -> Option<usize> {
+            let rel = p.y - rect.top();
+            let r = tops.partition_point(|&top| top <= rel).checked_sub(1)?;
+            if rel >= tops[r] + line_h {
+                return None;
+            }
+            let (a, b) = shown[r];
+            if split && p.x >= rect.left() + half {
+                b.or(a)
+            } else {
+                a.or(b)
+            }
         };
+        // Side by side each side has one number column.
+        let one_column = split || format::diff_one_column(w);
         let gutter = self.numbers_from
             + if one_column {
                 ONE_NUMBER_W
@@ -703,14 +818,15 @@ impl<'a> HunkLines<'a> {
                 2.0 * NUMBER_W
             };
         let code_x = gutter + MARKER_W;
-        let code_w = (w - code_x).max(0.0);
-        // The pointer: the row under it, also while it is over the comment button.
+        let side_w = if split { w - half } else { w };
+        let code_w = (side_w - code_x).max(0.0);
+        // The pointer: the line under it, also while it is over the comment button.
         let pointer = ui
             .rect_contains_pointer(rect)
             .then(|| ctx.pointer_hover_pos())
             .flatten();
-        let hovered = pointer.and_then(|p| row_at(p.y));
-        let interact = resp.interact_pointer_pos().and_then(|p| row_at(p.y));
+        let hovered = pointer.and_then(line_at);
+        let interact = resp.interact_pointer_pos().and_then(line_at);
         let shift = ui.input(|i| i.modifiers.shift);
         let mut pick = None;
         if resp.drag_started() || resp.clicked() {
@@ -723,7 +839,7 @@ impl<'a> HunkLines<'a> {
             }
             resp.request_focus();
         } else if resp.dragged()
-            && let Some(k) = pointer.and_then(|p| row_at(p.y))
+            && let Some(k) = pointer.and_then(line_at)
         {
             pick = Some(Pick::Extend(k));
         }
@@ -757,14 +873,11 @@ impl<'a> HunkLines<'a> {
             };
             let first = tops
                 .partition_point(|&top| rect.top() + top + line_h < clip.top())
-                .min(self.lines.len());
+                .min(shown.len());
             let last = tops
                 .partition_point(|&top| rect.top() + top < clip.bottom())
-                .min(self.lines.len());
-            let code_clip = Rect::from_min_max(pos2(rect.left() + code_x, clip.top()), clip.max)
-                .intersect(clip);
-            for k in first..last {
-                let row = row_rect(k);
+                .min(shown.len());
+            let paint = |k: usize, at: Rect, number: Option<u32>| {
                 let l = &self.lines[k];
                 let selected = self.selected.is_some_and(|(a, b)| (a..=b).contains(&k));
                 let lit = Motion::fade(
@@ -773,9 +886,55 @@ impl<'a> HunkLines<'a> {
                     hovered == Some(k),
                     t.motion.micro_ms,
                 );
-                paint_row(&p, &look, l, row, &cols, self.numbers_from, lit, selected);
+                let numbers = split.then_some([number, None]);
+                paint_row(
+                    &p,
+                    &look,
+                    l,
+                    at,
+                    &cols,
+                    self.numbers_from,
+                    lit,
+                    selected,
+                    numbers,
+                );
+                let code_clip = Rect::from_min_max(pos2(at.left() + code_x, clip.top()), clip.max)
+                    .intersect(clip)
+                    .intersect(Rect::from_x_y_ranges(at.x_range(), clip.y_range()));
                 let classes = self.classes.and_then(|c| c.get(k));
-                paint_code(&p.with_clip_rect(code_clip), &look, l, row, &cols, classes);
+                paint_code(&p.with_clip_rect(code_clip), &look, l, at, &cols, classes);
+            };
+            for (r, &(a, b)) in shown.iter().enumerate().take(last).skip(first) {
+                if !split {
+                    if let Some(k) = a {
+                        paint(k, cell(r, None), None);
+                    }
+                    continue;
+                }
+                // The old side numbers by the old file, the new side by the new one.
+                if let Some(k) = a {
+                    paint(
+                        k,
+                        cell(r, Some(false)),
+                        self.lines[k].old.or(self.lines[k].new),
+                    );
+                }
+                if let Some(k) = b {
+                    paint(
+                        k,
+                        cell(r, Some(true)),
+                        self.lines[k].new.or(self.lines[k].old),
+                    );
+                }
+            }
+            if split {
+                // The line between the sides.
+                let x = rect.left() + half - 0.5;
+                p.vline(
+                    x,
+                    rect.y_range(),
+                    egui::Stroke::new(t.stroke.hairline, c.border_subtle),
+                );
             }
             if resp.has_focus() && theme::focus_visible(&ctx) {
                 focus_ring(&p, rect, 0.0, &look);
@@ -784,7 +943,12 @@ impl<'a> HunkLines<'a> {
             if max_sideways > 0.0 && pointer.is_some() {
                 let bar = t.size.fixed.scrollbar;
                 let thumb_w = (code_w * code_w / widest).max(2.0 * bar);
-                let x = rect.left() + code_x + (code_w - thumb_w) * (sideways / max_sideways);
+                let left = if split {
+                    rect.left() + half
+                } else {
+                    rect.left()
+                };
+                let x = left + code_x + (code_w - thumb_w) * (sideways / max_sideways);
                 let thumb = Rect::from_min_size(pos2(x, rect.bottom() - bar), vec2(thumb_w, bar));
                 p.rect_filled(thumb, theme::corner(bar / 2.0), c.border_strong);
             }
@@ -805,7 +969,7 @@ impl<'a> HunkLines<'a> {
             let row = row_rect(k);
             let size = MARKER_W;
             let b = Rect::from_center_size(
-                pos2(rect.left() + code_x - MARKER_W / 2.0, row.center().y),
+                pos2(row.left() + code_x - MARKER_W / 2.0, row.center().y),
                 vec2(size, size),
             );
             let bid = self.id.with(("low-comment-on", k));
@@ -861,6 +1025,7 @@ fn paint_row(
     numbers_from: f32,
     lit: f32,
     selected: bool,
+    shown_numbers: Option<[Option<u32>; 2]>,
 ) {
     let t = look.tokens();
     let c = look.colors();
@@ -904,7 +1069,8 @@ fn paint_row(
     } else {
         c.text_disabled
     };
-    for (i, n) in numbers(l, cols.one_column).iter().enumerate() {
+    let nums = shown_numbers.unwrap_or_else(|| numbers(l, cols.one_column));
+    for (i, n) in nums.iter().enumerate() {
         let Some(n) = n else { continue };
         let g = look.layout_numbers(ctx, n.to_string(), Type::CodeSmall, ink, Fit::Extend);
         let right = row.left() + numbers_from + col_w * (i as f32 + 1.0) - t.space.sp6;
@@ -1000,6 +1166,30 @@ fn name_view(ui: &Ui, resp: &Response, path: &str, value: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Side by side, a removed run pairs with the added run after it row by row; context
+    /// is on both sides; a lone added or removed line has its own row.
+    #[test]
+    fn side_rows_pair_removed_with_added_lines() {
+        let unified = "@@ -1,5 +1,6 @@\n a\n-b\n-c\n+B\n d\n+e\n-f\n+F\n+G\n";
+        let lines: Vec<_> = format::diff_lines(unified)
+            .into_iter()
+            .filter(|l| l.kind != DiffKind::Hunk)
+            .collect();
+        let rows = side_rows(&lines);
+        assert_eq!(
+            rows,
+            [
+                (Some(0), Some(0)),
+                (Some(1), Some(3)),
+                (Some(2), None),
+                (Some(4), Some(4)),
+                (None, Some(5)),
+                (Some(6), Some(7)),
+                (None, Some(8)),
+            ]
+        );
+    }
 
     /// A diff as the edit tool writes it: two hunks, a removed line that looks like a header,
     /// a missing newline at the end, and a new file after it.

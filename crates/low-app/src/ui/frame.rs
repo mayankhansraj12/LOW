@@ -478,6 +478,13 @@ fn workspace(
         session_dialogs(&ctx, session.as_mut(), false);
         return;
     }
+    // Review mode (plan-frontier 5.2): the Review tab takes the chat area's width, and the
+    // inspector's own pane gives its room back. Esc, or the toggle, returns.
+    let wide_review = review_takes_chat(model, session.is_some(), shown.inspector);
+    let mut shown = shown;
+    if wide_review {
+        shown.inspector = PaneShown::Closed;
+    }
     // The inspector's room now; its contents after the chat area.
     let (inspector_open, inspector_full) = panes::slide(
         &ctx,
@@ -485,7 +492,7 @@ fn workspace(
         shown.inspector == PaneShown::Docked,
         inspector_w,
     );
-    let inspector = (inspector_open > 0.0).then(|| {
+    let inspector = (!wide_review && inspector_open > 0.0).then(|| {
         panes::docked(
             ui,
             Pane::Inspector,
@@ -516,7 +523,13 @@ fn workspace(
     let state = session.as_ref().map(|s| &s.view.state);
     banners::session(ui, model, cache, state, &mut acts);
     banner_acts(model, cache, session.as_mut(), acts, out);
-    chat_area(ui, model, cache, session.as_mut(), out);
+    if wide_review {
+        CentralPanel::default()
+            .frame(Frame::new().fill(panes::fill(Pane::Inspector, &c)))
+            .show(ui, |ui| inspector_body(ui, model, session.as_mut(), out));
+    } else {
+        chat_area(ui, model, cache, session.as_mut(), out);
+    }
     if let Some(pane) = inspector {
         ui.scope_builder(
             UiBuilder::new()
@@ -528,8 +541,17 @@ fn workspace(
             },
         );
     }
-    let pane_shown = shown.inspector != PaneShown::Closed;
+    let pane_shown = wide_review || shown.inspector != PaneShown::Closed;
     session_dialogs(&ctx, session.as_mut(), pane_shown);
+}
+
+/// Review mode is on and the inspector, shown on Review, has a session: the tab is drawn
+/// in the chat area's place.
+pub fn review_takes_chat(model: &AppModel, session: bool, inspector: PaneShown) -> bool {
+    model.review.mode
+        && session
+        && inspector != PaneShown::Closed
+        && model.layout.inspector.tab == InspectorTab::Review
 }
 
 /// Carry out what a banner's buttons asked for.

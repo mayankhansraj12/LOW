@@ -297,7 +297,12 @@ struct Ctx<'a> {
     session: &'a SessionId,
     review: Option<&'a SessionReview>,
     out: &'a mut Vec<InspectorAction>,
+    /// Review mode at [`SIDE_BY_SIDE_FROM`] and wider: hunks show old and new side by side.
+    side_by_side: bool,
 }
+
+/// Review mode shows hunks side by side from this width (plan-frontier 5.2).
+pub const SIDE_BY_SIDE_FROM: f32 = 900.0;
 
 impl Ctx<'_> {
     fn kept(&self, path: &str, key: &str) -> bool {
@@ -772,6 +777,7 @@ pub(super) fn show(
         session: &state.session.id,
         review: input.review,
         out,
+        side_by_side: input.review_mode && ui.available_width() >= SIDE_BY_SIDE_FROM,
     };
     // The hunk the keys act on is one that is shown.
     let order = st.order(state);
@@ -1858,11 +1864,15 @@ fn hunk(ui: &mut Ui, st: &mut ChangesUi, cx: &mut Ctx<'_>, f: &FileChangeSummary
         gaps.push((row, editor_height(&look), Gap::Editor));
     }
     gaps.sort_by_key(|g| g.0);
-    let body_h = HunkLines::height(
-        shown.len(),
-        &gaps.iter().map(|g| (g.0, g.1)).collect::<Vec<_>>(),
-        &look,
-    );
+    let body_h = {
+        let rows: Vec<DiffLine<'_>> = shown.iter().map(|&i| d.lines[i].view()).collect();
+        HunkLines::height_of(
+            &rows,
+            &gaps.iter().map(|g| (g.0, g.1)).collect::<Vec<_>>(),
+            cx.side_by_side,
+            &look,
+        )
+    };
     // The lines fold on `base_ms` when the hunk is kept, and open when shown again.
     let open = Motion::tween(
         &ctx,
@@ -2196,6 +2206,7 @@ fn lines(
             .classes(classes.as_deref())
             .commentable(!st.is_reverting_hunk(path, &h.key))
             .inset(RAIL_W)
+            .side_by_side(cx.side_by_side)
             .show(ui)
     };
     st.remember(out.response.id);
