@@ -10,9 +10,10 @@
 
 use crate::format;
 use low_types::{
-    Billing, Rate, SeriesUnit, SessionStats, UsageKind, UsagePoint, UsageRecord, UsageSummary,
-    UsageTotals,
+    Billing, OTHER_GROUP, Rate, SeriesGroup, SeriesUnit, SessionStats, UsageKind, UsagePoint,
+    UsageRecord, UsageSummary, UsageTotals,
 };
+use std::collections::BTreeSet;
 
 /// "Included in your ChatGPT plan": the plan's long form.
 pub const PLAN: &str = "Included in your ChatGPT plan";
@@ -509,7 +510,7 @@ pub struct TotalCell {
     pub note: String,
 }
 
-/// Cost, Tokens read, Tokens written, Requests, Time.
+/// Cost, Input tokens, Output tokens, Requests, Time.
 pub fn total_cells(s: &UsageSummary, reprice: bool) -> [TotalCell; 5] {
     let t = &s.total;
     let cost = if reprice {
@@ -529,12 +530,12 @@ pub fn total_cells(s: &UsageSummary, reprice: bool) -> [TotalCell; 5] {
             note: cost_note,
         },
         TotalCell {
-            label: "Tokens read",
+            label: "Input tokens",
             value: tokens(t.usage.prompt_total()),
             note: format!("{} from cache", tokens(t.usage.cache_read)),
         },
         TotalCell {
-            label: "Tokens written",
+            label: "Output tokens",
             value: tokens(t.usage.output),
             note: if reasoning > 0 {
                 format!("{} reasoning", tokens(reasoning))
@@ -588,7 +589,7 @@ pub struct ClassLine {
     pub kind: ClassKind,
     /// "Local", "Included in your ChatGPT plan", "12 requests have no price".
     pub name: String,
-    /// "1.9M read, 88K written", "124K tokens"; may be empty.
+    /// "1.9M input, 88K output", "124K tokens"; may be empty.
     pub detail: String,
 }
 
@@ -597,7 +598,7 @@ pub fn class_lines(s: &UsageSummary) -> Vec<ClassLine> {
     let mut out = Vec::new();
     let rw = |t: &UsageTotals| {
         format!(
-            "{} read, {} written",
+            "{} input, {} output",
             tokens(t.usage.prompt_total()),
             tokens(t.usage.output)
         )
@@ -736,43 +737,121 @@ pub fn record_cost(r: &UsageRecord) -> CostCell {
 }
 
 // ---------------------------------------------------------------------------------------
-// The chart
+// The chart (plan-frontier 5.3)
+
+/// At most this many rectangles a chart: the bars, the hover column and the crosshair.
+pub const CHART_RECTS: usize = 400;
+/// The rectangles the chart keeps for the hover column and the crosshair.
+const OVERLAY_RECTS: usize = 2;
+/// A bar is at most this thick; the rest of its column is air (dataviz).
+pub const BAR_MAX_W: f32 = 24.0;
+/// The surface gap between the segments of a stack.
+pub const SEGMENT_GAP: f32 = 2.0;
+/// The rounding of a bar's data end; its baseline end stays square.
+pub const BAR_RADIUS: f32 = 4.0;
+/// A tile's sparkline has at most this many points.
+pub const SPARK_POINTS: usize = 92;
+/// A chart of days shows at most this many bars; more days are drawn as weeks or months.
+pub const DAY_BARS: usize = 92;
 
 /// What the chart shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ChartMetric {
-    /// One `accent` bar per bucket: what was billed.
+    /// What was billed.
     #[default]
     Cost,
-    /// Three stacked segments: cached read, fresh input, written.
+    /// Tokens read and written: from the cache, fresh, written to the cache, output.
     Tokens,
+    /// Tokens read from the cache, and what was expected but missed.
+    Cache,
+    /// Requests.
+    Requests,
 }
 
 impl ChartMetric {
-    pub const ALL: [ChartMetric; 2] = [ChartMetric::Cost, ChartMetric::Tokens];
+    pub const ALL: [ChartMetric; 4] = [
+        ChartMetric::Cost,
+        ChartMetric::Tokens,
+        ChartMetric::Cache,
+        ChartMetric::Requests,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             ChartMetric::Cost => "Cost",
             ChartMetric::Tokens => "Tokens",
+            ChartMetric::Cache => "Cache",
+            ChartMetric::Requests => "Requests",
         }
     }
 }
 
-/// A part of a bar, which decides its colour.
+/// What colours a mark: a slot of the theme's chart series (`[chart.themes.<name>]`), the
+/// rest ("Other"), or the warning of a request that missed the cache.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum BarPart {
-    /// `accent`.
-    Cost,
-    /// Cached read, `tool`; at the bottom of a stack.
-    Cached,
-    /// Fresh input (and what was written to the cache), `accent`.
-    Fresh,
-    /// Written, `user`; at the top.
-    Written,
+pub enum Ink {
+    Series(u8),
+    Other,
+    Warning,
 }
 
-/// One flat rectangle of the chart, in whole points from the chart's top left.
+/// A part of a bar, which decides its colour. The parts of one bar take neighbouring
+/// slots bottom up, the only pairs the palette is validated for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BarPart {
+    /// One bar of cost.
+    Cost,
+    /// One bar of requests.
+    Requests,
+    /// Read from the cache; at the bottom.
+    Cached,
+    /// Fresh input; with Cache, what was expected from the cache and missed.
+    Fresh,
+    /// Written to the cache.
+    CacheWrite,
+    /// Output; at the top.
+    Output,
+    /// Expected from the cache and missed (the Cache metric).
+    Missed,
+    /// A group of the stacking, by its place in `series_groups`.
+    Group(u8),
+    /// The groups past the top five.
+    Other,
+    /// The mark of a request that missed the cache (the waterfall).
+    Flag,
+}
+
+impl BarPart {
+    pub fn ink(self) -> Ink {
+        match self {
+            BarPart::Cost | BarPart::Requests | BarPart::Cached => Ink::Series(0),
+            BarPart::Fresh | BarPart::Missed => Ink::Series(1),
+            BarPart::CacheWrite => Ink::Series(2),
+            BarPart::Output => Ink::Series(3),
+            BarPart::Group(i) => Ink::Series(i.min(4)),
+            BarPart::Other => Ink::Other,
+            BarPart::Flag => Ink::Warning,
+        }
+    }
+
+    /// The part's name in a legend and a tooltip (a group's is its label).
+    pub fn label(self) -> &'static str {
+        match self {
+            BarPart::Cost => "Cost",
+            BarPart::Requests => "Requests",
+            BarPart::Cached => "Cached tokens",
+            BarPart::Fresh => "Uncached input tokens",
+            BarPart::CacheWrite => "Cache writes",
+            BarPart::Output => "Output tokens",
+            BarPart::Missed => "Missed the cache",
+            BarPart::Group(_) => "",
+            BarPart::Other => "Other",
+            BarPart::Flag => "Missed the cache",
+        }
+    }
+}
+
+/// One flat rectangle of a chart, in whole points from the chart's top left.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BarRect {
     pub bucket: usize,
@@ -781,25 +860,43 @@ pub struct BarRect {
     pub y: f32,
     pub w: f32,
     pub h: f32,
+    /// The bar's top segment: its upper corners are rounded.
+    pub top: bool,
 }
 
-/// The chart's geometry for one width, height and metric.
+/// A chart's geometry for one width and height.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Bars {
-    /// Each bucket's column, `(x, w)`: what a click or the hover hits.
+    /// Each bucket's column, `(x, w)`, side by side: what a click or the hover hits.
     pub slots: Vec<(f32, f32)>,
     pub rects: Vec<BarRect>,
-    /// The highest bucket's value, and which bucket it is.
+    /// The tallest bar's value (the top of the scale), and which bucket it is.
     pub max: f64,
     pub highest: Option<usize>,
 }
 
-/// A bucket's value for the metric: its cost (at today's prices with `now`, when the
-/// summary has them), or its tokens read and written.
-pub fn point_value(p: &UsagePoint, metric: ChartMetric, now: bool) -> f64 {
+/// The stacking of a chart: the summary's groups, and those the legend hides.
+#[derive(Clone, Copy, Debug)]
+pub struct Stack<'a> {
+    pub groups: &'a [SeriesGroup],
+    pub hidden: &'a BTreeSet<String>,
+}
+
+impl Stack<'_> {
+    /// A group's part: its slot, or Other.
+    pub fn part(&self, i: usize) -> BarPart {
+        match self.groups.get(i) {
+            Some(g) if g.key == OTHER_GROUP => BarPart::Other,
+            _ => BarPart::Group(i.min(u8::MAX as usize) as u8),
+        }
+    }
+}
+
+/// A total's value for the metric: its cost (at today's prices with `now`, when the summary
+/// has them), its tokens read and written, its tokens read from the cache, or its requests.
+pub fn metric_value(t: &UsageTotals, metric: ChartMetric, now: bool) -> f64 {
     match metric {
         ChartMetric::Cost => {
-            let t = &p.totals;
             let v = if now {
                 t.cost_now_usd.or(t.cost_usd)
             } else {
@@ -807,7 +904,59 @@ pub fn point_value(p: &UsagePoint, metric: ChartMetric, now: bool) -> f64 {
             };
             v.unwrap_or(0.0).max(0.0)
         }
-        ChartMetric::Tokens => (p.totals.usage.prompt_total() + p.totals.usage.output) as f64,
+        ChartMetric::Tokens => (t.usage.prompt_total() + t.usage.output) as f64,
+        ChartMetric::Cache => t.usage.cache_read as f64,
+        ChartMetric::Requests => t.requests as f64,
+    }
+}
+
+/// A bucket's value for the metric.
+pub fn point_value(p: &UsagePoint, metric: ChartMetric, now: bool) -> f64 {
+    metric_value(&p.totals, metric, now)
+}
+
+/// What was expected from the cache and not read: `cache_expect` less `cache_read`.
+pub fn cache_missed(t: &UsageTotals) -> u64 {
+    t.cache_expect
+        .unwrap_or(0)
+        .saturating_sub(t.usage.cache_read)
+}
+
+/// A bucket's parts, bottom first, with their values (zero ones too): its groups when the
+/// chart is stacked and the bucket has them, else the metric's own parts.
+pub fn parts(
+    p: &UsagePoint,
+    metric: ChartMetric,
+    now: bool,
+    stack: Option<&Stack>,
+) -> Vec<(BarPart, f64)> {
+    if let Some(s) = stack
+        && !p.groups.is_empty()
+        && !s.groups.is_empty()
+    {
+        return p
+            .groups
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| s.groups.get(*i).is_none_or(|g| !s.hidden.contains(&g.key)))
+            .map(|(i, t)| (s.part(i), metric_value(t, metric, now)))
+            .collect();
+    }
+    let t = &p.totals;
+    let u = &t.usage;
+    match metric {
+        ChartMetric::Cost => vec![(BarPart::Cost, metric_value(t, metric, now))],
+        ChartMetric::Requests => vec![(BarPart::Requests, t.requests as f64)],
+        ChartMetric::Tokens => vec![
+            (BarPart::Cached, u.cache_read as f64),
+            (BarPart::Fresh, u.input as f64),
+            (BarPart::CacheWrite, u.cache_write as f64),
+            (BarPart::Output, u.output as f64),
+        ],
+        ChartMetric::Cache => vec![
+            (BarPart::Cached, u.cache_read as f64),
+            (BarPart::Missed, cache_missed(t) as f64),
+        ],
     }
 }
 
@@ -843,28 +992,91 @@ fn split(total: f32, values: &[f64]) -> Vec<f32> {
     out
 }
 
+/// Keep at most `k` parts: the smallest beyond go into one, `into` (Other for a stack; for
+/// the metric's own parts, what is written to the cache joins the fresh input first).
+fn fold(parts: &mut Vec<(BarPart, f64)>, k: usize, stacked: bool) {
+    if parts.len() <= k {
+        return;
+    }
+    if !stacked && let Some(w) = parts.iter().position(|(p, _)| *p == BarPart::CacheWrite) {
+        let (_, v) = parts.remove(w);
+        match parts.iter_mut().find(|(p, _)| *p == BarPart::Fresh) {
+            Some(f) => f.1 += v,
+            None => parts.push((BarPart::Fresh, v)),
+        }
+        if parts.len() <= k {
+            return;
+        }
+    }
+    let k = k.max(1);
+    let mut order: Vec<usize> = (0..parts.len()).collect();
+    order.sort_by(|a, b| parts[*b].1.total_cmp(&parts[*a].1));
+    let keep: BTreeSet<usize> = order[..k - 1].iter().copied().collect();
+    let mut rest = 0.0;
+    let mut kept = Vec::with_capacity(k);
+    for (i, p) in parts.iter().enumerate() {
+        if keep.contains(&i) && p.0 != BarPart::Other {
+            kept.push(*p);
+        } else {
+            rest += p.1;
+        }
+    }
+    let into = if stacked {
+        BarPart::Other
+    } else {
+        // The largest of what went.
+        order
+            .iter()
+            .find(|i| !keep.contains(i))
+            .map(|i| parts[*i].0)
+            .unwrap_or(BarPart::Fresh)
+    };
+    kept.push((into, rest));
+    *parts = kept;
+}
+
 /// The bars of `series` in a chart `width` x `height` points: whole points everywhere, at
-/// most three rectangles a bucket, no grid.
+/// most [`BAR_MAX_W`] thick and centred in their columns, segments [`SEGMENT_GAP`] apart,
+/// and never more than [`CHART_RECTS`] rectangles (the smallest segments of a crowded chart
+/// go into Other; the tooltip and the table keep every number).
 pub fn bars(
     series: &[UsagePoint],
     metric: ChartMetric,
     now: bool,
+    stack: Option<&Stack>,
     width: f32,
     height: f32,
 ) -> Bars {
-    let n = series.len();
+    let all: Vec<Vec<(BarPart, f64)>> = series
+        .iter()
+        .map(|p| parts(p, metric, now, stack))
+        .collect();
+    let stacked = stack.is_some() && series.iter().any(|p| !p.groups.is_empty());
+    columns(all, stacked, width, height, 0.0)
+}
+
+/// Lay out one bar a bucket from its parts (bottom first), leaving `headroom` points above
+/// the tallest.
+fn columns(
+    all: Vec<Vec<(BarPart, f64)>>,
+    stacked: bool,
+    width: f32,
+    height: f32,
+    headroom: f32,
+) -> Bars {
+    let n = all.len();
     let (width, height) = (width.floor().max(0.0), height.floor().max(0.0));
     if n == 0 || width < 1.0 || height < 1.0 {
         return Bars::default();
     }
-    let gap = bar_gap(width / n as f32);
-    let w = ((width - gap * (n as f32 - 1.0)) / n as f32)
-        .floor()
-        .max(1.0);
-    let used = w * n as f32 + gap * (n as f32 - 1.0);
-    let x0 = ((width - used) / 2.0).floor().max(0.0);
-    let values: Vec<f64> = series.iter().map(|p| point_value(p, metric, now)).collect();
-    let (highest, max) = values
+    let pitch = width / n as f32;
+    let gap = bar_gap(pitch);
+    let bw = (pitch - gap).floor().clamp(1.0, BAR_MAX_W);
+    let sums: Vec<f64> = all
+        .iter()
+        .map(|ps| ps.iter().map(|(_, v)| v.max(0.0)).sum())
+        .collect();
+    let (highest, max) = sums
         .iter()
         .copied()
         .enumerate()
@@ -880,100 +1092,981 @@ pub fn bars(
         max,
         highest,
     };
-    for (i, (p, v)) in series.iter().zip(&values).enumerate() {
-        let x = x0 + i as f32 * (w + gap);
-        out.slots.push((x, w));
-        if max <= 0.0 || *v <= 0.0 {
+    let room = (height - headroom).max(1.0);
+    let k = ((CHART_RECTS - OVERLAY_RECTS) / n).max(1);
+    for (i, (mut ps, sum)) in all.into_iter().zip(sums).enumerate() {
+        let sx = (i as f32 * pitch).round();
+        let sw = ((i + 1) as f32 * pitch).round() - sx;
+        out.slots.push((sx, sw));
+        if max <= 0.0 || sum <= 0.0 {
             continue;
         }
-        let h = ((f64::from(height) * v / max).round() as f32).clamp(1.0, height);
-        match metric {
-            ChartMetric::Cost => out.rects.push(BarRect {
-                bucket: i,
-                part: BarPart::Cost,
-                x,
-                y: height - h,
-                w,
-                h,
-            }),
-            ChartMetric::Tokens => {
-                let u = &p.totals.usage;
-                let parts = [
-                    (BarPart::Cached, u.cache_read as f64),
-                    (BarPart::Fresh, (u.input + u.cache_write) as f64),
-                    (BarPart::Written, u.output as f64),
-                ];
-                let shown: Vec<(BarPart, f64)> =
-                    parts.into_iter().filter(|(_, v)| *v > 0.0).collect();
-                let gaps = shown.len().saturating_sub(1) as f32;
-                // Too short for each part and the 1 pt between them: the largest alone.
-                if h < shown.len() as f32 + gaps {
-                    let (part, _) = shown
-                        .iter()
-                        .copied()
-                        .max_by(|a, b| a.1.total_cmp(&b.1))
-                        .unwrap_or((BarPart::Fresh, 0.0));
-                    out.rects.push(BarRect {
-                        bucket: i,
-                        part,
-                        x,
-                        y: height - h,
-                        w,
-                        h,
-                    });
-                    continue;
-                }
-                let vals: Vec<f64> = shown.iter().map(|(_, v)| *v).collect();
-                let hs = split(h - gaps, &vals);
-                let mut bottom = height;
-                for ((part, _), sh) in shown.iter().zip(hs) {
-                    out.rects.push(BarRect {
-                        bucket: i,
-                        part: *part,
-                        x,
-                        y: bottom - sh,
-                        w,
-                        h: sh,
-                    });
-                    bottom -= sh + 1.0;
-                }
+        let x = sx + ((sw - bw) / 2.0).floor().max(0.0);
+        let w = bw.min(sw).max(1.0);
+        let h = ((f64::from(room) * sum / max).round() as f32).clamp(1.0, room);
+        ps.retain(|(_, v)| *v > 0.0);
+        fold(&mut ps, k, stacked);
+        // Too short for each part and the gaps between them: the smallest go.
+        while ps.len() > 1 && (ps.len() as f32 + SEGMENT_GAP * (ps.len() - 1) as f32) > h {
+            if let Some(j) = (0..ps.len()).min_by(|a, b| ps[*a].1.total_cmp(&ps[*b].1)) {
+                ps.remove(j);
             }
+        }
+        let gaps = SEGMENT_GAP * ps.len().saturating_sub(1) as f32;
+        let vals: Vec<f64> = ps.iter().map(|(_, v)| *v).collect();
+        let hs = split(h - gaps, &vals);
+        let mut bottom = height;
+        let last = ps.len().saturating_sub(1);
+        for (j, ((part, _), sh)) in ps.iter().zip(hs).enumerate() {
+            out.rects.push(BarRect {
+                bucket: i,
+                part: *part,
+                x,
+                y: bottom - sh,
+                w,
+                h: sh,
+                top: j == last,
+            });
+            bottom -= sh + SEGMENT_GAP;
         }
     }
     out
 }
 
-/// A value as the chart labels it: "$0.534", "1.3M".
+/// A value as a tooltip and the table say it, exactly: "$0.534", "1,284,412", "90".
+pub fn exact_value(v: f64, metric: ChartMetric) -> String {
+    match metric {
+        ChartMetric::Cost => format::money(v),
+        _ => format::count(v.max(0.0).round() as u64),
+    }
+}
+
+/// A value as the chart labels it: "$0.534", "1.3M", "90".
 pub fn chart_value(v: f64, metric: ChartMetric) -> String {
     match metric {
         ChartMetric::Cost => format::money(v),
-        ChartMetric::Tokens => tokens(v.max(0.0).round() as u64),
+        ChartMetric::Tokens | ChartMetric::Cache => tokens(v.max(0.0).round() as u64),
+        ChartMetric::Requests => format::count(v.max(0.0).round() as u64),
+    }
+}
+
+/// The series the chart draws, and its unit: the summary's, but a long run of days (a
+/// year asked by the day, for the calendar) drawn as ISO weeks, or months past two years.
+pub fn chart_series(s: &UsageSummary) -> (std::borrow::Cow<'_, [UsagePoint]>, SeriesUnit) {
+    use std::borrow::Cow;
+    if s.series_unit != SeriesUnit::Day || s.series.len() <= DAY_BARS {
+        return (Cow::Borrowed(&s.series), s.series_unit);
+    }
+    let days = match (s.series.first(), s.series.last()) {
+        (Some(a), Some(b)) => days_in(&a.key, &b.key).unwrap_or(0),
+        _ => 0,
+    };
+    let unit = match series_unit(days) {
+        SeriesUnit::Month => SeriesUnit::Month,
+        _ => SeriesUnit::Week,
+    };
+    let mut out: Vec<UsagePoint> = Vec::new();
+    for p in &s.series {
+        let key = match (unit, day_number(&p.key)) {
+            (SeriesUnit::Week, Some(n)) => iso_week(n),
+            (_, Some(_)) => p.key[..7].to_string(),
+            (_, None) => p.key.clone(),
+        };
+        match out.last_mut() {
+            Some(last) if last.key == key => {
+                add_totals(&mut last.totals, &p.totals);
+                if last.groups.len() < p.groups.len() {
+                    last.groups.resize(p.groups.len(), UsageTotals::default());
+                }
+                for (a, b) in last.groups.iter_mut().zip(&p.groups) {
+                    add_totals(a, b);
+                }
+            }
+            _ => out.push(UsagePoint { key, ..p.clone() }),
+        }
+    }
+    (Cow::Owned(out), unit)
+}
+
+/// The ISO week key of a day's number: `2026-W48`.
+fn iso_week(n: i64) -> String {
+    let weekday = (n + 3).rem_euclid(7); // 0 is Monday
+    let thursday = n - weekday + 3;
+    let (y, _, _) = civil_from_days(thursday);
+    let week = (thursday - days_from_civil(y, 1, 1)) / 7 + 1;
+    format!("{y:04}-W{week:02}")
+}
+
+/// Add `b` to `a`: sums, and the speeds as means weighted by requests and output.
+pub fn add_totals(a: &mut UsageTotals, b: &UsageTotals) {
+    fn sum<T: std::ops::Add<Output = T> + Copy>(a: &mut Option<T>, b: Option<T>) {
+        if let Some(b) = b {
+            *a = Some(match *a {
+                Some(x) => x + b,
+                None => b,
+            });
+        }
+    }
+    let mean = |x: Option<f64>, wx: f64, y: Option<f64>, wy: f64| match (x, y) {
+        (Some(x), Some(y)) if wx + wy > 0.0 => Some((x * wx + y * wy) / (wx + wy)),
+        (x, None) => x,
+        (None, y) => y,
+        (Some(x), Some(_)) => Some(x),
+    };
+    a.ttft_ms = mean(
+        a.ttft_ms.map(|v| v as f64),
+        a.requests as f64,
+        b.ttft_ms.map(|v| v as f64),
+        b.requests as f64,
+    )
+    .map(|v| v.round() as u64);
+    a.out_tps = mean(
+        a.out_tps,
+        a.usage.output as f64,
+        b.out_tps,
+        b.usage.output as f64,
+    );
+    a.requests += b.requests;
+    a.retries += b.retries;
+    a.usage.add(&b.usage);
+    a.wall_ms += b.wall_ms;
+    sum(&mut a.cost_usd, b.cost_usd);
+    sum(&mut a.api_equiv_usd, b.api_equiv_usd);
+    sum(&mut a.unpriced, b.unpriced);
+    sum(&mut a.approx, b.approx);
+    sum(&mut a.partial, b.partial);
+    sum(&mut a.cost_now_usd, b.cost_now_usd);
+    sum(&mut a.api_equiv_now_usd, b.api_equiv_now_usd);
+    sum(&mut a.unpriced_now, b.unpriced_now);
+    sum(&mut a.cache_expect, b.cache_expect);
+    sum(&mut a.saved_usd, b.saved_usd);
+}
+
+fn unit_word(unit: SeriesUnit) -> &'static str {
+    match unit {
+        SeriesUnit::Hour => "hour",
+        SeriesUnit::Day => "day",
+        SeriesUnit::Week => "week",
+        SeriesUnit::Month => "month",
     }
 }
 
 /// The chart's accessible name: "Cost per day, 23 to 29 Nov. Highest $0.534 on Wed 25
 /// Nov".
 pub fn chart_name(s: &UsageSummary, metric: ChartMetric, now: bool) -> String {
-    let unit = match s.series_unit {
-        SeriesUnit::Hour => "hour",
-        SeriesUnit::Day => "day",
-        SeriesUnit::Week => "week",
-        SeriesUnit::Month => "month",
-    };
+    let (series, unit) = chart_series(s);
     let mut name = format!(
-        "{} per {unit}, {}",
+        "{} per {}, {}",
         metric.label(),
+        unit_word(unit),
         range_words(&s.from, &s.to)
     );
-    let b = bars(&s.series, metric, now, 1.0, 1.0);
-    if let Some(i) = b.highest {
+    let highest = series
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (i, point_value(p, metric, now)))
+        .fold(None, |best: Option<(usize, f64)>, (i, v)| match best {
+            Some((_, m)) if m >= v => best,
+            _ if v > 0.0 => Some((i, v)),
+            _ => best,
+        });
+    if let Some((i, v)) = highest {
         name.push_str(&format!(
             ". Highest {} {}",
-            chart_value(b.max, metric),
-            bucket_when(&s.series[i].key, s.series_unit)
+            chart_value(v, metric),
+            bucket_when(&series[i].key, unit)
         ));
     }
     name
+}
+
+/// One line of a bucket's tooltip: the part's colour, its value, its name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TipLine {
+    pub ink: Option<Ink>,
+    pub value: String,
+    pub name: String,
+}
+
+/// A bucket's tooltip: "Wed 25 Nov" (or "09:00 on Sun 29 Nov", "Week of 23 Nov"), then
+/// every series at it, then the total, as the chart's metric counts them. Every number is
+/// here, whatever the chart could draw.
+pub fn bucket_tip(
+    p: &UsagePoint,
+    unit: SeriesUnit,
+    metric: ChartMetric,
+    now: bool,
+    stack: Option<&Stack>,
+) -> (String, Vec<TipLine>) {
+    let head = bucket_head(&p.key, unit);
+    let mut lines = Vec::new();
+    let stacked = stack.filter(|s| !p.groups.is_empty() && !s.groups.is_empty());
+    match stacked {
+        Some(s) => {
+            for (i, t) in p.groups.iter().enumerate() {
+                let Some(g) = s.groups.get(i) else { continue };
+                if s.hidden.contains(&g.key) {
+                    continue;
+                }
+                lines.push(TipLine {
+                    ink: Some(s.part(i).ink()),
+                    value: exact_value(metric_value(t, metric, now), metric),
+                    name: g.label.clone(),
+                });
+            }
+        }
+        None => {
+            let ps = parts(p, metric, now, None);
+            if ps.len() > 1 {
+                for (part, v) in ps {
+                    lines.push(TipLine {
+                        ink: Some(part.ink()),
+                        value: format::count(v.max(0.0).round() as u64),
+                        name: part.label().into(),
+                    });
+                }
+            }
+        }
+    }
+    let t = &p.totals;
+    let total = match metric {
+        ChartMetric::Cost => cost_cell_now(None, t).long,
+        ChartMetric::Tokens => format!(
+            "{} input, {} output",
+            format::count(t.usage.prompt_total()),
+            format::count(t.usage.output)
+        ),
+        ChartMetric::Cache => match t.usage.cached_pct() {
+            Some(pct) => format!("{pct} % of input from cache"),
+            None => "No input".into(),
+        },
+        ChartMetric::Requests => {
+            let mut s = requests_words(t.requests);
+            if t.retries > 0 {
+                s.push_str(&format!(", {} retried", format::count(t.retries)));
+            }
+            s
+        }
+    };
+    lines.push(TipLine {
+        ink: None,
+        value: if stacked.is_some() || metric != ChartMetric::Cost {
+            exact_value(metric_value(t, metric, now), metric)
+        } else {
+            String::new()
+        },
+        name: total,
+    });
+    (head, lines)
+}
+
+/// A bucket as a tooltip heads it: "Wed 25 Nov", "09:00 on Sun 29 Nov", "Week of 23 Nov",
+/// "Nov 2026".
+pub fn bucket_head(key: &str, unit: SeriesUnit) -> String {
+    let first = bucket_days(key)
+        .map(|(f, _)| f)
+        .unwrap_or_else(|| key.into());
+    match unit {
+        SeriesUnit::Hour => format!("{} on {}", hour_of(key), date_weekday(&first)),
+        SeriesUnit::Day => date_weekday(&first),
+        SeriesUnit::Week => format!("Week of {}", date_short(&first)),
+        SeriesUnit::Month => month_name(&first),
+    }
+}
+
+/// A bucket's spoken line, for the chart's value while a bar has focus: "Wed 25 Nov:
+/// $0.534".
+pub fn bucket_spoken(
+    p: &UsagePoint,
+    unit: SeriesUnit,
+    metric: ChartMetric,
+    now: bool,
+    stack: Option<&Stack>,
+) -> String {
+    let (head, lines) = bucket_tip(p, unit, metric, now, stack);
+    let body: Vec<String> = lines
+        .iter()
+        .map(|l| match (l.value.is_empty(), l.name.is_empty()) {
+            (true, _) => l.name.clone(),
+            (_, true) => l.value.clone(),
+            _ => format!("{} {}", l.name, l.value),
+        })
+        .collect();
+    format!("{head}: {}", body.join(", "))
+}
+
+/// "1 request", "412 requests".
+pub fn requests_words(n: u64) -> String {
+    if n == 1 {
+        "1 request".into()
+    } else {
+        format!("{} requests", format::count(n))
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// The tiles
+
+/// One of the five tiles: a value, a note, the metric a click sets, and its sparkline's
+/// values (one a bucket; `None` where there is nothing to measure).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tile {
+    pub label: &'static str,
+    pub value: String,
+    pub note: String,
+    pub metric: ChartMetric,
+    pub spark: Vec<Option<f64>>,
+}
+
+impl Tile {
+    /// Its accessible value: "$2.45, ChatGPT plan: about $0.548 at API prices".
+    pub fn spoken(&self) -> String {
+        let value = self.value.replace(" %", " percent");
+        if self.note.is_empty() {
+            value
+        } else {
+            format!("{value}, {}", self.note)
+        }
+    }
+}
+
+/// "26.8 tok/s" as 7.9 says speeds.
+pub fn speed_words(tps: f64) -> String {
+    format::speed(tps as f32)
+}
+
+/// Spend, Tokens, Cache, Speed and Work.
+pub fn tiles(s: &UsageSummary, reprice: bool) -> [Tile; 5] {
+    let t = &s.total;
+    let (series, _) = chart_series(s);
+    let spark = |f: &dyn Fn(&UsageTotals) -> Option<f64>| -> Vec<Option<f64>> {
+        series.iter().map(|p| f(&p.totals)).collect()
+    };
+    let cost = if reprice {
+        t.cost_now_usd.or(t.cost_usd)
+    } else {
+        t.cost_usd
+    };
+    let spend_note = match (
+        plan_api_line(s, reprice),
+        reprice,
+        t.cost_now_usd,
+        t.cost_usd,
+    ) {
+        (Some(line), ..) => line,
+        (None, true, Some(_), Some(was)) => format!("{} recorded", format::money(was)),
+        _ => "estimate".into(),
+    };
+    let read = t.usage.prompt_total();
+    let cache_value = match t.usage.cached_pct() {
+        Some(p) => format!("{p} % cached"),
+        None => "0 % cached".into(),
+    };
+    let cache_note = match t.saved_usd {
+        Some(v) if v > 0.0 => format!("saved {}", format::money(v)),
+        _ => format!("{} from cache", tokens(t.usage.cache_read)),
+    };
+    let speed_value = match t.out_tps {
+        Some(v) if v > 0.0 => speed_words(v),
+        _ => "Not measured".into(),
+    };
+    let speed_note = match t.ttft_ms {
+        Some(ms) => format!("{} to first token", format::took(ms)),
+        None => String::new(),
+    };
+    let mut work_note = duration(t.wall_ms);
+    if t.retries > 0 {
+        work_note.push_str(&format!(" · {} retried", format::count(t.retries)));
+    }
+    [
+        Tile {
+            label: "Spend",
+            value: format::money(cost.unwrap_or(0.0)),
+            note: spend_note,
+            metric: ChartMetric::Cost,
+            spark: spark(&|t| Some(metric_value(t, ChartMetric::Cost, reprice))),
+        },
+        Tile {
+            label: "Tokens",
+            value: tokens(read + t.usage.output),
+            note: format!("{} input · {} output", tokens(read), tokens(t.usage.output)),
+            metric: ChartMetric::Tokens,
+            spark: spark(&|t| Some(metric_value(t, ChartMetric::Tokens, false))),
+        },
+        Tile {
+            label: "Cache",
+            value: cache_value,
+            note: cache_note,
+            metric: ChartMetric::Cache,
+            spark: spark(&|t| {
+                let p = t.usage.prompt_total();
+                (p > 0).then(|| t.usage.cache_read as f64 / p as f64)
+            }),
+        },
+        Tile {
+            label: "Speed",
+            value: speed_value,
+            note: speed_note,
+            metric: ChartMetric::Tokens,
+            spark: spark(&|t| t.out_tps.filter(|v| *v > 0.0)),
+        },
+        Tile {
+            label: "Work",
+            value: format!("{} req", format::count(t.requests)),
+            note: work_note,
+            metric: ChartMetric::Requests,
+            spark: spark(&|t| Some(t.requests as f64)),
+        },
+    ]
+}
+
+/// A sparkline's points in a `width` x `height` box, from its top left: at most
+/// [`SPARK_POINTS`] (longer runs are averaged down), gaps where a value is missing, the
+/// highest at the top and zero on the bottom edge.
+pub fn spark(values: &[Option<f64>], width: f32, height: f32) -> Vec<Vec<(f32, f32)>> {
+    let vals: Vec<Option<f64>> = if values.len() > SPARK_POINTS {
+        let per = values.len().div_ceil(SPARK_POINTS);
+        values
+            .chunks(per)
+            .map(|c| {
+                let got: Vec<f64> = c.iter().flatten().copied().collect();
+                (!got.is_empty()).then(|| got.iter().sum::<f64>() / got.len() as f64)
+            })
+            .collect()
+    } else {
+        values.to_vec()
+    };
+    let n = vals.len();
+    if n == 0 || width <= 0.0 || height <= 0.0 {
+        return Vec::new();
+    }
+    let max = vals.iter().flatten().fold(0.0f64, |m, v| m.max(*v));
+    let step = if n > 1 { width / (n - 1) as f32 } else { 0.0 };
+    let mut runs: Vec<Vec<(f32, f32)>> = Vec::new();
+    let mut run: Vec<(f32, f32)> = Vec::new();
+    for (i, v) in vals.iter().enumerate() {
+        match v {
+            Some(v) => {
+                let y = if max > 0.0 {
+                    height - (f64::from(height) * v.max(0.0) / max) as f32
+                } else {
+                    height
+                };
+                run.push((i as f32 * step, y));
+            }
+            None => {
+                if !run.is_empty() {
+                    runs.push(std::mem::take(&mut run));
+                }
+            }
+        }
+    }
+    if !run.is_empty() {
+        runs.push(run);
+    }
+    // A single point of one bucket draws as a short flat line.
+    for r in &mut runs {
+        if r.len() == 1 {
+            let (x, y) = r[0];
+            let w = if n == 1 { width } else { step.min(width) / 2.0 };
+            r[0] = ((x - w / 2.0).max(0.0), y);
+            r.push(((x + w / 2.0).min(width), y));
+        }
+    }
+    runs
+}
+
+// ---------------------------------------------------------------------------------------
+// Where it went
+
+/// A bar of "Where it went".
+#[derive(Clone, Debug, PartialEq)]
+pub struct WhereRow {
+    pub key: String,
+    pub label: String,
+    /// The metric's value, and its share of the range in whole percent (none at zero).
+    pub value: f64,
+    pub share: Option<u64>,
+    /// "$2.45", "Plan · ~$0.548", "Local", "3.3M".
+    pub words: String,
+}
+
+impl WhereRow {
+    /// Its accessible value: "$2.45, 82 percent".
+    pub fn spoken(&self) -> String {
+        match self.share {
+            Some(p) => format!("{}, {p} percent", self.words),
+            None => self.words.clone(),
+        }
+    }
+}
+
+/// The table's rows as horizontal bars for the metric, largest first (ties keep the
+/// host's order), at most `limit`.
+pub fn where_rows(s: &UsageSummary, metric: ChartMetric, now: bool, limit: usize) -> Vec<WhereRow> {
+    let total = metric_value(&s.total, metric, now);
+    let mut rows: Vec<WhereRow> = s
+        .rows
+        .iter()
+        .map(|r| {
+            let value = metric_value(&r.totals, metric, now);
+            let words = match metric {
+                ChartMetric::Cost if now => cost_cell_now(r.billing, &r.totals).cell,
+                ChartMetric::Cost => cost_cell(r.billing, &r.totals).cell,
+                m => chart_value(value, m),
+            };
+            WhereRow {
+                key: r.key.clone(),
+                label: r.label.clone(),
+                value,
+                share: (value > 0.0 && total > 0.0).then(|| format::percent_value(value, total)),
+                words,
+            }
+        })
+        .collect();
+    rows.sort_by(|a, b| b.value.total_cmp(&a.value));
+    rows.truncate(limit);
+    rows
+}
+
+// ---------------------------------------------------------------------------------------
+// When you work
+
+/// A day of the calendar: where it sits (week column, weekday row from Monday) and its
+/// strength, 0 for none and 1 to 4 by quartile of the active days.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CalendarDay {
+    pub day: String,
+    pub value: f64,
+    pub level: u8,
+    pub col: u16,
+    pub row: u8,
+}
+
+/// "When you work": a year of days as 53 weeks of 7.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Calendar {
+    pub days: Vec<CalendarDay>,
+    pub weeks: u16,
+    /// Where each month starts: its column and short name.
+    pub months: Vec<(u16, &'static str)>,
+    pub active: usize,
+    /// The busiest day, an index into `days`.
+    pub busiest: Option<usize>,
+}
+
+/// The calendar's weeks.
+pub const CALENDAR_WEEKS: u16 = 53;
+
+/// The last 53 weeks of a summary by the day (none for another unit), up to its last day,
+/// valued by the metric.
+pub fn calendar(s: &UsageSummary, metric: ChartMetric, now: bool) -> Option<Calendar> {
+    if s.series_unit != SeriesUnit::Day {
+        return None;
+    }
+    let to = day_number(&s.to)?;
+    let from = day_number(&s.from).unwrap_or(i64::MIN);
+    let monday = to - (to + 3).rem_euclid(7);
+    let start = monday - 7 * i64::from(CALENDAR_WEEKS - 1);
+    let values: std::collections::HashMap<i64, f64> = s
+        .series
+        .iter()
+        .filter_map(|p| Some((day_number(&p.key)?, point_value(p, metric, now))))
+        .collect();
+    let mut active: Vec<f64> = values.values().copied().filter(|v| *v > 0.0).collect();
+    active.sort_by(f64::total_cmp);
+    let q = |f: f64| -> f64 {
+        if active.is_empty() {
+            0.0
+        } else {
+            active[((active.len() - 1) as f64 * f).round() as usize]
+        }
+    };
+    let (q1, q2, q3) = (q(0.25), q(0.5), q(0.75));
+    let mut cal = Calendar {
+        weeks: CALENDAR_WEEKS,
+        ..Default::default()
+    };
+    let mut last_month = 0;
+    for n in start.max(from)..=to {
+        let col = ((n - start) / 7) as u16;
+        let row = (n - start).rem_euclid(7) as u8;
+        let (_, m, d) = civil_from_days(n);
+        if d <= 7 && row == 0 && m != last_month {
+            cal.months.push((col, MONTHS[m as usize - 1]));
+            last_month = m;
+        }
+        let v = values.get(&n).copied().unwrap_or(0.0);
+        let level = if v <= 0.0 {
+            0
+        } else {
+            1 + u8::from(v > q1) + u8::from(v > q2) + u8::from(v > q3)
+        };
+        if v > 0.0 {
+            cal.active += 1;
+            if cal.busiest.is_none_or(|b| cal.days[b].value < v) {
+                cal.busiest = Some(cal.days.len());
+            }
+        }
+        cal.days.push(CalendarDay {
+            day: day_of_number(n),
+            value: v,
+            level,
+            col,
+            row,
+        });
+    }
+    Some(cal)
+}
+
+/// The calendar's accessible value: "212 active days. Busiest: Wed 25 Nov, $0.534".
+pub fn calendar_spoken(c: &Calendar, metric: ChartMetric) -> String {
+    let days = match c.active {
+        0 => return "No active days".into(),
+        1 => "1 active day".to_string(),
+        n => format!("{} active days", format::count(n as u64)),
+    };
+    match c.busiest.and_then(|i| c.days.get(i)) {
+        Some(d) => format!(
+            "{days}. Busiest: {}, {}",
+            date_weekday(&d.day),
+            chart_value(d.value, metric)
+        ),
+        None => days,
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Cache health
+
+/// The Cache health card's words.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CacheHealth {
+    /// "62 % of input read from cache · 6 avoidable misses · $1.08 re-read".
+    pub line: String,
+    /// "expired 4 · effort changed 1 · model changed 1"; empty without misses.
+    pub reasons: String,
+    /// Some miss has no reason LOW knows: the alarm.
+    pub unknown: bool,
+    pub misses: u64,
+}
+
+impl CacheHealth {
+    /// Its accessible value, the first line: "62 percent of input read from cache, 6
+    /// avoidable misses, $1.08 re-read".
+    pub fn spoken(&self) -> String {
+        self.line.replace(" % ", " percent ").replace(" · ", ", ")
+    }
+}
+
+/// A miss's reason as the card lists it: "expired", "effort changed".
+pub fn miss_reason(r: low_types::CacheMiss) -> &'static str {
+    match r {
+        low_types::CacheMiss::Expired => "expired",
+        r => r.words(),
+    }
+}
+
+/// The card, when the range read any input.
+pub fn cache_health(s: &UsageSummary) -> Option<CacheHealth> {
+    let t = &s.total;
+    let pct = t.usage.cached_pct()?;
+    let misses: u64 = s.cache_misses.iter().map(|m| m.requests).sum();
+    let mut line = format!("{pct} % of input read from cache");
+    if misses == 0 {
+        line.push_str(" · no avoidable misses");
+    } else {
+        line.push_str(&format!(
+            " · {} avoidable {}",
+            format::count(misses),
+            if misses == 1 { "miss" } else { "misses" }
+        ));
+        let cost: Option<f64> = s
+            .cache_misses
+            .iter()
+            .filter_map(|m| m.cost_usd)
+            .reduce(|a, b| a + b);
+        match cost {
+            Some(c) => line.push_str(&format!(" · {} re-read", format::money(c))),
+            None => {
+                let tok: u64 = s.cache_misses.iter().map(|m| m.tokens).sum();
+                line.push_str(&format!(" · {} tok re-read", tokens(tok)));
+            }
+        }
+    }
+    let reasons = s
+        .cache_misses
+        .iter()
+        .map(|m| format!("{} {}", miss_reason(m.reason), format::count(m.requests)))
+        .collect::<Vec<_>>()
+        .join(" · ");
+    Some(CacheHealth {
+        line,
+        reasons,
+        unknown: s
+            .cache_misses
+            .iter()
+            .any(|m| m.reason == low_types::CacheMiss::Unknown),
+        misses,
+    })
+}
+
+/// The range's input as the card's bar splits it: read from the cache, written to it,
+/// fresh; with their values.
+pub fn input_parts(t: &UsageTotals) -> [(BarPart, u64); 3] {
+    [
+        (BarPart::Cached, t.usage.cache_read),
+        (BarPart::CacheWrite, t.usage.cache_write),
+        (BarPart::Fresh, t.usage.input),
+    ]
+}
+
+/// What "What is this?" says (docs/caching.md, short).
+pub const CACHE_HELP: [&str; 3] = [
+    "Providers keep the start of a conversation for a few minutes, and read it back for a fraction of the price. LOW keeps that start the same from one request to the next, so most of each request is read from the cache.",
+    "A miss is a request that read back less than 80 % of what the one before it sent. LOW names why: the cache expired, the effort, model, tools or system prompt changed, a new context began, or a rewind cut the conversation.",
+    "An unknown cause is the alarm: nothing LOW did explains it. low doctor lists the last ten.",
+];
+
+// ---------------------------------------------------------------------------------------
+// Exact figures (the tiles' and the rows' hover, the drill-down's columns)
+
+/// The cache-hit share of a total's input: "95 %"; "–" without input.
+pub fn cached_share(t: &UsageTotals) -> String {
+    match t.usage.cached_pct() {
+        Some(p) => format!("{p} %"),
+        None => "\u{2013}".into(),
+    }
+}
+
+/// A total's figures in full, as its hover lists them: input (and the cached part of it),
+/// cache writes and reasoning where reported, output, then the speeds and the cost.
+pub fn total_details(
+    t: &UsageTotals,
+    billing: Option<Billing>,
+    now: bool,
+) -> Vec<(String, String)> {
+    let u = &t.usage;
+    let mut out = vec![
+        ("Input tokens".to_string(), format::count(u.prompt_total())),
+        (
+            "Cached tokens".to_string(),
+            match u.cached_pct() {
+                Some(p) => format!("{} · {p} %", format::count(u.cache_read)),
+                None => format::count(u.cache_read),
+            },
+        ),
+    ];
+    if u.cache_write > 0 {
+        out.push(("Cache writes".into(), format::count(u.cache_write)));
+    }
+    out.push(("Output tokens".into(), format::count(u.output)));
+    if let Some(r) = u.reasoning.filter(|r| *r > 0) {
+        out.push(("Reasoning tokens".into(), format::count(r)));
+    }
+    out.push(("Requests".into(), format::count(t.requests)));
+    if let Some(ms) = t.ttft_ms {
+        out.push(("First token".into(), format::took(ms)));
+    }
+    if let Some(v) = t.out_tps.filter(|v| *v > 0.0) {
+        out.push(("Output speed".into(), speed_words(v)));
+    }
+    if let Some(v) = t.saved_usd.filter(|v| *v > 0.0) {
+        out.push(("Saved by the cache".into(), format::money(v)));
+    }
+    let cost = if now {
+        cost_cell_now(billing, t)
+    } else {
+        cost_cell(billing, t)
+    };
+    out.push(("Cost".into(), cost.long));
+    out
+}
+
+/// A request's output speed: its output over the time after the first token.
+pub fn record_tps(r: &UsageRecord) -> Option<f64> {
+    let after = r.wall_ms.checked_sub(r.ttft_ms?)?;
+    (r.usage.output > 0 && after > 0).then(|| r.usage.output as f64 * 1000.0 / after as f64)
+}
+
+/// A request's row of the drill-down, each figure exact.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RequestCells {
+    /// Input tokens, the cached part included.
+    pub input: String,
+    /// "48,000 · 96 %", with the cache writes after when there are some.
+    pub cached: String,
+    pub output: String,
+    pub reasoning: String,
+    pub took: String,
+    pub ttft: String,
+    pub tps: String,
+    pub cost: String,
+}
+
+/// The drill-down's figures of a request; "not reported" where its provider gave none.
+pub fn request_cells(r: &UsageRecord) -> RequestCells {
+    let none = r.partial && r.usage.is_empty();
+    let n = |v: u64| {
+        if none {
+            NOT_REPORTED.to_string()
+        } else {
+            format::count(v)
+        }
+    };
+    let u = &r.usage;
+    let cached = if none {
+        NOT_REPORTED.to_string()
+    } else {
+        match u.cached_pct() {
+            Some(p) => format!("{} · {p} %", format::count(u.cache_read)),
+            None => format::count(u.cache_read),
+        }
+    };
+    RequestCells {
+        input: n(u.prompt_total()),
+        cached,
+        output: n(u.output),
+        reasoning: u
+            .reasoning
+            .filter(|v| *v > 0)
+            .map(format::count)
+            .unwrap_or_default(),
+        took: format::took(r.wall_ms),
+        ttft: r.ttft_ms.map(format::took).unwrap_or_default(),
+        tps: record_tps(r).map(speed_words).unwrap_or_default(),
+        cost: record_cost(r).cell,
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// A session's waterfall
+
+/// The waterfall shows at most this many requests, the newest: four parts and a mark each,
+/// within the chart's rectangles.
+pub const WATERFALL_MAX: usize = 78;
+/// Above each bar, room for the mark of a miss.
+const FLAG_ROOM: f32 = 6.0;
+
+/// The requests the waterfall shows, oldest first, from a page of them newest first.
+pub fn waterfall_records(records: &[UsageRecord]) -> Vec<&UsageRecord> {
+    let mut rs: Vec<&UsageRecord> = records.iter().take(WATERFALL_MAX).collect();
+    rs.sort_by_key(|r| (r.at_ms, r.seq));
+    rs
+}
+
+/// One bar a request: read from the cache at the bottom, then fresh input, written to the
+/// cache and output; a request that missed the cache has a mark above its bar.
+pub fn waterfall(records: &[UsageRecord], width: f32, height: f32) -> Bars {
+    let rs = waterfall_records(records);
+    let all: Vec<Vec<(BarPart, f64)>> = rs
+        .iter()
+        .map(|r| {
+            let u = &r.usage;
+            vec![
+                (BarPart::Cached, u.cache_read as f64),
+                (BarPart::Fresh, u.input as f64),
+                (BarPart::CacheWrite, u.cache_write as f64),
+                (BarPart::Output, u.output as f64),
+            ]
+        })
+        .collect();
+    let mut b = columns(all, false, width, height, FLAG_ROOM);
+    let mut flags = Vec::new();
+    for (i, r) in rs.iter().enumerate() {
+        if !r.missed_cache() {
+            continue;
+        }
+        let top = b
+            .rects
+            .iter()
+            .filter(|x| x.bucket == i)
+            .map(|x| x.y)
+            .fold(height.floor(), f32::min);
+        let (sx, sw) = b.slots[i];
+        let w = sw.clamp(1.0, BAR_MAX_W);
+        flags.push(BarRect {
+            bucket: i,
+            part: BarPart::Flag,
+            x: sx + ((sw - w) / 2.0).floor().max(0.0),
+            y: (top - FLAG_ROOM + 1.0).max(0.0),
+            w,
+            h: 3.0,
+            top: false,
+        });
+    }
+    b.rects.extend(flags);
+    b
+}
+
+/// A request's tooltip: "Request 6 · Turn 3 · 09:31", then its parts and, when it missed
+/// the cache, why.
+pub fn request_tip(r: &UsageRecord, n: usize, utc_offset: i32) -> (String, Vec<TipLine>) {
+    let head = format!(
+        "Request {n} · {} · {}",
+        kind_chip(r),
+        clock_time(r.at_ms, utc_offset)
+    );
+    let u = &r.usage;
+    let mut lines: Vec<TipLine> = [
+        (BarPart::Cached, u.cache_read),
+        (BarPart::Fresh, u.input),
+        (BarPart::CacheWrite, u.cache_write),
+        (BarPart::Output, u.output),
+    ]
+    .into_iter()
+    .map(|(p, v)| TipLine {
+        ink: Some(p.ink()),
+        value: format::count(v),
+        name: p.label().into(),
+    })
+    .collect();
+    if r.missed_cache() {
+        let why = r.cache_miss.unwrap_or(low_types::CacheMiss::Unknown);
+        lines.push(TipLine {
+            ink: Some(Ink::Warning),
+            value: format::count(r.cache_expect.saturating_sub(u.cache_read)),
+            name: format!("missed the cache: {}", miss_reason(why)),
+        });
+    }
+    (head, lines)
+}
+
+/// The waterfall's accessible value: "14 requests. Request 6 missed the cache: expired".
+pub fn waterfall_spoken(records: &[UsageRecord]) -> String {
+    let rs = waterfall_records(records);
+    let head = requests_words(rs.len() as u64);
+    let missed: Vec<String> = rs
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.missed_cache())
+        .map(|(i, r)| {
+            format!(
+                "request {} ({})",
+                i + 1,
+                miss_reason(r.cache_miss.unwrap_or(low_types::CacheMiss::Unknown))
+            )
+        })
+        .collect();
+    match missed.len() {
+        0 => format!("{head}. None missed the cache"),
+        1 => {
+            let (i, r) = rs
+                .iter()
+                .enumerate()
+                .find(|(_, r)| r.missed_cache())
+                .expect("one missed");
+            format!(
+                "{head}. Request {} missed the cache: {}",
+                i + 1,
+                miss_reason(r.cache_miss.unwrap_or(low_types::CacheMiss::Unknown))
+            )
+        }
+        n => format!(
+            "{head}. {n} missed the cache: {}",
+            missed.into_iter().take(3).collect::<Vec<_>>().join(", ")
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -1097,8 +2190,8 @@ mod tests {
             words,
             [
                 ("Cost", cost.as_str(), "estimate"),
-                ("Tokens read", "5.9M", "3.7M from cache"),
-                ("Tokens written", "185K", "21K reasoning"),
+                ("Input tokens", "5.9M", "3.7M from cache"),
+                ("Output tokens", "185K", "21K reasoning"),
                 ("Requests", "412", "3 retried"),
                 ("Time", "1 h 27", ""),
             ]
@@ -1114,8 +2207,8 @@ mod tests {
         assert_eq!(
             lines,
             [
-                ("Local".into(), "1.9M read, 88K written".into()),
-                (PLAN.into(), "620K read, 41K written".into()),
+                ("Local".into(), "1.9M input, 88K output".into()),
+                (PLAN.into(), "620K input, 41K output".into()),
                 ("12 requests have no price".into(), "124K tokens".into()),
             ]
         );
@@ -1159,7 +2252,7 @@ mod tests {
         let s = summary("by_model");
         for metric in ChartMetric::ALL {
             for width in [832.0, 831.5, 400.0, 97.0, 7.0] {
-                let b = bars(&s.series, metric, false, width, 96.0);
+                let b = bars(&s.series, metric, false, None, width, 96.0);
                 assert_eq!(b.slots.len(), s.series.len());
                 for r in &b.rects {
                     for v in [r.x, r.y, r.w, r.h] {
@@ -1167,32 +2260,391 @@ mod tests {
                     }
                     assert!(r.h >= 1.0 && r.y >= 0.0 && r.y + r.h <= 96.0);
                     assert!(r.x >= 0.0 && r.x + r.w <= width.floor());
+                    assert!(r.w <= BAR_MAX_W);
                 }
-                assert!(b.rects.len() <= 3 * s.series.len());
+                assert!(b.rects.len() <= 4 * s.series.len());
                 let top = b.rects.iter().map(|r| r.y).fold(f32::MAX, f32::min);
                 assert_eq!(top, 0.0, "{metric:?} at {width}: the highest is 96 high");
-                assert_eq!(b.highest, Some(2));
+                assert_eq!(b.highest, Some(2), "{metric:?}");
+                // The columns sit side by side over the whole width.
+                let (x, w) = *b.slots.last().unwrap();
+                assert_eq!(x + w, width.floor());
             }
         }
-        // Tokens: three parts, 1 pt apart, cached at the bottom.
-        let b = bars(&s.series, ChartMetric::Tokens, false, 832.0, 96.0);
+        // Tokens: four parts, 2 pt apart, cached at the bottom, the top one rounded.
+        let b = bars(&s.series, ChartMetric::Tokens, false, None, 832.0, 96.0);
         let col: Vec<&BarRect> = b.rects.iter().filter(|r| r.bucket == 2).collect();
         assert_eq!(
             col.iter().map(|r| r.part).collect::<Vec<_>>(),
-            [BarPart::Cached, BarPart::Fresh, BarPart::Written]
+            [
+                BarPart::Cached,
+                BarPart::Fresh,
+                BarPart::CacheWrite,
+                BarPart::Output
+            ]
         );
         assert_eq!(col[0].y + col[0].h, 96.0);
-        assert_eq!(col[1].y + col[1].h + 1.0, col[0].y);
-        assert_eq!(col[2].y + col[2].h + 1.0, col[1].y);
-        assert_eq!(col[2].y, 0.0);
-        // Seven days at 832: 8 between bars.
-        let b = bars(&s.series, ChartMetric::Cost, false, 832.0, 96.0);
-        assert_eq!(b.slots[1].0 - b.slots[0].0 - b.slots[0].1, 8.0);
+        for w in col.windows(2) {
+            assert_eq!(w[1].y + w[1].h + SEGMENT_GAP, w[0].y);
+        }
+        assert_eq!(col[3].y, 0.0);
+        assert_eq!(
+            col.iter().map(|r| r.top).collect::<Vec<_>>(),
+            [false, false, false, true]
+        );
+        // Neighbouring parts take neighbouring slots, bottom up.
+        let inks: Vec<Ink> = col.iter().map(|r| r.part.ink()).collect();
+        assert_eq!(
+            inks,
+            [
+                Ink::Series(0),
+                Ink::Series(1),
+                Ink::Series(2),
+                Ink::Series(3)
+            ]
+        );
+        // Seven days at 832: bars 24 thick, centred in columns of 118 or 119.
+        let b = bars(&s.series, ChartMetric::Cost, false, None, 832.0, 96.0);
+        assert!(b.rects.iter().all(|r| r.w == BAR_MAX_W));
+        let (sx, sw) = b.slots[0];
+        let r = b.rects.iter().find(|r| r.bucket == 0).unwrap();
+        assert_eq!(r.x, sx + ((sw - BAR_MAX_W) / 2.0).floor());
         // Nothing to show, nothing drawn.
         assert!(
-            bars(&[], ChartMetric::Cost, false, 832.0, 96.0)
+            bars(&[], ChartMetric::Cost, false, None, 832.0, 96.0)
                 .rects
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_stacked_chart_draws_each_group_in_its_slot_and_hides_what_the_legend_hides() {
+        let s = summary("by_model_stacked");
+        assert_eq!(s.series_groups.len(), 4);
+        let hidden = BTreeSet::new();
+        let stack = Stack {
+            groups: &s.series_groups,
+            hidden: &hidden,
+        };
+        let b = bars(
+            &s.series,
+            ChartMetric::Tokens,
+            false,
+            Some(&stack),
+            832.0,
+            96.0,
+        );
+        let col: Vec<&BarRect> = b.rects.iter().filter(|r| r.bucket == 2).collect();
+        assert_eq!(
+            col.iter().map(|r| r.part).collect::<Vec<_>>(),
+            [
+                BarPart::Group(0),
+                BarPart::Group(1),
+                BarPart::Group(2),
+                BarPart::Group(3)
+            ]
+        );
+        assert_eq!(col[3].y, 0.0, "the highest bucket fills the chart");
+        // The legend hides Claude: its segments go, and the scale is what is left.
+        let hidden: BTreeSet<String> = ["anthropic/claude-opus-5-5".to_string()].into();
+        let stack = Stack {
+            groups: &s.series_groups,
+            hidden: &hidden,
+        };
+        let b = bars(
+            &s.series,
+            ChartMetric::Tokens,
+            false,
+            Some(&stack),
+            832.0,
+            96.0,
+        );
+        assert!(b.rects.iter().all(|r| r.part != BarPart::Group(0)));
+        assert_eq!(b.rects.iter().map(|r| r.y).fold(f32::MAX, f32::min), 0.0);
+        // The tooltip lists every shown group, then the total.
+        let (head, lines) = bucket_tip(
+            &s.series[2],
+            SeriesUnit::Day,
+            ChartMetric::Cost,
+            false,
+            Some(&stack),
+        );
+        assert_eq!(head, "Wed 25 Nov");
+        let names: Vec<&str> = lines.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names[..3], ["gpt-6.2-sol", "bonsai-2.5-27b", "gpt-x"]);
+        assert_eq!(
+            lines[0].ink,
+            Some(Ink::Series(1)),
+            "colour follows the group"
+        );
+        assert_eq!(lines.len(), 4);
+        // A summary without groups (an older host) draws unstacked.
+        let plain = summary("by_model");
+        let b = bars(
+            &plain.series,
+            ChartMetric::Cost,
+            false,
+            Some(&stack),
+            832.0,
+            96.0,
+        );
+        assert!(b.rects.iter().all(|r| r.part == BarPart::Cost));
+    }
+
+    /// 92 days of six groups would be 552 segments: the smallest of each bar go into Other,
+    /// and the chart stays within its 400 rectangles.
+    #[test]
+    fn a_crowded_chart_stays_within_its_rectangles() {
+        let s = summary("by_model_stacked");
+        let mut groups = s.series_groups.clone();
+        for k in ["a", "other"] {
+            let mut g = groups[0].clone();
+            g.key = k.into();
+            groups.push(g);
+        }
+        let p = &s.series[2];
+        let mut point = p.clone();
+        point.groups = (0..6).map(|i| p.groups[i % 4].clone()).collect();
+        let hidden = BTreeSet::new();
+        let stack = Stack {
+            groups: &groups,
+            hidden: &hidden,
+        };
+        for n in [92, 105, 131, 200] {
+            let series = vec![point.clone(); n];
+            for metric in ChartMetric::ALL {
+                for st in [None, Some(&stack)] {
+                    let b = bars(&series, metric, false, st, 832.0, 96.0);
+                    assert!(
+                        b.rects.len() + OVERLAY_RECTS <= CHART_RECTS,
+                        "{n} {metric:?}: {}",
+                        b.rects.len()
+                    );
+                }
+            }
+        }
+        // At 92 a bar keeps four parts; what went is Other, at the top.
+        let b = bars(
+            &vec![point.clone(); 92],
+            ChartMetric::Tokens,
+            false,
+            Some(&stack),
+            832.0,
+            200.0,
+        );
+        let col: Vec<BarPart> = b
+            .rects
+            .iter()
+            .filter(|r| r.bucket == 0)
+            .map(|r| r.part)
+            .collect();
+        assert_eq!(col.len(), 4);
+        assert_eq!(col.last(), Some(&BarPart::Other));
+        // The waterfall too.
+        let page: UsagePage =
+            serde_json::from_value(fixture("usage-summary.json")["records"].clone()).unwrap();
+        let mut many = Vec::new();
+        for i in 0..300 {
+            let mut r = page.records[0].clone();
+            r.at_ms -= i * 1000;
+            r.cache_expect = 100_000;
+            many.push(r);
+        }
+        let w = waterfall(&many, 832.0, 96.0);
+        assert!(
+            w.rects.len() + OVERLAY_RECTS <= CHART_RECTS,
+            "{}",
+            w.rects.len()
+        );
+    }
+
+    #[test]
+    fn a_year_by_the_day_is_charted_by_the_week() {
+        let mut s = summary("by_model");
+        let day = s.series[0].clone();
+        s.from = "2025-11-30".into();
+        s.series = (0..365)
+            .map(|i| UsagePoint {
+                key: day_of_number(day_number("2025-11-30").unwrap() + i),
+                ..day.clone()
+            })
+            .collect();
+        let (series, unit) = chart_series(&s);
+        assert_eq!(unit, SeriesUnit::Week);
+        assert_eq!(series.len(), 53);
+        assert_eq!(series[0].key, "2025-W48");
+        assert_eq!(series.last().unwrap().key, "2026-W48");
+        let week = &series[1];
+        assert_eq!(week.totals.requests, 7 * day.totals.requests);
+        assert_eq!(
+            week.totals.ttft_ms, day.totals.ttft_ms,
+            "a mean stays a mean"
+        );
+        assert!(chart_name(&s, ChartMetric::Cost, false).starts_with("Cost per week"));
+        // The calendar has every day of the last 53 weeks up to the range's end.
+        let c = calendar(&s, ChartMetric::Cost, false).unwrap();
+        assert_eq!(c.days.last().unwrap().day, "2026-11-29");
+        assert!(c.days.iter().all(|d| d.col < CALENDAR_WEEKS && d.row < 7));
+        assert_eq!(c.days.last().unwrap().row, 6, "29 Nov 2026 is a Sunday");
+        assert_eq!(c.active, 365);
+        assert_eq!(c.months.first().map(|m| m.1), Some("Dec"));
+        // A week by the day: no calendar of a year, but its days are there.
+        let s = summary("by_model");
+        let c = calendar(&s, ChartMetric::Cost, false).unwrap();
+        assert_eq!(c.active, 7);
+        assert_eq!(
+            calendar_spoken(&c, ChartMetric::Cost),
+            "7 active days. Busiest: Wed 25 Nov, $0.534"
+        );
+        let levels: Vec<u8> = c.days.iter().map(|d| d.level).collect();
+        assert!(levels.iter().all(|l| (1..=4).contains(l)));
+        assert_eq!(c.days[c.busiest.unwrap()].level, 4);
+    }
+
+    #[test]
+    fn the_tiles_read_spend_tokens_cache_speed_and_work() {
+        let s = summary("by_model");
+        let t = tiles(&s, false);
+        let words: Vec<(&str, &str, &str)> = t
+            .iter()
+            .map(|c| (c.label, c.value.as_str(), c.note.as_str()))
+            .collect();
+        let cost = format::money(2.445);
+        assert_eq!(
+            words,
+            [
+                (
+                    "Spend",
+                    cost.as_str(),
+                    "ChatGPT plan: about $0.548 at API prices"
+                ),
+                ("Tokens", "6.1M", "5.9M input · 185K output"),
+                ("Cache", "62 % cached", "saved $13.95"),
+                ("Speed", "27 tok/s", "1.4 s to first token"),
+                ("Work", "412 req", "1 h 27 · 3 retried"),
+            ]
+        );
+        assert_eq!(
+            t[0].spoken(),
+            format!("{cost}, ChatGPT plan: about $0.548 at API prices")
+        );
+        assert_eq!(t[2].spoken(), "62 percent cached, saved $13.95");
+        let d = total_details(&s.total, None, false);
+        let get = |k: &str| d.iter().find(|(l, _)| l == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("Input tokens"), Some("5,921,000"));
+        assert_eq!(get("Cached tokens"), Some("3,680,000 · 62 %"));
+        assert_eq!(get("Cache writes"), Some("61,000"));
+        assert_eq!(get("Output tokens"), Some("185,000"));
+        assert_eq!(get("Reasoning tokens"), Some("21,000"));
+        assert_eq!(get("First token"), Some("1.4 s"));
+        assert_eq!(get("Output speed"), Some("27 tok/s"));
+        assert_eq!(cached_share(&s.rows[0].totals), "94 %");
+        assert_eq!(cached_share(&UsageTotals::default()), "\u{2013}");
+        for tile in &t {
+            assert_eq!(tile.spark.len(), 7, "{}", tile.label);
+        }
+        // The sparkline: the highest at the top, zero on the bottom edge, gaps kept.
+        let runs = spark(&[Some(0.0), Some(2.0), None, Some(1.0)], 30.0, 10.0);
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0], [(0.0, 10.0), (10.0, 0.0)]);
+        assert_eq!(runs[1].len(), 2, "a lone point is a short line");
+        let long: Vec<Option<f64>> = (0..365).map(|i| Some(i as f64)).collect();
+        let n: usize = spark(&long, 100.0, 10.0).iter().map(|r| r.len()).sum();
+        assert!(n <= SPARK_POINTS);
+    }
+
+    #[test]
+    fn where_it_went_is_largest_first_with_its_share() {
+        let s = summary("by_model");
+        let rows = where_rows(&s, ChartMetric::Cost, false, 8);
+        let got: Vec<(&str, String)> = rows
+            .iter()
+            .map(|r| (r.label.as_str(), r.spoken()))
+            .collect();
+        let cost = format::money(2.445);
+        assert_eq!(
+            got,
+            [
+                ("claude-opus-5-5", format!("{cost}, 100 percent")),
+                ("gpt-6.2-sol", "Plan · ~$0.548".into()),
+                ("bonsai-2.5-27b", "Local".into()),
+                ("gpt-x", "no price".into()),
+            ]
+        );
+        let rows = where_rows(&s, ChartMetric::Tokens, false, 2);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].label, "claude-opus-5-5");
+        assert_eq!(rows[1].label, "bonsai-2.5-27b");
+        assert_eq!(rows[1].spoken(), "2M, 33 percent");
+    }
+
+    #[test]
+    fn cache_health_says_the_share_the_misses_and_what_they_re_read() {
+        let s = summary("by_model");
+        let h = cache_health(&s).unwrap();
+        assert_eq!(
+            h.line,
+            "62 % of input read from cache · 6 avoidable misses · $1.08 re-read"
+        );
+        assert_eq!(
+            h.spoken(),
+            "62 percent of input read from cache, 6 avoidable misses, $1.08 re-read"
+        );
+        assert_eq!(h.reasons, "expired 4 · effort changed 1 · model changed 1");
+        assert!(!h.unknown);
+        let mut s = summary("by_model");
+        s.cache_misses.clear();
+        assert_eq!(
+            cache_health(&s).unwrap().line,
+            "62 % of input read from cache · no avoidable misses"
+        );
+        s.total.usage = Default::default();
+        assert_eq!(cache_health(&s), None);
+        // The Cache chart: read from the cache, and what was expected and missed on top.
+        let s = summary("by_model");
+        let ps = parts(&s.series[2], ChartMetric::Cache, false, None);
+        assert_eq!(
+            ps,
+            [(BarPart::Cached, 803_883.0), (BarPart::Missed, 43_689.0)]
+        );
+    }
+
+    #[test]
+    fn the_waterfall_has_a_bar_a_request_and_marks_a_miss() {
+        let page: UsagePage =
+            serde_json::from_value(fixture("usage-summary.json")["records"].clone()).unwrap();
+        let mut r = page.records.clone();
+        assert_eq!(waterfall_spoken(&r), "5 requests. None missed the cache");
+        // The oldest first; the compaction (seq 8) missed what the request before sent.
+        r[2].cache_expect = 90_000;
+        r[2].cache_miss = Some(low_types::CacheMiss::Expired);
+        let shown = waterfall_records(&r);
+        assert_eq!(shown[0].seq, 6);
+        assert_eq!(
+            waterfall_spoken(&r),
+            "5 requests. Request 3 missed the cache: expired"
+        );
+        let b = waterfall(&r, 400.0, 96.0);
+        let flags: Vec<&BarRect> = b.rects.iter().filter(|x| x.part == BarPart::Flag).collect();
+        assert_eq!(flags.len(), 1);
+        assert_eq!(flags[0].bucket, 2);
+        assert_eq!(flags[0].part.ink(), Ink::Warning);
+        let top = b
+            .rects
+            .iter()
+            .filter(|x| x.bucket == 2 && x.part != BarPart::Flag)
+            .map(|x| x.y)
+            .fold(f32::MAX, f32::min);
+        assert!(
+            flags[0].y + flags[0].h <= top,
+            "the mark sits above its bar"
+        );
+        let (head, lines) = request_tip(shown[2], 3, 0);
+        assert_eq!(lines[0].value, "46,000");
+        assert!(head.starts_with("Request 3 · Compaction · "), "{head}");
+        assert_eq!(
+            lines.last().map(|l| l.name.as_str()),
+            Some("missed the cache: expired")
         );
     }
 
@@ -1264,6 +2716,15 @@ mod tests {
             "1.2K · 48K cached · 900 written to cache"
         );
         assert_eq!(record_written(&r[0]), "412");
+        let c = request_cells(&r[0]);
+        assert_eq!(
+            (c.input.as_str(), c.cached.as_str(), c.output.as_str()),
+            ("50,100", "48,000 · 95 %", "412")
+        );
+        assert_eq!((c.took.as_str(), c.ttft.as_str()), ("8.4 s", "0.9 s"));
+        assert_eq!(c.tps, "55 tok/s");
+        assert_eq!(request_cells(&r[3]).input, "800");
+        assert_eq!(request_cells(&r[3]).tps, "");
         assert_eq!(record_took(&r[0]), "8.4 s · first token 0.9 s");
         assert_eq!(record_cost(&r[0]).cell, "$0.027");
         // A partial request whose provider reported only its prompt, without a price.
