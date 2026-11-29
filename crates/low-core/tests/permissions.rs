@@ -1060,13 +1060,25 @@ async fn allow_everything_marks_its_rows_and_counts_them_at_the_end_of_the_turn(
     let handle = engine::spawn(config(mock, &dir, PermissionMode::AllowAll));
     let (_s, mut rx) = handle.attach().await.unwrap();
     let events = turn(&handle, &mut rx, "go", |r| panic!("asked: {r:?}")).await;
-    let d = details(&events);
-    let by_mode = |id: &str| {
-        d.iter()
-            .find(|(c, _)| c == id)
-            .and_then(|(_, d)| d.clone())
-            .is_some_and(|d| d.ends_with(low_core::engine::ALLOWED_BY_MODE))
-    };
+    let d: Vec<(String, bool, Option<String>)> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::ToolFinished { call, summary } => Some((
+                call.clone(),
+                summary.allowed_by_mode,
+                summary.detail.clone(),
+            )),
+            _ => None,
+        })
+        .collect();
+    let by_mode = |id: &str| d.iter().any(|(c, by, _)| c == id && *by);
+    // The flag says it; the detail is the tool's own.
+    assert!(
+        d.iter().all(|(_, _, detail)| !detail
+            .as_deref()
+            .is_some_and(|t| t.contains(low_core::engine::ALLOWED_BY_MODE))),
+        "{d:?}"
+    );
     assert!(by_mode("c1") && by_mode("c2") && by_mode("c4"), "{d:?}");
     assert!(!by_mode("c3"), "ls asks in no mode: {d:?}");
     let n = notices(&events);

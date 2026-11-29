@@ -707,6 +707,7 @@ mod tests {
                 tokens: 900,
                 elapsed_ms: 32_000,
                 spilled: None,
+                ..Default::default()
             },
         });
         assert_eq!(

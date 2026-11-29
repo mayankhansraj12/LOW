@@ -667,14 +667,29 @@ pub fn composer<'a>(s: &ComposerState<'a>) -> ComposerView<'a> {
 // Tool rows (5.20)
 
 /// The details of a finished tool: its summary's `detail`, its tokens when above 0
-/// (`1.4K tok`), its time from 1 s (`3.2 s`) and `capped` when its output was cut, joined
-/// by " · ".
+/// (`1.4K tok`), its time from 1 s (`3.2 s`), `capped` when its output was cut, and
+/// "allowed by mode" when Allow everything let it through, joined by " · ".
 pub fn tool_details(summary: &ToolSummary) -> String {
+    details(summary, true)
+}
+
+/// What a tool row says, last and in its quiet details, when Allow everything let the call
+/// through where the default mode would have asked ([`ToolSummary::allowed_by_mode`]).
+pub const ALLOWED_BY_MODE: &str = "allowed by mode";
+
+/// The details of a finished `task` row: what its summary says (`12 steps · 48K tokens`)
+/// and how long it took, without the tokens its report added, which would read as a
+/// second count.
+pub fn task_details(summary: &ToolSummary) -> String {
+    details(summary, false)
+}
+
+fn details(summary: &ToolSummary, with_tokens: bool) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(d) = summary.detail.as_deref().filter(|d| !d.is_empty()) {
         parts.push(d.to_string());
     }
-    if summary.tokens > 0 {
+    if with_tokens && summary.tokens > 0 {
         parts.push(format!("{} tok", tokens(summary.tokens)));
     }
     if summary.elapsed_ms >= 1000 {
@@ -683,22 +698,8 @@ pub fn tool_details(summary: &ToolSummary) -> String {
     if summary.spilled.is_some() {
         parts.push("capped".into());
     }
-    parts.join(" · ")
-}
-
-/// The details of a finished `task` row: what its summary says (`12 steps · 48K tokens`)
-/// and how long it took, without the tokens its report added, which would read as a
-/// second count.
-pub fn task_details(summary: &ToolSummary) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    if let Some(d) = summary.detail.as_deref().filter(|d| !d.is_empty()) {
-        parts.push(d.to_string());
-    }
-    if summary.elapsed_ms >= 1000 {
-        parts.push(took(summary.elapsed_ms));
-    }
-    if summary.spilled.is_some() {
-        parts.push("capped".into());
+    if summary.allowed_by_mode {
+        parts.push(ALLOWED_BY_MODE.into());
     }
     parts.join(" · ")
 }
@@ -1592,6 +1593,7 @@ mod tests {
             tokens: 400,
             elapsed_ms: 61_000,
             spilled: None,
+            ..Default::default()
         };
         assert_eq!(task_details(&s), "3 steps · 12K tokens · 1:01");
     }
@@ -1605,6 +1607,7 @@ mod tests {
             tokens,
             elapsed_ms: ms,
             spilled: spilled.map(String::from),
+            ..Default::default()
         };
         for (summary, want) in [
             (
@@ -1620,6 +1623,13 @@ mod tests {
         ] {
             assert_eq!(tool_details(&summary), want);
         }
+        // Allow everything let it through: said last, in the same quiet details.
+        let mut by_mode = s(Some("exit 0"), 0, 0, None);
+        by_mode.allowed_by_mode = true;
+        assert_eq!(tool_details(&by_mode), "exit 0 · allowed by mode");
+        by_mode.detail = None;
+        assert_eq!(tool_details(&by_mode), ALLOWED_BY_MODE);
+        assert_eq!(task_details(&by_mode), ALLOWED_BY_MODE);
     }
 
     const DIFF: &str = "diff --git a/src/lexer.rs b/src/lexer.rs

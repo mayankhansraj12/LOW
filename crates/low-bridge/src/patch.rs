@@ -741,6 +741,8 @@ mod property {
                         tokens: self.rng.u32(..100),
                         elapsed_ms: self.rng.u64(..100),
                         spilled: None,
+                        allowed_by_mode: self.rng.bool(),
+                        by_user: self.rng.bool(),
                     },
                 },
                 17 => {

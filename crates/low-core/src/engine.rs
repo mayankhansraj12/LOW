@@ -3272,6 +3272,9 @@ impl Engine {
             ..Default::default()
         });
         let started = Instant::now();
+        // Set once the call ran where the default mode would have asked (its summary's
+        // `allowed_by_mode`).
+        let allowed_by_mode = std::sync::atomic::AtomicBool::new(false);
 
         let finish = |this: &mut Self,
                       ok: bool,
@@ -3286,6 +3289,8 @@ impl Engine {
                 tokens,
                 elapsed_ms: started.elapsed().as_millis() as u64,
                 spilled,
+                allowed_by_mode: allowed_by_mode.load(std::sync::atomic::Ordering::Relaxed),
+                by_user: false,
             };
             this.live = None;
             this.emit(Event::ToolFinished {
@@ -3617,16 +3622,12 @@ impl Engine {
                 let admitted = self.ctx.admit(&call.name, &call.id, &out);
                 let spilled = admitted.spilled.as_ref().map(|p| p.display().to_string());
                 // A call a lower mode would have asked about says so on its row.
-                let detail = match (&by_mode, out.detail.clone()) {
-                    (None, d) => d,
-                    (Some(_), Some(d)) => Some(format!("{d} · {ALLOWED_BY_MODE}")),
-                    (Some(_), None) => Some(ALLOWED_BY_MODE.to_string()),
-                };
+                allowed_by_mode.store(by_mode.is_some(), std::sync::atomic::Ordering::Relaxed);
                 finish(
                     self,
                     !out.is_error,
                     String::new(),
-                    detail,
+                    out.detail.clone(),
                     admitted.tokens,
                     spilled,
                 );
@@ -4319,6 +4320,8 @@ impl Engine {
                 tokens,
                 elapsed_ms: started.elapsed().as_millis() as u64,
                 spilled,
+                allowed_by_mode: false,
+                by_user: true,
             },
         });
     }
@@ -4456,7 +4459,8 @@ enum Permit {
     Interrupted,
 }
 
-/// What a tool row's detail says when Allow everything let it through without asking.
+/// What a tool row says, quietly, when Allow everything let it through without asking
+/// ([`ToolSummary::allowed_by_mode`]): the apps and the terminal draw these words.
 pub const ALLOWED_BY_MODE: &str = "allowed by mode";
 
 /// The calls of a turn that Allow everything let through where the default mode would have

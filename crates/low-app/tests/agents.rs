@@ -117,6 +117,7 @@ fn finished(s: &mut SessionUi, call: &str, title: &str, detail: Option<&str>, ms
             tokens: 120,
             elapsed_ms: ms,
             spilled: None,
+            ..Default::default()
         },
     });
 }

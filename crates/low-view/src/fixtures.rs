@@ -475,6 +475,7 @@ pub fn session_events() -> Vec<Event> {
                     tokens,
                     elapsed_ms: 1200,
                     spilled: None,
+                    ..Default::default()
                 },
             },
         ]

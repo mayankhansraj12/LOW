@@ -47,6 +47,14 @@ pub struct ToolSummary {
     /// Path of the spill file holding the full output, if it was capped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spilled: Option<String>,
+    /// Allow everything let the call through where the default mode would have asked:
+    /// its row says "allowed by mode", quietly (plan-frontier 3.1.3). Left out when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allowed_by_mode: bool,
+    /// The user's own `!command`, run as a `bash` call of theirs: a failure of it is the
+    /// user's to see, so its card opens (the failure rule). Left out when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_user: bool,
 }
 
 /// How one tool call went, kept with the answer that made it ([`crate::Shown::tools`]).

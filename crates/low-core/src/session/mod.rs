@@ -631,6 +631,7 @@ mod tests {
             tokens,
             elapsed_ms: 12,
             spilled: None,
+            ..Default::default()
         };
         let tool = |item, title: &str, tokens| Record::Tool {
             item: ItemId(item),

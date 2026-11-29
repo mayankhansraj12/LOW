@@ -1143,6 +1143,7 @@ mod tests {
             tokens: 180,
             elapsed_ms: 4,
             spilled: None,
+            ..Default::default()
         };
         answer.shown.tools = vec![low_types::CallSummary {
             call: "r1".into(),
