@@ -82,6 +82,8 @@ fn plain_record(
         retries: 0,
         requests: 1,
         approx: false,
+        cache_expect: 0,
+        cache_miss: None,
     };
     (r, rate)
 }

@@ -328,6 +328,8 @@ fn read_log(path: &Path, agent: bool, cfg: &Config) -> io::Result<Found> {
                     requests: stats.requests,
                     approx: true,
                     partial: false,
+                    cache_expect: 0,
+                    cache_miss: None,
                 });
             }
             _ => {}

@@ -92,6 +92,8 @@ fn rec(day: &str, provider: &str, model: &str, billing: Billing, seq: u32) -> Us
         requests: 1,
         approx: false,
         partial: false,
+        cache_expect: 0,
+        cache_miss: None,
     }
 }
 

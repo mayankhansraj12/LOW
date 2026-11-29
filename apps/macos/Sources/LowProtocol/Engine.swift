@@ -376,6 +376,9 @@ public struct TurnStats: Codable, Hashable, Sendable {
     public var costUsd: Double?
     /// Metered requests that had no price; `nil` when none.
     public var unpriced: Int?
+    /// The share of the turn's prompt tokens read from the provider's cache, in whole
+    /// percent rounded down ("97 % cached"); `nil` when nothing was read.
+    public var cachedPct: Int?
 
     public init() {}
 
@@ -389,6 +392,7 @@ public struct TurnStats: Codable, Hashable, Sendable {
         case requests
         case costUsd = "cost_usd"
         case unpriced
+        case cachedPct = "cached_pct"
     }
 }
 

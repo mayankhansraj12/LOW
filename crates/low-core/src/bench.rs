@@ -160,6 +160,8 @@ fn bench_record(id: &str, m: &Measured) -> UsageRecord {
         requests: 2,
         approx: false,
         partial: m.usage.is_empty(),
+        cache_expect: 0,
+        cache_miss: None,
     }
 }
 

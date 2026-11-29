@@ -91,6 +91,8 @@ mod usage_store {
             requests: 1,
             approx: false,
             partial: false,
+            cache_expect: 0,
+            cache_miss: None,
         }
     }
 

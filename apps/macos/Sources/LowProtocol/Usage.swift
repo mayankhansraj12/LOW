@@ -24,6 +24,19 @@ public enum UsageKind: String, WireEnum {
     case unknown
 }
 
+/// Why a request read less than 80 % of what it was expected to from the provider's cache
+/// (`UsageRecord.cacheMiss`). `unknown` is the alarm: something LOW did not plan for.
+public enum CacheMiss: String, WireEnum {
+    case expired
+    case effort
+    case model
+    case tools
+    case system
+    case epoch
+    case rewind
+    case unknown
+}
+
 /// A range that rolls back from today.
 public enum UsageRange: String, WireEnum {
     case day
@@ -208,6 +221,11 @@ public struct UsageRecord: Codable, Hashable, Sendable {
     public var requests: Int
     public var approx: Bool
     public var partial: Bool
+    /// The prompt tokens it was expected to read from the cache: the previous request's
+    /// prompt in the same epoch and model; 0 when there was none.
+    public var cacheExpect: Int
+    /// It read less than 80 % of `cacheExpect` from the cache, and why; `nil` otherwise.
+    public var cacheMiss: CacheMiss?
 
     public init(
         atMs: Int, day: String, provider: String, model: String, kind: UsageKind,
@@ -227,6 +245,7 @@ public struct UsageRecord: Codable, Hashable, Sendable {
         requests = 1
         approx = false
         partial = false
+        cacheExpect = 0
     }
 
     enum CodingKeys: String, CodingKey {
@@ -252,6 +271,8 @@ public struct UsageRecord: Codable, Hashable, Sendable {
         case requests
         case approx
         case partial
+        case cacheExpect = "cache_expect"
+        case cacheMiss = "cache_miss"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -278,6 +299,8 @@ public struct UsageRecord: Codable, Hashable, Sendable {
         requests = try c.decodeIfPresent(Int.self, forKey: .requests) ?? 1
         approx = try c.decodeIfPresent(Bool.self, forKey: .approx) ?? false
         partial = try c.decodeIfPresent(Bool.self, forKey: .partial) ?? false
+        cacheExpect = try c.decodeIfPresent(Int.self, forKey: .cacheExpect) ?? 0
+        cacheMiss = try c.decodeIfPresent(CacheMiss.self, forKey: .cacheMiss)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -304,6 +327,8 @@ public struct UsageRecord: Codable, Hashable, Sendable {
         if requests != 1 { try c.encode(requests, forKey: .requests) }
         if approx { try c.encode(true, forKey: .approx) }
         if partial { try c.encode(true, forKey: .partial) }
+        if cacheExpect != 0 { try c.encode(cacheExpect, forKey: .cacheExpect) }
+        try c.encodeIfPresent(cacheMiss, forKey: .cacheMiss)
     }
 
     /// A metered request that had no price.

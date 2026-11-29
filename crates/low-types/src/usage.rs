@@ -1,4 +1,4 @@
-use crate::SessionId;
+use crate::{CacheMiss, SessionId};
 use serde::{Deserialize, Serialize};
 
 /// Token usage for one request. `prompt = input + cache_read + cache_write`.
@@ -40,6 +40,13 @@ impl Usage {
     /// Nothing was counted.
     pub fn is_empty(&self) -> bool {
         *self == Usage::default()
+    }
+
+    /// The share of the prompt read from the cache, in whole percent rounded down ("97 %
+    /// cached"); `None` when no prompt was counted.
+    pub fn cached_pct(&self) -> Option<u8> {
+        let total = self.prompt_total();
+        (total > 0).then(|| (self.cache_read * 100 / total).min(100) as u8)
     }
 }
 
@@ -90,6 +97,10 @@ pub struct TurnStats {
     /// Metered requests that had no price, so `cost_usd` leaves them out. Left out when 0.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub unpriced: u32,
+    /// `usage`'s [`Usage::cached_pct`], set when the turn ends: the turn's foot says "97 %
+    /// cached". Left out when no prompt was counted, and by older engines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_pct: Option<u8>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -275,6 +286,15 @@ pub struct UsageRecord {
     /// that reports none); left out when false.
     #[serde(default, skip_serializing_if = "is_false")]
     pub partial: bool,
+    /// The prompt tokens this request was expected to read from the cache: the previous
+    /// request's prompt total in the same epoch and model, else 0 (plan-frontier 3.4.5).
+    /// Left out when 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cache_expect: u64,
+    /// It read less than [`crate::CACHE_MISS_BELOW`] of `cache_expect` from the cache, and
+    /// why; left out otherwise. `unknown` is the alarm `low doctor` lists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_miss: Option<CacheMiss>,
 }
 
 impl UsageRecord {
@@ -286,6 +306,13 @@ impl UsageRecord {
     /// The session its usage counts under: a sub-agent's parent, else its own.
     pub fn root_session(&self) -> Option<&SessionId> {
         self.parent.as_ref().or(self.session.as_ref())
+    }
+
+    /// The cache read less than [`crate::CACHE_MISS_BELOW`] of what was expected: a miss
+    /// to name ([`UsageRecord::cache_miss`]). False when nothing was expected.
+    pub fn missed_cache(&self) -> bool {
+        self.cache_expect > 0
+            && (self.usage.cache_read as f64) < crate::CACHE_MISS_BELOW * self.cache_expect as f64
     }
 }
 
@@ -323,6 +350,8 @@ mod tests {
             requests: 1,
             approx: false,
             partial: false,
+            cache_expect: 0,
+            cache_miss: None,
         }
     }
 
@@ -339,6 +368,27 @@ mod tests {
         let b: UsageRecord = serde_json::from_str(bare).unwrap();
         assert_eq!((b.seq, b.requests, b.retries), (0, 2, 0));
         assert_eq!(serde_json::to_string(&b).unwrap(), bare);
+    }
+
+    #[test]
+    fn a_miss_is_named_only_below_four_fifths_of_what_was_expected() {
+        let mut r = record();
+        assert!(!r.missed_cache(), "nothing expected");
+        r.cache_expect = 50_000;
+        assert!(!r.missed_cache(), "48000 of 50000 is 96 %");
+        r.cache_expect = 60_000;
+        assert!(!r.missed_cache());
+        r.cache_expect = 60_001;
+        assert!(r.missed_cache());
+        r.cache_miss = Some(CacheMiss::Effort);
+        let s = serde_json::to_string(&r).unwrap();
+        assert!(
+            s.ends_with(r#""retries":1,"cache_expect":60001,"cache_miss":"effort"}"#),
+            "{s}"
+        );
+        assert_eq!(serde_json::from_str::<UsageRecord>(&s).unwrap(), r);
+        assert_eq!(record().usage.cached_pct(), Some(95));
+        assert_eq!(Usage::default().cached_pct(), None);
     }
 
     #[test]

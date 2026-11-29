@@ -2363,6 +2363,8 @@ impl Engine {
             requests: 1,
             approx: false,
             partial: partial || s.usage.is_empty(),
+            cache_expect: 0,
+            cache_miss: None,
         };
         self.log(crate::session::Record::Usage { r: r.clone() });
         self.usage.record(&r);
@@ -3174,6 +3176,7 @@ impl Engine {
             self.notice(Level::Info, text);
         }
         stats.wall_ms = started.elapsed().as_millis() as u64;
+        stats.cached_pct = stats.usage.cached_pct();
         self.stats.absorb(&stats);
         self.busy = false;
         let meter = self.ctx.meter();
