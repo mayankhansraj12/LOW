@@ -808,7 +808,14 @@ impl Screens {
             }
             // The launch animation is not built yet (F2): the workspace as it opened.
             (Case::Settle | Case::Launch, _) => {
-                (shows_first && first_view == ViewMode::Rich).then_some(true)
+                // The background case's turn may still be running: its events would count
+                // as idle frames here, so these cases wait for it to end.
+                let background_done = self
+                    .background
+                    .clone()
+                    .and_then(|id| shell.view(&id))
+                    .is_none_or(|v| !v.state.busy);
+                (shows_first && first_view == ViewMode::Rich && background_done).then_some(true)
             }
             (Case::Workspace, _) => {
                 shell.view(&first)?.focus_composer(ctx);
