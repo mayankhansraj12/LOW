@@ -32,8 +32,22 @@ impl Host {
     pub async fn usage_summary(&self, q: UsageQuery) -> Result<UsageSummary, HostError> {
         let (store, (book, _)) = (self.usage_store(), self.price_book());
         let today = crate::usage::today();
-        let group = q.group;
-        let mut s = blocking(move || store.summary(&q, &book, &today)).await?;
+        let (group, by) = (q.group, q.series_by);
+        let mut s = blocking(move || store.summary(&q, &book, &today))
+            .await
+            .map_err(|e| match e {
+                // As the bridge words a bad request: the method, then what is wrong.
+                HostError::Invalid(m) => HostError::Invalid(format!("usage.summary: {m}")),
+                e => e,
+            })?;
+        if by == Some(low_types::SeriesBy::Project) {
+            let projects = self.projects();
+            for g in &mut s.series_groups {
+                if let Some(p) = project_at(&projects, &g.key) {
+                    g.label = p.name.clone();
+                }
+            }
+        }
         match group {
             UsageGroup::Project => {
                 let projects = self.projects();

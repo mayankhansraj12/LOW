@@ -10,8 +10,9 @@ use super::ledger::{ledger_path, month_of, parse_line};
 use super::rollup::{self, Bucket};
 use crate::pricing::PriceBook;
 use low_types::{
-    Billing, BillingTotals, SeriesUnit, UsageGroup, UsageKind, UsagePage, UsagePoint, UsageQuery,
-    UsageRange, UsageRecord, UsageRecordsQuery, UsageRow, UsageSummary, UsageTotals,
+    Billing, BillingTotals, CacheMiss, CacheMissRow, OTHER_GROUP, SERIES_GROUPS, SeriesBy,
+    SeriesGroup, SeriesUnit, UsageGroup, UsageKind, UsagePage, UsagePoint, UsageQuery, UsageRange,
+    UsageRecord, UsageRecordsQuery, UsageRow, UsageSummary, UsageTotals,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{self, BufRead};
@@ -20,6 +21,10 @@ use std::sync::atomic::Ordering;
 
 /// The longest range "Current prices" prices again.
 pub(super) const REPRICE_DAYS: i64 = 366;
+
+/// The longest ranges `unit: hour` and `unit: day` take.
+const HOUR_DAYS: i64 = 2;
+const DAY_DAYS: i64 = 731;
 
 /// A page of `usage.records` when the query asks for 0, and the most it may ask.
 const PAGE: u32 = 100;
@@ -268,10 +273,25 @@ struct Sum {
     approx: u64,
     partial: u64,
     now: Option<Now>,
+    cache_expect: u64,
+    saved: Option<f64>,
+    ttft_n: u64,
+    ttft_ms: u64,
+    gen_out: u64,
+    gen_ms: u64,
+    /// Reason → requests, tokens read again, and what reading them again cost.
+    misses: BTreeMap<CacheMiss, (u64, u64, Option<f64>)>,
+}
+
+/// What a bucket's cache figures come to at its model's price ([`Pricer`]).
+#[derive(Clone, Debug, Default)]
+struct Priced {
+    saved: Option<f64>,
+    reread: BTreeMap<CacheMiss, f64>,
 }
 
 impl Sum {
-    fn add(&mut self, b: &Bucket, now: Option<&Now>) {
+    fn add(&mut self, b: &Bucket, now: Option<&Now>, priced: &Priced) {
         self.requests += b.requests;
         self.retries += b.retries;
         self.usage.add(&b.usage);
@@ -288,6 +308,78 @@ impl Sum {
         if let Some(n) = now {
             self.now.get_or_insert_with(Now::default).add(n);
         }
+        self.cache_expect += b.cache_expect;
+        if let Some(v) = priced.saved {
+            *self.saved.get_or_insert(0.0) += v;
+        }
+        self.ttft_n += b.ttft_n;
+        self.ttft_ms += b.ttft_ms;
+        self.gen_out += b.gen_out;
+        self.gen_ms += b.gen_ms;
+        for (why, m) in &b.misses {
+            let e = self.misses.entry(*why).or_default();
+            e.0 += m.requests;
+            e.1 += m.tokens;
+            if let Some(c) = priced.reread.get(why) {
+                *e.2.get_or_insert(0.0) += c;
+            }
+        }
+    }
+
+    /// Add another sum: the rest of the groups, or a group's share of a bar.
+    fn absorb(&mut self, o: &Sum) {
+        self.requests += o.requests;
+        self.retries += o.retries;
+        self.usage.add(&o.usage);
+        self.wall_ms += o.wall_ms;
+        for (mine, theirs) in [(&mut self.cost, o.cost), (&mut self.api, o.api)] {
+            if let Some(c) = theirs {
+                *mine.get_or_insert(0.0) += c;
+            }
+        }
+        self.unpriced += o.unpriced;
+        self.approx += o.approx;
+        self.partial += o.partial;
+        if let Some(n) = &o.now {
+            self.now.get_or_insert_with(Now::default).add(n);
+        }
+        self.cache_expect += o.cache_expect;
+        if let Some(v) = o.saved {
+            *self.saved.get_or_insert(0.0) += v;
+        }
+        self.ttft_n += o.ttft_n;
+        self.ttft_ms += o.ttft_ms;
+        self.gen_out += o.gen_out;
+        self.gen_ms += o.gen_ms;
+        for (why, (n, t, c)) in &o.misses {
+            let e = self.misses.entry(*why).or_default();
+            e.0 += n;
+            e.1 += t;
+            if let Some(c) = c {
+                *e.2.get_or_insert(0.0) += c;
+            }
+        }
+    }
+
+    /// Tokens, for ordering groups of the same cost.
+    fn tokens(&self) -> u64 {
+        self.usage.prompt_total() + self.usage.output
+    }
+
+    /// The range's misses by reason, most tokens first.
+    fn miss_rows(&self) -> Vec<CacheMissRow> {
+        let mut rows: Vec<CacheMissRow> = self
+            .misses
+            .iter()
+            .map(|(why, (requests, tokens, cost))| CacheMissRow {
+                reason: *why,
+                requests: *requests,
+                tokens: *tokens,
+                cost_usd: cost.map(money),
+            })
+            .collect();
+        rows.sort_by(|a, b| b.tokens.cmp(&a.tokens).then(a.reason.cmp(&b.reason)));
+        rows
     }
 
     fn totals(&self, reprice: bool) -> UsageTotals {
@@ -306,11 +398,12 @@ impl Sum {
             cost_now_usd: reprice.then_some(now.cost).flatten().map(money),
             api_equiv_now_usd: reprice.then_some(now.api).flatten().map(money),
             unpriced_now: reprice.then(|| count(now.unpriced)).flatten(),
-            // Seam S3: the CORE lane sums these (plan-frontier 5.3).
-            cache_expect: None,
-            saved_usd: None,
-            ttft_ms: None,
-            out_tps: None,
+            cache_expect: count(self.cache_expect),
+            saved_usd: self.saved.map(money),
+            ttft_ms: (self.ttft_n > 0)
+                .then(|| (self.ttft_ms as f64 / self.ttft_n as f64).round() as u64),
+            out_tps: (self.ttft_n > 0 && self.gen_ms > 0)
+                .then(|| (self.gen_out as f64 * 10_000.0 / self.gen_ms as f64).round() / 10.0),
         }
     }
 }
@@ -318,6 +411,61 @@ impl Sum {
 /// Dollars without the noise of adding floats: to a billionth.
 pub(super) fn money(v: f64) -> f64 {
     (v * 1e9).round() / 1e9
+}
+
+/// The current price of each metered model a summary meets, for what its cache reads
+/// saved and what its misses cost to read again (`saved_usd`, `cache_misses`). Per
+/// million tokens, without tiers: a bucket's tokens are many requests'.
+struct Pricer<'a> {
+    book: &'a PriceBook,
+    paths: &'a crate::config::Paths,
+    cfg: Option<crate::config::Config>,
+    rates: HashMap<(String, String), Option<low_types::Rate>>,
+}
+
+impl<'a> Pricer<'a> {
+    fn new(book: &'a PriceBook, paths: &'a crate::config::Paths) -> Self {
+        Pricer {
+            book,
+            paths,
+            cfg: None,
+            rates: HashMap::new(),
+        }
+    }
+
+    fn of(&mut self, b: &Bucket) -> Priced {
+        // Priced metered records only: a plan's reads cost nothing, a local model's neither.
+        if b.billing != Billing::Metered
+            || b.cost_usd.is_none()
+            || (b.usage.cache_read == 0 && b.misses.is_empty())
+        {
+            return Priced::default();
+        }
+        let key = (b.provider.clone(), b.model.clone());
+        if !self.rates.contains_key(&key) {
+            let (paths, book) = (self.paths, self.book);
+            let cfg = self
+                .cfg
+                .get_or_insert_with(|| crate::config::load_user(paths).unwrap_or_default());
+            let ty = crate::settings::provider_kind(cfg, &b.provider);
+            let rate = book.rate(&b.provider, ty, &b.model, None);
+            self.rates.insert(key.clone(), rate);
+        }
+        let Some(rate) = self.rates[&key].as_ref() else {
+            return Priced::default();
+        };
+        let per = |tokens: u64, price: f64| tokens as f64 * price / 1e6;
+        let read_at = rate.cache_read.unwrap_or(rate.input);
+        Priced {
+            saved: (b.usage.cache_read > 0)
+                .then(|| per(b.usage.cache_read, (rate.input - read_at).max(0.0))),
+            reread: b
+                .misses
+                .iter()
+                .map(|(why, m)| (*why, per(m.tokens, rate.input)))
+                .collect(),
+        }
+    }
 }
 
 /// One row being summed.
@@ -340,6 +488,10 @@ struct Fold {
     billing: BTreeMap<Billing, Sum>,
     rows: HashMap<String, RowAcc>,
     series: BTreeMap<String, Sum>,
+    /// With `series_by`: each group's sums over the range, and per point.
+    stack: Option<SeriesBy>,
+    groups: HashMap<String, Sum>,
+    stacks: HashMap<String, HashMap<String, Sum>>,
 }
 
 impl Fold {
@@ -348,7 +500,13 @@ impl Fold {
         let (a, b) = (date(from)?, date(to)?);
         let mut d = a;
         while d <= b {
-            series.entry(unit_key(unit, d)).or_insert_with(Sum::default);
+            if unit == SeriesUnit::Hour {
+                for h in 0..24 {
+                    series.insert(format!("{d}T{h:02}"), Sum::default());
+                }
+            } else {
+                series.entry(unit_key(unit, d)).or_insert_with(Sum::default);
+            }
             d = add_days(d, 1);
         }
         Ok(Fold {
@@ -358,17 +516,32 @@ impl Fold {
             billing: BTreeMap::new(),
             rows: HashMap::new(),
             series,
+            stack: None,
+            groups: HashMap::new(),
+            stacks: HashMap::new(),
         })
     }
 
-    fn add(&mut self, day: &str, b: &Bucket, now: Option<&Now>) {
-        self.total.add(b, now);
-        self.billing.entry(b.billing).or_default().add(b, now);
-        if let Ok(d) = date(day) {
-            self.series
-                .entry(unit_key(self.unit, d))
-                .or_default()
-                .add(b, now);
+    /// Fold in a bucket of `day`; its bar is `point` (an hour's key), else the day's.
+    fn add(&mut self, day: &str, point: Option<&str>, b: &Bucket, now: Option<&Now>, p: &Priced) {
+        self.total.add(b, now, p);
+        self.billing.entry(b.billing).or_default().add(b, now, p);
+        let point = match point {
+            Some(k) => Some(k.to_string()),
+            None => date(day).ok().map(|d| unit_key(self.unit, d)),
+        };
+        if let Some(point) = point {
+            self.series.entry(point.clone()).or_default().add(b, now, p);
+            if let Some(by) = self.stack {
+                let key = stack_key(by, b);
+                self.groups.entry(key.clone()).or_default().add(b, now, p);
+                self.stacks
+                    .entry(point)
+                    .or_default()
+                    .entry(key)
+                    .or_default()
+                    .add(b, now, p);
+            }
         }
         let key = match self.group {
             UsageGroup::Day => day.to_string(),
@@ -381,7 +554,7 @@ impl Fold {
             UsageGroup::Session => b.session.clone(),
         };
         let row = self.rows.entry(key).or_default();
-        row.sum.add(b, now);
+        row.sum.add(b, now, p);
         *row.billing.entry(b.billing).or_default() += b.requests;
         if self.group == UsageGroup::Model {
             row.provider = Some(b.provider.clone());
@@ -442,13 +615,38 @@ fn acc_week_label(key: &str) -> String {
     monday.map_or_else(|| key.to_string(), |m| week_label(&m))
 }
 
+/// The group a bucket is stacked in.
+fn stack_key(by: SeriesBy, b: &Bucket) -> String {
+    match by {
+        SeriesBy::Model => format!("{}/{}", b.provider, b.model),
+        SeriesBy::Project => b.project.clone(),
+        SeriesBy::Kind => b.kind.as_str().to_string(),
+    }
+}
+
+fn stack_label(by: SeriesBy, key: &str) -> String {
+    match by {
+        SeriesBy::Model => key.split_once('/').map_or(key, |(_, m)| m).to_string(),
+        SeriesBy::Project => folder_name(key),
+        SeriesBy::Kind => kind_label(kind_of(key)).to_string(),
+    }
+}
+
+/// The hour key of a record, `2026-11-29T09`: its day and its local hour.
+fn hour_key(r: &UsageRecord) -> String {
+    let hour = jiff::Timestamp::from_millisecond(r.at_ms)
+        .map(|t| jiff::tz::TimeZone::system().to_datetime(t).hour())
+        .unwrap_or(0);
+    format!("{}T{hour:02}", r.day)
+}
+
 fn kind_of(key: &str) -> UsageKind {
     serde_json::from_value(serde_json::Value::String(key.to_string())).unwrap_or(UsageKind::Unknown)
 }
 
 fn unit_key(unit: SeriesUnit, d: jiff::civil::Date) -> String {
     match unit {
-        // Seam S3: hours are the CORE lane's (`UsageQuery::unit`); never chosen yet.
+        // Hours are keyed by each record's hour ([`hour_key`]); a day stands for them here.
         SeriesUnit::Hour | SeriesUnit::Day => d.to_string(),
         SeriesUnit::Week => week_key(d),
         SeriesUnit::Month => d.to_string()[..7].to_string(),
@@ -481,7 +679,21 @@ pub(super) fn summary(
             "today's prices cover at most {REPRICE_DAYS} days; this range has {days}"
         )));
     }
-    let unit = series_unit(days);
+    let unit = match q.unit {
+        Some(SeriesUnit::Hour) if days > HOUR_DAYS => {
+            return Err(invalid(format!(
+                "hours need a range of at most {HOUR_DAYS} days"
+            )));
+        }
+        Some(SeriesUnit::Day) if days > DAY_DAYS => {
+            return Err(invalid(format!(
+                "days need a range of at most {DAY_DAYS} days"
+            )));
+        }
+        Some(u) => u,
+        None => series_unit(days),
+    };
+    let hourly = unit == SeriesUnit::Hour;
     let months = months_of(&all, &from, &to);
     let filter = Filter::new(
         &from,
@@ -493,17 +705,28 @@ pub(super) fn summary(
         q.session.as_ref().map(|s| s.0.as_str()),
     );
     let mut fold = Fold::new(q.group, unit, &from, &to)?;
-    let skipped = if q.reprice {
+    fold.stack = q.series_by;
+    let mut pricer = Pricer::new(book, &store.paths);
+    let skipped = if q.reprice || hourly {
         // The indexes still say how many lines were skipped, and keep the ledgers caught up.
         let skipped = store.with_months(&months, |m| m.iter().map(|i| i.skipped).sum::<u64>())?;
-        reprice(store, &months, &filter, book, &mut fold)?;
+        let book = q.reprice.then_some(book);
+        scan_fold(
+            store,
+            &months,
+            &filter,
+            book,
+            hourly,
+            &mut pricer,
+            &mut fold,
+        )?;
         skipped
     } else {
         store.with_months(&months, |m| {
             for idx in m {
                 for (day, buckets) in &idx.days {
                     for b in buckets.iter().filter(|b| filter.bucket(day, b)) {
-                        fold.add(day, b, None);
+                        fold.add(day, None, b, None, &pricer.of(b));
                     }
                 }
             }
@@ -555,6 +778,56 @@ fn finish(
             rows.truncate(limit);
         }
     }
+    // The five largest groups, then the rest.
+    let mut series_groups: Vec<SeriesGroup> = Vec::new();
+    let mut slots: HashMap<&str, usize> = HashMap::new();
+    if let Some(by) = fold.stack {
+        let mut ranked: Vec<(&String, &Sum)> = fold.groups.iter().collect();
+        let worth = |s: &Sum| s.cost.unwrap_or(0.0) + s.api.unwrap_or(0.0);
+        ranked.sort_by(|a, b| {
+            worth(b.1)
+                .total_cmp(&worth(a.1))
+                .then(b.1.tokens().cmp(&a.1.tokens()))
+                .then(a.0.cmp(b.0))
+        });
+        let mut other = Sum::default();
+        let mut more = false;
+        for (i, (k, sum)) in ranked.into_iter().enumerate() {
+            if i < SERIES_GROUPS {
+                slots.insert(k.as_str(), i);
+                series_groups.push(SeriesGroup {
+                    key: k.clone(),
+                    label: stack_label(by, k),
+                    totals: sum.totals(reprice),
+                });
+            } else {
+                more = true;
+                slots.insert(k.as_str(), SERIES_GROUPS);
+                other.absorb(sum);
+            }
+        }
+        if more {
+            series_groups.push(SeriesGroup {
+                key: OTHER_GROUP.into(),
+                label: "Other".into(),
+                totals: other.totals(reprice),
+            });
+        }
+    }
+    let point_groups = |key: &str| -> Vec<UsageTotals> {
+        if series_groups.is_empty() {
+            return Vec::new();
+        }
+        let mut sums = vec![Sum::default(); series_groups.len()];
+        if let Some(by_group) = fold.stacks.get(key) {
+            for (g, sum) in by_group {
+                if let Some(&i) = slots.get(g.as_str()) {
+                    sums[i].absorb(sum);
+                }
+            }
+        }
+        sums.iter().map(|s| s.totals(reprice)).collect()
+    };
     UsageSummary {
         from,
         to,
@@ -580,72 +853,85 @@ fn finish(
             .map(|(k, s)| UsagePoint {
                 key: k.clone(),
                 totals: s.totals(reprice),
-                groups: Vec::new(),
+                groups: point_groups(k),
             })
             .collect(),
         skipped: (skipped > 0).then_some(skipped),
-        // Seam S3: the CORE lane fills these (`UsageQuery::series_by`, the cache health).
-        series_groups: Vec::new(),
-        cache_misses: Vec::new(),
+        cache_misses: fold.total.miss_rows(),
+        series_groups,
     }
 }
 
-/// Price each record of `months` that passes `filter` with today's book, and fold it in.
-fn reprice(
+/// Fold in each record of `months` that passes `filter` from the ledgers themselves:
+/// with `book`, priced again with today's prices (`reprice`); with `hourly`, each in the
+/// bar of its hour.
+fn scan_fold(
     store: &Store,
     months: &[String],
     filter: &Filter,
-    book: &PriceBook,
+    book: Option<&PriceBook>,
+    hourly: bool,
+    pricer: &mut Pricer,
     fold: &mut Fold,
 ) -> io::Result<()> {
-    let cfg = crate::config::load_user(&store.paths).unwrap_or_default();
+    let cfg = book.map(|_| crate::config::load_user(&store.paths).unwrap_or_default());
     let mut rates: HashMap<(String, String, Option<String>, Billing), Option<low_types::Rate>> =
         HashMap::new();
     let dir = store.dir();
     for m in months {
-        // Fold per day and bucket first, so a row's buckets add up as without `reprice`.
-        let mut days: BTreeMap<String, Vec<(Bucket, Now)>> = BTreeMap::new();
+        // Fold per day (and hour) and bucket first, so a row's buckets add up as from the
+        // indexes.
+        let mut days: BTreeMap<(String, Option<String>), Vec<(Bucket, Option<Now>)>> =
+            BTreeMap::new();
         let read = scan(&ledger_path(&dir, m), |_, r| {
             if !filter.record(&r) {
                 return;
             }
-            let key = (
-                r.provider.clone(),
-                r.model.clone(),
-                r.served.clone(),
-                r.billing,
-            );
-            let rate = rates.entry(key).or_insert_with(|| match r.billing {
-                Billing::Metered => {
-                    let ty = crate::settings::provider_kind(&cfg, &r.provider);
-                    book.rate(&r.provider, ty, &r.model, r.served.as_deref())
+            let now = match (book, cfg.as_ref()) {
+                (Some(book), Some(cfg)) => {
+                    let key = (
+                        r.provider.clone(),
+                        r.model.clone(),
+                        r.served.clone(),
+                        r.billing,
+                    );
+                    let rate = rates.entry(key).or_insert_with(|| match r.billing {
+                        Billing::Metered => {
+                            let ty = crate::settings::provider_kind(cfg, &r.provider);
+                            book.rate(&r.provider, ty, &r.model, r.served.as_deref())
+                        }
+                        Billing::Plan => book.api_equiv(&r.model, r.served.as_deref()),
+                        Billing::Local => None,
+                    });
+                    let cost = rate.as_ref().and_then(|rate| rate.cost(&r.usage));
+                    Some(match r.billing {
+                        Billing::Metered => Now {
+                            cost,
+                            api: None,
+                            unpriced: if cost.is_none() {
+                                u64::from(r.requests)
+                            } else {
+                                0
+                            },
+                        },
+                        Billing::Plan => Now {
+                            cost: None,
+                            api: cost,
+                            unpriced: 0,
+                        },
+                        Billing::Local => Now::default(),
+                    })
                 }
-                Billing::Plan => book.api_equiv(&r.model, r.served.as_deref()),
-                Billing::Local => None,
-            });
-            let cost = rate.as_ref().and_then(|rate| rate.cost(&r.usage));
-            let now = match r.billing {
-                Billing::Metered => Now {
-                    cost,
-                    api: None,
-                    unpriced: if cost.is_none() {
-                        u64::from(r.requests)
-                    } else {
-                        0
-                    },
-                },
-                Billing::Plan => Now {
-                    cost: None,
-                    api: cost,
-                    unpriced: 0,
-                },
-                Billing::Local => Now::default(),
+                _ => None,
             };
-            let day = days.entry(r.day.clone()).or_default();
+            let point = hourly.then(|| hour_key(&r));
+            let day = days.entry((r.day.clone(), point)).or_default();
             match day.iter_mut().find(|(b, _)| b.holds(&r)) {
                 Some((b, n)) => {
                     b.add(&r);
-                    n.add(&now);
+                    if let (Some(n), Some(now)) = (n.as_mut(), now.as_ref()) {
+                        n.add(now);
+                    }
                 }
                 None => {
                     let mut b = Bucket::of(&r);
@@ -655,9 +941,9 @@ fn reprice(
             }
         })?;
         store.ledger_bytes.fetch_add(read, Ordering::Relaxed);
-        for (day, buckets) in &days {
+        for ((day, point), buckets) in &days {
             for (b, now) in buckets {
-                fold.add(day, b, Some(now));
+                fold.add(day, point.as_deref(), b, now.as_ref(), &pricer.of(b));
             }
         }
     }
@@ -792,11 +1078,14 @@ pub(super) fn records(store: &Store, q: &UsageRecordsQuery) -> io::Result<UsageP
                 billing: BTreeMap::new(),
                 rows: HashMap::new(),
                 series: BTreeMap::new(),
+                stack: None,
+                groups: HashMap::new(),
+                stacks: HashMap::new(),
             };
             for i in m {
                 for (d, bs) in &i.days {
                     for b in bs.iter().filter(|b| b.session == s.0) {
-                        fold.add(d, b, None);
+                        fold.add(d, None, b, None, &Priced::default());
                     }
                 }
             }

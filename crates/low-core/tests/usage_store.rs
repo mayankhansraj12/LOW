@@ -12,8 +12,8 @@ mod usage_store {
     use low_core::usage::{self, LedgerSink, Store, UsageSink};
     use low_providers::CancellationToken;
     use low_types::{
-        Billing, ExportFormat, ExportWhat, SeriesUnit, SessionId, Usage, UsageGroup, UsageKind,
-        UsageQuery, UsageRange, UsageRecord, UsageRecordsQuery,
+        Billing, CacheMiss, ExportFormat, ExportWhat, SeriesBy, SeriesUnit, SessionId, Usage,
+        UsageGroup, UsageKind, UsageQuery, UsageRange, UsageRecord, UsageRecordsQuery, UsageTotals,
     };
     use std::path::{Path, PathBuf};
 
@@ -417,6 +417,289 @@ mod usage_store {
         };
         let e = store.summary(&bad, book(), today).unwrap_err();
         assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput);
+    }
+
+    fn day_query(from: &str, to: &str) -> UsageQuery {
+        UsageQuery {
+            from: Some(from.into()),
+            to: Some(to.into()),
+            group: UsageGroup::Model,
+            ..Default::default()
+        }
+    }
+
+    /// What was expected from the cache, what reading it saved, the misses by reason with
+    /// what reading them again cost, and the speed.
+    #[test]
+    fn cache_and_speed_figures_and_misses_by_reason() {
+        let h = Home::new("cache");
+        let s = h.sink();
+        let d = "2026-11-25";
+        s.record(&UsageRecord {
+            cache_expect: 10_000,
+            ..rec(d, "20261125-0900-aaaaaa", 1)
+        });
+        s.record(&UsageRecord {
+            usage: Usage {
+                input: 9000,
+                output: 200,
+                ..Default::default()
+            },
+            cache_expect: 8000,
+            cache_miss: Some(CacheMiss::Expired),
+            ..rec(d, "20261125-0900-aaaaaa", 2)
+        });
+        // A miss written without a reason counts as unknown.
+        s.record(&UsageRecord {
+            usage: Usage {
+                input: 1000,
+                output: 200,
+                ..Default::default()
+            },
+            cache_expect: 1000,
+            ..rec(d, "20261125-0900-aaaaaa", 3)
+        });
+        s.record(&UsageRecord {
+            cache_expect: 500,
+            cache_miss: Some(CacheMiss::Model),
+            ..plan(d, "20261125-0900-aaaaaa", 4)
+        });
+        s.record(&UsageRecord {
+            ttft_ms: None,
+            ..local(d, 0)
+        });
+        let store = Store::open(&h.paths);
+        let sum = store
+            .summary(&day_query(d, d), book(), "2026-11-29")
+            .unwrap();
+        let t = &sum.total;
+        assert_eq!(t.cache_expect, Some(19_500));
+        // 10 000 cached tokens at $4.00 instead of $0.20 a million.
+        assert_eq!(t.saved_usd, Some(0.038));
+        assert_eq!(t.ttft_ms, Some(300));
+        // 700 output tokens over 4 × 1.7 s.
+        assert_eq!(t.out_tps, Some(102.9));
+        let misses: Vec<(CacheMiss, u64, u64, Option<f64>)> = sum
+            .cache_misses
+            .iter()
+            .map(|m| (m.reason, m.requests, m.tokens, m.cost_usd))
+            .collect();
+        assert_eq!(
+            misses,
+            [
+                (CacheMiss::Expired, 1, 8000, Some(0.032)),
+                (CacheMiss::Unknown, 1, 1000, Some(0.004)),
+                (CacheMiss::Model, 1, 500, None),
+            ]
+        );
+        // Plan and local rows save nothing and have no speed they did not report.
+        let row = |label: &str| sum.rows.iter().find(|r| r.label == label).unwrap();
+        assert_eq!(row("gpt-6.2-sol").totals.saved_usd, None);
+        assert_eq!(row("gpt-6.2-sol").totals.cache_expect, Some(500));
+        assert_eq!(row("bonsai-2.5-27b").totals.ttft_ms, None);
+        assert_eq!(row("bonsai-2.5-27b").totals.out_tps, None);
+        // Left out when nobody had them.
+        let empty = store
+            .summary(&day_query("2026-11-20", "2026-11-20"), book(), "2026-11-29")
+            .unwrap();
+        let json = serde_json::to_string(&empty.total).unwrap();
+        assert!(
+            !json.contains("cache_expect") && !json.contains("ttft"),
+            "{json}"
+        );
+        assert!(empty.cache_misses.is_empty());
+        // The same through `reprice`, which reads the ledger instead of the index.
+        let again = store
+            .summary(
+                &UsageQuery {
+                    reprice: true,
+                    ..day_query(d, d)
+                },
+                book(),
+                "2026-11-29",
+            )
+            .unwrap();
+        assert_eq!(again.cache_misses, sum.cache_misses);
+        assert_eq!(again.total.saved_usd, t.saved_usd);
+    }
+
+    fn adds_up(parts: &[UsageTotals], whole: &UsageTotals) {
+        let requests: u64 = parts.iter().map(|g| g.requests).sum();
+        let output: u64 = parts.iter().map(|g| g.usage.output).sum();
+        assert_eq!((requests, output), (whole.requests, whole.usage.output));
+    }
+
+    /// Stacked by model: the five largest by cost (a plan at its API price), then the rest.
+    #[test]
+    fn a_stacked_chart_names_five_groups_and_the_rest() {
+        let h = Home::new("stack");
+        let s = h.sink();
+        let days = ["2026-11-27", "2026-11-28", "2026-11-29"];
+        for (i, model) in ["m1", "m2", "m3", "m4", "m5", "m6", "m7"]
+            .iter()
+            .enumerate()
+        {
+            for (j, d) in days.iter().enumerate() {
+                // m7 only on the last day.
+                if i == 6 && j < 2 {
+                    continue;
+                }
+                s.record(&UsageRecord {
+                    model: (*model).into(),
+                    cost_usd: Some(0.1 * (7 - i) as f64),
+                    ..rec(d, "20261127-0900-aaaaaa", (i * 3 + j + 1) as u32)
+                });
+            }
+        }
+        let store = Store::open(&h.paths);
+        let q = UsageQuery {
+            series_by: Some(SeriesBy::Model),
+            ..day_query(days[0], days[2])
+        };
+        let sum = store.summary(&q, book(), "2026-11-29").unwrap();
+        let keys: Vec<&str> = sum.series_groups.iter().map(|g| g.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            [
+                "anthropic/m1",
+                "anthropic/m2",
+                "anthropic/m3",
+                "anthropic/m4",
+                "anthropic/m5",
+                "other"
+            ]
+        );
+        assert_eq!(sum.series_groups[0].label, "m1");
+        assert_eq!(sum.series_groups[5].label, "Other");
+        assert_eq!(sum.series_groups[5].totals.requests, 3 + 1);
+        for p in &sum.series {
+            assert_eq!(p.groups.len(), 6, "{}", p.key);
+            adds_up(&p.groups, &p.totals);
+        }
+        // m7 shows in the rest of the last day only.
+        assert_eq!(sum.series[0].groups[5].requests, 1);
+        assert_eq!(sum.series[2].groups[5].requests, 2);
+        // Not stacked: no groups.
+        let flat = store
+            .summary(&day_query(days[0], days[2]), book(), "2026-11-29")
+            .unwrap();
+        assert!(flat.series_groups.is_empty() && flat.series.iter().all(|p| p.groups.is_empty()));
+        // Five or fewer: no rest. By kind, labelled as people say it.
+        let kinds = store
+            .summary(
+                &UsageQuery {
+                    series_by: Some(SeriesBy::Kind),
+                    ..day_query(days[0], days[2])
+                },
+                book(),
+                "2026-11-29",
+            )
+            .unwrap();
+        let labels: Vec<&str> = kinds
+            .series_groups
+            .iter()
+            .map(|g| g.label.as_str())
+            .collect();
+        assert_eq!(labels, ["Turn"]);
+    }
+
+    fn at(day: &str, hour: i8) -> i64 {
+        let d: jiff::civil::Date = day.parse().unwrap();
+        d.at(hour, 10, 0, 0)
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
+            .unwrap()
+            .timestamp()
+            .as_millisecond()
+    }
+
+    /// `unit: hour` over a day or two gives every hour in order; longer ranges are refused.
+    #[test]
+    fn hours_over_two_days_at_most_and_days_over_731() {
+        let h = Home::new("hours");
+        let s = h.sink();
+        for (seq, (day, hour)) in [
+            ("2026-11-28", 23),
+            ("2026-11-29", 9),
+            ("2026-11-29", 9),
+            ("2026-11-29", 14),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            s.record(&UsageRecord {
+                at_ms: at(day, hour),
+                ..rec(day, "20261128-0900-aaaaaa", seq as u32 + 1)
+            });
+        }
+        let store = Store::open(&h.paths);
+        let q = UsageQuery {
+            unit: Some(SeriesUnit::Hour),
+            series_by: Some(SeriesBy::Model),
+            ..day_query("2026-11-28", "2026-11-29")
+        };
+        let sum = store.summary(&q, book(), "2026-11-29").unwrap();
+        assert_eq!(sum.series_unit, SeriesUnit::Hour);
+        assert_eq!(sum.series.len(), 48);
+        assert_eq!(sum.series[0].key, "2026-11-28T00");
+        assert_eq!(sum.series[47].key, "2026-11-29T23");
+        let busy: Vec<(&str, u64)> = sum
+            .series
+            .iter()
+            .filter(|p| p.totals.requests > 0)
+            .map(|p| (p.key.as_str(), p.totals.requests))
+            .collect();
+        assert_eq!(
+            busy,
+            [
+                ("2026-11-28T23", 1),
+                ("2026-11-29T09", 2),
+                ("2026-11-29T14", 1)
+            ]
+        );
+        assert_eq!(sum.total.requests, 4);
+        assert_eq!(sum.series[33].groups.len(), 1);
+        assert_eq!(sum.series[33].groups[0].requests, 2);
+
+        let err = store
+            .summary(
+                &UsageQuery {
+                    unit: Some(SeriesUnit::Hour),
+                    ..day_query("2026-11-27", "2026-11-29")
+                },
+                book(),
+                "2026-11-29",
+            )
+            .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        assert_eq!(err.to_string(), "hours need a range of at most 2 days");
+        let err = store
+            .summary(
+                &UsageQuery {
+                    unit: Some(SeriesUnit::Day),
+                    ..day_query("2024-01-01", "2026-11-29")
+                },
+                book(),
+                "2026-11-29",
+            )
+            .unwrap_err();
+        assert_eq!(err.to_string(), "days need a range of at most 731 days");
+        // A year by day is the calendar of "When you work".
+        let year = store
+            .summary(
+                &UsageQuery {
+                    unit: Some(SeriesUnit::Day),
+                    range: Some(UsageRange::Year),
+                    group: UsageGroup::Model,
+                    ..Default::default()
+                },
+                book(),
+                "2026-11-29",
+            )
+            .unwrap();
+        assert_eq!(
+            (year.series_unit, year.series.len()),
+            (SeriesUnit::Day, 365)
+        );
     }
 
     #[test]

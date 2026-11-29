@@ -11,15 +11,16 @@
 
 use super::Store;
 use super::ledger::{ledger_path, parse_line};
-use low_types::{Billing, Usage, UsageKind, UsageRecord};
+use low_types::{Billing, CacheMiss, Usage, UsageKind, UsageRecord};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
-/// The index format; an index of another version is folded again.
-pub(super) const VERSION: u32 = 1;
+/// The index format; an index of another version is folded again. 2: the cache and speed
+/// sums of plan-frontier 5.3.
+pub(super) const VERSION: u32 = 2;
 
 /// The parsed indexes a [`Store`] keeps in memory: about a year, so a year's summary
 /// stats each ledger and reads nothing else.
@@ -89,6 +90,30 @@ pub(super) struct Bucket {
     pub partial: u64,
     /// When the newest of them ended, Unix ms.
     pub last_ms: i64,
+    /// The sum of their `cache_expect`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cache_expect: u64,
+    /// Requests that report a first token, the sum of those times, and their output tokens
+    /// and time after the first token (for tokens per second of writing).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub ttft_n: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub ttft_ms: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub gen_out: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub gen_ms: u64,
+    /// The requests that missed the cache ([`UsageRecord::missed_cache`]), by reason.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub misses: BTreeMap<CacheMiss, MissSum>,
+}
+
+/// The cache misses of a bucket for one reason.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(super) struct MissSum {
+    pub requests: u64,
+    /// Expected from the cache and not read from it.
+    pub tokens: u64,
 }
 
 impl Bucket {
@@ -110,6 +135,12 @@ impl Bucket {
             approx: 0,
             partial: 0,
             last_ms: i64::MIN,
+            cache_expect: 0,
+            ttft_n: 0,
+            ttft_ms: 0,
+            gen_out: 0,
+            gen_ms: 0,
+            misses: BTreeMap::new(),
         }
     }
 
@@ -147,6 +178,21 @@ impl Bucket {
             self.partial += n;
         }
         self.last_ms = self.last_ms.max(r.at_ms);
+        self.cache_expect += r.cache_expect;
+        if let Some(t) = r.ttft_ms {
+            self.ttft_n += 1;
+            self.ttft_ms += t;
+            self.gen_out += r.usage.output;
+            self.gen_ms += r.wall_ms.saturating_sub(t);
+        }
+        if r.missed_cache() {
+            let m = self
+                .misses
+                .entry(r.cache_miss.unwrap_or(CacheMiss::Unknown))
+                .or_default();
+            m.requests += n;
+            m.tokens += r.cache_expect.saturating_sub(r.usage.cache_read);
+        }
     }
 }
 
