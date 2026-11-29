@@ -96,9 +96,6 @@ pub mod names {
     pub const FILE: &str = "{path}";
     pub const REVERT_FILE: &str = "Revert this file";
     pub const REVERT_ALL: &str = "Revert all";
-    /// Not in ui-spec.md 8.3 since F3 (the Review tab's Keep replaces the checkbox): it
-    /// goes with the checkbox.
-    pub const MARK_REVIEWED: &str = "Mark as reviewed";
     pub const DIFF: &str = "Diff of {path}";
     /// A to-do item.
     pub const TODO_ITEM: &str = "{text}";

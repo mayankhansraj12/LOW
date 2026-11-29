@@ -31,7 +31,7 @@ pub struct Gallery {
     pub sidebar: bool,
     pub inspector: bool,
     pub reduce_motion: bool,
-    pub reviewed: bool,
+    pub checked: bool,
     pub select_all: bool,
     pub rewind: usize,
     pub source: usize,
@@ -71,7 +71,7 @@ impl Default for Gallery {
             sidebar: true,
             inspector: false,
             reduce_motion: false,
-            reviewed: true,
+            checked: true,
             select_all: false,
             rewind: 0,
             source: 0,
@@ -574,9 +574,9 @@ impl Gallery {
             ui.add(Toggle::new(&mut on, "Toggle, focused").preview(Preview::Focus));
             let mut off = false;
             ui.add(Toggle::new(&mut off, "Toggle, disabled").enabled(false));
-            let r = ui.add(Checkbox::new(&mut self.reviewed, names::MARK_REVIEWED));
+            let r = ui.add(Checkbox::new(&mut self.checked, "Checked"));
             if r.changed() {
-                self.log.push("toggled Mark as reviewed".into());
+                self.log.push("toggled Checked".into());
             }
             let mixed = !self.select_all;
             ui.add(Checkbox::new(&mut self.select_all, "Select all").mixed(mixed));
@@ -800,7 +800,7 @@ impl Gallery {
                         18,
                         4,
                     )
-                    .reviewed(self.reviewed)
+                    .reviewed(self.checked)
                     .revert(&mut revert),
                 );
                 self.clicked(&r, "lexer.rs");

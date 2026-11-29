@@ -96,7 +96,7 @@ fn every_widget_is_found_by_role_and_name() {
         (Role::Button, "Toggle sidebar shortcut"),
         (Role::Button, "Show"),
         (Role::Switch, "Reduce motion"),
-        (Role::CheckBox, names::MARK_REVIEWED),
+        (Role::CheckBox, "Checked"),
         (Role::CheckBox, "Select all"),
         (Role::RadioButton, "Radio, on"),
         (Role::RadioGroup, "Rewind"),
@@ -215,9 +215,9 @@ fn space_and_enter_activate() {
     focus(&mut h, Role::Switch, "Reduce motion");
     press(&mut h, Key::Space);
     assert!(h.state().reduce_motion);
-    focus(&mut h, Role::CheckBox, names::MARK_REVIEWED);
+    focus(&mut h, Role::CheckBox, "Checked");
     press(&mut h, Key::Space);
-    assert!(!h.state().reviewed);
+    assert!(!h.state().checked);
     focus(&mut h, Role::Row, "Fix flaky parser test");
     press(&mut h, Key::Enter);
     assert_eq!(
