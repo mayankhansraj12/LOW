@@ -1106,7 +1106,7 @@ fn the_status_line_and_the_inspector_say_who_pays() {
                 .then_some("$4 in / $20 out per million tokens · as of 29 Nov 2026")
         );
     }
-    // Tokens read with what was written to the cache, and reasoning when there is some.
+    // Input tokens with the cached part, cache writes and reasoning when there are some.
     let mut st = stats(0.042, 0);
     st.usage = low_types::Usage {
         input: 900,
@@ -1128,9 +1128,8 @@ fn the_status_line_and_the_inspector_say_who_pays() {
             .find(|(k, _)| *k == l)
             .map(|(_, v)| v.clone())
     };
-    assert_eq!(
-        row("Tokens read").as_deref(),
-        Some("49.8K · 48K from cache · 900 written to cache")
-    );
+    assert_eq!(row("Input tokens").as_deref(), Some("49.8K · 48K cached"));
+    assert_eq!(row("Cache writes").as_deref(), Some("900"));
+    assert_eq!(row("Output tokens").as_deref(), Some("412"));
     assert_eq!(row("Reasoning tokens").as_deref(), Some("120"));
 }

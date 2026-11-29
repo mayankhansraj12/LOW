@@ -144,21 +144,14 @@ pub fn resume_command(state: &AppState) -> String {
     format!("low --resume {}", state.session.id)
 }
 
-/// "48.9K · 48K from cache · 900 written to cache": what the session read, how much of it
-/// came from the provider's cache, and what it wrote there.
-pub fn tokens_read(u: &low_types::Usage) -> String {
-    let mut s = format!(
-        "{} · {} from cache",
+/// "Input tokens": what the session sent, with the part the provider's cache served,
+/// "48.9K · 48K cached" (the words of `low_view::usage::total_details`).
+pub fn input_tokens(u: &low_types::Usage) -> String {
+    format!(
+        "{} · {} cached",
         format::tokens(u.prompt_total()),
         format::tokens(u.cache_read)
-    );
-    if u.cache_write > 0 {
-        s.push_str(&format!(
-            " · {} written to cache",
-            format::tokens(u.cache_write)
-        ));
-    }
-    s
+    )
 }
 
 /// What the Model tab says.
@@ -237,14 +230,19 @@ impl ModelFacts {
         let mut session = vec![
             ("Turns", format::count(s.turns)),
             ("Requests", format::count(s.requests)),
-            ("Tokens read", tokens_read(&s.usage)),
-            ("Tokens written", format::tokens(s.usage.output)),
+            ("Input tokens", input_tokens(&s.usage)),
+            ("Output tokens", format::tokens(s.usage.output)),
             ("Time reading", format::took(ms(s.read_ms))),
             ("Time writing", format::took(ms(s.gen_ms))),
             ("Time in tools", format::took(s.tool_ms)),
         ];
+        let mut at = 4;
+        if s.usage.cache_write > 0 {
+            session.insert(at, ("Cache writes", format::tokens(s.usage.cache_write)));
+            at += 1;
+        }
         if let Some(r) = s.usage.reasoning.filter(|r| *r > 0) {
-            session.insert(4, ("Reasoning tokens", format::tokens(r)));
+            session.insert(at, ("Reasoning tokens", format::tokens(r)));
         }
         if let Some(c) = &cost {
             session.push(("Cost", c.clone()));

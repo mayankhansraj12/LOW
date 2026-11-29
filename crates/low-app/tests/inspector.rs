@@ -1398,8 +1398,8 @@ fn the_model_tab_describes_the_model_and_the_session() {
     for (label, value) in [
         ("Turns", "1"),
         ("Requests", "1"),
-        ("Tokens read", "4.7K · 0 from cache"),
-        ("Tokens written", "998"),
+        ("Input tokens", "4.7K · 0 cached"),
+        ("Output tokens", "998"),
         ("Time reading", "11.4 s"),
         ("Time writing", "21.4 s"),
         ("Started", "2026-11-27 09:15"),
