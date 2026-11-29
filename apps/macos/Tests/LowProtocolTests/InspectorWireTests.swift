@@ -45,7 +45,9 @@ struct InspectorWireTests {
         #expect(new.rev == "absent")
         let todo = try Wire.decode(Todo.self, from: Data(#"{"text":"x","status":"done"}"#.utf8))
         #expect(todo.id == 0)
-        #expect(try json(Todo(id: 3, text: "x", status: .done)) == #"{"id":3,"status":"done","text":"x"}"#)
+        #expect(
+            try json(Todo(id: 3, text: "x", status: .done))
+                == #"{"id":3,"status":"done","text":"x"}"#)
     }
 
     @Test("the rewind preview op is written as the engine's serde writes it")
