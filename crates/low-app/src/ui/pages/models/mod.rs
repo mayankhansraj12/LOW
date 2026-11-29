@@ -484,13 +484,7 @@ fn facts(ui: &mut Ui, reads: Option<f32>, writes: Option<f32>, sessions: usize, 
     let look = look(ui);
     let c = look.colors();
     crate::ui::widgets::Card::separator(ui);
-    let mut shown: Vec<(&str, String)> = Vec::new();
-    if let Some(r) = reads {
-        shown.push(("Reads", format::speed(r)));
-    }
-    if let Some(w) = writes {
-        shown.push(("Writes", format::speed(w)));
-    }
+    let mut shown: Vec<(&str, String)> = format::speed_facts(reads, writes);
     if sessions > 0 {
         let n = match waiting {
             0 => sessions.to_string(),

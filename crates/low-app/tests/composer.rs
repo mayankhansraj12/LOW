@@ -782,7 +782,7 @@ fn the_status_line_follows_5_18_for_each_phase() {
     );
     assert_eq!(
         status(&h),
-        "Last turn 0:42 · read 8.1K tok, 7.9K from cache · wrote 412 tok"
+        "Last turn 0:42 · input 8.1K · output 412 · 97 % cached"
     );
     assert_eq!(
         root_repaint_delay(&h),

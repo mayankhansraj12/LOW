@@ -112,10 +112,7 @@ pub fn facts(state: &AppState, local: bool) -> Option<String> {
     };
     if speeds {
         let t = state.last_timings.as_ref()?;
-        let read = t.read_tps().map(|r| format!("read {}", format::speed(r)));
-        let wrote = t.gen_tps().map(|g| format!("wrote {}", format::speed(g)));
-        let parts: Vec<String> = [read, wrote].into_iter().flatten().collect();
-        (!parts.is_empty()).then(|| parts.join(" · "))
+        format::speeds(t.read_tps(), t.gen_tps())
     } else {
         usage::session_cost(&state.stats, state.billing, state.price.as_ref()).status
     }

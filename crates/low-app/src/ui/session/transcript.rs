@@ -2130,17 +2130,7 @@ impl Transcript {
                 .latest
                 .then_some(state.last_turn.as_ref())
                 .flatten()
-                .map(|s| {
-                    let mut text = low_view::format::turn_summary(s);
-                    if let Some(cost) = s.cost_usd.filter(|c| *c > 0.0) {
-                        text += &format!(" · {}", low_view::format::money(cost));
-                    }
-                    // The share of the prompt read from the cache (plan-frontier 3.4.5).
-                    if let Some(pct) = s.cached_pct {
-                        text += &format!(" · {pct} % cached");
-                    }
-                    text
-                });
+                .map(low_view::format::turn_foot);
             let shown = foot.latest || hovered || is_focus;
             let copied_here = copied == Some(Copied::Reply(r.first));
             if cells::foot_paint(

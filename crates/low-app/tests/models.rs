@@ -1322,7 +1322,7 @@ fn benchmark_measures_a_model_and_shows_its_speeds() {
         5,
         JobEvent::Finished {
             ok: true,
-            message: "Reads 412.5 tokens a second, writes 18.4".into(),
+            message: "Input 412.5 tokens a second, output 18.4".into(),
             data: Some(serde_json::json!({
                 "model": "granite-4.2-3b", "read_tps": 412.5, "gen_tps": 18.4
             })),
@@ -1334,9 +1334,9 @@ fn benchmark_measures_a_model_and_shows_its_speeds() {
         &[
             "granite-4.2-3b",
             "Benchmark",
-            "Reads",
+            "Input",
             "413 tok/s",
-            "Writes",
+            "Output",
             "18.4 tok/s",
         ],
     );

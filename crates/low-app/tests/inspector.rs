@@ -1391,7 +1391,7 @@ fn the_model_tab_describes_the_model_and_the_session() {
         "local",
         "Effort: default",
         "32.8K context",
-        "Reads 413 tok/s · Writes 47 tok/s",
+        "Input 413 tok/s · Output 47 tok/s",
     ] {
         assert!(has_label(&h, label), "{label}");
     }

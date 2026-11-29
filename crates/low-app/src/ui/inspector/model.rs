@@ -144,16 +144,6 @@ pub fn resume_command(state: &AppState) -> String {
     format!("low --resume {}", state.session.id)
 }
 
-/// "Input tokens": what the session sent, with the part the provider's cache served,
-/// "48.9K · 48K cached" (the words of `low_view::usage::total_details`).
-pub fn input_tokens(u: &low_types::Usage) -> String {
-    format!(
-        "{} · {} cached",
-        format::tokens(u.prompt_total()),
-        format::tokens(u.cache_read)
-    )
-}
-
 /// What the Model tab says.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModelFacts {
@@ -165,7 +155,7 @@ pub struct ModelFacts {
     /// cache type is known, or the context alone without the server. A cloud model: the
     /// window LOW uses, "200K context".
     pub detail: Option<String>,
-    /// A local model's last speeds: "Reads 118 tok/s", "Writes 12.4 tok/s".
+    /// A local model's last speeds: "Input 118 tok/s", "Output 12.4 tok/s".
     pub speeds: Vec<String>,
     /// Who pays and what it cost: "$0.042", "Included in your ChatGPT plan", "Local",
     /// "No price for this model" (`low_view::usage::session_cost`); `None` for a local model
@@ -215,13 +205,10 @@ impl ModelFacts {
                 )),
                 None => context,
             };
-            let mut speeds = Vec::new();
-            if let Some(r) = s.last_read_tps {
-                speeds.push(format!("Reads {}", format::speed(r)));
-            }
-            if let Some(g) = s.last_gen_tps {
-                speeds.push(format!("Writes {}", format::speed(g)));
-            }
+            let speeds = format::speed_facts(s.last_read_tps, s.last_gen_tps)
+                .into_iter()
+                .map(|(k, v)| format!("{k} {v}"))
+                .collect();
             (detail, speeds)
         } else {
             (context, Vec::new())
@@ -230,20 +217,13 @@ impl ModelFacts {
         let mut session = vec![
             ("Turns", format::count(s.turns)),
             ("Requests", format::count(s.requests)),
-            ("Input tokens", input_tokens(&s.usage)),
-            ("Output tokens", format::tokens(s.usage.output)),
+        ];
+        session.extend(format::token_facts(&s.usage));
+        session.extend([
             ("Time reading", format::took(ms(s.read_ms))),
             ("Time writing", format::took(ms(s.gen_ms))),
             ("Time in tools", format::took(s.tool_ms)),
-        ];
-        let mut at = 4;
-        if s.usage.cache_write > 0 {
-            session.insert(at, ("Cache writes", format::tokens(s.usage.cache_write)));
-            at += 1;
-        }
-        if let Some(r) = s.usage.reasoning.filter(|r| *r > 0) {
-            session.insert(at, ("Reasoning tokens", format::tokens(r)));
-        }
+        ]);
         if let Some(c) = &cost {
             session.push(("Cost", c.clone()));
         }
