@@ -147,6 +147,24 @@ struct ComponentsStatusTests {
         #expect(find(WorkingMarkView.self, in: h2).isEmpty)
     }
 
+    @Test("a skeleton shimmers by a layer animation on the beat, and not in the reduced tier")
+    func shimmer() throws {
+        let (window, hosting) = host(Skeleton(delayed: false).frame(width: 180))
+        defer { window.close() }
+        let shimmer = try #require(find(ShimmerView.self, in: hosting).first)
+        #expect(shimmer.isSweeping)
+        let sweep = try #require(shimmer.band.animation(forKey: ShimmerView.key))
+        #expect(sweep.duration == 1.4)
+        let beats = sweep.beginTime / 1.4
+        #expect(abs(beats - beats.rounded()) < 1e-6)
+        shimmer.removeFromSuperview()
+        #expect(!shimmer.isSweeping)
+
+        let (w2, h2) = host(Skeleton(delayed: false), look: Look(reduceMotion: true))
+        defer { w2.close() }
+        #expect(find(ShimmerView.self, in: h2).isEmpty)
+    }
+
     @Test("progress bars fill whole points, in the colour of their state")
     func progress() throws {
         #expect(ProgressBar.filledWidth(0.5, of: 160) == 80)

@@ -113,7 +113,7 @@ extension TodoStatus {
 }
 
 /// A status glyph (5.9): 12 x 12, centred in a column 16 wide. Glyphs are still pictures:
-/// they do not spin or pulse. Hidden from assistive technology; the row says the word.
+/// they do not spin or pulse; a tool's glyph pops once when its call finishes (1.7 #10). Hidden from assistive technology; the row says the word.
 public struct StatusGlyph: View {
     private enum Mark {
         case session(StatusKind)
@@ -152,11 +152,16 @@ public struct StatusGlyph: View {
                     LowGlyph(glyph).foregroundStyle(role(kind.role))
                 }
             case .tool(let state):
-                if let glyphRole = state.role {
-                    LowGlyph(state.glyph).foregroundStyle(role(glyphRole))
-                } else {
-                    LowGlyph(state.glyph)
+                Group {
+                    if let glyphRole = state.role {
+                        LowGlyph(state.glyph).foregroundStyle(role(glyphRole))
+                    } else {
+                        LowGlyph(state.glyph)
+                    }
                 }
+                .id(state)
+                .transition(.opacity)
+                .modifier(Pop(trigger: state))
             case .todo(let status):
                 LowGlyph(status.glyph).foregroundStyle(role(status.glyphRole))
             }
@@ -168,6 +173,32 @@ public struct StatusGlyph: View {
     private var column: CGFloat {
         if case .todo = mark { return look.fixed.statusGlyph }
         return look.scaled(16)
+    }
+}
+
+/// A tool's glyph that changes (a call finishing) cross-fades and pops from `pop_scale`
+/// (1.15) back to 1 on `snappy` (1.7 #10); still in the reduced tier and on first show.
+private struct Pop: ViewModifier {
+    let trigger: ToolState
+    @Environment(\.look) private var look
+
+    func body(content: Content) -> some View {
+        if look.reducesMotion {
+            content
+        } else {
+            content
+                .animation(look.animation(.fast), value: trigger)
+                .keyframeAnimator(initialValue: CGFloat(1), trigger: trigger) { view, scale in
+                    view.scaleEffect(scale)
+                } keyframes: { _ in
+                    CubicKeyframe(Tokens.Motion.popScale, duration: MotionSpeed.micro.seconds / 2)
+                    SpringKeyframe(
+                        1, duration: MotionSpring.snappy.response,
+                        spring: Spring(
+                            response: MotionSpring.snappy.response,
+                            dampingRatio: MotionSpring.snappy.dampingFraction))
+                }
+        }
     }
 }
 
