@@ -569,19 +569,6 @@ fn tok(n: u64) -> String {
     }
 }
 
-/// Claude models that take an effort change as a `role: "system"` message in the
-/// conversation (beta `mid-conversation-output-config-2026-07-01`), keeping the cache.
-const EFFORT_CONTROL_MODELS: [&str; 8] = [
-    "claude-fable-5-2",
-    "claude-mythos-5-2",
-    "claude-fable-5-1",
-    "claude-mythos-5-1",
-    "claude-opus-5-5",
-    "claude-opus-5",
-    "claude-sonnet-5-5",
-    "claude-haiku-5-5",
-];
-
 /// Whether `model` on `kind` takes an effort change as a control message
 /// ([`Control::Effort`]) instead of a change at the top of the request, which makes the
 /// provider read the whole conversation again: per-message effort on Claude, a
@@ -589,17 +576,10 @@ const EFFORT_CONTROL_MODELS: [&str; 8] = [
 /// not published; GPT-6 and later is what OpenAI's guide says).
 pub fn takes_effort_control(kind: ProviderKind, model: &str) -> bool {
     match kind {
-        ProviderKind::Anthropic => model_is(model, &EFFORT_CONTROL_MODELS),
-        ProviderKind::OpenAiResponses => gpt_major(model).is_some_and(|n| n >= 6),
+        ProviderKind::Anthropic => low_providers::anthropic::per_message_effort(model),
+        ProviderKind::OpenAiResponses => low_providers::responses::configuration_updates(model),
         _ => false,
     }
-}
-
-/// `6` of `gpt-6-luna` or `gpt-6.1`.
-fn gpt_major(model: &str) -> Option<u32> {
-    let rest = model.strip_prefix("gpt-")?;
-    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-    digits.parse().ok()
 }
 
 /// `/stats`: the session's totals, and who pays for them in the words of ui-spec 7.9.
@@ -678,28 +658,6 @@ const CHILD_NEVER: [&str; 6] = ["ask", "edit", "exit_plan", "task", "todo", "wri
 
 /// How long an interrupted sub-agent has to end its turn before it is shut down.
 const CHILD_GRACE: Duration = Duration::from_secs(5);
-
-/// Anthropic models that write short progress updates between tool calls, which
-/// `thinking.display: "updates"` brings back as readable text (research R5).
-const NOTE_MODELS: [&str; 7] = [
-    "claude-fable-5-2",
-    "claude-mythos-5-2",
-    "claude-fable-5-1",
-    "claude-mythos-5-1",
-    "claude-opus-5-5",
-    "claude-sonnet-5-5",
-    "claude-fable-5",
-];
-
-/// Whether `model` is one of `ids`, or one of them with a date (`claude-opus-5-20261101`).
-fn model_is(model: &str, ids: &[&str]) -> bool {
-    ids.iter().any(|id| {
-        model == *id
-            || model
-                .strip_prefix(id)
-                .is_some_and(|rest| rest.starts_with("-20"))
-    })
-}
 
 /// What the engine says when the model has called tools for a while without a word
 /// (plan-frontier 3.2, layer 4).
@@ -3536,7 +3494,7 @@ impl Engine {
         self.cfg.kind == ProviderKind::Anthropic
             && self.ctx.epoch().display == low_types::ThinkingDisplay::Notes
             && self.reasoning != Some(ReasoningLevel::Off)
-            && model_is(&self.cfg.model, &NOTE_MODELS)
+            && low_providers::anthropic::writes_updates(&self.cfg.model)
     }
 
     /// Whether a long run of silent tool steps gets [`NARRATE_NUDGE`]: `[agent] narrate`,
