@@ -59,6 +59,26 @@ public enum UsageWords {
     public static let openConfig = "Open config.toml"
     public static let cancel = "Cancel"
     public static let close = "Close"
+    public static let whatIsThis = "What is this?"
+    /// Beside an `unknown` miss in Cache health.
+    public static let unknownMiss = "nothing LOW did explains it"
+    /// "What is this?" in Cache health: docs/caching.md in short.
+    public static let cacheExplainer = [
+        "Providers keep the start of a prompt they have just seen for a few minutes, and read "
+            + "it back at a fraction of the price. LOW keeps the start of every request the "
+            + "same, so each request can read the one before it from the cache.",
+        "A miss is a request that read back less than 80 % of what the cache should have "
+            + "held. Expired: more time passed between requests than the cache keeps them. "
+            + "Effort, model, tools or system prompt changed: the start of the prompt changed. "
+            + "Unknown: nothing LOW did explains it.",
+        "Local models keep their own cache and report no reads, so their input counts as "
+            + "fresh. More in docs/caching.md.",
+    ]
+
+    /// The waterfall's title: "Requests", or "The latest 80 of 140 requests".
+    public static func waterfallTitle(_ shown: Int, of all: Int) -> String {
+        shown < all ? "The latest \(shown) of \(all) requests" : "Requests"
+    }
 
     // MARK: Money
 
@@ -172,6 +192,122 @@ public enum UsageWords {
     // MARK: Tokens and time
 
     public static func tokens(_ n: Int) -> String { StatusFormat.tokens(n) }
+
+    /// Tokens for a tile or a chart: as `tokens` below a million, then millions with one
+    /// decimal (`5.9M`), without one from 100 million (`128M`).
+    public static func compact(_ n: Int) -> String {
+        let n = max(0, n)
+        guard n >= 1_000_000 else { return tokens(n) }
+        let tenths = (n + 50_000) / 100_000
+        if tenths < 1000 { return StatusFormat.tenths(tenths, keepZero: false) + "M" }
+        return "\((n + 500_000) / 1_000_000)M"
+    }
+
+    /// "1 request", "412 requests".
+    public static func requests(_ n: Int) -> String {
+        n == 1 ? "1 request" : "\(count(n)) requests"
+    }
+
+    /// The share of the input read from the cache, whole percent rounded down (as a turn's
+    /// `cached_pct`); `nil` with no input.
+    public static func cachedPercent(_ u: Usage) -> Int? {
+        let total = read(u)
+        guard total > 0 else { return nil }
+        return min(100, u.cacheRead * 100 / total)
+    }
+
+    /// What was expected from the cache and read fresh: `cache_expect` less `cache_read`.
+    public static func missed(_ t: UsageTotals) -> Int {
+        max(0, (t.cacheExpect ?? 0) - t.usage.cacheRead)
+    }
+
+    /// Why a request missed the cache, in the Cache health card: "expired", "effort
+    /// changed".
+    public static func missReason(_ m: CacheMiss) -> String {
+        switch m {
+        case .expired: "expired"
+        case .effort: "effort changed"
+        case .model: "model changed"
+        case .tools: "tools changed"
+        case .system: "system prompt changed"
+        case .epoch: "new epoch"
+        case .rewind: "rewound"
+        case .unknown: "unknown"
+        }
+    }
+
+    /// Input exactly, with its parts: "Input 5,921,000 (3,680,000 cached · 61,000 written to
+    /// cache)".
+    public static func inputDetail(_ u: Usage) -> String {
+        var parts: [String] = []
+        if u.cacheRead > 0 { parts.append("\(count(u.cacheRead)) cached") }
+        if u.cacheWrite > 0 { parts.append("\(count(u.cacheWrite)) written to cache") }
+        let head = "Input \(count(read(u)))"
+        return parts.isEmpty ? head : head + " (" + parts.joined(separator: " · ") + ")"
+    }
+
+    /// Output exactly, with its reasoning: "Output 185,000 (21,000 reasoning)".
+    public static func outputDetail(_ u: Usage) -> String {
+        let head = "Output \(count(u.output))"
+        guard let r = u.reasoning, r > 0 else { return head }
+        return head + " (\(count(r)) reasoning)"
+    }
+
+    /// A row's tooltip, exactly: "Input 5,921,000 (3,680,000 cached · 61,000 written to
+    /// cache)", "Output 185,000 (21,000 reasoning)", "62 % of input cached", the cost.
+    public static func rowDetail(_ t: UsageTotals, cost: String) -> String {
+        var lines = [inputDetail(t.usage), outputDetail(t.usage)]
+        if let pct = cachedPercent(t.usage) { lines.append("\(pct) % of input cached") }
+        lines.append("\(requests(t.requests)) · \(time(ms: t.wallMs)) · \(cost)")
+        return lines.joined(separator: "\n")
+    }
+
+    /// A row as assistive technology reads it: "412 requests, 5,921,000 input tokens,
+    /// 3,680,000 cached, 62 percent cached, 185,000 output tokens, $2.45".
+    public static func rowSpoken(_ t: UsageTotals, cost: String) -> String {
+        var parts = [requests(t.requests), "\(count(read(t.usage))) input tokens"]
+        if t.usage.cacheRead > 0 { parts.append("\(count(t.usage.cacheRead)) cached") }
+        if let pct = cachedPercent(t.usage) { parts.append("\(pct) percent cached") }
+        parts.append("\(count(t.usage.output)) output tokens")
+        parts.append(cost)
+        return parts.joined(separator: ", ")
+    }
+
+    /// What a column of the table counts, for its header's tooltip.
+    public static func columnHelp(_ title: String) -> String {
+        switch title {
+        case "Input": "Input tokens: fresh, cached and written to the cache"
+        case "Cached": "Cached tokens: the part of the input read from the cache"
+        case "Output": "Output tokens, reasoning included"
+        case "Hit": "The share of the input read from the cache"
+        case "Tokens": "Input and output tokens"
+        case "Per request": "The cost of one request, on average"
+        default: title
+        }
+    }
+
+    /// The table's Per request cell: "$0.008", "~$0.009" for the plan at API prices, ""
+    /// with no money.
+    public static func perRequest(_ t: UsageTotals) -> String {
+        guard t.requests > 0 else { return "" }
+        let n = Double(t.requests)
+        if let cost = t.costUsd, cost > 0 { return money(cost / n) }
+        if let plan = t.apiEquivUsd, plan > 0 { return "~" + money(plan / n) }
+        return ""
+    }
+
+    /// "1.4 s to first token".
+    public static func firstToken(ms: Int) -> String {
+        "\(InspectorWords.took(ms: ms)) to first token"
+    }
+
+    /// The speed figures of some totals: "38.8 tok/s", "1.4 s to first token".
+    public static func speedParts(_ t: UsageTotals) -> [String] {
+        var out: [String] = []
+        if let tps = t.outTps, tps > 0 { out.append(StatusFormat.speed(tps)) }
+        if let ttft = t.ttftMs { out.append(firstToken(ms: ttft)) }
+        return out
+    }
     public static func count(_ n: Int) -> String { StatusFormat.count(n) }
 
     /// The tokens a request read: fresh, from the cache and written to it.
@@ -274,9 +410,11 @@ public enum UsageWords {
         days <= 92 ? .day : days <= 730 ? .week : .month
     }
 
-    /// The first and last day of a bucket: `2026-11-25`, `2026-W48` or `2026-11`.
+    /// The first and last day of a bucket: `2026-11-25`, `2026-W48`, `2026-11` or the
+    /// hour `2026-11-29T09` (its day).
     public static func bucket(_ key: String) -> (from: String, to: String)? {
         if parts(key) != nil { return (key, key) }
+        if let (day, _) = hour(key) { return (day, day) }
         let p = key.split(separator: "-")
         guard p.count == 2, let year = Int(p[0]) else { return nil }
         if p[1].hasPrefix("W"), let week = Int(p[1].dropFirst()), (1...53).contains(week) {
@@ -291,9 +429,19 @@ public enum UsageWords {
         return (dayKey(first), dayKey(next - 1))
     }
 
-    /// A bucket for people: "Wed 25 Nov", "week of 23 Nov", "Nov 2026".
+    /// An hour's key as its day and its time: ("2026-11-29", "09:00").
+    public static func hour(_ key: String) -> (day: String, time: String)? {
+        let p = key.split(separator: "T")
+        guard p.count == 2, parts(String(p[0])) != nil, let h = Int(p[1]), (0...23).contains(h)
+        else { return nil }
+        return (String(p[0]), pad(h, 2) + ":00")
+    }
+
+    /// A bucket for people: "Wed 25 Nov", "week of 23 Nov", "Nov 2026", "09:00 on Sun 29
+    /// Nov".
     public static func bucketLabel(_ key: String) -> String {
         if let day = dayLabel(key) { return day }
+        if let (day, time) = hour(key) { return "\(time) on \(dayLabel(day) ?? day)" }
         guard let span = bucket(key) else { return key }
         if key.contains("-W") { return "week of " + (shortDate(span.from) ?? span.from) }
         guard let p = parts(span.from) else { return key }
@@ -302,6 +450,7 @@ public enum UsageWords {
 
     /// A bucket's first day, for the dates under the chart: "23 Nov".
     public static func bucketStart(_ key: String) -> String {
+        if let (_, time) = hour(key) { return time }
         guard let span = bucket(key) else { return key }
         if key.contains("-W") || parts(key) != nil { return shortDate(span.from) ?? key }
         return bucketLabel(key)
@@ -408,9 +557,9 @@ public enum UsageWords {
         }
     }
 
-    /// The local class line: "Local · 1900K read, 88K written".
+    /// The local class line: "Local · 1.9M input, 88K output".
     public static func classDetail(_ t: UsageTotals) -> String {
-        "\(tokens(read(t.usage))) read, \(tokens(t.usage.output)) written"
+        "\(compact(read(t.usage))) input, \(compact(t.usage.output)) output"
     }
 
     /// The Cost cell's note under it in the totals card, when a plan was used.
@@ -426,16 +575,32 @@ public enum UsageWords {
     ) -> String {
         let per: String =
             switch unit {
+            case .hour: "hour"
             case .week: "week"
             case .month: "month"
             default: "day"
             }
-        let head = "\(metric == .cost ? "Cost" : "Tokens") per \(per), \(span(from, to))."
+        let head = "\(metric.label) per \(per), \(span(from, to))."
         guard let highest, highest.value > 0 else { return head + " No usage" }
-        let value =
-            metric == .cost ? money(highest.value) : "\(tokens(Int(highest.value))) tokens"
+        let value: String =
+            switch metric {
+            case .cost: money(highest.value)
+            case .tokens: "\(tokens(Int(highest.value))) tokens"
+            case .cache: "\(tokens(Int(highest.value))) cached"
+            case .requests: requests(Int(highest.value))
+            }
         let label = bucketLabel(highest.key)
-        return head + " Highest \(value) " + (label.hasPrefix("week") ? "in the " : "on ") + label
+        let at: String =
+            if hour(highest.key) != nil {
+                "at "
+            } else if label.hasPrefix("week") {
+                "in the "
+            } else if parts(highest.key) == nil {
+                "in "
+            } else {
+                "on "
+            }
+        return head + " Highest \(value) " + at + label
     }
 
     static func pad(_ n: Int, _ width: Int) -> String {

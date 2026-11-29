@@ -61,11 +61,15 @@ struct UsageModelTests {
                 "claude-opus-5-5", "gpt-6.2-sol", "bonsai-2.5-27b", "gpt-x",
             ])
         #expect(
-            model.cells.map { "\($0.label): \($0.value) (\($0.note))" } == [
-                "Cost: $2.45 (estimate)", "Tokens read: 5921K (3680K from cache)",
-                "Tokens written: 185K (21K reasoning)", "Requests: 412 (3 retried)",
-                "Time: 1 h 25 min ()",
+            model.tiles.map { "\($0.label): \($0.value) (\($0.note))" } == [
+                "Spend: $2.45 (ChatGPT plan: about $0.548 at API prices)",
+                "Tokens: 6.1M (5.9M input · 185K output)", "Cache: 62 % cached (saved $13.95)",
+                "Speed: 27 tok/s (1.4 s to first token)",
+                "Work: 412 requests (1 h 25 min · 3 retried)",
             ])
+        #expect(model.classLines.first?.detail == "1.9M input, 88K output")
+        #expect(model.canExport && model.cacheHealth != nil && model.calendar == nil)
+        #expect(model.whereRows.count == 4)
         #expect(model.planAtAPI == "ChatGPT plan: about $0.548 at API prices")
         #expect(
             model.classLines.map(\.label) == [
@@ -123,7 +127,17 @@ struct UsageModelTests {
             model.open(arg, current: nil)
             await model.settled()
         }
-        #expect(try Self.queries(host).map(\.range) == [.day, .all, .week, .week])
+        // `all` also asks the calendar for its 53 weeks of days; `day` asks for hours.
+        let q = try Self.queries(host)
+        let page = q.filter { $0.unit != .day }
+        #expect(page.map(\.range) == [.day, .all, .week, .week])
+        #expect(page.map(\.unit) == [.hour, nil, nil, nil])
+        let calendar = try #require(q.first { $0.unit == .day })
+        #expect(calendar.group == .day && calendar.range == nil && calendar.limit == 1)
+        #expect(calendar.to == model.today)
+        #expect(UsageWords.dayLabel(calendar.from ?? "")?.hasPrefix("Mon") == true)
+        #expect(
+            UsageWords.days(from: calendar.from ?? "", to: model.today).map { $0 > 364 } == true)
     }
 
     @Test(
@@ -241,8 +255,62 @@ struct UsageModelTests {
         await model.settled()
         let first = model.cost(model.rows[0])
         #expect(first.cell == "$0.242 +" && first.recorded == "$0.237 +")
-        #expect(model.cells[0].value == "$2.49")
-        #expect(model.cells[0].note == "estimate · $2.45 recorded")
+        #expect(model.tiles[0].value == "$2.49")
+        #expect(model.tiles[0].note == "estimate · $2.45 recorded")
+    }
+
+    @Test("stacking asks with series_by; the legend hides a series but never the last")
+    func stacking() async throws {
+        let (host, model) = try Self.make()
+        let stacked = try Self.data("by_model_stacked").decode(UsageSummary.self)
+        model.open(nil, current: nil)
+        await model.settled()
+        host.reply(RPC.UsageSummary.self, with: stacked)
+        model.setStack(.model)
+        model.metric = .requests
+        await model.settled()
+        let q = try #require(try Self.queries(host).last)
+        let wanted = try Self.data("by_model_stacked_query").decode(UsageQuery.self)
+        #expect(q == wanted)
+        #expect(model.chartSeries.legend.count == 4)
+        let keys = model.chartSeries.legend.map(\.key)
+        for key in keys { model.toggleSeries(key) }
+        #expect(model.hidden.count == 3 && !model.hidden.contains(keys[3]))
+        #expect(model.chartSeries.segments.map(\.key) == [keys[3]])
+        model.toggleSeries(keys[0])
+        #expect(model.hidden.count == 2)
+        // A new stacking shows every series again.
+        model.setStack(.kind)
+        #expect(model.hidden.isEmpty)
+        await model.settled()
+        #expect(try Self.queries(host).last?.seriesBy == .kind)
+    }
+
+    @Test("a drag narrows to its buckets, a day asks for hours, Esc goes back one at a time")
+    func narrowing() async throws {
+        let (host, model) = try Self.make()
+        model.open(nil, current: nil)
+        await model.settled()
+        model.narrow(from: "2026-11-27", to: "2026-11-24")
+        await model.settled()
+        var last = try #require(try Self.queries(host).last)
+        #expect(last.from == "2026-11-24" && last.to == "2026-11-27" && last.unit == nil)
+        model.narrow(to: "2026-11-25")
+        await model.settled()
+        last = try #require(try Self.queries(host).last)
+        #expect(last.from == "2026-11-25" && last.to == "2026-11-25" && last.unit == .hour)
+        // An hour's bar narrows to its day, which is already shown: nothing is asked.
+        let count = try Self.queries(host).count
+        model.narrow(to: "2026-11-25T09")
+        await model.settled()
+        #expect(try Self.queries(host).count == count)
+        #expect(model.undoNarrow())
+        await model.settled()
+        #expect(try Self.queries(host).last?.from == "2026-11-24")
+        #expect(model.undoNarrow())
+        await model.settled()
+        #expect(try Self.queries(host).last?.range == .week && model.rangeShown == .week)
+        #expect(!model.undoNarrow())
     }
 
     @Test("the drill-down asks for the session's requests, a page of 100, then earlier ones")

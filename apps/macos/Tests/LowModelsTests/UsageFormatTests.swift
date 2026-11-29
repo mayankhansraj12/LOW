@@ -173,53 +173,6 @@ struct UsageFormatTests {
                 == "Tokens per week, 23 to 29 Nov. No usage")
     }
 
-    @Test("bars are whole points, the highest fills the height, segments are 1 pt apart")
-    @MainActor func bars() throws {
-        let s = try Self.summary()
-        let cost = UsageBars.layout(s.series, metric: .cost, width: 700, height: 120)
-        #expect(cost.keys.count == 7 && cost.rects.count == 7)
-        #expect(cost.highest == 2)
-        let top = try #require(cost.rects.first { $0.bar == 2 })
-        #expect(top.height == 120 && top.y == 0)
-        #expect(cost.rects.allSatisfy { $0.y + $0.height == 120 && $0.width == 24 })
-        #expect(cost.bar(atX: 250) == 2 && cost.bar(atX: 701) == nil)
-
-        let tokens = UsageBars.layout(s.series, metric: .tokens, width: 700, height: 120)
-        #expect(tokens.rects.count <= 276)
-        for bar in 0..<7 {
-            let parts = tokens.rects.filter { $0.bar == bar }
-            #expect(parts.map(\.part) == [.cached, .fresh, .written])
-            for (low, high) in zip(parts, parts.dropFirst()) {
-                #expect(high.y + high.height + UsageBars.gap == low.y)
-            }
-            #expect(parts.allSatisfy { $0.y >= 0 })
-        }
-
-        // 92 days of one bar each at most fill the whole width with whole points.
-        let many = (0..<92).map { i in
-            var t = UsageTotals()
-            t.costUsd = Double(i % 5)
-            return UsagePoint(key: UsageWords.dayKey(20_000 + i), totals: t)
-        }
-        let wide = UsageBars.layout(many, metric: .cost, width: 880, height: 96)
-        #expect(wide.rects.count <= 92)
-        #expect(wide.rects.allSatisfy { $0.x >= 0 && $0.x + $0.width <= 880 && $0.height <= 96 })
-        #expect(UsageBars.layout([], metric: .cost, width: 880, height: 96).rects.isEmpty)
-    }
-
-    @Test("the geometry is kept until the data, the width or the metric changes")
-    @MainActor func cache() throws {
-        let s = try Self.summary()
-        let cache = UsageChartCache()
-        _ = cache.bars(s.series, version: 1, metric: .cost, width: 700, height: 120)
-        _ = cache.bars(s.series, version: 1, metric: .cost, width: 700, height: 120)
-        #expect(cache.layouts == 1)
-        _ = cache.bars(s.series, version: 1, metric: .tokens, width: 700, height: 120)
-        _ = cache.bars(s.series, version: 1, metric: .tokens, width: 640, height: 120)
-        _ = cache.bars(s.series, version: 2, metric: .tokens, width: 640, height: 120)
-        #expect(cache.layouts == 4)
-    }
-
     @Test("the status line and the inspector say who pays, as the fixture words it")
     @MainActor func statusAndInspector() throws {
         let f = try Self.format()

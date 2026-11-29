@@ -13,12 +13,48 @@ import Observation
 /// newer question cancels the one before, so only the last answer is shown.
 @MainActor @Observable
 public final class UsageModel: AppPart {
-    /// What the chart shows.
+    /// What the chart shows (6.13): what was billed, the tokens read and written, the
+    /// share of input read from the cache, the requests.
     public enum Metric: String, Sendable, CaseIterable, Hashable {
         case cost
         case tokens
+        case cache
+        case requests
 
-        public var label: String { self == .cost ? "Cost" : "Tokens" }
+        public var label: String {
+            switch self {
+            case .cost: "Cost"
+            case .tokens: "Tokens"
+            case .cache: "Cache"
+            case .requests: "Requests"
+            }
+        }
+    }
+
+    /// What the chart's bars are stacked by: nothing, or the top five groups and "Other".
+    public enum Stack: String, Sendable, CaseIterable, Hashable {
+        case unstacked
+        case model
+        case project
+        case kind
+
+        public var label: String {
+            switch self {
+            case .unstacked: "None"
+            case .model: "Model"
+            case .project: "Project"
+            case .kind: "Kind"
+            }
+        }
+
+        public var seriesBy: SeriesBy? {
+            switch self {
+            case .unstacked: nil
+            case .model: .model
+            case .project: .project
+            case .kind: .kind
+            }
+        }
     }
 
     /// Where a question to the host is.
@@ -58,9 +94,12 @@ public final class UsageModel: AppPart {
     public enum Column: String, Sendable, CaseIterable, Hashable {
         case name
         case requests
-        case read
-        case written
+        case input
+        case cached
+        case output
+        case hit
         case time
+        case perRequest
         case cost
     }
 
@@ -81,13 +120,7 @@ public final class UsageModel: AppPart {
         public var id: String { label }
     }
 
-    /// One of the five totals.
-    public struct Cell: Equatable, Sendable, Identifiable {
-        public var label: String
-        public var value: String
-        public var note: String
-        public var id: String { label }
-    }
+    public typealias Tile = UsageTile
 
     /// What the page says after an export, or why it failed.
     public struct Notice: Equatable, Sendable {
@@ -117,6 +150,15 @@ public final class UsageModel: AppPart {
     /// "Current prices": each record priced again with today's book.
     public private(set) var reprice = false
     public var metric: Metric = .cost
+    /// What the chart is stacked by.
+    public private(set) var stack: Stack = .unstacked
+    /// The series the legend turned off, by key.
+    public private(set) var hidden: Set<String> = []
+    /// The ranges and spans a bar, a drag or a day narrowed from, the last on top: Esc
+    /// goes back one.
+    public private(set) var narrowed: [Span?] = []
+    /// The calendar's days ("When you work"), for Year and All.
+    public private(set) var calendarDays: [UsagePoint]?
     /// The last summary, once one came.
     public private(set) var summary: UsageSummary?
     /// Grows with each summary; the chart's geometry is kept by it.
@@ -159,6 +201,9 @@ public final class UsageModel: AppPart {
     @ObservationIgnored let client: any LowClient
     @ObservationIgnored let env: AppEnvironment
     @ObservationIgnored private var asking: Task<Void, Never>?
+    @ObservationIgnored private var askingCalendar: Task<Void, Never>?
+    @ObservationIgnored private var calendarAsked: UsageQuery?
+    @ObservationIgnored private var calendarGeneration = 0
     @ObservationIgnored private var askingRecords: Task<Void, Never>?
     @ObservationIgnored private var other: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
@@ -221,6 +266,32 @@ public final class UsageModel: AppPart {
         q.provider = filters[.provider]
         q.model = filters[.model]
         q.kind = filters[.kind].flatMap(UsageKind.init(rawValue:))
+        q.seriesBy = stack.seriesBy
+        if hourly { q.unit = .hour }
+        return q
+    }
+
+    /// Today, or one day narrowed to: the chart's bars are hours.
+    public var hourly: Bool {
+        if let span { return span.from == span.to }
+        return range == .day
+    }
+
+    /// The calendar is shown: Year or All, not narrowed.
+    public var calendarShown: Bool { span == nil && (range == .year || range == .all) }
+
+    /// What the calendar asks: the 53 weeks to today by day, with the page's filters.
+    public var calendarQuery: UsageQuery {
+        var q = UsageQuery(range: nil, group: .day, reprice: reprice)
+        let end = UsageWords.ordinal(today) ?? 0
+        q.from = UsageWords.dayKey(UsageCalendar.firstDay(today: end))
+        q.to = today
+        q.project = filters[.project]
+        q.provider = filters[.provider]
+        q.model = filters[.model]
+        q.kind = filters[.kind].flatMap(UsageKind.init(rawValue:))
+        q.unit = .day
+        q.limit = 1
         return q
     }
 
@@ -243,11 +314,29 @@ public final class UsageModel: AppPart {
                 self.phase = .failed(Self.words(error))
             }
         }
+        if calendarShown { askCalendar(force: false) } else { calendarDays = nil }
+    }
+
+    /// The calendar's question, unless the same one was answered.
+    private func askCalendar(force: Bool) {
+        let q = calendarQuery
+        guard force || q != calendarAsked || calendarDays == nil else { return }
+        calendarAsked = q
+        calendarGeneration += 1
+        let g = calendarGeneration
+        askingCalendar?.cancel()
+        askingCalendar = Task { [weak self, client] in
+            guard !Task.isCancelled else { return }
+            let s = try? await client.usageSummary(q)
+            guard let self, g == self.calendarGeneration, let s else { return }
+            self.calendarDays = s.series
+        }
     }
 
     /// Refresh.
     public func refresh() {
         ask()
+        if calendarShown { askCalendar(force: true) }
         if session != nil { reloadRecords() }
     }
 
@@ -255,7 +344,7 @@ public final class UsageModel: AppPart {
     public func settled() async {
         var seen: [Task<Void, Never>] = []
         while true {
-            let now = [asking, askingRecords, other].compactMap { $0 }
+            let now = [asking, askingRecords, other, askingCalendar].compactMap { $0 }
             if now == seen { return }
             for t in now { await t.value }
             seen = now
@@ -295,6 +384,7 @@ public final class UsageModel: AppPart {
         guard r != range || span != nil else { return }
         range = r
         span = nil
+        narrowed = []
         ask()
     }
 
@@ -306,6 +396,32 @@ public final class UsageModel: AppPart {
         group = g
         sortColumn = nil
         ask()
+    }
+
+    /// The chart's stacking: asks again; the legend shows every series.
+    public func setStack(_ s: Stack) {
+        guard s != stack else { return }
+        stack = s
+        hidden = []
+        ask()
+    }
+
+    /// A tile or the metric control.
+    public func setMetric(_ m: Metric) {
+        guard m != metric else { return }
+        metric = m
+    }
+
+    /// A legend entry: hide or show its series. The last one shown stays.
+    public func toggleSeries(_ key: String) {
+        if hidden.contains(key) {
+            hidden.remove(key)
+        } else {
+            let all = summary?.seriesGroups.map(\.key) ?? []
+            let count = all.isEmpty ? UsageSeries.tokenParts.count : all.count
+            guard hidden.count + 1 < count else { return }
+            hidden.insert(key)
+        }
     }
 
     public func setReprice(_ on: Bool) {
@@ -363,10 +479,31 @@ public final class UsageModel: AppPart {
     /// A bar or a Day row: the range becomes its days.
     public func narrow(to key: String) {
         guard let b = UsageWords.bucket(key) else { return }
-        let s = Span(from: b.from, to: b.to)
+        narrow(Span(from: b.from, to: b.to))
+    }
+
+    /// A drag over the chart: the range becomes the days from the first bucket to the
+    /// last.
+    public func narrow(from first: String, to last: String) {
+        guard let a = UsageWords.bucket(first), let b = UsageWords.bucket(last) else { return }
+        let s = a.from <= b.from ? Span(from: a.from, to: b.to) : Span(from: b.from, to: a.to)
+        narrow(s)
+    }
+
+    private func narrow(_ s: Span) {
         guard s != span else { return }
+        narrowed.append(span)
         span = s
         ask()
+    }
+
+    /// Esc after narrowing: back to the range or span before it. False when there is
+    /// nothing to undo.
+    @discardableResult public func undoNarrow() -> Bool {
+        guard let before = narrowed.popLast() else { return false }
+        span = before
+        ask()
+        return true
     }
 
     // MARK: The table
@@ -399,9 +536,15 @@ public final class UsageModel: AppPart {
             switch c {
             case .name: 0
             case .requests: Double(r.totals.requests)
-            case .read: Double(UsageWords.read(r.totals.usage))
-            case .written: Double(r.totals.usage.output)
+            case .input: Double(UsageWords.read(r.totals.usage))
+            case .output: Double(r.totals.usage.output)
+            case .hit: Double(UsageWords.cachedPercent(r.totals.usage) ?? -1)
             case .time: Double(r.totals.wallMs)
+            case .cached: Double(r.totals.usage.cacheRead)
+            case .perRequest:
+                r.totals.requests > 0
+                    ? ((r.totals.costUsd ?? r.totals.apiEquivUsd ?? 0) / Double(r.totals.requests))
+                    : 0
             case .cost:
                 (reprice ? r.totals.costNowUsd : r.totals.costUsd) ?? r.totals.apiEquivUsd ?? 0
             }
@@ -433,28 +576,9 @@ public final class UsageModel: AppPart {
             && session == nil
     }
 
-    /// The five totals.
-    public var cells: [Cell] {
-        let t = summary?.total ?? UsageTotals()
-        let cost = reprice ? (t.costNowUsd ?? t.costUsd) : t.costUsd
-        var costNote = UsageWords.estimate
-        if reprice, let recorded = t.costUsd, t.costNowUsd != nil {
-            costNote += " · \(UsageWords.money(recorded)) recorded"
-        }
-        let reasoning = t.usage.reasoning ?? 0
-        return [
-            Cell(label: "Cost", value: UsageWords.money(cost ?? 0), note: costNote),
-            Cell(
-                label: "Tokens read", value: UsageWords.tokens(UsageWords.read(t.usage)),
-                note: "\(UsageWords.tokens(t.usage.cacheRead)) from cache"),
-            Cell(
-                label: "Tokens written", value: UsageWords.tokens(t.usage.output),
-                note: reasoning > 0 ? "\(UsageWords.tokens(reasoning)) reasoning" : ""),
-            Cell(
-                label: "Requests", value: UsageWords.count(t.requests),
-                note: t.retries > 0 ? "\(UsageWords.count(t.retries)) retried" : ""),
-            Cell(label: "Time", value: UsageWords.time(ms: t.wallMs), note: ""),
-        ]
+    /// The five tiles (6.13): Spend, Tokens, Cache, Speed and Work.
+    public var tiles: [Tile] {
+        UsageTile.tiles(summary, reprice: reprice, planNote: planAtAPI)
     }
 
     /// "ChatGPT plan: about $0.548 at API prices", under Cost.
@@ -523,9 +647,21 @@ public final class UsageModel: AppPart {
     /// The chart's buckets.
     public var series: [UsagePoint] { summary?.series ?? [] }
 
-    /// The highest bucket of the chart, `nil` when every bucket is 0.
+    /// The groups the chart is stacked by, when it is.
+    public var seriesGroups: [SeriesGroup] {
+        stack == .unstacked ? [] : summary?.seriesGroups ?? []
+    }
+
+    /// What the chart plots now, without its size.
+    public var chartSeries: UsageSeries {
+        UsageSeries.make(
+            series, groups: seriesGroups, metric: metric, hidden: hidden, now: reprice)
+    }
+
+    /// The highest bucket of the chart by its metric (with Cache, its cached input), `nil`
+    /// when every bucket is 0.
     public var highest: (key: String, value: Double)? {
-        let values = series.map { UsageBars.value($0.totals, metric) }
+        let values = series.map { UsageSeries.value($0.totals, metric, now: reprice) }
         guard let top = values.max(), top > 0, let i = values.firstIndex(of: top) else {
             return nil
         }
@@ -538,6 +674,41 @@ public final class UsageModel: AppPart {
         UsageWords.chartName(
             metric: metric, unit: summary?.seriesUnit ?? .day, from: summary?.from ?? today,
             to: summary?.to ?? today, highest: highest)
+    }
+
+    /// "Where it went": the table's groups by the chart's metric, largest first.
+    public var whereRows: [UsageWhereRow] {
+        UsageWhereRow.rows(
+            summary?.rows ?? [], metric: metric, reprice: reprice, legend: chartSeries.legend)
+    }
+
+    /// The Cache health card, when any input was read.
+    public var cacheHealth: UsageCacheHealth? {
+        summary.flatMap { UsageCacheHealth($0) }
+    }
+
+    /// "When you work", for Year and All once its days came.
+    public var calendar: UsageCalendar? {
+        guard calendarShown, let days = calendarDays else { return nil }
+        return UsageCalendar(days, metric: metric, today: today, now: reprice)
+    }
+
+    /// The speeds by who pays, for the Speed tile's popover: "Metered · 38.8 tok/s · 1.4 s
+    /// to the first token".
+    public var speedLines: [String] {
+        guard let summary else { return [] }
+        return summary.billing.compactMap { b in
+            guard b.totals.requests > 0, b.totals.outTps != nil || b.totals.ttftMs != nil
+            else { return nil }
+            let who: String =
+                switch b.billing {
+                case .metered: "Metered"
+                case .plan: UsageWords.planShort
+                case .local: UsageWords.local
+                case .unknown: "Other"
+                }
+            return ([who] + UsageWords.speedParts(b.totals)).joined(separator: " · ")
+        }
     }
 
     /// Today, as the history keeps days.
@@ -724,6 +895,11 @@ public final class UsageModel: AppPart {
         } catch {
             notice = Notice(text: Self.words(error), isError: true)
         }
+    }
+
+    /// "Export…" is offered: a summary came and has rows, or the drill-down is open.
+    public var canExport: Bool {
+        session != nil || (summary != nil && !isEmpty)
     }
 
     /// The name the save dialog suggests.
