@@ -127,11 +127,7 @@ pub fn failure_is_loud(i: usize, state: &low_view::AppState) -> bool {
     let Some(cell) = cells.get(i) else {
         return false;
     };
-    if cell
-        .call
-        .as_deref()
-        .is_some_and(|c| c.starts_with("user-shell-"))
-    {
+    if cell.summary.as_ref().is_some_and(|s| s.by_user) {
         return true;
     }
     let rest = &cells[i + 1..];
@@ -935,12 +931,22 @@ pub(crate) mod tests {
         s.apply(&end);
         assert!(failure_is_loud(1, &s));
         assert!(!failure_is_loud(0, &s));
-        // The user's own `!` command: always theirs.
+        // The user's own `!` command (its summary says so): always theirs.
         let mut s = low_view::AppState::new(&snapshot(), false);
         s.busy = false;
         s.apply(&started("user-shell-1"));
-        s.apply(&failed("user-shell-1"));
-        assert!(failure_is_loud(0, &s));
+        s.apply(&Event::ToolFinished {
+            call: "user-shell-1".into(),
+            summary: ToolSummary {
+                ok: false,
+                title: "bash cargo test".into(),
+                by_user: true,
+                ..Default::default()
+            },
+        });
+        s.apply(&started("b"));
+        s.apply(&failed("b"));
+        assert!(failure_is_loud(0, &s), "a later action does not quiet it");
     }
 
     #[test]
