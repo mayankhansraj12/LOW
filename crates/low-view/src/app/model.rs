@@ -12,8 +12,8 @@ use crate::keymap::Keymap;
 use crate::state::AppState;
 use crate::tokens::Tokens;
 use low_types::{
-    JobEvent, JobId, Level, OpenSession, Project, ProjectId, SessionId, SessionMeta, SessionStatus,
-    TodoStatus,
+    JobEvent, JobId, Level, OpenSession, PermissionMode, Project, ProjectId, SessionId,
+    SessionMeta, SessionStatus, TodoStatus,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
@@ -149,7 +149,8 @@ impl EngineState {
 }
 
 /// What the shell shows of an open session's own state: the totals of the files it
-/// changed (the header's changes chip, the Changes badge) and its to-dos (the Plan badge).
+/// changed (the header's changes chip, the Changes badge), its to-dos (the Plan badge) and
+/// its permission mode (the header's Allow everything chip, the sidebar's warning ring).
 /// The frontend sends them whenever they change.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SessionFacts {
@@ -158,6 +159,8 @@ pub struct SessionFacts {
     pub removed: u32,
     pub todos: usize,
     pub todos_done: usize,
+    /// The session's permission mode (the status's `mode`).
+    pub mode: PermissionMode,
 }
 
 impl SessionFacts {
@@ -172,6 +175,7 @@ impl SessionFacts {
                 .iter()
                 .filter(|t| t.status == TodoStatus::Done)
                 .count(),
+            mode: state.mode,
         }
     }
 
@@ -219,6 +223,9 @@ pub struct SessionEntry {
     pub matched: Vec<usize>,
     /// An archived session, listed while "Show archived" is on.
     pub archived: bool,
+    /// Its permission mode, as its own state says (Ask until an open session reports).
+    /// Allow everything rings its glyph in `warning` (plan-frontier 3.1.3).
+    pub mode: PermissionMode,
 }
 
 impl SessionEntry {
@@ -493,6 +500,22 @@ impl AppModel {
         self.facts.get(id).copied().unwrap_or_default()
     }
 
+    /// The session's permission mode, as its own state says: Ask until its view reports.
+    pub fn mode(&self, id: &SessionId) -> PermissionMode {
+        self.facts(id).mode
+    }
+
+    /// Whether commands run inside the OS sandbox: it is on and its check passed, as the
+    /// host last said (`None`: not said yet). The idle status line of a session in Allow
+    /// everything says it ("Allow everything · sandbox on").
+    pub fn sandbox_on(&self) -> Option<bool> {
+        self.settings
+            .facts
+            .sandbox
+            .as_ref()
+            .map(|s| s.enabled && s.state == low_types::SandboxState::Verified)
+    }
+
     /// The saved record of a session, if it has one.
     pub fn meta(&self, id: &SessionId) -> Option<&SessionMeta> {
         self.sessions
@@ -688,6 +711,7 @@ impl AppModel {
             updated,
             matched: Vec::new(),
             archived: false,
+            mode: self.mode(id),
         }
     }
 

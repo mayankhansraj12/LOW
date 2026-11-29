@@ -16,6 +16,8 @@ use low_types::{AllowAllInfo, ProjectId, SessionId};
 
 /// The command that switches a session to Allow everything once it is confirmed.
 pub const MODE_LINE: &str = "/mode allow-all";
+/// The command the header's Allow everything chip sends: back to Ask.
+pub const STOP_LINE: &str = "/mode ask";
 
 /// What Allow everything shows ([`AppModel::permissions`]).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -57,6 +59,9 @@ pub enum PermissionsAction {
     Cancel,
     /// Settings › Permissions › "Forget confirmations".
     Forget,
+    /// The header's Allow everything chip ("Stop allowing everything"): `session` goes
+    /// back to Ask.
+    Stop { session: SessionId },
 }
 
 /// Work for the frontend: the host's `permissions.*` calls.
@@ -130,6 +135,10 @@ pub(crate) fn reduce(m: &mut AppModel, a: PermissionsAction) -> Vec<Effect> {
             m.permissions.forgetting = true;
             vec![Effect::Permissions(PermissionsEffect::Forget)]
         }
+        PermissionsAction::Stop { session } => vec![Effect::Request(Request::Slash {
+            session,
+            line: STOP_LINE.into(),
+        })],
     }
 }
 
@@ -246,6 +255,23 @@ mod tests {
                 ..Default::default()
             }),
         }
+    }
+
+    #[test]
+    fn the_header_chip_returns_to_ask() {
+        let (mut m, id) = opened();
+        assert_eq!(
+            ui(
+                &mut m,
+                PermissionsAction::Stop {
+                    session: id.clone()
+                }
+            ),
+            [Effect::Request(Request::Slash {
+                session: id,
+                line: STOP_LINE.into()
+            })]
+        );
     }
 
     #[test]
