@@ -315,6 +315,11 @@ impl SessionUi {
         ctx.memory_mut(|m| m.request_focus(id));
     }
 
+    /// Scroll the transcript to cell `cell` on the next frame (a Plan row's step).
+    pub fn reveal(&mut self, cell: usize) {
+        self.transcript.reveal(cell);
+    }
+
     /// Put a reference (`@src/lexer.rs:40-49`) at the composer's caret and move the focus
     /// there, leaving the sentence to the user (the inspector's "Comment to the agent").
     pub fn mention(&mut self, ctx: &egui::Context, reference: &str) {

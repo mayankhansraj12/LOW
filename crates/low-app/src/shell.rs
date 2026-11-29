@@ -431,6 +431,17 @@ impl Shell {
         v.log = Some((now, host.server_log(&local, LOG_LINES)));
     }
 
+    /// A file of the Review tab could not be opened: a toast says why.
+    fn open_failed(&mut self, text: String, ctx: &egui::Context) {
+        self.apply(
+            AppAction::Host(AppEvent::Notice {
+                level: low_types::Level::Warn,
+                text,
+            }),
+            ctx,
+        );
+    }
+
     /// Carry out what the user did in the inspector of the session on screen.
     fn inspected(&mut self, id: &SessionId, actions: Vec<InspectorAction>, ctx: &egui::Context) {
         for a in actions {
@@ -492,8 +503,23 @@ impl Shell {
                         ),
                     }
                 }
-                // Until the shell can open a file, this does nothing.
-                InspectorAction::OpenFile(_) | InspectorAction::Reveal(_) => {}
+                InspectorAction::OpenFile(path) => {
+                    let failed = self.views.get(id).and_then(|v| {
+                        let cwd = std::path::Path::new(&v.ui.state.session.cwd);
+                        let editor = self.exec.host().config().app.editor.clone();
+                        crate::fx_review::open(cwd, &path, None, editor.as_deref()).err()
+                    });
+                    if let Some(text) = failed {
+                        self.open_failed(text, ctx);
+                    }
+                }
+                // A Plan row: the transcript scrolls to where its step ran.
+                InspectorAction::Reveal(cell) => {
+                    if let Some(v) = self.views.get_mut(id) {
+                        v.ui.reveal(cell);
+                        ctx.request_repaint();
+                    }
+                }
             }
         }
     }
@@ -794,7 +820,11 @@ impl Shell {
                     if let Some(v) = self.views.get(&session) {
                         let cwd = std::path::Path::new(&v.ui.state.session.cwd);
                         let editor = self.exec.host().config().app.editor.clone();
-                        crate::fx_review::open(cwd, &path, line, editor.as_deref());
+                        if let Err(text) =
+                            crate::fx_review::open(cwd, &path, line, editor.as_deref())
+                        {
+                            self.open_failed(text, ctx);
+                        }
                     }
                     None
                 }

@@ -1022,6 +1022,35 @@ fn the_transcript_holds_a_window_of_cells_and_shows_earlier_pages() {
     assert!(h.query_by_label("260 in all").is_some());
 }
 
+/// A Plan row's "where its step ran" (`InspectorAction::Reveal`): the view scrolls up to the
+/// cell, stops following, and brings in earlier cells when the cell is before the window.
+#[test]
+fn reveal_scrolls_to_a_cell_and_brings_in_earlier_ones() {
+    let rec = Recorder::default();
+    let mut h = big(260, &rec);
+    h.run_ok();
+    assert!(h.state().transcript().follow().following());
+    let end = offset(&h);
+    h.state_mut().reveal(200);
+    h.run_ok();
+    assert!(offset(&h) < end, "it scrolled up to the cell");
+    assert!(!h.state().transcript().follow().following());
+    assert_eq!(h.state().transcript().hidden(), 60);
+    // A cell before the window of 200: the earlier cells come in first.
+    h.state_mut().reveal(10);
+    h.run_ok();
+    assert!(h.state().transcript().hidden() <= 10);
+    assert!(
+        h.query_by_label("Question number 5").is_some(),
+        "cell 10 is in view"
+    );
+    assert_eq!(
+        root_repaint_delay(&h),
+        Duration::MAX,
+        "and then nothing moves"
+    );
+}
+
 fn assert_within_view_and_overscan(h: &Harness<'_, SessionUi>) {
     let s = h.state().transcript().stats();
     // The row that crosses the overscan's edge is laid out too; only the gap above the

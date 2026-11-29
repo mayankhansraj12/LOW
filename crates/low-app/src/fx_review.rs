@@ -48,14 +48,20 @@ pub fn default_opener(file: &Path) -> (String, Vec<String>) {
 
 /// Open `path` (of the session in `cwd`) at `line`: with `[app] editor` when it is set,
 /// else, or when the editor cannot be started, with the system's default application.
-/// Spawned and not waited for (a thread reaps it); a failure is written to stderr.
-pub fn open(cwd: &Path, path: &str, line: Option<u32>, editor: Option<&str>) {
+/// Spawned and not waited for (a thread reaps it). `Err`: what the shell's toast says when
+/// the file is not there or nothing could be started ("Could not open src/lexer.rs: it is
+/// not there any more").
+pub fn open(cwd: &Path, path: &str, line: Option<u32>, editor: Option<&str>) -> Result<(), String> {
     let file = resolve(cwd, path);
+    if !file.exists() {
+        return Err(format!("Could not open {path}: it is not there any more"));
+    }
     let mut tries = Vec::with_capacity(2);
     if let Some(c) = editor.and_then(|e| command(e, &file, line)) {
         tries.push(c);
     }
     tries.push(default_opener(&file));
+    let mut last = None;
     for (program, args) in tries {
         match std::process::Command::new(&program)
             .args(&args)
@@ -67,13 +73,28 @@ pub fn open(cwd: &Path, path: &str, line: Option<u32>, editor: Option<&str>) {
                 std::thread::spawn(move || {
                     let _ = child.wait();
                 });
-                return;
+                return Ok(());
             }
-            Err(e) => eprintln!(
-                "low-app: could not open {} with {program}: {e}",
-                file.display()
-            ),
+            Err(e) => last = Some(e),
         }
+    }
+    Err(failed(path, last.as_ref()))
+}
+
+/// The toast when a file could not be opened: "Could not open src/lexer.rs: …".
+pub fn failed(path: &str, e: Option<&std::io::Error>) -> String {
+    match e {
+        Some(e) => format!("Could not open {path}: {}", plain(e)),
+        None => format!("Could not open {path}"),
+    }
+}
+
+/// An I/O error's words without the OS's error number: "No such file or directory".
+fn plain(e: &std::io::Error) -> String {
+    let s = e.to_string();
+    match s.split_once(" (os error") {
+        Some((head, _)) => head.to_string(),
+        None => s,
     }
 }
 
@@ -96,5 +117,25 @@ mod tests {
         let (program, args) = default_opener(Path::new("/p/src/a.rs"));
         assert!(!program.is_empty());
         assert_eq!(args.last().map(String::as_str), Some("/p/src/a.rs"));
+    }
+
+    /// A file that is gone, or a program that cannot start, is said in the toast's words.
+    #[test]
+    fn a_failure_is_said() {
+        let dir = std::env::temp_dir().join(format!("low-fx-review-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(
+            open(&dir, "src/gone.rs", Some(3), None),
+            Err("Could not open src/gone.rs: it is not there any more".into())
+        );
+        let e = std::io::Error::from(std::io::ErrorKind::NotFound);
+        assert!(failed("a.rs", Some(&e)).starts_with("Could not open a.rs: "));
+        let os = std::io::Error::from_raw_os_error(2);
+        assert_eq!(
+            failed("a.rs", Some(&os)),
+            "Could not open a.rs: No such file or directory"
+        );
+        assert_eq!(failed("a.rs", None), "Could not open a.rs");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

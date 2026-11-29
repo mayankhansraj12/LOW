@@ -515,6 +515,8 @@ pub struct Transcript {
     frame: u64,
     /// The previous (false) or next (true) message of the user's was asked for.
     to_user: Option<bool>,
+    /// A cell to scroll to on the next frame ([`Self::reveal`]).
+    reveal: Option<usize>,
     /// The first cell shown: the window holds the last 200 cells (100 in low-memory mode)
     /// and the pages loaded with "Show 100 earlier messages" (ui-spec.md 6.1.3, 10.3).
     shown_from: usize,
@@ -595,6 +597,7 @@ impl Transcript {
             stats: FrameStats::default(),
             frame: 0,
             to_user: None,
+            reveal: None,
             shown_from: 0,
             extra: 0,
             page: 0,
@@ -1478,6 +1481,13 @@ impl Transcript {
         self.to_user = Some(next);
     }
 
+    /// Scroll to cell `cell` on the next frame, its row at the top of the view: a Plan
+    /// row's "where its step ran" (`InspectorAction::Reveal`). A step that holds the cell
+    /// opens; a cell before the ones shown brings them in first. Following stops.
+    pub fn reveal(&mut self, cell: usize) {
+        self.reveal = Some(cell);
+    }
+
     /// With the transcript focused (one Tab stop): Up and Down move between blocks, which
     /// scroll into view; Enter or Space runs the focused block's main action (ui-spec.md
     /// 6.1.3). Returns the offset that shows the focused block, when it has to move.
@@ -1719,6 +1729,7 @@ impl Transcript {
             }
             None
         })
+        .or_else(|| self.revealed(ctx, pos))
         .or_else(|| {
             // The previous or next message of the user's, asked for by its key.
             let next = self.to_user.take()?;
@@ -1735,6 +1746,28 @@ impl Transcript {
                 users.rev().find(|y| *y < offset - 1.0).map(Some)
             }
         })
+    }
+
+    /// The offset that shows the cell [`Self::reveal`] asked for: its row's top. A cell
+    /// before the rows shown brings the earlier cells in and waits a frame for them.
+    fn revealed(&mut self, ctx: &Context, pos: &[f32]) -> Option<Option<f32>> {
+        let cell = self.reveal.take()?;
+        if self.rows.is_empty() {
+            return None;
+        }
+        let hidden = self.hidden();
+        if cell < hidden {
+            self.show_earlier(hidden - cell);
+            self.reveal = Some(cell);
+            ctx.request_repaint();
+            return None;
+        }
+        let k = self.row_of(cell);
+        let first = self.rows[k].first;
+        if matches!(&self.rows[k].row, RowKind::Step(st) if st.cells.contains(&cell)) {
+            self.blocks.set_step_open(first, true);
+        }
+        Some(Some(pos[k] - look_gap()))
     }
 
     // -----------------------------------------------------------------------------------
