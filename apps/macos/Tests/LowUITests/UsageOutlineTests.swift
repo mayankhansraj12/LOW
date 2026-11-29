@@ -63,10 +63,44 @@ struct UsageOutlineTests {
         if ProcessInfo.processInfo.environment["LOW_OUTLINE"] == "print" {
             print("== usage\n" + have.map(\.description).joined(separator: "\n"))
         }
-        // Frontier S3: outline-usage.txt is ahead of the page until F3's MAC-U lane draws
-        // it; compare again then.
-        _ = try Self.expected()
+        #expect(have.map(\.description) == (try Self.expected()))
         #expect(have.allSatisfy { ParityOutline.roles.contains($0.role) && !$0.name.isEmpty })
+    }
+
+    @Test("stacked, the chart has a legend; on Year, the calendar; the drill-down, a waterfall")
+    func moreLines() async throws {
+        let app = try await Self.app()
+        let url = Self.ui.appendingPathComponent("usage-summary.json")
+        let all = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: url))
+        let host = try #require(app.client as? FakeHost)
+        host.reply(
+            RPC.UsageSummary.self,
+            with: try #require(all["by_model_stacked"]).decode(UsageSummary.self))
+        app.usage.setStack(.model)
+        await app.usage.settled()
+        var lines = UsageOutline.lines(app.usage, sidebar: nil).map(\.description)
+        let legend = try #require(lines.firstIndex(of: "list Legend"))
+        #expect(lines[legend + 1] == "  toggle claude-opus-5-5")
+        #expect(lines[legend - 1].hasPrefix("image Cost per day"))
+        app.usage.setRange(.year)
+        await app.usage.settled()
+        lines = UsageOutline.lines(app.usage, sidebar: nil).map(\.description)
+        #expect(lines.contains("image When you work"))
+        host.reply(RPC.UsageRecords.self, with: try #require(all["records"]).decode(UsagePage.self))
+        app.usage.openSession("20261129-0915-k3f9aq")
+        await app.usage.settled()
+        lines = UsageOutline.lines(app.usage, sidebar: nil).map(\.description)
+        let copy = try #require(lines.firstIndex(of: "button Copy resume command"))
+        #expect(lines[copy + 1] == "image Requests of this session")
+    }
+
+    @Test("a session clicked in the sidebar while Usage is up goes back to the chat")
+    func backToChat() async throws {
+        let app = try await Self.app()
+        #expect(app.route == .usage)
+        let id = try #require(app.sidebar.content(now: 1_795_900_000).sessions.first?.id)
+        await app.select(id)
+        #expect(app.route == .workspace && app.selection == id)
     }
 
     @Test("the drill-down, the empty page and the import banner have their own lines")
@@ -122,9 +156,19 @@ struct UsageOutlineTests {
         try write("by-model")
         model.metric = .tokens
         try write("tokens")
+        model.metric = .cache
+        try write("cache")
         let url = Self.ui.appendingPathComponent("usage-summary.json")
         let all = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: url))
         let host = try #require(app.client as? FakeHost)
+        host.reply(
+            RPC.UsageSummary.self,
+            with: try #require(all["by_model_stacked"]).decode(UsageSummary.self))
+        model.metric = .cost
+        model.setStack(.model)
+        model.setRange(.year)
+        await model.settled()
+        try write("stacked-year")
         host.reply(RPC.UsageRecords.self, with: try #require(all["records"]).decode(UsagePage.self))
         model.openSession("20261129-0915-k3f9aq")
         await model.settled()
@@ -133,7 +177,8 @@ struct UsageOutlineTests {
 
     static func png(_ view: some View, width: CGFloat) -> Data? {
         let host = NSHostingView(
-            rootView: view.frame(width: width).background(Look().color(.background)).look(Look()))
+            rootView: view.frame(width: width).background(Look().color(.background))
+                .look(Look(reduceMotion: true)))
         let size = host.fittingSize
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless],

@@ -10,7 +10,9 @@ public enum UsageOutline {
     /// The names the page gives its parts.
     public static let range = "Range"
     public static let totals = "Totals"
-    public static let chart = "Chart"
+    public static let chart = A11y.chart
+    public static let stackBy = A11y.stackBy
+    public static let legend = A11y.legend
     public static let groupBy = "Group by"
     public static let table = "Usage"
 
@@ -25,6 +27,7 @@ public enum UsageOutline {
         add(0, "heading", UsageWords.title)
         add(0, "radio-group", range)
         for r in UsageModel.ranges { add(1, "radio", UsageWords.range(r)) }
+        if model.canExport { add(0, "button", UsageWords.export) }
 
         if model.session != nil { return out + drillDown(model) }
         if model.isEmpty {
@@ -44,23 +47,42 @@ public enum UsageOutline {
         }
         if let notice = model.notice { add(0, notice.isError ? "alert" : "status", notice.text) }
 
-        add(0, "group", totals)
-        for cell in model.cells { add(1, "text", cell.label) }
-        let lines = model.classLines
-        for line in lines { add(1, "text", line.label) }
-        if lines.contains(where: { $0.kind == .noPrice }), model.priceSnippet != nil {
-            add(1, "button", UsageWords.addPrice)
+        // The tiles, then a line per class that has usage.
+        for tile in model.tiles { add(0, "button", tile.label) }
+        for line in model.classLines {
+            add(0, "text", line.label)
+            if line.kind == .plan { add(0, "button", UsageWords.seeLimits) }
+            if line.kind == .noPrice, model.priceSnippet != nil {
+                add(0, "button", UsageWords.addPrice)
+            }
         }
-        if lines.contains(where: { $0.kind == .plan }) { add(1, "button", UsageWords.seeLimits) }
 
+        // The chart.
         add(0, "radio-group", chart)
         for m in UsageModel.Metric.allCases { add(1, "radio", m.label) }
+        add(0, "radio-group", stackBy)
+        for s in UsageModel.Stack.allCases { add(1, "radio", s.label) }
         add(0, "image", model.chartName)
+        let legend = model.chartSeries.legend
+        if legend.count > 1 {
+            add(0, "list", Self.legend)
+            for seg in legend { add(1, "toggle", seg.label) }
+        }
+
+        let rows = model.whereRows
+        if !rows.isEmpty {
+            add(0, "list", A11y.whereItWent)
+            for row in rows { add(1, "button", row.label) }
+        }
+        if model.calendar != nil { add(0, "image", A11y.whenYouWork) }
+        if model.cacheHealth != nil {
+            add(0, "group", A11y.cacheHealth)
+            add(1, "button", UsageWords.whatIsThis)
+        }
 
         for f in UsageModel.Filter.allCases { add(0, "menu-button", model.pickerLabel(f)) }
         add(0, "toggle", UsageWords.currentPrices)
         add(0, "button", UsageWords.refresh)
-        add(0, "button", UsageWords.export)
 
         add(0, "radio-group", groupBy)
         for g in UsageModel.groups { add(1, "radio", UsageWords.group(g)) }
@@ -81,6 +103,9 @@ public enum UsageOutline {
         }
         out.append(Line(depth: 0, role: "button", name: UsageWords.openSession))
         out.append(Line(depth: 0, role: "button", name: UsageWords.copyResume))
+        if !model.records.isEmpty {
+            out.append(Line(depth: 0, role: "image", name: A11y.requestsOfThisSession))
+        }
         out.append(Line(depth: 0, role: "list", name: table))
         for r in model.records {
             out.append(Line(depth: 1, role: "row", name: UsageRequestWords.name(r)))
@@ -97,6 +122,55 @@ public enum UsageRequestWords {
     /// "Turn 4 · claude-opus-5-5".
     public static func name(_ r: UsageRecord) -> String {
         "\(UsageWords.kind(r.kind, turn: r.kind == .turn ? r.turn : nil)) · \(r.served ?? r.model)"
+    }
+
+    /// A request's breakdown, exactly: input, cached, hit, output, reasoning, time, time to
+    /// first token, speed, cost. Tokens the provider did not report are a dash (the row's
+    /// spoken value and tooltip say "not reported").
+    public static func breakdown(_ r: UsageRecord) -> [String] {
+        let u = r.usage
+        let none = r.partial && u.input + u.cacheRead + u.cacheWrite + u.output == 0
+        let input = UsageWords.read(u)
+        return [
+            none ? "–" : UsageWords.count(input),
+            none ? "" : UsageWords.count(u.cacheRead),
+            none ? "" : UsageWords.cachedPercent(u).map { "\($0) %" } ?? "",
+            r.partial && u.output == 0 ? "–" : UsageWords.count(u.output),
+            (u.reasoning ?? 0) > 0 ? UsageWords.count(u.reasoning ?? 0) : "",
+            InspectorWords.took(ms: r.wallMs),
+            r.ttftMs.map { InspectorWords.took(ms: $0) } ?? "",
+            speed(r).map(StatusFormat.speed) ?? "",
+            cost(r),
+        ]
+    }
+
+    /// Output tokens a second after the first token, when it can be told.
+    public static func speed(_ r: UsageRecord) -> Double? {
+        let writing = r.wallMs - (r.ttftMs ?? 0)
+        guard r.usage.output > 0, writing > 0, r.ttftMs != nil else { return nil }
+        return Double(r.usage.output) / (Double(writing) / 1000)
+    }
+
+    /// A request as assistive technology reads it: "50,100 input tokens, 48,000 cached, 412
+    /// output tokens, 8.4 s, first token 0.9 s, $0.027".
+    public static func spoken(_ r: UsageRecord) -> String {
+        let u = r.usage
+        if r.partial, u.output == 0 {
+            return "tokens not reported, \(InspectorWords.took(ms: r.wallMs)), \(cost(r))"
+        }
+        var parts = ["\(UsageWords.count(UsageWords.read(u))) input tokens"]
+        if u.cacheRead > 0 { parts.append("\(UsageWords.count(u.cacheRead)) cached") }
+        parts.append("\(UsageWords.count(u.output)) output tokens")
+        if let reasoning = u.reasoning, reasoning > 0 {
+            parts.append("\(UsageWords.count(reasoning)) reasoning")
+        }
+        parts.append(InspectorWords.took(ms: r.wallMs))
+        if let ttft = r.ttftMs { parts.append("first token \(InspectorWords.took(ms: ttft))") }
+        if let miss = r.cacheMiss {
+            parts.append("missed the cache: \(UsageWords.missReason(miss))")
+        }
+        parts.append(cost(r))
+        return parts.joined(separator: ", ")
     }
 
     /// "1.2K · 48K cached · 900 to cache", or "not reported".

@@ -17,12 +17,15 @@ extension EnvironmentValues {
 }
 
 /// The Usage screen, the `usage` route (ui-spec 6.13): a page head `header` high with the
-/// sidebar toggle, "Usage" and the range, then a column of at most 880: the import banner,
-/// the totals, the chart, the filters, the table and the foot; or a session's drill-down
-/// in place. Esc closes the drill-down, then leaves the page through `onExit`.
+/// sidebar toggle, "Usage", the range and "Export…", then a column of at most 880: the
+/// import banner, the tiles, the chart, Where it went (and When you work for Year and
+/// All), Cache health, the filters, the table and the foot; or a session's drill-down in
+/// place. Esc closes the drill-down, then undoes a narrowing, then leaves the page through
+/// `onExit`.
 ///
-/// Cheap by rule: no timers, no implicit animation; the chart is one `Canvas` whose
-/// geometry is kept until the data, the width or the metric changes.
+/// Cheap by rule: no timers, no implicit animation; each chart is one `Canvas` whose
+/// geometry is kept until what it shows or its width changes. The bars' entrance is the
+/// one animation, and it ends.
 struct UsageView: View {
     let model: UsageModel
     let onExit: () -> Void
@@ -42,10 +45,14 @@ struct UsageView: View {
         .onAppear { model.appeared() }
         .onDisappear { model.disappeared() }
         .onExitCommand {
-            if model.session != nil { model.closeDrillDown() } else { onExit() }
+            if model.session != nil {
+                model.closeDrillDown()
+            } else if !model.undoNarrow() {
+                onExit()
+            }
         }
         .lowSheet(isPresented: $model.pricesOpen) { UsagePricesSheet(model: model) }
-        .transaction { $0.animation = nil }
+        .transaction { if !$0[UsageGrowKey.self] { $0.animation = nil } }
     }
 
     private var sidebar: Binding<Bool>? {
@@ -138,6 +145,9 @@ struct UsageHead: View {
                 selection: Binding(
                     get: { model.rangeShown ?? .unknown }, set: { model.setRange($0) }),
                 segments: UsageModel.ranges.map { Segment($0, UsageWords.range($0)) })
+            if model.canExport {
+                LowButton(UsageWords.export, size: .small) { UsageExport.run(model) }
+            }
         }
         .padding(.horizontal, Tokens.Space.sp16)
         .frame(height: look.size.header)
@@ -179,6 +189,8 @@ struct UsagePage: View {
             }
             UsageTotalsCard(model: model)
             UsageChartCard(model: model)
+            UsageInsights(model: model)
+            if let health = model.cacheHealth { UsageCacheCard(health: health) }
             UsageFilters(model: model)
             UsageTable(model: model)
             UsageFoot(model: model)
