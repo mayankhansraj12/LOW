@@ -124,6 +124,19 @@ struct WiringTests {
         #expect(host.fake.params(of: "session.diff").first?["path"] == "src/lexer.rs")
     }
 
+    @Test("the live step's to-do chip opens the inspector on the Plan tab")
+    func planFromTheTranscript() async throws {
+        let (_, app, model) = try await app()
+        app.setInspectorTab(.context)
+        model.inspector.show(.context)
+        #expect(!app.window.inspectorOpen)
+        model.transcript.showPlan()
+        #expect(model.transcript.request == nil)
+        #expect(app.window.inspectorOpen)
+        #expect(app.window.tab(for: id) == .plan)
+        #expect(model.inspector.tab == .plan)
+    }
+
     @Test("a mention and a suggestion go into the composer, which takes focus")
     func composerFromTheTranscript() async throws {
         let (host, model) = try await attached()
@@ -405,6 +418,16 @@ struct WiringTests {
         #expect(model.transcript.toolSteps == .open)
         #expect(AppModel.toolSteps(nil) == .grouped)
         #expect(AppModel.toolSteps("grouped") == .grouped)
+    }
+
+    @Test("Motion comes from config.toml at start and from Settings after")
+    func motionSetting() async throws {
+        let config: JSONValue = ["app": ["motion": "reduced"]]
+        let (_, app, _) = try await app(config: config)
+        #expect(app.motionSetting == "reduced")
+        await app.settings.load()
+        await app.settings.change("app.motion", to: "balanced")
+        #expect(app.motionSetting == "balanced")
     }
 
     // MARK: 7. The terminal view's end

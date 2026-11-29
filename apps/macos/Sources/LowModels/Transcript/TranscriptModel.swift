@@ -701,6 +701,12 @@ import Observation
         request = .compose(text: text, plan: plan)
     }
 
+    /// The live step's "2 of 5" chip: the plan in the inspector's Plan tab (plan-frontier
+    /// 3.2).
+    public func showPlan() {
+        request = .showPlan
+    }
+
     /// Take the request, once.
     @discardableResult
     public func takeRequest() -> TranscriptRequest? {
@@ -719,6 +725,9 @@ import Observation
 public struct TodoChip: Hashable, Sendable {
     public var at: Int
     public var count: Int
+
+    /// "2 of 5".
+    public var words: String { "\(at) of \(count)" }
 
     public init?(_ todos: [Todo]) {
         guard let (at, count) = TranscriptSteps.todoChip(todos) else { return nil }
@@ -749,6 +758,8 @@ public enum TranscriptRequest: Hashable, Sendable {
     /// A new session's suggestion: this text in the composer, not sent; `plan` also
     /// switches to Plan mode (6.12).
     case compose(text: String, plan: Bool)
+    /// The live step's "2 of 5" chip: the inspector's Plan tab (plan-frontier 3.2).
+    case showPlan
 }
 
 /// A focus stop in the transcript (6.1.3): a row, or a code block inside an assistant

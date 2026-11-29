@@ -37,9 +37,11 @@ struct StepView: View {
                 TranscriptA11y.step(step, meta: model.meta(step), isOpen: open),
                 height: lineHeight, action: { model.toggle(step: step) }
             ) {
+                let chip = step.state.isLive ? model.todoChip : nil
                 StepLine(
-                    step: step, meta: model.meta(step), isOpen: open,
-                    lifted: hovering || step.state.isLive)
+                    step: step, meta: chip == nil ? model.meta(step) : step.meta(), isOpen: open,
+                    lifted: hovering || step.state.isLive, chip: chip,
+                    showPlan: { model.showPlan() })
             }
             if open {
                 VStack(alignment: .leading, spacing: 0) {
@@ -88,13 +90,17 @@ struct StepView: View {
     }
 }
 
-/// The line of a step: the node, the title, the meta and the chevron.
+/// The line of a step: the node, the title, the meta and the chevron. The live step's
+/// to-do chip ("2 of 5") is a button of its own that opens the Plan tab (plan-frontier
+/// 3.2).
 struct StepLine: View {
     let step: TraceStep
     let meta: String
     let isOpen: Bool
     /// Live or hovered: the title in `text`.
     let lifted: Bool
+    var chip: TodoChip?
+    var showPlan: () -> Void = {}
     @Environment(\.look) private var look
 
     var body: some View {
@@ -112,6 +118,22 @@ struct StepLine: View {
                 .foregroundStyle(look.color(.textMuted))
                 .lineLimit(1)
                 .fixedSize()
+            if let chip {
+                Button(action: showPlan) {
+                    Text(chip.words)
+                        .lowFont(.micro, tabular: true)
+                        .foregroundStyle(look.color(.accent))
+                        .padding(.horizontal, Tokens.Space.sp6)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(look.layer(.accentSoft)))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .help("Open the plan")
+                .accessibilityLabel("Open the plan")
+                .accessibilityValue(chip.words)
+            }
             Spacer(minLength: 0)
             DisclosureChevron(isOpen: isOpen, inherit: true)
                 .foregroundStyle(look.color(.textDisabled))

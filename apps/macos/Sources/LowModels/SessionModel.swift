@@ -194,6 +194,9 @@ public enum AttachState: Equatable, Sendable {
         case .compose(let text, let plan):
             if !composer.fillIfEmpty(text) { composer.insertText(text) }
             if plan { composer.setMode(.plan) }
+        case .showPlan:
+            inspector.show(.plan)
+            onOpenInspector?(.plan)
         }
     }
 
