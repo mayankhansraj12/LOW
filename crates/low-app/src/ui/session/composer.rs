@@ -307,6 +307,9 @@ struct Walk {
     at: Option<usize>,
     /// The pass this composer was last drawn in.
     pass: Option<u64>,
+    /// Send and Stop were shown last frame: one that comes in morphs in (1.7 #5).
+    send_shown: bool,
+    stop_shown: bool,
 }
 
 fn walk_id(text_id: Id) -> Id {
@@ -513,10 +516,15 @@ pub fn composer_area(
     let (fill, outline) = if !enabled {
         (egui::Color32::TRANSPARENT, c.border_subtle)
     } else if has_focus {
-        (c.surface, c.border_strong)
+        (c.raised, c.border_strong)
     } else {
-        (c.surface, c.border)
+        (c.raised, c.border)
     };
+    // Raised (plan-frontier 1.5): a light shadow, the fill, and a hairline highlight on
+    // the top edge; on focus a 3 pt glow ring grows in over `fast_ms` (5.1).
+    if enabled {
+        p.add(look.shadow(theme::Elevation::Raised).as_shape(rect, r));
+    }
     p.rect(
         rect,
         r,
@@ -524,6 +532,29 @@ pub fn composer_area(
         Stroke::new(border, outline),
         StrokeKind::Inside,
     );
+    if enabled {
+        let inset = t.radius.xl;
+        p.hline(
+            (rect.left() + inset)..=(rect.right() - inset),
+            rect.top() + border + 0.5,
+            Stroke::new(1.0, c.highlight),
+        );
+    }
+    let glow = crate::ui::motion::Motion::fade(
+        &ctx,
+        id.with("low-glow"),
+        has_focus && enabled,
+        t.motion.fast_ms,
+    );
+    if glow > 0.0 {
+        let w = 3.0 * glow;
+        p.rect_stroke(
+            rect.expand(w / 2.0),
+            theme::corner(t.radius.xl + w / 2.0),
+            Stroke::new(w, c.glow.gamma_multiply(glow)),
+            StrokeKind::Middle,
+        );
+    }
     // Allow everything: a 2 pt `warning` rail on the box's top edge (plan-frontier 3.1.3).
     if state.mode == PermissionMode::AllowAll {
         let inset = t.radius.xl;
@@ -686,14 +717,20 @@ pub fn composer_area(
             .layout(Layout::right_to_left(Align::Center)),
     );
     right.spacing_mut().item_spacing.x = t.space.sp6;
+    // A button that comes in morphs in: it fades in from 0.9 of its size (1.7 #5). Not
+    // when the composer itself has just come on screen.
+    let send_in = send.is_some() && !walk.send_shown && !shown_again;
+    let stop_in = stop && !walk.stop_shown && !shown_again;
+    walk.send_shown = send.is_some();
+    walk.stop_shown = stop;
     if let Some(send) = send {
-        let resp = square(&mut right, &look, Square::Send(send));
+        let resp = square(&mut right, &look, Square::Send(send), send_in);
         if resp.clicked() {
             submit = true;
             ctx.memory_mut(|m| m.request_focus(id));
         }
     }
-    if stop && square(&mut right, &look, Square::Stop).clicked() {
+    if stop && square(&mut right, &look, Square::Stop, stop_in).clicked() {
         sink.send(Op::Interrupt);
     }
 
@@ -907,13 +944,14 @@ fn queued_height(state: &AppState) -> f32 {
     rows + more
 }
 
-/// The Send and Stop buttons: `control` square, radius `r.sm` (ui-spec.md 5.17).
+/// The Send and Stop buttons: `control` square, radius `r.sm` (ui-spec.md 5.17). Send
+/// fills `primary`.
 enum Square {
     Send(format::SendButton),
     Stop,
 }
 
-fn square(ui: &mut Ui, look: &Look, kind: Square) -> Response {
+fn square(ui: &mut Ui, look: &Look, kind: Square, appeared: bool) -> Response {
     let t = look.tokens();
     let c = look.colors();
     let side = look.size.control;
@@ -921,10 +959,19 @@ fn square(ui: &mut Ui, look: &Look, kind: Square) -> Response {
         Square::Send(s) => s.enabled,
         Square::Stop => true,
     } && ui.is_enabled();
-    let (rect, resp) = allocate(ui, vec2(side, side), sense(enabled), None);
+    let (hit, resp) = allocate(ui, vec2(side, side), sense(enabled), None);
     let st = state(ui, &resp, enabled, None);
-    if ui.is_rect_visible(rect) {
-        let p = painter(ui);
+    // Coming in: a cross-fade from 0.9 of its size over `base_ms` on `enter` (1.7 #5).
+    let morph = resp.id.with("low-morph");
+    let curve = low_view::motion::Curve::enter();
+    if appeared {
+        crate::ui::motion::Motion::tween(ui.ctx(), morph, 0.0, 0, curve);
+    }
+    let k = crate::ui::motion::Motion::tween(ui.ctx(), morph, 1.0, t.motion.base_ms, curve);
+    let rect = egui::Rect::from_center_size(hit.center(), hit.size() * (0.9 + 0.1 * k));
+    if ui.is_rect_visible(hit) {
+        let mut p = painter(ui);
+        p.multiply_opacity(k);
         let r = theme::corner(t.radius.sm);
         let icon = t.size.fixed.icon;
         match &kind {
@@ -934,14 +981,14 @@ fn square(ui: &mut Ui, look: &Look, kind: Square) -> Response {
             }
             Square::Send(_) => {
                 let fill = if st.pressed {
-                    c.accent_pressed
+                    crate::ui::motion::mix(c.primary, c.background, 0.24)
                 } else if st.hovered {
-                    c.accent_hover
+                    crate::ui::motion::mix(c.primary, c.background, 0.12)
                 } else {
-                    c.accent
+                    c.primary
                 };
                 p.rect_filled(rect, r, fill);
-                icons::paint(&p, Icon::ArrowUp, rect.center(), icon, c.on_accent);
+                icons::paint(&p, Icon::ArrowUp, rect.center(), icon, c.on_primary);
             }
             Square::Stop => {
                 p.rect_filled(rect, r, c.overlay);
@@ -960,7 +1007,7 @@ fn square(ui: &mut Ui, look: &Look, kind: Square) -> Response {
             }
         }
         if st.ring {
-            focus_ring(&p, rect, t.radius.sm, look);
+            focus_ring(&p, hit, t.radius.sm, look);
         }
     }
     let (name, tip, keys) = match &kind {
