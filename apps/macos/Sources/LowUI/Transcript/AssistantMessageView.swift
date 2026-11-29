@@ -24,7 +24,7 @@ struct AssistantMessageView: View {
         )
         .modifier(InkEdge(streaming: cell.streaming && edge))
         .accessibility(
-                TranscriptA11y.assistant(MarkdownText.plain(cell.blocks)), grouping: .contain)
+            TranscriptA11y.assistant(MarkdownText.plain(cell.blocks)), grouping: .contain)
     }
 }
 
@@ -124,7 +124,9 @@ struct InkEdge: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.height
+            } action: { height in
                 guard shown, height != edge else {
                     edge = height
                     return

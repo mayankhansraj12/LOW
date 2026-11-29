@@ -243,8 +243,11 @@ public enum TranscriptRow: Hashable, Sendable, Identifiable {
         case .cell(let index): index
         case .group(let group): group.cells.lowerBound
         case .step(let step):
-            if case .note(let note) = step.narration { min(note, step.cells.first ?? note) }
-            else { step.cells.first ?? step.key }
+            if case .note(let note) = step.narration {
+                min(note, step.cells.first ?? note)
+            } else {
+                step.cells.first ?? step.key
+            }
         }
     }
 

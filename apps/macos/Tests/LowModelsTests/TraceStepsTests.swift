@@ -74,7 +74,8 @@ struct TraceStepsTests {
 
     @Test("titles are first sentences, cut at a word; the chip counts the to-do in progress")
     func titles() {
-        #expect(TranscriptSteps.stepTitle("Checking the lexer. Then tests.") == "Checking the lexer")
+        #expect(
+            TranscriptSteps.stepTitle("Checking the lexer. Then tests.") == "Checking the lexer")
         #expect(TranscriptSteps.stepTitle("Is it `peek()`? Maybe.") == "Is it peek()?")
         #expect(TranscriptSteps.stepTitle("Reading src/lib.rs now") == "Reading src/lib.rs now")
         #expect(TranscriptSteps.stepTitle("Plan:\nfirst this") == "Plan")
