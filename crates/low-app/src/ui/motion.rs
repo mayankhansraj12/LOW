@@ -53,6 +53,10 @@ pub struct Motion {
     last_live: Live,
     /// `end_frame` runs: the shell schedules the frames.
     driven: bool,
+    /// The animation clock ([`Motion::clock`]) and the pass it was last moved in.
+    clock: f64,
+    clock_pass: Option<u64>,
+    dt: f32,
 }
 
 fn id() -> Id {
@@ -72,6 +76,36 @@ impl Motion {
                 m.ambient.clear();
             }
             f(m)
+        })
+    }
+
+    /// The animation clock, in seconds: it moves once a pass by the frame's time (egui's
+    /// `stable_dt`, or the predicted one when the input's clock stood still), at most
+    /// [`MAX_FRAME`]. Every motion here is timed by it, so a transition always ends however
+    /// the input's clock behaves.
+    pub fn clock(ctx: &Context) -> f64 {
+        Self::tick(ctx).0
+    }
+
+    /// How far the animation clock moved this pass.
+    pub fn dt(ctx: &Context) -> f32 {
+        Self::tick(ctx).1
+    }
+
+    fn tick(ctx: &Context) -> (f64, f32) {
+        let (stable, predicted) = ctx.input(|i| (i.stable_dt, i.predicted_dt));
+        Self::with(ctx, |m| {
+            if m.clock_pass != Some(m.pass) {
+                let dt = if stable > 0.0 { stable } else { predicted };
+                m.dt = if m.clock_pass.is_none() {
+                    0.0
+                } else {
+                    dt.clamp(0.0, MAX_FRAME)
+                };
+                m.clock += f64::from(m.dt);
+                m.clock_pass = Some(m.pass);
+            }
+            (m.clock, m.dt)
         })
     }
 
@@ -176,7 +210,7 @@ impl Motion {
         ms: u32,
         curve: Curve,
     ) -> f32 {
-        let now = ctx.input(|i| i.time);
+        let now = Self::clock(ctx);
         let tier = tier(ctx);
         let key = id.with("low-tween");
         let mut st = ctx
@@ -230,6 +264,7 @@ impl Motion {
         settle: Settle,
     ) -> f32 {
         let key = id.with("low-spring");
+        let dt = Self::dt(ctx);
         let pass = ctx.cumulative_pass_nr();
         let mut st = ctx
             .data(|d| d.get_temp::<SpringAnim>(key))
@@ -240,7 +275,6 @@ impl Motion {
         if !tier(ctx).transitions() {
             st.s = SpringState::at(target);
         } else if st.pass != pass {
-            let dt = ctx.input(|i| i.stable_dt);
             step(&mut st.s, spring, target, dt, settle);
         }
         st.pass = pass;
