@@ -223,7 +223,20 @@ public struct SessionListRow: View {
         .padding(.leading, Tokens.Space.sp6)
         .padding(.trailing, Tokens.Space.sp8)
         .frame(height: look.size.sessionRow)
+        .overlay(alignment: .leading) {
+            // Selected: a 2 pt `accent` rail at the row's left edge (plan-frontier 5.1;
+            // egui `SELECTED_RAIL`).
+            if isSelected {
+                RoundedRectangle(cornerRadius: SessionListRow.rail / 2)
+                    .fill(look.color(.accent))
+                    .frame(width: SessionListRow.rail)
+                    .accessibilityHidden(true)
+            }
+        }
     }
+
+    /// The width of the selected row's `accent` rail.
+    static let rail: CGFloat = 2
 }
 
 extension SessionListRow {
