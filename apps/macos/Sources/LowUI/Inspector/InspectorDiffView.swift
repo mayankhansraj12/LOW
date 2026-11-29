@@ -106,7 +106,7 @@ struct InspectorDiffView: View {
 
     private func bar(open: Bool) -> some View {
         let showActions = (barHovered || barFocused || isFocused) && !isQueued
-        return HStack(spacing: Tokens.Space.sp6) {
+        return ZStack(alignment: .trailing) {
             Button {
                 model.toggleOpen(path, hunk)
             } label: {
@@ -117,7 +117,6 @@ struct InspectorDiffView: View {
                             .animation(look.animation(.fast), value: open)
                             .foregroundStyle(look.color(.textMuted))
                         Text(hunk.label)
-                            .layoutPriority(1)
                             .lowFont(.codeSmall, weight: .medium)
                             .foregroundStyle(
                                 look.color(state.isHovered || isFocused ? .text : .textMuted)
@@ -128,8 +127,12 @@ struct InspectorDiffView: View {
                             .lowFont(.codeSmall, tabular: true)
                             .foregroundStyle(look.color(.quiet))
                             .lineLimit(1)
+                            .fixedSize()
                         Spacer(minLength: Tokens.Space.sp4)
+                        // The bar's buttons take the status's place on hover and focus.
                         status
+                            .fixedSize()
+                            .opacity(showActions ? 0 : 1)
                     }
                     .padding(.leading, Tokens.Space.sp8)
                     .padding(.trailing, Tokens.Space.sp4)
@@ -153,7 +156,23 @@ struct InspectorDiffView: View {
                     Task { await model.revertHunk(path, hunk) }
                 }
             }
+            .fixedSize()
+            .padding(.leading, Tokens.Space.sp16)
             .padding(.trailing, Tokens.Space.sp6)
+            .frame(maxHeight: .infinity)
+            .background {
+                // Over the label's end, fading in from the left.
+                ZStack {
+                    look.color(.surface)
+                    if isFocused { look.layer(.selected) } else { look.layer(.hover) }
+                }
+                .mask(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0), .init(color: .black, location: 0.15),
+                        ],
+                        startPoint: .leading, endPoint: .trailing))
+            }
             .opacity(showActions ? 1 : 0)
             .allowsHitTesting(showActions)
             .animation(look.animation(.micro), value: showActions)

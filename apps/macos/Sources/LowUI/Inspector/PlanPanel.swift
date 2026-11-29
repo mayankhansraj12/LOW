@@ -255,12 +255,12 @@ struct TodoRow: View {
         let done = todo.status == .done
         return VStack(spacing: 0) {
             Rectangle()
-                .fill(look.color(rail.aboveDone ? .successQuiet : .borderSubtle))
+                .fill(look.color(rail.aboveDone ? .successQuiet : .border))
                 .frame(width: 1, height: max(0, center - gap))
                 .opacity(rail.above ? 1 : 0)
             Color.clear.frame(width: 1, height: gap * 2)
             Rectangle()
-                .fill(look.color(done ? .successQuiet : .borderSubtle))
+                .fill(look.color(done ? .successQuiet : .border))
                 .frame(width: 1)
                 .frame(maxHeight: .infinity)
                 .opacity(rail.below ? 1 : 0)

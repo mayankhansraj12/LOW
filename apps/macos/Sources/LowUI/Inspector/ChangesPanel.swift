@@ -82,7 +82,9 @@ struct ChangesPanel: View {
                         Text(model.reviewSummary)
                             .lowFont(.small, weight: .medium, tabular: true)
                             .foregroundStyle(look.color(state.isHovered ? .textStrong : .text))
-                            .lineLimit(1)
+                            // Narrow, the line wraps rather than losing its comments.
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                             .contentTransition(.numericText())
                         LowIcon(.arrowDown, size: .mini)
                             .foregroundStyle(look.color(.textMuted))
@@ -90,7 +92,7 @@ struct ChangesPanel: View {
                             .offset(y: state.isPressed && !look.reducesMotion ? 2 : 0)
                     }
                     .padding(.horizontal, Tokens.Space.sp6)
-                    .frame(height: look.scaled(26))
+                    .frame(minHeight: look.scaled(26))
                     .paint(
                         RowLook.appearance(state: state, highContrast: look.palette.highContrast),
                         corner: Tokens.Radius.sm
@@ -118,7 +120,7 @@ struct ChangesPanel: View {
         }
         .padding(.leading, Tokens.Space.sp6)
         .padding(.trailing, Tokens.Space.sp8)
-        .frame(height: look.scaled(40))
+        .frame(minHeight: look.scaled(40))
         .overlay(alignment: .bottom) { CardDivider() }
     }
 
@@ -248,6 +250,7 @@ struct ChangesPanel: View {
                 .foregroundStyle(look.color(.quiet))
                 .lineLimit(1)
                 .truncationMode(.head)
+                .layoutPriority(-1)
         }
         .padding(.horizontal, Tokens.Space.sp12)
         .frame(height: look.scaled(44))
