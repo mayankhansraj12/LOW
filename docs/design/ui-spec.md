@@ -1678,7 +1678,7 @@ One line under the composer, `status_line` high, as wide as the column, side pad
 | Phase | Glyph | Text (`text`) | Then, in `text_muted` |
 |---|---|---|---|
 | Idle, nothing sent yet | none | n/a | Enter to send · Shift+Enter for a new line · / for commands · @ for files |
-| Idle, after a turn | none | n/a | Last turn 0:42 · read 8.1K tok, 7.9K from cache · wrote 412 tok |
+| Idle, after a turn | none | n/a | Last turn 0:42 · input 8.1K · output 412 · 97 % cached |
 | Loading a local model | working indicator | Loading bonsai-2.5-27b | · needs 7.9 of 10.6 GB |
 | Reading (local) | working indicator | Reading 4.1K of 8.1K tok | · 128 tok/s · about 31 s left |
 | Reading (cloud) | working indicator | Waiting for the model | · 0:03 |
@@ -1697,7 +1697,7 @@ and "stops". The working indicator (5.9) is the mark at 16, its dot in `accent`;
 reduced tier, the stepped `spinner` glyph at 14. Times count from `phase_since`; the label
 changes once a second.
 
-**Right side.** For a local model with known speeds: "read 118 tok/s · wrote 12.4 tok/s".
+**Right side.** For a local model with known speeds: "input 118 tok/s · output 12.4 tok/s".
 For a metered model: the session's cost, "$0.042", with " +" when some of its requests
 have no price ("$0.042 +"), or "no price" when none had one. For a ChatGPT plan: "ChatGPT
 plan". A host that does not send `Status.billing`: the cost when there is one, as before.
@@ -1788,8 +1788,10 @@ While a reply streams, its text is laid out at most 30 times a second and an ink
 ms after the stream ends (3.8, #6). There is no caret. The last block of a
 finished turn is followed by a line 24 high: a small `copy` icon button ("Copy reply",
 which copies the reply's markdown) and, for the latest turn, its cost in `small`
-`text_muted`: "0:42 · read 8.1K tok, 7.9K from cache · wrote 412 tok", plus "· $0.012"
-for a cloud model. The line's height is always there, so nothing shifts on hover; for
+`text_muted`: "0:42 · input 8.1K · output 412 · 97 % cached" (the cached share when the
+turn read any of its input from the cache, or the engine counted it), plus "· $0.012" for
+a cloud model. Tokens are always input, output and cached, never read or written; the
+words are `low_view::format::turn_foot`, checked in `usage-format.json` `turn_words`. The line's height is always there, so nothing shifts on hover; for
 earlier turns the button shows on hover or focus.
 
 **Reasoning** (level 4 of 5.20). A disclosure row `tool_row` high: the `thought` icon and a
@@ -2395,15 +2397,15 @@ Pins
 - Card "Model": the name in `ui_strong`; a quiet chip with the provider; the effort. For a
   local model: a state chip ("Ready", "Loading", "Stopped", "Could not load"); a line in
   `small` `text_muted`, "port 51234 · 64K context · q8_0 KV cache"; the memory-fit bar
-  (5.10); "Reads 118 tok/s" and "Writes 12.4 tok/s"; "1 other session is waiting for this
+  (5.10); "Input 118 tok/s" and "Output 12.4 tok/s"; "1 other session is waiting for this
   model" when that is so; buttons "Open the model manager" and a ghost "Stop model". For a
   cloud model: where the key comes from ("Key in the keychain"), the window LOW uses, and
   the session's cost.
 - Disclosure "Server log" (local models): the last 50 lines in `code_small` `text_muted`
   on a `surface` card at most 240 high, and a ghost button "Open the log file".
-- Card "This session": rows of label and value: turns; requests; tokens read, with how
-  many came from cache and how many were written to it ("48.9K · 48K from cache · 0.9K
-  written to cache"); tokens written; reasoning tokens, when above 0; time spent reading,
+- Card "This session": rows of label and value: turns; requests; "Input tokens", with the
+  part the cache served ("48.9K · 48K cached"); "Output tokens"; "Cache writes" and
+  "Reasoning tokens", when above 0 (`low_view::format::token_facts`); time spent reading,
   writing and in tools; cost, in the words of 7.9 by who pays (`Status.billing`: "$0.042",
   "$0.042 · 3 requests have no price", "No price for this model", "Included in your
   ChatGPT plan", "Local"); price ("$4 in / $20 out per million tokens · as of 29 Nov
@@ -2948,7 +2950,7 @@ installed model (padding 16, 12 between its parts):
   "would use 3.1 of 10.6 GB at 64K context".
 - Running: the memory-fit bar (5.10). Stopped: the thin plan bar.
 - Running: under a `border_subtle` line, three facts side by side, each a label in `micro`
-  `text_muted` over a value in `ui_medium`: "Reads 118 tok/s", "Writes 12.4 tok/s",
+  `text_muted` over a value in `ui_medium`: "Input 118 tok/s", "Output 12.4 tok/s",
   "Sessions 2 · 1 waiting".
 
 "Stop" on a model that sessions are using asks first, in a popover: "2 sessions use this
@@ -3453,6 +3455,7 @@ within 0.001).
 | Assemble | 0–1.10 s | 910 dots as circles. Pitch `min(w / 90, h / 40)`, so the mark is at most 520 pt wide. Each dot grows from 0.4 to 1.0 of its radius and fades in; colour `text_disabled` to `text_strong` |
 | Lock | 1.10–1.35 s | Radii grow until the gaps close, and the matrix cross-fades to the solid vector mark over 200 ms; the hole gives one ring pulse in `accent` |
 | Dock | 1.35–1.85 s | Mark and wordmark move and scale on `gentle` to the sidebar's brand row; the interface fades in beneath over 300 ms |
+| Hand-off | 1.85–2.00 s | Landed exactly on the brand row's lockup, the overlay holds while the row draws its own beneath (30 ms, a frame or two), then the overlay's copy fades out over 120 ms; nothing jumps or flashes |
 
 - The intro's first frame is the app's first frame; the host connection and the session
   index load behind it. It never delays readiness by more than its length. A click or a
@@ -3460,10 +3463,23 @@ within 0.001).
 - `[app] intro`: `"always"` (default: every cold launch, never on reopening a window),
   `"once"`, `"never"`. Reduced tier: a 200 ms fade of the still mark. Low-memory mode:
   nothing.
+- The dock lands on the brand row's laid-out frame, not on a guess of it. The path is the
+  shared `gentle` spring (`low_view::motion`), which has not quite settled after 500 ms
+  (about 0.6 % short): that rest is spread evenly along the way, so the lockup ends exactly
+  on the row's lockup, at its size, with no last-frame jump.
+- macOS: `LowUI/Shell/LaunchOverlay.swift`. The sidebar's `BrandRow` reports its lockup's
+  frame (`LaunchStage.dockFrame`) in the content view's coordinates; the overlay has AppKit
+  convert it into its own (so the toolbar, the safe areas and the sidebar's width are
+  whatever they are), and the dock is spring keyframes pinned to land on it within half a
+  point. A closed sidebar clears the frame (`onDisappear`), so it is never a stale target;
+  without a frame the lockup fades where it is. The layers run on the render server.
 - egui: `crates/low-app/src/ui/intro.rs`, painted as an overlay through the scheduler
-  (`Cause::Intro`). macOS: `LowUI/Shell/LaunchOverlay.swift`, a `Canvas` in a
-  `TimelineView(.animation)` that exists only while the intro runs, then
-  `matchedGeometryEffect` into the brand row.
+  (`Cause::Intro`), landing on the brand row's rect of the frame before, with the same
+  hand-off: the row's own mark is hidden until the hand-off's first frame, then drawn
+  beneath while the copy fades. The self-test's `launch_ms` (10.5) includes the 150 ms
+  hand-off.
+- A session that is working at launch may light its working indicator during the hand-off;
+  it fades in with the interface beneath, and nothing else waits for the launch.
 - `--self-test` skips the intro except in its `launch` case (10.5).
 
 **The terminal** (`crates/low-tui/src/intro.rs`, the 1x map, 30 frames a second, 60 frames;
@@ -3474,7 +3490,7 @@ the alternate screen already entered):
 | Assemble | 0–1.20 s | 219 dots leave the four corners and spiral in, each `·` below half way, `•` below 0.9, `●` after, with two trailing `·`; `text_disabled` to `text_muted` to `text` (with 16 colours: dim, normal, bold) |
 | Lock | 1.20–1.45 s | The mark steps from `text_muted` to `text_strong`; the hole's ring lights in `accent` |
 | Dock | 1.45–1.90 s | The mark travels to the header's place while shrinking, drawn on a Braille canvas (2 x 4 sub-dots a cell); "low" types in beside it |
-| Reveal | 1.90–2.00 s | The interface appears dim, then normal; the main loop takes over and no timer is left |
+| Reveal | 1.90–2.00 s | The interface appears dim, then normal; the header's mark, which the dock landed on its exact cells and colours, is never dimmed, so it stays steady; the main loop takes over and no timer is left |
 
 - Any key ends it at once on its last frame: Esc, Enter and Space are consumed; any other
   key and a paste go on to the composer, so typing is never lost. A resize ends it.
@@ -4447,7 +4463,7 @@ with the app that changes. Everything else here is what both apps do already.
 | Rewinding with a draft in the composer (6.10) | The rewound message goes back into the composer only when it is empty; otherwise the draft stays and a toast titled "Your draft was kept", with the message's first line, offers "Insert the old message". |
 | Queued message (5.17) | Its remove button is named "Take back" (8.3, D9). |
 | Machine line (6.5) | "16 GB memory · Apple M5 · 10.6 GB usable for models": installed memory in whole GB; then "· llama.cpp b6123" when the host reports the server's version (`server_version` of `models.overview`'s machine). Nothing else about llama.cpp when it is found; the warning row when it is not. |
-| Model inspector tab, "Tokens read" (6.1.5) | Everything the model read: input, cache reads and cache writes (`Usage::prompt_total`), then "· {n} from cache". |
+| Model inspector tab, "Input tokens" (6.1.5) | All the input the model took: uncached input, cache reads and cache writes (`Usage::prompt_total`), then "· {n} cached". |
 | Context categories (6.1.5, 5.18) | System prompt, Tool definitions, Memory and summary, Pinned notes, Your messages, Replies, Reasoning, Tool results, Images. |
 | Status line (5.18) | Its accessible name is the "Text" column ("Waiting for your approval"); the rest is its value (8.3). |
 | Open elsewhere (6.11) | "It is in use by {program} (process {pid})." where {program} is "low in a terminal" (the lock says `terminal`, or from older versions `interactive` or `headless`), "the LOW app" (`app`), or "another LOW process" (anything else, or nothing). |
