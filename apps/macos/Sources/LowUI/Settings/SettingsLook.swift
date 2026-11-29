@@ -31,14 +31,19 @@ extension Palette {
             let borderStrong = rgb(wire.borderStrong), let textStrong = rgb(wire.textStrong),
             let textDisabled = rgb(wire.textDisabled), let accentHover = rgb(wire.accentHover),
             let accentPressed = rgb(wire.accentPressed), let onAccent = rgb(wire.onAccent),
-            let onError = rgb(wire.onError)
+            let onError = rgb(wire.onError), let quiet = rgb(wire.quiet),
+            let errorQuiet = rgb(wire.errorQuiet), let warningQuiet = rgb(wire.warningQuiet),
+            let successQuiet = rgb(wire.successQuiet), let diffAddQuiet = rgb(wire.diffAddQuiet),
+            let diffDelQuiet = rgb(wire.diffDelQuiet), let primary = rgb(wire.primary),
+            let onPrimary = rgb(wire.onPrimary), let raised = rgb(wire.raised)
         else { return nil }
         guard let hover = layer(wire.hover), let pressed = layer(wire.pressed),
             let selected = layer(wire.selected), let accentSoft = layer(wire.accentSoft),
             let successSoft = layer(wire.successSoft), let warningSoft = layer(wire.warningSoft),
             let errorSoft = layer(wire.errorSoft), let diffAddBg = layer(wire.diffAddBg),
             let diffDelBg = layer(wire.diffDelBg), let scrim = layer(wire.scrim),
-            let shadow = layer(wire.shadow)
+            let shadow = layer(wire.shadow), let highlight = layer(wire.highlight),
+            let glow = layer(wire.glow)
         else { return nil }
         self.init(
             base: Colors(
@@ -50,11 +55,13 @@ extension Palette {
             sidebar: sidebar, overlay: overlay, userBubble: userBubble,
             borderSubtle: borderSubtle, borderStrong: borderStrong, textStrong: textStrong,
             textDisabled: textDisabled, accentHover: accentHover, accentPressed: accentPressed,
-            onAccent: onAccent, onError: onError, hover: hover, pressed: pressed,
-            selected: selected, accentSoft: accentSoft, successSoft: successSoft,
-            warningSoft: warningSoft, errorSoft: errorSoft, diffAddBg: diffAddBg,
-            diffDelBg: diffDelBg, scrim: scrim, shadow: shadow,
-            highContrast: wire.highContrast, dark: wire.dark)
+            onAccent: onAccent, onError: onError, quiet: quiet, errorQuiet: errorQuiet,
+            warningQuiet: warningQuiet, successQuiet: successQuiet, diffAddQuiet: diffAddQuiet,
+            diffDelQuiet: diffDelQuiet, primary: primary, onPrimary: onPrimary, raised: raised,
+            hover: hover, pressed: pressed, selected: selected, accentSoft: accentSoft,
+            successSoft: successSoft, warningSoft: warningSoft, errorSoft: errorSoft,
+            diffAddBg: diffAddBg, diffDelBg: diffDelBg, scrim: scrim, shadow: shadow,
+            highlight: highlight, glow: glow, highContrast: wire.highContrast, dark: wire.dark)
     }
 
     /// The palette of a theme: the one the host resolved, else the built-in one of that

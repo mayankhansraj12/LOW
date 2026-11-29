@@ -426,7 +426,7 @@ mod tests {
     fn classes_take_their_colour_from_the_tokens() {
         let look = Look::new(&low_view::theme::low_dark());
         let c = look.colors();
-        assert_eq!(color(Class::Keyword, &look), c.user);
+        assert_eq!(color(Class::Keyword, &look), c.accent);
         assert_eq!(color(Class::String, &look), c.success);
         assert_eq!(color(Class::Comment, &look), c.thinking);
         assert_eq!(color(Class::Plain, &look), c.code);
@@ -509,7 +509,7 @@ mod tests {
         let (lay, look) = laid("rust", code, true, false);
         assert!(lay.colored);
         let c = look.colors();
-        assert_eq!(color_of(&lay, "fn"), Some(c.user), "keyword");
+        assert_eq!(color_of(&lay, "fn"), Some(c.accent), "keyword");
         assert_eq!(color_of(&lay, "\"hi\""), Some(c.success), "string");
         assert_eq!(color_of(&lay, "// note"), Some(c.thinking), "comment");
         let comment = lay

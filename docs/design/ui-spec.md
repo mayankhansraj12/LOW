@@ -145,12 +145,12 @@ these keeps working and colours the whole app.
 | `border` | Outlines of controls and cards; tracks of progress bars and meters. |
 | `text` | Body text, labels, icons of active controls. |
 | `text_muted` | Secondary text, placeholder text, icons at rest. |
-| `accent` | Primary buttons, the focus ring, links, the selected tab's underline, toggles that are on, running and unread glyphs. |
+| `accent` | The light: the focus ring, links, the selected tab's underline, toggles that are on, running and unread glyphs, the composer's glow. Not a button fill (the primary button is `primary`, 3.3). |
 | `selection` | Selected text, and the selection in the terminal grid. |
-| `user` | The tint of the user's message bubble (through `user_bubble`); the keyword syntax class. |
+| `user` | The tint of the user's message bubble (through `user_bubble`); the function syntax class. |
 | `assistant` | The assistant's prose. |
 | `thinking` | Reasoning text and its row label; comments in code. |
-| `tool` | The verb of a tool row (`read`, `edit`, `bash`); the function syntax class. |
+| `tool` | The verb of a tool row (`read`, `edit`, `bash`), a neutral; the type syntax class. |
 | `success`, `warning`, `error` | Results and notices: glyphs, short status words, and (through the `*_soft` layers) the fill of banners and chips. |
 | `code` | Inline code and the plain text of code blocks and diffs. |
 | `diff_add`, `diff_del` | The `+` and `−` markers and the line-count numbers; through layers, the fill of added and removed lines. |
@@ -160,44 +160,34 @@ Values of the built-in themes:
 
 | Role | `low-dark` | `low-light` | `high-contrast` | `mono` |
 |---|---|---|---|---|
-| `background` | `#15171b` | `#fafaf7` | `#000000` | `#000000` |
-| `surface` | `#1d2026` | `#f0f0ea` | `#101010` | `#111111` |
-| `border` | `#30353f` | `#d4d4cc` | `#ffffff` | `#808080` |
-| `text` | `#d8dbe2` | `#24262b` | `#ffffff` | `#ffffff` |
-| `text_muted` | `#99a0ac` | `#5e6471` | `#d2d2d2` | `#a0a0a0` |
-| `accent` | `#5fbfa6` | `#136f5d` | `#00e5ff` | `#ffffff` |
-| `user` | `#8fb8ff` | `#2563c9` | `#ffff00` | `#ffffff` |
-| `assistant` | `#d8dbe2` | `#24262b` | `#ffffff` | `#ffffff` |
-| `thinking` | `#8d94a3` | `#666c76` | `#bdbdbd` | `#a0a0a0` |
-| `tool` | `#c9a86a` | `#8a5a00` | `#ffb000` | `#ffffff` |
-| `success` | `#6fcf8f` | `#1a7b42` | `#00ff6a` | `#ffffff` |
-| `warning` | `#e6b450` | `#975f00` | `#ffd000` | `#ffffff` |
-| `error` | `#f17d84` | `#c2353f` | `#ff9090` | `#ffffff` |
-| `selection` | `#2b3a4a` | `#d9e8ff` | `#303060` | `#404040` |
-| `code` | `#b8c4d6` | `#3d4452` | `#e0e0ff` | `#ffffff` |
-| `diff_add` | `#6fcf8f` | `#1a7b42` | `#00ff6a` | `#ffffff` |
-| `diff_del` | `#f17d84` | `#c2353f` | `#ff9090` | `#a0a0a0` |
-| `meter_ok` | `#5fbfa6` | `#136f5d` | `#00e5ff` | `#ffffff` |
-| `meter_warn` | `#e6b450` | `#975f00` | `#ffd000` | `#ffffff` |
-| `meter_crit` | `#f17d84` | `#c2353f` | `#ff9090` | `#ffffff` |
+| `background` | `#121218` | `#ffffff` | `#000000` | `#000000` |
+| `surface` | `#1a1a24` | `#f4f4f7` | `#101010` | `#111111` |
+| `border` | `#30303f` | `#d9d9e2` | `#ffffff` | `#808080` |
+| `text` | `#e4e4ec` | `#15151f` | `#ffffff` | `#ffffff` |
+| `text_muted` | `#9c9cb0` | `#5c5c70` | `#d2d2d2` | `#a0a0a0` |
+| `accent` | `#8f9dff` | `#3340c2` | `#00e5ff` | `#ffffff` |
+| `user` | `#a9b4ff` | `#3340c2` | `#ffff00` | `#ffffff` |
+| `assistant` | `#e4e4ec` | `#15151f` | `#ffffff` | `#ffffff` |
+| `thinking` | `#8d8da1` | `#6a6a7e` | `#bdbdbd` | `#a0a0a0` |
+| `tool` | `#a8a8bc` | `#55556a` | `#ffb000` | `#ffffff` |
+| `success` | `#7cc39a` | `#1f7a4a` | `#00ff6a` | `#ffffff` |
+| `warning` | `#d6b06c` | `#8a5a0a` | `#ffd000` | `#ffffff` |
+| `error` | `#e58f95` | `#b83a44` | `#ff9090` | `#ffffff` |
+| `selection` | `#2a2d4a` | `#dfe3ff` | `#303060` | `#404040` |
+| `code` | `#c3c6d8` | `#33384d` | `#e0e0ff` | `#ffffff` |
+| `diff_add` | `#7cc39a` | `#1f7a4a` | `#00ff6a` | `#ffffff` |
+| `diff_del` | `#e58f95` | `#b83a44` | `#ff9090` | `#a0a0a0` |
+| `meter_ok` | `#8f9dff` | `#3340c2` | `#00e5ff` | `#ffffff` |
+| `meter_warn` | `#d6b06c` | `#8a5a0a` | `#ffd000` | `#ffffff` |
+| `meter_crit` | `#e58f95` | `#b83a44` | `#ff9090` | `#ffffff` |
 
-Sixteen of these values differ from `crates/low-view/src/theme.rs` as it is today. They
-are changed so that every text role reaches 4.5 : 1 on every surface it may sit on (3.4).
-The work package that owns `theme.rs` (W0) updates it; the terminal program gets the same
-slightly stronger colours.
-
-| Theme | Role | Was | Now |
-|---|---|---|---|
-| low-dark | `text_muted` | `#8a92a0` | `#99a0ac` |
-| low-dark | `thinking` | `#7d8597` | `#8d94a3` |
-| low-dark | `error`, `diff_del`, `meter_crit` | `#ef6b73` | `#f17d84` |
-| low-light | `text_muted` | `#6b7280` | `#5e6471` |
-| low-light | `accent`, `meter_ok` | `#16806b` | `#136f5d` |
-| low-light | `thinking` | `#7a808c` | `#666c76` |
-| low-light | `success`, `diff_add` | `#1d8a4a` | `#1a7b42` |
-| low-light | `warning`, `meter_warn` | `#a86a00` | `#975f00` |
-| high-contrast | `error`, `diff_del`, `meter_crit` | `#ff4040` | `#ff9090` |
-| high-contrast | `text_muted` | `#c8c8c8` | `#d2d2d2` |
+**Ink, paper and one light.** `low-dark` and `low-light` come from the brand's ink
+`#15151f` (`docs/design/brand/mark.toml`). The dark theme lifts the ink into four steps
+(`sidebar`, `background`, `surface`, `overlay`); the light theme is paper with the ink as its
+text. `accent` is the ink's own hue, lit: the one colour of what is alive (focus, links, a
+running session). Status colours are lower in chroma and drawn small (rules of use, below).
+`tool` is a neutral: a tool's verb is not a warning. Every text role reaches 4.5 : 1 on
+every surface it may sit on (3.4). `high-contrast` and `mono` are unchanged.
 
 `mono` is the theme for `NO_COLOR`. In the app it is a true black-and-white theme with
 these values; `terminal_default` only matters to the terminal program.
@@ -232,6 +222,15 @@ channel = floor(a + (b - a) * t + 0.5)
 | `text_disabled` | mix(`text_muted`, `background`, 0.45) | mix(`text_muted`, `background`, 0.45) | mix(`text_muted`, `background`, 0.3) |
 | `accent_hover` | mix(`accent`, `#ffffff`, 0.14) | mix(`accent`, `#000000`, 0.14) | mix(`accent`, `#ffffff`, 0.14) |
 | `accent_pressed` | mix(`accent`, `#000000`, 0.14) | mix(`accent`, `#000000`, 0.26) | mix(`accent`, `#000000`, 0.14) |
+| `quiet` | mix(`text_muted`, `background`, 0.17) | mix(`text_muted`, `background`, 0.1) | mix(`text_muted`, `background`, 0) |
+| `error_quiet` | mix(`error`, `text_muted`, 0.5) | mix(`error`, `text_muted`, 0.5) | mix(`error`, `text_muted`, 0) |
+| `warning_quiet` | mix(`warning`, `text_muted`, 0.5) | mix(`warning`, `text_muted`, 0.5) | mix(`warning`, `text_muted`, 0) |
+| `success_quiet` | mix(`success`, `text_muted`, 0.5) | mix(`success`, `text_muted`, 0.5) | mix(`success`, `text_muted`, 0) |
+| `diff_add_quiet` | mix(`diff_add`, `text_muted`, 0.45) | mix(`diff_add`, `text_muted`, 0.45) | mix(`diff_add`, `text_muted`, 0) |
+| `diff_del_quiet` | mix(`diff_del`, `text_muted`, 0.45) | mix(`diff_del`, `text_muted`, 0.45) | mix(`diff_del`, `text_muted`, 0) |
+| `primary` | mix(`text`, `#ffffff`, 0.6) | mix(`text`, `#000000`, 0.6) | mix(`text`, `#ffffff`, 0.6) |
+| `on_primary` | mix(`background`, `#000000`, 0) | mix(`background`, `#000000`, 0) | mix(`background`, `#000000`, 0) |
+| `raised` | mix(`surface`, `text`, 0.03) | mix(`background`, `#ffffff`, 0.5) | mix(`surface`, `text`, 0) |
 
 `on_accent` and `on_error` (text and icons on a fill of `accent` or `error`) come from
 `[derive.on]`: take `d = mix(source, #000000, 0.86)`; the result is `d` when
@@ -242,17 +241,26 @@ Resulting values of the built-in themes (the `derived` tables of the token file)
 
 | Role | `low-dark` | `low-light` | `high-contrast` | `mono` |
 |---|---|---|---|---|
-| `sidebar` | `#101215` | `#f1f1ee` | `#000000` | `#000000` |
-| `overlay` | `#282b31` | `#fefefd` | `#1e1e1e` | `#1f1f1f` |
-| `user_bubble` | `#2b3240` | `#dce2e7` | `#2d2d0e` | `#2e2e2e` |
-| `border_subtle` | `#23262d` | `#e7e7e2` | `#ffffff` | `#404040` |
-| `border_strong` | `#666a73` | `#888987` | `#ffffff` | `#a9a9a9` |
-| `text_strong` | `#eff1f3` | `#0e0f11` | `#ffffff` | `#ffffff` |
-| `text_disabled` | `#5e626b` | `#a4a8ad` | `#939393` | `#585858` |
-| `accent_hover` | `#75c8b2` | `#105f50` | `#24e9ff` | `#ffffff` |
-| `accent_pressed` | `#52a48f` | `#0e5245` | `#00c5db` | `#dbdbdb` |
-| `on_accent` | `#0d1b17` | `#ffffff` | `#002024` | `#242424` |
-| `on_error` | `#221212` | `#ffffff` | `#241414` | `#242424` |
+| `sidebar` | `#0e0e13` | `#f6f6f6` | `#000000` | `#000000` |
+| `overlay` | `#262630` | `#ffffff` | `#1e1e1e` | `#1f1f1f` |
+| `user_bubble` | `#2b2c3e` | `#e1e2f2` | `#2d2d0e` | `#2e2e2e` |
+| `border_subtle` | `#21212c` | `#ececf1` | `#ffffff` | `#404040` |
+| `border_strong` | `#6a6a76` | `#85858e` | `#ffffff` | `#a9a9a9` |
+| `text_strong` | `#f4f4f7` | `#08080c` | `#ffffff` | `#ffffff` |
+| `text_disabled` | `#5e5e6c` | `#a5a5b0` | `#939393` | `#585858` |
+| `accent_hover` | `#9fabff` | `#2c37a7` | `#24e9ff` | `#ffffff` |
+| `accent_pressed` | `#7b87db` | `#262f90` | `#00c5db` | `#dbdbdb` |
+| `on_accent` | `#141624` | `#ffffff` | `#002024` | `#242424` |
+| `on_error` | `#201415` | `#ffffff` | `#241414` | `#242424` |
+| `quiet` | `#858596` | `#6c6c7e` | `#d2d2d2` | `#858585` |
+| `error_quiet` | `#c196a3` | `#8a4b5a` | `#ff9090` | `#d0d0d0` |
+| `warning_quiet` | `#b9a68e` | `#735b3d` | `#ffd000` | `#d0d0d0` |
+| `success_quiet` | `#8cb0a5` | `#3e6b5d` | `#00ff6a` | `#d0d0d0` |
+| `diff_add_quiet` | `#8ab1a4` | `#3a6d5b` | `#00ff6a` | `#d4d4d4` |
+| `diff_del_quiet` | `#c495a1` | `#8f4958` | `#ff9090` | `#a0a0a0` |
+| `primary` | `#f4f4f7` | `#08080c` | `#ffffff` | `#ffffff` |
+| `on_primary` | `#121218` | `#ffffff` | `#000000` | `#000000` |
+| `raised` | `#20202a` | `#ffffff` | `#101010` | `#181818` |
 
 | Derived role | Used for |
 |---|---|
@@ -265,6 +273,11 @@ Resulting values of the built-in themes (the `derived` tables of the token file)
 | `text_disabled` | Disabled labels and icons, line numbers in diffs, separators in breadcrumbs. Not for text the user must read. |
 | `accent_hover`, `accent_pressed` | A primary button when hovered and pressed. |
 | `on_accent`, `on_error` | Text and icons on `accent` and `error` fills. |
+| `quiet` | Trace and reasoning text: what the agent did, receding beside the prose (5.19, 5.20). At least 4.5 : 1 on `background` and `surface`. |
+| `error_quiet`, `warning_quiet`, `success_quiet` | The glyphs of failures the agent handled and of other quiet marks: half the way from the status colour to `text_muted`. |
+| `diff_add_quiet`, `diff_del_quiet` | Line counts at rest (`+18 −4`); full colour on hover and in the selected row. |
+| `primary`, `on_primary` | The primary button: paper on ink in dark themes, ink on paper in light ones. |
+| `raised` | The fill of raised surfaces (3.7): the composer, cards, the step being opened. Dark themes lift `surface` a step toward `text`; light ones take paper. |
 
 **Layers** are a base colour at an opacity, drawn over whatever is below. They come from
 `[derive.<profile>.layer]` as `role = [colour, alpha]`:
@@ -276,12 +289,14 @@ Resulting values of the built-in themes (the `derived` tables of the token file)
 | `selected` | `text` | 0.09 | 0.07 | 0.16 |
 | `accent_soft` | `accent` | 0.16 | 0.12 | 0.24 |
 | `success_soft` | `success` | 0.16 | 0.12 | 0.24 |
-| `warning_soft` | `warning` | 0.16 | 0.12 | 0.24 |
-| `error_soft` | `error` | 0.16 | 0.12 | 0.24 |
-| `diff_add_bg` | `diff_add` | 0.16 | 0.14 | 0.24 |
-| `diff_del_bg` | `diff_del` | 0.16 | 0.14 | 0.24 |
+| `warning_soft` | `warning` | 0.10 | 0.07 | 0.24 |
+| `error_soft` | `error` | 0.10 | 0.07 | 0.24 |
+| `diff_add_bg` | `diff_add` | 0.10 | 0.08 | 0.24 |
+| `diff_del_bg` | `diff_del` | 0.10 | 0.08 | 0.24 |
 | `scrim` | `#000000` | 0.50 | 0.30 | 0.60 |
 | `shadow` | `#000000` | 0.45 | 0.18 | 0.00 |
+| `highlight` | `#ffffff` | 0.05 | 0.60 | 0.00 |
+| `glow` | `accent` | 0.24 | 0.24 | 0.40 |
 
 | Layer | Used for |
 |---|---|
@@ -291,9 +306,12 @@ Resulting values of the built-in themes (the `derived` tables of the token file)
 | `accent_soft`, `success_soft`, `warning_soft`, `error_soft` | The fill of chips, badges, banners and the selected radio card. Text on them is `text`; the role colour is for the glyph only. |
 | `diff_add_bg`, `diff_del_bg` | The fill of added and removed lines. |
 | `scrim` | Behind the command palette and dialogs. |
-| `shadow` | The colour of the one shadow (3.7). |
+| `shadow` | The colour of the shadows (3.7). |
+| `highlight` | The 1 pt top edge of raised, overlay and modal surfaces (3.7). |
+| `glow` | The composer's focus ring and the lit dot of the working indicator. |
 
-Layers cost one alpha blend of a flat rectangle. That is the only translucency in the app.
+Layers cost one alpha blend of a flat rectangle. Besides them, only macOS's system
+materials are translucent, where the OS composites them (3.7).
 
 **Custom themes.** A theme file may override any opaque derived role in an optional
 `[app]` table, with the same `#rrggbb` syntax as `[colors]`:
@@ -310,8 +328,12 @@ Unknown keys in `[app]` are an error naming the key, as for `[colors]`. Layers c
 overridden. `docs/themes.md` gains this table and the `high_contrast` flag (W0).
 
 **Syntax colours.** Highlighted code uses seven classes, each mapped to a base role in
-`[syntax]`: keyword `user`, string `success`, number `warning`, type `accent`, function
-`tool`, comment `thinking` (italic), punctuation `text_muted`; everything else `code`.
+`[syntax]`: keyword `accent`, string `success`, number `warning`, type `tool`, function
+`user`, comment `thinking` (italic), punctuation `text_muted`; everything else `code`.
+
+**Chart colours.** `[chart] series` lists the roles of a chart's series in order (`accent`,
+`success`, `warning`, `error`, `code`); `other` (`border_strong`) gathers the rest. They are
+roles, so custom themes colour charts too.
 
 **Rules of use.**
 
@@ -321,8 +343,11 @@ overridden. `docs/themes.md` gains this table and the `high_contrast` flag (W0).
    on `background` and `surface` only.
 3. A status colour never appears without its glyph or its word.
 4. `accent` is not used for decoration. If something is accent-coloured it is focused,
-   primary, selected, a link, or running.
-5. At most one primary (accent-filled) button is visible in a region.
+   selected, a link, or running.
+5. At most one primary (`primary`-filled) button is visible in a region.
+6. **Colour means state, and state is quiet.** Hue only on small marks: a glyph up to
+   14 pt, a 2 pt rail, counts. Never a fill behind text larger than a chip, except a banner.
+   Work the agent handled is log, not alarm: its glyphs take the `*_quiet` roles.
 
 ### 3.4 Contrast
 
@@ -334,93 +359,109 @@ outlines listed under `border_strong`; 7 : 1 for all text in `high-contrast`.
 
 | Text role | on `background` | on `surface` | on `sidebar` | on `overlay` |
 |---|---|---|---|---|
-| `text` #d8dbe2 | 12.9 | 11.8 | 13.5 | 10.2 |
-| `text_strong` #eff1f3 | 15.8 | 14.4 | 16.6 | 12.5 |
-| `text_muted` #99a0ac | 6.8 | 6.2 | 7.1 | 5.4 |
-| `accent` #5fbfa6 | 8.1 | 7.4 | 8.5 | 6.4 |
-| `user` #8fb8ff | 8.9 | 8.1 | 9.4 | 7.1 |
-| `thinking` #8d94a3 | 5.9 | 5.4 | 6.2 | 4.7 |
-| `tool` #c9a86a | 7.9 | 7.2 | 8.3 | 6.3 |
-| `success` #6fcf8f | 9.4 | 8.5 | 9.8 | 7.4 |
-| `warning` #e6b450 | 9.4 | 8.6 | 9.8 | 7.4 |
-| `error` #f17d84 | 6.8 | 6.2 | 7.2 | 5.4 |
-| `code` #b8c4d6 | 10.2 | 9.3 | 10.6 | 8.0 |
+| `text` #e4e4ec | 14.8 | 13.6 | 15.2 | 11.8 |
+| `text_strong` #f4f4f7 | 17.0 | 15.7 | 17.5 | 13.6 |
+| `text_muted` #9c9cb0 | 6.9 | 6.4 | 7.1 | 5.6 |
+| `accent` #8f9dff | 7.5 | 6.9 | 7.7 | 6.0 |
+| `user` #a9b4ff | 9.5 | 8.8 | 9.8 | 7.6 |
+| `thinking` #8d8da1 | 5.7 | 5.3 | 5.9 | 4.6 |
+| `tool` #a8a8bc | 8.0 | 7.4 | 8.2 | 6.4 |
+| `success` #7cc39a | 9.0 | 8.3 | 9.3 | 7.2 |
+| `warning` #d6b06c | 9.1 | 8.5 | 9.4 | 7.3 |
+| `error` #e58f95 | 7.7 | 7.1 | 8.0 | 6.2 |
+| `code` #c3c6d8 | 11.0 | 10.2 | 11.4 | 8.8 |
 
 | Pair | Ratio |
 |---|---|
-| `text` on `user_bubble` | 9.3 |
-| `text` on selected sidebar row | 11.2 |
+| `text` on `user_bubble` | 10.8 |
+| `text` on selected sidebar row | 12.7 |
 | `text_muted` on selected sidebar row | 5.9 |
-| `text_muted` on hovered `overlay` row | 4.6 |
-| `on_accent` on `accent` | 8.0 |
-| `on_accent` on `accent_hover` | 9.0 |
-| `on_accent` on `accent_pressed` | 6.0 |
-| `on_error` on `error` | 6.9 |
-| `code` on added line (`surface`) | 6.6 |
-| `code` on removed line (`surface`) | 7.1 |
-| `text` on `warning_soft` (`surface`) | 8.4 |
-| `text` on `error_soft` (`background`) | 10.1 |
-| `text` on `accent_soft` (`surface`) | 8.7 |
-| `text` on `selection` | 8.4 |
+| `text_muted` on hovered `overlay` row | 4.8 |
+| `on_accent` on `accent` | 7.2 |
+| `on_accent` on `accent_hover` | 8.3 |
+| `on_accent` on `accent_pressed` | 5.4 |
+| `on_error` on `error` | 7.4 |
+| `on_primary` on `primary` | 17.0 |
+| `code` on added line (`surface`) | 8.5 |
+| `code` on removed line (`surface`) | 8.6 |
+| `text` on `warning_soft` (`surface`) | 11.3 |
+| `text` on `error_soft` (`background`) | 12.7 |
+| `text` on `accent_soft` (`surface`) | 10.3 |
+| `text` on `selection` | 10.6 |
+| `text` on `raised` | 12.8 |
+| `text_muted` on `raised` | 6.0 |
+| `quiet` on `background` | 5.1 |
+| `quiet` on `surface` | 4.8 |
+| `diff_add_quiet` on `background` | 7.9 |
+| `diff_del_quiet` on `background` | 7.3 |
 
 | Non-text pair | Ratio |
 |---|---|
-| `accent` (focus ring, fills) on `background` | 8.1 |
-| `accent` on `surface` | 7.4 |
-| `border_strong` on `background` | 3.3 |
-| `border_strong` on `surface` | 3.0 |
-| `border` on `background` | 1.5 |
-| `warning` glyph on `sidebar` | 9.8 |
-| `error` glyph on `sidebar` | 7.2 |
-| `diff_add` marker on added line | 6.1 |
-| `diff_del` marker on removed line | 4.8 |
-| `meter_ok` on `border` (track) | 5.6 |
+| `accent` (focus ring, fills) on `background` | 7.5 |
+| `accent` on `surface` | 6.9 |
+| `border_strong` on `background` | 3.5 |
+| `border_strong` on `surface` | 3.2 |
+| `border` on `background` | 1.4 |
+| `warning` glyph on `sidebar` | 9.4 |
+| `error` glyph on `sidebar` | 8.0 |
+| `error_quiet` glyph on `background` | 7.2 |
+| `diff_add` marker on added line | 6.9 |
+| `diff_del` marker on removed line | 6.1 |
+| `meter_ok` on `border` (track) | 5.2 |
 
 **`low-light`**
 
 | Text role | on `background` | on `surface` | on `sidebar` | on `overlay` |
 |---|---|---|---|---|
-| `text` #24262b | 14.5 | 13.2 | 13.4 | 15.0 |
-| `text_strong` #0e0f11 | 18.3 | 16.8 | 16.9 | 19.0 |
-| `text_muted` #5e6471 | 5.7 | 5.2 | 5.2 | 5.9 |
-| `accent` #136f5d | 5.8 | 5.3 | 5.4 | 6.0 |
-| `user` #2563c9 | 5.4 | 5.0 | 5.0 | 5.6 |
-| `thinking` #666c76 | 5.1 | 4.6 | 4.7 | 5.2 |
-| `tool` #8a5a00 | 5.7 | 5.2 | 5.2 | 5.9 |
-| `success` #1a7b42 | 5.1 | 4.6 | 4.7 | 5.3 |
-| `warning` #975f00 | 5.1 | 4.6 | 4.7 | 5.3 |
-| `error` #c2353f | 5.2 | 4.7 | 4.8 | 5.4 |
-| `code` #3d4452 | 9.4 | 8.5 | 8.6 | 9.7 |
+| `text` #15151f | 18.1 | 16.5 | 16.8 | 18.1 |
+| `text_strong` #08080c | 20.0 | 18.2 | 18.5 | 20.0 |
+| `text_muted` #5c5c70 | 6.5 | 5.9 | 6.0 | 6.5 |
+| `accent` #3340c2 | 7.9 | 7.2 | 7.3 | 7.9 |
+| `user` #3340c2 | 7.9 | 7.2 | 7.3 | 7.9 |
+| `thinking` #6a6a7e | 5.3 | 4.8 | 4.9 | 5.3 |
+| `tool` #55556a | 7.3 | 6.6 | 6.7 | 7.3 |
+| `success` #1f7a4a | 5.3 | 4.9 | 4.9 | 5.3 |
+| `warning` #8a5a0a | 5.9 | 5.4 | 5.5 | 5.9 |
+| `error` #b83a44 | 5.6 | 5.1 | 5.2 | 5.6 |
+| `code` #33384d | 11.6 | 10.5 | 10.7 | 11.6 |
 
 | Pair | Ratio |
 |---|---|
-| `text` on `user_bubble` | 11.6 |
-| `text` on selected sidebar row | 11.8 |
-| `text_muted` on selected sidebar row | 4.6 |
-| `text_muted` on hovered `overlay` row | 5.4 |
-| `on_accent` on `accent` | 6.1 |
-| `on_accent` on `accent_hover` | 7.6 |
-| `on_accent` on `accent_pressed` | 9.1 |
-| `on_error` on `error` | 5.4 |
-| `code` on added line (`surface`) | 7.1 |
-| `code` on removed line (`surface`) | 7.0 |
-| `text` on `warning_soft` (`surface`) | 11.4 |
-| `text` on `error_soft` (`background`) | 12.1 |
-| `text` on `accent_soft` (`surface`) | 11.2 |
-| `text` on `selection` | 12.2 |
+| `text` on `user_bubble` | 14.1 |
+| `text` on selected sidebar row | 14.5 |
+| `text_muted` on selected sidebar row | 5.2 |
+| `text_muted` on hovered `overlay` row | 5.9 |
+| `on_accent` on `accent` | 7.9 |
+| `on_accent` on `accent_hover` | 9.5 |
+| `on_accent` on `accent_pressed` | 11.1 |
+| `on_error` on `error` | 5.6 |
+| `on_primary` on `primary` | 20.0 |
+| `code` on added line (`surface`) | 9.5 |
+| `code` on removed line (`surface`) | 9.4 |
+| `text` on `warning_soft` (`surface`) | 15.0 |
+| `text` on `error_soft` (`background`) | 16.3 |
+| `text` on `accent_soft` (`surface`) | 13.6 |
+| `text` on `selection` | 14.3 |
+| `text` on `raised` | 18.1 |
+| `text_muted` on `raised` | 6.5 |
+| `quiet` on `background` | 5.1 |
+| `quiet` on `surface` | 4.7 |
+| `diff_add_quiet` on `background` | 6.0 |
+| `diff_del_quiet` on `background` | 6.4 |
 
 | Non-text pair | Ratio |
 |---|---|
-| `accent` (focus ring, fills) on `background` | 5.8 |
-| `accent` on `surface` | 5.3 |
-| `border_strong` on `background` | 3.4 |
-| `border_strong` on `surface` | 3.1 |
+| `accent` (focus ring, fills) on `background` | 7.9 |
+| `accent` on `surface` | 7.2 |
+| `border_strong` on `background` | 3.7 |
+| `border_strong` on `surface` | 3.3 |
 | `border` on `background` | 1.4 |
-| `warning` glyph on `sidebar` | 4.7 |
-| `error` glyph on `sidebar` | 4.8 |
-| `diff_add` marker on added line | 3.9 |
-| `diff_del` marker on removed line | 3.9 |
-| `meter_ok` on `border` (track) | 4.1 |
+| `warning` glyph on `sidebar` | 5.5 |
+| `error` glyph on `sidebar` | 5.2 |
+| `error_quiet` glyph on `background` | 6.5 |
+| `diff_add` marker on added line | 4.4 |
+| `diff_del` marker on removed line | 4.6 |
+| `meter_ok` on `border` (track) | 5.6 |
 
 **`high-contrast`**
 
@@ -448,12 +489,19 @@ outlines listed under `border_strong`; 7 : 1 for all text in `high-contrast`.
 | `on_accent` on `accent_hover` | 11.5 |
 | `on_accent` on `accent_pressed` | 8.1 |
 | `on_error` on `error` | 8.1 |
+| `on_primary` on `primary` | 21.0 |
 | `code` on added line (`surface`) | 8.2 |
 | `code` on removed line (`surface`) | 9.4 |
 | `text` on `warning_soft` (`surface`) | 10.6 |
 | `text` on `error_soft` (`background`) | 14.4 |
 | `text` on `accent_soft` (`surface`) | 11.0 |
 | `text` on `selection` | 12.2 |
+| `text` on `raised` | 19.0 |
+| `text_muted` on `raised` | 12.6 |
+| `quiet` on `background` | 13.9 |
+| `quiet` on `surface` | 12.6 |
+| `diff_add_quiet` on `background` | 15.5 |
+| `diff_del_quiet` on `background` | 9.6 |
 
 | Non-text pair | Ratio |
 |---|---|
@@ -464,6 +512,7 @@ outlines listed under `border_strong`; 7 : 1 for all text in `high-contrast`.
 | `border` on `background` | 21.0 |
 | `warning` glyph on `sidebar` | 14.3 |
 | `error` glyph on `sidebar` | 9.6 |
+| `error_quiet` glyph on `background` | 9.6 |
 | `diff_add` marker on added line | 7.8 |
 | `diff_del` marker on removed line | 5.6 |
 | `meter_ok` on `surface` (track) | 12.4 |
@@ -494,12 +543,19 @@ outlines listed under `border_strong`; 7 : 1 for all text in `high-contrast`.
 | `on_accent` on `accent_hover` | 15.5 |
 | `on_accent` on `accent_pressed` | 11.2 |
 | `on_error` on `error` | 15.5 |
-| `code` on added line (`surface`) | 11.9 |
-| `code` on removed line (`surface`) | 14.7 |
-| `text` on `warning_soft` (`surface`) | 11.9 |
-| `text` on `error_soft` (`background`) | 14.5 |
+| `on_primary` on `primary` | 21.0 |
+| `code` on added line (`surface`) | 14.5 |
+| `code` on removed line (`surface`) | 16.5 |
+| `text` on `warning_soft` (`surface`) | 14.5 |
+| `text` on `error_soft` (`background`) | 17.4 |
 | `text` on `accent_soft` (`surface`) | 11.9 |
 | `text` on `selection` | 10.4 |
+| `text` on `raised` | 17.8 |
+| `text_muted` on `raised` | 6.8 |
+| `quiet` on `background` | 5.7 |
+| `quiet` on `surface` | 5.1 |
+| `diff_add_quiet` on `background` | 14.2 |
+| `diff_del_quiet` on `background` | 8.0 |
 
 | Non-text pair | Ratio |
 |---|---|
@@ -510,14 +566,15 @@ outlines listed under `border_strong`; 7 : 1 for all text in `high-contrast`.
 | `border` on `background` | 5.3 |
 | `warning` glyph on `sidebar` | 21.0 |
 | `error` glyph on `sidebar` | 21.0 |
-| `diff_add` marker on added line | 11.9 |
-| `diff_del` marker on removed line | 5.6 |
+| `error_quiet` glyph on `background` | 13.6 |
+| `diff_add` marker on added line | 14.5 |
+| `diff_del` marker on removed line | 6.3 |
 | `meter_ok` on `border` (track) | 3.9 |
 
 Known exceptions, accepted on purpose:
 
 - `border` and `border_subtle` on `background` are below 3 : 1 in `low-dark` and
-  `low-light` (1.5 and lower). Fields and buttons are still found by their `surface` fill
+  `low-light` (1.4 and lower). Fields and buttons are still found by their `surface` fill
   and label, and every control that would otherwise be defined only by its outline uses
   `border_strong`. Users who need every edge visible use `high-contrast`, where all three
   border roles are `#ffffff`.

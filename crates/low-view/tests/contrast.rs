@@ -107,7 +107,7 @@ fn rows() -> Vec<Row> {
         let theme = theme.clone().expect("a theme heading before its tables");
         let p = Palette::resolve(&theme::builtin(&theme).expect("a built-in theme"));
         if table == "Text role" {
-            // "`text` #d8dbe2 | 12.9 | 11.8 | 13.5 | 10.2" on the four surfaces.
+            // "`text` #e4e4ec | 14.8 | 13.6 | 15.2 | 11.8" on the four surfaces.
             let (role, hex) = c[0].split_once(' ').expect("role and colour");
             let role = ticked(role).expect("a role in backticks");
             let fg = colour(&p, role);
@@ -145,8 +145,8 @@ fn rows() -> Vec<Row> {
 #[test]
 fn every_ratio_of_section_3_4_is_recomputed_and_meets_its_target() {
     let rows = rows();
-    // Four themes; per theme 44 text-role cells, 14 pairs and 10 non-text pairs.
-    assert_eq!(rows.len(), 4 * (44 + 14 + 10));
+    // Four themes; per theme 44 text-role cells, 21 pairs and 11 non-text pairs.
+    assert_eq!(rows.len(), 4 * (44 + 21 + 11));
     for name in BUILTIN {
         assert!(
             rows.iter().any(|r| r.theme == *name),

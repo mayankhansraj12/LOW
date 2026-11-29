@@ -141,7 +141,7 @@ struct TerminalModelTests {
         let line = TermLine(
             y: 0,
             runs: [
-                TermRun(x: 0, "│", fg: "#5fbfa6"), TermRun(x: 2, "> hé"), TermRun(x: 6, "漢"),
+                TermRun(x: 0, "│", fg: "#8f9dff"), TermRun(x: 2, "> hé"), TermRun(x: 6, "漢"),
                 TermRun(x: 8, "字"), TermRun(x: 11, "──"), TermRun(x: 14, "end", a: .crossedOut),
             ])
         let spans = TermRow.spans(line, cols: 16)

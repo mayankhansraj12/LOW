@@ -227,7 +227,7 @@ struct SettingsBehaviourTests {
         #expect(model.info.theme.name == "low-light")
         let look = model.appearance(systemIsDark: true)
         #expect(look.themeName == "low-light")
-        #expect(look.theme?.colors.background == "#fafaf7")
+        #expect(look.theme?.colors.background == "#ffffff")
     }
 
     @Test("a theme the host refuses leaves the look as it was")

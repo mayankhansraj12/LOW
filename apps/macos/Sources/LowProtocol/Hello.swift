@@ -181,11 +181,11 @@ public struct Theme: Codable, Hashable, Sendable {
     public static let lowDark = Theme(
         name: "low-dark", dark: true,
         colors: ThemeColors(
-            background: "#15171b", surface: "#1d2026", border: "#30353f", text: "#d8dbe2",
-            textMuted: "#8a92a0", accent: "#5fbfa6", user: "#8fb8ff", assistant: "#d8dbe2",
-            thinking: "#7d8597", tool: "#c9a86a", success: "#6fcf8f", warning: "#e6b450",
-            error: "#ef6b73", selection: "#2b3a4a", code: "#b8c4d6", diffAdd: "#6fcf8f",
-            diffDel: "#ef6b73", meterOk: "#5fbfa6", meterWarn: "#e6b450", meterCrit: "#ef6b73"))
+            background: "#121218", surface: "#1a1a24", border: "#30303f", text: "#e4e4ec",
+            textMuted: "#9c9cb0", accent: "#8f9dff", user: "#a9b4ff", assistant: "#e4e4ec",
+            thinking: "#8d8da1", tool: "#a8a8bc", success: "#7cc39a", warning: "#d6b06c",
+            error: "#e58f95", selection: "#2a2d4a", code: "#c3c6d8", diffAdd: "#7cc39a",
+            diffDel: "#e58f95", meterOk: "#8f9dff", meterWarn: "#d6b06c", meterCrit: "#e58f95"))
 }
 
 public struct ThemeColors: Codable, Hashable, Sendable {
@@ -280,6 +280,15 @@ public struct ThemePalette: Codable, Hashable, Sendable {
     public var accentPressed: String
     public var onAccent: String
     public var onError: String
+    public var quiet: String
+    public var errorQuiet: String
+    public var warningQuiet: String
+    public var successQuiet: String
+    public var diffAddQuiet: String
+    public var diffDelQuiet: String
+    public var primary: String
+    public var onPrimary: String
+    public var raised: String
     public var hover: ThemeLayer
     public var pressed: ThemeLayer
     public var selected: ThemeLayer
@@ -291,6 +300,8 @@ public struct ThemePalette: Codable, Hashable, Sendable {
     public var diffDelBg: ThemeLayer
     public var scrim: ThemeLayer
     public var shadow: ThemeLayer
+    public var highlight: ThemeLayer
+    public var glow: ThemeLayer
     public var highContrast: Bool
     public var dark: Bool
 
@@ -298,10 +309,13 @@ public struct ThemePalette: Codable, Hashable, Sendable {
         base: ThemeColors, sidebar: String, overlay: String, userBubble: String,
         borderSubtle: String, borderStrong: String, textStrong: String, textDisabled: String,
         accentHover: String, accentPressed: String, onAccent: String, onError: String,
+        quiet: String, errorQuiet: String, warningQuiet: String, successQuiet: String,
+        diffAddQuiet: String, diffDelQuiet: String, primary: String, onPrimary: String,
+        raised: String,
         hover: ThemeLayer, pressed: ThemeLayer, selected: ThemeLayer, accentSoft: ThemeLayer,
         successSoft: ThemeLayer, warningSoft: ThemeLayer, errorSoft: ThemeLayer,
         diffAddBg: ThemeLayer, diffDelBg: ThemeLayer, scrim: ThemeLayer, shadow: ThemeLayer,
-        highContrast: Bool, dark: Bool
+        highlight: ThemeLayer, glow: ThemeLayer, highContrast: Bool, dark: Bool
     ) {
         self.base = base
         self.sidebar = sidebar
@@ -315,6 +329,15 @@ public struct ThemePalette: Codable, Hashable, Sendable {
         self.accentPressed = accentPressed
         self.onAccent = onAccent
         self.onError = onError
+        self.quiet = quiet
+        self.errorQuiet = errorQuiet
+        self.warningQuiet = warningQuiet
+        self.successQuiet = successQuiet
+        self.diffAddQuiet = diffAddQuiet
+        self.diffDelQuiet = diffDelQuiet
+        self.primary = primary
+        self.onPrimary = onPrimary
+        self.raised = raised
         self.hover = hover
         self.pressed = pressed
         self.selected = selected
@@ -326,6 +349,8 @@ public struct ThemePalette: Codable, Hashable, Sendable {
         self.diffDelBg = diffDelBg
         self.scrim = scrim
         self.shadow = shadow
+        self.highlight = highlight
+        self.glow = glow
         self.highContrast = highContrast
         self.dark = dark
     }
@@ -343,6 +368,15 @@ public struct ThemePalette: Codable, Hashable, Sendable {
         case accentPressed = "accent_pressed"
         case onAccent = "on_accent"
         case onError = "on_error"
+        case quiet
+        case errorQuiet = "error_quiet"
+        case warningQuiet = "warning_quiet"
+        case successQuiet = "success_quiet"
+        case diffAddQuiet = "diff_add_quiet"
+        case diffDelQuiet = "diff_del_quiet"
+        case primary
+        case onPrimary = "on_primary"
+        case raised
         case hover
         case pressed
         case selected
@@ -354,6 +388,8 @@ public struct ThemePalette: Codable, Hashable, Sendable {
         case diffDelBg = "diff_del_bg"
         case scrim
         case shadow
+        case highlight
+        case glow
         case highContrast = "high_contrast"
         case dark
     }

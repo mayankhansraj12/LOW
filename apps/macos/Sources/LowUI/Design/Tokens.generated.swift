@@ -135,6 +135,11 @@ public enum Tokens {
         public static let sessionsPerProject: Int = 5
         public static let sessionsMore: Int = 10
         public static let followThreshold: CGFloat = 24
+        public static let pillDistance: CGFloat = 240
+        public static let pillViewFrac: CGFloat = 0.4
+        public static let traceLiveRows: Int = 3
+        public static let stepTitleChars: Int = 80
+        public static let silentRetries: Int = 2
         public static let mentionsPerDrop: Int = 10
         public static let composerHistory: Int = 50
         public static let paletteSessions: Int = 5
@@ -146,31 +151,65 @@ public enum Tokens {
         public static let toastLines: Int = 3
     }
 
-    /// `[motion]`: durations and rates.
+    /// `[motion]`: durations, rates, distances and scales.
     public enum Motion {
-        public static let fastMs: Int = 90
-        public static let baseMs: Int = 140
-        public static let slowMs: Int = 220
+        public static let microMs: Int = 90
+        public static let fastMs: Int = 140
+        public static let baseMs: Int = 200
+        public static let slowMs: Int = 320
+        public static let pageMs: Int = 420
+        public static let settleMs: Int = 450
+        public static let introMs: Int = 2000
+        public static let introMaxMs: Int = 2200
+        public static let streamFps: Int = 30
+        public static let streamRevealMs: Int = 160
+        public static let ambientFps: Int = 30
+        public static let ambientFpsBalanced: Int = 15
+        public static let ambientDutyPct: Int = 8
         public static let spinnerFps: Int = 8
         public static let spinnerFpsReading: Int = 4
-        public static let streamFps: Int = 30
         public static let statusFpsBackground: Int = 4
+        public static let shimmerMs: Int = 1400
+        public static let workingMs: Int = 1600
+        public static let pulseMs: Int = 320
         public static let tooltipDelayMs: Int = 600
         public static let toastMs: Int = 5000
         public static let copiedMs: Int = 1200
         public static let completionDebounceMs: Int = 80
+        public static let followMaxSpeed: CGFloat = 3000
+        public static let jumpViews: Int = 3
+        public static let fadeThroughMs: Int = 120
+        public static let rise: CGFloat = 12
+        public static let pillRise: CGFloat = 8
+        public static let toastSlide: CGFloat = 16
+        public static let veil: CGFloat = 48
+        public static let pressScale: CGFloat = 0.97
+        public static let popScale: CGFloat = 1.15
+        public static let pillScale: CGFloat = 0.96
+        public static let paletteScale: CGFloat = 0.98
 
         /// `[motion.easing]`: cubic Bézier control points x1, y1, x2, y2.
         public enum Easing {
-            public static let enter: [Double] = [0.215, 0.61, 0.355, 1]
-            public static let exit: [Double] = [0.55, 0.055, 0.675, 0.19]
+            public static let enter: [Double] = [0.16, 1, 0.3, 1]
+            public static let inOut: [Double] = [0.65, 0, 0.35, 1]
+            public static let exit: [Double] = [0.4, 0, 1, 1]
+        }
+
+        /// `[motion.spring]`: response in seconds and damping fraction, as
+        /// `.spring(response:dampingFraction:)` takes them.
+        public enum Spring {
+            public static let snappy: [Double] = [0.22, 0.9]
+            public static let smooth: [Double] = [0.35, 1]
+            public static let gentle: [Double] = [0.55, 0.85]
         }
     }
 
-    /// `[elevation]`: the two shadows, drawn in the palette's `shadow` layer.
+    /// `[elevation]`: the three shadows, drawn in the palette's `shadow` layer at
+    /// `strength` of its opacity.
     public enum Elevation {
-        public static let overlay = Shadow(x: 0, y: 4, blur: 12, spread: 0)
-        public static let modal = Shadow(x: 0, y: 8, blur: 24, spread: 0)
+        public static let raised = Shadow(x: 0, y: 1, blur: 3, spread: 0, strength: 0.5)
+        public static let overlay = Shadow(x: 0, y: 4, blur: 12, spread: 0, strength: 1)
+        public static let modal = Shadow(x: 0, y: 8, blur: 24, spread: 0, strength: 1)
     }
 
     /// `[low_memory]`: what low-memory mode changes.
@@ -182,6 +221,9 @@ public enum Tokens {
         public static let spinnerFps: Int = 4
         public static let shadows: Bool = false
         public static let transitions: Bool = false
+        public static let materials: Bool = false
+        public static let launch: Bool = false
+        public static let launchFadeMs: Int = 200
         public static let highlight: Bool = false
         public static let skeletons: Bool = false
         public static let sleepAfterMin: Int = 3
@@ -208,6 +250,7 @@ public enum Tokens {
         public static let micro = TextStyle(size: 11, line: 14, weight: 500, mono: false)
         public static let code = TextStyle(size: 13, line: 20, weight: 400, mono: true)
         public static let codeSmall = TextStyle(size: 12, line: 18, weight: 400, mono: true)
+        public static let note = TextStyle(size: 13, line: 20, weight: 400, mono: false)
         public static let term = TextStyle(size: 13, line: 0, weight: 400, mono: true)
     }
 
@@ -223,14 +266,18 @@ public enum Tokens {
     /// `[syntax]`: the base role of each class of highlighted code.
     public static let syntax: [String: String] = [
         "plain": "code",
-        "keyword": "user",
+        "keyword": "accent",
         "string": "success",
         "number": "warning",
-        "type": "accent",
-        "func": "tool",
+        "type": "tool",
+        "func": "user",
         "comment": "thinking",
         "punct": "text_muted",
     ]
+
+    /// `[chart]`: the roles of a chart's series, in order, and of the rest.
+    public static let chartSeries: [String] = ["accent", "success", "warning", "error", "code"]
+    public static let chartOther = "border_strong"
 
     /// `[status]`: colour role and glyph of each session state.
     public static let status: [String: StatusStyle] = [
@@ -320,12 +367,14 @@ public enum Tokens {
         "todo_progress": IconPaths(sf: nil, stroke: "M10.25 6 C10.25 8.35 8.35 10.25 6 10.25 C3.65 10.25 1.75 8.35 1.75 6 C1.75 3.65 3.65 1.75 6 1.75 C8.35 1.75 10.25 3.65 10.25 6 Z", fill: "M6 1.75 C3.65 1.75 1.75 3.65 1.75 6 C1.75 8.35 3.65 10.25 6 10.25 Z"),
     ]
 
-    /// One shadow: offset, blur and spread in points.
+    /// One shadow: offset, blur and spread in points, and the share of the `shadow`
+    /// layer's opacity it is drawn at.
     public struct Shadow: Hashable, Sendable {
         public let x: CGFloat
         public let y: CGFloat
         public let blur: CGFloat
         public let spread: CGFloat
+        public let strength: Double
     }
 
     /// One step of the type scale. `weight` is 400, 500 or 600.
@@ -567,6 +616,15 @@ public struct Palette: Codable, Hashable, Sendable {
     public var accentPressed: Rgb
     public var onAccent: Rgb
     public var onError: Rgb
+    public var quiet: Rgb
+    public var errorQuiet: Rgb
+    public var warningQuiet: Rgb
+    public var successQuiet: Rgb
+    public var diffAddQuiet: Rgb
+    public var diffDelQuiet: Rgb
+    public var primary: Rgb
+    public var onPrimary: Rgb
+    public var raised: Rgb
     public var hover: Layer
     public var pressed: Layer
     public var selected: Layer
@@ -578,11 +636,13 @@ public struct Palette: Codable, Hashable, Sendable {
     public var diffDelBg: Layer
     public var scrim: Layer
     public var shadow: Layer
+    public var highlight: Layer
+    public var glow: Layer
     public var highContrast: Bool
     public var dark: Bool
 
     public init(
-        base: Colors, sidebar: Rgb, overlay: Rgb, userBubble: Rgb, borderSubtle: Rgb, borderStrong: Rgb, textStrong: Rgb, textDisabled: Rgb, accentHover: Rgb, accentPressed: Rgb, onAccent: Rgb, onError: Rgb, hover: Layer, pressed: Layer, selected: Layer, accentSoft: Layer, successSoft: Layer, warningSoft: Layer, errorSoft: Layer, diffAddBg: Layer, diffDelBg: Layer, scrim: Layer, shadow: Layer, highContrast: Bool, dark: Bool
+        base: Colors, sidebar: Rgb, overlay: Rgb, userBubble: Rgb, borderSubtle: Rgb, borderStrong: Rgb, textStrong: Rgb, textDisabled: Rgb, accentHover: Rgb, accentPressed: Rgb, onAccent: Rgb, onError: Rgb, quiet: Rgb, errorQuiet: Rgb, warningQuiet: Rgb, successQuiet: Rgb, diffAddQuiet: Rgb, diffDelQuiet: Rgb, primary: Rgb, onPrimary: Rgb, raised: Rgb, hover: Layer, pressed: Layer, selected: Layer, accentSoft: Layer, successSoft: Layer, warningSoft: Layer, errorSoft: Layer, diffAddBg: Layer, diffDelBg: Layer, scrim: Layer, shadow: Layer, highlight: Layer, glow: Layer, highContrast: Bool, dark: Bool
     ) {
         self.base = base
         self.sidebar = sidebar
@@ -596,6 +656,15 @@ public struct Palette: Codable, Hashable, Sendable {
         self.accentPressed = accentPressed
         self.onAccent = onAccent
         self.onError = onError
+        self.quiet = quiet
+        self.errorQuiet = errorQuiet
+        self.warningQuiet = warningQuiet
+        self.successQuiet = successQuiet
+        self.diffAddQuiet = diffAddQuiet
+        self.diffDelQuiet = diffDelQuiet
+        self.primary = primary
+        self.onPrimary = onPrimary
+        self.raised = raised
         self.hover = hover
         self.pressed = pressed
         self.selected = selected
@@ -607,6 +676,8 @@ public struct Palette: Codable, Hashable, Sendable {
         self.diffDelBg = diffDelBg
         self.scrim = scrim
         self.shadow = shadow
+        self.highlight = highlight
+        self.glow = glow
         self.highContrast = highContrast
         self.dark = dark
     }
@@ -624,6 +695,15 @@ public struct Palette: Codable, Hashable, Sendable {
         case accentPressed = "accent_pressed"
         case onAccent = "on_accent"
         case onError = "on_error"
+        case quiet
+        case errorQuiet = "error_quiet"
+        case warningQuiet = "warning_quiet"
+        case successQuiet = "success_quiet"
+        case diffAddQuiet = "diff_add_quiet"
+        case diffDelQuiet = "diff_del_quiet"
+        case primary
+        case onPrimary = "on_primary"
+        case raised
         case hover
         case pressed
         case selected
@@ -635,6 +715,8 @@ public struct Palette: Codable, Hashable, Sendable {
         case diffDelBg = "diff_del_bg"
         case scrim
         case shadow
+        case highlight
+        case glow
         case highContrast = "high_contrast"
         case dark
     }
@@ -674,6 +756,15 @@ public struct Palette: Codable, Hashable, Sendable {
         case "accent_pressed": return accentPressed
         case "on_accent": return onAccent
         case "on_error": return onError
+        case "quiet": return quiet
+        case "error_quiet": return errorQuiet
+        case "warning_quiet": return warningQuiet
+        case "success_quiet": return successQuiet
+        case "diff_add_quiet": return diffAddQuiet
+        case "diff_del_quiet": return diffDelQuiet
+        case "primary": return primary
+        case "on_primary": return onPrimary
+        case "raised": return raised
         default: return nil
         }
     }
@@ -692,6 +783,8 @@ public struct Palette: Codable, Hashable, Sendable {
         case "diff_del_bg": return diffDelBg
         case "scrim": return scrim
         case "shadow": return shadow
+        case "highlight": return highlight
+        case "glow": return glow
         default: return nil
         }
     }
@@ -709,78 +802,100 @@ public struct Palette: Codable, Hashable, Sendable {
 
     private static let builtinLowDark = Palette(
         base: Colors(
-            background: Rgb(0x15, 0x17, 0x1b), surface: Rgb(0x1d, 0x20, 0x26),
-            border: Rgb(0x30, 0x35, 0x3f), text: Rgb(0xd8, 0xdb, 0xe2),
-            textMuted: Rgb(0x99, 0xa0, 0xac), accent: Rgb(0x5f, 0xbf, 0xa6),
-            user: Rgb(0x8f, 0xb8, 0xff), assistant: Rgb(0xd8, 0xdb, 0xe2),
-            thinking: Rgb(0x8d, 0x94, 0xa3), tool: Rgb(0xc9, 0xa8, 0x6a),
-            success: Rgb(0x6f, 0xcf, 0x8f), warning: Rgb(0xe6, 0xb4, 0x50),
-            error: Rgb(0xf1, 0x7d, 0x84), selection: Rgb(0x2b, 0x3a, 0x4a),
-            code: Rgb(0xb8, 0xc4, 0xd6), diffAdd: Rgb(0x6f, 0xcf, 0x8f),
-            diffDel: Rgb(0xf1, 0x7d, 0x84), meterOk: Rgb(0x5f, 0xbf, 0xa6),
-            meterWarn: Rgb(0xe6, 0xb4, 0x50), meterCrit: Rgb(0xf1, 0x7d, 0x84)
+            background: Rgb(0x12, 0x12, 0x18), surface: Rgb(0x1a, 0x1a, 0x24),
+            border: Rgb(0x30, 0x30, 0x3f), text: Rgb(0xe4, 0xe4, 0xec),
+            textMuted: Rgb(0x9c, 0x9c, 0xb0), accent: Rgb(0x8f, 0x9d, 0xff),
+            user: Rgb(0xa9, 0xb4, 0xff), assistant: Rgb(0xe4, 0xe4, 0xec),
+            thinking: Rgb(0x8d, 0x8d, 0xa1), tool: Rgb(0xa8, 0xa8, 0xbc),
+            success: Rgb(0x7c, 0xc3, 0x9a), warning: Rgb(0xd6, 0xb0, 0x6c),
+            error: Rgb(0xe5, 0x8f, 0x95), selection: Rgb(0x2a, 0x2d, 0x4a),
+            code: Rgb(0xc3, 0xc6, 0xd8), diffAdd: Rgb(0x7c, 0xc3, 0x9a),
+            diffDel: Rgb(0xe5, 0x8f, 0x95), meterOk: Rgb(0x8f, 0x9d, 0xff),
+            meterWarn: Rgb(0xd6, 0xb0, 0x6c), meterCrit: Rgb(0xe5, 0x8f, 0x95)
         ),
-        sidebar: Rgb(0x10, 0x12, 0x15),
-        overlay: Rgb(0x28, 0x2b, 0x31),
-        userBubble: Rgb(0x2b, 0x32, 0x40),
-        borderSubtle: Rgb(0x23, 0x26, 0x2d),
-        borderStrong: Rgb(0x66, 0x6a, 0x73),
-        textStrong: Rgb(0xef, 0xf1, 0xf3),
-        textDisabled: Rgb(0x5e, 0x62, 0x6b),
-        accentHover: Rgb(0x75, 0xc8, 0xb2),
-        accentPressed: Rgb(0x52, 0xa4, 0x8f),
-        onAccent: Rgb(0x0d, 0x1b, 0x17),
-        onError: Rgb(0x22, 0x12, 0x12),
-        hover: Layer(color: Rgb(0xd8, 0xdb, 0xe2), alpha: 0.06),
-        pressed: Layer(color: Rgb(0xd8, 0xdb, 0xe2), alpha: 0.1),
-        selected: Layer(color: Rgb(0xd8, 0xdb, 0xe2), alpha: 0.09),
-        accentSoft: Layer(color: Rgb(0x5f, 0xbf, 0xa6), alpha: 0.16),
-        successSoft: Layer(color: Rgb(0x6f, 0xcf, 0x8f), alpha: 0.16),
-        warningSoft: Layer(color: Rgb(0xe6, 0xb4, 0x50), alpha: 0.16),
-        errorSoft: Layer(color: Rgb(0xf1, 0x7d, 0x84), alpha: 0.16),
-        diffAddBg: Layer(color: Rgb(0x6f, 0xcf, 0x8f), alpha: 0.16),
-        diffDelBg: Layer(color: Rgb(0xf1, 0x7d, 0x84), alpha: 0.16),
+        sidebar: Rgb(0x0e, 0x0e, 0x13),
+        overlay: Rgb(0x26, 0x26, 0x30),
+        userBubble: Rgb(0x2b, 0x2c, 0x3e),
+        borderSubtle: Rgb(0x21, 0x21, 0x2c),
+        borderStrong: Rgb(0x6a, 0x6a, 0x76),
+        textStrong: Rgb(0xf4, 0xf4, 0xf7),
+        textDisabled: Rgb(0x5e, 0x5e, 0x6c),
+        accentHover: Rgb(0x9f, 0xab, 0xff),
+        accentPressed: Rgb(0x7b, 0x87, 0xdb),
+        onAccent: Rgb(0x14, 0x16, 0x24),
+        onError: Rgb(0x20, 0x14, 0x15),
+        quiet: Rgb(0x85, 0x85, 0x96),
+        errorQuiet: Rgb(0xc1, 0x96, 0xa3),
+        warningQuiet: Rgb(0xb9, 0xa6, 0x8e),
+        successQuiet: Rgb(0x8c, 0xb0, 0xa5),
+        diffAddQuiet: Rgb(0x8a, 0xb1, 0xa4),
+        diffDelQuiet: Rgb(0xc4, 0x95, 0xa1),
+        primary: Rgb(0xf4, 0xf4, 0xf7),
+        onPrimary: Rgb(0x12, 0x12, 0x18),
+        raised: Rgb(0x20, 0x20, 0x2a),
+        hover: Layer(color: Rgb(0xe4, 0xe4, 0xec), alpha: 0.06),
+        pressed: Layer(color: Rgb(0xe4, 0xe4, 0xec), alpha: 0.1),
+        selected: Layer(color: Rgb(0xe4, 0xe4, 0xec), alpha: 0.09),
+        accentSoft: Layer(color: Rgb(0x8f, 0x9d, 0xff), alpha: 0.16),
+        successSoft: Layer(color: Rgb(0x7c, 0xc3, 0x9a), alpha: 0.16),
+        warningSoft: Layer(color: Rgb(0xd6, 0xb0, 0x6c), alpha: 0.1),
+        errorSoft: Layer(color: Rgb(0xe5, 0x8f, 0x95), alpha: 0.1),
+        diffAddBg: Layer(color: Rgb(0x7c, 0xc3, 0x9a), alpha: 0.1),
+        diffDelBg: Layer(color: Rgb(0xe5, 0x8f, 0x95), alpha: 0.1),
         scrim: Layer(color: Rgb(0x00, 0x00, 0x00), alpha: 0.5),
         shadow: Layer(color: Rgb(0x00, 0x00, 0x00), alpha: 0.45),
+        highlight: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.05),
+        glow: Layer(color: Rgb(0x8f, 0x9d, 0xff), alpha: 0.24),
         highContrast: false,
         dark: true
     )
 
     private static let builtinLowLight = Palette(
         base: Colors(
-            background: Rgb(0xfa, 0xfa, 0xf7), surface: Rgb(0xf0, 0xf0, 0xea),
-            border: Rgb(0xd4, 0xd4, 0xcc), text: Rgb(0x24, 0x26, 0x2b),
-            textMuted: Rgb(0x5e, 0x64, 0x71), accent: Rgb(0x13, 0x6f, 0x5d),
-            user: Rgb(0x25, 0x63, 0xc9), assistant: Rgb(0x24, 0x26, 0x2b),
-            thinking: Rgb(0x66, 0x6c, 0x76), tool: Rgb(0x8a, 0x5a, 0x00),
-            success: Rgb(0x1a, 0x7b, 0x42), warning: Rgb(0x97, 0x5f, 0x00),
-            error: Rgb(0xc2, 0x35, 0x3f), selection: Rgb(0xd9, 0xe8, 0xff),
-            code: Rgb(0x3d, 0x44, 0x52), diffAdd: Rgb(0x1a, 0x7b, 0x42),
-            diffDel: Rgb(0xc2, 0x35, 0x3f), meterOk: Rgb(0x13, 0x6f, 0x5d),
-            meterWarn: Rgb(0x97, 0x5f, 0x00), meterCrit: Rgb(0xc2, 0x35, 0x3f)
+            background: Rgb(0xff, 0xff, 0xff), surface: Rgb(0xf4, 0xf4, 0xf7),
+            border: Rgb(0xd9, 0xd9, 0xe2), text: Rgb(0x15, 0x15, 0x1f),
+            textMuted: Rgb(0x5c, 0x5c, 0x70), accent: Rgb(0x33, 0x40, 0xc2),
+            user: Rgb(0x33, 0x40, 0xc2), assistant: Rgb(0x15, 0x15, 0x1f),
+            thinking: Rgb(0x6a, 0x6a, 0x7e), tool: Rgb(0x55, 0x55, 0x6a),
+            success: Rgb(0x1f, 0x7a, 0x4a), warning: Rgb(0x8a, 0x5a, 0x0a),
+            error: Rgb(0xb8, 0x3a, 0x44), selection: Rgb(0xdf, 0xe3, 0xff),
+            code: Rgb(0x33, 0x38, 0x4d), diffAdd: Rgb(0x1f, 0x7a, 0x4a),
+            diffDel: Rgb(0xb8, 0x3a, 0x44), meterOk: Rgb(0x33, 0x40, 0xc2),
+            meterWarn: Rgb(0x8a, 0x5a, 0x0a), meterCrit: Rgb(0xb8, 0x3a, 0x44)
         ),
-        sidebar: Rgb(0xf1, 0xf1, 0xee),
-        overlay: Rgb(0xfe, 0xfe, 0xfd),
-        userBubble: Rgb(0xdc, 0xe2, 0xe7),
-        borderSubtle: Rgb(0xe7, 0xe7, 0xe2),
-        borderStrong: Rgb(0x88, 0x89, 0x87),
-        textStrong: Rgb(0x0e, 0x0f, 0x11),
-        textDisabled: Rgb(0xa4, 0xa8, 0xad),
-        accentHover: Rgb(0x10, 0x5f, 0x50),
-        accentPressed: Rgb(0x0e, 0x52, 0x45),
+        sidebar: Rgb(0xf6, 0xf6, 0xf6),
+        overlay: Rgb(0xff, 0xff, 0xff),
+        userBubble: Rgb(0xe1, 0xe2, 0xf2),
+        borderSubtle: Rgb(0xec, 0xec, 0xf1),
+        borderStrong: Rgb(0x85, 0x85, 0x8e),
+        textStrong: Rgb(0x08, 0x08, 0x0c),
+        textDisabled: Rgb(0xa5, 0xa5, 0xb0),
+        accentHover: Rgb(0x2c, 0x37, 0xa7),
+        accentPressed: Rgb(0x26, 0x2f, 0x90),
         onAccent: Rgb(0xff, 0xff, 0xff),
         onError: Rgb(0xff, 0xff, 0xff),
-        hover: Layer(color: Rgb(0x24, 0x26, 0x2b), alpha: 0.05),
-        pressed: Layer(color: Rgb(0x24, 0x26, 0x2b), alpha: 0.09),
-        selected: Layer(color: Rgb(0x24, 0x26, 0x2b), alpha: 0.07),
-        accentSoft: Layer(color: Rgb(0x13, 0x6f, 0x5d), alpha: 0.12),
-        successSoft: Layer(color: Rgb(0x1a, 0x7b, 0x42), alpha: 0.12),
-        warningSoft: Layer(color: Rgb(0x97, 0x5f, 0x00), alpha: 0.12),
-        errorSoft: Layer(color: Rgb(0xc2, 0x35, 0x3f), alpha: 0.12),
-        diffAddBg: Layer(color: Rgb(0x1a, 0x7b, 0x42), alpha: 0.14),
-        diffDelBg: Layer(color: Rgb(0xc2, 0x35, 0x3f), alpha: 0.14),
+        quiet: Rgb(0x6c, 0x6c, 0x7e),
+        errorQuiet: Rgb(0x8a, 0x4b, 0x5a),
+        warningQuiet: Rgb(0x73, 0x5b, 0x3d),
+        successQuiet: Rgb(0x3e, 0x6b, 0x5d),
+        diffAddQuiet: Rgb(0x3a, 0x6d, 0x5b),
+        diffDelQuiet: Rgb(0x8f, 0x49, 0x58),
+        primary: Rgb(0x08, 0x08, 0x0c),
+        onPrimary: Rgb(0xff, 0xff, 0xff),
+        raised: Rgb(0xff, 0xff, 0xff),
+        hover: Layer(color: Rgb(0x15, 0x15, 0x1f), alpha: 0.05),
+        pressed: Layer(color: Rgb(0x15, 0x15, 0x1f), alpha: 0.09),
+        selected: Layer(color: Rgb(0x15, 0x15, 0x1f), alpha: 0.07),
+        accentSoft: Layer(color: Rgb(0x33, 0x40, 0xc2), alpha: 0.12),
+        successSoft: Layer(color: Rgb(0x1f, 0x7a, 0x4a), alpha: 0.12),
+        warningSoft: Layer(color: Rgb(0x8a, 0x5a, 0x0a), alpha: 0.07),
+        errorSoft: Layer(color: Rgb(0xb8, 0x3a, 0x44), alpha: 0.07),
+        diffAddBg: Layer(color: Rgb(0x1f, 0x7a, 0x4a), alpha: 0.08),
+        diffDelBg: Layer(color: Rgb(0xb8, 0x3a, 0x44), alpha: 0.08),
         scrim: Layer(color: Rgb(0x00, 0x00, 0x00), alpha: 0.3),
         shadow: Layer(color: Rgb(0x00, 0x00, 0x00), alpha: 0.18),
+        highlight: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.6),
+        glow: Layer(color: Rgb(0x33, 0x40, 0xc2), alpha: 0.24),
         highContrast: false,
         dark: false
     )
@@ -809,6 +924,15 @@ public struct Palette: Codable, Hashable, Sendable {
         accentPressed: Rgb(0x00, 0xc5, 0xdb),
         onAccent: Rgb(0x00, 0x20, 0x24),
         onError: Rgb(0x24, 0x14, 0x14),
+        quiet: Rgb(0xd2, 0xd2, 0xd2),
+        errorQuiet: Rgb(0xff, 0x90, 0x90),
+        warningQuiet: Rgb(0xff, 0xd0, 0x00),
+        successQuiet: Rgb(0x00, 0xff, 0x6a),
+        diffAddQuiet: Rgb(0x00, 0xff, 0x6a),
+        diffDelQuiet: Rgb(0xff, 0x90, 0x90),
+        primary: Rgb(0xff, 0xff, 0xff),
+        onPrimary: Rgb(0x00, 0x00, 0x00),
+        raised: Rgb(0x10, 0x10, 0x10),
         hover: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.12),
         pressed: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.2),
         selected: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.16),
@@ -820,6 +944,8 @@ public struct Palette: Codable, Hashable, Sendable {
         diffDelBg: Layer(color: Rgb(0xff, 0x90, 0x90), alpha: 0.24),
         scrim: Layer(color: Rgb(0x00, 0x00, 0x00), alpha: 0.6),
         shadow: Layer(color: Rgb(0x00, 0x00, 0x00), alpha: 0),
+        highlight: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0),
+        glow: Layer(color: Rgb(0x00, 0xe5, 0xff), alpha: 0.4),
         highContrast: true,
         dark: true
     )
@@ -848,17 +974,28 @@ public struct Palette: Codable, Hashable, Sendable {
         accentPressed: Rgb(0xdb, 0xdb, 0xdb),
         onAccent: Rgb(0x24, 0x24, 0x24),
         onError: Rgb(0x24, 0x24, 0x24),
+        quiet: Rgb(0x85, 0x85, 0x85),
+        errorQuiet: Rgb(0xd0, 0xd0, 0xd0),
+        warningQuiet: Rgb(0xd0, 0xd0, 0xd0),
+        successQuiet: Rgb(0xd0, 0xd0, 0xd0),
+        diffAddQuiet: Rgb(0xd4, 0xd4, 0xd4),
+        diffDelQuiet: Rgb(0xa0, 0xa0, 0xa0),
+        primary: Rgb(0xff, 0xff, 0xff),
+        onPrimary: Rgb(0x00, 0x00, 0x00),
+        raised: Rgb(0x18, 0x18, 0x18),
         hover: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.06),
         pressed: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.1),
         selected: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.09),
         accentSoft: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.16),
         successSoft: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.16),
-        warningSoft: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.16),
-        errorSoft: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.16),
-        diffAddBg: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.16),
-        diffDelBg: Layer(color: Rgb(0xa0, 0xa0, 0xa0), alpha: 0.16),
+        warningSoft: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.1),
+        errorSoft: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.1),
+        diffAddBg: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.1),
+        diffDelBg: Layer(color: Rgb(0xa0, 0xa0, 0xa0), alpha: 0.1),
         scrim: Layer(color: Rgb(0x00, 0x00, 0x00), alpha: 0.5),
         shadow: Layer(color: Rgb(0x00, 0x00, 0x00), alpha: 0.45),
+        highlight: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.05),
+        glow: Layer(color: Rgb(0xff, 0xff, 0xff), alpha: 0.24),
         highContrast: false,
         dark: true
     )

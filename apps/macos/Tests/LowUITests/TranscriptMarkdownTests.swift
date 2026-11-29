@@ -103,9 +103,9 @@ struct TranscriptMarkdownTests {
         let colours = Dictionary(
             runs(code.text).map { ($0.text, $0.color) }, uniquingKeysWith: { first, _ in first })
         #expect(colours["// leading zeros are fine now"] == look.color(.thinking))
-        #expect(colours["let"] == look.color(.user))
-        #expect(colours["str"] == look.color(.accent))
-        #expect(colours["number"] == look.color(.tool))
+        #expect(colours["let"] == look.color(.accent))
+        #expect(colours["str"] == look.color(.tool))
+        #expect(colours["number"] == look.color(.user))
         #expect(colours["\"007\""] == look.color(.success))
         #expect(colours["7"] == look.color(.warning))
         #expect(colours[")?;"] == look.color(.textMuted))

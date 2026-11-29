@@ -104,6 +104,8 @@ pub struct Tokens {
     pub derive: Derive,
     /// The base role that colours each syntax class.
     pub syntax: Syntax,
+    /// The colours of a chart's series (ui-spec.md, 6.13).
+    pub chart: ChartTokens,
     /// Colour role and glyph of each session state (ui-spec.md, 5.9).
     pub status: StatusTokens,
     pub font: Fonts,
@@ -198,6 +200,20 @@ pub struct Derived {
     pub accent_pressed: Rgb,
     pub on_accent: Rgb,
     pub on_error: Rgb,
+    /// Trace and reasoning text: recedes, and still reads at 4.5 : 1 on `background`.
+    pub quiet: Rgb,
+    /// The glyphs of failures the agent handled, and of other quiet marks.
+    pub error_quiet: Rgb,
+    pub warning_quiet: Rgb,
+    pub success_quiet: Rgb,
+    /// Line counts at rest (`+18 −4`).
+    pub diff_add_quiet: Rgb,
+    pub diff_del_quiet: Rgb,
+    /// The primary button's fill and its text: paper on ink, ink on paper.
+    pub primary: Rgb,
+    pub on_primary: Rgb,
+    /// The fill of raised surfaces: the composer, cards, the step being opened.
+    pub raised: Rgb,
 }
 
 /// `[derive]`: how the extended roles come from the base roles.
@@ -253,6 +269,15 @@ pub struct MixRules {
     pub text_disabled: Mix,
     pub accent_hover: Mix,
     pub accent_pressed: Mix,
+    pub quiet: Mix,
+    pub error_quiet: Mix,
+    pub warning_quiet: Mix,
+    pub success_quiet: Mix,
+    pub diff_add_quiet: Mix,
+    pub diff_del_quiet: Mix,
+    pub primary: Mix,
+    pub on_primary: Mix,
+    pub raised: Mix,
 }
 
 /// `[derive.<profile>.layer]`.
@@ -270,6 +295,10 @@ pub struct LayerRules {
     pub diff_del_bg: LayerRule,
     pub scrim: LayerRule,
     pub shadow: LayerRule,
+    /// The 1 pt top edge of raised surfaces.
+    pub highlight: LayerRule,
+    /// The composer's focus ring and the lit dot.
+    pub glow: LayerRule,
 }
 
 /// `[derive.on]`: text and icons on a fill of `accent` or `error`. With
@@ -360,6 +389,15 @@ pub struct Palette {
     pub accent_pressed: Rgb,
     pub on_accent: Rgb,
     pub on_error: Rgb,
+    pub quiet: Rgb,
+    pub error_quiet: Rgb,
+    pub warning_quiet: Rgb,
+    pub success_quiet: Rgb,
+    pub diff_add_quiet: Rgb,
+    pub diff_del_quiet: Rgb,
+    pub primary: Rgb,
+    pub on_primary: Rgb,
+    pub raised: Rgb,
     pub hover: Layer,
     pub pressed: Layer,
     pub selected: Layer,
@@ -371,13 +409,15 @@ pub struct Palette {
     pub diff_del_bg: Layer,
     pub scrim: Layer,
     pub shadow: Layer,
+    pub highlight: Layer,
+    pub glow: Layer,
     pub high_contrast: bool,
     pub dark: bool,
 }
 
 impl Palette {
     /// The names of the layers, in the order of the token file.
-    pub const LAYERS: [&'static str; 11] = [
+    pub const LAYERS: [&'static str; 13] = [
         "hover",
         "pressed",
         "selected",
@@ -389,6 +429,8 @@ impl Palette {
         "diff_del_bg",
         "scrim",
         "shadow",
+        "highlight",
+        "glow",
     ];
 
     /// Base roles, derived roles and layers of a theme. Derived roles the theme sets in
@@ -433,6 +475,15 @@ impl Palette {
             accent_pressed: pick(app.accent_pressed, mix(&m.accent_pressed)),
             on_accent: pick(app.on_accent, on(&d.on.on_accent)),
             on_error: pick(app.on_error, on(&d.on.on_error)),
+            quiet: pick(app.quiet, mix(&m.quiet)),
+            error_quiet: pick(app.error_quiet, mix(&m.error_quiet)),
+            warning_quiet: pick(app.warning_quiet, mix(&m.warning_quiet)),
+            success_quiet: pick(app.success_quiet, mix(&m.success_quiet)),
+            diff_add_quiet: pick(app.diff_add_quiet, mix(&m.diff_add_quiet)),
+            diff_del_quiet: pick(app.diff_del_quiet, mix(&m.diff_del_quiet)),
+            primary: pick(app.primary, mix(&m.primary)),
+            on_primary: pick(app.on_primary, mix(&m.on_primary)),
+            raised: pick(app.raised, mix(&m.raised)),
             hover: layer(&l.hover),
             pressed: layer(&l.pressed),
             selected: layer(&l.selected),
@@ -444,6 +495,8 @@ impl Palette {
             diff_del_bg: layer(&l.diff_del_bg),
             scrim: layer(&l.scrim),
             shadow: layer(&l.shadow),
+            highlight: layer(&l.highlight),
+            glow: layer(&l.glow),
             high_contrast: theme.high_contrast,
             dark: theme.dark,
         }
@@ -463,6 +516,15 @@ impl Palette {
             accent_pressed: self.accent_pressed,
             on_accent: self.on_accent,
             on_error: self.on_error,
+            quiet: self.quiet,
+            error_quiet: self.error_quiet,
+            warning_quiet: self.warning_quiet,
+            success_quiet: self.success_quiet,
+            diff_add_quiet: self.diff_add_quiet,
+            diff_del_quiet: self.diff_del_quiet,
+            primary: self.primary,
+            on_primary: self.on_primary,
+            raised: self.raised,
         }
     }
 
@@ -482,6 +544,15 @@ impl Palette {
             "accent_pressed" => d.accent_pressed,
             "on_accent" => d.on_accent,
             "on_error" => d.on_error,
+            "quiet" => d.quiet,
+            "error_quiet" => d.error_quiet,
+            "warning_quiet" => d.warning_quiet,
+            "success_quiet" => d.success_quiet,
+            "diff_add_quiet" => d.diff_add_quiet,
+            "diff_del_quiet" => d.diff_del_quiet,
+            "primary" => d.primary,
+            "on_primary" => d.on_primary,
+            "raised" => d.raised,
             _ => return self.base.get(role),
         };
         Some(derived)
@@ -501,6 +572,8 @@ impl Palette {
             "diff_del_bg" => self.diff_del_bg,
             "scrim" => self.scrim,
             "shadow" => self.shadow,
+            "highlight" => self.highlight,
+            "glow" => self.glow,
             _ => return None,
         })
     }
@@ -536,6 +609,15 @@ impl Syntax {
             ("punct", &self.punct),
         ]
     }
+}
+
+/// `[chart]`: the roles that colour a chart's series, in order, and the series that
+/// gathers the rest.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
+pub struct ChartTokens {
+    pub series: Vec<String>,
+    pub other: String,
 }
 
 /// How one session state is drawn.
@@ -670,12 +752,13 @@ pub struct TypeScale {
     pub micro: TextStyle,
     pub code: TextStyle,
     pub code_small: TextStyle,
+    pub note: TextStyle,
     pub term: TextStyle,
 }
 
 impl TypeScale {
     /// Every style by name, in the order of the token file.
-    pub fn entries(&self) -> [(&'static str, TextStyle); 14] {
+    pub fn entries(&self) -> [(&'static str, TextStyle); 15] {
         [
             ("title", self.title),
             ("heading", self.heading),
@@ -690,6 +773,7 @@ impl TypeScale {
             ("micro", self.micro),
             ("code", self.code),
             ("code_small", self.code_small),
+            ("note", self.note),
             ("term", self.term),
         ]
     }
@@ -882,6 +966,16 @@ table! {
         sessions_more: usize,
         /// Points from the end within which the transcript follows new content.
         follow_threshold: f32,
+        /// How far the end may be below the view before "Jump to latest" shows: the larger
+        /// of this and `pill_view_frac` of the view's height (ui-spec.md, 7.6).
+        pill_distance: f32,
+        pill_view_frac: f32,
+        /// Trace rows a live step shows; a finished step folds to one line (5.20).
+        trace_live_rows: usize,
+        /// The most characters of a step's title.
+        step_title_chars: usize,
+        /// Provider retries the transcript keeps quiet about (the status line shows them).
+        silent_retries: usize,
         mentions_per_drop: usize,
         composer_history: usize,
         palette_sessions: usize,
@@ -904,12 +998,21 @@ pub struct Shadow {
     pub offset: [f32; 2],
     pub blur: f32,
     pub spread: f32,
+    /// A fraction of the `shadow` layer's opacity; 1 when the file leaves it out.
+    #[serde(default = "one")]
+    pub strength: f32,
 }
 
-/// `[elevation]`.
+fn one() -> f32 {
+    1.0
+}
+
+/// `[elevation]`: three raised levels (ui-spec.md, 3.7).
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 #[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct Elevation {
+    /// The composer, cards, the step being opened.
+    pub raised: Shadow,
     /// Menus, popovers, the completion popup, tooltips, toasts, the "Jump to latest" pill.
     pub overlay: Shadow,
     /// The command palette and dialogs, over the scrim.
@@ -920,27 +1023,69 @@ pub struct Elevation {
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 #[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct Easing {
+    /// Appearing, revealing.
     pub enter: [f32; 4],
+    /// Moving between two resting places.
+    pub in_out: [f32; 4],
+    /// Leaving; always `fast_ms`.
     pub exit: [f32; 4],
 }
 
+/// `[motion.spring]`: each spring's response in seconds and damping ratio, the two numbers
+/// SwiftUI's `.spring(response:dampingFraction:)` takes ([`crate::motion::Spring`]).
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
+pub struct Springs {
+    /// Toggles, the segmented thumb, the pill, a press.
+    pub snappy: [f32; 2],
+    /// Panes, the follow glide, progress values.
+    pub smooth: [f32; 2],
+    /// The launch's dock, sheets.
+    pub gentle: [f32; 2],
+}
+
 table! {
-    /// `[motion]`: durations in milliseconds and rates per second (ui-spec.md, 3.8).
+    /// `[motion]`: durations in milliseconds, rates per second, distances in points and
+    /// scales (ui-spec.md, 3.8).
     pub struct Motion {
+        micro_ms: u32,
         fast_ms: u32,
         base_ms: u32,
         slow_ms: u32,
+        page_ms: u32,
+        settle_ms: u32,
+        intro_ms: u32,
+        intro_max_ms: u32,
+        stream_fps: u32,
+        stream_reveal_ms: u32,
+        ambient_fps: u32,
+        ambient_fps_balanced: u32,
+        ambient_duty_pct: u32,
         spinner_fps: u32,
         spinner_fps_reading: u32,
-        stream_fps: u32,
         status_fps_background: u32,
+        shimmer_ms: u32,
+        working_ms: u32,
+        pulse_ms: u32,
         tooltip_delay_ms: u32,
         toast_ms: u32,
         copied_ms: u32,
         completion_debounce_ms: u32,
+        follow_max_speed: f32,
+        jump_views: u32,
+        fade_through_ms: u32,
+        rise: f32,
+        pill_rise: f32,
+        toast_slide: f32,
+        veil: f32,
+        press_scale: f32,
+        pop_scale: f32,
+        pill_scale: f32,
+        palette_scale: f32,
     }
     nested {
         easing: Easing,
+        spring: Springs,
     }
 }
 
@@ -953,7 +1098,13 @@ table! {
         stream_fps: u32,
         spinner_fps: u32,
         shadows: bool,
+        /// Off: the reduced motion tier.
         transitions: bool,
+        /// macOS's system materials.
+        materials: bool,
+        /// The launch's particles; without them, a fade of the still mark.
+        launch: bool,
+        launch_fade_ms: u32,
         highlight: bool,
         skeletons: bool,
         sleep_after_min: u32,
@@ -1147,7 +1298,14 @@ mod tests {
         let t = Tokens::parse(SOURCE).unwrap_or_else(|e| panic!("tokens.toml: {e}"));
         assert_eq!(t.version, 1);
         assert_eq!(&t, Tokens::get());
-        for table in ["[radius]", "[icons.plus]", "[status]", "[derive.on]"] {
+        for table in [
+            "[radius]",
+            "[icons.plus]",
+            "[status]",
+            "[derive.on]",
+            "[motion.spring]",
+            "[chart]",
+        ] {
             assert!(SOURCE.contains(table), "{table}");
             let added = SOURCE.replacen(table, &format!("{table}\nzz_new = 1"), 1);
             let err = Tokens::parse(&added).unwrap_err();
@@ -1178,18 +1336,20 @@ mod tests {
     /// The layer table of ui-spec.md 3.3: colour, then alpha per profile.
     #[test]
     fn palettes_carry_the_layers_of_their_profile() {
-        let table: [(&str, &str, [f32; 3]); 11] = [
+        let table: [(&str, &str, [f32; 3]); 13] = [
             ("hover", "text", [0.06, 0.05, 0.12]),
             ("pressed", "text", [0.10, 0.09, 0.20]),
             ("selected", "text", [0.09, 0.07, 0.16]),
             ("accent_soft", "accent", [0.16, 0.12, 0.24]),
             ("success_soft", "success", [0.16, 0.12, 0.24]),
-            ("warning_soft", "warning", [0.16, 0.12, 0.24]),
-            ("error_soft", "error", [0.16, 0.12, 0.24]),
-            ("diff_add_bg", "diff_add", [0.16, 0.14, 0.24]),
-            ("diff_del_bg", "diff_del", [0.16, 0.14, 0.24]),
+            ("warning_soft", "warning", [0.10, 0.07, 0.24]),
+            ("error_soft", "error", [0.10, 0.07, 0.24]),
+            ("diff_add_bg", "diff_add", [0.10, 0.08, 0.24]),
+            ("diff_del_bg", "diff_del", [0.10, 0.08, 0.24]),
             ("scrim", "#000000", [0.50, 0.30, 0.60]),
             ("shadow", "#000000", [0.45, 0.18, 0.00]),
+            ("highlight", "#ffffff", [0.05, 0.60, 0.00]),
+            ("glow", "accent", [0.24, 0.24, 0.40]),
         ];
         assert_eq!(table.map(|r| r.0), Palette::LAYERS);
         for name in BUILTIN {
@@ -1235,7 +1395,7 @@ mod tests {
     #[test]
     fn on_colours_contrast_with_their_fill() {
         let dark = Palette::resolve(&theme::low_dark());
-        assert_eq!(dark.on_accent, rgb("#5fbfa6").mix(Rgb(0, 0, 0), 0.86));
+        assert_eq!(dark.on_accent, rgb("#8f9dff").mix(Rgb(0, 0, 0), 0.86));
         let light = Palette::resolve(&theme::low_light());
         assert_eq!((light.on_accent, light.on_error), (WHITE, WHITE));
     }
@@ -1275,7 +1435,11 @@ mod tests {
             assert_eq!(p.color(role), Some(rgb));
         }
         assert_eq!(p.color("on_error"), Some(p.on_error));
+        assert_eq!(p.color("quiet"), Some(p.quiet));
         assert_eq!(p.color("hover"), None);
+        for role in t.chart.series.iter().chain([&t.chart.other]) {
+            assert!(p.color(role).is_some(), "[chart]: {role}");
+        }
     }
 
     #[test]

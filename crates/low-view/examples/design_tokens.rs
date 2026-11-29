@@ -6,6 +6,7 @@
 //! cargo run -p low-view --example design_tokens -- swift   # prints Tokens.generated.swift
 //! cargo run -p low-view --example design_tokens -- css     # prints mockups/tokens.css
 //! cargo run -p low-view --example design_tokens -- brand   # writes the brand's files in place
+//! cargo run -p low-view --example design_tokens -- contrast  # prints ui-spec.md 3.4's tables
 //! cargo run -p low-view --example design_tokens -- write   # writes every file in place
 //! ```
 //!
@@ -39,6 +40,7 @@ fn main() {
         Some("swift") => print!("{}", swift(tokens)),
         Some("css") => print!("{}", css(tokens)),
         Some("brand") => write_all(&root, &brand_files(&root, &MARK)),
+        Some("contrast") => print!("{}", contrast_tables()),
         Some("write") => {
             let mut files = brand_files(&root, &MARK);
             files.push((SWIFT_PATH, swift(tokens)));
@@ -46,7 +48,7 @@ fn main() {
             write_all(&root, &files);
         }
         _ => {
-            eprintln!("usage: design_tokens swift|css|brand|write");
+            eprintln!("usage: design_tokens swift|css|brand|contrast|write");
             std::process::exit(2);
         }
     }
@@ -184,9 +186,9 @@ fn swift_icons(
 }
 
 /// The names of the opaque derived roles, as `Palette` has them.
-const DERIVED: [&str; 11] = AppColors::ROLES;
+const DERIVED: [&str; 20] = AppColors::ROLES;
 
-fn derived_values(p: &Palette) -> [Rgb; 11] {
+fn derived_values(p: &Palette) -> [Rgb; 20] {
     let d = p.derived();
     [
         d.sidebar,
@@ -200,6 +202,15 @@ fn derived_values(p: &Palette) -> [Rgb; 11] {
         d.accent_pressed,
         d.on_accent,
         d.on_error,
+        d.quiet,
+        d.error_quiet,
+        d.warning_quiet,
+        d.success_quiet,
+        d.diff_add_quiet,
+        d.diff_del_quiet,
+        d.primary,
+        d.on_primary,
+        d.raised,
     ]
 }
 
@@ -309,34 +320,50 @@ pub fn swift(t: &Tokens) -> String {
         &t.limits.entries(),
     );
 
-    o.push_str("    /// `[motion]`: durations and rates.\n    public enum Motion {\n");
+    o.push_str(
+        "    /// `[motion]`: durations, rates, distances and scales.\n    public enum Motion {\n",
+    );
     for (key, value) in t.motion.entries() {
         let (ty, lit) = swift_value(value);
         let _ = writeln!(o, "        public static let {}: {ty} = {lit}", camel(key));
     }
     let bezier = |v: [f32; 4]| v.map(|x| x.to_string()).join(", ");
+    let pair = |v: [f32; 2]| v.map(|x| x.to_string()).join(", ");
+    let sp = &t.motion.spring;
     let _ = writeln!(
         o,
         "\n        /// `[motion.easing]`: cubic Bézier control points x1, y1, x2, y2.\n\
          \x20       public enum Easing {{\n\
          \x20           public static let enter: [Double] = [{}]\n\
+         \x20           public static let inOut: [Double] = [{}]\n\
          \x20           public static let exit: [Double] = [{}]\n\
+         \x20       }}\n\n\
+         \x20       /// `[motion.spring]`: response in seconds and damping fraction, as\n\
+         \x20       /// `.spring(response:dampingFraction:)` takes them.\n\
+         \x20       public enum Spring {{\n\
+         \x20           public static let snappy: [Double] = [{}]\n\
+         \x20           public static let smooth: [Double] = [{}]\n\
+         \x20           public static let gentle: [Double] = [{}]\n\
          \x20       }}\n\
          \x20   }}\n",
         bezier(t.motion.easing.enter),
-        bezier(t.motion.easing.exit)
+        bezier(t.motion.easing.in_out),
+        bezier(t.motion.easing.exit),
+        pair(sp.snappy),
+        pair(sp.smooth),
+        pair(sp.gentle)
     );
 
-    o.push_str("    /// `[elevation]`: the two shadows, drawn in the palette's `shadow` layer.\n");
+    o.push_str(
+        "    /// `[elevation]`: the three shadows, drawn in the palette's `shadow` layer at\n\
+         \x20   /// `strength` of its opacity.\n",
+    );
     o.push_str("    public enum Elevation {\n");
-    for (name, s) in [
-        ("overlay", t.elevation.overlay),
-        ("modal", t.elevation.modal),
-    ] {
+    for (name, s) in elevations(t) {
         let _ = writeln!(
             o,
-            "        public static let {name} = Shadow(x: {}, y: {}, blur: {}, spread: {})",
-            s.offset[0], s.offset[1], s.blur, s.spread
+            "        public static let {name} = Shadow(x: {}, y: {}, blur: {}, spread: {}, strength: {})",
+            s.offset[0], s.offset[1], s.blur, s.spread, s.strength
         );
     }
     o.push_str("    }\n\n");
@@ -403,6 +430,16 @@ pub fn swift(t: &Tokens) -> String {
     }
     o.push_str("    ]\n\n");
 
+    let series: Vec<String> = t.chart.series.iter().map(|r| quoted(r)).collect();
+    let _ = writeln!(
+        o,
+        "    /// `[chart]`: the roles of a chart's series, in order, and of the rest.\n\
+         \x20   public static let chartSeries: [String] = [{}]\n\
+         \x20   public static let chartOther = {}\n",
+        series.join(", "),
+        quoted(&t.chart.other)
+    );
+
     o.push_str("    /// `[status]`: colour role and glyph of each session state.\n");
     o.push_str("    public static let status: [String: StatusStyle] = [\n");
     for (state, s) in t.status.entries() {
@@ -430,12 +467,14 @@ pub fn swift(t: &Tokens) -> String {
     );
 
     o.push_str(
-        "    /// One shadow: offset, blur and spread in points.\n\
+        "    /// One shadow: offset, blur and spread in points, and the share of the `shadow`\n\
+         \x20   /// layer's opacity it is drawn at.\n\
          \x20   public struct Shadow: Hashable, Sendable {\n\
          \x20       public let x: CGFloat\n\
          \x20       public let y: CGFloat\n\
          \x20       public let blur: CGFloat\n\
          \x20       public let spread: CGFloat\n\
+         \x20       public let strength: Double\n\
          \x20   }\n\n\
          \x20   /// One step of the type scale. `weight` is 400, 500 or 600.\n\
          \x20   public struct TextStyle: Hashable, Sendable {\n\
@@ -669,6 +708,16 @@ pub fn swift(t: &Tokens) -> String {
     o
 }
 
+/// The three levels of `[elevation]`, by name.
+fn elevations(t: &Tokens) -> [(&'static str, low_view::tokens::Shadow); 3] {
+    let e = &t.elevation;
+    [
+        ("raised", e.raised),
+        ("overlay", e.overlay),
+        ("modal", e.modal),
+    ]
+}
+
 /// Drop the comma ending the last line written.
 fn trim_comma(o: &mut String) {
     if o.ends_with(",\n") {
@@ -754,6 +803,20 @@ pub fn css(t: &Tokens) -> String {
                 alpha(l)
             );
         }
+        for (name, s) in elevations(t) {
+            if s.strength != 1.0 {
+                let l = Layer {
+                    alpha: p.shadow.alpha * s.strength,
+                    ..p.shadow
+                };
+                let Rgb(r, g, b) = l.color;
+                let _ = writeln!(
+                    o,
+                    "  --shadow-{name}-colour: rgba({r}, {g}, {b}, {});",
+                    alpha(l)
+                );
+            }
+        }
         o.push_str("}\n");
     }
     o.push_str("\n:root {\n");
@@ -777,13 +840,15 @@ pub fn css(t: &Tokens) -> String {
             .expect("a layout key");
         let _ = writeln!(o, "  --w-{css}: {};", px(v));
     }
-    for (name, s) in [
-        ("overlay", t.elevation.overlay),
-        ("modal", t.elevation.modal),
-    ] {
+    for (name, s) in elevations(t) {
+        let colour = if s.strength == 1.0 {
+            "var(--shadow)".to_string()
+        } else {
+            format!("var(--shadow-{name}-colour)")
+        };
         let _ = writeln!(
             o,
-            "  --shadow-{name}: {}px {}px {}px {}px var(--shadow);",
+            "  --shadow-{name}: {}px {}px {}px {}px {colour};",
             s.offset[0], s.offset[1], s.blur, s.spread
         );
     }
@@ -1037,4 +1102,135 @@ pub fn logo_dots(mark: &Mark) -> String {
         "2x": map(&DotMap::two()),
     });
     serde_json::to_string_pretty(&v).expect("json") + "\n"
+}
+
+// ---------------------------------------------------------------------------------------
+// ui-spec.md 3.4
+
+/// The text roles of 3.4's first table, each on `background`, `surface`, `sidebar` and
+/// `overlay`.
+const TEXT_ROLES: [&str; 11] = [
+    "text",
+    "text_strong",
+    "text_muted",
+    "accent",
+    "user",
+    "thinking",
+    "tool",
+    "success",
+    "warning",
+    "error",
+    "code",
+];
+
+/// The pairs of text on a fill, as `crates/low-view/tests/contrast.rs` reads them.
+const TEXT_PAIRS: [&str; 21] = [
+    "`text` on `user_bubble`",
+    "`text` on selected sidebar row",
+    "`text_muted` on selected sidebar row",
+    "`text_muted` on hovered `overlay` row",
+    "`on_accent` on `accent`",
+    "`on_accent` on `accent_hover`",
+    "`on_accent` on `accent_pressed`",
+    "`on_error` on `error`",
+    "`on_primary` on `primary`",
+    "`code` on added line (`surface`)",
+    "`code` on removed line (`surface`)",
+    "`text` on `warning_soft` (`surface`)",
+    "`text` on `error_soft` (`background`)",
+    "`text` on `accent_soft` (`surface`)",
+    "`text` on `selection`",
+    "`text` on `raised`",
+    "`text_muted` on `raised`",
+    "`quiet` on `background`",
+    "`quiet` on `surface`",
+    "`diff_add_quiet` on `background`",
+    "`diff_del_quiet` on `background`",
+];
+
+/// The pairs that are not text.
+const OTHER_PAIRS: [&str; 11] = [
+    "`accent` (focus ring, fills) on `background`",
+    "`accent` on `surface`",
+    "`border_strong` on `background`",
+    "`border_strong` on `surface`",
+    "`border` on `background`",
+    "`warning` glyph on `sidebar`",
+    "`error` glyph on `sidebar`",
+    "`error_quiet` glyph on `background`",
+    "`diff_add` marker on added line",
+    "`diff_del` marker on removed line",
+    "`meter_ok` on `border` (track)",
+];
+
+fn ticked(s: &str) -> &str {
+    s.trim_matches('`')
+}
+
+/// The opaque colour a background description of 3.4 stands for.
+fn pair_background(p: &Palette, desc: &str) -> Rgb {
+    let desc = desc.trim().trim_end_matches(" (track)");
+    let role = |s: &str| p.color(ticked(s)).expect("a colour role");
+    if let Some(rest) = desc.strip_prefix("selected ") {
+        return p.selected.over(role(rest.trim_end_matches(" row")));
+    }
+    if let Some(rest) = desc.strip_prefix("hovered ") {
+        return p.hover.over(role(rest.trim_end_matches(" row")));
+    }
+    if desc.starts_with("added line") {
+        return p.diff_add_bg.over(p.base.surface);
+    }
+    if desc.starts_with("removed line") {
+        return p.diff_del_bg.over(p.base.surface);
+    }
+    if let Some((layer, under)) = desc.split_once(" (") {
+        let layer = p.layer(ticked(layer)).expect("a layer");
+        return layer.over(role(under.trim_end_matches(')')));
+    }
+    role(desc)
+}
+
+fn pair_ratio(p: &Palette, label: &str) -> f64 {
+    let fg = p
+        .color(label.split('`').nth(1).expect("a role"))
+        .expect("a colour role");
+    let (_, on) = label.split_once(" on ").expect("x on y");
+    low_view::contrast(fg, pair_background(p, on))
+}
+
+/// The tables of ui-spec.md 3.4, from `**`low-dark`**` to the last theme's last table.
+pub fn contrast_tables() -> String {
+    let mut o = String::new();
+    for name in BUILTIN {
+        let p = Palette::resolve(&theme::builtin(name).expect("a built-in theme"));
+        let _ = writeln!(o, "**`{name}`**\n");
+        o.push_str(
+            "| Text role | on `background` | on `surface` | on `sidebar` | on `overlay` |\n",
+        );
+        o.push_str("|---|---|---|---|---|\n");
+        for role in TEXT_ROLES {
+            let fg = p.color(role).expect("a role");
+            let cells: Vec<String> = ["background", "surface", "sidebar", "overlay"]
+                .iter()
+                .map(|s| format!("{:.1}", low_view::contrast(fg, p.color(s).expect("a role"))))
+                .collect();
+            let _ = writeln!(o, "| `{role}` {} | {} |", fg.hex(), cells.join(" | "));
+        }
+        o.push_str("\n| Pair | Ratio |\n|---|---|\n");
+        for label in TEXT_PAIRS {
+            let _ = writeln!(o, "| {label} | {:.1} |", pair_ratio(&p, label));
+        }
+        o.push_str("\n| Non-text pair | Ratio |\n|---|---|\n");
+        for label in OTHER_PAIRS {
+            // The high-contrast meter's track is its `surface`: its `border` is white.
+            let label = if p.high_contrast && label.starts_with("`meter_ok`") {
+                "`meter_ok` on `surface` (track)"
+            } else {
+                label
+            };
+            let _ = writeln!(o, "| {label} | {:.1} |", pair_ratio(&p, label));
+        }
+        o.push('\n');
+    }
+    o
 }

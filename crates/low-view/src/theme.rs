@@ -178,11 +178,29 @@ pub struct AppColors {
     pub on_accent: Option<Rgb>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_error: Option<Rgb>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet: Option<Rgb>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_quiet: Option<Rgb>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning_quiet: Option<Rgb>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub success_quiet: Option<Rgb>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_add_quiet: Option<Rgb>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_del_quiet: Option<Rgb>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary: Option<Rgb>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_primary: Option<Rgb>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raised: Option<Rgb>,
 }
 
 impl AppColors {
     /// The keys `[app]` accepts, in the order of the token file.
-    pub const ROLES: [&'static str; 11] = [
+    pub const ROLES: [&'static str; 20] = [
         "sidebar",
         "overlay",
         "user_bubble",
@@ -194,6 +212,15 @@ impl AppColors {
         "accent_pressed",
         "on_accent",
         "on_error",
+        "quiet",
+        "error_quiet",
+        "warning_quiet",
+        "success_quiet",
+        "diff_add_quiet",
+        "diff_del_quiet",
+        "primary",
+        "on_primary",
+        "raised",
     ];
 
     pub fn is_empty(&self) -> bool {
@@ -421,13 +448,15 @@ mod tests {
         assert_eq!(builtin("none"), Some(mono()));
         assert_eq!(
             builtin("light").unwrap().colors.accent,
-            Rgb(0x13, 0x6f, 0x5d)
+            Rgb(0x33, 0x40, 0xc2)
         );
     }
 
-    /// The sixteen values ui-spec.md 3.2 changed so that text reaches 4.5 : 1.
+    /// Ink, paper and one light (ui-spec.md 3.2): the brand's ink lifted into the dark
+    /// surfaces, paper with ink text in the light theme, the lit ink as `accent`, and a
+    /// neutral `tool`.
     #[test]
-    fn built_ins_carry_the_corrected_colours() {
+    fn built_ins_carry_the_brand_palette() {
         let (d, l, h) = (
             low_dark().colors,
             low_light().colors,
@@ -435,26 +464,28 @@ mod tests {
         );
         let rgb = |s| Rgb::parse(s).unwrap();
         for (got, want) in [
-            (d.text_muted, "#99a0ac"),
-            (d.thinking, "#8d94a3"),
-            (d.error, "#f17d84"),
-            (d.diff_del, "#f17d84"),
-            (d.meter_crit, "#f17d84"),
-            (l.text_muted, "#5e6471"),
-            (l.accent, "#136f5d"),
-            (l.meter_ok, "#136f5d"),
-            (l.thinking, "#666c76"),
-            (l.success, "#1a7b42"),
-            (l.diff_add, "#1a7b42"),
-            (l.warning, "#975f00"),
-            (l.meter_warn, "#975f00"),
+            (d.background, "#121218"),
+            (d.surface, "#1a1a24"),
+            (d.text, "#e4e4ec"),
+            (d.text_muted, "#9c9cb0"),
+            (d.accent, "#8f9dff"),
+            (d.meter_ok, "#8f9dff"),
+            (d.tool, "#a8a8bc"),
+            (d.error, "#e58f95"),
+            (l.background, "#ffffff"),
+            (l.text, "#15151f"),
+            (l.assistant, "#15151f"),
+            (l.text_muted, "#5c5c70"),
+            (l.accent, "#3340c2"),
+            (l.user, "#3340c2"),
+            (l.tool, "#55556a"),
             (h.error, "#ff9090"),
-            (h.diff_del, "#ff9090"),
-            (h.meter_crit, "#ff9090"),
             (h.text_muted, "#d2d2d2"),
         ] {
             assert_eq!(got, rgb(want));
         }
+        // The light theme's text is the brand's ink.
+        assert_eq!(l.text, crate::brand::MARK.ink_rgb());
     }
 
     #[test]

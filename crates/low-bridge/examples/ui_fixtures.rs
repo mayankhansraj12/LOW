@@ -303,10 +303,10 @@ fn term_frame(id: &str) -> Value {
     json!({
         "id": id, "seq": 1, "cols": 80, "rows": 24, "cursor": [2, 21], "full": true,
         "lines": [{"y": 0, "runs": [
-            {"x": 0, "t": " LOW ", "fg": "#5fbfa6", "a": 17},
+            {"x": 0, "t": " LOW ", "fg": "#8f9dff", "a": 17},
             {"x": 6, "t": fixtures::DEFAULT_MODEL},
-            {"x": 27, "t": "\u{b7} ~/code/api-server \u{b7} effort medium", "fg": "#99a0ac"},
-            {"x": 75, "t": " ask ", "fg": "#99a0ac", "a": 16}
+            {"x": 27, "t": "\u{b7} ~/code/api-server \u{b7} effort medium", "fg": "#9c9cb0"},
+            {"x": 75, "t": " ask ", "fg": "#9c9cb0", "a": 16}
         ]}]
     })
 }

@@ -69,8 +69,8 @@ struct ComponentsLookTests {
 
     @Test("every colour role and layer reads the palette's field of the same name")
     func roles() {
-        #expect(ColorRole.allCases.count == 31)
-        #expect(LayerRole.allCases.count == 11)
+        #expect(ColorRole.allCases.count == 40)
+        #expect(LayerRole.allCases.count == 13)
         for name in Palette.builtinNames {
             let palette = Palette.builtin[name]!
             for role in ColorRole.allCases {
@@ -138,9 +138,9 @@ struct ComponentsLookTests {
         #expect(Look(reduceMotion: true).animation(.fast) == nil)
         #expect(Look(lowMemory: true).animation(.slow) == nil)
         #expect(Look(lowMemory: true).exitAnimation == nil)
-        #expect(MotionSpeed.fast.seconds == 0.09)
-        #expect(MotionSpeed.base.seconds == 0.14)
-        #expect(MotionSpeed.slow.seconds == 0.22)
+        #expect(MotionSpeed.fast.seconds == 0.14)
+        #expect(MotionSpeed.base.seconds == 0.2)
+        #expect(MotionSpeed.slow.seconds == 0.32)
         #expect(look.spinnerFps(reading: false) == 8)
         #expect(look.spinnerFps(reading: true) == 4)
         #expect(Look(lowMemory: true).spinnerFps(reading: false) == 4)

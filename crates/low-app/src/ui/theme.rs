@@ -149,6 +149,7 @@ impl Look {
         }
         let e = &Tokens::get().elevation;
         let s = match level {
+            Elevation::Raised => e.raised,
             Elevation::Overlay => e.overlay,
             Elevation::Modal => e.modal,
         };
@@ -156,7 +157,10 @@ impl Look {
             offset: [s.offset[0] as i8, s.offset[1] as i8],
             blur: s.blur as u8,
             spread: s.spread as u8,
-            color: layer(self.palette.shadow),
+            color: layer(Layer {
+                alpha: self.palette.shadow.alpha * s.strength,
+                ..self.palette.shadow
+            }),
         }
     }
 
@@ -336,9 +340,11 @@ pub enum Fit {
     Truncate(f32),
 }
 
-/// The two levels of floating surfaces (ui-spec.md 3.7).
+/// The three raised levels (ui-spec.md 3.7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Elevation {
+    /// The composer, cards, the step being opened: a hairline highlight and a light shadow.
+    Raised,
     /// Menus, popovers, the completion popup, tooltips, toasts, the "Jump to latest" pill.
     Overlay,
     /// The command palette and dialogs, over the scrim.
@@ -464,6 +470,15 @@ pub struct Colors32 {
     pub accent_pressed: Color32,
     pub on_accent: Color32,
     pub on_error: Color32,
+    pub quiet: Color32,
+    pub error_quiet: Color32,
+    pub warning_quiet: Color32,
+    pub success_quiet: Color32,
+    pub diff_add_quiet: Color32,
+    pub diff_del_quiet: Color32,
+    pub primary: Color32,
+    pub on_primary: Color32,
+    pub raised: Color32,
     pub hover: Color32,
     pub pressed: Color32,
     pub selected: Color32,
@@ -475,6 +490,8 @@ pub struct Colors32 {
     pub diff_del_bg: Color32,
     pub scrim: Color32,
     pub shadow: Color32,
+    pub highlight: Color32,
+    pub glow: Color32,
 }
 
 impl Colors32 {
@@ -512,6 +529,15 @@ impl Colors32 {
             accent_pressed: color(p.accent_pressed),
             on_accent: color(p.on_accent),
             on_error: color(p.on_error),
+            quiet: color(p.quiet),
+            error_quiet: color(p.error_quiet),
+            warning_quiet: color(p.warning_quiet),
+            success_quiet: color(p.success_quiet),
+            diff_add_quiet: color(p.diff_add_quiet),
+            diff_del_quiet: color(p.diff_del_quiet),
+            primary: color(p.primary),
+            on_primary: color(p.on_primary),
+            raised: color(p.raised),
             hover: layer(p.hover),
             pressed: layer(p.pressed),
             selected: layer(p.selected),
@@ -523,6 +549,8 @@ impl Colors32 {
             diff_del_bg: layer(p.diff_del_bg),
             scrim: layer(p.scrim),
             shadow: layer(p.shadow),
+            highlight: layer(p.highlight),
+            glow: layer(p.glow),
         }
     }
 }
@@ -829,7 +857,7 @@ mod tests {
         assert_eq!(s.visuals.text_cursor.stroke.width, 2.0);
         assert_eq!(s.visuals.panel_fill, color(l.palette.base.background));
         assert_eq!(s.visuals.window_fill, color(l.palette.overlay));
-        assert_eq!(s.animation_time, 0.14);
+        assert_eq!(s.animation_time, 0.2);
         assert_eq!(s.spacing.scroll.bar_width, 8.0);
         assert_eq!(s.text_styles[&Type::Micro.style()].size, 11.0);
         assert_eq!(

@@ -34,6 +34,15 @@ public enum ColorRole: String, CaseIterable, Hashable, Sendable {
     case accentPressed = "accent_pressed"
     case onAccent = "on_accent"
     case onError = "on_error"
+    case quiet
+    case errorQuiet = "error_quiet"
+    case warningQuiet = "warning_quiet"
+    case successQuiet = "success_quiet"
+    case diffAddQuiet = "diff_add_quiet"
+    case diffDelQuiet = "diff_del_quiet"
+    case primary
+    case onPrimary = "on_primary"
+    case raised
 }
 
 /// The layers of ui-spec 3.3: a colour at an opacity, drawn over whatever is below it.
@@ -49,6 +58,8 @@ public enum LayerRole: String, CaseIterable, Hashable, Sendable {
     case diffDelBg = "diff_del_bg"
     case scrim
     case shadow
+    case highlight
+    case glow
 }
 
 extension Palette {
@@ -86,6 +97,15 @@ extension Palette {
         case .accentPressed: accentPressed
         case .onAccent: onAccent
         case .onError: onError
+        case .quiet: quiet
+        case .errorQuiet: errorQuiet
+        case .warningQuiet: warningQuiet
+        case .successQuiet: successQuiet
+        case .diffAddQuiet: diffAddQuiet
+        case .diffDelQuiet: diffDelQuiet
+        case .primary: primary
+        case .onPrimary: onPrimary
+        case .raised: raised
         }
     }
 
@@ -103,6 +123,8 @@ extension Palette {
         case .diffDelBg: diffDelBg
         case .scrim: scrim
         case .shadow: shadow
+        case .highlight: highlight
+        case .glow: glow
         }
     }
 }

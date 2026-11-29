@@ -13,6 +13,10 @@ version = 1
 # -----------------------------------------------------------------------------------------
 # Colour
 #
+# Ink, paper and one light (ui-spec.md, 3.2): the built-in themes come from the brand's ink
+# #15151f (docs/design/brand/mark.toml). Hue is small and means state; `accent` is the lit
+# ink, the colour of what is alive.
+#
 # [themes.<name>.colors] holds the 20 base roles: the keys of low_view::Theme and of custom
 # theme files (docs/themes.md). [themes.<name>.derived] holds the opaque extended roles the
 # app adds. They are not a second source: they must equal what [derive.<profile>] produces
@@ -24,39 +28,48 @@ high_contrast = false
 profile = "dark"
 
 [themes.low-dark.colors]
-background = "#15171b"
-surface = "#1d2026"
-border = "#30353f"
-text = "#d8dbe2"
-text_muted = "#99a0ac"
-accent = "#5fbfa6"
-user = "#8fb8ff"
-assistant = "#d8dbe2"
-thinking = "#8d94a3"
-tool = "#c9a86a"
-success = "#6fcf8f"
-warning = "#e6b450"
-error = "#f17d84"
-selection = "#2b3a4a"
-code = "#b8c4d6"
-diff_add = "#6fcf8f"
-diff_del = "#f17d84"
-meter_ok = "#5fbfa6"
-meter_warn = "#e6b450"
-meter_crit = "#f17d84"
+background = "#121218"
+surface = "#1a1a24"
+border = "#30303f"
+text = "#e4e4ec"
+text_muted = "#9c9cb0"
+accent = "#8f9dff"
+user = "#a9b4ff"
+assistant = "#e4e4ec"
+thinking = "#8d8da1"
+tool = "#a8a8bc"
+success = "#7cc39a"
+warning = "#d6b06c"
+error = "#e58f95"
+selection = "#2a2d4a"
+code = "#c3c6d8"
+diff_add = "#7cc39a"
+diff_del = "#e58f95"
+meter_ok = "#8f9dff"
+meter_warn = "#d6b06c"
+meter_crit = "#e58f95"
 
 [themes.low-dark.derived]
-sidebar = "#101215"
-overlay = "#282b31"
-user_bubble = "#2b3240"
-border_subtle = "#23262d"
-border_strong = "#666a73"
-text_strong = "#eff1f3"
-text_disabled = "#5e626b"
-accent_hover = "#75c8b2"
-accent_pressed = "#52a48f"
-on_accent = "#0d1b17"
-on_error = "#221212"
+sidebar = "#0e0e13"
+overlay = "#262630"
+user_bubble = "#2b2c3e"
+border_subtle = "#21212c"
+border_strong = "#6a6a76"
+text_strong = "#f4f4f7"
+text_disabled = "#5e5e6c"
+accent_hover = "#9fabff"
+accent_pressed = "#7b87db"
+on_accent = "#141624"
+on_error = "#201415"
+quiet = "#858596"
+error_quiet = "#c196a3"
+warning_quiet = "#b9a68e"
+success_quiet = "#8cb0a5"
+diff_add_quiet = "#8ab1a4"
+diff_del_quiet = "#c495a1"
+primary = "#f4f4f7"
+on_primary = "#121218"
+raised = "#20202a"
 
 [themes.low-light]
 dark = false
@@ -64,39 +77,48 @@ high_contrast = false
 profile = "light"
 
 [themes.low-light.colors]
-background = "#fafaf7"
-surface = "#f0f0ea"
-border = "#d4d4cc"
-text = "#24262b"
-text_muted = "#5e6471"
-accent = "#136f5d"
-user = "#2563c9"
-assistant = "#24262b"
-thinking = "#666c76"
-tool = "#8a5a00"
-success = "#1a7b42"
-warning = "#975f00"
-error = "#c2353f"
-selection = "#d9e8ff"
-code = "#3d4452"
-diff_add = "#1a7b42"
-diff_del = "#c2353f"
-meter_ok = "#136f5d"
-meter_warn = "#975f00"
-meter_crit = "#c2353f"
+background = "#ffffff"
+surface = "#f4f4f7"
+border = "#d9d9e2"
+text = "#15151f"
+text_muted = "#5c5c70"
+accent = "#3340c2"
+user = "#3340c2"
+assistant = "#15151f"
+thinking = "#6a6a7e"
+tool = "#55556a"
+success = "#1f7a4a"
+warning = "#8a5a0a"
+error = "#b83a44"
+selection = "#dfe3ff"
+code = "#33384d"
+diff_add = "#1f7a4a"
+diff_del = "#b83a44"
+meter_ok = "#3340c2"
+meter_warn = "#8a5a0a"
+meter_crit = "#b83a44"
 
 [themes.low-light.derived]
-sidebar = "#f1f1ee"
-overlay = "#fefefd"
-user_bubble = "#dce2e7"
-border_subtle = "#e7e7e2"
-border_strong = "#888987"
-text_strong = "#0e0f11"
-text_disabled = "#a4a8ad"
-accent_hover = "#105f50"
-accent_pressed = "#0e5245"
+sidebar = "#f6f6f6"
+overlay = "#ffffff"
+user_bubble = "#e1e2f2"
+border_subtle = "#ececf1"
+border_strong = "#85858e"
+text_strong = "#08080c"
+text_disabled = "#a5a5b0"
+accent_hover = "#2c37a7"
+accent_pressed = "#262f90"
 on_accent = "#ffffff"
 on_error = "#ffffff"
+quiet = "#6c6c7e"
+error_quiet = "#8a4b5a"
+warning_quiet = "#735b3d"
+success_quiet = "#3e6b5d"
+diff_add_quiet = "#3a6d5b"
+diff_del_quiet = "#8f4958"
+primary = "#08080c"
+on_primary = "#ffffff"
+raised = "#ffffff"
 
 [themes.high-contrast]
 dark = true
@@ -137,6 +159,15 @@ accent_hover = "#24e9ff"
 accent_pressed = "#00c5db"
 on_accent = "#002024"
 on_error = "#241414"
+quiet = "#d2d2d2"
+error_quiet = "#ff9090"
+warning_quiet = "#ffd000"
+success_quiet = "#00ff6a"
+diff_add_quiet = "#00ff6a"
+diff_del_quiet = "#ff9090"
+primary = "#ffffff"
+on_primary = "#000000"
+raised = "#101010"
 
 [themes.mono]
 dark = true
@@ -177,6 +208,15 @@ accent_hover = "#ffffff"
 accent_pressed = "#dbdbdb"
 on_accent = "#242424"
 on_error = "#242424"
+quiet = "#858585"
+error_quiet = "#d0d0d0"
+warning_quiet = "#d0d0d0"
+success_quiet = "#d0d0d0"
+diff_add_quiet = "#d4d4d4"
+diff_del_quiet = "#a0a0a0"
+primary = "#ffffff"
+on_primary = "#000000"
+raised = "#181818"
 
 # How the extended roles are derived from the base roles, per profile. A theme uses
 # `high_contrast` when its high_contrast flag is set, else `dark` or `light` by its dark flag.
@@ -199,6 +239,15 @@ text_strong = ["text", "#ffffff", 0.6]
 text_disabled = ["text_muted", "background", 0.45]
 accent_hover = ["accent", "#ffffff", 0.14]
 accent_pressed = ["accent", "#000000", 0.14]
+quiet = ["text_muted", "background", 0.17]
+error_quiet = ["error", "text_muted", 0.5]
+warning_quiet = ["warning", "text_muted", 0.5]
+success_quiet = ["success", "text_muted", 0.5]
+diff_add_quiet = ["diff_add", "text_muted", 0.45]
+diff_del_quiet = ["diff_del", "text_muted", 0.45]
+primary = ["text", "#ffffff", 0.6]
+on_primary = ["background", "#000000", 0.0]
+raised = ["surface", "text", 0.03]
 
 [derive.dark.layer]
 hover = ["text", 0.06]
@@ -206,12 +255,14 @@ pressed = ["text", 0.1]
 selected = ["text", 0.09]
 accent_soft = ["accent", 0.16]
 success_soft = ["success", 0.16]
-warning_soft = ["warning", 0.16]
-error_soft = ["error", 0.16]
-diff_add_bg = ["diff_add", 0.16]
-diff_del_bg = ["diff_del", 0.16]
+warning_soft = ["warning", 0.1]
+error_soft = ["error", 0.1]
+diff_add_bg = ["diff_add", 0.1]
+diff_del_bg = ["diff_del", 0.1]
 scrim = ["#000000", 0.5]
 shadow = ["#000000", 0.45]
+highlight = ["#ffffff", 0.05]
+glow = ["accent", 0.24]
 
 [derive.light.mix]
 sidebar = ["background", "#000000", 0.035]
@@ -223,6 +274,15 @@ text_strong = ["text", "#000000", 0.6]
 text_disabled = ["text_muted", "background", 0.45]
 accent_hover = ["accent", "#000000", 0.14]
 accent_pressed = ["accent", "#000000", 0.26]
+quiet = ["text_muted", "background", 0.1]
+error_quiet = ["error", "text_muted", 0.5]
+warning_quiet = ["warning", "text_muted", 0.5]
+success_quiet = ["success", "text_muted", 0.5]
+diff_add_quiet = ["diff_add", "text_muted", 0.45]
+diff_del_quiet = ["diff_del", "text_muted", 0.45]
+primary = ["text", "#000000", 0.6]
+on_primary = ["background", "#000000", 0.0]
+raised = ["background", "#ffffff", 0.5]
 
 [derive.light.layer]
 hover = ["text", 0.05]
@@ -230,12 +290,14 @@ pressed = ["text", 0.09]
 selected = ["text", 0.07]
 accent_soft = ["accent", 0.12]
 success_soft = ["success", 0.12]
-warning_soft = ["warning", 0.12]
-error_soft = ["error", 0.12]
-diff_add_bg = ["diff_add", 0.14]
-diff_del_bg = ["diff_del", 0.14]
+warning_soft = ["warning", 0.07]
+error_soft = ["error", 0.07]
+diff_add_bg = ["diff_add", 0.08]
+diff_del_bg = ["diff_del", 0.08]
 scrim = ["#000000", 0.3]
 shadow = ["#000000", 0.18]
+highlight = ["#ffffff", 0.6]
+glow = ["accent", 0.24]
 
 [derive.high_contrast.mix]
 sidebar = ["background", "#000000", 0.0]
@@ -247,7 +309,15 @@ text_strong = ["text", "#ffffff", 0.6]
 text_disabled = ["text_muted", "background", 0.3]
 accent_hover = ["accent", "#ffffff", 0.14]
 accent_pressed = ["accent", "#000000", 0.14]
-
+quiet = ["text_muted", "background", 0.0]
+error_quiet = ["error", "text_muted", 0.0]
+warning_quiet = ["warning", "text_muted", 0.0]
+success_quiet = ["success", "text_muted", 0.0]
+diff_add_quiet = ["diff_add", "text_muted", 0.0]
+diff_del_quiet = ["diff_del", "text_muted", 0.0]
+primary = ["text", "#ffffff", 0.6]
+on_primary = ["background", "#000000", 0.0]
+raised = ["surface", "text", 0.0]
 [derive.high_contrast.layer]
 hover = ["text", 0.12]
 pressed = ["text", 0.2]
@@ -260,6 +330,8 @@ diff_add_bg = ["diff_add", 0.24]
 diff_del_bg = ["diff_del", 0.24]
 scrim = ["#000000", 0.6]
 shadow = ["#000000", 0.0]
+highlight = ["#ffffff", 0.0]
+glow = ["accent", 0.4]
 
 [derive.on]
 on_accent = "accent"
@@ -269,13 +341,19 @@ dark_mix = 0.86
 # Syntax classes of highlighted code map to base roles, so custom themes colour code too.
 [syntax]
 plain = "code"
-keyword = "user"
+keyword = "accent"
 string = "success"
 number = "warning"
-type = "accent"
-func = "tool"
+type = "tool"
+func = "user"
 comment = "thinking"
 punct = "text_muted"
+
+# The colours of a chart's series, in order (ui-spec.md, 6.13): roles, so custom themes
+# colour charts too. `other` is the series that gathers the rest.
+[chart]
+series = ["accent", "success", "warning", "error", "code"]
+other = "border_strong"
 
 # Session status: colour role and glyph (ui-spec.md, section 5.9).
 [status]
@@ -323,6 +401,7 @@ small_strong = { size = 12, line = 16, weight = 600 }
 micro = { size = 11, line = 14, weight = 500 }
 code = { size = 13, line = 20, weight = 400, mono = true }
 code_small = { size = 12, line = 18, weight = 400, mono = true }
+note = { size = 13, line = 20, weight = 400 }
 term = { size = 13, line = 0, weight = 400, mono = true }   # line 0: the font's own row height
 
 [text_scale]
@@ -484,6 +563,11 @@ reasoning_live_lines = 8
 sessions_per_project = 5
 sessions_more = 10
 follow_threshold = 24
+pill_distance = 240
+pill_view_frac = 0.4
+trace_live_rows = 3
+step_title_chars = 80
+silent_retries = 2
 mentions_per_drop = 10
 composer_history = 50
 palette_sessions = 5
@@ -496,7 +580,13 @@ toast_lines = 3
 
 # -----------------------------------------------------------------------------------------
 # Elevation and motion
-[elevation.overlay]     # menus, popovers, the completion popup, tooltips, toasts
+[elevation.raised]      # the composer, cards, the step being opened (ui-spec.md, 3.7)
+offset = [0, 1]
+blur = 3
+spread = 0
+strength = 0.5          # a fraction of the `shadow` layer's opacity
+
+[elevation.overlay]     # menus, popovers, the completion popup, tooltips, toasts, the pill
 offset = [0, 4]
 blur = 12
 spread = 0
@@ -506,22 +596,54 @@ offset = [0, 8]
 blur = 24
 spread = 0
 
+# Every change of state has a transition and every transition ends (ui-spec.md, 3.8). Frames
+# are drawn only while something is live: egui asks for them through one scheduler, which
+# stops asking once nothing moves; SwiftUI ends its own transitions.
 [motion]
-fast_ms = 90
-base_ms = 140
-slow_ms = 220
-spinner_fps = 8
+micro_ms = 90           # hover and press colour
+fast_ms = 140           # small fades, chevrons, exits
+base_ms = 200           # disclosure, popover, pill, card
+slow_ms = 320           # side panes, sheets, a route change
+page_ms = 420           # the longest transition allowed
+settle_ms = 450         # after the last event or input, frames stop within this
+intro_ms = 2000         # the launch animation, the one exception to page_ms
+intro_max_ms = 2200     # what the self-test allows the launch
+stream_fps = 30         # text layouts a second while a reply streams
+stream_reveal_ms = 160  # the ink edge stays this long after a stream ends
+ambient_fps = 30        # the one ambient indicator, egui and the terminal (macOS composites its own)
+ambient_fps_balanced = 15
+ambient_duty_pct = 8    # ambient frames use at most this share of one core
+spinner_fps = 8         # the stepped glyph of the reduced tier
 spinner_fps_reading = 4
-stream_fps = 30
 status_fps_background = 4
+shimmer_ms = 1400       # one skeleton sweep
+working_ms = 1600       # the working indicator's dot: along the lower bar and back
+pulse_ms = 320          # a meter crossing its warning mark pulses once
 tooltip_delay_ms = 600
 toast_ms = 5000
 copied_ms = 1200
 completion_debounce_ms = 80
+follow_max_speed = 3000 # points a second: the follow glide's fastest
+jump_views = 3          # farther than this many views, "Jump to latest" fades through
+fade_through_ms = 120
+rise = 12               # points a sent bubble and an arriving card rise
+pill_rise = 8
+toast_slide = 16
+veil = 48               # points of the ink edge and of the reasoning ticker's fade
+press_scale = 0.97
+pop_scale = 1.15
+pill_scale = 0.96
+palette_scale = 0.98
 
-[motion.easing]         # cubic bezier control points; egui: emath::easing::cubic_out / cubic_in
-enter = [0.215, 0.61, 0.355, 1.0]
-exit = [0.55, 0.055, 0.675, 0.19]
+[motion.easing]         # cubic Bézier control points x1, y1, x2, y2
+enter = [0.16, 1.0, 0.3, 1.0]     # appearing, revealing
+in_out = [0.65, 0.0, 0.35, 1.0]   # moving between two resting places
+exit = [0.4, 0.0, 1.0, 1.0]       # leaving; always fast_ms
+
+[motion.spring]         # response in seconds, damping ratio (SwiftUI's .spring takes both)
+snappy = [0.22, 0.9]    # toggles, the segmented thumb, the pill, a press
+smooth = [0.35, 1.0]    # panes, the follow glide, progress values
+gentle = [0.55, 0.85]   # the launch's dock, sheets
 
 [low_memory]            # what low-memory mode changes (ui-spec.md, section 10)
 transcript_window = 100
@@ -530,7 +652,10 @@ kept_sessions = 1
 stream_fps = 20
 spinner_fps = 4
 shadows = false
-transitions = false
+transitions = false     # the reduced motion tier
+materials = false
+launch = false          # no launch particles: a fade of the still mark instead
+launch_fade_ms = 200
 highlight = false
 skeletons = false
 sleep_after_min = 3

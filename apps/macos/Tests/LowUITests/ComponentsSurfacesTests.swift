@@ -168,7 +168,7 @@ struct ComponentsSurfacesTests {
             return (below, pixel(1, 1))
         }
         let dark = try belowAndCorner(Look())
-        #expect(dark.corner == [0x15, 0x17, 0x1b])
+        #expect(dark.corner == [0x12, 0x12, 0x18])
         #expect(dark.below.reduce(0) { $0 + Int($1) } < dark.corner.reduce(0) { $0 + Int($1) })
         let contrast = try belowAndCorner(Look(palette: .highContrast))
         #expect(contrast.below == contrast.corner)

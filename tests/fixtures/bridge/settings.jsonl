@@ -11,7 +11,7 @@
 {"dir":"c2h","msg":{"id":6,"method":"themes.list","params":{}}}
 {"dir":"h2c","msg":{"id":6,"result":{"names":["low-dark","low-light","high-contrast","mono","sunset"]}}}
 {"dir":"c2h","msg":{"id":7,"method":"themes.get","params":{"name":"low-light"}}}
-{"dir":"h2c","msg":{"id":7,"result":{"name":"low-light","dark":false,"terminal_default":false,"colors":{"background":"#fafaf7","surface":"#f0f0ea","border":"#d4d4cc","text":"#24262b","text_muted":"#5e6471","accent":"#136f5d","user":"#2563c9","assistant":"#24262b","thinking":"#666c76","tool":"#8a5a00","success":"#1a7b42","warning":"#975f00","error":"#c2353f","selection":"#d9e8ff","code":"#3d4452","diff_add":"#1a7b42","diff_del":"#c2353f","meter_ok":"#136f5d","meter_warn":"#975f00","meter_crit":"#c2353f"}}}}
+{"dir":"h2c","msg":{"id":7,"result":{"name":"low-light","dark":false,"terminal_default":false,"colors":{"background":"#ffffff","surface":"#f4f4f7","border":"#d9d9e2","text":"#15151f","text_muted":"#5c5c70","accent":"#3340c2","user":"#3340c2","assistant":"#15151f","thinking":"#6a6a7e","tool":"#55556a","success":"#1f7a4a","warning":"#8a5a0a","error":"#b83a44","selection":"#dfe3ff","code":"#33384d","diff_add":"#1f7a4a","diff_del":"#b83a44","meter_ok":"#3340c2","meter_warn":"#8a5a0a","meter_crit":"#b83a44"}}}}
 {"dir":"c2h","note":"Preferences shared with the terminal interface; fields left out stay as they are.","msg":{"id":8,"method":"prefs.set","params":{"theme":"low-light"}}}
 {"dir":"h2c","msg":{"id":8,"result":{}}}
 {"dir":"c2h","msg":{"id":9,"method":"prefs.set","params":{"show_thinking":true}}}
