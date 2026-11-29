@@ -9,6 +9,7 @@
 
 use egui::vec2;
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 use low_app::selftest::{self, Pace, Screens};
 use low_app::setup::Setup;
 use low_app::ui::theme;
@@ -229,6 +230,24 @@ fn causes(h: &mut Harness<'static, App>, allowed: fn(&egui::RepaintCause) -> boo
     out
 }
 
+/// The settle case's last step (ui-spec.md 10.5): the pointer comes to rest on the line
+/// under the reply (its "Copy reply" button's hover layer fades in), and the screen is left
+/// `settle_ms` (and a little) to finish what that moved.
+fn hover_a_row(h: &mut Harness<'static, App>) {
+    let row = h
+        .query_by_label("Copy reply")
+        .map(|n| n.rect().center())
+        .expect("the reply's line");
+    h.hover_at(row);
+    let settle = Duration::from_millis(u64::from(low_view::Tokens::get().motion.settle_ms + 50));
+    let start = Instant::now();
+    while start.elapsed() < settle {
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    h.run_ok();
+}
+
 /// Each still screen asks for nothing within the idle window.
 #[test]
 fn the_self_test_cases_ask_for_no_frame_while_still() {
@@ -244,6 +263,9 @@ fn the_self_test_cases_ask_for_no_frame_while_still() {
         Case::Launch,
     ] {
         put_up(&mut h, &mut screens, case);
+        if case == Case::Settle {
+            hover_a_row(&mut h);
+        }
         if case == Case::Models {
             let m = &h.state().shell.model().models;
             assert!(
@@ -263,6 +285,12 @@ fn the_self_test_cases_ask_for_no_frame_while_still() {
         assert!(
             delay >= IDLE,
             "{}: a frame is asked for in {delay:?}",
+            case.name()
+        );
+        assert_eq!(
+            low_app::ui::motion::Motion::last_live(&h.ctx).count(),
+            0,
+            "{}: motion still live",
             case.name()
         );
     }

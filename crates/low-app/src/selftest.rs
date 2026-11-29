@@ -12,10 +12,15 @@
 //!   screen ([`Case`]), settled, and held still for two seconds.
 //! - Last, the palette and a toast are opened, and the shadows they cast are counted with
 //!   the look in low-memory mode (`low_memory_shadows`, 0 to pass).
-//! - `settle` opens and closes the inspector, waits [`SETTLE`] (at least `settle_ms`) and
-//!   holds still; `launch` is the workspace as the launch animation leaves it. Until the
-//!   motion lanes land the report says what the app does today: `launch_ms` 0,
-//!   `launch_live` 0, and `stream_layouts_per_s` equal to the stream's redraws.
+//! - `settle` opens and closes the inspector and brings the jump pill in and out (each
+//!   with its motion), waits [`SETTLE`] (at least `settle_ms`) and holds still: frames
+//!   must have stopped. The native window cannot move the pointer, so its hover step is the
+//!   headless test's (`tests/selftest.rs`). `launch` is the workspace as the launch
+//!   animation leaves it (none yet: `launch_ms` 0, `launch_live` 0).
+//! - `stream_layouts_per_s` counts the frames that laid out streamed text, apart from the
+//!   frames the follow glide and the working indicator draw between them
+//!   (`stream_redraws_per_s`); `read_redraws_per_s` counts the frames that showed a new
+//!   reading value, apart from the indicator's.
 
 use crate::shell::Shell;
 use crate::ui::theme;
@@ -371,6 +376,9 @@ pub struct Driver {
     stage: Stage,
     read: Rate,
     stream: Rate,
+    layouts: Rate,
+    /// The reading value last drawn.
+    read_value: Option<u64>,
     memory_mb: Option<f64>,
     workspace: Window,
     window: Window,
@@ -403,6 +411,8 @@ impl Driver {
             stage: Stage::Opening(Instant::now()),
             read: Rate::new(crate::bus::read_frame()),
             stream: Rate::new(crate::bus::STREAM_FRAME),
+            layouts: Rate::new(crate::bus::STREAM_FRAME),
+            read_value: None,
             memory_mb: None,
             workspace: Window::default(),
             window: Window::default(),
@@ -461,13 +471,21 @@ impl Driver {
                 };
                 let s = &view.state;
                 if s.busy && s.phase == Phase::Reading {
-                    self.read.frame(now);
+                    // A frame that drew a new reading value (the indicator draws others).
+                    let value = s.reading.as_ref().map(|r| u64::from(r.processed));
+                    if value.is_some() && value != self.read_value {
+                        self.read.frame(now);
+                    }
+                    self.read_value = value;
                 } else if s
                     .cells
                     .iter()
                     .any(|c| c.streaming && c.kind == CellKind::Assistant)
                 {
                     self.stream.frame(now);
+                    if view.transcript().stats().fresh > 0 {
+                        self.layouts.frame(now);
+                    }
                 }
                 if !s.busy && s.cells.iter().any(|c| c.kind == CellKind::Assistant) {
                     self.memory_mb = (self.memory)();
@@ -664,8 +682,7 @@ impl Driver {
             first_frame_ms: self.first_frame_ms.map(round1),
             memory_mb: self.memory_mb.map(round1),
             stream_redraws_per_s: self.stream.per_second().map(round1),
-            // Every stream redraw lays the text out today; the ink edge (F2) separates them.
-            stream_layouts_per_s: self.stream.per_second().map(round1),
+            stream_layouts_per_s: self.layouts.per_second().map(round1),
             read_redraws_per_s: self.read.per_second().map(round1),
             low_memory_shadows: self.low_memory_shadows,
             frame_ms_p95: Some(round2(p95(&self.frame_ms))),
@@ -698,6 +715,7 @@ impl Driver {
             "sessions": self.sessions,
             "shadows": self.shadows,
             "stream_frames": self.stream.frames,
+            "layout_frames": self.layouts.frames,
             "read_frames": self.read.frames,
             "idle_causes": w.causes(),
         });
@@ -775,13 +793,16 @@ impl Screens {
                     ))));
                 }
                 if case == Case::Settle {
-                    // Something moves: the inspector opens, and closes on the next step.
+                    // Things move: the inspector opens and the pill comes in; both go on the
+                    // next step.
                     shell.dispatch(AppAction::Ui(UiAction::ToggleInspector));
+                    crate::ui::session::transcript::preview_pill(ctx, true);
                 }
                 Some(false)
             }
             (Case::Settle, 1) => {
                 shell.dispatch(AppAction::Ui(UiAction::ToggleInspector));
+                crate::ui::session::transcript::preview_pill(ctx, false);
                 Some(false)
             }
             // The launch animation is not built yet (F2): the workspace as it opened.

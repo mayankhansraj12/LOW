@@ -878,7 +878,10 @@ impl Transcript {
             });
         self.follow.apply(FollowEvent::Waiting(waiting));
         self.follow.place(max_off - clamped, view_h);
-        let pill = self.follow.pill(state.pending.front());
+        let pill = self
+            .follow
+            .pill(state.pending.front())
+            .or_else(|| previewing_pill(&ctx).then_some(Pill::Latest));
         if jump::show(ui, area, pill, id.with("pill")) {
             self.jump();
             ctx.request_repaint();
@@ -1960,6 +1963,21 @@ fn problem_block(state: &AppState) -> bool {
         .problem
         .as_ref()
         .is_some_and(|p| crate::ui::problems::block(p).is_some())
+}
+
+fn pill_preview_id() -> Id {
+    Id::unique("low-pill-preview")
+}
+
+/// Show the pill (or stop) without scrolling: the self-test's `settle` case brings it in
+/// and out to prove its motion ends (ui-spec.md 10.5).
+pub fn preview_pill(ctx: &Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(pill_preview_id(), on));
+}
+
+fn previewing_pill(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(pill_preview_id()))
+        .unwrap_or(false)
 }
 
 /// A retry the transcript does not show (ui-spec.md 5.19): the engine's warning "…;
