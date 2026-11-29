@@ -191,7 +191,7 @@ struct UsageFormatTests {
             let cost = facts.session.first { $0.label == "Cost" }?.value
             #expect(cost == c.inspector, "\(c.case)")
         }
-        // A metered session also shows its price and what it wrote to the cache.
+        // A metered session also shows its price and its cache writes.
         var status = Status(model: "anthropic/claude-opus-5-5")
         status.stats.usage.input = 1200
         status.stats.usage.cacheRead = 48000
@@ -203,7 +203,8 @@ struct UsageFormatTests {
         status.price = rate
         let facts = ModelFacts(status: status, session: id, cwd: "")
         let rows = Dictionary(uniqueKeysWithValues: facts.session.map { ($0.label, $0.value) })
-        #expect(rows["Tokens read"] == "50.1K · 48K from cache · 900 written to cache")
+        #expect(rows["Input tokens"] == "50.1K · 48K cached")
+        #expect(rows["Cache writes"] == "900")
         #expect(rows["Reasoning tokens"] == "300")
         #expect(rows["Price"] == "$4 in / $20 out per million tokens · as of 29 Nov 2026")
         // A local model keeps its speeds on the line.
@@ -212,6 +213,6 @@ struct UsageFormatTests {
         local.stats.lastReadTps = 400
         let line = StatusModel(session: id, client: FakeHost(), env: .testing())
         line.reset(SessionState(id: id, cwd: "/p", totalCells: 0, cells: [], status: local))
-        #expect(line.rates == "read 400 tok/s")
+        #expect(line.rates == "input 400 tok/s")
     }
 }

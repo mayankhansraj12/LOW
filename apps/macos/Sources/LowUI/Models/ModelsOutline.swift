@@ -169,7 +169,7 @@ public enum ModelsOutline {
     private static func meta(_ card: ModelsModel.Card) -> String {
         let line = [card.file, card.facts].compactMap { $0 }.filter { !$0.isEmpty }
             .joined(separator: " · ")
-        // A running model's facts: "Reads 118 tok/s, Writes 12.4 tok/s".
+        // A running model's facts: "Input 118 tok/s, Output 12.4 tok/s".
         let facts = card.measured.map { ", \($0.label) \($0.value)" }.joined()
         return (line.isEmpty ? "" : ", " + line) + facts
     }

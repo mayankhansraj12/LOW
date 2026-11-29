@@ -655,13 +655,13 @@ struct InspectorTests {
         #expect(facts.isLocal && facts.state == "Ready")
         #expect(facts.detail == "port 41231 · 32.8K context")
         // One decimal only below 20 tok/s (7.9).
-        #expect(facts.speeds == ["Reads 413 tok/s", "Writes 47 tok/s"])
+        #expect(facts.speeds == ["Input 413 tok/s", "Output 47 tok/s"])
         #expect(facts.effort == "Effort: default")
         #expect(facts.cost == nil)
         #expect(
             facts.session.map { "\($0.label): \($0.value)" } == [
-                "Turns: 1", "Requests: 1", "Tokens read: 4.7K · 0 from cache",
-                "Tokens written: 998", "Time reading: 11.4 s", "Time writing: 21.4 s",
+                "Turns: 1", "Requests: 1", "Input tokens: 4.7K · 0 cached",
+                "Output tokens: 998", "Time reading: 11.4 s", "Time writing: 21.4 s",
                 "Time in tools: 0.0 s", "Cost: Local", "Folder: /Users/demo/code/parsekit",
             ])
         #expect(facts.sessionID == "20261127-0915-k3f9aq")

@@ -251,11 +251,8 @@ import Observation
         if server != nil {
             // A running model's facts (6.5): its speeds, then who uses it.
             let (reads, writes) = speeds(installed.id)
-            if let reads {
-                card.measured.append(.init(label: "Reads", value: StatusFormat.speed(reads)))
-            }
-            if let writes {
-                card.measured.append(.init(label: "Writes", value: StatusFormat.speed(writes)))
+            card.measured += StatusFormat.speedFacts(input: reads, output: writes).map {
+                .init(label: $0.label, value: $0.value)
             }
             if let sessions = server?.sessions, !sessions.isEmpty {
                 var value = "\(sessions.count)"
@@ -619,7 +616,7 @@ extension ModelsModel {
         /// A stopped model's warning banner in low-memory mode (10.3): "This model leaves
         /// 614 MB for everything else. …"; `nil`: none.
         public var warning: String?
-        /// A running model's facts under a line: "Reads 118 tok/s", "Writes 12.4 tok/s",
+        /// A running model's facts under a line: "Input 118 tok/s", "Output 12.4 tok/s",
         /// "Sessions 2 · 1 waiting".
         public var measured: [Fact] = []
 

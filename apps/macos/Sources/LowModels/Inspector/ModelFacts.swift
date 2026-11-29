@@ -23,7 +23,7 @@ public struct ModelFacts: Equatable, Sendable {
     public var memory: ModelsModel.MemoryParts?
     /// "1 other session is waiting for this model"; `nil` when none is.
     public var waiting: String?
-    /// A local model's last speeds: "Reads 413 tok/s", "Writes 46.7 tok/s".
+    /// A local model's last speeds: "Input 413 tok/s", "Output 46.7 tok/s".
     public var speeds: [String]
     /// A cloud model: who pays and the session's cost (7.9), "$0.042", "Included in your
     /// ChatGPT plan", "No price for this model".
@@ -56,10 +56,8 @@ public struct ModelFacts: Equatable, Sendable {
             }
             memory = running?.memory.map(ModelsModel.MemoryParts.init)
             waiting = ModelFacts.waiting((running?.queued ?? []).filter { $0 != id }.count)
-            var speeds: [String] = []
-            if let read = stats.lastReadTps { speeds.append("Reads \(W.speed(read))") }
-            if let gen = stats.lastGenTps { speeds.append("Writes \(W.speed(gen))") }
-            self.speeds = speeds
+            speeds = StatusFormat.speedFacts(input: stats.lastReadTps, output: stats.lastGenTps)
+                .map { "\($0.label) \($0.value)" }
             cost = nil
         } else {
             state = nil
@@ -78,20 +76,11 @@ public struct ModelFacts: Equatable, Sendable {
                     .inspector
             }
         if !isLocal { cost = words }
-        let usage = stats.usage
-        var read =
-            "\(W.tokens(usage.input + usage.cacheRead + usage.cacheWrite)) · "
-            + "\(W.tokens(usage.cacheRead)) from cache"
-        if usage.cacheWrite > 0 { read += " · \(W.tokens(usage.cacheWrite)) written to cache" }
         var rows = [
             ContextFacts.Fact("Turns", W.count(stats.turns)),
             ContextFacts.Fact("Requests", W.count(stats.requests)),
-            ContextFacts.Fact("Tokens read", read),
-            ContextFacts.Fact("Tokens written", W.tokens(usage.output)),
         ]
-        if let reasoning = usage.reasoning, reasoning > 0 {
-            rows.append(ContextFacts.Fact("Reasoning tokens", W.tokens(reasoning)))
-        }
+        rows += StatusFormat.tokenFacts(stats.usage).map { ContextFacts.Fact($0.label, $0.value) }
         rows += [
             ContextFacts.Fact("Time reading", W.took(ms: ModelFacts.ms(stats.readMs))),
             ContextFacts.Fact("Time writing", W.took(ms: ModelFacts.ms(stats.genMs))),

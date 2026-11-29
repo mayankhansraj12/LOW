@@ -96,7 +96,7 @@ struct ModelCard: View {
             .accessibilityHidden(true)
     }
 
-    /// "Reads 118 tok/s", "Writes 12.4 tok/s", "Sessions 2 · 1 waiting": each a label in
+    /// "Input 118 tok/s", "Output 12.4 tok/s", "Sessions 2 · 1 waiting": each a label in
     /// `micro` `text_muted` over its value in `ui_medium`.
     private var facts: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.sp12) {

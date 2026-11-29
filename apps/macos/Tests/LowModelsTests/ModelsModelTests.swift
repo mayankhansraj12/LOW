@@ -297,15 +297,15 @@ struct ModelsModelTests {
 
         var done = started
         done.state = .done
-        done.message = "Reads 412.5 tokens a second, writes 38.2"
+        done.message = "Input 412.5 tokens a second, output 38.2"
         done.result = .bench(BenchResult(model: "granite-4.2-3b", readTPS: 412.5, genTPS: 38.2))
         models.apply(.job(done))
         let after = try #require(models.runningCards.first)
         #expect(after.benchmarking == false)
         #expect(
             after.measured == [
-                .init(label: "Reads", value: "413 tok/s"),
-                .init(label: "Writes", value: "38 tok/s"),
+                .init(label: "Input", value: "413 tok/s"),
+                .init(label: "Output", value: "38 tok/s"),
             ])
         #expect(models.speeds("granite-4.2-3b").reads == 412.5)
         #expect(models.problem == nil)
