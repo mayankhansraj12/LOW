@@ -898,7 +898,7 @@ Icons take the colour of the text they sit with: `text_muted` at rest in icon bu
 | `arrow_up`, `arrow_down`, `enter` | Send; jump to latest; the Return key | `arrow.up`, `arrow.down`, `return` |
 | `check`, `alert`, `error`, `info`, `question` | Results and notices | `checkmark`, `exclamationmark.triangle`, `xmark.circle`, `info.circle`, `questionmark.circle` |
 | `copy`, `undo`, `edit`, `trash`, `pin`, `archive`, `external` | Copy; revert and rewind; rename; remove; pin; archive; open outside the app | `doc.on.doc`, `arrow.uturn.backward`, `pencil`, `trash`, `pin`, `archivebox`, `arrow.up.right` |
-| `diff`, `plan`, `context` | The Changes, Plan and Context tabs | `plus.forwardslash.minus`, `checklist`, `square.stack.3d.up` |
+| `diff`, `plan`, `context` | The Review, Plan and Context tabs | `plus.forwardslash.minus`, `checklist`, `square.stack.3d.up` |
 | `thought` | Reasoning | (path) |
 | `key`, `shield`, `keyboard`, `contrast`, `eye`, `eye_off`, `clock` | Keys; permissions; keybindings; appearance; show or hide a secret; queued | `key`, `shield`, `keyboard`, `circle.lefthalf.filled`, `eye`, `eye.slash`, `clock` |
 | `logo` | LOW's mark | (path) |
@@ -947,7 +947,7 @@ One main window. Its content has four regions; the names are used throughout.
 | platform title bar and window controls (not drawn by LOW)                            |
 +--------------+------------------------------------------------+----------------------+
 | SIDEBAR      | HEADER  44                                     | INSPECTOR tabs  44   |
-| 264          |  [=] project > session title   [Rich|Terminal] |  Changes Plan Context|
+| 264          |  [=] project > session title   [Rich|Terminal] |  Review Plan Context |
 | (216..420)   |                          [+18 -4] [inspector] [...]            Model  |
 |              +------------------------------------------------+----------------------+
 |  New session | CHAT AREA                                      | INSPECTOR  360       |
@@ -2412,7 +2412,7 @@ of looking at one session, chosen per session.
 
 ```
 +--------------+------------------------------------------------+----------------------+
-| SIDEBAR      | [=] api-server > Fix flaky…  [Rich|TERMINAL] … | Changes Plan Context |
+| SIDEBAR      | [=] api-server > Fix flaky…  [Rich|TERMINAL] … | Review Plan Context  |
 | (unchanged)  +------------------------------------------------+----------------------+
 |              |  8 padding                                     | INSPECTOR            |
 |              |   LOW  local/bonsai-2.5-27b · ~/code/…    ask  | (unchanged, live)    |
@@ -3053,7 +3053,7 @@ window's content, radius `r.xl`, fill `overlay`, 1 pt `border`, `modal` shadow, 
 | Settings | Single settings by their label. Opens the section with the row highlighted. | 3 |
 
 With an empty query: "Recent" (the five sessions used before this one) and "Suggested"
-(a session that needs the user, if any, first; then New session, the view switch, Changes,
+(a session that needs the user, if any, first; then New session, the view switch, Review,
 Local models, Settings). A query starting with `>` shows actions only; with `/`, commands
 only. Groups appear in the order above and are left out when empty; inside a group,
 results are ranked by the fuzzy scorer. No result: one row, "Nothing matches 'xyz'".
@@ -3250,7 +3250,7 @@ buttons.
 | Transcript | A new session | n/a | see below | | |
 | Sidebar | No projects | n/a | n/a | No projects yet | Add a project (ghost) |
 | Sidebar | Search finds nothing | n/a | n/a | No sessions match 'xyz' | n/a |
-| Inspector, Changes | No changes | `diff` | No changes yet | Files this session edits appear here. | n/a |
+| Inspector, Review | No changes | `diff` | No changes yet | Files this session edits appear here. | n/a |
 | Inspector, Plan | No to-dos | `plan` | No plan yet | When LOW makes a to-do list for a task, it appears here. | n/a |
 | Model manager, Installed | No models | `chip` | No local models yet | Pick one from the catalog. LOW chooses the file that fits this computer. | Browse the catalog (primary) · Add a .gguf file… |
 | Model manager, Downloads | None | `download` | No downloads | Models you download from the catalog appear here. | n/a |
@@ -3541,7 +3541,7 @@ program sees them.
 | `view.terminal` Rich or terminal view | F2 | F2 | G |
 | `view.sidebar` Show or hide the sidebar | ⌘B | Ctrl+B | G |
 | `view.inspector` Show or hide the inspector | ⌥⌘B | Ctrl+Shift+B | G |
-| `inspector.changes` Open the Changes tab | ⇧⌘D | Ctrl+Shift+D | G |
+| `inspector.changes` Open the Review tab | ⇧⌘D | Ctrl+Shift+D | G |
 | `session.switcher` Most recent sessions | ⌃Tab, ⌃⇧Tab | Ctrl+Tab, Ctrl+Shift+Tab | G |
 | `session.goto_n` Session 1 to 9 in the sidebar | ⌘1 … ⌘9 | Ctrl+1 … Ctrl+9 | G |
 | `session.prev`, `session.next` Session above, below | ⇧⌘[, ⇧⌘] | Ctrl+PageUp, Ctrl+PageDown | G |
@@ -3661,7 +3661,7 @@ Opened with the secondary button, the menu key, or Shift+F10 on the focused item
 | Code block | Copy code · Wrap lines |
 | Tool row or card | Open (Close) · Copy command, or Copy path · Copy output · Show all output |
 | File chip | Open · Show in the file manager · Copy path · Mention in the composer |
-| File row (Changes) | Open the file · Copy path · Comment to the agent · Mark as reviewed · Revert this file… |
+| File header (Review) | Open the file · Copy path · Keep file · Revert this file… |
 | Diff | Copy · Comment on this hunk |
 | Composer | Cut · Copy · Paste · Select all · Mention a file · Command |
 | Terminal grid | Copy · Paste · Select all · Switch to the rich view |
@@ -3808,7 +3808,7 @@ Braces mark the parts that vary.
 | Pane grips | splitter | Resize sidebar; Resize inspector | the pane's width, "260 points" |
 | Session title | heading | {title} | |
 | View switch | radio group; radios | View; Rich, Terminal | checked |
-| Changes chip | button | Changes | "2 files, 42 added, 4 removed" |
+| Review chip (was Changes, D18) | button | Review | "2 files, 42 added, 4 removed" |
 | More | button with menu | More actions | |
 | Transcript | list (a log) | Conversation | |
 | User message | item | You | {text} |
@@ -3832,12 +3832,23 @@ Braces mark the parts that vary.
 | Chat status line | status | {its text} | the rest of the line (see below) |
 | Context meter | button | Context | "28 percent used, 18.2K of 64K tokens, re-reading takes about 2.5 minutes" |
 | "Jump to latest" | button | Jump to latest; Approval needed; Question waiting | |
-| Inspector tabs | tab list; tabs | Inspector; Changes, Plan, Context, Model | selected; the badge as "2 files", "3 of 5" |
-| File row | row | {path} | "changed (or created), 18 added, 4 removed, reviewed" |
-| Revert buttons | button | Revert this file; Revert all | |
-| Reviewed checkbox | checkbox | Mark as reviewed | checked |
+| Inspector tabs | tab list; tabs | Inspector; Review, Plan, Context, Model | selected; the badge as "2 files", "3 of 5" |
+| Review's file section (6.1.5) | group | {path} | "changed (or created), 18 added, 4 removed, 2 of 3 hunks kept" |
+| Revert buttons: the file header's, the summary's, the hunk bar's; the file header's for a created file | button | Revert this file; Revert all; Revert hunk; Delete this file | "revert queued" while a turn runs |
 | Diff view | text area, read-only | Diff of {path} | lines read as "added: …", "removed: …" |
-| To-do item | item | {text} | pending, in progress, done |
+| The summary's kept count, which goes to the next hunk not kept | button | Next hunk to review | the summary, "2 of 5 hunks kept, 1 comment" |
+| Keep buttons: the summary's, the file header's, the hunk bar's | button | Keep all; Keep file; Keep hunk | pressed when kept |
+| The file header's path, which opens the file at the line | button | Open {path} | the line, "line 41" |
+| The file header's counts, which filter to added or removed lines | toggle button | Added lines; Removed lines | the count, "18"; pressed while filtering |
+| Hunk | group | Hunk at line {n} | "kept", "revert queued"; its lines as the diff view's |
+| A line's comment button (the gutter's `(+)`, C) | button | Comment on line {n} | |
+| Comment field, and its buttons | multi-line text field; button | Comment; Save comment; Discard comment | |
+| Send the comments | button | Send comments to LOW | "1 comment" |
+| Review mode | toggle button | Review mode | pressed |
+| To-do item, in the Plan tab a button that scrolls the transcript there | item; button | {text} | pending, in progress, done; in the Plan tab also "0:41, 6 actions" |
+| Its hover menu (Edit, Skip, Move up, Move down, Remove) | button with menu | Step actions | |
+| Adding or editing a step | button; text field | Add a step; Step | |
+| The Plan tab's foot | button | Ask LOW to revise the plan | |
 | Memory-fit bar | image | Memory | "7.9 of 10.6 gigabytes. Weights 5.4, KV cache 2.1, compute 0.4, free 2.7" |
 | Progress bar | progress indicator | {what it measures} | percent |
 | Spinner | progress indicator | Working | |
@@ -3855,6 +3866,14 @@ Braces mark the parts that vary.
 | Provider row (6.4), named by its provider (ChatGPT plan, Anthropic, OpenAI, OpenRouter, a server's name); the ChatGPT offer card | group | {provider}; Use your ChatGPT plan | its status line, "Key in the keychain" |
 | An approval card's diff preview | text area, read-only | Diff of {path} | as the diff view |
 | Send, for a `# ` note | button | Remember | |
+| Usage tiles (6.13) | button | Spend; Tokens; Cache; Speed; Work | the value and its note, "$7.41, ChatGPT plan: about $0.548 at API prices"; pressed for the chart's metric |
+| The chart's metric | radio group; radios | Chart; Cost, Tokens, Cache, Requests | checked |
+| The chart's stacking | radio group; radios | Stack by; None, Model, Project, Kind | checked |
+| The chart's legend, which also filters | list; toggle button | Legend; {series} | pressed while shown |
+| Where it went | list; button | Where it went; {label} | its value, "$7.41, 76 percent" |
+| When you work: one focus stop, arrows move, Enter picks the day | image | When you work | "212 active days. Busiest: Wed 25 Nov, $0.534" |
+| Cache health | group | Cache health | its first line, "93 percent of input read from cache, 6 avoidable misses, $1.14 re-read" |
+| A session's waterfall | image | Requests of this session | "14 requests. Request 6 missed the cache: expired" |
 
 The chat status line's name, `{its text}`, is the words of the "Text" column of 5.18
 ("Waiting for your approval", "Writing", "Loading bonsai-2.5-27b"; for an idle session the
@@ -3915,7 +3934,7 @@ Mac and a Windows machine finds every control in the same place doing the same t
 | Sidebar | The sidebar column, with `.scrollContentBackground(.hidden)` and an opaque `sidebar` fill. No translucent material. Width limits through `navigationSplitViewColumnWidth(min:ideal:max:)`. | `egui::Panel::left`, resizable within the same limits. |
 | Inspector | `.inspector(isPresented:)` with `inspectorColumnWidth(min:ideal:max:)`. Its tabs are a 36 pt bar under the toolbar. | `egui::Panel::right`. Its tabs are the 44 pt band beside the header. |
 | Narrow windows | Minimum 640 x 400; panes stay docked, one at a time (4.5). | Minimum 480 x 360; panes become drawers (4.5). |
-| Menu bar | A full menu bar built from the keyboard map: LOW (About, Settings…, Quit), File (New Session, New Session In…, Add Project…, Close Window), Edit (the standard items), View (Sidebar, Inspector, Rich View, Terminal View, Changes, text size, density), Session (Stop, Next Mode, Model…, Effort…, Compact…, Rewind Last Turn…, Rename, Archive), Window, Help (Keyboard Shortcuts, Documentation). | No menu bar. The palette lists every action. |
+| Menu bar | A full menu bar built from the keyboard map: LOW (About, Settings…, Quit), File (New Session, New Session In…, Add Project…, Close Window), Edit (the standard items), View (Sidebar, Inspector, Rich View, Terminal View, Review, text size, density), Session (Stop, Next Mode, Model…, Effort…, Compact…, Rewind Last Turn…, Rename, Archive), Window, Help (Keyboard Shortcuts, Documentation). | No menu bar. The palette lists every action. |
 | Settings | The Settings scene: a separate window, 780 x 560 or more, opened with ⌘,. | A route in the main window (6.4). |
 | Menus and context menus | The system's menus (`Menu`, `.contextMenu`), with the items, order and words of this specification. | LOW's menu (5.5). |
 | Popovers and dialogs | `.popover` and `.sheet` with the content specified here; confirmations of destructive actions use `.confirmationDialog`. | LOW's popover and dialog (5.11), `egui::Modal` for dialogs. |
@@ -4354,7 +4373,7 @@ each app.
 `low_view::fixtures` (the egui tests draw it), and written in bridge form by `low-bridge`'s
 `ui_fixtures` example to `tests/fixtures/ui/screens/<screen>.jsonl` (the macOS tests replay
 it; a golden test keeps the files equal to the generator). What the user does on a screen
-(opening the inspector on Changes, the terminal view, the palette, a route) is not a
+(opening the inspector on Review, the terminal view, the palette, a route) is not a
 message: each app's test does it after the replay. `tests/fixtures/ui/outline-<screen>.txt`
 is the expected outline, in the format of `low_view::outline`:
 

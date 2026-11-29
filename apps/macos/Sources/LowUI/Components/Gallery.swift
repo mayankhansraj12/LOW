@@ -354,7 +354,7 @@ private struct GallerySegmentedAndTabs: View {
     private var tabs: [TabItem<InspectorChoice>] {
         [
             TabItem(
-                .changes, A11y.changes, icon: .diff, badge: "2", badgeValue: "2 files",
+                .changes, A11y.review, icon: .diff, badge: "2", badgeValue: "2 files",
                 shortcut: .changes),
             TabItem(.plan, A11y.plan, icon: .plan, badge: "3/5", badgeValue: "3 of 5"),
             TabItem(.context, A11y.context, icon: .context),

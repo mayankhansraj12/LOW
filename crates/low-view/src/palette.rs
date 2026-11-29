@@ -1177,7 +1177,7 @@ mod tests {
                         "Add retry to the fetch client",
                         "New session",
                         "Rich or terminal view",
-                        "Open the Changes tab",
+                        "Open the Review tab",
                         "Model manager",
                         "Settings",
                     ]
@@ -1274,9 +1274,9 @@ mod tests {
                     "Go to the composer",
                     "Rename the session",
                     "Restart the engine",
+                    "Open the Review tab",
                     "Copy the last reply",
                     "Archive the session",
-                    "Open the Changes tab",
                 ]
             )]
         );

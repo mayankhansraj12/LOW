@@ -114,14 +114,14 @@ fn harness_stepping(snap: Snapshot, tab: InspectorTab, dt: f32) -> Harness<'stat
 }
 
 fn harness(changes: Vec<FileChangeSummary>) -> Harness<'static, Fx> {
-    harness_of(snapshot(changes), InspectorTab::Changes)
+    harness_of(snapshot(changes), InspectorTab::Review)
 }
 
 /// Another tab's content fades in over `fast_ms` (plan-frontier 1.7 #13): frames run while
 /// it does and stop after; the first tab drawn, and reduced motion, show at once.
 #[test]
 fn another_tab_fades_in() {
-    let mut h = harness_stepping(snapshot(vec![lexer()]), InspectorTab::Changes, 1.0 / 60.0);
+    let mut h = harness_stepping(snapshot(vec![lexer()]), InspectorTab::Review, 1.0 / 60.0);
     assert!(h.run() <= 2, "the first tab is at once");
     h.state_mut().tab = InspectorTab::Plan;
     let steps = h.run();
@@ -227,7 +227,7 @@ fn the_changes_list_follows_changes() {
     assert!(has_label(&h, "2 files changed"));
     assert!(has_label(&h, "+42 \u{2212}4"));
     let tab = |h: &Harness<'_, Fx>| {
-        h.query_all_by_role_and_label(Role::Tab, names::CHANGES)
+        h.query_all_by_role_and_label(Role::Tab, names::REVIEW)
             .next()
             .unwrap()
             .value()
@@ -306,7 +306,7 @@ fn selecting_a_file_sends_file_diff() {
 fn the_list_is_one_tab_stop_with_arrows_inside() {
     let mut h = harness(vec![lexer(), peek()]);
     h.run();
-    h.query_all_by_role_and_label(Role::List, names::CHANGES)
+    h.query_all_by_role_and_label(Role::List, names::REVIEW)
         .next()
         .unwrap()
         .focus();
@@ -937,7 +937,7 @@ fn every_tab_goes_idle() {
         snap.meter = fixture_meter();
         let mut h = harness_of(snap, tab);
         h.run();
-        if tab == InspectorTab::Changes {
+        if tab == InspectorTab::Review {
             // Idle once the diff it asked for has come.
             apply(&mut h, diff_of("src/lexer.rs"));
         }

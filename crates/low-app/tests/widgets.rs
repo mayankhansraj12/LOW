@@ -77,11 +77,11 @@ fn every_widget_is_found_by_role_and_name() {
         (Role::RadioButton, names::TERMINAL),
         (Role::RadioGroup, "Local models view"),
         (Role::TabList, names::INSPECTOR),
-        (Role::Tab, names::CHANGES),
+        (Role::Tab, names::REVIEW),
         (Role::Tab, "Plan"),
         (Role::Tab, "Context"),
         (Role::Tab, "Model"),
-        (Role::TabPanel, "Changes"),
+        (Role::TabPanel, "Review"),
         (Role::Button, names::PERMISSION_MODE),
         (Role::Button, names::MODEL),
         (Role::Button, names::REASONING_EFFORT),
@@ -160,7 +160,7 @@ fn every_widget_is_found_by_role_and_name() {
         Some(Toggled::True)
     );
     assert_eq!(
-        h.get_by_role_and_label(Role::Tab, names::CHANGES)
+        h.get_by_role_and_label(Role::Tab, names::REVIEW)
             .accesskit_node()
             .is_selected(),
         Some(true)

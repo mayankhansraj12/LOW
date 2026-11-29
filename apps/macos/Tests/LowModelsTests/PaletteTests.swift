@@ -83,7 +83,7 @@ struct PaletteResultsTests {
         #expect(
             groups[1].items.map(\.title) == [
                 "Tidy the git aliases", "New session", "Rich or terminal view",
-                "Open the Changes tab", "Model manager", "Settings",
+                "Open the Review tab", "Model manager", "Settings",
             ])
         #expect(groups[0].items.first?.subtitle == "api-server")
         #expect(groups[0].items.first?.status == .running)
@@ -147,8 +147,8 @@ struct PaletteResultsTests {
         #expect(
             groups[0].items.map(\.title) == [
                 "Switch theme", "Stop the turn", "Go to the composer", "Rename the session",
-                "Restart the engine", "Copy the last reply", "Archive the session",
-                "Open the Changes tab",
+                "Restart the engine", "Open the Review tab", "Copy the last reply",
+                "Archive the session",
             ])
         #expect(groups[0].items[0].matched == [7, 8])
         // More match than the limit shows.

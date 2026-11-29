@@ -113,7 +113,7 @@ public enum AppMenu {
                 [
                     AppMenuItem(.sidebar, "Sidebar", action: .sidebar, isToggle: true),
                     AppMenuItem(.inspector, "Inspector", action: .inspector, isToggle: true),
-                    AppMenuItem(.changes, "Changes", action: .changes),
+                    AppMenuItem(.changes, "Review", action: .changes),
                 ],
                 [
                     AppMenuItem(.richView, "Rich View", isToggle: true),

@@ -37,15 +37,17 @@ impl Default for SidebarState {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InspectorTab {
+    /// Was "Changes" (D18): `app.toml` files that say `changes` read as this.
     #[default]
-    Changes,
+    #[serde(alias = "changes")]
+    Review,
     Plan,
     Context,
     Model,
 }
 
 impl InspectorTab {
-    pub const ALL: [InspectorTab; 4] = [Self::Changes, Self::Plan, Self::Context, Self::Model];
+    pub const ALL: [InspectorTab; 4] = [Self::Review, Self::Plan, Self::Context, Self::Model];
 }
 
 /// The inspector pane. It is closed until a session first changes a file or makes a plan;
@@ -66,7 +68,7 @@ impl Default for InspectorState {
         Self {
             width: Tokens::get().layout.inspector_default,
             visible: false,
-            tab: InspectorTab::Changes,
+            tab: InspectorTab::Review,
             auto: true,
         }
     }
@@ -291,6 +293,13 @@ impl SavedState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_changes_tab_of_an_older_app_toml_is_review() {
+        let s = SavedState::parse("[inspector]\ntab = \"changes\"\n");
+        assert_eq!(s.inspector.tab, InspectorTab::Review);
+        assert!(toml::to_string(&s).unwrap().contains("tab = \"review\""));
+    }
 
     #[test]
     fn round_trips_through_toml() {

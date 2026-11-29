@@ -1320,16 +1320,16 @@ Heading Fix flaky parser test
 RadioGroup View
   RadioButton Rich (on)
   RadioButton Terminal
-Button Changes = 2 files, 42 added, 4 removed
+Button Review = 2 files, 42 added, 4 removed
 Button Inspector (on)
 Button More actions
 ProgressIndicator Loading
 TabList Inspector
-  Tab Changes = 2 files (selected)
+  Tab Review = 2 files (selected)
   Tab Plan
   Tab Context
   Tab Model
-TabPanel Changes";
+TabPanel Review";
 
 /// 12.4 E2: the outline of the workspace for three fixtures.
 #[test]
@@ -1719,13 +1719,13 @@ fn the_sidebar_and_inspector_keys_toggle() {
     h.run();
     assert!(inspector_tabs(&h).is_some());
     // The chip closes it when it shows Changes, and opens it on Changes.
-    toggle(&h, "Changes").click();
+    toggle(&h, "Review").click();
     h.run();
     assert!(inspector_tabs(&h).is_none());
     press(&mut h, CMD_SHIFT, egui::Key::D);
     assert!(inspector_tabs(&h).is_some());
     assert_eq!(
-        h.get_by_role_and_label(Role::Tab, "Changes")
+        h.get_by_role_and_label(Role::Tab, "Review")
             .accesskit_node()
             .is_selected(),
         Some(true)

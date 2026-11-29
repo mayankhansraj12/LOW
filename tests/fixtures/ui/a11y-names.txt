@@ -16,7 +16,7 @@ Resize inspector
 View
 Rich
 Terminal
-Changes
+Review
 More actions
 Conversation
 You
@@ -52,9 +52,28 @@ Question waiting
 {path}
 Revert this file
 Revert all
-Mark as reviewed
+Revert hunk
+Delete this file
 Diff of {path}
+Next hunk to review
+Keep all
+Keep file
+Keep hunk
+Open {path}
+Added lines
+Removed lines
+Hunk at line {n}
+Comment on line {n}
+Comment
+Save comment
+Discard comment
+Send comments to LOW
+Review mode
 {text}
+Step actions
+Add a step
+Step
+Ask LOW to revise the plan
 Memory
 {what it measures}
 Working
@@ -88,3 +107,22 @@ This computer
 {provider}
 Use your ChatGPT plan
 Remember
+Spend
+Tokens
+Cache
+Speed
+Work
+Chart
+Cost
+Requests
+Stack by
+None
+Project
+Kind
+Legend
+{series}
+Where it went
+{label}
+When you work
+Cache health
+Requests of this session

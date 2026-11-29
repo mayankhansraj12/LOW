@@ -39,7 +39,7 @@ pub mod names {
     pub const VIEW: &str = "View";
     pub const RICH: &str = "Rich";
     pub const TERMINAL: &str = "Terminal";
-    pub const CHANGES: &str = "Changes";
+    pub const REVIEW: &str = "Review";
     pub const MORE_ACTIONS: &str = "More actions";
     /// The transcript.
     pub const CONVERSATION: &str = "Conversation";
@@ -92,10 +92,12 @@ pub mod names {
     pub const JUMP_TO_LATEST: &str = "Jump to latest";
     pub const APPROVAL_NEEDED: &str = "Approval needed";
     pub const QUESTION_WAITING: &str = "Question waiting";
-    /// A file row.
+    /// A file row; in the Review tab, a file's section (a group).
     pub const FILE: &str = "{path}";
     pub const REVERT_FILE: &str = "Revert this file";
     pub const REVERT_ALL: &str = "Revert all";
+    /// Not in ui-spec.md 8.3 since F3 (the Review tab's Keep replaces the checkbox): it
+    /// goes with the checkbox.
     pub const MARK_REVIEWED: &str = "Mark as reviewed";
     pub const DIFF: &str = "Diff of {path}";
     /// A to-do item.
@@ -150,8 +152,71 @@ pub mod names {
     /// Send, while the composer holds a `# ` note.
     pub const REMEMBER: &str = "Remember";
 
+    // The Review and Plan tabs and the Usage page (frontier S3).
+    /// The hunk bar's Revert.
+    pub const REVERT_HUNK: &str = "Revert hunk";
+    /// The file header's revert for a file the session created.
+    pub const DELETE_FILE: &str = "Delete this file";
+    /// The summary's kept count, which goes to the next hunk not kept.
+    pub const NEXT_HUNK: &str = "Next hunk to review";
+    pub const KEEP_ALL: &str = "Keep all";
+    pub const KEEP_FILE: &str = "Keep file";
+    /// The hunk bar's Keep (A); pressed when kept.
+    pub const KEEP_HUNK: &str = "Keep hunk";
+    /// The file header's path, which opens the file at the line.
+    pub const OPEN_PATH: &str = "Open {path}";
+    /// The file header's counts, which filter to added or removed lines.
+    pub const ADDED_LINES: &str = "Added lines";
+    pub const REMOVED_LINES: &str = "Removed lines";
+    /// A hunk (a group).
+    pub const HUNK: &str = "Hunk at line {n}";
+    /// A line's comment button: the gutter's (+), C.
+    pub const COMMENT_ON_LINE: &str = "Comment on line {n}";
+    /// The comment field, and its buttons.
+    pub const COMMENT: &str = "Comment";
+    pub const SAVE_COMMENT: &str = "Save comment";
+    pub const DISCARD_COMMENT: &str = "Discard comment";
+    /// Sends the drafts as one message; its value is the count.
+    pub const SEND_COMMENTS: &str = "Send comments to LOW";
+    /// The tab bar's toggle that gives Review the chat area's width.
+    pub const REVIEW_MODE: &str = "Review mode";
+    /// A to-do row's hover menu in the Plan tab.
+    pub const STEP_ACTIONS: &str = "Step actions";
+    /// "+ Add a step…", and the field it opens.
+    pub const ADD_STEP: &str = "Add a step";
+    pub const STEP: &str = "Step";
+    /// The Plan tab's foot.
+    pub const REVISE_PLAN: &str = "Ask LOW to revise the plan";
+    /// The Usage tiles (buttons that set the chart's metric).
+    pub const SPEND: &str = "Spend";
+    pub const TOKENS: &str = "Tokens";
+    pub const CACHE: &str = "Cache";
+    pub const SPEED: &str = "Speed";
+    pub const WORK: &str = "Work";
+    /// The chart's metric (a radio group) and its radios; Tokens and Cache are named above.
+    pub const CHART: &str = "Chart";
+    pub const COST: &str = "Cost";
+    pub const REQUESTS: &str = "Requests";
+    /// The chart's stacking (a radio group) and its radios; Model is named above.
+    pub const STACK_BY: &str = "Stack by";
+    pub const STACK_NONE: &str = "None";
+    pub const STACK_PROJECT: &str = "Project";
+    pub const STACK_KIND: &str = "Kind";
+    /// The chart's legend (a list) and its series (toggle buttons).
+    pub const LEGEND: &str = "Legend";
+    pub const SERIES: &str = "{series}";
+    /// Where it went (a list) and its bars (buttons).
+    pub const WHERE_IT_WENT: &str = "Where it went";
+    pub const WHERE_ROW: &str = "{label}";
+    /// The calendar of days (an image, one focus stop).
+    pub const WHEN_YOU_WORK: &str = "When you work";
+    /// The Cache health card (a group).
+    pub const CACHE_HEALTH: &str = "Cache health";
+    /// A session's waterfall (an image).
+    pub const WATERFALL: &str = "Requests of this session";
+
     /// Every name, in the order of `tests/fixtures/ui/a11y-names.txt`.
-    pub const ALL: [&str; 90] = [
+    pub const ALL: [&str; 128] = [
         NEW_SESSION,
         SEARCH_SESSIONS,
         FILTER_SESSIONS,
@@ -170,7 +235,7 @@ pub mod names {
         VIEW,
         RICH,
         TERMINAL,
-        CHANGES,
+        REVIEW,
         MORE_ACTIONS,
         CONVERSATION,
         YOU,
@@ -206,9 +271,28 @@ pub mod names {
         FILE,
         REVERT_FILE,
         REVERT_ALL,
-        MARK_REVIEWED,
+        REVERT_HUNK,
+        DELETE_FILE,
         DIFF,
+        NEXT_HUNK,
+        KEEP_ALL,
+        KEEP_FILE,
+        KEEP_HUNK,
+        OPEN_PATH,
+        ADDED_LINES,
+        REMOVED_LINES,
+        HUNK,
+        COMMENT_ON_LINE,
+        COMMENT,
+        SAVE_COMMENT,
+        DISCARD_COMMENT,
+        SEND_COMMENTS,
+        REVIEW_MODE,
         TODO_ITEM,
+        STEP_ACTIONS,
+        ADD_STEP,
+        STEP,
+        REVISE_PLAN,
         MEMORY,
         PROGRESS,
         WORKING,
@@ -242,6 +326,25 @@ pub mod names {
         PROVIDER,
         USE_CHATGPT_PLAN,
         REMEMBER,
+        SPEND,
+        TOKENS,
+        CACHE,
+        SPEED,
+        WORK,
+        CHART,
+        COST,
+        REQUESTS,
+        STACK_BY,
+        STACK_NONE,
+        STACK_PROJECT,
+        STACK_KIND,
+        LEGEND,
+        SERIES,
+        WHERE_IT_WENT,
+        WHERE_ROW,
+        WHEN_YOU_WORK,
+        CACHE_HEALTH,
+        WATERFALL,
     ];
 
     /// Put values into a name's braces: `fill(PROJECT, &[("name", "api-server")])` is

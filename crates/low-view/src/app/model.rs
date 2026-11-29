@@ -336,6 +336,8 @@ pub struct AppModel {
     pub permissions: super::permissions::PermissionsModel,
     /// The Usage screen.
     pub usage: super::usage::UsageModel,
+    /// The Review tab's kept marks and comment drafts, per session.
+    pub review: super::review::ReviewState,
     next_toast: u64,
 }
 
@@ -394,6 +396,7 @@ impl AppModel {
             mcp: Default::default(),
             permissions: Default::default(),
             usage: Default::default(),
+            review: Default::default(),
             next_toast: 1,
         }
     }

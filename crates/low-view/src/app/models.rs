@@ -1922,9 +1922,7 @@ mod tests {
             owned: true,
         };
         // The inspector shows Changes: nothing is read.
-        m.apply(AppAction::Ui(UiAction::ShowInspector(
-            InspectorTab::Changes,
-        )));
+        m.apply(AppAction::Ui(UiAction::ShowInspector(InspectorTab::Review)));
         assert!(!model_tab_shows(&m, "granite-4.2-3b"));
         assert!(server(&mut m, "granite-4.2-3b", ready()).is_empty());
         // The Model tab shows: a server that settles reads the overview.

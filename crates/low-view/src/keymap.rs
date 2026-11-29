@@ -381,7 +381,7 @@ actions! {
         mac ["cmd+b"], other ["ctrl+b"];
     ViewInspector => "view.inspector", "Show or hide the inspector", General, true,
         mac ["cmd+alt+b"], other ["ctrl+shift+b"];
-    InspectorChanges => "inspector.changes", "Open the Changes tab", General, true,
+    InspectorChanges => "inspector.changes", "Open the Review tab", General, true,
         mac ["cmd+shift+d"], other ["ctrl+shift+d"];
     Switcher => "session.switcher", "Most recent sessions", General, true,
         mac ["ctrl+tab", "ctrl+shift+tab"], other ["ctrl+tab", "ctrl+shift+tab"];

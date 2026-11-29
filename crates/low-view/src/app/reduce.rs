@@ -44,7 +44,7 @@ pub fn reduce(m: &mut AppModel, action: AppAction) -> Vec<Effect> {
                 inspector.auto = false;
                 inspector.visible = true;
                 inspector.tab = if facts.files > 0 {
-                    InspectorTab::Changes
+                    InspectorTab::Review
                 } else {
                     InspectorTab::Plan
                 };
@@ -454,12 +454,12 @@ pub(super) fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
             m.layout.toggle(Pane::Inspector);
             vec![Effect::SaveState]
         }
-        UiAction::ShowChanges => {
+        UiAction::ShowReview => {
             m.layout.inspector.auto = false;
-            if m.inspector_shown() == Some(InspectorTab::Changes) {
+            if m.inspector_shown() == Some(InspectorTab::Review) {
                 m.layout.set_shown(Pane::Inspector, false);
             } else {
-                m.layout.inspector.tab = InspectorTab::Changes;
+                m.layout.inspector.tab = InspectorTab::Review;
                 m.layout.set_shown(Pane::Inspector, true);
             }
             vec![Effect::SaveState]
@@ -654,6 +654,7 @@ pub(super) fn ui(m: &mut AppModel, a: UiAction) -> Vec<Effect> {
         UiAction::Mcp(a) => super::mcp::reduce(m, a),
         UiAction::Permissions(a) => super::permissions::reduce(m, a),
         UiAction::Usage(a) => super::usage::reduce(m, a),
+        UiAction::Review(a) => super::review::reduce(m, a),
         UiAction::Trust(a) => super::trust::reduce(m, a),
         UiAction::OpenUrl(url) => vec![Effect::OpenUrl(url)],
         UiAction::DismissPlanWelcome => {
@@ -2048,13 +2049,13 @@ mod tests {
             },
         );
         assert_eq!(fx, [Effect::SaveState]);
-        assert_eq!(m.inspector_shown(), Some(InspectorTab::Changes));
+        assert_eq!(m.inspector_shown(), Some(InspectorTab::Review));
         assert_eq!(
             m.facts(&sid("a1")).changes_spoken(),
             "2 files, 42 added, 4 removed"
         );
         // The chip closes it when it is already on Changes, and opens it there otherwise.
-        ui(&mut m, UiAction::ShowChanges);
+        ui(&mut m, UiAction::ShowReview);
         assert_eq!(m.inspector_shown(), None);
         ui(&mut m, UiAction::InspectorTab(InspectorTab::Plan));
         ui(&mut m, UiAction::ToggleInspector);
@@ -2067,8 +2068,8 @@ mod tests {
             Some(InspectorTab::Plan),
             "shown, not toggled"
         );
-        ui(&mut m, UiAction::ShowChanges);
-        assert_eq!(m.inspector_shown(), Some(InspectorTab::Changes));
+        ui(&mut m, UiAction::ShowReview);
+        assert_eq!(m.inspector_shown(), Some(InspectorTab::Review));
         ui(&mut m, UiAction::ToggleInspector);
         assert_eq!(m.inspector_shown(), None);
         // Once the user closed it, a plan in a fresh session does not open it again.

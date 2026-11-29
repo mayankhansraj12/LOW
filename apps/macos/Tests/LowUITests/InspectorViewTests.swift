@@ -266,7 +266,7 @@ struct InspectorViewTests {
         ]
         let (_, model) = try await inspector(state(changes: [lexer, peek], todos: todos))
         let tabs = InspectorView.tabs(model.inspector)
-        #expect(tabs.map(\.label) == ["Changes", "Plan", "Context", "Model"])
+        #expect(tabs.map(\.label) == ["Review", "Plan", "Context", "Model"])
         #expect(tabs.map(\.badge) == ["2", "1/3", nil, nil])
         #expect(tabs.map(\.badgeValue) == ["2 files", "1 of 3", nil, nil])
         #expect(tabs.map(\.icon) == [.diff, .plan, .context, .chip])
@@ -274,7 +274,7 @@ struct InspectorViewTests {
             name: A11y.inspector, tabs: tabs.map { ($0.label, $0.badgeValue) }, selected: 0)
         #expect(described.list == A11yDescriptor(.tabList, "Inspector"))
         #expect(
-            described.tabs[0] == A11yDescriptor(.tab, "Changes", value: "2 files", state: .selected)
+            described.tabs[0] == A11yDescriptor(.tab, "Review", value: "2 files", state: .selected)
         )
 
         #expect(

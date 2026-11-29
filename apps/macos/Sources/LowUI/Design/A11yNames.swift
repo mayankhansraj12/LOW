@@ -39,8 +39,8 @@ public enum A11y {
     public static let rich = "Rich"
     /// View switch: the terminal view.
     public static let terminal = "Terminal"
-    /// Changes chip, and the inspector's Changes tab.
-    public static let changes = "Changes"
+    /// Review chip, and the inspector's Review tab (was "Changes", D18).
+    public static let review = "Review"
     /// More.
     public static let moreActions = "More actions"
     /// Transcript.
@@ -114,7 +114,8 @@ public enum A11y {
     public static let revertThisFile = "Revert this file"
     /// Revert button.
     public static let revertAll = "Revert all"
-    /// Reviewed checkbox.
+    /// Not in ui-spec 8.3 since F3 (the Review tab's Keep replaces the checkbox): it goes
+    /// with the checkbox.
     public static let markAsReviewed = "Mark as reviewed"
     /// Diff view.
     public static let diffTemplate = "Diff of {path}"
@@ -176,26 +177,89 @@ public enum A11y {
     /// Send, while the composer holds a `# ` note.
     public static let remember = "Remember"
 
+    // The Review and Plan tabs and the Usage page (frontier S3).
+    /// The hunk bar's Revert.
+    public static let revertHunk = "Revert hunk"
+    /// The file header's revert for a file the session created.
+    public static let deleteThisFile = "Delete this file"
+    /// The summary's kept count, which goes to the next hunk not kept.
+    public static let nextHunkToReview = "Next hunk to review"
+    public static let keepAll = "Keep all"
+    public static let keepFile = "Keep file"
+    /// The hunk bar's Keep (A); pressed when kept.
+    public static let keepHunk = "Keep hunk"
+    /// The file header's path, which opens the file at the line.
+    public static let openPathTemplate = "Open {path}"
+    /// The file header's counts, which filter to added or removed lines.
+    public static let addedLines = "Added lines"
+    public static let removedLines = "Removed lines"
+    /// A hunk (a group).
+    public static let hunkTemplate = "Hunk at line {n}"
+    /// A line's comment button: the gutter's (+), C.
+    public static let commentOnLineTemplate = "Comment on line {n}"
+    /// The comment field, and its buttons.
+    public static let comment = "Comment"
+    public static let saveComment = "Save comment"
+    public static let discardComment = "Discard comment"
+    /// Sends the drafts as one message; its value is the count.
+    public static let sendComments = "Send comments to LOW"
+    /// The tab bar's toggle that gives Review the chat area's width.
+    public static let reviewMode = "Review mode"
+    /// A to-do row's hover menu in the Plan tab.
+    public static let stepActions = "Step actions"
+    /// "+ Add a step…", and the field it opens.
+    public static let addAStep = "Add a step"
+    public static let step = "Step"
+    /// The Plan tab's foot.
+    public static let revisePlan = "Ask LOW to revise the plan"
+    /// The Usage tiles (buttons that set the chart's metric).
+    public static let spend = "Spend"
+    public static let tokens = "Tokens"
+    public static let cache = "Cache"
+    public static let speed = "Speed"
+    public static let work = "Work"
+    /// The chart's metric (a radio group) and its radios; Tokens and Cache are named above.
+    public static let chart = "Chart"
+    public static let cost = "Cost"
+    public static let requests = "Requests"
+    /// The chart's stacking (a radio group) and its radios; Model is named above.
+    public static let stackBy = "Stack by"
+    public static let stackNone = "None"
+    public static let stackProject = "Project"
+    public static let stackKind = "Kind"
+    /// The chart's legend (a list) and its series (toggle buttons).
+    public static let legend = "Legend"
+    public static let seriesTemplate = "{series}"
+    /// Where it went (a list) and its bars (buttons).
+    public static let whereItWent = "Where it went"
+    public static let labelTemplate = "{label}"
+    /// The calendar of days (an image, one focus stop).
+    public static let whenYouWork = "When you work"
+    /// The Cache health card (a group).
+    public static let cacheHealth = "Cache health"
+    /// A session's waterfall (an image).
+    public static let requestsOfThisSession = "Requests of this session"
+
     /// Every name, in the order of the fixture.
     public static let all: [String] = [
         newSession, searchSessions, filterSessions, sessions, projectTemplate, sessionTemplate,
         localModelTemplate, stopModel, localModels, usage, settings, sidebar, inspector,
-        resizeSidebar,
-        resizeInspector, view, rich, terminal,
-        changes, moreActions, conversation, you, low, reasoning, toolTemplate, explored,
-        approvalCardTemplate, allowOnce, alwaysAllow, deny, stopTurn, allowForSession,
-        allowToolTemplate, questionCardTemplate, optionTemplate, message, add, permissionMode,
-        model, reasoningEffort, allowEverything, stopAllowingEverything, send, stop, takeBack,
-        plan,
-        textTemplate, context, jumpToLatest, approvalNeeded, questionWaiting, pathTemplate,
-        revertThisFile, revertAll, markAsReviewed, diffTemplate, todoTemplate, memory,
-        progressTemplate, working, fits, tight, tooBig, commandPalette, search, results,
-        terminalView, backToSessions, general, appearance, providers, permissions, mcpServers,
-        keybindings,
-        projects, advanced, about, searchSettings, forgetConfirmations, stepperTemplate,
-        localModelsView, installed,
-        catalog, downloads, running, thisComputer, modelCardTemplate, providerTemplate,
-        useYourChatGPTPlan, remember,
+        resizeSidebar, resizeInspector, view, rich, terminal, review, moreActions, conversation,
+        you, low, reasoning, toolTemplate, explored, approvalCardTemplate, allowOnce, alwaysAllow,
+        deny, stopTurn, allowForSession, allowToolTemplate, questionCardTemplate, optionTemplate,
+        message, add, permissionMode, model, reasoningEffort, allowEverything,
+        stopAllowingEverything, send, stop, takeBack, plan, textTemplate, context, jumpToLatest,
+        approvalNeeded, questionWaiting, pathTemplate, revertThisFile, revertAll, revertHunk,
+        deleteThisFile, diffTemplate, nextHunkToReview, keepAll, keepFile, keepHunk,
+        openPathTemplate, addedLines, removedLines, hunkTemplate, commentOnLineTemplate, comment,
+        saveComment, discardComment, sendComments, reviewMode, todoTemplate, stepActions, addAStep,
+        step, revisePlan, memory, progressTemplate, working, fits, tight, tooBig, commandPalette,
+        search, results, terminalView, backToSessions, general, appearance, providers, permissions,
+        mcpServers, keybindings, projects, advanced, about, searchSettings, forgetConfirmations,
+        stepperTemplate, localModelsView, installed, catalog, downloads, running, thisComputer,
+        modelCardTemplate, providerTemplate, useYourChatGPTPlan, remember, spend, tokens, cache,
+        speed, work, chart, cost, requests, stackBy, stackNone, stackProject, stackKind, legend,
+        seriesTemplate, whereItWent, labelTemplate, whenYouWork, cacheHealth, requestsOfThisSession,
     ]
 
     /// A project row: "api-server, project".
@@ -251,6 +315,21 @@ public enum A11y {
     /// A diff view: "Diff of src/lexer.rs".
     public static func diff(_ path: String) -> String {
         fill(diffTemplate, ["path": path])
+    }
+
+    /// A file header's path button: "Open src/lexer.rs".
+    public static func openPath(_ path: String) -> String {
+        fill(openPathTemplate, ["path": path])
+    }
+
+    /// A hunk: "Hunk at line 41".
+    public static func hunk(_ line: Int) -> String {
+        fill(hunkTemplate, ["n": String(line)])
+    }
+
+    /// A line's comment button: "Comment on line 43".
+    public static func commentOnLine(_ line: Int) -> String {
+        fill(commentOnLineTemplate, ["n": String(line)])
     }
 
     /// A to-do item: its text.

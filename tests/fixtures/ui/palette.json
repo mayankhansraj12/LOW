@@ -38,7 +38,7 @@
               "title": "Rich or terminal view"
             },
             {
-              "title": "Open the Changes tab"
+              "title": "Open the Review tab"
             },
             {
               "title": "Model manager"
@@ -125,13 +125,13 @@
               "title": "Restart the engine"
             },
             {
+              "title": "Open the Review tab"
+            },
+            {
               "title": "Copy the last reply"
             },
             {
               "title": "Archive the session"
-            },
-            {
-              "title": "Open the Changes tab"
             }
           ]
         }

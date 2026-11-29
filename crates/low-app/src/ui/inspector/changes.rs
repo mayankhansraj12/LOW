@@ -459,7 +459,7 @@ fn list(
     let w = ui.available_width();
     let h = files.len().min(VISIBLE_ROWS) as f32 * ROW_H;
     let (rect, list) = ui.allocate_exact_size(vec2(w, h), egui::Sense::focusable_noninteractive());
-    list.widget_info(|| WidgetInfo::labeled(Role::List, true, names::CHANGES));
+    list.widget_info(|| WidgetInfo::labeled(Role::List, true, names::REVIEW));
     let current = files
         .iter()
         .position(|f| st.selected.as_deref() == Some(f.path.as_str()))

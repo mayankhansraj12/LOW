@@ -36,7 +36,7 @@ public struct TabItem<Value: Hashable>: Identifiable {
 /// the neighbouring tab and show its panel at once, Home and End jump.
 ///
 ///     TabBar(A11y.inspector, selection: $tab, tabs: [
-///         TabItem(.changes, A11y.changes, icon: .diff, badge: "2", badgeValue: "2 files"), …
+///         TabItem(.changes, A11y.review, icon: .diff, badge: "2", badgeValue: "2 files"), …
 ///     ])
 public struct TabBar<Value: Hashable>: View {
     let name: String

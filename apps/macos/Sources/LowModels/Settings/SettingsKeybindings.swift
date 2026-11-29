@@ -55,7 +55,7 @@ public struct SettingsShortcut: Identifiable, Hashable, Sendable {
         SettingsShortcut("view.terminal", "Rich or terminal view", .general, ["f2"]),
         SettingsShortcut("view.sidebar", "Show or hide the sidebar", .general, ["cmd+b"]),
         SettingsShortcut("view.inspector", "Show or hide the inspector", .general, ["cmd+alt+b"]),
-        SettingsShortcut("inspector.changes", "Open the Changes tab", .general, ["cmd+shift+d"]),
+        SettingsShortcut("inspector.changes", "Open the Review tab", .general, ["cmd+shift+d"]),
         SettingsShortcut(
             "session.switcher", "Most recent sessions", .general, ["ctrl+tab", "ctrl+shift+tab"]),
         SettingsShortcut(

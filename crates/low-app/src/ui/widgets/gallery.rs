@@ -379,7 +379,7 @@ impl Gallery {
             );
         });
         let tabs = [
-            Tab::new("Changes").icon(Icon::Diff).badge(Badge::count(2)),
+            Tab::new("Review").icon(Icon::Diff).badge(Badge::count(2)),
             Tab::new("Plan")
                 .icon(Icon::Plan)
                 .badge(Badge::text("3 of 5").accent()),
@@ -390,7 +390,7 @@ impl Gallery {
         if r.changed() {
             self.log.push(format!("tab {}", self.tab));
         }
-        let label = ["Changes", "Plan", "Context", "Model"][self.tab.min(3)];
+        let label = ["Review", "Plan", "Context", "Model"][self.tab.min(3)];
         Tabs::panel(ui, label, |ui| {
             let look = look(ui);
             let g = look.layout(

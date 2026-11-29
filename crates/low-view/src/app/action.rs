@@ -7,6 +7,7 @@ use super::models::ModelsAction;
 use super::onboarding::{CloudProvider, JobPurpose, LocalInfo, OnboardingAction};
 use super::overlays::{PaletteAction, SwitcherAction};
 use super::permissions::{PermissionsAction, PermissionsEffect, PermissionsOutcome};
+use super::review::{ReviewAction, ReviewEffect};
 use super::settings::{SettingsAction, SettingsEffect, SettingsOutcome};
 use super::trust::TrustAction;
 use super::usage::{UsageAction, UsageEffect, UsageOutcome};
@@ -104,9 +105,9 @@ pub enum UiAction {
     ToggleSidebar,
     /// ⌥⌘B, Ctrl+Shift+B.
     ToggleInspector,
-    /// The changes chip and Mod+Shift+D: the inspector on Changes, or closed when it is
+    /// The review chip and Mod+Shift+D: the inspector on Review, or closed when it is
     /// already there.
-    ShowChanges,
+    ShowReview,
     InspectorTab(InspectorTab),
     /// Show the inspector on a tab (the plan strip, the context meter).
     ShowInspector(InspectorTab),
@@ -184,6 +185,8 @@ pub enum UiAction {
     Permissions(PermissionsAction),
     /// The Usage screen.
     Usage(UsageAction),
+    /// The inspector's Review tab: kept marks, line comments, opening a file, review mode.
+    Review(ReviewAction),
     /// The trust dialog of a folder opened for the first time.
     Trust(TrustAction),
     /// "Insert the old message", the button of the toast a rewind shows when the
@@ -545,4 +548,6 @@ pub enum Effect {
     Permissions(PermissionsEffect),
     /// The Usage screen's work.
     Usage(UsageEffect),
+    /// The Review tab's work: send the comments, open a file.
+    Review(ReviewEffect),
 }

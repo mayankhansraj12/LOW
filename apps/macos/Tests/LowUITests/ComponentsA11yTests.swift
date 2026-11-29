@@ -102,19 +102,19 @@ struct ComponentsA11yTests {
         let d = TabBar<Int>.descriptor(
             name: A11y.inspector,
             tabs: [
-                (A11y.changes, "2 files"), (A11y.plan, "3 of 5"), (A11y.context, nil),
+                (A11y.review, "2 files"), (A11y.plan, "3 of 5"), (A11y.context, nil),
                 (A11y.model, nil),
             ],
             selected: 0)
         #expect(d.list == A11yDescriptor(.tabList, "Inspector"))
         #expect(
             d.tabs == [
-                A11yDescriptor(.tab, "Changes", value: "2 files", state: .selected),
+                A11yDescriptor(.tab, "Review", value: "2 files", state: .selected),
                 A11yDescriptor(.tab, "Plan", value: "3 of 5"),
                 A11yDescriptor(.tab, "Context"),
                 A11yDescriptor(.tab, "Model"),
             ])
-        #expect(TabBar<Int>.panelDescriptor(A11y.changes) == A11yDescriptor(.tabPanel, "Changes"))
+        #expect(TabBar<Int>.panelDescriptor(A11y.review) == A11yDescriptor(.tabPanel, "Review"))
     }
 
     @Test("reviewed checkbox: a checkbox Mark as reviewed, checked")

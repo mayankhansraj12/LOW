@@ -1,5 +1,5 @@
 //! The inspector (ui-spec.md 6.1.5): what the session did and what it runs on, in four tabs,
-//! Changes, Plan, Context and Model, with the revert prompts (6.9) and the rewind dialog
+//! Review (was Changes, D18), Plan, Context and Model, with the revert prompts (6.9) and the rewind dialog
 //! (6.10).
 //!
 //! [`inspector`] draws the pane's contents, the tab bar and the tab shown, from the
@@ -55,7 +55,7 @@ pub fn take_changes_key(ctx: &Context) -> bool {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum InspectorTab {
     #[default]
-    Changes,
+    Review,
     Plan,
     Context,
     Model,
@@ -63,7 +63,7 @@ pub enum InspectorTab {
 
 impl InspectorTab {
     pub const ALL: [InspectorTab; 4] = [
-        InspectorTab::Changes,
+        InspectorTab::Review,
         InspectorTab::Plan,
         InspectorTab::Context,
         InspectorTab::Model,
@@ -72,7 +72,7 @@ impl InspectorTab {
     /// Its name, which its tab panel has too (ui-spec.md 8.3).
     pub fn name(self) -> &'static str {
         match self {
-            InspectorTab::Changes => names::CHANGES,
+            InspectorTab::Review => names::REVIEW,
             InspectorTab::Plan => names::PLAN,
             InspectorTab::Context => names::CONTEXT,
             InspectorTab::Model => names::MODEL,
@@ -82,7 +82,7 @@ impl InspectorTab {
     /// The icon a narrow inspector shows in place of the name (4.5).
     fn icon(self) -> Icon {
         match self {
-            InspectorTab::Changes => Icon::Diff,
+            InspectorTab::Review => Icon::Diff,
             InspectorTab::Plan => Icon::Plan,
             InspectorTab::Context => Icon::Context,
             InspectorTab::Model => Icon::Chip,
@@ -250,7 +250,7 @@ pub fn inspector(
             ui.multiply_opacity(fade);
         }
         match tab {
-            InspectorTab::Changes => changes::show(ui, input, &mut st.changes, out),
+            InspectorTab::Review => changes::show(ui, input, &mut st.changes, out),
             InspectorTab::Plan => plan::show(ui, input),
             InspectorTab::Context => context::show(ui, input, out),
             InspectorTab::Model => model::show(ui, input, &mut st.log_open, out),
@@ -283,7 +283,7 @@ fn tab_bar(
     let tabs = InspectorTab::ALL.map(|t| {
         let tab = Tab::new(t.name()).icon(t.icon());
         match t {
-            InspectorTab::Changes if files > 0 => {
+            InspectorTab::Review if files > 0 => {
                 tab.badge_said(Badge::count(files), files_word(files))
             }
             InspectorTab::Plan if total > 0 => tab.badge_said(
@@ -303,7 +303,7 @@ fn tab_bar(
     let tab = InspectorTab::ALL
         .get(index)
         .copied()
-        .unwrap_or(InspectorTab::Changes);
+        .unwrap_or(InspectorTab::Review);
     if tab != input.tab {
         out.push(InspectorAction::Tab(tab));
     }

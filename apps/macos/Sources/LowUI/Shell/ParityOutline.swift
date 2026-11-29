@@ -332,7 +332,7 @@ public enum ParityOutline {
         out.append(Line(depth: 0, role: "tab-panel", name: InspectorView.label(model.tab)))
         guard model.tab == .changes, !model.changes.isEmpty else { return out }
         out.append(Line(depth: 1, role: "button", name: A11y.revertAll))
-        out.append(Line(depth: 1, role: "list", name: A11y.changes))
+        out.append(Line(depth: 1, role: "list", name: A11y.review))
         for file in model.changes {
             out.append(Line(depth: 2, role: "row", name: file.path))
         }

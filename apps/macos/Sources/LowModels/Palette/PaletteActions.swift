@@ -23,7 +23,7 @@ extension PaletteAction {
             "view.inspector", "Show or hide the inspector", icon: "inspector", hasShortcut: true,
             needs: .session),
         PaletteAction(
-            "inspector.changes", "Open the Changes tab", icon: "diff", hasShortcut: true,
+            "inspector.changes", "Open the Review tab", icon: "diff", hasShortcut: true,
             needs: .session),
         PaletteAction("session.prev", "Session above", icon: "arrow_up", hasShortcut: true),
         PaletteAction("session.next", "Session below", icon: "arrow_down", hasShortcut: true),

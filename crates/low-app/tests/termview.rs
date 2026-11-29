@@ -1221,7 +1221,7 @@ fn f2_switches_mid_turn_keeping_the_draft_while_the_inspector_follows() {
         env.home.join("project/notes.txt").exists(),
         "the file was written"
     );
-    inspector_tab(&mut h, InspectorTab::Changes);
+    inspector_tab(&mut h, InspectorTab::Review);
     assert!(
         h.query_all_by_label_contains("notes.txt").next().is_some(),
         "Changes follows the session"

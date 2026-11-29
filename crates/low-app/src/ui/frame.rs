@@ -64,7 +64,7 @@ pub struct OnScreen<'a> {
 /// The model's inspector tab as the inspector names it.
 fn inspector_tab(t: InspectorTab) -> inspector::InspectorTab {
     match t {
-        InspectorTab::Changes => inspector::InspectorTab::Changes,
+        InspectorTab::Review => inspector::InspectorTab::Review,
         InspectorTab::Plan => inspector::InspectorTab::Plan,
         InspectorTab::Context => inspector::InspectorTab::Context,
         InspectorTab::Model => inspector::InspectorTab::Model,
@@ -74,7 +74,7 @@ fn inspector_tab(t: InspectorTab) -> inspector::InspectorTab {
 /// The inspector's tab as the model keeps it.
 pub fn model_tab(t: inspector::InspectorTab) -> InspectorTab {
     match t {
-        inspector::InspectorTab::Changes => InspectorTab::Changes,
+        inspector::InspectorTab::Review => InspectorTab::Review,
         inspector::InspectorTab::Plan => InspectorTab::Plan,
         inspector::InspectorTab::Context => InspectorTab::Context,
         inspector::InspectorTab::Model => InspectorTab::Model,
@@ -137,7 +137,7 @@ pub fn shortcuts(ctx: &Context, model: &AppModel, cache: &mut UiCache) -> Vec<Ui
         out.push(UiAction::ToggleSidebar);
     }
     if inspector::take_changes_key(ctx) {
-        out.push(UiAction::ShowChanges);
+        out.push(UiAction::ShowReview);
     }
     if key(Modifiers::NONE, Key::F2) {
         out.push(UiAction::ToggleView);
@@ -715,7 +715,7 @@ fn inspector_body(
         .as_ref()
         .map(|id| model.facts(id))
         .unwrap_or_default();
-    let mut changes = Tab::new("Changes").icon(Icon::Diff);
+    let mut changes = Tab::new("Review").icon(Icon::Diff);
     if facts.files > 0 {
         let said = inspector::files_word(facts.files);
         changes = changes.badge_said(Badge::count(facts.files), said);
@@ -748,7 +748,7 @@ fn inspector_body(
     if r.changed() {
         out.push(UiAction::InspectorTab(InspectorTab::ALL[i]));
     }
-    let label = ["Changes", "Plan", "Context", "Model"][i.min(3)];
+    let label = ["Review", "Plan", "Context", "Model"][i.min(3)];
     Tabs::panel(ui, label, |_| {});
 }
 

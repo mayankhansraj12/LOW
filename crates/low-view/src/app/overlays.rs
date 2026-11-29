@@ -377,7 +377,7 @@ pub(crate) fn invoke(m: &mut AppModel, a: Action) -> Vec<Effect> {
         }
         Action::ViewSidebar => reduce::ui(m, UiAction::ToggleSidebar),
         Action::ViewInspector => reduce::ui(m, UiAction::ToggleInspector),
-        Action::InspectorChanges => reduce::ui(m, UiAction::ShowChanges),
+        Action::InspectorChanges => reduce::ui(m, UiAction::ShowReview),
         Action::ViewTerminal => reduce::ui(m, UiAction::ToggleView),
         Action::Models => reduce::ui(m, UiAction::OpenModels(ModelsView::Installed)),
         Action::Usage => reduce::ui(

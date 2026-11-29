@@ -1,0 +1,157 @@
+{
+  "_comment": "The Review tab's words (plan-frontier 5.2, ui-spec.md 6.1.5 and 6.9): the one message \"Send n comments to LOW\" sends, from its drafts in file order then by line; the key of a hunk's kept mark (FNV-1a 64 over its body lines, each with its +, - or space prefix and a newline, the @@ header left out; 16 hex digits); the summary line and the send button's words. low_view::app::review and the Mac app's port both match it. A quote is the first line's text trimmed, cut at 80 characters with an ellipsis, fenced with two backticks when it holds one; a line with no text is not quoted; later lines of a comment are indented two spaces; a removed line is named by its old number with \"(removed)\".",
+  "messages": [
+    {
+      "name": "one comment (ui-spec.md 6.1.5)",
+      "comments": [
+        {
+          "path": "src/lexer.rs",
+          "line": 43,
+          "code": "            let tok = self.scan()?;",
+          "text": "use peek_token here; scan() consumes whitespace"
+        }
+      ],
+      "message": "Review comments:\n- src/lexer.rs:43 `let tok = self.scan()?;`: use peek_token here; scan() consumes whitespace"
+    },
+    {
+      "name": "none",
+      "comments": [],
+      "message": ""
+    },
+    {
+      "name": "blank comments are left out",
+      "comments": [
+        {
+          "path": "src/lexer.rs",
+          "line": 43,
+          "code": "let tok = self.scan()?;",
+          "text": "   "
+        }
+      ],
+      "message": ""
+    },
+    {
+      "name": "two files, a range, a removed line, an unquoted blank line",
+      "comments": [
+        {
+          "path": "src/lexer.rs",
+          "line": 40,
+          "end": 47,
+          "code": "pub fn peek(&mut self) -> Option<&Token> {",
+          "text": "split this into peek and advance"
+        },
+        {
+          "path": "src/lexer.rs",
+          "line": 43,
+          "side": "old",
+          "code": "let tok = self.next()?;",
+          "text": "why was this wrong?"
+        },
+        {
+          "path": "tests/lexer_peek.rs",
+          "line": 12,
+          "code": "",
+          "text": "add a case with two comments in a row"
+        }
+      ],
+      "message": "Review comments:\n- src/lexer.rs:40-47 `pub fn peek(&mut self) -> Option<&Token> {`: split this into peek and advance\n- src/lexer.rs:43 (removed) `let tok = self.next()?;`: why was this wrong?\n- tests/lexer_peek.rs:12: add a case with two comments in a row"
+    },
+    {
+      "name": "a backtick in the code, a long line, a comment of several lines",
+      "comments": [
+        {
+          "path": "README.md",
+          "line": 5,
+          "code": "Run `cargo test` first.",
+          "text": "say `cargo test` here"
+        },
+        {
+          "path": "src/parse.rs",
+          "line": 88,
+          "code": "        let tokens = self.lexer.tokens().filter(|t| !t.is_trivia()).map(|t| t.kind()).collect::<Vec<_>>();",
+          "text": "too long; split it"
+        },
+        {
+          "path": "src/parse.rs",
+          "line": 90,
+          "code": "fn helper() {}",
+          "text": "two things:\n\n- name it\n- test it  "
+        }
+      ],
+      "message": "Review comments:\n- README.md:5 `` Run `cargo test` first. ``: say `cargo test` here\n- src/parse.rs:88 `let tokens = self.lexer.tokens().filter(|t| !t.is_trivia()).map(|t| t.kind()).c…`: too long; split it\n- src/parse.rs:90 `fn helper() {}`: two things:\n\n  - name it\n  - test it"
+    }
+  ],
+  "hunk_keys": [
+    {
+      "body": [
+        " /// Look at the next token.",
+        " pub fn peek(&mut self) -> Option<&Token> {",
+        "     if self.buf.is_empty() {",
+        "-        let tok = self.next()?;",
+        "+        let tok = self.scan()?;",
+        "         self.buf.push_back(tok);"
+      ],
+      "key": "8dcacbe20266101b"
+    },
+    {
+      "body": [
+        "+if self.at_comment() {",
+        "+    return self.comment();",
+        "+}"
+      ],
+      "key": "70bf0b2520e2049e"
+    },
+    {
+      "body": [],
+      "key": "cbf29ce484222325"
+    }
+  ],
+  "summaries": [
+    {
+      "kept": 2,
+      "hunks": 5,
+      "comments": 1,
+      "text": "2 of 5 hunks kept · 1 comment"
+    },
+    {
+      "kept": 0,
+      "hunks": 3,
+      "comments": 0,
+      "text": "No hunks kept"
+    },
+    {
+      "kept": 5,
+      "hunks": 5,
+      "comments": 2,
+      "text": "All 5 hunks kept · 2 comments"
+    },
+    {
+      "kept": 1,
+      "hunks": 1,
+      "comments": 0,
+      "text": "1 hunk kept"
+    },
+    {
+      "kept": 0,
+      "hunks": 0,
+      "comments": 0,
+      "text": ""
+    },
+    {
+      "kept": 0,
+      "hunks": 0,
+      "comments": 1,
+      "text": "1 comment"
+    }
+  ],
+  "send_labels": [
+    {
+      "comments": 1,
+      "text": "Send 1 comment to LOW"
+    },
+    {
+      "comments": 3,
+      "text": "Send 3 comments to LOW"
+    }
+  ]
+}

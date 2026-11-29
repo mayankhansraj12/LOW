@@ -778,6 +778,14 @@ impl Shell {
                     self.request(r, ctx);
                     None
                 }
+                // The Review tab's comments, as one message from the user: the engine
+                // queues it during a turn.
+                Effect::Review(low_view::app::review::ReviewEffect::Send { session, text }) => {
+                    if let Some(v) = self.views.get_mut(&session) {
+                        v.ui.send_user_text(&text);
+                    }
+                    None
+                }
                 e => self.exec.run(e, ctx),
             };
             // Answers known at once (a dialog's choice, a job's id) are reduced before any

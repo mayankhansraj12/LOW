@@ -320,7 +320,7 @@ struct ChangesChip: View {
     static func descriptor(_ totals: Totals) -> A11yDescriptor {
         let files = totals.files == 1 ? "1 file" : "\(totals.files) files"
         return A11yDescriptor(
-            .button, A11y.changes,
+            .button, A11y.review,
             value: "\(files), \(totals.added) added, \(totals.removed) removed")
     }
 
@@ -335,7 +335,7 @@ struct ChangesChip: View {
             .lowFont(.codeSmall, weight: .medium)
         }
         .lowButtonStyle(.ghost)
-        .lowHelp(A11y.changes, shortcut: .changes)
+        .lowHelp(A11y.review, shortcut: .changes)
         .accessibility(ChangesChip.descriptor(totals))
     }
 }

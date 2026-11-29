@@ -22,7 +22,7 @@ public struct InspectorView: View {
     static func tabs(_ model: InspectorModel) -> [TabItem<InspectorTab>] {
         [
             TabItem(
-                .changes, A11y.changes, icon: .diff, badge: model.changesBadge,
+                .changes, A11y.review, icon: .diff, badge: model.changesBadge,
                 badgeValue: model.changesBadgeValue, shortcut: .changes),
             TabItem(
                 .plan, A11y.plan, icon: .plan, badge: model.planBadge,
@@ -35,7 +35,7 @@ public struct InspectorView: View {
     /// The name of a tab's panel.
     static func label(_ tab: InspectorTab) -> String {
         switch tab {
-        case .changes: A11y.changes
+        case .changes: A11y.review
         case .plan: A11y.plan
         case .context: A11y.context
         case .model: A11y.model

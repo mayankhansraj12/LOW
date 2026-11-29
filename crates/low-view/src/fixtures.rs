@@ -763,9 +763,7 @@ pub fn screen(screen: Screen) -> ScreenState {
             id: id.clone(),
             facts: crate::app::SessionFacts::of(&state),
         });
-        m.apply(AppAction::Ui(UiAction::ShowInspector(
-            InspectorTab::Changes,
-        )));
+        m.apply(AppAction::Ui(UiAction::ShowInspector(InspectorTab::Review)));
         if screen == Screen::Terminal {
             m.apply(AppAction::Ui(UiAction::SetView {
                 id,

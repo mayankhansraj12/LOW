@@ -23,6 +23,6 @@ dialog Command palette
     heading Suggested
     item New session
     item Rich or terminal view
-    item Open the Changes tab
+    item Open the Review tab
     item Model manager
     item Settings

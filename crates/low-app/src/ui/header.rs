@@ -138,12 +138,12 @@ fn changes_chip(ui: &mut Ui, f: &SessionFacts) -> Response {
     }
     let spoken = f.changes_spoken();
     resp.widget_info(|| WidgetInfo {
-        label: Some(names::CHANGES.to_string()),
+        label: Some(names::REVIEW.to_string()),
         current_text_value: Some(spoken.clone()),
         ..WidgetInfo::new(Role::Button)
     });
     let keys = shortcut(ui, Modifiers::COMMAND | Modifiers::SHIFT, Key::D);
-    widgets::tooltip::show(&resp, names::CHANGES, Some(&keys));
+    widgets::tooltip::show(&resp, names::REVIEW, Some(&keys));
     resp
 }
 
@@ -418,7 +418,7 @@ pub fn show(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<Ui
         });
     }
     if show_chip && changes_chip(&mut r, &facts).clicked() {
-        out.push(UiAction::ShowChanges);
+        out.push(UiAction::ShowReview);
     }
     let inspector = r.add(
         IconButton::new(Icon::Inspector, names::INSPECTOR)
