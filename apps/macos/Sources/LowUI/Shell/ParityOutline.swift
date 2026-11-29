@@ -240,6 +240,16 @@ public enum ParityOutline {
                     else { continue }
                     out.append(Line(depth: 2, role: canonical(d.role), name: d.name))
                 }
+            case .step(let step):
+                // A step line is a button named by its title; the trace rows it shows (the
+                // live step's) follow it.
+                out.append(Line(depth: 1, role: "button", name: step.title))
+                for index in model.shownTrace(step) {
+                    guard let cell = model.cell(at: index),
+                        let d = TranscriptA11y.descriptor(model, cell, now), d.role != .text
+                    else { continue }
+                    out.append(Line(depth: 1, role: canonical(d.role), name: d.name))
+                }
             }
         }
         if let pending = session.approvals.current { out += card(pending, session.approvals) }

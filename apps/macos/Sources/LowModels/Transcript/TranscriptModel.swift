@@ -54,6 +54,15 @@ import Observation
     public private(set) var lastUserIndex: Int?
     /// Groups of read-only steps the user opened, by their first cell.
     public private(set) var openGroups: Set<Int> = []
+    /// Steps the user opened or folded, by the cell that names them (`TraceStep.key`); the
+    /// others are open while live and folded once done (5.20).
+    public private(set) var stepsOpened: [Int: Bool] = [:]
+    /// Step rows whose row above, and whose row below, is a step too: the trace rail joins
+    /// them (5.20). By row id.
+    public private(set) var railFromAbove: Set<Int> = []
+    public private(set) var railToBelow: Set<Int> = []
+    /// The to-do in progress and the count, for the live step's meta ("live · 2 of 5").
+    public private(set) var todoChip: TodoChip?
     /// Something for another part of the window to do (the rewind dialog, the inspector,
     /// the composer).
     public private(set) var request: TranscriptRequest? {
@@ -63,6 +72,9 @@ import Observation
     @ObservationIgnored public var onRequest: (@MainActor () -> Void)?
     /// Bumped when the view should scroll to the end (a jump, or a message sent).
     public private(set) var endRequests = 0
+    /// The user message that just went out: its bubble rises from the composer once
+    /// (1.7 #5). Not observed; the bubble takes it as it first appears.
+    @ObservationIgnored private var freshUser: Int?
     /// A user message the view should scroll to, its top at the top (⌥↑, ⌥↓).
     public private(set) var cellRequest: CellRequest?
     /// The block that has the focus ring while the transcript has keyboard focus (6.1.3):
@@ -138,6 +150,7 @@ import Observation
         set(\.pending, state.pending)
         updateWaiting()
         set(\.changedPaths, state.changes.map(\.path))
+        set(\.todoChip, TodoChip(state.todos))
         status(state.status)
         if !isLoaded { isLoaded = true }
         regroup()
@@ -167,7 +180,10 @@ import Observation
                     changed.append(model)
                     structure = true
                     content = true
-                    if cell.kind == .user { sent = true }
+                    if cell.kind == .user {
+                        sent = true
+                        freshUser = cell.index
+                    }
                 }
                 totalCells = max(totalCells, cell.index + 1)
             case .append(let index, let version, let text):
@@ -175,6 +191,8 @@ import Observation
                 model.append(text, version: version)
                 grown.append(model)
                 content = true
+                // A progress note titles its step as it streams.
+                if model.kind == .note { structure = true }
             case .blocks(let index, let version, let from, let blocks, let textLen, let streaming):
                 guard let model = self.cell(at: index) else { continue }
                 let wasStreaming = model.streaming
@@ -200,6 +218,7 @@ import Observation
             updateWaiting()
         }
         if let changes = update.changes { set(\.changedPaths, changes.map(\.path)) }
+        if let todos = update.todos { set(\.todoChip, TodoChip(todos)) }
         if let status = update.status {
             let wasBusy = busy
             self.status(status)
@@ -220,6 +239,7 @@ import Observation
         totalCells = min(totalCells, n)
         waiting = waiting.filter { $0 < n }
         openGroups = openGroups.filter { $0 < n }
+        stepsOpened = stepsOpened.filter { $0.key < n }
     }
 
     private func status(_ status: Status) {
@@ -285,15 +305,47 @@ import Observation
     // MARK: Rows
 
     private func regroup() {
-        let steps = cells.map(\.step)
-        let rows = TranscriptGrouping.rows(
-            steps, first: firstIndex, firstPending: firstPending, mode: toolSteps)
+        let rows = currentRows()
         set(\.rows, rows)
+        var above: Set<Int> = []
+        var below: Set<Int> = []
+        for (a, b) in zip(rows, rows.dropFirst()) where a.isStep && b.isStep {
+            below.insert(a.id)
+            above.insert(b.id)
+        }
+        set(\.railFromAbove, above)
+        set(\.railToBelow, below)
         let kinds = cells.map(\.kind)
         let ends = Self.replyEnds(kinds, first: firstIndex, finishedLast: !busy)
         set(\.replyEnds, ends.all)
         set(\.latestReplyEnd, ends.latest)
         set(\.lastUserIndex, kinds.lastIndex(of: .user).map { firstIndex + $0 })
+    }
+
+    /// The rows of the cells held: titled steps (Tool steps › Steps, the default), else one
+    /// row a cell.
+    private func currentRows() -> [TranscriptRow] {
+        let first = firstIndex
+        guard toolSteps == .grouped else {
+            return TranscriptGrouping.rows(
+                cells.map(\.step), first: first, firstPending: firstPending, mode: toolSteps)
+        }
+        return TranscriptSteps.steps(
+            cells.map(\.stepCell), firstPending: firstPending, busy: busy
+        ).map { row in
+            switch row {
+            case .cell(let i):
+                return .cell(first + i)
+            case .step(var step):
+                step.cells = step.cells.map { first + $0 }
+                switch step.narration {
+                case .note(let i): step.narration = .note(first + i)
+                case .text(let i): step.narration = .text(first + i)
+                case nil: break
+                }
+                return .step(step)
+            }
+        }
     }
 
     /// The last assistant cell of each finished turn. A turn runs from a user message to
@@ -430,6 +482,40 @@ import Observation
             openGroups.insert(first)
         }
     }
+
+    /// Whether a step shows its trace: as the user chose, else while it is live.
+    public func isOpen(step: TraceStep) -> Bool {
+        stepsOpened[step.key] ?? step.state.isLive
+    }
+
+    /// The trace rows a step shows: none while folded; all of them once the user opened
+    /// it; while it is live, its last `limits.trace_live_rows`.
+    public func shownTrace(_ step: TraceStep) -> [Int] {
+        guard isOpen(step: step) else { return [] }
+        if stepsOpened[step.key] == true { return step.cells }
+        return Array(step.liveRows)
+    }
+
+    /// A click or Enter on a step's line: open it whole, or fold it.
+    public func toggle(step: TraceStep) {
+        stepsOpened[step.key] = !isOpen(step: step)
+    }
+
+    /// The meta of a step's line, with the to-do chip while it is live.
+    public func meta(_ step: TraceStep) -> String {
+        step.meta(todo: todoChip.map { ($0.at, $0.count) })
+    }
+
+    /// Whether the bubble of user message `index` should rise in: it just went out, and
+    /// it is the first time it appears. True once.
+    public func takeFresh(_ index: Int) -> Bool {
+        guard freshUser == index else { return false }
+        freshUser = nil
+        return true
+    }
+
+    /// Whether user message `index` just went out and has not risen in yet.
+    public func isFresh(_ index: Int) -> Bool { freshUser == index }
 
     /// Ctrl+T: show or hide reasoning, for every reasoning row.
     public func toggleThinking() {
@@ -629,6 +715,18 @@ import Observation
     }
 }
 
+/// The live step's chip: the to-do in progress, its place and the count ("2 of 5").
+public struct TodoChip: Hashable, Sendable {
+    public var at: Int
+    public var count: Int
+
+    public init?(_ todos: [Todo]) {
+        guard let (at, count) = TranscriptSteps.todoChip(todos) else { return nil }
+        self.at = at
+        self.count = count
+    }
+}
+
 /// A cell the transcript view scrolls to; `serial` tells two asks for the same cell apart.
 public struct CellRequest: Hashable, Sendable {
     public let index: Int
@@ -721,6 +819,9 @@ extension TranscriptModel {
         switch row {
         case .group(let group):
             toggle(group: group.cells.lowerBound)
+            return true
+        case .step(let step):
+            toggle(step: step)
             return true
         case .cell(let index):
             guard let cell = cell(at: index) else { return false }

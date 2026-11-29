@@ -29,6 +29,9 @@ import Observation
     /// Tool cells: how many lines the whole output has, when the host says ("212 lines ·
     /// the last 60 shown").
     public private(set) var lines: Int?
+    /// Tool cells: what a command does in a few words (`bash`'s `description`), the row's
+    /// label and the step's title when it is the only command.
+    public private(set) var label: String?
 
     /// Bumped whenever the views should draw the cell again.
     public private(set) var displayVersion = 0
@@ -82,6 +85,7 @@ import Observation
         elapsedMs = cell.elapsedMs
         attachments = cell.attachments
         lines = cell.lines
+        label = cell.label
         if cell.streaming { startedAt = now }
         recountWords()
         shownWords = words
@@ -92,7 +96,21 @@ import Observation
         Cell(
             index: index, version: version, kind: kind, level: level, title: title, text: text,
             textLen: textLen, blocks: blocks, streaming: streaming, item: item, summary: summary,
-            elapsedMs: elapsedMs, attachments: attachments, lines: lines)
+            elapsedMs: elapsedMs, attachments: attachments, lines: lines, label: label)
+    }
+
+    /// What the transcript's steps read of the cell (5.20): an assistant message gives only
+    /// its first block, since a step's title is the first sentence of its first line.
+    public var stepCell: StepCell {
+        let text: String =
+            switch kind {
+            case .assistant: blocks.first.map(MarkdownText.line) ?? text
+            case .note: text
+            default: ""
+            }
+        return StepCell(
+            kind: kind, text: text, title: title.isEmpty ? (summary?.title ?? "") : title,
+            label: label, streaming: streaming, elapsedMs: elapsedMs, summary: summary)
     }
 
     /// A user cell's message as its bubble shows it.
@@ -133,6 +151,7 @@ import Observation
         set(\.elapsedMs, cell.elapsedMs)
         set(\.attachments, cell.attachments)
         set(\.lines, cell.lines)
+        set(\.label, cell.label)
         if fullText != nil {
             fullText = nil
             fullTextState = .none

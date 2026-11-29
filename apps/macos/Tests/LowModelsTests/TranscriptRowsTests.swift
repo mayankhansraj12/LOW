@@ -96,7 +96,18 @@ struct TranscriptRowsTests {
             t.cells.map(\.kind) == [
                 .user, .notice, .tool, .assistant, .tool, .tool, .tool, .tool, .tool, .assistant,
             ])
-        // No read-only steps here: every cell is a row of its own.
+        // As steps: the plan's call, then the text that narrates the rest, its step, and the
+        // answer.
+        #expect(t.rows.map(\.firstIndex) == [0, 1, 2, 3, 4, 9])
+        guard case .step(let step) = t.rows[4] else {
+            Issue.record("a step")
+            return
+        }
+        #expect(step.narration == .text(3) && step.cells == Array(4...8))
+        #expect(step.actions == 5 && step.state == .done && !t.isOpen(step: step))
+        #expect(t.railToBelow.isEmpty && t.railFromAbove.isEmpty)
+        // Each on its own row: every cell is a row.
+        t.toolSteps = .separate
         #expect(t.rows == (0...9).map(TranscriptRow.cell))
         #expect(t.replyEnds == [9])
         #expect(t.latestReplyEnd == 9)
@@ -131,6 +142,7 @@ struct TranscriptRowsTests {
     func pagingAndFullText() async throws {
         let r = try await Replay("paging", id: paged, window: 3)
         let t = r.transcript
+        t.toolSteps = .separate
         #expect(t.rows == [.cell(7), .cell(8), .cell(9)])
         #expect(t.hasEarlier)
         try await t.loadEarlier(limit: 3)
@@ -439,11 +451,11 @@ struct TranscriptRowsTests {
         print("[transcript] 10,000 cells attached and grouped in \(String(format: "%.1f", ms)) ms")
         let t = model.transcript
         #expect(t.rows.count == 6_667)
-        guard case .group(let g) = t.rows[1] else {
-            Issue.record("a group")
+        guard case .step(let step) = t.rows[1] else {
+            Issue.record("a step")
             return
         }
-        #expect(g.cells == 1..<3)
+        #expect(step.cells == [1, 2] && step.title == "Explored 2 files")
         #expect(ms < 2000, "\(ms) ms")
     }
 }

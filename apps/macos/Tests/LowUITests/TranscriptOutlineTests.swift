@@ -51,8 +51,9 @@ struct TranscriptOutlineTests {
                 "list | Conversation",
                 "  item | You | The test number_accepts_leading_zeros fails in @src/parse.rs. Fix it.",
                 "  text | attached @src/parse.rs (58 of 58 lines)",
-                "  button | todo (2 items) | done, 0/2 done · 29 tok | collapsed",
+                "  button | Updated the plan | 1 action | collapsed",
                 "  item | LOW | number rejects a leading zero on purpose, but the test expects 007 to parse as 7…",
+                "  button | number rejects a leading zero on purpose, but the test expects 007 to parse as 7 | l…",
                 "  button | edit src/parse.rs | waiting for approval",
                 "  button | Approval needed",
             ])
@@ -69,13 +70,9 @@ struct TranscriptOutlineTests {
                 "list | Conversation",
                 "  item | You | The test number_accepts_leading_zeros fails in @src/parse.rs. Fix it.",
                 "  text | attached @src/parse.rs (58 of 58 lines)",
-                "  button | todo (2 items) | done, 0/2 done · 29 tok | collapsed",
+                "  button | Updated the plan | 1 action | collapsed",
                 "  item | LOW | number rejects a leading zero on purpose, but the test expects 007 to parse as 7…",
-                "  button | edit src/parse.rs | done, +1 \u{2212}3 | collapsed",
-                "  button | ask Run the whole test suite, or only the parser tests? | done, answered | collapsed",
-                "  button | bash cargo test | done, exit 0 · 8 lines · 159 tok · 1.0 s | collapsed",
-                "  button | todo (2 items) | done, 2/2 done · 38 tok | collapsed",
-                "  button | bash git commit -am \"Allow leading zeros in number\" && git push --force | denied | c…",
+                "  button | number rejects a leading zero on purpose, but the test expects 007 to parse as 7 | 5…",
                 "  item | LOW | What changed\\n1. number no longer rejects a leading zero, so 007 parses as 7.\\n2…",
             ])
     }
@@ -89,8 +86,7 @@ struct TranscriptOutlineTests {
             outline(t) == [
                 "list | Conversation",
                 "  button | Show 7 earlier messages | 10 in all",
-                "  button | write benches/many0.rs | done, 23 lines · 15 tok | collapsed",
-                "  button | bash cargo bench --bench many0 | done, exit 0 · 106 lines · 1.7K tok · 1.7 s | colla…",
+                "  button | Edited benches/many0.rs, ran cargo bench --bench many0 | 2 actions · 0:01 | collapsed",
                 "  item | LOW | Added benches/many0.rs. On this machine:\\ninput | time per run\\n1 KB | 2.07 µs\\n…",
             ])
         // The fixture records pages of 3: three pages reach the start.
@@ -100,14 +96,11 @@ struct TranscriptOutlineTests {
             outline(t) == [
                 "list | Conversation",
                 "  item | You | Add a benchmark for many0",
-                "  button | read Cargo.toml | done, 7 of 7 lines · 42 tok | collapsed",
+                "  button | Explored 1 file | 1 action | collapsed",
                 "  item | LOW | Which inputs should it cover?",
                 "  item | You | 1 KB and 1 MB of repeated `ab`.",
-                "  button | Reasoning | 14 words | collapsed",
                 "  item | LOW | I'll add a [[bench]] entry and a benchmark file.",
-                "  button | edit Cargo.toml | done, +4 | collapsed",
-                "  button | write benches/many0.rs | done, 23 lines · 15 tok | collapsed",
-                "  button | bash cargo bench --bench many0 | done, exit 0 · 106 lines · 1.7K tok · 1.7 s | colla…",
+                "  button | I'll add a [[bench]] entry and a benchmark file | 3 actions · 0:02 | collapsed",
                 "  item | LOW | Added benches/many0.rs. On this machine:\\ninput | time per run\\n1 KB | 2.07 µs\\n…",
             ])
         replay.play()
@@ -115,7 +108,7 @@ struct TranscriptOutlineTests {
             outline(t) == [
                 "list | Conversation",
                 "  item | You | Add a benchmark for many0",
-                "  button | read Cargo.toml | done, 7 of 7 lines · 42 tok | collapsed",
+                "  button | Explored 1 file | 1 action | collapsed",
                 "  item | LOW | Which inputs should it cover?",
                 "  text | rewound",
             ])
@@ -153,8 +146,8 @@ struct TranscriptOutlineTests {
             ])
     }
 
-    @Test("read-only steps fold into one row; opened, the steps are listed under it")
-    func groups() {
+    @Test("a live step shows its last three trace rows; folded, its line; opened, all of them")
+    func steps() {
         let session = SessionModel(id: "s", client: FakeHost(), env: .testing())
         func read(_ i: Int, _ title: String, _ tokens: Int) -> Cell {
             Cell(
@@ -178,18 +171,33 @@ struct TranscriptOutlineTests {
             outline(t) == [
                 "list | Conversation",
                 "  item | You | Why does it fail?",
-                "  button | Explored | 2 files, 1 search | collapsed",
+                "  button | Explored 3 files, 1 search | live | expanded",
+                "  button | grep peek | done, 300 tok | collapsed",
+                "  button | read tests/parser.rs | done, 2K tok | collapsed",
+                "  button | read src/lib.rs | running, 0:00",
             ])
-        t.toggle(group: 1)
+        guard case .step(let step) = t.rows.last else {
+            Issue.record("a step")
+            return
+        }
+        t.toggle(step: step)
         #expect(
             outline(t) == [
                 "list | Conversation",
                 "  item | You | Why does it fail?",
-                "  button | Explored | 2 files, 1 search | expanded",
-                "    button | read src/lexer.rs:1-150 | done, 1.4K tok | collapsed",
-                "    button | grep peek | done, 300 tok | collapsed",
-                "    button | read tests/parser.rs | done, 2K tok | collapsed",
-                "    button | read src/lib.rs | running, 0:00",
+                "  button | Explored 3 files, 1 search | live | collapsed",
             ])
+        t.toggle(step: step)
+        #expect(
+            outline(t).dropFirst(2) == [
+                "  button | Explored 3 files, 1 search | live | expanded",
+                "  button | read src/lexer.rs:1-150 | done, 1.4K tok | collapsed",
+                "  button | grep peek | done, 300 tok | collapsed",
+                "  button | read tests/parser.rs | done, 2K tok | collapsed",
+                "  button | read src/lib.rs | running, 0:00",
+            ])
+        // Each on its own row: no steps.
+        t.toolSteps = .separate
+        #expect(outline(t).count == 6)
     }
 }

@@ -61,6 +61,17 @@ struct TranscriptFocusTests {
     func copyAndOpen() throws {
         let env = AppEnvironment.testing()
         let model = transcript(env)
+        // With steps, Enter on the last row folds the step the tool is in.
+        model.moveFocus(down: false)
+        guard case .step(let step) = model.rows.last else {
+            Issue.record("a step")
+            return
+        }
+        let wasOpen = model.isOpen(step: step)
+        #expect(model.activateFocus())
+        #expect(model.isOpen(step: step) == !wasOpen)
+        model.clearFocus()
+        model.toolSteps = .separate
         model.moveFocus(down: false)
         #expect(model.focusedCopy == nil)
         let tool = try #require(model.cell(at: 2))

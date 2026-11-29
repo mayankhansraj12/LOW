@@ -52,6 +52,13 @@ public enum TranscriptA11y {
             .button, A11y.explored, value: group.counts, state: isOpen ? .expanded : .collapsed)
     }
 
+    /// A step's line (5.20): a button named by its title, its value the meta ("3 actions ·
+    /// 0:08", "live"), expanded while its trace shows.
+    public static func step(_ step: TraceStep, meta: String, isOpen: Bool) -> A11yDescriptor {
+        A11yDescriptor(
+            .button, step.title, value: meta, state: isOpen ? .expanded : .collapsed)
+    }
+
     /// A notice: text; a warning or an error is an alert, as toasts and banners are.
     public static func notice(_ level: Level?, _ text: String) -> A11yDescriptor {
         A11yDescriptor(level == .warn || level == .error ? .alert : .text, text)
@@ -104,6 +111,15 @@ public enum TranscriptA11y {
                     guard let cell = model.cell(at: index), let d = descriptor(model, cell, now)
                     else { continue }
                     add(d, depth: 2)
+                }
+            case .step(let s):
+                let open = model.isOpen(step: s)
+                add(step(s, meta: model.meta(s), isOpen: open), depth: 1)
+                // The trace rows are the step's siblings, as the parity outlines list them.
+                for index in model.shownTrace(s) {
+                    guard let cell = model.cell(at: index), let d = descriptor(model, cell, now)
+                    else { continue }
+                    add(d, depth: 1)
                 }
             }
         }

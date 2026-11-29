@@ -43,6 +43,7 @@ struct ToolStepsTests {
             switch row {
             case .cell: "c"
             case .group(let g): "g\(g.cells.count)\(g.running ? "r" : "")"
+            case .step: "s"
             }
         }.joined(separator: " ")
     }

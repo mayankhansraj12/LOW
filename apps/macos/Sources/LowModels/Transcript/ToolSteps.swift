@@ -218,16 +218,22 @@ public struct ToolGroup: Hashable, Sendable {
     }
 }
 
-/// One row of the transcript: a cell, or a group of read-only steps.
+/// One row of the transcript: a cell, a group of read-only steps, or a titled step.
 public enum TranscriptRow: Hashable, Sendable, Identifiable {
     case cell(Int)
     case group(ToolGroup)
+    case step(TraceStep)
 
-    /// Stable across updates: a cell's index, or for a group minus its first index minus 1.
+    /// Where step rows' ids start: below every group's.
+    static let stepIDs = -(1 << 40)
+
+    /// Stable across updates: a cell's index; for a group minus its first index minus 1;
+    /// for a step `stepIDs` minus the cell that names it (`TraceStep.key`).
     public var id: Int {
         switch self {
         case .cell(let index): index
         case .group(let group): -(group.cells.lowerBound + 1)
+        case .step(let step): TranscriptRow.stepIDs - step.key
         }
     }
 
@@ -236,6 +242,9 @@ public enum TranscriptRow: Hashable, Sendable, Identifiable {
         switch self {
         case .cell(let index): index
         case .group(let group): group.cells.lowerBound
+        case .step(let step):
+            if case .note(let note) = step.narration { min(note, step.cells.first ?? note) }
+            else { step.cells.first ?? step.key }
         }
     }
 
@@ -244,7 +253,12 @@ public enum TranscriptRow: Hashable, Sendable, Identifiable {
         switch self {
         case .cell(let index): index
         case .group(let group): group.cells.upperBound - 1
+        case .step(let step): max(step.cells.last ?? step.key, step.key)
         }
+    }
+
+    public var isStep: Bool {
+        if case .step = self { true } else { false }
     }
 }
 

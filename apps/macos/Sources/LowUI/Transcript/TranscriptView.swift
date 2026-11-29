@@ -563,7 +563,10 @@ struct TranscriptColumn: View {
                     .padding(.bottom, look.size.blockGap)
             }
             ForEach(model.rows) { row in
-                TranscriptRowView(model: model, row: row, isFirst: row.id == firstID)
+                TranscriptRowView(
+                    model: model, row: row, isFirst: row.id == firstID,
+                    railAbove: model.railFromAbove.contains(row.id),
+                    railBelow: model.railToBelow.contains(row.id))
             }
             if let approvals, approvals.current != nil {
                 // The card that waits, always the last block (5.21).
@@ -626,6 +629,9 @@ struct TranscriptRowView: View {
     let model: TranscriptModel
     let row: TranscriptRow
     let isFirst: Bool
+    /// A step whose rail joins the step above, and the step below (5.20).
+    var railAbove = false
+    var railBelow = false
     @Environment(\.look) private var look
     @Environment(\.transcriptProbe) private var probe
 
@@ -655,6 +661,10 @@ struct TranscriptRowView: View {
             }
         case .group(let group):
             ToolGroupView(model: model, group: group)
+        case .step(let step):
+            StepView(
+                model: model, step: step, railAbove: railAbove, railBelow: railBelow,
+                gapAbove: isFirst ? 0 : gap)
         }
     }
 }
@@ -680,9 +690,11 @@ struct CellView: View {
             ReasoningRow(model: model, cell: cell)
         case .tool:
             ToolCellView(model: model, cell: cell)
-        // A progress note, as a quiet line until steps title with it (F2).
-        case .notice, .note:
+        case .notice:
             NoticeView(model: model, cell: cell)
+        // A progress note on its own row (with steps, it is its step's title).
+        case .note:
+            NoteLine(cell: cell)
         case .report:
             ReportCard(model: model, cell: cell)
         case .divider:
