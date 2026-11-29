@@ -20,6 +20,7 @@ use low_types::{
     Snapshot, StopReason, StreamEvent, Timings, Todo, ToolCall, ToolSpec, ToolSummary, TurnStats,
     Usage, UsageKind,
 };
+use low_types::{CacheMiss, Control};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
@@ -491,6 +492,114 @@ struct Engine {
     /// The request `stream_once` last gave up on after it had started: what the provider
     /// had counted by then, for its caller to record as `partial`.
     cut: Option<Streamed>,
+    /// An effort change that makes the model read everything again was explained.
+    effort_warned: bool,
+    /// What the request `stream_once` sends now holds, for its record's cache verdict.
+    sent: Option<Sent>,
+    /// The session's last recorded request: what the next one expects to read back.
+    cache_prev: Option<Sent>,
+    /// A rewind cut the conversation since the last request.
+    rewound: bool,
+    /// The cache misses told this session: once per reason.
+    misses_told: std::collections::BTreeSet<CacheMiss>,
+}
+
+/// What a request held that decides how much of it the provider should read from its
+/// cache (plan-frontier 3.4.5).
+#[derive(Clone, Debug)]
+struct Sent {
+    epoch: u32,
+    model: String,
+    effort: ReasoningConfig,
+    system: crate::prompt::System,
+    tools: Arc<[ToolSpec]>,
+    /// When it was sent; for the request a later one compares with, when it ended.
+    at: Instant,
+    /// Its prompt, as the provider counted it (`Usage::prompt_total`).
+    prompt: u64,
+}
+
+/// How much `now` should have read from the cache after `prev`, the request before it, and
+/// why it read less (`read` against [`low_types::CACHE_MISS_BELOW`] of that). Nothing is
+/// expected across epochs and models, which start a cache of their own on purpose.
+fn cache_verdict(
+    prev: Option<&Sent>,
+    now: &Sent,
+    read: u64,
+    rewound: bool,
+    ttl: Duration,
+) -> (u64, Option<CacheMiss>) {
+    let Some(prev) = prev.filter(|p| p.epoch == now.epoch && p.model == now.model) else {
+        return (0, None);
+    };
+    let expect = prev.prompt;
+    if expect == 0 || read as f64 >= low_types::CACHE_MISS_BELOW * expect as f64 {
+        return (expect, None);
+    }
+    let why = if *prev.tools != *now.tools {
+        CacheMiss::Tools
+    } else if prev.system != now.system {
+        CacheMiss::System
+    } else if rewound {
+        CacheMiss::Rewind
+    } else if prev.effort != now.effort {
+        CacheMiss::Effort
+    } else if now.at.saturating_duration_since(prev.at) > ttl {
+        CacheMiss::Expired
+    } else {
+        CacheMiss::Unknown
+    };
+    (expect, Some(why))
+}
+
+/// How long the provider keeps the tail of the prompt (`[cache] tail_ttl`).
+fn ttl_of(t: low_types::CacheTtl) -> Duration {
+    match t {
+        low_types::CacheTtl::Short => Duration::from_secs(5 * 60),
+        low_types::CacheTtl::Long => Duration::from_secs(60 * 60),
+    }
+}
+
+/// Tokens in a notice's words: `950`, `48K`, `1.2M`.
+fn tok(n: u64) -> String {
+    match n {
+        0..1_000 => n.to_string(),
+        1_000..1_000_000 => format!("{}K", (n + 500) / 1_000),
+        _ => format!("{:.1}M", n as f64 / 1e6),
+    }
+}
+
+/// Claude models that take an effort change as a `role: "system"` message in the
+/// conversation (beta `mid-conversation-output-config-2026-07-01`), keeping the cache.
+const EFFORT_CONTROL_MODELS: [&str; 8] = [
+    "claude-fable-5-2",
+    "claude-mythos-5-2",
+    "claude-fable-5-1",
+    "claude-mythos-5-1",
+    "claude-opus-5-5",
+    "claude-opus-5",
+    "claude-sonnet-5-5",
+    "claude-haiku-5-5",
+];
+
+/// Whether `model` on `kind` takes an effort change as a control message
+/// ([`Control::Effort`]) instead of a change at the top of the request, which makes the
+/// provider read the whole conversation again: per-message effort on Claude, a
+/// `configuration_update` item on the Responses route for GPT-6 and later (that list is
+/// not published; GPT-6 and later is what OpenAI's guide says).
+pub fn takes_effort_control(kind: ProviderKind, model: &str) -> bool {
+    match kind {
+        ProviderKind::Anthropic => model_is(model, &EFFORT_CONTROL_MODELS),
+        ProviderKind::OpenAiResponses => gpt_major(model).is_some_and(|n| n >= 6),
+        _ => false,
+    }
+}
+
+/// `6` of `gpt-6-luna` or `gpt-6.1`.
+fn gpt_major(model: &str) -> Option<u32> {
+    let rest = model.strip_prefix("gpt-")?;
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
 }
 
 /// `/stats`: the session's totals, and who pays for them in the words of ui-spec 7.9.
@@ -818,6 +927,11 @@ impl Engine {
             usage,
             usage_seq: 0,
             cut: None,
+            effort_warned: false,
+            sent: None,
+            cache_prev: None,
+            rewound: false,
+            misses_told: Default::default(),
         };
         engine.restore_saved();
         engine.problem = engine
@@ -1464,6 +1578,26 @@ impl Engine {
                             ),
                         );
                     }
+                } else if self.ctx.epoch().effort.is_some()
+                    && !self.ctx.epoch_items().is_empty()
+                    && !self.effort_rides(level)
+                    && !self.effort_warned
+                {
+                    // Sent at another effort, and the change goes at the top of the request.
+                    self.effort_warned = true;
+                    let used = u64::from(self.ctx.meter().used);
+                    let price = self
+                        .reread_price(used)
+                        .map(|p| format!(", about {}", money(p)))
+                        .unwrap_or_default();
+                    self.notice(
+                        Level::Warn,
+                        format!(
+                            "Effort changed: this model reads the whole conversation again on the \
+                             next request ({} tokens at full price{price}).",
+                            tok(used)
+                        ),
+                    );
                 }
                 self.emit(Event::ReasoningChanged { level });
             }
@@ -1909,6 +2043,7 @@ impl Engine {
             }
         }
         if conversation && self.ctx.rewind_to(to) {
+            self.rewound = true;
             if let Some(i) = cp {
                 self.checkpoints.truncate(i);
             }
@@ -2086,14 +2221,10 @@ impl Engine {
             Err(TurnEnd::Overflow(m)) | Err(TurnEnd::Error(m)) => return Err(m),
             Err(TurnEnd::Shutdown) => return Err("shutting down".into()),
         }
-        let mut req = self.ctx.build_request(
-            &self.cfg.model,
-            4096,
-            self.sampling(),
-            ReasoningConfig {
-                level: self.reasoning,
-            },
-        );
+        let effort = self.request_effort();
+        let mut req = self
+            .ctx
+            .build_request(&self.cfg.model, 4096, self.sampling(), effort);
         let mut msgs = req.messages.to_vec();
         msgs.push(Message::user_text(COMPACT_INSTRUCTION));
         req.messages = Arc::from(msgs);
@@ -2152,6 +2283,16 @@ impl Engine {
     ) -> Result<Streamed, TurnEnd> {
         req.cache_key = Some(low_providers::cache_key(&self.info.id.0));
         self.cut = None;
+        let [base, rest] = req.system_parts.clone();
+        self.sent = Some(Sent {
+            epoch: self.ctx.epoch().id,
+            model: req.model.clone(),
+            effort: req.reasoning.clone(),
+            system: crate::prompt::System { base, rest },
+            tools: req.tools.clone(),
+            at: Instant::now(),
+            prompt: 0,
+        });
         let mut attempt = 0u32;
         let first_attempt = Instant::now();
         let mut this_attempt: Instant;
@@ -2411,6 +2552,7 @@ impl Engine {
             }
             _ => None,
         };
+        let (cache_expect, cache_miss) = self.cache_check(s);
         self.usage_seq += 1;
         let at_ms = crate::usage::now_ms();
         let r = low_types::UsageRecord {
@@ -2436,12 +2578,125 @@ impl Engine {
             requests: 1,
             approx: false,
             partial: partial || s.usage.is_empty(),
-            cache_expect: 0,
-            cache_miss: None,
+            cache_expect,
+            cache_miss,
         };
         self.log(crate::session::Record::Usage { r: r.clone() });
         self.usage.record(&r);
+        if let Some(why) = cache_miss {
+            self.tell_miss(why, cache_expect.saturating_sub(s.usage.cache_read));
+        }
         r
+    }
+
+    /// The cache expectation of the request `s` answered, and why it fell short, if it did;
+    /// then it is what the next request expects. Only for providers with a prompt cache of
+    /// their own (a local server's KV cache is shared with whoever else it serves).
+    fn cache_check(&mut self, s: &Streamed) -> (u64, Option<CacheMiss>) {
+        use low_providers::CacheKind;
+        let Some(mut now) = self.sent.take() else {
+            return (0, None);
+        };
+        let kind = self.cfg.provider.cache_profile().kind;
+        if !matches!(kind, CacheKind::Explicit | CacheKind::AutoPrefix) || s.usage.is_empty() {
+            return (0, None);
+        }
+        let ttl = ttl_of(self.ctx.epoch().cache.tail_ttl);
+        let verdict = cache_verdict(
+            self.cache_prev.as_ref(),
+            &now,
+            s.usage.cache_read,
+            self.rewound,
+            ttl,
+        );
+        self.rewound = false;
+        now.prompt = s.usage.prompt_total();
+        now.at = Instant::now();
+        self.cache_prev = Some(now);
+        verdict
+    }
+
+    /// One quiet notice per reason and session: "Cache missed (effort changed): re-read
+    /// 48K tok, $0.19".
+    fn tell_miss(&mut self, why: CacheMiss, missed: u64) {
+        if self.extras.child.is_some() || !self.misses_told.insert(why) {
+            return;
+        }
+        let price = self
+            .reread_price(missed)
+            .map(|p| format!(", {}", money(p)))
+            .unwrap_or_default();
+        self.notice(
+            Level::Info,
+            format!(
+                "Cache missed ({}): re-read {} tok{price}",
+                why.words(),
+                tok(missed)
+            ),
+        );
+    }
+
+    /// What reading `tokens` of prompt at the full input price costs on a metered model,
+    /// when it comes to a tenth of a cent or more.
+    fn reread_price(&self, tokens: u64) -> Option<f64> {
+        if self.billing != low_types::Billing::Metered {
+            return None;
+        }
+        let usage = Usage {
+            input: tokens,
+            ..Default::default()
+        };
+        self.cfg
+            .pricing
+            .as_ref()
+            .or(self.rate.as_ref())
+            .and_then(|r| r.cost(&usage))
+            .filter(|p| *p >= 0.0005)
+    }
+
+    /// Whether an effort change to `level` can ride as a control message in this epoch:
+    /// a model that takes one, a level (not off, not the provider's default) and an epoch
+    /// whose effort is not off (turning thinking on or off is a change at the top).
+    fn effort_rides(&self, level: Option<ReasoningLevel>) -> bool {
+        if level.is_none_or(|l| l == ReasoningLevel::Off) {
+            return false;
+        }
+        let top_on = self
+            .ctx
+            .epoch()
+            .effort
+            .as_ref()
+            .is_none_or(|e| e.level != Some(ReasoningLevel::Off));
+        top_on && takes_effort_control(self.cfg.kind, &self.cfg.model)
+    }
+
+    /// The top-level effort of the next request: the epoch's, frozen by its first request.
+    /// A change that cannot ride as a control message changes it in place, and the
+    /// provider reads the conversation again (recorded as a miss with reason `effort`).
+    fn request_effort(&mut self) -> ReasoningConfig {
+        let want = ReasoningConfig {
+            level: self.reasoning,
+        };
+        let frozen = self.ctx.freeze_effort(want.clone());
+        if frozen == want || self.effort_rides(self.reasoning) {
+            frozen
+        } else {
+            self.ctx.set_top_effort(want.clone());
+            want
+        }
+    }
+
+    /// The control message that brings the epoch to the session's effort, when the model
+    /// works at another one and the change can ride ([`Self::effort_rides`]). Placed right
+    /// after a user message, it applies to the answer to it.
+    fn effort_control(&self) -> Option<Control> {
+        let frozen = self.ctx.epoch().effort.as_ref()?;
+        let level = self.reasoning?;
+        if !self.effort_rides(Some(level)) {
+            return None;
+        }
+        let working = self.ctx.control_effort().or(frozen.level);
+        (working != Some(level)).then_some(Control::Effort { level })
     }
 
     /// Count a recorded request in the totals it joins: the running turn's `stats`, told to
@@ -2493,13 +2748,12 @@ impl Engine {
         cancel: &CancellationToken,
     ) -> Result<(Streamed, usize), TurnEnd> {
         self.ensure_model(cancel).await?;
+        let effort = self.request_effort();
         let req = self.ctx.build_request(
             &self.cfg.model,
             self.cfg.max_output,
             self.sampling(),
-            ReasoningConfig {
-                level: self.reasoning,
-            },
+            effort,
         );
         let included = self.ctx.epoch_items().len();
         self.stream_once(req, cancel).await.map(|s| (s, included))
@@ -3049,6 +3303,10 @@ impl Engine {
         }
         let turn = self.ctx.turn;
         self.emit(Event::ItemCommitted(item));
+        if let Some(c) = self.effort_control() {
+            let control = self.ctx.push_control(c);
+            self.emit(Event::ItemCommitted(control));
+        }
         // What the mentions attached, or why not, under the message.
         for (level, text) in mentioned.notices {
             self.notice(level, text);
@@ -4644,6 +4902,92 @@ fn error_result(id: &str, text: &str) -> ContentBlock {
 mod tests {
     use super::*;
     use low_providers::mock::{MockProvider, MockReply};
+
+    fn request_at(epoch: u32, at: Instant, prompt: u64) -> Sent {
+        Sent {
+            epoch,
+            model: "m".into(),
+            effort: ReasoningConfig::default(),
+            system: crate::prompt::System::new("A", "B"),
+            tools: Arc::from(Vec::new()),
+            at,
+            prompt,
+        }
+    }
+
+    #[test]
+    fn a_cache_verdict_names_what_changed_and_unknown_is_left_over() {
+        let t0 = Instant::now();
+        let ttl = Duration::from_secs(300);
+        let prev = request_at(1, t0, 10_000);
+        let now = request_at(1, t0 + Duration::from_secs(5), 0);
+        assert_eq!(cache_verdict(None, &now, 0, false, ttl), (0, None));
+        assert_eq!(
+            cache_verdict(Some(&prev), &now, 9_000, false, ttl),
+            (10_000, None)
+        );
+        assert_eq!(
+            cache_verdict(Some(&prev), &now, 8_000, false, ttl),
+            (10_000, None)
+        );
+        let miss = |now: &Sent, rewound| cache_verdict(Some(&prev), now, 7_999, rewound, ttl).1;
+        assert_eq!(miss(&now, false), Some(CacheMiss::Unknown));
+        assert_eq!(miss(&now, true), Some(CacheMiss::Rewind));
+        let mut later = now.clone();
+        later.at = t0 + Duration::from_secs(301);
+        assert_eq!(miss(&later, false), Some(CacheMiss::Expired));
+        let mut effort = now.clone();
+        effort.effort.level = Some(ReasoningLevel::Low);
+        assert_eq!(miss(&effort, false), Some(CacheMiss::Effort));
+        let mut system = now.clone();
+        system.system = crate::prompt::System::new("A", "C");
+        assert_eq!(miss(&system, false), Some(CacheMiss::System));
+        let mut tools = now.clone();
+        tools.tools = Arc::from(vec![ToolSpec {
+            name: "t".into(),
+            description: String::new(),
+            input_schema: json!({}),
+        }]);
+        assert_eq!(miss(&tools, false), Some(CacheMiss::Tools));
+        // Another epoch or model starts a cache of its own: nothing is expected.
+        let mut other = now.clone();
+        other.epoch = 2;
+        assert_eq!(cache_verdict(Some(&prev), &other, 0, false, ttl), (0, None));
+        other.epoch = 1;
+        other.model = "n".into();
+        assert_eq!(cache_verdict(Some(&prev), &other, 0, false, ttl), (0, None));
+    }
+
+    #[test]
+    fn effort_rides_as_a_control_message_only_where_the_model_takes_one() {
+        use ProviderKind::*;
+        for m in [
+            "claude-opus-5-5",
+            "claude-opus-5",
+            "claude-fable-5-2",
+            "claude-haiku-5-5",
+        ] {
+            assert!(takes_effort_control(Anthropic, m), "{m}");
+        }
+        assert!(takes_effort_control(Anthropic, "claude-opus-5-20261101"));
+        for m in [
+            "claude-fable-5",
+            "claude-sonnet-5",
+            "claude-opus-5-1",
+            "claude-haiku-4-5",
+        ] {
+            assert!(!takes_effort_control(Anthropic, m), "{m}");
+        }
+        assert!(takes_effort_control(OpenAiResponses, "gpt-6-luna"));
+        assert!(takes_effort_control(OpenAiResponses, "gpt-7"));
+        assert!(!takes_effort_control(OpenAiResponses, "gpt-5.6"));
+        assert!(!takes_effort_control(OpenAiCompat, "gpt-6"));
+        assert!(!takes_effort_control(Mock, "claude-opus-5-5"));
+        assert_eq!(
+            (tok(950), tok(48_200), tok(1_250_000)),
+            ("950".into(), "48K".into(), "1.2M".into())
+        );
+    }
 
     #[test]
     fn stats_end_with_who_pays() {
