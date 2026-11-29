@@ -9,6 +9,8 @@ import SwiftUI
 public struct PaletteView: View {
     @Bindable var model: PaletteModel
     @FocusState private var inputFocused: Bool
+    /// The selection's highlight slides between rows on `snappy` (1.7 #14).
+    @Namespace private var selection
     @Environment(\.look) private var look
 
     public init(model: PaletteModel) {
@@ -170,7 +172,9 @@ public struct PaletteView: View {
                     .frame(height: PaletteView.headHeight(look))
                     .accessibilityAddTraits(.isHeader)
                 ForEach(group.items) { item in
-                    PaletteRow(item: item, isCurrent: item.id == model.currentID) {
+                    PaletteRow(
+                        item: item, isCurrent: item.id == model.currentID, selection: selection
+                    ) {
                         model.choose(item)
                     }
                     .id(item.id)
@@ -187,6 +191,7 @@ public struct PaletteView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Tokens.Space.sp4)
+        .animation(look.spring(.snappy), value: model.currentID)
     }
 
     // MARK: - Foot
@@ -225,6 +230,8 @@ public struct PaletteView: View {
 struct PaletteRow: View {
     let item: PaletteItem
     let isCurrent: Bool
+    /// Where the selection's highlight slides; none in a row drawn alone.
+    var selection: Namespace.ID?
     let action: () -> Void
     @Environment(\.look) private var look
     @Environment(\.keymap) private var keymap
@@ -309,14 +316,30 @@ struct PaletteRow: View {
         .background {
             let shape = RoundedRectangle(cornerRadius: Tokens.Radius.sm, style: .continuous)
             if isCurrent {
-                shape.fill(look.layer(.selected))
-                if look.palette.highContrast {
-                    shape.strokeBorder(look.color(.border), lineWidth: Tokens.Stroke.hairline)
+                ZStack {
+                    shape.fill(look.layer(.selected))
+                    if look.palette.highContrast {
+                        shape.strokeBorder(look.color(.border), lineWidth: Tokens.Stroke.hairline)
+                    }
                 }
+                .modifier(SelectionSlide(namespace: selection))
             } else if state.isHovered {
                 shape.fill(look.layer(.hover))
             }
         }
         .contentShape(Rectangle())
+    }
+}
+
+/// The selection's highlight, one shape that slides from row to row.
+private struct SelectionSlide: ViewModifier {
+    let namespace: Namespace.ID?
+
+    func body(content: Content) -> some View {
+        if let namespace {
+            content.matchedGeometryEffect(id: "selection", in: namespace)
+        } else {
+            content
+        }
     }
 }

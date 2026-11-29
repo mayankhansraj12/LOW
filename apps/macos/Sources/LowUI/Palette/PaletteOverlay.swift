@@ -31,16 +31,22 @@ struct PaletteOverlay: ViewModifier {
             .onAppear { [app, handOff] in app.paletteHandOff = handOff }
             .overlay {
                 if let palette = app.palette {
-                    ZStack(alignment: .top) {
-                        Rectangle()
-                            .fill(look.layer(.scrim))
-                            .contentShape(Rectangle())
-                            .onTapGesture { palette.close() }
-                            .accessibilityHidden(true)
-                        PaletteView(model: palette)
-                            .padding(.top, Tokens.Layout.paletteTop)
-                    }
-                    .transition(.opacity)
+                    Rectangle()
+                        .fill(look.layer(.scrim))
+                        .contentShape(Rectangle())
+                        .onTapGesture { palette.close() }
+                        .accessibilityHidden(true)
+                        .transition(.opacity)
+                }
+            }
+            // The palette arrives from 0.98 and fades in over `base_ms` (1.7 #14).
+            .overlay(alignment: .top) {
+                if let palette = app.palette {
+                    PaletteView(model: palette)
+                        .padding(.top, Tokens.Layout.paletteTop)
+                        .transition(
+                            .opacity.combined(
+                                with: .scale(scale: Tokens.Motion.paletteScale, anchor: .top)))
                 }
             }
             .overlay(alignment: .top) {
