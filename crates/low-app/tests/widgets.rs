@@ -594,30 +594,66 @@ fn the_gallery_goes_idle_with_every_widget_on_screen() {
 }
 
 #[test]
-fn the_spinner_asks_for_a_frame_no_sooner_than_one_step() {
+fn the_working_indicator_asks_for_ambient_frames_and_none_when_still() {
     let mut h = harness();
     h.state_mut().turning = true;
     for _ in 0..6 {
         h.step();
         let delay = root_repaint_delay(&h);
         assert!(
-            delay >= Duration::from_millis(125) && delay < Duration::from_secs(1),
-            "next frame in {delay:?}"
+            delay >= Duration::from_millis(30) && delay < Duration::from_millis(125),
+            "at the ambient rate: next frame in {delay:?}"
         );
     }
-    h.state_mut().reading = true;
-    for _ in 0..6 {
+    // In the reduced tier it is the stepped spinner: 4 steps a second.
+    theme::apply(&h.ctx, look(Density::Comfortable).with_reduce_motion(true));
+    for _ in 0..4 {
         h.step();
         let delay = root_repaint_delay(&h);
         assert!(
             delay >= Duration::from_millis(250) && delay < Duration::from_secs(1),
-            "reading: next frame in {delay:?}"
+            "reduced: next frame in {delay:?}"
         );
     }
-    // With reduced motion it does not turn, and asks for nothing.
-    h.state_mut().turning = true;
-    theme::apply(&h.ctx, look(Density::Comfortable).with_reduce_motion(true));
+    h.state_mut().turning = false;
     h.run();
+    assert_eq!(root_repaint_delay(&h), Duration::MAX);
+}
+
+/// The scheduler's ambient frames (ui-spec.md 3.8): while a turn runs the working
+/// indicator is the one ambient motion, drawn at most 30 times a second; when the turn
+/// ends, its registration goes with it and no frame is asked for.
+#[test]
+fn ambient_frames_stop_when_the_turn_ends() {
+    use low_app::ui::motion::Motion;
+    use low_app::ui::widgets::Spinner;
+    use low_view::motion::{Cause, Repaint};
+    let mut h = Harness::builder()
+        .with_size(vec2(200.0, 60.0))
+        .build_ui_state(
+            |ui, busy: &mut bool| {
+                Motion::begin_frame(ui.ctx());
+                if *busy {
+                    ui.add(Spinner::status_line().cause(Cause::Turn("s1".into())));
+                }
+                Motion::end_frame(ui.ctx());
+            },
+            true,
+        );
+    for _ in 0..3 {
+        h.step();
+        assert_eq!(Motion::last_live(&h.ctx).ambient, 1);
+        let Some(Repaint::After(d)) = Motion::last(&h.ctx) else {
+            panic!("{:?}", Motion::last(&h.ctx));
+        };
+        assert!(d >= Duration::from_secs_f32(1.0 / 30.0), "{d:?}");
+        assert!(root_repaint_delay(&h) < Duration::from_millis(125));
+    }
+    *h.state_mut() = false;
+    h.step();
+    assert_eq!(Motion::last(&h.ctx), Some(Repaint::Idle));
+    assert_eq!(Motion::last_live(&h.ctx).count(), 0);
+    h.step();
     assert_eq!(root_repaint_delay(&h), Duration::MAX);
 }
 

@@ -225,7 +225,7 @@ fn a_busy_session_redraws_at_a_few_frames_a_second() {
     assert!(h.query_by_label("Working").is_some(), "spinner shown");
     let delay = root_repaint_delay(&h);
     assert!(
-        delay >= Duration::from_millis(100) && delay < Duration::from_secs(1),
+        delay >= Duration::from_millis(30) && delay < Duration::from_secs(1),
         "next frame in {delay:?}"
     );
     h.get_by_label("Stop").click();

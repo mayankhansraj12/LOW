@@ -1090,12 +1090,13 @@ fn an_idle_dock_asks_for_no_frames() {
     assert!(frames <= 4, "settled after {frames} frames");
     assert_eq!(root_repaint_delay(&h), Duration::MAX);
     assert!(text(&h).is_focused(), "focus starts in the composer");
-    // A busy session ticks: its spinner and clock ask for a frame within a second.
+    // A busy session moves: its working indicator asks for a frame at the ambient rate
+    // (at most 30 a second), and its clock within a second.
     let mut h = harness(Session::new(snapshot(true)));
     h.run_steps(3);
     let delay = root_repaint_delay(&h);
     assert!(
-        delay >= Duration::from_millis(100) && delay <= Duration::from_secs(1),
+        delay >= Duration::from_millis(30) && delay <= Duration::from_secs(1),
         "next frame in {delay:?}"
     );
 }

@@ -1,16 +1,20 @@
-//! Status glyphs and the spinner (ui-spec.md 5.9, 3.8).
+//! Status glyphs, the spinner and the working indicator (ui-spec.md 5.9, 3.8).
 //!
 //! A session is in one of nine states, each with a glyph, a colour and a word. Glyphs are
-//! still pictures. The spinner is the `spinner` glyph: only the one in the chat status line
-//! of the session on screen turns, one eighth of a turn per step, 8 steps a second (4 while
-//! a local model reads, or in low-memory mode), each step one frame, and none with reduced
-//! motion.
+//! still pictures, and so is the `spinner` glyph in rows, chips and buttons. The chat
+//! status line of the session on screen shows the working indicator instead, the one
+//! ambient indicator (1.7 #11): the mark at 16, its dot gliding along the lower bar and back
+//! every `working_ms` on `in_out`, drawn at the tier's ambient rate through the frame
+//! scheduler with the turn as its cause. In the reduced tier it is the stepped `spinner`
+//! glyph at 14, an eighth of a turn 4 times a second.
 
 use super::{allocate, painter};
 use crate::ui::icons::{self, Glyph};
+use crate::ui::motion::{self, Motion};
 use crate::ui::theme::{self, Colors32, Look, look};
-use egui::{Color32, Response, Role, Sense, Ui, Widget, WidgetInfo, vec2};
+use egui::{Color32, Painter, Rect, Response, Role, Sense, Ui, Widget, WidgetInfo, pos2, vec2};
 use low_types::SessionStatus;
+use low_view::motion::{Cause, Tier, working_phase};
 use low_view::tokens::Tokens;
 use std::time::Duration;
 
@@ -221,6 +225,7 @@ enum Place {
 pub struct Spinner {
     place: Place,
     reading: bool,
+    cause: Option<Cause>,
 }
 
 impl Spinner {
@@ -229,15 +234,25 @@ impl Spinner {
         Self {
             place: Place::Row,
             reading: false,
+            cause: None,
         }
     }
 
-    /// The spinner of the chat status line: 14, `accent`, turning in steps.
+    /// The working indicator of the chat status line: the mark at 16 with its gliding dot
+    /// (the stepped spinner at 14 in the reduced tier), moving for a turn of no session in
+    /// particular until [`Spinner::cause`] names it.
     pub fn status_line() -> Self {
         Self {
             place: Place::StatusLine,
             reading: false,
+            cause: Some(Cause::Turn(String::new())),
         }
+    }
+
+    /// What keeps it moving: the turn of the session on screen.
+    pub fn cause(mut self, cause: Cause) -> Self {
+        self.cause = Some(cause);
+        self
     }
 
     /// The still glyph at 16, for large states.
@@ -245,10 +260,11 @@ impl Spinner {
         Self {
             place: Place::Large,
             reading: false,
+            cause: None,
         }
     }
 
-    /// A local model reads the prompt: 4 steps a second.
+    /// A local model reads the prompt (the line says so; the indicator moves the same).
     pub fn reading(mut self, reading: bool) -> Self {
         self.reading = reading;
         self
@@ -267,8 +283,11 @@ impl Widget for Spinner {
         let look = look(ui);
         let t = look.tokens();
         let c = look.colors();
+        let tier = motion::tier(ui.ctx());
+        let mark = self.place == Place::StatusLine && tier != Tier::Reduced;
         let (size, color) = match self.place {
             Place::Row => (t.size.fixed.status_glyph, c.text_muted),
+            Place::StatusLine if mark => (t.size.fixed.icon, c.accent),
             Place::StatusLine => (t.size.fixed.icon_sm, c.accent),
             Place::Large => (t.size.fixed.icon, c.text_muted),
         };
@@ -277,13 +296,24 @@ impl Widget for Spinner {
         if !ui.is_rect_visible(rect) {
             return resp;
         }
-        let turning = self.place == Place::StatusLine && look.spinner_turns();
-        let turn = if turning {
-            let now = ui.input(|i| i.time);
-            let (step, next) = Spinner::step(&look, self.reading, now);
-            // One frame per step, never sooner than a step's length (ui-spec.md 3.8).
-            ui.ctx().request_repaint_after(next);
-            step
+        let moving = self.place == Place::StatusLine && self.cause.is_some();
+        let now = ui.input(|i| i.time);
+        if moving && let Some(cause) = self.cause.clone() {
+            // The one ambient indicator: the scheduler draws its frames (ui-spec.md 3.8).
+            Motion::ambient(ui.ctx(), cause);
+        }
+        if mark {
+            let period = f64::from(t.motion.working_ms.max(1)) / 1000.0;
+            let phase = if moving {
+                working_phase(tier, (now % (period * 100.0)) as f32)
+            } else {
+                0.0
+            };
+            paint_working(&painter(ui), &look, rect, phase);
+            return resp;
+        }
+        let turn = if moving {
+            Spinner::step(&look, true, now).0
         } else {
             0
         };
@@ -297,6 +327,25 @@ impl Widget for Spinner {
         );
         resp
     }
+}
+
+/// The working indicator in `rect` (16 x 16): the mark on its 16 grid (`[grid16]` of
+/// `mark.toml`) in `text_muted`, with the dot in `accent` on a `glow` halo, `phase` of the
+/// way from the lower bar's left end (0) to the hole (1).
+pub fn paint_working(p: &Painter, look: &Look, rect: Rect, phase: f32) {
+    let g = &low_view::brand::MARK.grid16;
+    let c = look.colors();
+    let k = rect.width() / 16.0;
+    let at = |x: f32, y: f32| pos2(rect.left() + x * k, rect.top() + y * k);
+    for bar in [&g.upper, &g.lower] {
+        let r = Rect::from_min_max(at(bar.x0, bar.y0), at(bar.x1, bar.y1));
+        p.rect_filled(r, theme::corner(bar.radius * k), c.text_muted);
+    }
+    let start = g.lower.x0 + (g.lower.y1 - g.lower.y0) / 2.0;
+    let x = start + (g.hole.cx - start) * phase.clamp(0.0, 1.0);
+    let centre = at(x, g.hole.cy);
+    p.circle_filled(centre, g.hole.r * 2.0 * k, c.glow);
+    p.circle_filled(centre, g.hole.r * k, c.accent);
 }
 
 #[cfg(test)]

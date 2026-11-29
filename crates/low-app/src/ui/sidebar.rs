@@ -575,7 +575,7 @@ fn list_part(ui: &mut Ui, model: &AppModel, cache: &mut UiCache, out: &mut Vec<U
                     match item {
                         Item::Gap => {}
                         Item::Loading => {
-                            row.add(Skeleton::lines(4));
+                            row.add(Skeleton::lines(4).loading());
                         }
                         Item::NoSessions => {
                             note(&mut row, "No sessions yet", NOTE_INDENT);

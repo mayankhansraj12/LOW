@@ -7,8 +7,10 @@
 //! of a cloud one in the words of who pays (dropped first when space is short), then the
 //! context meter.
 //!
-//! Only the spinner of this line turns (3.8). Times count from `phase_since` and change
-//! once a second; while the session waits for the user nothing is scheduled.
+//! The working indicator of this line is the one ambient motion (3.8), with the session's
+//! turn as its cause: it stops when the turn ends or the session leaves the screen. Times
+//! count from `phase_since` and change once a second; while the session waits for the user
+//! nothing is scheduled.
 
 use super::meter::{self, MeterAction, MeterProps};
 use crate::OpSink;
@@ -21,6 +23,7 @@ use egui::{Key, Rect, Response, Role, Sense, Ui, UiBuilder, WidgetInfo, pos2, ve
 use low_types::Billing;
 use low_view::AppState;
 use low_view::format::{self, Activity, LineGlyph, StatusLine};
+use low_view::motion::Cause;
 use low_view::usage;
 use std::time::Duration;
 
@@ -152,6 +155,12 @@ pub fn status_line(
         None => (l.glyph, l.text.clone(), l.detail.clone(), l.stops),
     };
     let glyph_w = match glyph {
+        // The working indicator: the mark at 16, the stepped spinner at 14 when reduced.
+        Some(LineGlyph::Spinner | LineGlyph::SpinnerReading)
+            if look.motion != low_view::motion::Tier::Reduced =>
+        {
+            t.size.fixed.icon
+        }
         Some(LineGlyph::Spinner | LineGlyph::SpinnerReading) => t.size.fixed.icon_sm,
         Some(_) => t.size.fixed.status_glyph,
         None => 0.0,
@@ -186,7 +195,8 @@ pub fn status_line(
             LineGlyph::Spinner | LineGlyph::SpinnerReading => {
                 let r = Rect::from_center_size(at, vec2(glyph_w, glyph_w));
                 let reading = gl == LineGlyph::SpinnerReading;
-                ui.put(r, Spinner::status_line().reading(reading));
+                let cause = Cause::Turn(props.state.session.id.0.clone());
+                ui.put(r, Spinner::status_line().reading(reading).cause(cause));
             }
             LineGlyph::Approval => {
                 icons::paint(ui.painter(), Glyph::DiamondFilled, at, glyph_w, c.warning)
