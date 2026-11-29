@@ -455,6 +455,8 @@ struct Engine {
     session_dir: PathBuf,
     reasoning: Option<ReasoningLevel>,
     denials: u32,
+    /// What Allow everything let through in this turn without asking.
+    by_mode: ByMode,
     /// Notes re-injected verbatim into every new epoch.
     pins: Vec<String>,
     log: Option<crate::session::SessionLog>,
@@ -754,6 +756,7 @@ impl Engine {
             session_dir,
             reasoning,
             denials: 0,
+            by_mode: ByMode::default(),
             pins: Vec::new(),
             log,
             _lock: lock,
@@ -2907,6 +2910,7 @@ impl Engine {
             return;
         }
         self.busy = true;
+        self.by_mode = ByMode::default();
         if self.info.title.is_none() {
             self.info.title = Some(text.lines().next().unwrap_or("").chars().take(60).collect());
         }
@@ -3164,6 +3168,11 @@ impl Engine {
             }
         }
 
+        // One notice for what Allow everything let through without asking.
+        let by_mode = std::mem::take(&mut self.by_mode);
+        if let Some(text) = by_mode.notice().filter(|_| self.extras.child.is_none()) {
+            self.notice(Level::Info, text);
+        }
         stats.wall_ms = started.elapsed().as_millis() as u64;
         self.stats.absorb(&stats);
         self.busy = false;
@@ -3501,17 +3510,14 @@ impl Engine {
         }
 
         let cx = self.tool_cx(&call.id, cancel.child_token());
-        match self.permit(tool.as_ref(), &call, &title, &cx, cancel).await {
-            Permit::Allow => {}
+        let by_mode = match self.permit(tool.as_ref(), &call, &title, &cx, cancel).await {
+            Permit::Allow { by_mode } => by_mode,
             Permit::Refused(reason) => {
                 finish(self, false, String::new(), Some("denied".into()), 0, None);
                 return error_result(&call.id, &format!("Permission denied: {reason}"));
             }
-            Permit::NoUser(suggested) => {
+            Permit::NoUser { rules, why } => {
                 self.denials += 1;
-                let hint = suggested
-                    .map(|r| format!(" or --allow '{r}'"))
-                    .unwrap_or_default();
                 finish(
                     self,
                     false,
@@ -3520,12 +3526,24 @@ impl Engine {
                     0,
                     None,
                 );
-                return error_result(
-                    &call.id,
-                    &format!(
-                        "Permission needed for `{title}`; this headless run can't ask (rerun with --mode accept-edits{hint})."
+                let text = match why {
+                    Some(why) => format!(
+                        "Permission needed for `{title}`; this headless run can't ask. {why}."
                     ),
-                );
+                    None => {
+                        let hint: String =
+                            rules.iter().map(|r| format!(" --allow '{r}'")).collect();
+                        let hint = if hint.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" or{hint}")
+                        };
+                        format!(
+                            "Permission needed for `{title}`; this headless run can't ask (rerun with --mode accept-edits{hint})."
+                        )
+                    }
+                };
+                return error_result(&call.id, &text);
             }
             Permit::Denied(feedback) => {
                 finish(self, false, String::new(), Some("denied".into()), 0, None);
@@ -3545,8 +3563,11 @@ impl Engine {
                 );
                 return error_result(&call.id, "Interrupted by the user.");
             }
-        }
+        };
 
+        if let Some(flagged) = &by_mode {
+            self.by_mode.note(flagged);
+        }
         let mut result = match self.refused_command(tool.as_ref()) {
             Some(reason) => Err(ToolError::Failed(reason)),
             None => self.execute(&tool, &call, cx, cancel).await,
@@ -3595,11 +3616,17 @@ impl Engine {
                 }
                 let admitted = self.ctx.admit(&call.name, &call.id, &out);
                 let spilled = admitted.spilled.as_ref().map(|p| p.display().to_string());
+                // A call a lower mode would have asked about says so on its row.
+                let detail = match (&by_mode, out.detail.clone()) {
+                    (None, d) => d,
+                    (Some(_), Some(d)) => Some(format!("{d} · {ALLOWED_BY_MODE}")),
+                    (Some(_), None) => Some(ALLOWED_BY_MODE.to_string()),
+                };
                 finish(
                     self,
                     !out.is_error,
                     String::new(),
-                    out.detail.clone(),
+                    detail,
                     admitted.tokens,
                     spilled,
                 );
@@ -3763,8 +3790,8 @@ impl Engine {
         let mut deadline =
             (agents.timeout_secs > 0).then(|| now() + Duration::from_secs(agents.timeout_secs));
         let mut asking_since: Option<tokio::time::Instant> = None;
-        // (the parent's request, the child's, the child's tool, the rule it suggests)
-        let mut relayed: Vec<(RequestId, RequestId, String, Option<String>)> = Vec::new();
+        // (the parent's request id, the child's, the request as the parent asked it)
+        let mut relayed: Vec<(RequestId, RequestId, ApprovalRequest)> = Vec::new();
         let mut stopped: Option<Limit> = None;
         // Set once the child was told to stop: by then it must have ended its turn.
         let mut grace: Option<tokio::time::Instant> = None;
@@ -3808,7 +3835,7 @@ impl Engine {
                             if relayed.is_empty() {
                                 asking_since = Some(now());
                             }
-                            relayed.push((id, r.id, r.call.name.clone(), r.suggested_rule.clone()));
+                            relayed.push((id, r.id, req.clone()));
                             self.pending.push(Pending::Approval(req.clone()));
                             self.emit(Event::ApprovalRequested(req));
                         }
@@ -3866,35 +3893,17 @@ impl Engine {
                         let Some(i) = relayed.iter().position(|r| r.0 == request) else {
                             continue;
                         };
-                        let (_, theirs, tool, suggested) = relayed.remove(i);
+                        let (_, theirs, req) = relayed.remove(i);
                         self.pending
                             .retain(|p| !matches!(p, Pending::Approval(a) if a.id == request));
                         self.decided(request, &call.id, Some(&decision));
-                        let decision = match decision {
-                            d @ (Decision::AllowSession | Decision::AllowProject) => {
-                                if d == Decision::AllowProject {
-                                    self.allow_for_project(suggested.as_deref());
-                                }
-                                let rule = suggested
-                                    .and_then(|s| Rule::parse(&s))
-                                    .unwrap_or(Rule { tool, pattern: None });
-                                // This session's: the next sub-agent gets it too.
-                                self.log(crate::session::Record::Allow {
-                                    rule: rule.to_string_form(),
-                                });
-                                self.perms.grant_session(rule);
-                                Decision::AllowSession
-                            }
-                            Decision::AllowTool => {
-                                let rule = Rule { tool, pattern: None };
-                                self.log(crate::session::Record::Allow {
-                                    rule: rule.to_string_form(),
-                                });
-                                self.perms.grant_session(rule);
-                                Decision::AllowTool
-                            }
-                            d => d,
+                        // Granted in this session too: the next sub-agent gets it. The child
+                        // grants it in its own; one saved for the project is saved here only.
+                        let tool_rules = match self.tools.iter().find(|t| t.name() == req.call.name) {
+                            Some(t) => crate::permissions::tool_scope_rules(t.as_ref(), &req.call.input),
+                            None => vec![Rule::tool(&req.call.name)],
                         };
+                        let decision = self.grant(&decision, &req, tool_rules);
                         child.send(Op::Approval { request: theirs, decision });
                         if relayed.is_empty()
                             && let (Some(since), Some(d)) = (asking_since.take(), deadline.as_mut())
@@ -4036,8 +4045,8 @@ impl Engine {
             .unwrap_or_default()
     }
 
-    /// Check a call against the rules and the mode, and ask the user when they say so ("for
-    /// the session" grants the suggested rule).
+    /// Check a call against the rules and the mode, and ask the user when they say so. What
+    /// an answer grants is what the request offered ([`Self::grant`]).
     async fn permit(
         &mut self,
         tool: &dyn Tool,
@@ -4046,13 +4055,22 @@ impl Engine {
         cx: &ToolCx,
         cancel: &CancellationToken,
     ) -> Permit {
-        let (risk, suggested) = match self.perms.check(tool, &call.input) {
-            Verdict::Allow => return Permit::Allow,
+        let (risk, rules, tool_scope, why) = match self.perms.check(tool, &call.input) {
+            Verdict::Allow => {
+                return Permit::Allow {
+                    by_mode: self.perms.allowed_by_mode(tool, &call.input),
+                };
+            }
             Verdict::Deny { reason } => return Permit::Refused(reason),
-            Verdict::Ask { risk, suggested } => (risk, suggested),
+            Verdict::Ask {
+                risk,
+                rules,
+                tool_scope,
+                why,
+            } => (risk, rules, tool_scope, why),
         };
         if self.cfg.headless {
-            return Permit::NoUser(suggested);
+            return Permit::NoUser { rules, why };
         }
         let id = self.request_id();
         let (preview_kind, preview) = match tool.preview(&call.input, cx) {
@@ -4066,7 +4084,7 @@ impl Engine {
             ),
             None => (PreviewKind::Text, None),
         };
-        let scopes = crate::permissions::scopes_offered(&risk, suggested.as_deref());
+        let scopes = crate::permissions::scopes_offered(&rules, tool_scope, why.as_deref());
         let req = ApprovalRequest {
             id,
             call: call.clone(),
@@ -4075,66 +4093,100 @@ impl Engine {
             preview,
             preview_kind,
             risk,
-            suggested_rule: suggested.clone(),
+            suggested_rule: rules.first().cloned(),
             scopes,
-            rules: suggested.iter().cloned().collect(),
-            why: None,
+            rules,
+            why,
             agent: None,
         };
         self.pending.push(Pending::Approval(req.clone()));
-        self.emit(Event::ApprovalRequested(req));
+        self.emit(Event::ApprovalRequested(req.clone()));
         let decision = self.wait_decision(id, cancel).await;
         self.pending
             .retain(|p| !matches!(p, Pending::Approval(a) if a.id == id));
         self.decided(id, &call.id, decision.as_ref());
         match decision {
-            Some(Decision::AllowOnce) => Permit::Allow,
-            Some(d @ (Decision::AllowSession | Decision::AllowProject)) => {
-                if d == Decision::AllowProject {
-                    self.allow_for_project(suggested.as_deref());
-                }
-                let rule = suggested.and_then(|s| Rule::parse(&s)).unwrap_or(Rule {
-                    tool: call.name.clone(),
-                    pattern: None,
-                });
-                // Kept in the log, so the session allows it again after hibernation.
-                self.log(crate::session::Record::Allow {
-                    rule: rule.to_string_form(),
-                });
-                self.perms.grant_session(rule);
-                Permit::Allow
-            }
-            Some(Decision::AllowTool) => {
-                let rule = Rule {
-                    tool: call.name.clone(),
-                    pattern: None,
-                };
-                self.log(crate::session::Record::Allow {
-                    rule: rule.to_string_form(),
-                });
-                self.perms.grant_session(rule);
-                Permit::Allow
-            }
             Some(Decision::Deny { feedback }) => Permit::Denied(feedback),
+            Some(d) => {
+                let tool_rules = crate::permissions::tool_scope_rules(tool, &call.input);
+                self.grant(&d, &req, tool_rules);
+                Permit::Allow { by_mode: None }
+            }
             None => Permit::Interrupted,
         }
     }
 
-    /// "Always allow, for this project": save the request's rule in the project's
+    /// Grant what an allowing answer to `req` grants, and return the answer a sub-agent that
+    /// asked is given. "This pattern" grants `req.rules` (every part of a compound command)
+    /// for the session; "for this project" also saves them; "every call of the tool"
+    /// grants `tool_rules`. A scope the request did not offer (an older client's
+    /// `allow_session` on a risk, or on a request with no pattern) allows the call once,
+    /// with a notice: it never widens to the whole tool.
+    fn grant(&mut self, d: &Decision, req: &ApprovalRequest, tool_rules: Vec<Rule>) -> Decision {
+        use low_types::ApprovalScope as S;
+        let offered = |s: S| req.scopes.contains(&s);
+        let rules: Vec<Rule> = match d {
+            Decision::AllowSession | Decision::AllowProject => {
+                let scope = if *d == Decision::AllowSession {
+                    S::Rule
+                } else {
+                    S::Project
+                };
+                if !offered(scope) {
+                    let file = crate::config::project::settings_file(&self.cfg.cwd);
+                    let shown = tools::display(&file, &self.cfg.cwd);
+                    let what = if scope == S::Rule {
+                        "this request has no pattern to allow for the session".to_string()
+                    } else {
+                        format!("this request has no rule to save to {shown}")
+                    };
+                    self.notice(
+                        Level::Warn,
+                        format!("`{}` was allowed once: {what}", req.title),
+                    );
+                    return Decision::AllowOnce;
+                }
+                if *d == Decision::AllowProject {
+                    for r in &req.rules {
+                        self.allow_for_project(r);
+                    }
+                }
+                req.rules.iter().filter_map(|r| Rule::parse(r)).collect()
+            }
+            Decision::AllowTool => {
+                if !offered(S::Tool) {
+                    self.notice(
+                        Level::Warn,
+                        format!(
+                            "`{}` was allowed once: this request cannot allow every {} call",
+                            req.title, req.call.name
+                        ),
+                    );
+                    return Decision::AllowOnce;
+                }
+                tool_rules
+            }
+            other => return other.clone(),
+        };
+        for rule in rules {
+            // Kept in the log, so the session allows it again after hibernation.
+            self.log(crate::session::Record::Allow {
+                rule: rule.to_string_form(),
+            });
+            self.perms.grant_session(rule);
+        }
+        match d {
+            Decision::AllowTool => Decision::AllowTool,
+            _ => Decision::AllowSession,
+        }
+    }
+
+    /// "For this project": save one of the request's rules in the project's
     /// `.low/settings.toml`. The caller allows it for this session either way, because the
     /// project's rules were read when the session started, and only if it is trusted.
-    fn allow_for_project(&mut self, rule: Option<&str>) {
+    fn allow_for_project(&mut self, rule: &str) {
         let file = crate::config::project::settings_file(&self.cfg.cwd);
         let shown = tools::display(&file, &self.cfg.cwd);
-        let Some(rule) = rule else {
-            self.notice(
-                Level::Warn,
-                format!(
-                    "this request has no rule to save to {shown}; it is allowed for this session only"
-                ),
-            );
-            return;
-        };
         match crate::config::project::allow(&self.cfg.cwd, rule) {
             Ok(_) if self.cfg.trusted => self.notice(
                 Level::Info,
@@ -4228,7 +4280,7 @@ impl Engine {
             .permit(tool.as_ref(), &call, &title, &cx, &cancel)
             .await
         {
-            Permit::Allow => match match self.refused_command(tool.as_ref()) {
+            Permit::Allow { .. } => match match self.refused_command(tool.as_ref()) {
                 Some(reason) => Err(ToolError::Failed(reason)),
                 None => self.execute(&tool, &call, cx, &cancel).await,
             } {
@@ -4250,7 +4302,7 @@ impl Engine {
                 self.notice(Level::Warn, format!("`{command}` was not run: {reason}"));
                 not_run("denied")
             }
-            Permit::NoUser(_) => {
+            Permit::NoUser { .. } => {
                 let why = "it needs an approval, and no one is here to give it";
                 self.notice(Level::Warn, format!("`{command}` was not run: {why}"));
                 not_run("needs permission")
@@ -4386,14 +4438,70 @@ fn attachment(path: &str, lines: Option<tools::Lines>) -> Attachment {
 
 /// How the permission check of a tool call came out.
 enum Permit {
-    Allow,
+    /// It may run. `by_mode`: Allow everything let it through where the default mode would
+    /// have asked, with what the classifier flagged.
+    Allow {
+        by_mode: Option<Vec<String>>,
+    },
     /// A rule or the mode refuses it.
     Refused(String),
-    /// It needs an approval and no one is there (headless): the rule that would allow it.
-    NoUser(Option<String>),
+    /// It needs an approval and no one is there (headless): the rules that would allow it,
+    /// or why it is asked every time.
+    NoUser {
+        rules: Vec<String>,
+        why: Option<String>,
+    },
     /// The user said no, perhaps saying why.
     Denied(Option<String>),
     Interrupted,
+}
+
+/// What a tool row's detail says when Allow everything let it through without asking.
+pub const ALLOWED_BY_MODE: &str = "allowed by mode";
+
+/// The calls of a turn that Allow everything let through where the default mode would have
+/// asked, and the risks among them, for the notice at the end of the turn.
+#[derive(Default)]
+struct ByMode {
+    actions: u32,
+    flagged: u32,
+    why: Vec<String>,
+}
+
+impl ByMode {
+    fn note(&mut self, risks: &[String]) {
+        self.actions += 1;
+        if !risks.is_empty() {
+            self.flagged += 1;
+        }
+        for r in risks {
+            if !self.why.contains(r) {
+                self.why.push(r.clone());
+            }
+        }
+    }
+
+    /// "Allow everything: 14 actions ran without asking, 2 of them flagged (runs as
+    /// administrator; writes outside the workspace)".
+    fn notice(&self) -> Option<String> {
+        if self.actions == 0 {
+            return None;
+        }
+        let n = self.actions;
+        let mut text = format!(
+            "Allow everything: {n} action{} ran without asking",
+            if n == 1 { "" } else { "s" }
+        );
+        if self.flagged > 0 {
+            let why = self.why.join("; ");
+            if n == 1 {
+                text.push_str(&format!(", flagged ({why})"));
+            } else {
+                text.push_str(&format!(", {} of them flagged ({why})", self.flagged));
+            }
+        }
+        Some(text)
+    }
 }
 
 /// The user's own `!` commands get the `bash` tool's longest timeout.
@@ -8548,6 +8656,64 @@ mod tests {
         // Granted in the parent's session, and logged for its resume.
         let snap = handle.attach().await.unwrap().0;
         assert!(snap.pending.is_empty());
+        handle.send(Op::Shutdown);
+    }
+
+    #[tokio::test]
+    async fn a_sub_agents_risk_answered_for_the_session_is_allowed_once_and_asked_again() {
+        let dir = tmp("task-risk");
+        let parent = Arc::new(MockProvider::new([
+            calls(&[
+                (
+                    "t1",
+                    "task",
+                    json!({"description": "Look", "prompt": "Read the hosts file."}),
+                ),
+                (
+                    "t2",
+                    "task",
+                    json!({"description": "Again", "prompt": "Read it again."}),
+                ),
+            ]),
+            MockReply::text("Both done."),
+        ]));
+        let look = || MockReply::tool("c1", "bash", json!({"command": "cat /etc/hosts"}));
+        let child = Arc::new(MockProvider::new([
+            look(),
+            MockReply::text("Read it."),
+            look(),
+            MockReply::text("Read it again."),
+        ]));
+        let handle = spawn(config(
+            routed(&parent, child.clone()),
+            dir.clone(),
+            false,
+            PermissionMode::Ask,
+        ));
+        let (_snap, mut rx) = handle.attach().await.unwrap();
+        handle.send(Op::UserMessage { text: "go".into() });
+        let mut asked = Vec::new();
+        let events = run_until_finished(&mut rx, &handle, |r| {
+            asked.push(r.clone());
+            Some(Decision::AllowSession)
+        })
+        .await;
+        assert_eq!(asked.len(), 2, "a risk is never granted: {asked:?}");
+        assert_eq!(asked[0].scopes, [low_types::ApprovalScope::Once]);
+        assert!(
+            asked[0]
+                .why
+                .as_deref()
+                .unwrap()
+                .starts_with("Asked every time")
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| warning(e).is_some_and(|t| t.contains("was allowed once"))),
+            "{events:?}"
+        );
+        assert_eq!(result_of(&parent, 1, "t2").0, "Read it again.");
         handle.send(Op::Shutdown);
     }
 

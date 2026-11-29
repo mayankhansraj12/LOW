@@ -336,9 +336,7 @@ async fn rules_decide_mcp_calls_with_the_real_tool() {
             .check(echo.as_ref(), &input)
     };
     match check(PermissionMode::Ask, &[], &[]) {
-        Verdict::Ask { suggested, .. } => {
-            assert_eq!(suggested.as_deref(), Some("mcp(files:echo)"))
-        }
+        Verdict::Ask { rules, .. } => assert_eq!(rules, ["mcp(files:echo)"]),
         v => panic!("{v:?}"),
     }
     assert!(matches!(
