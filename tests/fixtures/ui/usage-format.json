@@ -2838,5 +2838,169 @@
         "The latest 78 of 140 requests"
       ]
     ]
-  }
+  },
+  "_comment_turn": "The chat's token words (low_view::format turn_summary, turn_tokens, turn_foot, speeds, speed_facts, token_facts; Swift StatusFormat and ModelFacts): the foot under a turn's last reply, the idle status line's \"Last turn …\", the terminal's status line (`tokens`), a local model's speeds on the status line and in the Model tab, and the Model tab's token rows. Always input, output and cached; never read or wrote.",
+  "turn_words": [
+    {
+      "case": "cloud, cached and priced",
+      "stats": {
+        "usage": {
+          "input": 200,
+          "cache_read": 7900,
+          "cache_write": 0,
+          "output": 412
+        },
+        "read_ms": 0.0,
+        "gen_ms": 0.0,
+        "wall_ms": 42000,
+        "tool_ms": 0,
+        "requests": 3,
+        "cost_usd": 0.042,
+        "cached_pct": 97
+      },
+      "summary": "0:42 · input 8.1K · output 412 · 97 % cached",
+      "tokens": "input 8.1K · output 412 · 97 % cached",
+      "foot": "0:42 · input 8.1K · output 412 · 97 % cached · $0.042",
+      "status": "Last turn 0:42 · input 8.1K · output 412 · 97 % cached"
+    },
+    {
+      "case": "a miss the engine counted",
+      "stats": {
+        "usage": {
+          "input": 2400,
+          "cache_read": 0,
+          "cache_write": 0,
+          "output": 67
+        },
+        "read_ms": 0.0,
+        "gen_ms": 0.0,
+        "wall_ms": 3000,
+        "tool_ms": 0,
+        "requests": 1,
+        "cached_pct": 0
+      },
+      "summary": "0:03 · input 2.4K · output 67 · 0 % cached",
+      "tokens": "input 2.4K · output 67 · 0 % cached",
+      "foot": "0:03 · input 2.4K · output 67 · 0 % cached",
+      "status": "Last turn 0:03 · input 2.4K · output 67 · 0 % cached"
+    },
+    {
+      "case": "an older engine: the share from the usage",
+      "stats": {
+        "usage": {
+          "input": 200,
+          "cache_read": 2200,
+          "cache_write": 0,
+          "output": 67
+        },
+        "read_ms": 0.0,
+        "gen_ms": 0.0,
+        "wall_ms": 3000,
+        "tool_ms": 0,
+        "requests": 1
+      },
+      "summary": "0:03 · input 2.4K · output 67 · 91 % cached",
+      "tokens": "input 2.4K · output 67 · 91 % cached",
+      "foot": "0:03 · input 2.4K · output 67 · 91 % cached",
+      "status": "Last turn 0:03 · input 2.4K · output 67 · 91 % cached"
+    },
+    {
+      "case": "local, nothing cached",
+      "stats": {
+        "usage": {
+          "input": 1200,
+          "cache_read": 0,
+          "cache_write": 0,
+          "output": 18200
+        },
+        "read_ms": 0.0,
+        "gen_ms": 0.0,
+        "wall_ms": 725000,
+        "tool_ms": 0,
+        "requests": 1
+      },
+      "summary": "12:05 · input 1.2K · output 18.2K",
+      "tokens": "input 1.2K · output 18.2K",
+      "foot": "12:05 · input 1.2K · output 18.2K",
+      "status": "Last turn 12:05 · input 1.2K · output 18.2K"
+    }
+  ],
+  "speeds": [
+    {
+      "input_tps": 118.0,
+      "output_tps": 12.4,
+      "line": "input 118 tok/s · output 12.4 tok/s",
+      "facts": [
+        [
+          "Input",
+          "118 tok/s"
+        ],
+        [
+          "Output",
+          "12.4 tok/s"
+        ]
+      ]
+    },
+    {
+      "output_tps": 46.7,
+      "line": "output 47 tok/s",
+      "facts": [
+        [
+          "Output",
+          "47 tok/s"
+        ]
+      ]
+    },
+    {
+      "line": null,
+      "facts": []
+    }
+  ],
+  "token_facts": [
+    {
+      "usage": {
+        "input": 900,
+        "cache_read": 48000,
+        "cache_write": 900,
+        "output": 412,
+        "reasoning": 120
+      },
+      "rows": [
+        [
+          "Input tokens",
+          "49.8K · 48K cached"
+        ],
+        [
+          "Output tokens",
+          "412"
+        ],
+        [
+          "Cache writes",
+          "900"
+        ],
+        [
+          "Reasoning tokens",
+          "120"
+        ]
+      ]
+    },
+    {
+      "usage": {
+        "input": 4700,
+        "cache_read": 0,
+        "cache_write": 0,
+        "output": 998
+      },
+      "rows": [
+        [
+          "Input tokens",
+          "4.7K · 0 cached"
+        ],
+        [
+          "Output tokens",
+          "998"
+        ]
+      ]
+    }
+  ]
 }

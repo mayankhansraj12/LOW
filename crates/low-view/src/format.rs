@@ -380,19 +380,86 @@ impl StatusLine {
     }
 }
 
-/// The totals of a turn: `0:42 · read 8.1K tok, 7.9K from cache · wrote 412 tok`.
+/// The totals of a turn: `0:42 · input 8.1K · output 412 · 97 % cached`.
 pub fn turn_summary(stats: &TurnStats) -> String {
-    let read = stats.usage.prompt_total();
-    let cached = stats.usage.cache_read;
-    let mut s = format!(
-        "{} · read {} tok",
+    format!(
+        "{} · {}",
         elapsed(stats.wall_ms as f64 / 1000.0),
-        tokens(read)
+        turn_tokens(stats)
+    )
+}
+
+/// A turn's tokens: `input 8.1K · output 412 · 97 % cached`. The cached share is the
+/// turn's `cached_pct` (worked out from its usage for an older engine), left out when
+/// nothing was cached and the engine did not say.
+pub fn turn_tokens(stats: &TurnStats) -> String {
+    let mut s = format!(
+        "input {} · output {}",
+        tokens(stats.usage.prompt_total()),
+        tokens(stats.usage.output)
     );
-    if cached > 0 {
-        s += &format!(", {} from cache", tokens(cached));
+    let pct = stats.cached_pct.or_else(|| {
+        (stats.usage.cache_read > 0)
+            .then(|| stats.usage.cached_pct())
+            .flatten()
+    });
+    if let Some(pct) = pct {
+        s += &format!(" · {pct} % cached");
     }
-    s + &format!(" · wrote {} tok", tokens(stats.usage.output))
+    s
+}
+
+/// The foot under a turn's last reply: its totals, then its cost when it had one,
+/// `0:42 · input 8.1K · output 412 · 97 % cached · $0.042`.
+pub fn turn_foot(stats: &TurnStats) -> String {
+    let mut s = turn_summary(stats);
+    if let Some(cost) = stats.cost_usd.filter(|c| *c > 0.0) {
+        s += &format!(" · {}", money(cost));
+    }
+    s
+}
+
+/// A local model's last speeds as the status line says them: `input 118 tok/s · output
+/// 12.4 tok/s`; `None` when neither is known.
+pub fn speeds(input_tps: Option<f32>, output_tps: Option<f32>) -> Option<String> {
+    let parts: Vec<String> = [("input", input_tps), ("output", output_tps)]
+        .into_iter()
+        .filter_map(|(w, t)| t.filter(|t| *t > 0.0).map(|t| format!("{w} {}", speed(t))))
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// A local model's last speeds as the Model tab and the model cards list them: `("Input",
+/// "118 tok/s")`, `("Output", "12.4 tok/s")`.
+pub fn speed_facts(input_tps: Option<f32>, output_tps: Option<f32>) -> Vec<(&'static str, String)> {
+    [("Input", input_tps), ("Output", output_tps)]
+        .into_iter()
+        .filter_map(|(w, t)| t.filter(|t| *t > 0.0).map(|t| (w, speed(t))))
+        .collect()
+}
+
+/// A session's tokens as the Model tab lists them: "Input tokens" with the part the cache
+/// served (`49.8K · 48K cached`), "Output tokens", then "Cache writes" and "Reasoning
+/// tokens" when there are some.
+pub fn token_facts(u: &low_types::Usage) -> Vec<(&'static str, String)> {
+    let mut rows = vec![
+        (
+            "Input tokens",
+            format!(
+                "{} · {} cached",
+                tokens(u.prompt_total()),
+                tokens(u.cache_read)
+            ),
+        ),
+        ("Output tokens", tokens(u.output)),
+    ];
+    if u.cache_write > 0 {
+        rows.push(("Cache writes", tokens(u.cache_write)));
+    }
+    if let Some(r) = u.reasoning.filter(|r| *r > 0) {
+        rows.push(("Reasoning tokens", tokens(r)));
+    }
+    rows
 }
 
 /// The status line for an activity, `elapsed` seconds after it began (`phase_since`).
@@ -1037,6 +1104,48 @@ mod tests {
         assert_eq!(relative(now, late, 7200), "13 Nov");
     }
 
+    /// The chat's token words say input, output and cached as usage-format.json does
+    /// (the Mac app checks the same cases).
+    #[test]
+    fn token_words_follow_usage_format_json() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/ui/usage-format.json");
+        let doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        for c in doc["turn_words"].as_array().unwrap() {
+            let stats: TurnStats = serde_json::from_value(c["stats"].clone()).unwrap();
+            let case = c["case"].as_str().unwrap();
+            assert_eq!(turn_summary(&stats), c["summary"], "{case}");
+            assert_eq!(turn_tokens(&stats), c["tokens"], "{case}");
+            assert_eq!(turn_foot(&stats), c["foot"], "{case}");
+            assert_eq!(
+                status_line(Activity::Done(&stats), 0.0).spoken(),
+                c["status"],
+                "{case}"
+            );
+        }
+        let pairs = |v: &serde_json::Value| -> Vec<(String, String)> {
+            v.as_array()
+                .unwrap()
+                .iter()
+                .map(|p| (p[0].as_str().unwrap().into(), p[1].as_str().unwrap().into()))
+                .collect()
+        };
+        let own = |v: Vec<(&str, String)>| -> Vec<(String, String)> {
+            v.into_iter().map(|(k, v)| (k.into(), v)).collect()
+        };
+        for c in doc["speeds"].as_array().unwrap() {
+            let tps = |k: &str| c[k].as_f64().map(|v| v as f32);
+            let (i, o) = (tps("input_tps"), tps("output_tps"));
+            assert_eq!(speeds(i, o).as_deref(), c["line"].as_str());
+            assert_eq!(own(speed_facts(i, o)), pairs(&c["facts"]));
+        }
+        for c in doc["token_facts"].as_array().unwrap() {
+            let u: Usage = serde_json::from_value(c["usage"].clone()).unwrap();
+            assert_eq!(own(token_facts(&u)), pairs(&c["rows"]));
+        }
+    }
+
     fn stats() -> TurnStats {
         TurnStats {
             usage: Usage {
@@ -1079,7 +1188,7 @@ mod tests {
                 0.0,
                 None,
                 "",
-                "Last turn 0:42 · read 8.1K tok, 7.9K from cache · wrote 412 tok",
+                "Last turn 0:42 · input 8.1K · output 412 · 97 % cached",
                 false,
             ),
             (
