@@ -453,38 +453,15 @@ fn table(s: &UsageSummary, q: &UsageQuery, today: &str) -> String {
     out
 }
 
-/// The Cache health card's line: "93 % of input read from cache · 6 avoidable misses ·
-/// $1.14 re-read". Left out when nothing was cached or expected to be (a local model).
+/// The Cache health card's line (`low_view::usage::cache_health`): "93 % of input cached ·
+/// 6 avoidable misses · $1.14 re-read". Left out when nothing was cached or expected to be
+/// (a local model).
 fn cache_line(s: &UsageSummary) -> Option<String> {
     let t = &s.total;
     if t.usage.cache_read == 0 && t.cache_expect.is_none() {
         return None;
     }
-    let pct = t.usage.cached_pct()?;
-    let misses: u64 = s.cache_misses.iter().map(|m| m.requests).sum();
-    let mut line = format!("{pct} % of input read from cache");
-    if misses == 0 {
-        line.push_str(" · no avoidable misses");
-        return Some(line);
-    }
-    line.push_str(&format!(
-        " · {} avoidable {}",
-        format::count(misses),
-        if misses == 1 { "miss" } else { "misses" }
-    ));
-    let cost = s
-        .cache_misses
-        .iter()
-        .filter_map(|m| m.cost_usd)
-        .reduce(|a, b| a + b);
-    match cost {
-        Some(c) => line.push_str(&format!(" · {} re-read", format::money(c))),
-        None => {
-            let tok: u64 = s.cache_misses.iter().map(|m| m.tokens).sum();
-            line.push_str(&format!(" · {} tok re-read", words::tokens(tok)));
-        }
-    }
-    Some(line)
+    words::cache_health(s).map(|h| h.line)
 }
 
 /// The requests themselves, newest first.
@@ -685,17 +662,17 @@ mod tests {
         );
         assert_eq!(
             cache_line(&s).as_deref(),
-            Some("93 % of input read from cache · 6 avoidable misses · $1.14 re-read")
+            Some("93 % of input cached · 6 avoidable misses · $1.14 re-read")
         );
         let plan = summary(50_000, Some(60_000), vec![miss(CacheMiss::Model, 1, None)]);
         assert_eq!(
             cache_line(&plan).as_deref(),
-            Some("50 % of input read from cache · 1 avoidable miss · 24K tok re-read")
+            Some("50 % of input cached · 1 avoidable miss · 24K tok re-read")
         );
         let clean = summary(93_000, Some(93_000), Vec::new());
         assert_eq!(
             cache_line(&clean).as_deref(),
-            Some("93 % of input read from cache · no avoidable misses")
+            Some("93 % of input cached · no avoidable misses")
         );
         // A local model's range: nothing cached, nothing expected.
         assert_eq!(cache_line(&summary(0, None, Vec::new())), None);
